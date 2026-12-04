@@ -6,6 +6,7 @@ packages:
 # also tells Bazel that no lifecycle hook actions are needed.
 allowBuilds: {}
 
+# Turbo leaves the hosting build uncached because cache restores bypass this pnpm hook.
 syncInjectedDepsAfterScripts:
   - build
 

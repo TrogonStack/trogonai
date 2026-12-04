@@ -12,8 +12,9 @@ To run the source-tree mock profile before building a native archive:
 mise run board:acceptance
 ```
 
-The task first builds the hosting package, then records the current Git
-commit and dirty flag automatically. To retain its validated JSON report
+The task selects source mode, builds the hosting package, then reads the
+current Git commit and dirty flag. It uses Git even if a nearby
+`provenance.json` exists. To retain its validated JSON report
 from the repository root:
 
 ```sh
@@ -53,8 +54,10 @@ use those actual paths in the local packaging configuration. Keep the
 build receipt with the archive. A debug build is not a release artifact.
 
 The packager requires `board-server`. Include the CLI and MCP binary when
-available. It checks the executable format and architecture against the
-configured target. Packaging currently supports the current macOS or Linux
+available. It checks executable headers and architecture against the
+configured target, accepting ELF executables and PIE binaries or Mach-O
+executables. Relocatable objects and shared libraries are rejected.
+Packaging currently supports the current macOS or Linux
 host on ARM64 or x86-64; it does not certify cross-platform dependencies.
 Build the Node package on the deployment target's platform.
 
@@ -64,9 +67,18 @@ Install workspace dependencies with the checked-in lockfile before packaging:
 mise exec -- pnpm --dir tsworkspace install --frozen-lockfile
 ```
 
-Use Node 22.18 or later. Packaging builds the hosting package and uses pnpm's
-offline deployment mode to copy its production dependency closure. It does
-not publish to a registry or download missing packages during packaging.
+Use Node 22.18 or later. Packaging captures tracked and untracked source
+files, excluding ignored generated files and dependency directories, into
+a private working directory. It installs the hosting workspace dependency
+closure there with pnpm's filtered, offline, frozen-lockfile mode and
+installation scripts disabled. Compilation, deployment and bundled
+repository documents and configuration all use that capture.
+
+The local pnpm cache must contain the required dependencies. A missing or
+inconsistent closure stops packaging with `dependency_install_failed`;
+packaging does not fall back to downloads. Populate the cache with the
+locked installation above, then retry. Packaging does not publish to a
+registry or modify the checkout's installed dependencies.
 
 ## Create the archive
 
@@ -116,7 +128,19 @@ directory contains:
 - `config/permissions.zed` and `config/caller-acl.json`, copied from the
   native gateway source for tenant provisioning.
 
-The source fingerprint includes tracked changes and untracked source files.
+The source commit and tree identify the initial pinned Git revision.
+`source.dirty` compares captured inputs with that tree.
+`source.changesSha256` hashes a canonical manifest of captured changes,
+including paths, content hashes, regular-file permission bits and deletions.
+Symlink target text is captured, with Git mode `120000` and normalized
+permissions `0777`; platform-specific symlink permission bits are not
+preserved or treated as source changes. Links outside the source capture
+are rejected.
+
+The build uses the captured inputs even if the checkout changes afterward.
+Capture does not promise an atomic observation of concurrent checkout edits.
+Finish editing before packaging when you need a clean release.
+
 The native binary's checksum identifies the supplied artifact; packaging
 cannot establish its source revision from that checksum. The provenance
 therefore records native binary source linkage as unverified.
@@ -136,6 +160,30 @@ Use the actual run URL, full source commit and observation time. The
 packager preserves this as operator-supplied information. It does not
 query GitHub or certify current CI status.
 
+## Diagnose a packaging failure
+
+Failures return a nonzero status and a validated JSON diagnostic on stderr.
+Use its `stage` and `code` to identify the failed operation. Messages omit
+raw child-process output, local paths and exception details. For example:
+
+```json
+{
+  "status": "failed",
+  "stage": "dependencies",
+  "code": "dependency_install_failed",
+  "message": "Offline dependency closure is unavailable or inconsistent"
+}
+```
+
+The final output is reserved only after mock acceptance, archive assembly
+and checksum writing succeed. Acceptance and archive failures leave it
+available for a retry with the same configuration. An existing final output
+is always rejected and preserved.
+
+Valid failed acceptance reports are retained in
+`.board-package-failed-*/acceptance.json` beside the requested output
+directory. Inspect that report separately; it is not a completed bundle.
+
 ## Verify the extracted artifact
 
 Move the archive and its `.sha256` file outside the source checkout.
@@ -147,11 +195,11 @@ tar -xzf board-acceptance-aarch64-apple-darwin.tar.gz
 cd board
 shasum -a 256 -c SHA256SUMS
 cd hosting
-node scripts/run-acceptance.ts --report ../acceptance-rerun.json
+node scripts/run-acceptance.ts --bundle --report ../acceptance-rerun.json
 ```
 
-The runner reads `provenance.json`'s source commit and dirty flag when
-rerunning outside the checkout. Those fields are caller-supplied source
+Explicit bundle mode requires the adjacent `provenance.json` and reads its
+source commit and dirty flag. Those fields are caller-supplied source
 metadata; the report separately
 hashes the runner and built package bytes it actually executes. Compare
 both reports and retain the archive checksum with the result.

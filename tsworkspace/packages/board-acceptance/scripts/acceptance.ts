@@ -1,17 +1,19 @@
 import { createHash, createHmac } from 'node:crypto';
+import dgram from 'node:dgram';
+import dns from 'node:dns';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
-import { createRequire } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import net from 'node:net';
 import { dirname, join, resolve } from 'node:path';
+import tls from 'node:tls';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { createSlackAdapter } from '@chat-adapter/slack';
 import type { InboxItem } from '@vercel/board';
-import { envelope, type ExternalFile, type SyncContext, type SyncFn, SyncProvider } from '@vercel/board/sync';
-import { slack, type SlackClient } from '@vercel/board/sync-slack';
-import { ConsoleLogger } from 'chat';
+import type { ExternalFile, SyncContext, SyncFn } from '@vercel/board/sync';
+import type { SlackClient } from '@vercel/board/sync-slack';
 import { z } from 'zod';
 
 type Hosting = typeof import('@trogonai/board-hosting');
@@ -139,7 +141,8 @@ class MockGateway {
   outbound = false;
   matches: Record<string, unknown>[] = [];
   receipts = new Map<string, Record<string, unknown>>();
-  outgoingAcks: { error: boolean; skip: boolean }[] = [];
+  outgoingAcks: { id: string; message: string | null; receiptAtAck: boolean; error: boolean; skip: boolean }[] = [];
+  matchedMessages = new Map<string, string>();
   routeCounts = new Map<string, number>();
   syncLookups: { exists: boolean; targets: number }[] = [];
   private eventSequence = 0;
@@ -187,6 +190,7 @@ class MockGateway {
 
   matched(message: Message, type: 'message.posted' | 'message.edited') {
     const sequence = ++this.eventSequence;
+    this.matchedMessages.set(`out-${sequence}`, message.id);
     this.matches.push({
       id: `out-${sequence}`,
       watcher: '@sync',
@@ -229,7 +233,15 @@ class MockGateway {
     if (path === '/watchers/matches') return Response.json({ matches: this.matches.splice(0) });
     if (path.startsWith('/watchers/matches/') && path.endsWith('/ack')) {
       const body = z.object({ error: z.string().optional(), skip: z.boolean().optional() }).parse(await request.json());
-      this.outgoingAcks.push({ error: body.error !== undefined, skip: body.skip === true });
+      const id = decodeURIComponent(path.slice('/watchers/matches/'.length, -'/ack'.length));
+      const message = this.matchedMessages.get(id) ?? null;
+      this.outgoingAcks.push({
+        id,
+        message,
+        receiptAtAck: message !== null && this.receipts.has(message),
+        error: body.error !== undefined,
+        skip: body.skip === true,
+      });
       return Response.json({ ok: true });
     }
     if (path === '/actors')
@@ -412,9 +424,81 @@ class MockGateway {
   };
 }
 
-function check(condition: unknown, label: string): asserts condition {
-  if (!condition) throw new Error(label);
+class AcceptanceFailure extends Error {
+  readonly code: string;
+
+  constructor(code: string, options?: ErrorOptions) {
+    super(code, options);
+    this.code = code;
+  }
 }
+
+function acceptanceFailure(error: unknown, code: string): AcceptanceFailure {
+  return error instanceof AcceptanceFailure ? error : new AcceptanceFailure(code, { cause: error });
+}
+
+function check(condition: unknown, label: string): asserts condition {
+  if (!condition) throw new AcceptanceFailure(label);
+}
+
+function disableNetwork() {
+  let attempts = 0;
+  const originals: { target: object; name: string; descriptor: PropertyDescriptor }[] = [];
+  const refuse = () => {
+    attempts++;
+    throw new AcceptanceFailure('network_is_disabled');
+  };
+  const patch = (target: object, name: string, replacement: () => unknown = refuse) => {
+    const descriptor = Object.getOwnPropertyDescriptor(target, name);
+    if (!descriptor) return;
+    originals.push({ target, name, descriptor });
+    Object.defineProperty(target, name, { ...descriptor, value: replacement });
+  };
+  const restore = () => {
+    for (const { target, name, descriptor } of originals.reverse()) Object.defineProperty(target, name, descriptor);
+    syncBuiltinESMExports();
+  };
+  try {
+    patch(globalThis, 'fetch', async () => refuse());
+    for (const transport of [http, https]) {
+      patch(transport, 'request');
+      patch(transport, 'get');
+    }
+    patch(net, 'connect');
+    patch(net, 'createConnection');
+    patch(net.Socket.prototype, 'connect');
+    patch(tls, 'connect');
+    patch(dgram.Socket.prototype, 'connect');
+    patch(dgram.Socket.prototype, 'send');
+    const queries = [
+      'lookup',
+      'lookupService',
+      'resolve',
+      'resolve4',
+      'resolve6',
+      'resolveAny',
+      'resolveCaa',
+      'resolveCname',
+      'resolveMx',
+      'resolveNaptr',
+      'resolveNs',
+      'resolvePtr',
+      'resolveSoa',
+      'resolveSrv',
+      'resolveTlsa',
+      'resolveTxt',
+      'reverse',
+    ];
+    for (const resolver of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Resolver.prototype])
+      for (const name of queries) patch(resolver, name);
+    syncBuiltinESMExports();
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  return { attempts: () => attempts, restore };
+}
+
 function refused(status: number, code: string) {
   return Response.json({ error: { code, message: 'Mock gateway refused request' } }, { status });
 }
@@ -438,30 +522,6 @@ function event(
   };
 }
 
-class MockProvider extends SyncProvider {
-  constructor(sync: SyncFn) {
-    super({ platform: 'slack' }, sync);
-  }
-  async receive(): Promise<never> {
-    throw new Error('mock_provider_has_no_webhook');
-  }
-  async resolveChannel(value: string) {
-    return value;
-  }
-  async resolveTarget(): Promise<never> {
-    throw new Error('mock_provider_has_no_target_lookup');
-  }
-  async post(): Promise<never> {
-    throw new Error('mock_provider_has_no_delivery');
-  }
-  async fetchFile() {
-    return fileBytes.slice();
-  }
-  event({ id, key: syncKey, event: received, raw }: SyncContext) {
-    return envelope(this.platform, syncKey, received, raw, id);
-  }
-}
-
 async function fingerprints() {
   const entry = fileURLToPath(import.meta.resolve('@trogonai/board-hosting'));
   const digest = createHash('sha256');
@@ -483,6 +543,11 @@ async function fingerprints() {
 }
 
 async function slackRoundTrip(hosting: Hosting, assert: (condition: unknown, label: string) => void) {
+  const [{ createSlackAdapter }, { slack }, { ConsoleLogger }] = await Promise.all([
+    import('@chat-adapter/slack'),
+    import('@vercel/board/sync-slack'),
+    import('chat'),
+  ]);
   const journal = new MockGateway(hosting);
   const calls: { method: string; options: Record<string, unknown> }[] = [];
   const uploads: Uint8Array[] = [];
@@ -626,24 +691,14 @@ async function slackRoundTrip(hosting: Hosting, assert: (condition: unknown, lab
             .parse(await client.files.uploadV2(options)),
       },
     };
-    const outboundFailures: string[] = [];
+    const outboundFailures: AcceptanceFailure[] = [];
     const provider = slack({ adapter, client: async () => providerClient }, async (sync) => {
       if (sync.direction === 'in') await sync.import(channel);
       else
         try {
           await sync.deliver({ render: ({ message }) => message.text });
         } catch (error) {
-          const code =
-            typeof error === 'object' &&
-            error !== null &&
-            'code' in error &&
-            typeof error.code === 'string' &&
-            /^[a-z_]+$/.test(error.code)
-              ? error.code
-              : error instanceof TypeError
-                ? `typeerror_reading_${/reading '([a-z]+)'/i.exec(error.message)?.[1]?.toLowerCase() ?? 'unknown'}`
-                : 'delivery_failed';
-          outboundFailures.push(code);
+          outboundFailures.push(acceptanceFailure(error, 'stock_slack_outbound_failed'));
           throw error;
         }
     });
@@ -744,7 +799,7 @@ async function slackRoundTrip(hosting: Hosting, assert: (condition: unknown, lab
       'outbound_engine_found_native_thread_and_target',
     );
     assert((journal.routeCounts.get('/actors') ?? 0) > beforeActors, 'outbound_engine_resolved_authors');
-    if (outboundFailures.length) throw new Error(`stock_slack_outbound_${outboundFailures[0]}`);
+    if (outboundFailures.length) throw outboundFailures[0];
     assert(
       calls.some(({ method }) => method === 'chat.postMessage'),
       'actual_slack_provider_called_chat_post_message',
@@ -757,7 +812,7 @@ async function slackRoundTrip(hosting: Hosting, assert: (condition: unknown, lab
       'actual_worker_delivered_to_mock_slack_api',
     );
     assert(
-      journal.receipts.has(message) && journal.outgoingAcks.at(-1)?.error === false,
+      journal.outgoingAcks.some((ack) => ack.message === message && !ack.error && !ack.skip && ack.receiptAtAck),
       'outbound_receipt_committed_before_successful_ack',
     );
     const edited = await mounted.POST(
@@ -834,84 +889,113 @@ async function slackRoundTrip(hosting: Hosting, assert: (condition: unknown, lab
   }
 }
 
+let acceptanceQueue: Promise<void> = Promise.resolve();
+
 export async function runAcceptance(input: z.input<typeof acceptanceInputSchema>): Promise<AcceptanceReport> {
   const settings = acceptanceInputSchema.parse(input);
-  const hosting = (await import(import.meta.resolve('@trogonai/board-hosting'))) as Hosting;
-  const state = new MockGateway(hosting);
-  const scenarios: z.infer<typeof scenarioSchema>[] = [];
-  let networkAttempts = 0;
-  const previousFetch = globalThis.fetch;
-  const previousHttp = http.request;
-  const previousHttps = https.request;
-  const refuseNetwork = () => {
-    networkAttempts++;
-    throw new Error('network_is_disabled');
-  };
-  globalThis.fetch = async () => {
-    networkAttempts++;
-    throw new Error('network_is_disabled');
-  };
-  http.request = refuseNetwork as typeof http.request;
-  https.request = refuseNetwork as typeof https.request;
-  const retry = new Set<string>();
-  let callbacks = 0;
-  const createWorker = () =>
-    hosting.trogonBoard({
-      url: app,
-      basePath: '/api/board',
-      authenticate: ({ credential }) =>
-        credential === 'mock-person' ? { id: 'vercel:user:mock-writer', kind: 'person', handle: 'mock-writer' } : null,
-      gateway: {
-        url: gateway,
-        credentialFor: () => 'mock-person',
-        selfCredential: () => 'mock-connector',
-        trust: {
-          grants: async () => [
-            { id: 'mock-grant', principals: [{ kind: 'user', userId: 'mock-writer' }], can: { '*': 'all' } },
-          ],
-        },
-        fetch: state.fetch,
-      },
-      sync: {
-        [key]: new MockProvider(async (sync) => {
-          if (sync.direction !== 'in') return;
-          callbacks++;
-          const imported = await sync.import(channel);
-          check(imported.message !== null, 'sdk_callback_import_completed');
-          if (sync.event.id === 'retry' && !retry.has(sync.event.id)) {
-            retry.add(sync.event.id);
-            throw new Error('injected_callback_failure_after_import');
-          }
-        }),
-      },
-    });
-  let worker = createWorker();
-  const scenario = async (
-    id: (typeof scenarioIds)[number],
-    run: (assert: (condition: unknown, label: string) => void) => Promise<void>,
-  ) => {
-    const assertions: string[] = [];
-    try {
-      await run((condition, label) => {
-        check(condition, label);
-        assertions.push(label);
-      });
-      scenarios.push({ id, status: 'passed', assertions });
-    } catch (error) {
-      const code =
-        error instanceof Error && /^[a-z][a-z0-9_]+$/.test(error.message) ? error.message : 'scenario_failed';
-      scenarios.push({ id, status: 'failed', assertions, failure: code });
-    }
-  };
-  const post = (credential: string) =>
-    worker.POST(
-      new Request(`${app}/messages`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ channel, text: 'Mounted Board post' }),
-      }),
-    );
+  const previous = acceptanceQueue;
+  let release!: () => void;
+  acceptanceQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
   try {
+    return await runIsolatedAcceptance(settings);
+  } finally {
+    release();
+  }
+}
+
+async function runIsolatedAcceptance(settings: z.infer<typeof acceptanceInputSchema>): Promise<AcceptanceReport> {
+  const network = disableNetwork();
+  try {
+    const { envelope, SyncProvider } = await import('@vercel/board/sync');
+    const hosting = (await import(import.meta.resolve('@trogonai/board-hosting'))) as Hosting;
+    const state = new MockGateway(hosting);
+    const scenarios: z.infer<typeof scenarioSchema>[] = [];
+    class MockProvider extends SyncProvider {
+      constructor(sync: SyncFn) {
+        super({ platform: 'slack' }, sync);
+      }
+      async receive(): Promise<never> {
+        throw new Error('mock_provider_has_no_webhook');
+      }
+      async resolveChannel(value: string) {
+        return value;
+      }
+      async resolveTarget(): Promise<never> {
+        throw new Error('mock_provider_has_no_target_lookup');
+      }
+      async post(): Promise<never> {
+        throw new Error('mock_provider_has_no_delivery');
+      }
+      async fetchFile() {
+        return fileBytes.slice();
+      }
+      event({ id, key: syncKey, event: received, raw }: SyncContext) {
+        return envelope(this.platform, syncKey, received, raw, id);
+      }
+    }
+
+    const retry = new Set<string>();
+    let callbacks = 0;
+    const createWorker = () =>
+      hosting.trogonBoard({
+        url: app,
+        basePath: '/api/board',
+        authenticate: ({ credential }) =>
+          credential === 'mock-person'
+            ? { id: 'vercel:user:mock-writer', kind: 'person', handle: 'mock-writer' }
+            : null,
+        gateway: {
+          url: gateway,
+          credentialFor: () => 'mock-person',
+          selfCredential: () => 'mock-connector',
+          trust: {
+            grants: async () => [
+              { id: 'mock-grant', principals: [{ kind: 'user', userId: 'mock-writer' }], can: { '*': 'all' } },
+            ],
+          },
+          fetch: state.fetch,
+        },
+        sync: {
+          [key]: new MockProvider(async (sync) => {
+            if (sync.direction !== 'in') return;
+            callbacks++;
+            const imported = await sync.import(channel);
+            check(imported.message !== null, 'sdk_callback_import_completed');
+            if (sync.event.id === 'retry' && !retry.has(sync.event.id)) {
+              retry.add(sync.event.id);
+              throw new Error('injected_callback_failure_after_import');
+            }
+          }),
+        },
+      });
+    let worker = createWorker();
+    const scenario = async (
+      id: (typeof scenarioIds)[number],
+      run: (assert: (condition: unknown, label: string) => void) => Promise<void>,
+    ) => {
+      const assertions: string[] = [];
+      try {
+        await run((condition, label) => {
+          check(condition, label);
+          assertions.push(label);
+        });
+        scenarios.push({ id, status: 'passed', assertions });
+      } catch (error) {
+        const code = acceptanceFailure(error, 'scenario_failed').code;
+        scenarios.push({ id, status: 'failed', assertions, failure: code });
+      }
+    };
+    const post = (credential: string) =>
+      worker.POST(
+        new Request(`${app}/messages`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ channel, text: 'Mounted Board post' }),
+        }),
+      );
     await scenario('mounted_authentication', async (assert) => {
       assert((await post('invalid-mock')).status === 401, 'bad_mock_credential_refused');
       assert((await post('mock-person')).ok, 'verified_mock_person_can_post');
@@ -1014,40 +1098,38 @@ export async function runAcceptance(input: z.input<typeof acceptanceInputSchema>
       await slackRoundTrip(hosting, assert);
     });
     await scenario('network_boundary', async (assert) => {
-      assert(networkAttempts === 0, 'no_network_fetch_was_attempted');
+      assert(network.attempts() === 0, 'no_network_fetch_was_attempted');
+    });
+    return acceptanceReportSchema.parse({
+      schemaVersion: 1,
+      mode: 'mock',
+      profile: 'offline',
+      status: scenarios.every(({ status }) => status === 'passed') ? 'passed' : 'failed',
+      source: settings.source,
+      sourceVerification: 'caller_supplied_build_metadata',
+      fingerprints: await fingerprints(),
+      actual: [
+        'compiled_trogonBoard_exports',
+        'pinned_board_sdk',
+        'sdk_sync_hooks',
+        'mounted_http_router',
+        'backend_runWatchers',
+        'trogonAiBlob_adapter',
+        'stock_SlackProvider_and_Chat_SDK_adapter',
+      ],
+      simulated: [
+        'Board_gateway',
+        'JetStream_journal',
+        'SpiceDB_grants',
+        'OIDC_identity_verification',
+        'Slack_Web_API_and_file_transport',
+        'next_nats_blob_client',
+      ],
+      scenarios,
     });
   } finally {
-    globalThis.fetch = previousFetch;
-    http.request = previousHttp;
-    https.request = previousHttps;
+    network.restore();
   }
-  return acceptanceReportSchema.parse({
-    schemaVersion: 1,
-    mode: 'mock',
-    profile: 'offline',
-    status: scenarios.every(({ status }) => status === 'passed') ? 'passed' : 'failed',
-    source: settings.source,
-    sourceVerification: 'caller_supplied_build_metadata',
-    fingerprints: await fingerprints(),
-    actual: [
-      'compiled_trogonBoard_exports',
-      'pinned_board_sdk',
-      'sdk_sync_hooks',
-      'mounted_http_router',
-      'backend_runWatchers',
-      'trogonAiBlob_adapter',
-      'stock_SlackProvider_and_Chat_SDK_adapter',
-    ],
-    simulated: [
-      'Board_gateway',
-      'JetStream_journal',
-      'SpiceDB_grants',
-      'OIDC_identity_verification',
-      'Slack_Web_API_and_file_transport',
-      'next_nats_blob_client',
-    ],
-    scenarios,
-  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

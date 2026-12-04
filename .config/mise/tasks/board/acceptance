@@ -4,4 +4,4 @@
 set -euo pipefail
 
 pnpm --config.verify-deps-before-run=false --config.offline=true --config.frozen-lockfile=true --filter @trogonai/board-hosting build
-exec node scripts/run-acceptance.ts "$@"
+exec node scripts/run-acceptance.ts --source "$@"
