@@ -7,8 +7,8 @@ use prost::Message;
 
 use super::*;
 use crate::model::{
-    ModelCall, ModelCallFailure, ModelPurpose, NetworkCall, NetworkCallKind, Scope, SpanContext, SpanPosition,
-    TokenUsage, ToolCall, ToolKind, ToolOutcome, TurnFinished, TurnOutcome,
+    ContextRule, ModelCall, ModelCallFailure, ModelPurpose, NetworkCall, NetworkCallKind, Scope, SpanContext,
+    SpanPosition, TokenUsage, ToolCall, ToolKind, ToolOutcome, TurnFinished, TurnOutcome,
 };
 
 const SECOND: u64 = 1_000_000_000;
@@ -17,6 +17,7 @@ fn config() -> Config {
     Config {
         traces_endpoint: Some(Endpoint::parse("https://collector.example/v1/traces").unwrap()),
         metrics_endpoint: Some(Endpoint::parse("https://collector.example/v1/metrics").unwrap()),
+        logs_endpoint: Some(Endpoint::parse("https://collector.example/v1/logs").unwrap()),
         headers: Vec::new(),
         timeout_millis: 10_000,
         resource: vec![
@@ -489,4 +490,45 @@ fn a_tools_request_is_a_client_span_under_its_call_and_counts_as_an_http_request
 
     let metrics = metrics_of(&outgoing);
     assert_eq!(histogram_count(named(&metrics, "http.client.request.duration")), 3);
+}
+
+fn context_rule() -> Record {
+    Record::ContextRule(ContextRule {
+        within: context(1),
+        scope: scope(),
+        at: 100 * SECOND,
+        path: "AGENTS.md".to_owned(),
+        rule_scope: Some("workspace"),
+        load_reason: "turn_start",
+        action: "loaded",
+        omission_reason: None,
+        bytes: Some(10),
+        observed_bytes: None,
+        revision: Some("00".repeat(32)),
+    })
+}
+
+#[test]
+fn an_instruction_file_event_goes_out_as_a_log_record_and_adds_no_span_or_metric() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![context_rule(), context_rule()], SECOND);
+
+    assert_eq!(outgoing.logs.len(), 1);
+    assert_eq!(outgoing.logs[0].1, 2);
+    assert!(spans_of(&outgoing).is_empty());
+    assert!(outgoing.metrics.is_none(), "an event counts nothing");
+}
+
+#[test]
+fn events_are_not_sent_without_a_logs_endpoint() {
+    let mut exporter = Exporter::new(
+        Config {
+            logs_endpoint: None,
+            ..config()
+        },
+        0,
+    );
+
+    assert!(exporter.take(vec![context_rule()], SECOND).logs.is_empty());
 }

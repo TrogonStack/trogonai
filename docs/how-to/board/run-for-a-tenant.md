@@ -104,3 +104,6 @@ The gateway checks current grants and tenant membership on each request.
 
 The optional [protocol compatibility
 mount](/how-to/board/protocol-compatibility) can connect external clients.
+For SDK connector callbacks, run the
+[TypeScript mount and worker](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
+alongside the gateway.

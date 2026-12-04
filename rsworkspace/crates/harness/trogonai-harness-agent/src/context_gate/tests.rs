@@ -38,6 +38,7 @@ impl ContextProvider for RulesFor {
             return ProviderContext::default();
         }
         ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: Vec::new(),
             content: Some("the rules for src".to_owned()),
@@ -87,6 +88,7 @@ fn committing_retains_content_outside_initial_instructions() {
     let mut stable_prefix = vec![Message::system("the system prompt".to_owned())];
     let mut state = DeliveryState::default();
     let mut selected = ProviderContext {
+        rule_reports: Vec::new(),
         unavailable_sources: Vec::new(),
         source_stamps: Vec::new(),
         content: Some("the rules for src".to_owned()),
@@ -109,6 +111,7 @@ fn committing_nothing_adds_no_message() {
     let mut stable_prefix = Vec::new();
     let mut state = DeliveryState::default();
     let mut selected = ProviderContext {
+        rule_reports: Vec::new(),
         unavailable_sources: Vec::new(),
         source_stamps: Vec::new(),
         content: None,
@@ -129,6 +132,7 @@ fn committing_the_same_selection_twice_delivers_it_once() {
     let mut stable_prefix = Vec::new();
     let mut state = DeliveryState::default();
     let mut selected = ProviderContext {
+        rule_reports: Vec::new(),
         unavailable_sources: Vec::new(),
         source_stamps: Vec::new(),
         content: Some("the rules for src".to_owned()),

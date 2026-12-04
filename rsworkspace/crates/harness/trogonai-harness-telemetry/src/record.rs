@@ -54,18 +54,23 @@ pub enum TelemetryRecord {
     ToolCall(ToolCallRecord),
     /// One HTTP request a tool sent on the model's behalf settled.
     NetworkCall(NetworkCallRecord),
+    /// A project instruction file was put in front of the model, cut short,
+    /// or left out. An event inside a span, not a span of its own.
+    ContextRule(ContextRuleRecord),
 }
 
 impl TelemetryRecord {
-    /// Where the record's span sits.
+    /// Where the record's span sits, or `None` for an event, which has no
+    /// span of its own.
     #[must_use]
-    pub fn span(&self) -> &SpanPosition {
+    pub fn span(&self) -> Option<&SpanPosition> {
         match self {
-            Self::TurnStarted(record) => &record.span,
-            Self::TurnFinished(record) => &record.span,
-            Self::ModelCall(record) => &record.span,
-            Self::ToolCall(record) => &record.span,
-            Self::NetworkCall(record) => &record.span,
+            Self::TurnStarted(record) => Some(&record.span),
+            Self::TurnFinished(record) => Some(&record.span),
+            Self::ModelCall(record) => Some(&record.span),
+            Self::ToolCall(record) => Some(&record.span),
+            Self::NetworkCall(record) => Some(&record.span),
+            Self::ContextRule(_) => None,
         }
     }
 }
@@ -193,6 +198,8 @@ pub enum ModelPurpose {
     Title,
     /// Reviewing a permission request.
     PermissionReview,
+    /// A web search answered by a model of its own.
+    WebSearch,
     /// Anything else.
     Auxiliary,
 }
@@ -207,6 +214,7 @@ impl ModelPurpose {
             Self::Vision => "vision",
             Self::Title => "title",
             Self::PermissionReview => "permission_review",
+            Self::WebSearch => "web_search",
             Self::Auxiliary => "auxiliary",
         }
     }
@@ -335,6 +343,114 @@ impl NetworkCallKind {
             Self::WebFetch => "web_fetch",
         }
     }
+}
+
+/// One project instruction file, and what became of it.
+///
+/// It carries the file's path relative to the workspace (or to home, for the
+/// user's own file), never an absolute one: an absolute path names the person
+/// whose machine it is, and telemetry leaves the machine. It never carries
+/// the file's text; the revision says which version was seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextRuleRecord {
+    /// The span the event belongs to: the turn's.
+    pub within: SpanContext,
+    /// Where it happened.
+    pub scope: TelemetryScope,
+    /// When.
+    pub at: SystemTime,
+    /// The file, relative to the workspace, or `~/` for one under home.
+    pub path: String,
+    /// Which rules the file holds, when that was known.
+    pub rule_scope: Option<ContextRuleScope>,
+    /// Why it was looked for.
+    pub load_reason: ContextRuleLoadReason,
+    /// What became of it.
+    pub action: ContextRuleAction,
+}
+
+/// Which rules an instruction file holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextRuleScope {
+    /// The user's own, for every project.
+    Global,
+    /// A directory above the workspace.
+    Ancestor,
+    /// The workspace's own.
+    Workspace,
+    /// A directory inside the workspace, applying below it.
+    Subtree,
+}
+
+/// Why an instruction file was looked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextRuleLoadReason {
+    /// The context gathered before the turn's first request.
+    TurnStart,
+    /// A tool call was about a path under the file's directory.
+    ToolTarget,
+}
+
+/// What became of an instruction file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextRuleAction {
+    /// Shown to the model whole.
+    Loaded {
+        /// The bytes shown.
+        bytes: u64,
+        /// The SHA-256 of what was admitted, as lowercase hex.
+        revision: String,
+    },
+    /// Shown to the model cut short.
+    Truncated {
+        /// The bytes shown.
+        bytes: u64,
+        /// The bytes the file held.
+        observed_bytes: u64,
+        /// The SHA-256 of what was admitted, as lowercase hex.
+        revision: String,
+    },
+    /// Not shown, for the reason given.
+    Omitted(ContextRuleOmission),
+}
+
+impl ContextRuleAction {
+    /// A file shown to the model: cut short when `observed_bytes` says it
+    /// held more than was shown, whole otherwise.
+    #[must_use]
+    pub const fn shown(bytes: u64, revision: String, observed_bytes: Option<u64>) -> Self {
+        match observed_bytes {
+            Some(observed_bytes) => Self::Truncated {
+                bytes,
+                observed_bytes,
+                revision,
+            },
+            None => Self::Loaded { bytes, revision },
+        }
+    }
+}
+
+/// Why an instruction file was left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextRuleOmission {
+    /// The host would not say where home is.
+    HomeUnavailable,
+    /// The project is not below home.
+    HomeOutsideWorkspace,
+    /// The path resolved somewhere the runtime will not read.
+    UnsafeTarget,
+    /// The file would not read.
+    Unreadable,
+    /// The file is longer than one may be.
+    Oversized,
+    /// The entry is not a plain file.
+    NonRegular,
+    /// The entry is a symlink.
+    Symlink,
+    /// More candidates than may be selected.
+    SelectionCap,
+    /// Over the total byte budget.
+    TotalLimit,
 }
 
 /// Where a tool comes from.

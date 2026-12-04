@@ -1,14 +1,13 @@
 //! The machine's own clocks.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, PoisonError};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant, SystemTime};
 
 use trogonai_harness_host::{Clock, Timer};
-
-mod constants;
-use constants::SLEEP_SLICE;
 
 /// Wall-clock time from the operating system, and monotonic time from a start
 /// this clock remembers.
@@ -45,46 +44,158 @@ impl Clock for SystemClock {
     }
 }
 
-/// A timer that sleeps in slices, yielding the executor between them.
+/// A timer whose sleeps are woken by a thread of its own.
 ///
-/// Mirrors `io.sleep`, which is `std.Thread.sleep` behind an ambient `std.Io`.
-/// Sleeping the whole duration in one call would be the direct translation, and
-/// it is wrong for every caller that races a sleep against another future: the
-/// raced operation is polled once, and if it is waiting on a thread of its own
-/// it is never polled again, so the sleep always wins and the operation is
-/// reported as having missed a deadline it actually met. Yielding between
-/// slices is what lets that thread's answer be collected. This still occupies
-/// the calling thread for a slice at a time, so a runtime with a native timer
-/// should supply its own implementation.
+/// A sleep registers its deadline with one shared timer thread and returns
+/// `Pending`; that thread waits for the earliest deadline it holds and wakes the
+/// sleeper once it passes. Nothing occupies the polling thread meanwhile, so a
+/// sleep raced against another future leaves the executor free to collect
+/// that future's answer, and a sleep dropped before it fires is forgotten.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BlockingTimer;
 
 #[async_trait::async_trait]
 impl Timer for BlockingTimer {
     async fn sleep(&self, duration: Duration) {
-        let deadline = Instant::now() + duration;
-        loop {
-            YieldOnce(false).await;
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return;
-            };
-            std::thread::sleep(remaining.min(SLEEP_SLICE));
+        Sleep {
+            deadline: Instant::now() + duration,
+            alarm: None,
+        }
+        .await;
+    }
+}
+
+/// One sleep until `deadline`.
+struct Sleep {
+    deadline: Instant,
+    alarm: Option<(u64, Arc<Alarm>)>,
+}
+
+impl Future for Sleep {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if Instant::now() >= self.deadline {
+            return Poll::Ready(());
+        }
+        if let Some((_, alarm)) = &self.alarm {
+            return alarm.poll(cx.waker());
+        }
+        let alarm = Arc::new(Alarm(Mutex::new(Some(cx.waker().clone()))));
+        let key = alarms().set(self.deadline, Arc::clone(&alarm));
+        self.alarm = Some((key, alarm));
+        Poll::Pending
+    }
+}
+
+impl Drop for Sleep {
+    fn drop(&mut self) {
+        if let Some((key, _)) = self.alarm.take() {
+            alarms().forget(self.deadline, key);
         }
     }
 }
 
-struct YieldOnce(bool);
+/// Who to wake when a sleep's deadline passes; `None` once it has.
+struct Alarm(Mutex<Option<Waker>>);
 
-impl Future for YieldOnce {
-    type Output = ();
+impl Alarm {
+    fn poll(&self, waker: &Waker) -> Poll<()> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match &mut *held {
+            None => Poll::Ready(()),
+            Some(held) => {
+                held.clone_from(waker);
+                Poll::Pending
+            }
+        }
+    }
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        if self.0 {
-            Poll::Ready(())
-        } else {
-            self.0 = true;
-            cx.waker().wake_by_ref();
-            Poll::Pending
+    fn ring(&self) {
+        let waker = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+/// Every pending sleep, by deadline, and the thread that rings them.
+struct Alarms {
+    pending: Mutex<Pending>,
+    changed: Condvar,
+}
+
+struct Pending {
+    next_key: u64,
+    by_deadline: BTreeMap<(Instant, u64), Arc<Alarm>>,
+}
+
+static ALARMS: Alarms = Alarms {
+    pending: Mutex::new(Pending {
+        next_key: 0,
+        by_deadline: BTreeMap::new(),
+    }),
+    changed: Condvar::new(),
+};
+
+fn alarms() -> &'static Alarms {
+    static RINGER: Once = Once::new();
+    RINGER.call_once(|| {
+        std::thread::Builder::new()
+            .name("timer".to_owned())
+            .spawn(|| ALARMS.ring_forever())
+            .expect("the timer thread starts");
+    });
+    &ALARMS
+}
+
+impl Alarms {
+    fn lock(&self) -> MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, deadline: Instant, alarm: Arc<Alarm>) -> u64 {
+        let mut pending = self.lock();
+        let key = pending.next_key;
+        pending.next_key += 1;
+        pending.by_deadline.insert((deadline, key), alarm);
+        let earliest = pending
+            .by_deadline
+            .first_key_value()
+            .is_some_and(|(first, _)| *first == (deadline, key));
+        drop(pending);
+        if earliest {
+            self.changed.notify_one();
+        }
+        key
+    }
+
+    fn forget(&self, deadline: Instant, key: u64) {
+        self.lock().by_deadline.remove(&(deadline, key));
+    }
+
+    fn ring_forever(&self) {
+        let mut pending = self.lock();
+        loop {
+            let now = Instant::now();
+            let later = pending.by_deadline.split_off(&(now, u64::MAX));
+            let due = std::mem::replace(&mut pending.by_deadline, later);
+            if !due.is_empty() {
+                drop(pending);
+                due.values().for_each(|alarm| alarm.ring());
+                pending = self.lock();
+                continue;
+            }
+            pending = match pending.by_deadline.first_key_value() {
+                Some(((deadline, _), _)) => {
+                    let wait = deadline.saturating_duration_since(now);
+                    self.changed
+                        .wait_timeout(pending, wait)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+                None => self.changed.wait(pending).unwrap_or_else(PoisonError::into_inner),
+            };
         }
     }
 }

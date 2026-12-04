@@ -617,6 +617,42 @@ pub trait DynamicToolCatalog {
         access: Access<'_>,
         cancel: Option<&CancelToken>,
     ) -> Result<Option<ToolSchemaResult>, RuntimeError>;
+
+    /// The reachable tools `name` most resembles, best first, for a caller
+    /// that asked for a tool by a name nothing has.
+    ///
+    /// Nothing named here is selected for the model. A catalogue with no
+    /// directory to look in names nothing.
+    async fn nearest(&self, name: &str, access: Access<'_>) -> Vec<String> {
+        let _ = (name, access);
+        Vec::new()
+    }
+}
+
+/// The reachable tools in `directory` that `name` most resembles, best first.
+///
+/// A guess is usually the right words joined the wrong way, often a tool's
+/// name without its `mcp_<server>_` prefix, so it is searched for as words.
+/// The directory answers within `access` and selects nothing, so this names
+/// nothing a search would not, and costs the model's context nothing.
+pub async fn nearest_tools(directory: &dyn DynamicToolDirectory, name: &str, access: Access<'_>) -> Vec<String> {
+    // Every tool's name starts with `mcp`, so that word tells none apart.
+    // A query with no words, or too long to prepare, matches everything.
+    let words = name
+        .strip_prefix("mcp")
+        .unwrap_or(name)
+        .trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    if words.is_empty() || words.len() > constants::LONGEST_GUESS_BYTES {
+        return Vec::new();
+    }
+    let search = DirectorySearch {
+        text: words,
+        server: None,
+        limit: constants::NEAREST_TOOLS,
+        detail: SearchDetail::Name,
+    };
+    let found = directory.search(search, access).await.unwrap_or_default();
+    found.into_iter().map(|tool| tool.name).collect()
 }
 
 /// One MCP server, as a program browsing the catalogue sees it.
@@ -812,6 +848,9 @@ pub fn stale_definition_output(name: &str) -> String {
         "MCP tool definition changed or removed since it was advertised: {name}. Nothing was executed. Use capability_search and mcp_select_tool to load the current definition before calling it again."
     )
 }
+
+/// Limits on answering a request for a tool name nothing is registered under.
+pub mod constants;
 
 #[cfg(test)]
 mod tests;

@@ -42,6 +42,7 @@ uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 log = { version = "=0.4.32", features = ["std"] }
+rcgen = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = { workspace = true, features = ["log"] }

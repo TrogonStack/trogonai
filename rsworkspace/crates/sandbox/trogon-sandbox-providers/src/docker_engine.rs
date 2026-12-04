@@ -6,6 +6,14 @@ use crate::{
 
 #[async_trait]
 pub trait DockerEngine: Send + Sync {
+    /// Makes sure the daemon has `image`, pulling it when it does not.
+    ///
+    /// The Engine API never pulls on a create. Only callers that have already decided the image may run
+    /// (admission and policy happen before the worker is asked to create anything) should call this,
+    /// because it fetches from a registry. The default does nothing.
+    async fn ensure_image(&self, _image: &str) -> Result<(), DockerError> {
+        Ok(())
+    }
     async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError>;
     async fn inspect(&self, container_id: &str) -> Result<InspectStatus, DockerError>;
     /// Kills one container by id. A container that is gone or no longer running is not an error.

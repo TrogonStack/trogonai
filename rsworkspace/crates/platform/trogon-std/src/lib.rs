@@ -74,6 +74,6 @@ pub use log_capture::{CapturedEvent, CapturedEvents};
 pub use secret_string::{EmptySecretError, SecretString};
 pub use time::{EpochClock, GetElapsed, GetNow, SystemClock};
 #[cfg(feature = "tls")]
-pub use tls::install_default_crypto_provider;
+pub use tls::{install_default_crypto_provider, post_quantum_preferred_provider};
 #[cfg(feature = "uuid")]
 pub use uuid::{NowV7, UuidV7Generator};

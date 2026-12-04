@@ -3,19 +3,21 @@ use acp_nats::nats::AcpStream;
 /// The agent to launch, as a command line or Zed `agent_servers` JSON.
 pub const ENV_AGENT: &str = "ACP_HOST_AGENT";
 
-/// The ACP streams the host creates: the ones the JetStream prompt path cannot
-/// run without. `Bridge::prompt` publishes each prompt into `COMMANDS` and
-/// waits on a consumer of `RESPONSES`; the host's agent side consumes
-/// `COMMANDS` and answers into `RESPONSES`.
+/// The ACP streams the host creates: the ones its agent's traffic cannot do
+/// without. `Bridge::prompt` publishes each prompt into `COMMANDS` and waits on
+/// a consumer of `RESPONSES`; the host's agent side consumes `COMMANDS` and
+/// answers into `RESPONSES`. The agent stores each `session/update` in
+/// `CLIENT_OPS`, which client bridges read, so updates sent while NATS
+/// restarts are not lost.
 ///
-/// The other ACP streams are deliberately left alone. `GLOBAL`, `GLOBAL_EXT`
-/// and `CLIENT_OPS` capture subjects that are also used for core request/reply
-/// (`initialize`, `session/new`, `session/request_permission`, `fs/*`). When a
-/// stream captures a request's subject, JetStream answers that request with
-/// its publish acknowledgement before the real responder can, and the
-/// requester takes the acknowledgement as the reply. Creating them here would
-/// break every one of those calls, so they stay for whoever owns that design.
-pub const HOST_STREAMS: [AcpStream; 2] = [AcpStream::Commands, AcpStream::Responses];
+/// `GLOBAL` and `GLOBAL_EXT` are deliberately left alone. They capture
+/// subjects that are also used for core request/reply (`initialize`,
+/// `session/new`). When a stream captures a request's subject, JetStream
+/// answers that request with its publish acknowledgement before the real
+/// responder can, and the requester takes the acknowledgement as the reply.
+/// Creating them here would break every one of those calls, so they stay for
+/// whoever owns that design.
+pub const HOST_STREAMS: [AcpStream; 3] = [AcpStream::Commands, AcpStream::Responses, AcpStream::ClientOps];
 
 /// The protocol version the host initializes its child with when no client has
 /// said which it wants: before any client has initialized since the host

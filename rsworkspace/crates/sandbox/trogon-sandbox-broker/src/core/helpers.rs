@@ -5,7 +5,8 @@ use super::*;
 
 /// `Nats-Msg-Id` of a lease's `lease_released` event. A lease is released
 /// once, so every publish of its event, a retry or a reconciler's re-announce
-/// included, carries the same id and dedupes as one message.
+/// included, carries the same id, and the lease release stream keeps one
+/// within its duplicate window.
 pub fn lease_released_msg_id(lease_id: &LeaseId) -> String {
     format!("lease_released.{}", lease_id.as_str())
 }

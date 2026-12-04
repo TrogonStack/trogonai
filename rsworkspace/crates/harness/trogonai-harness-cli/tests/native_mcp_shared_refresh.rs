@@ -2,7 +2,7 @@
 
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -23,16 +23,20 @@ use terminal_acceptance_tests::private_modes;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
+#[path = "support/fixture_server.rs"]
+mod fixture_server;
+use fixture_server::FixtureServer;
+
 struct Fixture {
-    child: Child,
-    base: String,
+    server: FixtureServer,
     wire: PathBuf,
 }
 
 impl Fixture {
     fn start(home: &Path, isolate_session_writes: bool) -> Self {
         let wire = home.join("refresh-wire.internal.trogonai.md");
-        let mut child = Command::new("/usr/bin/python3")
+        let mut command = Command::new("/usr/bin/python3");
+        command
             .args(["-I", "-S"])
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_refresh_server.py"))
             .arg(&wire)
@@ -41,19 +45,15 @@ impl Fixture {
             } else {
                 "concurrent"
             })
-            .env_clear()
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut base = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut base)
-            .unwrap();
+            .env_clear();
         Self {
-            child,
-            base: base.trim().to_owned(),
+            server: FixtureServer::start(command),
             wire,
         }
+    }
+
+    fn base(&self) -> &str {
+        &self.server.base
     }
 
     fn frames(&self) -> Vec<Value> {
@@ -73,7 +73,7 @@ impl Fixture {
     }
 
     fn release_gate(&self, path: &str) {
-        let authority = self.base.strip_prefix("http://").unwrap();
+        let authority = self.base().strip_prefix("http://").unwrap();
         let mut stream = TcpStream::connect(authority).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         write!(
@@ -84,13 +84,6 @@ impl Fixture {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         assert!(response.contains("200"));
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
@@ -296,9 +289,9 @@ fn native_refresh_scenario(mutation: Option<&str>) {
     let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     settings["provider"] = json!("pty");
     settings["models"] = json!({"pty":"pty/model"});
-    settings["providers"] = json!({"pty":{"protocol":"openai-chat-completions","base_url":format!("{}/v1",fixture.base),"auth":{"type":"none"},"tool_choice_mode":"send"}});
+    settings["providers"] = json!({"pty":{"protocol":"openai-chat-completions","base_url":format!("{}/v1",fixture.base()),"auth":{"type":"none"},"tool_choice_mode":"send"}});
     std::fs::write(path, settings.to_string()).unwrap();
-    configure(profile.home(), &fixture.base);
+    configure(profile.home(), &fixture.base());
     let mut a = Product::start(profile.home(), "first");
     wait_until(|| fixture.frames().iter().any(|frame| frame["method"] == "token"));
     let mut b = Product::start(profile.home(), "second");
@@ -327,7 +320,7 @@ fn native_refresh_scenario(mutation: Option<&str>) {
             .env("TROGONAI_AGENT_REFRESH_MUTATION_MODE", mutation)
             .env(
                 "TROGONAI_AGENT_REFRESH_MUTATION_ENDPOINT",
-                format!("{}/mcp", fixture.base),
+                format!("{}/mcp", fixture.base()),
             )
             .output()
             .unwrap();

@@ -1296,7 +1296,9 @@ pub fn mock_stream_info_with_retention(retention: stream::RetentionPolicy) -> st
     info
 }
 
-fn mock_stream_info(messages: u64, last_sequence: u64) -> stream::Info {
+/// A stream's info holding `messages` messages, the last at `last_sequence`
+/// (the first at 1, or 0 when it holds none).
+pub fn mock_stream_info(messages: u64, last_sequence: u64) -> stream::Info {
     let first_sequence = if messages == 0 { 0 } else { 1 };
     serde_json::from_value(serde_json::json!({
         "config": {

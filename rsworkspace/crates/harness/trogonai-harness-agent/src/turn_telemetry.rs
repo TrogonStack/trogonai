@@ -10,7 +10,7 @@
 //! Records leave synchronously. The sink decides whether to buffer, export or
 //! drop; the turn never waits on it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -18,13 +18,15 @@ use std::time::{Duration, SystemTime};
 
 use trogonai_harness_host::{Clock, Entropy, TraceContext};
 use trogonai_harness_telemetry::{
-    ModelCallFailure, ModelCallRecord, ModelPurpose as SpanPurpose, NetworkCallKind, NetworkCallRecord, SpanContext,
-    SpanMint, SpanPosition, TelemetryRecord, TelemetryScope, TelemetrySink, ToolCallRecord, ToolKind, ToolOutcome,
-    TraceState, TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, ContextRuleRecord, ModelCallFailure,
+    ModelCallRecord, ModelPurpose as SpanPurpose, NetworkCallKind, NetworkCallRecord, SpanContext, SpanMint,
+    SpanPosition, TelemetryRecord, TelemetryScope, TelemetrySink, ToolCallRecord, ToolKind, ToolOutcome, TraceState,
+    TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
 };
 use trogonai_harness_types::web::{ToolNetworkCall, ToolNetworkCallKind};
 use trogonai_harness_types::{ProviderUsage, SessionId, ToolCall, ToolCallId};
 
+use crate::context_rule_report::ContextRuleReport;
 use crate::finalization::PromptOutcome;
 use crate::observation::ModelPurpose;
 
@@ -102,6 +104,7 @@ impl SessionTelemetry {
             finished: AtomicBool::new(false),
             tools: Mutex::new(HashMap::new()),
             reported: Mutex::new(HashMap::new()),
+            omitted_rules: Mutex::new(HashSet::new()),
         }
     }
 
@@ -132,6 +135,7 @@ impl SessionTelemetry {
             finished: AtomicBool::new(false),
             tools: Mutex::new(HashMap::new()),
             reported: Mutex::new(HashMap::new()),
+            omitted_rules: Mutex::new(HashSet::new()),
         }
     }
 }
@@ -213,6 +217,8 @@ pub struct TurnTelemetry {
     /// Each finished call and its span, so a request it sent that is written
     /// down after it ended still hangs under it.
     reported: Mutex<HashMap<ToolCallId, SpanContext>>,
+    /// The instruction files already reported left out this turn, and why.
+    omitted_rules: Mutex<HashSet<(String, ContextRuleOmission)>>,
 }
 
 /// The value behind `lock`, even when a panic elsewhere poisoned it: a span
@@ -284,6 +290,10 @@ impl TurnTelemetry {
         } else {
             self.child(mint.child_of(&self.span.context))
         };
+        self.record_model_call(span, call);
+    }
+
+    fn record_model_call(&self, span: SpanPosition, call: FinishedModelCall<'_>) {
         self.sink.record(TelemetryRecord::ModelCall(Box::new(ModelCallRecord {
             span,
             scope: self.scope(call.context),
@@ -353,17 +363,46 @@ impl TurnTelemetry {
 
     /// Reports one HTTP request the tool call `call` sent on the model's
     /// behalf, as a span under that call's whether or not the call has ended.
+    ///
+    /// A request a model answered and reported usage for, such as a search
+    /// worker's, is also a model request: it is reported as one too, beside
+    /// the network span, so its tokens count with every other model's. A
+    /// search's model is a web-search request; any other is auxiliary.
     pub(crate) fn network_call(&self, call: &ToolCallId, sent: &ToolNetworkCall, context: TraceContext) {
         // One lock at a time: `tool_finished` takes these in the other order.
         let open = held(&self.tools).get(call).map(|open| open.span);
         let parent = open
             .or_else(|| held(&self.reported).get(call).copied())
             .unwrap_or(self.span.context);
+        let mint = SpanMint::new(&*self.entropy);
+        let under_call = |context: SpanContext| SpanPosition {
+            context,
+            parent: Some(parent.span_id),
+        };
+        if let (Some(model), Some(usage)) = (sent.model.as_deref(), sent.usage) {
+            self.record_model_call(
+                under_call(mint.child_of(&parent)),
+                FinishedModelCall {
+                    context,
+                    purpose: match sent.kind {
+                        ToolNetworkCallKind::WebSearch => ModelPurpose::WebSearch,
+                        ToolNetworkCallKind::WebFetch => ModelPurpose::Auxiliary,
+                    },
+                    attempt: NonZeroU32::MIN,
+                    provider: None,
+                    model,
+                    started_at: sent.started_at,
+                    duration: sent.duration,
+                    first_output_at: None,
+                    response_id: None,
+                    usage: Some(usage.into()),
+                    finish_reason: sent.stop_reason.as_deref(),
+                    failure: None,
+                },
+            );
+        }
         self.sink.record(TelemetryRecord::NetworkCall(NetworkCallRecord {
-            span: SpanPosition {
-                context: SpanMint::new(&*self.entropy).child_of(&parent),
-                parent: Some(parent.span_id),
-            },
+            span: under_call(mint.child_of(&parent)),
             scope: self.scope(context),
             started_at: sent.started_at,
             duration: sent.duration,
@@ -374,6 +413,42 @@ impl TurnTelemetry {
             status: sent.status,
             failure: sent.failure.as_deref().and_then(NetworkCallRecord::failure_name),
         }));
+    }
+
+    /// Reports what became of each instruction file a gather looked at, as
+    /// events on the turn's span.
+    ///
+    /// A file left out is reported once a turn: every later step that asks
+    /// about the same directory finds it left out again, and repeating that
+    /// says nothing new.
+    pub(crate) fn context_rules(
+        &self,
+        reports: &[ContextRuleReport],
+        load_reason: ContextRuleLoadReason,
+        context: TraceContext,
+    ) {
+        if self.detached {
+            return;
+        }
+        let at = self.clock.now();
+        let scope = self.scope(context);
+        let mut omitted = held(&self.omitted_rules);
+        for report in reports {
+            if let ContextRuleAction::Omitted(reason) = report.action
+                && !omitted.insert((report.source.clone(), reason))
+            {
+                continue;
+            }
+            self.sink.record(TelemetryRecord::ContextRule(ContextRuleRecord {
+                within: self.span.context,
+                scope: scope.clone(),
+                at,
+                path: report.path.clone(),
+                rule_scope: report.scope,
+                load_reason,
+                action: report.action.clone(),
+            }));
+        }
     }
 
     const fn child(&self, context: SpanContext) -> SpanPosition {
@@ -471,10 +546,8 @@ const fn span_purpose(purpose: ModelPurpose) -> SpanPurpose {
         ModelPurpose::Vision => SpanPurpose::Vision,
         ModelPurpose::Title => SpanPurpose::Title,
         ModelPurpose::PermissionReview => SpanPurpose::PermissionReview,
-        // The telemetry contract has no web-search purpose yet, and a search
-        // worker's request reaches the turn as a tool's network call rather
-        // than through a gateway step, so nothing reports one here today.
-        ModelPurpose::Auxiliary | ModelPurpose::WebSearch => SpanPurpose::Auxiliary,
+        ModelPurpose::WebSearch => SpanPurpose::WebSearch,
+        ModelPurpose::Auxiliary => SpanPurpose::Auxiliary,
     }
 }
 

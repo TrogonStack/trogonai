@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use async_nats::jetstream;
 use chrono::{Datelike, Utc};
-use trogon_sandbox_broker::quota::{NatsKvQuotaStore, QuotaRecord, QuotaStore, SnapshotUsage, quota_kv_key_for_month};
+use trogon_sandbox_broker::quota::{
+    NatsKvQuotaStore, QuotaRecord, QuotaStore, SnapshotCaps, SnapshotUsage, quota_kv_key_for_month,
+};
 use trogon_sandbox_broker::snapshot_tracker::{InMemoryLiveSnapshotStore, account_snapshot_published};
 use trogon_sandbox_contract::SnapshotReceipt;
 use trogon_sandbox_contract::{
@@ -73,7 +75,7 @@ async fn refused_legacy_usage_survives_monthly_expiry_and_fresh_broker_handles()
     original.kv.put(&key, serde_json::to_vec(&legacy)?.into()).await?;
     let live = InMemoryLiveSnapshotStore::new();
     assert!(matches!(
-        account_snapshot_published(live.as_ref(), original.as_ref(), &event).await,
+        account_snapshot_published(live.as_ref(), original.as_ref(), &event, SnapshotCaps::default()).await,
         SnapshotAccountingResponse::Refused {
             reason: SnapshotAccountingRefusal::LegacyUnconfirmed
         }
@@ -93,7 +95,7 @@ async fn refused_legacy_usage_survives_monthly_expiry_and_fresh_broker_handles()
     drop(store);
     drop(original);
     let reopened = quota_handle(server.fresh_client().await).await?;
-    let response = account_snapshot_published(live.as_ref(), reopened.as_ref(), &event).await;
+    let response = account_snapshot_published(live.as_ref(), reopened.as_ref(), &event, SnapshotCaps::default()).await;
     assert!(
         matches!(
             response,

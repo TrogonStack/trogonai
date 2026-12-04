@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{Context as JetStream, context::PublishErrorKind, message::PublishMessage, stream};
+use board_domain::{board::Principal, thread::ActorProfile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -40,6 +41,8 @@ pub struct NewSchema {
 pub struct DataSchema {
     pub definition: NewSchema,
     pub registered_by: Option<String>,
+    pub registered_principal: Option<Principal>,
+    pub registered_profile: Option<ActorProfile>,
     pub registered_at_ms: Option<u64>,
 }
 
@@ -91,6 +94,10 @@ pub enum BoardSchemaError {
 struct RegisteredSchema {
     definition: NewSchema,
     actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    principal: Option<Principal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<ActorProfile>,
     at_ms: u64,
 }
 
@@ -99,6 +106,8 @@ impl From<RegisteredSchema> for DataSchema {
         Self {
             definition: record.definition,
             registered_by: Some(record.actor),
+            registered_principal: record.principal,
+            registered_profile: record.profile,
             registered_at_ms: Some(record.at_ms),
         }
     }
@@ -181,6 +190,33 @@ impl BoardSchemas {
     }
 
     pub async fn register(&self, board: &str, actor: &str, definition: NewSchema) -> Result<SchemaRegistration> {
+        self.register_with_creator(board, actor, None, None, definition).await
+    }
+
+    pub async fn register_as(
+        &self,
+        board: &str,
+        caller: &crate::access::Caller,
+        definition: NewSchema,
+    ) -> Result<SchemaRegistration> {
+        self.register_with_creator(
+            board,
+            &caller.actor(),
+            Some(&caller.access.principal),
+            caller.actor_profile(),
+            definition,
+        )
+        .await
+    }
+
+    async fn register_with_creator(
+        &self,
+        board: &str,
+        actor: &str,
+        principal: Option<&Principal>,
+        profile: Option<ActorProfile>,
+        definition: NewSchema,
+    ) -> Result<SchemaRegistration> {
         let subject = board_subject(board)?;
         ensure!(!actor.is_empty(), crate::InvalidRequest("invalid schema actor"));
         ensure!(
@@ -230,6 +266,8 @@ impl BoardSchemas {
             let record = RegisteredSchema {
                 definition: definition.clone(),
                 actor: actor.to_owned(),
+                principal: principal.cloned(),
+                profile: profile.clone(),
                 at_ms: u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?,
             };
             let publish = PublishMessage::build()
@@ -370,6 +408,8 @@ fn built_ins() -> Result<[DataSchema; 2]> {
             schema,
         },
         registered_by: None,
+        registered_principal: None,
+        registered_profile: None,
         registered_at_ms: None,
     }))
 }

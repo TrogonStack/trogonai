@@ -146,12 +146,15 @@ impl Schemas {
     pub(crate) async fn check_action(&self, action: &ThreadAction) -> Result<()> {
         match action {
             ThreadAction::Post { content, .. }
+            | ThreadAction::PostWithSync { content, .. }
             | ThreadAction::CreateTask { content, .. }
             | ThreadAction::StartVercelTask {
                 root: Some(board_domain::thread::VercelTaskRoot { content, .. }),
                 ..
             }
             | ThreadAction::Reply { content, .. }
+            | ThreadAction::ImportConnectorRoot { content, .. }
+            | ThreadAction::ImportConnectorReply { content, .. }
             | ThreadAction::EditTaskRoot { content, .. }
             | ThreadAction::Edit { content, .. } => {
                 for block in &content.blocks {

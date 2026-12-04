@@ -15,8 +15,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use async_nats::{Client, Request, RequestErrorKind, jetstream};
-use bytes::Bytes;
+use async_nats::{Client, jetstream};
 use futures::StreamExt;
 use prometheus::Registry as MetricsRegistry;
 use tokio::process::Command;
@@ -24,7 +23,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_broker::quota::NatsKvQuotaStore;
+use trogon_sandbox_broker::quota::{NatsKvQuotaStore, SnapshotCaps};
 use trogon_sandbox_broker::snapshot_tracker::{NatsKvLiveSnapshotStore, account_snapshot_published};
 use trogon_sandbox_contract::{
     ArtifactType, Digest, LeaseId, LeaseReleased, LeaseReleasedReason, OciArtifactRef, SnapshotExportError,
@@ -141,7 +140,7 @@ async fn accounting_fixture(nats: Client) -> Boxed<AccountingFixture> {
             let Ok(event) = serde_json::from_slice::<SnapshotPublished>(&request.payload) else {
                 continue;
             };
-            let response = account_snapshot_published(live.as_ref(), &quota, &event).await;
+            let response = account_snapshot_published(live.as_ref(), &quota, &event, SnapshotCaps::default()).await;
             let (Some(reply), Ok(payload)) = (request.reply, serde_json::to_vec(&response)) else {
                 continue;
             };
@@ -247,26 +246,6 @@ impl Drop for RunningBuilder {
     }
 }
 
-/// Waits until a builder listens on `subject`, which a probe that nobody answers can tell from no listener at all.
-async fn wait_for_release_subscription(nats: &Client, subject: &str) -> TestResult {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let request = Request::new()
-                .payload(Bytes::from_static(b"{}"))
-                .timeout(Some(Duration::from_millis(50)));
-            match nats.send_request(subject.to_string(), request).await {
-                Err(error) if error.kind() == RequestErrorKind::TimedOut => return Ok(()),
-                Err(error) if error.kind() == RequestErrorKind::NoResponders => {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                other => return Err(format!("unexpected release subscription probe result: {other:?}")),
-            }
-        }
-    })
-    .await?
-    .map_err(Into::into)
-}
-
 fn release(parent: &Digest) -> Boxed<LeaseReleased> {
     Ok(LeaseReleased {
         lease_id: LeaseId::new("lease-end-to-end"),
@@ -319,7 +298,6 @@ async fn end_to_end_scenario() -> TestResult {
 
     let parent = Digest::new(format!("sha256:{}", "b".repeat(64)))?;
     let event = release(&parent)?;
-    wait_for_release_subscription(&nats, &lease_released(&event.lease_id)).await?;
     nats.publish(lease_released(&event.lease_id), serde_json::to_vec(&event)?.into())
         .await?;
 

@@ -8,13 +8,13 @@ use crate::decider::DeciderTransportError;
 use crate::request_body::RequestBody;
 use crate::request_filter::RequestScheme;
 
-struct Scripted {
+pub(super) struct Scripted {
     replies: Mutex<Vec<Result<Vec<u8>, DeciderTransportError>>>,
     seen: Mutex<Vec<RequestDecideRequest>>,
 }
 
 impl Scripted {
-    fn new(replies: Vec<Result<&str, DeciderTransportError>>) -> Arc<Self> {
+    pub(super) fn new(replies: Vec<Result<&str, DeciderTransportError>>) -> Arc<Self> {
         Arc::new(Self {
             replies: Mutex::new(
                 replies
@@ -27,7 +27,7 @@ impl Scripted {
         })
     }
 
-    fn seen(&self) -> Result<Vec<RequestDecideRequest>, Box<dyn std::error::Error>> {
+    pub(super) fn seen(&self) -> Result<Vec<RequestDecideRequest>, Box<dyn std::error::Error>> {
         Ok(self.seen.lock().map_err(|_| "seen poisoned")?.clone())
     }
 }
@@ -50,11 +50,11 @@ impl DeciderTransport for Scripted {
     }
 }
 
-fn decider(transport: Arc<Scripted>) -> RequestDecider {
+pub(super) fn decider(transport: Arc<Scripted>) -> RequestDecider {
     RequestDecider::new(LeaseId::new("lease-1".to_string()), transport, DeciderLimits::default())
 }
 
-async fn decide(
+pub(super) async fn decide(
     decider: &RequestDecider,
     headers: &[(String, String)],
     body: Option<&[u8]>,
@@ -77,7 +77,7 @@ async fn decide(
         .await)
 }
 
-fn headers() -> Vec<(String, String)> {
+pub(super) fn headers() -> Vec<(String, String)> {
     vec![
         ("Host".to_string(), "api.github.com".to_string()),
         ("Cookie".to_string(), "a=b".to_string()),
@@ -85,7 +85,7 @@ fn headers() -> Vec<(String, String)> {
     ]
 }
 
-fn status_of(decision: &RequestDecision) -> Result<(u16, String), Box<dyn std::error::Error>> {
+pub(super) fn status_of(decision: &RequestDecision) -> Result<(u16, String), Box<dyn std::error::Error>> {
     let RequestDecision::DenyWith(denial) = decision else {
         return Err(format!("expected a denial, got {decision:?}").into());
     };

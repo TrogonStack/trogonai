@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use trogonai_harness_telemetry::{
-    ModelCallFailure, ModelPurpose, NetworkCallKind, SpanContext, SpanPosition, TelemetryRecord, TelemetryScope,
-    TelemetrySink, ToolKind, ToolOutcome, TurnOutcome,
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, ContextRuleScope, ModelCallFailure, ModelPurpose,
+    NetworkCallKind, SpanContext, SpanPosition, TelemetryRecord, TelemetryScope, TelemetrySink, ToolKind, ToolOutcome,
+    TurnOutcome,
 };
 
 use crate::bindings::trogonstack::trogonai_telemetry::{sink, types};
@@ -87,6 +88,7 @@ const fn purpose_out(purpose: ModelPurpose) -> types::ModelPurpose {
         ModelPurpose::Vision => types::ModelPurpose::Vision,
         ModelPurpose::Title => types::ModelPurpose::Title,
         ModelPurpose::PermissionReview => types::ModelPurpose::PermissionReview,
+        ModelPurpose::WebSearch => types::ModelPurpose::WebSearch,
         ModelPurpose::Auxiliary => types::ModelPurpose::Auxiliary,
     }
 }
@@ -186,6 +188,56 @@ pub(crate) fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             kind: network_kind_out(call.kind),
             status: call.status,
             failure: call.failure.clone(),
+        }),
+        TelemetryRecord::ContextRule(rule) => types::TelemetryRecord::ContextRule(types::ContextRule {
+            within: context_out(rule.within),
+            scope: scope_out(&rule.scope),
+            at: unix_nanos(rule.at),
+            path: rule.path.clone(),
+            rule_scope: rule.rule_scope.map(rule_scope_out),
+            load_reason: match rule.load_reason {
+                ContextRuleLoadReason::TurnStart => types::ContextRuleLoadReason::TurnStart,
+                ContextRuleLoadReason::ToolTarget => types::ContextRuleLoadReason::ToolTarget,
+            },
+            action: rule_action_out(&rule.action),
+        }),
+    }
+}
+
+const fn rule_scope_out(scope: ContextRuleScope) -> types::ContextRuleScope {
+    match scope {
+        ContextRuleScope::Global => types::ContextRuleScope::Global,
+        ContextRuleScope::Ancestor => types::ContextRuleScope::Ancestor,
+        ContextRuleScope::Workspace => types::ContextRuleScope::Workspace,
+        ContextRuleScope::Subtree => types::ContextRuleScope::Subtree,
+    }
+}
+
+fn rule_action_out(action: &ContextRuleAction) -> types::ContextRuleAction {
+    match action {
+        ContextRuleAction::Loaded { bytes, revision } => types::ContextRuleAction::Loaded(types::ContextRuleLoaded {
+            bytes: *bytes,
+            revision: revision.clone(),
+        }),
+        ContextRuleAction::Truncated {
+            bytes,
+            observed_bytes,
+            revision,
+        } => types::ContextRuleAction::Truncated(types::ContextRuleTruncated {
+            bytes: *bytes,
+            observed_bytes: *observed_bytes,
+            revision: revision.clone(),
+        }),
+        ContextRuleAction::Omitted(reason) => types::ContextRuleAction::Omitted(match reason {
+            ContextRuleOmission::HomeUnavailable => types::ContextRuleOmission::HomeUnavailable,
+            ContextRuleOmission::HomeOutsideWorkspace => types::ContextRuleOmission::HomeOutsideWorkspace,
+            ContextRuleOmission::UnsafeTarget => types::ContextRuleOmission::UnsafeTarget,
+            ContextRuleOmission::Unreadable => types::ContextRuleOmission::Unreadable,
+            ContextRuleOmission::Oversized => types::ContextRuleOmission::Oversized,
+            ContextRuleOmission::NonRegular => types::ContextRuleOmission::NonRegular,
+            ContextRuleOmission::Symlink => types::ContextRuleOmission::Symlink,
+            ContextRuleOmission::SelectionCap => types::ContextRuleOmission::SelectionCap,
+            ContextRuleOmission::TotalLimit => types::ContextRuleOmission::TotalLimit,
         }),
     }
 }

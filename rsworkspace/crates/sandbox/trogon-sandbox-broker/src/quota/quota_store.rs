@@ -19,10 +19,6 @@ pub trait QuotaStore: Send + Sync {
         None
     }
 
-    /// The snapshot caps publications are checked against.
-    fn snapshot_caps(&self) -> SnapshotCaps {
-        SnapshotCaps::default()
-    }
     fn snapshot_store(&self) -> Option<Arc<SnapshotAccountingStore>> {
         None
     }
@@ -31,10 +27,11 @@ pub trait QuotaStore: Send + Sync {
         Ok(None)
     }
 
-    /// Charges a published snapshot to its tenant, checked against [`QuotaStore::snapshot_caps`].
+    /// Charges a published snapshot to its tenant, checked against `caps`.
     async fn confirm_snapshot_publication(
         &self,
         event: &SnapshotPublished,
+        caps: SnapshotCaps,
     ) -> Result<ConfirmedPublication, SnapshotAccountingRefusal> {
         let store = self.snapshot_store().ok_or(SnapshotAccountingRefusal::Backend)?;
         let legacy = if store.usage(&event.tenant).await?.is_none() {
@@ -44,7 +41,7 @@ pub trait QuotaStore: Send + Sync {
         } else {
             None
         };
-        store.apply_publication(event, self.snapshot_caps(), legacy).await
+        store.apply_publication(event, caps, legacy).await
     }
     async fn reserve_attempt(
         &self,

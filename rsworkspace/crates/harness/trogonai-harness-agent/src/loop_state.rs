@@ -480,7 +480,7 @@ impl SettledAttempt {
 ///
 /// These are the ones the opening state is computed from; the rest belong to the turn around
 /// the loop rather than to the loop.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TurnLoopStart<'a> {
     /// What this runtime was set up to do.
     pub config: &'a RuntimeConfig,
@@ -494,6 +494,8 @@ pub struct TurnLoopStart<'a> {
     pub stable_prefix: &'a [Message],
     /// The conversation the model is answering.
     pub history_messages: &'a [Message],
+    /// The notes check the opening started, when the agent keeps notes.
+    pub project_notes: Option<crate::project_notes::NotesCheck>,
 }
 
 /// Why a prompt loop could not be started.
@@ -533,6 +535,8 @@ pub struct TurnLoopState {
     pub silent_steps: SilentSteps,
     /// The reviews of its own work this turn has asked the model for.
     pub finish_review: FinishReview,
+    /// Whether this turn has kept the agent's notes up to date, when it keeps any.
+    pub project_notes: Option<crate::project_notes::NotesCheck>,
     /// The output cap selected by this turn's one empty length-limited retry.
     pub empty_length_retry_output_tokens: Option<std::num::NonZeroU32>,
     /// The request-local effort of the single resend of a cut-short reply.
@@ -563,6 +567,8 @@ pub struct TurnLoopState {
     /// The request body limit a size rejection taught this turn, for the
     /// model that refused it.
     pub request_byte_limit: Option<ModelRequestByteLimit>,
+    /// The phase of the run's time the model was last told about.
+    pub run_time_told: Option<crate::run_clock::RunPhase>,
 }
 
 /// A request body limit learned from a provider's size rejection, scoped to
@@ -613,6 +619,7 @@ impl TurnLoopState {
             turn_context,
             stable_prefix,
             history_messages,
+            project_notes,
         } = start;
         Self::validate_recovery(job)?;
         let pending_image_ids: Vec<usize> = job.images.iter().map(|attachment| attachment.id).collect();
@@ -648,6 +655,7 @@ impl TurnLoopState {
             authorization: job.route.authorization.clone(),
             silent_steps: SilentSteps::new(),
             finish_review: FinishReview::new(),
+            project_notes,
             empty_length_retry_output_tokens: None,
             length_resend: crate::request_shape::LengthResend::default(),
             current_step_index: 0,
@@ -676,6 +684,7 @@ impl TurnLoopState {
             latest_recovery_diagnostic: None,
             request_token_calibration: None,
             request_byte_limit: None,
+            run_time_told: None,
         })
     }
 
@@ -742,14 +751,16 @@ impl TurnLoopState {
 }
 
 pub use crate::constants::SUMMARIZE_WHAT_YOU_DID;
-use crate::constants::{FINISH_REVIEW_LIMIT, SILENT_STEP_RUN_BEFORE_SUMMARY};
+use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS, SILENT_STEP_RUN_BEFORE_SUMMARY};
 
 /// The reviews a turn asks for before it accepts the model's final answer.
 ///
 /// A model that stops at its first passing smoke test leaves the rest of the
 /// task undone, and a run with nobody watching has no one to say "continue".
 /// An answer that follows changes the model made is sent back for a check
-/// against the request. Its next answer ends the turn unless it changed
+/// against the request, once the turn has taken [`FINISH_REVIEW_MIN_STEPS`]
+/// steps: a shorter task has already checked what it changed, and a review only
+/// runs those checks again. Its next answer ends the turn unless it changed
 /// something again, and the asking stops after [`FINISH_REVIEW_LIMIT`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FinishReview {
@@ -778,9 +789,9 @@ impl FinishReview {
         self.changed |= wrote;
     }
 
-    /// Whether the answer goes back for a review, spending one.
-    pub const fn asks(&mut self) -> bool {
-        let asking = self.changed && self.asked < FINISH_REVIEW_LIMIT;
+    /// Whether the answer, given after `steps_taken` steps, goes back for a review, spending one.
+    pub const fn asks(&mut self, steps_taken: usize) -> bool {
+        let asking = self.changed && steps_taken >= FINISH_REVIEW_MIN_STEPS && self.asked < FINISH_REVIEW_LIMIT;
         if asking {
             self.asked += 1;
             self.changed = false;

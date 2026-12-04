@@ -93,7 +93,7 @@ async fn docker_start_failure_suppresses_caller_controlled_error_context() {
         let docker = docker_client_instance().await.unwrap();
         let inspected = docker.inspect_container(&diagnostics.name, None).await.unwrap();
         let config = inspected.config.unwrap();
-        assert_eq!(config.image.as_deref(), Some(diagnostics.image));
+        assert!(diagnostics.is_requested_image(config.image.as_deref()));
         assert_eq!(config.labels.unwrap().get(constants::LABEL), Some(&diagnostics.name));
         assert_eq!(
             inspected.name.as_deref(),

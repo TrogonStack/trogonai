@@ -127,6 +127,7 @@ async fn the_request_carries_lease_host_port_and_method_on_the_lease_subject() -
             host: host("api.example.com")?,
             port: port(443)?,
             method: Some(DecideMethod::Connect),
+            activity: None,
         }
     );
     Ok(())
@@ -462,7 +463,12 @@ async fn the_live_amender_updates_the_served_policy_and_publishes_it() -> TestRe
     let served = live.read().await.clone();
     assert_eq!(
         crate::policy::rule_host(&served, &host("api.example.com")?, 443),
-        crate::policy::Ruling::Allow(Some(trogon_sandbox_contract::DomainRuleAction::PassThrough))
+        crate::policy::Ruling::Allow(
+            Some(trogon_sandbox_contract::DomainRuleAction::PassThrough),
+            Box::new(trogon_sandbox_contract::EgressAllowance::DomainRule {
+                domain: "api.example.com:443".parse()?,
+            })
+        )
     );
     publisher.done.notified().await;
     assert_eq!(locked(&publisher.published).as_slice(), [served]);

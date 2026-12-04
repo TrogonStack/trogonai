@@ -7,7 +7,7 @@ use axum::{
         rejection::{JsonRejection, PathRejection},
     },
 };
-use board_domain::board::{Board, Permission};
+use board_domain::board::{Board, Permission, Principal};
 use board_runtime::{
     access::Caller,
     board_schemas::{BoardSchemaError, DataSchema, NewSchema},
@@ -16,7 +16,7 @@ use http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Number, Value};
 
-use super::{ReadError, Reads, authenticate_scoped, scope::Scope};
+use super::{ReadError, Reads, authenticate_scoped, identity::bound_actor_ref, scope::Scope};
 
 use crate::vercel_reads::constants::{
     SCHEMAS_INVALID_ID as INVALID_ID, SCHEMAS_INVALID_REQUEST as INVALID_REQUEST, SCHEMAS_UNAVAILABLE as UNAVAILABLE,
@@ -73,7 +73,15 @@ struct SchemaView {
     at: Option<String>,
 }
 
-fn view(schema: DataSchema) -> SchemaView {
+fn view(reads: &Reads, schema: DataSchema) -> SchemaView {
+    let workload = schema
+        .registered_principal
+        .as_ref()
+        .map(|principal| matches!(principal, Principal::Workload(_)));
+    let by = schema
+        .registered_by
+        .as_deref()
+        .map(|actor| bound_actor_ref(reads, actor, workload, schema.registered_profile.as_ref()).into_owned());
     SchemaView {
         id: schema.id(),
         built_in: schema.built_in(),
@@ -82,7 +90,7 @@ fn view(schema: DataSchema) -> SchemaView {
         version: schema.definition.version,
         description: schema.definition.description,
         schema: schema.definition.schema,
-        by: schema.registered_by,
+        by,
     }
 }
 
@@ -97,7 +105,7 @@ pub(super) async fn list(State(reads): State<Arc<Reads>>, headers: HeaderMap) ->
         .await
         .map_err(schema_error)?
         .into_iter()
-        .map(view)
+        .map(|schema| view(&reads, schema))
         .collect::<Vec<_>>();
     Ok(Json(crate::vercel_reads::wire::encode(
         crate::vercel_reads::wire::SchemasResponse { schemas },
@@ -120,7 +128,9 @@ pub(super) async fn detail(
         .await
         .map_err(schema_error)?;
     Ok(Json(crate::vercel_reads::wire::encode(
-        crate::vercel_reads::wire::SchemaResponse { schema: view(schema) },
+        crate::vercel_reads::wire::SchemaResponse {
+            schema: view(&reads, schema),
+        },
     )?))
 }
 
@@ -159,9 +169,9 @@ pub(super) async fn register(
         .gateway
         .store
         .board_schemas
-        .register(
+        .register_as(
             &reads.board,
-            &caller.actor(),
+            &caller,
             NewSchema {
                 name: body.name,
                 version,
@@ -175,7 +185,7 @@ pub(super) async fn register(
             _ => schema_error(error),
         })?;
     Ok(Json(super::wire::encode(super::wire::RegisteredSchemaResponse {
-        schema: view(schema.schema),
+        schema: view(&reads, schema.schema),
         created: schema.created,
     })?))
 }

@@ -317,6 +317,10 @@ fn spawn_shepherd_with_fixture_socket(
         command.env(DIAGNOSTICS_ENV, path);
     }
     diagnostic("spawn_entry", this_test_name);
+    command.env(
+        terminal_acceptance::AGENT_BINARY_ENV,
+        terminal_acceptance::agent_binary(),
+    );
     command.args([this_test_name, "--exact", "--nocapture"]);
     command.env(CHILD_MARKER_VAR, "1");
     command.env("HOME", home);
@@ -668,7 +672,7 @@ fn become_shepherd_and_hand_off() -> Box<dyn ForegroundChild> {
         let policy = std::env::var(terminal_acceptance::FIXTURE_SOCKET_POLICY_ENV).ok();
         terminal_acceptance::isolated_command_with_fixture_policy(&args, policy.as_deref())
     } else {
-        Command::new(env!("CARGO_BIN_EXE_trogonai-tui")).arg("tui")
+        Command::new(terminal_acceptance::agent_binary()).arg("tui")
     };
     let size = std::env::var("TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_SIZE")
         .map(|size| serde_json::from_str::<(u16, u16)>(&size).expect("fixture dimensions"))
@@ -2613,11 +2617,11 @@ fn assert_standalone_http_mcp_cleanup(completion_delay: Duration) {
     let mut command = {
         let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-tui"));
+        command.arg(terminal_acceptance::agent_binary());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = std::process::Command::new(terminal_acceptance::agent_binary());
     let mut child = command
         .args(["ask", "Return the controlled cleanup answer without executing tools."])
         .env_clear()
@@ -5106,7 +5110,7 @@ fn run_native_host_terminal_scenario(stop_while_running: bool, terminal_count: u
         .expect("a freshly created temp directory's path is absolute");
 
     let launcher = BuiltBinaryHostLauncher {
-        binary: PathBuf::from(env!("CARGO_BIN_EXE_trogonai-tui")),
+        binary: PathBuf::from(terminal_acceptance::agent_binary()),
         home: home.path().to_path_buf(),
         fail_accept: stop_while_running.then(|| home.path().join("stop-accepting")),
         spawned: Mutex::new(None),
@@ -5459,12 +5463,12 @@ impl trogonai_harness_host::HostLauncher for OwnedTerminalHostLauncher {
             command.args([
                 "-p",
                 &terminal_acceptance::sandbox_policy(&self.home),
-                env!("CARGO_BIN_EXE_trogonai-tui"),
+                &terminal_acceptance::agent_binary(),
             ]);
             command
         };
         #[cfg(not(target_os = "macos"))]
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+        let mut command = std::process::Command::new(terminal_acceptance::agent_binary());
         command
             .args(args)
             .env("HOME", &self.home)
@@ -6172,11 +6176,11 @@ fn trogonai_command(profile: &terminal_acceptance::Profile, args: &[&str]) -> st
     let mut command = {
         let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-tui"));
+        command.arg(terminal_acceptance::agent_binary());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = std::process::Command::new(terminal_acceptance::agent_binary());
     command
         .args(args)
         .env_clear()

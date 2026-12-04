@@ -392,12 +392,14 @@ async fn execute_resolved_call(
                     && let Some(registered) = machine.dispatcher.registry().get(&call.name)
                 {
                     let script = crate::script_run::ScriptRunTool::new(registered.as_ref(), machine, access);
-                    return execution_result_from_dispatch(
+                    let mut result = execution_result_from_dispatch(
                         machine
                             .dispatcher
                             .dispatch_tool_with_invocation(call, machine.context, &script, invocation)
                             .await,
                     );
+                    result.script_refusals = script.into_refusals();
+                    return result;
                 }
                 if let Some(tool) = scoped_tool {
                     return execution_result_from_dispatch(

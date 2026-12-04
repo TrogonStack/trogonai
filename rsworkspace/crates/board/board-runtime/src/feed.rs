@@ -858,6 +858,14 @@ impl Visibility {
                             && channel_access.contains(&Permission::Read)
                             && channel_access.contains(&Permission::Manage)
                     }
+                    BoardEvent::ConnectorSourceChanged(change) => {
+                        let board_access = board.resolve_board(caller).permissions;
+                        let channel_access = board.resolve(caller, change.binding().channel()).permissions;
+                        board_access.contains(&Permission::Read)
+                            && board_access.contains(&Permission::Manage)
+                            && channel_access.contains(&Permission::Read)
+                            && channel_access.contains(&Permission::Manage)
+                    }
                     BoardEvent::Granted(_)
                     | BoardEvent::GrantBundleCreated { .. }
                     | BoardEvent::GrantBundleUpdated { .. }

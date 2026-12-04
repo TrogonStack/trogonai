@@ -20,8 +20,9 @@ const MEMORY_MODULE: &str = r#"
   (core instance $mem (instantiate $mem_module))
 "#;
 
+#[allow(clippy::expect_used)]
 fn parse(text: &str) -> Vec<u8> {
-    wat::parse_str(text).unwrap_or_default()
+    wat::parse_str(text).expect("the guest fixture is valid WAT")
 }
 
 /// A guest whose `run` executes `body` and returns its `i32` (0 is success).
@@ -98,7 +99,7 @@ pub fn prints_to(stdio: &str) -> Vec<u8> {
         r#"(component
 {streams}
 {memory}
-  (core func $write (canon lower (func $streams "[method]output-stream.blocking-write-and-flush") (memory $mem "memory")))
+  (core func $write (canon lower (func $streams "[method]output-stream.blocking-write-and-flush") (memory (core memory $mem "memory"))))
   (core instance $host (export "get" (func $get)) (export "write" (func $write)))
   (core module $guest_module
     (import "mem" "memory" (memory 2))
@@ -127,7 +128,7 @@ pub fn succeeds_only_with_a_preopen() -> Vec<u8> {
     (export "descriptor" (type $d_e (eq $d)))
     (export "get-directories" (func (result (list (tuple (own $d_e) string)))))))
 {memory}
-  (core func $dirs (canon lower (func $preopens "get-directories") (memory $mem "memory") (realloc (func $mem "realloc"))))
+  (core func $dirs (canon lower (func $preopens "get-directories") (memory (core memory $mem "memory")) (realloc (core func $mem "realloc"))))
   (core instance $host (export "dirs" (func $dirs)))
   (core module $guest_module
     (import "mem" "memory" (memory 2))

@@ -4,12 +4,143 @@
 use board_domain::board::{AccessContext, Principal};
 use board_runtime::{
     Store,
-    pull_watchers::{InboxAck, InboxDisposition, InboxPushInput, SyncRegistration},
+    pull_watchers::{InboxAck, InboxDisposition, InboxLease, InboxPushInput, PullWatcherError, SyncRegistration},
     test_support::Server,
 };
 use serde_json::json;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
+
+#[tokio::test]
+async fn inbox_import_proof_requires_a_current_unexpired_pending_lease() -> anyhow::Result<()> {
+    let broker = Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let queue = store.pull_watchers().await?;
+    let owner = Principal::Workload("connector".to_owned().try_into()?);
+    let access = AccessContext {
+        principal: owner.clone(),
+        github: None,
+        groups: Default::default(),
+        role_cap: Default::default(),
+        delegated_cap: None,
+    };
+    let sync = vec![SyncRegistration {
+        key: "fixture".into(),
+        platform: "fixture".into(),
+    }];
+    queue
+        .register_with_sync(BOARD, &access, Default::default(), 0, None, sync)
+        .await?;
+    queue
+        .push_inbox(BOARD, &owner, "fixture", vec![event("proof", "fixture:thread")], 100)
+        .await?;
+    let leased = queue.pull_inbox(BOARD, &owner, "fixture", 1, 100).await?;
+    let item = leased.first().unwrap();
+    let proof = || InboxLease {
+        id: &item.event.id,
+        lease: &item.lease,
+    };
+    assert_eq!(
+        queue
+            .verify_inbox_lease(BOARD, &owner, "fixture", proof(), 100)
+            .await?
+            .id,
+        item.event.id
+    );
+    let reopened = Store::open(broker.jetstream().await).await?;
+    assert_eq!(
+        reopened
+            .pull_watchers()
+            .await?
+            .verify_inbox_lease(BOARD, &owner, "fixture", proof(), 101)
+            .await?
+            .id,
+        item.event.id
+    );
+    let wrong = queue
+        .verify_inbox_lease(
+            BOARD,
+            &owner,
+            "fixture",
+            InboxLease {
+                id: &item.event.id,
+                lease: "wrong",
+            },
+            101,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(wrong.downcast_ref(), Some(PullWatcherError::StaleLease)));
+    assert!(
+        queue
+            .verify_inbox_lease("brd-01jd0000000000000000000001", &owner, "fixture", proof(), 101)
+            .await
+            .is_err()
+    );
+    let other = Principal::Workload("other".to_owned().try_into()?);
+    assert!(
+        queue
+            .verify_inbox_lease(BOARD, &other, "fixture", proof(), 101)
+            .await
+            .is_err()
+    );
+    assert!(
+        queue
+            .verify_inbox_lease(BOARD, &owner, "other", proof(), 101)
+            .await
+            .is_err()
+    );
+    let expired = queue
+        .verify_inbox_lease(BOARD, &owner, "fixture", proof(), 300_100)
+        .await
+        .unwrap_err();
+    assert!(matches!(expired.downcast_ref(), Some(PullWatcherError::StaleLease)));
+    let replacement = queue.pull_inbox(BOARD, &owner, "fixture", 1, 300_100).await?;
+    let replacement = replacement.first().unwrap();
+    assert!(
+        queue
+            .verify_inbox_lease(BOARD, &owner, "fixture", proof(), 300_100)
+            .await
+            .is_err()
+    );
+    let current = || InboxLease {
+        id: &replacement.event.id,
+        lease: &replacement.lease,
+    };
+    assert!(
+        queue
+            .verify_inbox_lease(BOARD, &owner, "fixture", current(), 300_100)
+            .await
+            .is_ok()
+    );
+    queue
+        .ack_inbox(
+            BOARD,
+            &owner,
+            "fixture",
+            InboxAck {
+                id: &replacement.event.id,
+                lease: &replacement.lease,
+                disposition: InboxDisposition::Complete,
+            },
+            300_100,
+        )
+        .await?;
+    let settled = queue
+        .verify_inbox_lease(BOARD, &owner, "fixture", current(), 300_100)
+        .await
+        .unwrap_err();
+    assert!(matches!(settled.downcast_ref(), Some(PullWatcherError::NoMatch)));
+    queue
+        .register_with_sync(BOARD, &access, Default::default(), 1, None, vec![])
+        .await?;
+    let removed = queue
+        .verify_inbox_lease(BOARD, &owner, "fixture", current(), 300_100)
+        .await
+        .unwrap_err();
+    assert!(matches!(removed.downcast_ref(), Some(PullWatcherError::NoRegistration)));
+    Ok(())
+}
 
 fn event(id: &str, thread: &str) -> InboxPushInput {
     InboxPushInput {

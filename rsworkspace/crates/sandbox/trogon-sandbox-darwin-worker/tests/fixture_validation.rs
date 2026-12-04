@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 #[allow(
     dead_code,
     reason = "the fixture entry point is exercised by its dedicated acceptance target"

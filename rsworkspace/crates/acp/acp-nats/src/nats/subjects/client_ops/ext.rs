@@ -39,5 +39,5 @@ impl super::super::markers::ClientRequestable for ExtSubject {}
 impl super::super::markers::ClientPublishable for ExtSubject {}
 
 impl super::super::stream::StreamAssignment for ExtSubject {
-    const STREAM: Option<super::super::stream::AcpStream> = Some(super::super::stream::AcpStream::ClientOps);
+    const STREAM: Option<super::super::stream::AcpStream> = None;
 }

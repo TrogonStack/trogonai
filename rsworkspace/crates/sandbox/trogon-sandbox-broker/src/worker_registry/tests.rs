@@ -23,7 +23,7 @@ use trogon_sandbox_protocol::subjects;
 use super::*;
 use crate::worker_fence::{WorkerFence, WorkerPlacementState};
 
-fn hb(
+pub(super) fn hb(
     worker_id: &str,
     provider: ProviderKind,
     current_leases: u32,

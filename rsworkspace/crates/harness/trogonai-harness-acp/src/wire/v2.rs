@@ -26,8 +26,9 @@ pub mod requests;
 use trogonai_harness_types::ProviderUsage;
 
 use crate::wire::v1::{
-    config_category_wire_name, model_recovery_value, notice_severity_wire_name, quoted, stop_reason_wire_name,
-    text_chunk, tool_call_kind_wire_name, tool_call_meta_value, tool_call_status_wire_name, usage_value,
+    config_category_wire_name, model_recovery_value, notice_severity_wire_name, quoted, spec_usage_member,
+    stop_reason_wire_name, text_chunk, tool_call_kind_wire_name, tool_call_meta_value, tool_call_status_wire_name,
+    usage_value,
 };
 use crate::wire::{
     AcpMethod, ConfigCategory, ConfigChoice, ConfigOption, PermissionOption, PermissionPrompt, ProtocolVersion,
@@ -231,9 +232,11 @@ pub fn state_update(state: TurnState<'_>) -> String {
                 "{{\"sessionUpdate\":\"state_update\",\"state\":\"idle\",\"stopReason\":{}",
                 quoted(stop_reason_wire_name(reason))
             );
-            // Version 2 has no stable usage member on a state update yet, so
-            // the counts ride in `_meta` as they do on a version 1 answer.
+            // The counts ride in the draft `usage` member when the provider
+            // reported both halves it requires, and always in `_meta`, as they
+            // do on a version 1 answer.
             if let Some(usage) = usage {
+                out.push_str(&spec_usage_member(usage));
                 out.push_str(",\"_meta\":{");
                 out.push_str(&quoted(USAGE_META));
                 out.push(':');

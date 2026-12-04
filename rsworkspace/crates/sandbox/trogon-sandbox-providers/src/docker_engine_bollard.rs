@@ -225,6 +225,23 @@ impl DockerEngine for BollardEngine {
         })
     }
 
+    async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
+        match self.client.inspect_image(image).await {
+            Ok(_) => Ok(()),
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
+                // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
+                // its own registry mirror and credentials.
+                let options = CreateImageOptionsBuilder::default().from_image(image).build();
+                let mut stream = self.client.create_image(Some(options), None, None);
+                while let Some(progress) = stream.next().await {
+                    progress.map_err(DockerError::api("create_image pull"))?;
+                }
+                Ok(())
+            }
+            Err(error) => Err(DockerError::api("inspect_image")(error)),
+        }
+    }
+
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
 

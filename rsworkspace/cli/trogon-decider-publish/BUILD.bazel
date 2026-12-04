@@ -1,9 +1,15 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
-    integration_tests = {
-        # Loads target/wasm32-unknown-unknown/release/trogon_schedules_decider.wasm,
-        # built by cargo component outside Bazel, and reads a suite from a sibling crate.
-        "gate": {"tags": ["manual"]},
-    },
+    data = [
+        "//.config/bazel:wasm-tools",
+        "//rsworkspace/cli/trogon-decider-test:schedules.yaml",
+        "//rsworkspace/wasm-components/trogon-schedules-decider:component",
+    ],
+    # The publish gate runs the import check through wasm-tools, which is not on
+    # the sandbox PATH.
+    env = {"WASM_TOOLS": "$(rootpath //.config/bazel:wasm-tools)"},
+    # The gate test resolves the component and schedules.yaml through
+    # CARGO_MANIFEST_DIR, relative to the runfiles root at run time.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
 )

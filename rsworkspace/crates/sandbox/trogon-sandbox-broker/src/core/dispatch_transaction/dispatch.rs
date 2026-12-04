@@ -13,6 +13,7 @@ impl BrokerCore {
             correlation_id,
             deadline,
             operation,
+            reservation: worker_pick,
         } = admission;
         let key = request.idempotency_key.clone();
         let epoch = epoch_for_assignment(None, &target.worker_id, &target.attempt_id);
@@ -182,6 +183,12 @@ impl BrokerCore {
                 receipt
             }
             other => {
+                // A worker that refused the attempt never runs it, so its pick ends now. Any other
+                // failure may have reached a worker that launched it, so the pick keeps counting.
+                let refused = other.as_ref().is_err_and(|error| error.is_refusal());
+                if let Some(pick) = worker_pick.filter(|_| !refused) {
+                    self.settle_reservation(pick, provider, &target.worker_id).await;
+                }
                 if let Err(error) = &other
                     && let Some(denial) = error.denial()
                 {
@@ -220,7 +227,22 @@ impl BrokerCore {
                 });
             }
         };
+        if let Some(pick) = worker_pick {
+            self.settle_reservation(pick, provider, &target.worker_id).await;
+        }
         self.commit_dispatch_running(record, receipt).await
+    }
+
+    /// The dispatch reached `worker`, or may have: its pick keeps counting
+    /// until heartbeats newer than the one held now include the lease.
+    async fn settle_reservation(
+        &self,
+        reservation: crate::worker_registry::WorkerReservation,
+        provider: ProviderKind,
+        worker: &trogon_sandbox_contract::WorkerId,
+    ) {
+        let newest = self.worker_registry.current_worker(provider, worker).await;
+        reservation.settle(newest.map(|heartbeat| heartbeat.emitted_at));
     }
 
     /// Moves a Pending targeted attempt to Running once the worker's receipt

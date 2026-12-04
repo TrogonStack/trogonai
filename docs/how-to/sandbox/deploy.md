@@ -246,7 +246,17 @@ Most control-plane binaries are NATS-only and expose no `/healthz`. The chart us
 
 The snapshot builder creates the JetStream stream and durable consumer named `sandbox-snapshot-tag-recovery` before it accepts lease releases. The consumer first requests durable accounting confirmation from a broker on `sandbox.snapshot.account.published`, then retries the tag update with its original release time and retention policy. A refused, malformed, mismatched, unanswered or timed-out confirmation keeps the queued obligation. Recovery never re-exports the snapshot or republishes an event that is already queued.
 
-Builder replicas share the `sandbox-snapshot-builders` release queue group and the same durable consumer, with at most 64 unacknowledged events.
+Builder replicas share the same tag recovery consumer, with at most 64 unacknowledged events.
+
+## Lease releases wait for a builder
+
+The broker creates the `sandbox-lease-releases` stream on `sandbox.lease.released.>` at startup. Snapshot builder replicas all read it through the durable consumer `trogon-sandbox-snapshot-builders`. A release published while no builder runs waits in the stream, for up to seven days, until a builder starts. The broker counts a release as announced only once the stream has stored it, and retries the announcement until then, so a JetStream outage delays releases instead of losing them. The broker's `Nats-Msg-Id` keeps one copy of a release announced twice within two minutes.
+
+A builder heartbeats each release it works on and acknowledges it once its capture status is recorded. A release whose builder stops is delivered again after 30 seconds. If its capture was reserved but never bound to an export, the builder abandons that reservation and records the capture as failed, without asking the worker to export again, so the tenant's snapshot deletions are no longer refused.
+
+```bash
+nats --server "$NATS_URL" consumer info sandbox-lease-releases trogon-sandbox-snapshot-builders
+```
 
 With the NATS CLI and a reachable `NATS_URL`, inspect pending work:
 

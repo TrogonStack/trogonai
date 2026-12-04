@@ -86,15 +86,18 @@ pub struct ParallelToolResult {
 pub enum ParallelToolAttempt {
     /// It ran, whether it succeeded or not.
     Completed(Box<ParallelToolResult>),
-    /// It was stopped before it could.
-    Cancelled,
+    /// It was stopped rather than finished.
+    Cancelled {
+        /// Whether it had been dispatched, so it may already have taken effect.
+        dispatched: bool,
+    },
 }
 
 impl ParallelToolAttempt {
-    /// Whether the call was stopped before it ran.
+    /// Whether the call was stopped rather than finished, before or after it started.
     #[must_use]
     pub const fn is_cancelled(&self) -> bool {
-        matches!(self, Self::Cancelled)
+        matches!(self, Self::Cancelled { .. })
     }
 
     /// What the call produced, for a call that ran.
@@ -102,7 +105,7 @@ impl ParallelToolAttempt {
     pub fn completed(&self) -> Option<&ParallelToolResult> {
         match self {
             Self::Completed(result) => Some(result.as_ref()),
-            Self::Cancelled => None,
+            Self::Cancelled { .. } => None,
         }
     }
 }
@@ -314,7 +317,8 @@ fn without_side_effects(execution: ToolExecutionResult) -> ToolExecutionResult {
         || execution.selected_dynamic_tool.is_some()
         || execution.prepared_result_memory.is_some()
         || execution.committed_file_handoff.is_some()
-        || execution.deferred_tool_completion.is_some();
+        || execution.deferred_tool_completion.is_some()
+        || !execution.script_refusals.is_empty();
     if carries_side_effect {
         ToolExecutionResult::failure(UNSUPPORTED_SIDE_EFFECT)
     } else {
@@ -335,12 +339,18 @@ async fn attempt_call(
     index: usize,
 ) -> ParallelToolAttempt {
     if cancel_requested(cancel) {
-        return ParallelToolAttempt::Cancelled;
+        return ParallelToolAttempt::Cancelled { dispatched: false };
     }
     let mut execution = match runner.execute(call, index).await {
+        Ok(execution) if execution.cancelled && cancel_requested(cancel) => {
+            return ParallelToolAttempt::Cancelled { dispatched: true };
+        }
         Ok(execution) => without_side_effects(execution),
+        Err(ToolRunError::CancelledBeforeExecution) if cancel_requested(cancel) => {
+            return ParallelToolAttempt::Cancelled { dispatched: false };
+        }
         Err(ToolRunError::Cancelled) if cancel_requested(cancel) => {
-            return ParallelToolAttempt::Cancelled;
+            return ParallelToolAttempt::Cancelled { dispatched: true };
         }
         Err(error) => ToolExecutionResult::failure(runner.format_error(&call.name, &error)),
     };

@@ -21,8 +21,11 @@ wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"
 [dev-dependencies]
 # The upstream generated OTLP messages, used only to decode what this crate
 # encodes: an independent check of every field number and wire type.
-opentelemetry-proto = { version = "=0.33.1", default-features = false, features = ["gen-tonic-messages", "trace", "metrics"] }
+opentelemetry-proto = { version = "=0.33.1", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
 prost = { workspace = true }
+
+[package.metadata.wasm-guest.artifacts]
+trogonai-otlp-exporter = {}
 
 [lints.rust]
 unsafe_code = "deny"

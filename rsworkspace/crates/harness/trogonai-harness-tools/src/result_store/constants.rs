@@ -4,7 +4,7 @@ pub(super) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
 pub const LARGE_RESULT_THRESHOLD_BYTES: usize = trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES;
 
 /// How much of an out-of-line result is shown in its place.
-pub const PREVIEW_BYTES: usize = 4 * 1024;
+pub const PREVIEW_BYTES: usize = 3 * 1024;
 
 /// How much of a stored result one pass of a whole-file read takes.
 pub const FULL_READ_CHUNK_BYTES: usize = 64 * 1024;

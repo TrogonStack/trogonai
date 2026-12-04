@@ -19,7 +19,7 @@ mod inbox;
 #[cfg(test)]
 mod tests;
 use constants::{LEASE_MS, MAX_TRIES, PREFIX, RETRIES, STREAM, WAKE_RETRY_MS};
-pub use inbox::{InboxAck, InboxDisposition, InboxError, InboxEvent, InboxMatch, InboxPushInput};
+pub use inbox::{InboxAck, InboxDisposition, InboxError, InboxEvent, InboxLease, InboxMatch, InboxPushInput};
 use inbox::{InboxChange, InboxState};
 
 pub type WatchDefinitions = BTreeMap<String, String>;
@@ -75,10 +75,7 @@ impl Registration {
 
     pub fn accepts_sync(&self, key: &str, position: u64) -> bool {
         self.sync_activation.is_some_and(|activation| activation < position)
-            && self
-                .sync
-                .iter()
-                .any(|entry| entry.key == key && entry.platform == "slack")
+            && self.sync.iter().any(|entry| entry.key == key)
     }
 
     pub fn owner_id(&self) -> String {

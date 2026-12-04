@@ -654,19 +654,18 @@ pub async fn assemble_parallel_tool_results(
             None => {
                 let attempt = attempts.get(attempt_index);
                 attempt_index += 1;
-                match attempt.and_then(ParallelToolAttempt::completed) {
-                    Some(result) => &result.execution,
-                    None => {
+                match attempt {
+                    Some(ParallelToolAttempt::Completed(result)) => &result.execution,
+                    other => {
                         if cancelled_call.is_none() {
                             cancelled_call = Some(call.clone());
                         }
-                        statuses.finish_denied_call(
-                            recording.rows,
-                            call,
-                            entry.start,
-                            None,
-                            &DeniedStatusLabel::Cancelled,
-                        )?;
+                        // A call stopped after it was dispatched may already have taken effect.
+                        let label = match other {
+                            Some(ParallelToolAttempt::Cancelled { dispatched: true }) => DeniedStatusLabel::Unknown,
+                            _ => DeniedStatusLabel::Cancelled,
+                        };
+                        statuses.finish_denied_call(recording.rows, call, entry.start, None, &label)?;
                         continue;
                     }
                 }

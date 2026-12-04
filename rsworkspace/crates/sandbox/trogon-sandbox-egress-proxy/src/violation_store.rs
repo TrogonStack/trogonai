@@ -421,6 +421,9 @@ impl StoreViolationSink {
                 );
             }
             EgressViolationReason::RequestDenied => "request refused by filter".to_string(),
+            EgressViolationReason::CallLimitReached => {
+                "request refused: the rule's call limit is spent for this window".to_string()
+            }
             EgressViolationReason::DestinationAddressDenied(class) => violation
                 .host
                 .as_deref()

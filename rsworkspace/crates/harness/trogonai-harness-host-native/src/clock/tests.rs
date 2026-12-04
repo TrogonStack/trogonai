@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Waker;
 
 use super::*;
@@ -74,4 +75,50 @@ fn an_answer_that_arrives_from_another_thread_still_wins_the_race_against_a_long
         clock.elapsed() - before < Duration::from_secs(5),
         "the race was decided by the sleep running out rather than by the answer"
     );
+}
+
+/// A waker that counts how often it is used and unparks the test thread.
+struct CountingWaker {
+    wakes: AtomicUsize,
+    thread: std::thread::Thread,
+}
+
+impl std::task::Wake for CountingWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.wakes.fetch_add(1, Ordering::SeqCst);
+        self.thread.unpark();
+    }
+}
+
+/// A sleep is woken once, when its deadline passes, rather than asking to be
+/// polled again and again while it waits.
+#[test]
+fn a_sleep_is_woken_once_when_its_deadline_passes() {
+    let counting = Arc::new(CountingWaker {
+        wakes: AtomicUsize::new(0),
+        thread: std::thread::current(),
+    });
+    let waker = Waker::from(Arc::clone(&counting));
+    let mut context = Context::from_waker(&waker);
+    let asked = Duration::from_millis(50);
+    let started = Instant::now();
+    let bound = started + Duration::from_secs(10);
+    let mut sleep = Box::pin(BlockingTimer.sleep(asked));
+    let mut polls = 0;
+    while sleep.as_mut().poll(&mut context).is_pending() {
+        polls += 1;
+        while counting.wakes.load(Ordering::SeqCst) < polls {
+            let now = Instant::now();
+            assert!(now < bound, "the sleep was never woken");
+            std::thread::park_timeout(bound - now);
+        }
+    }
+
+    assert!(started.elapsed() >= asked, "woken before its deadline");
+    assert_eq!(polls, 1, "pending once, then ready when woken");
+    assert_eq!(counting.wakes.load(Ordering::SeqCst), 1);
 }

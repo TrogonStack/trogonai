@@ -8,7 +8,7 @@ use axum::{
     extract::{RawQuery, State, rejection::BytesRejection},
 };
 use board_domain::{
-    board::{ChannelPath, Permission},
+    board::{ChannelPath, Permission, Principal},
     task::{ClaimTokenHash, TaskError, TaskStatus, VercelInitialClaim, VercelTaskStart, valid_vercel_assignee},
     thread::{ActorProfile, Labels, ThreadAction, ThreadError, VercelTaskRoot},
 };
@@ -26,9 +26,9 @@ use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
 
 use super::{
     ReadError, Reads, authenticate_scoped, author_parts,
-    identity::{actor_ref, refresh_message_authors},
+    identity::{bound_actor_ref, refresh_message_authors},
     lists::{
-        author_matches, channel_selector, parse_label_query, summary, summary_messages, visible_candidates,
+        bound_author_matches, channel_selector, parse_label_query, summary, summary_messages, visible_candidates,
         visible_history,
     },
     load_block_reader, lookup_error, mentions, message_view,
@@ -107,9 +107,15 @@ pub(super) async fn create(
     }
     let actor = caller.actor();
     let actor_profile = caller.actor_profile();
-    let assignee = input
-        .assignee
-        .map(|assignee| native_assignee(&actor, actor_profile.as_ref(), assignee));
+    let assignee = input.assignee.map(|assignee| {
+        native_assignee(
+            &reads,
+            &actor,
+            Some(matches!(caller.access.principal, Principal::Workload(_))),
+            actor_profile.as_ref(),
+            assignee,
+        )
+    });
     if assignee
         .as_deref()
         .is_some_and(|assignee| !valid_vercel_assignee(&actor, assignee))
@@ -379,10 +385,12 @@ pub(super) async fn list(
             || origin.position <= after
             || !matches_state(requested_state, state)
             || !query.by.as_deref().is_none_or(|wanted| {
-                author_matches(
+                bound_author_matches(
+                    &reads,
                     wanted,
                     &actor,
                     &root.author,
+                    history.messages.get(&root.id).and_then(|meta| meta.author_is_workload),
                     history
                         .messages
                         .get(&root.id)
@@ -393,7 +401,12 @@ pub(super) async fn list(
                 if wanted == "me" {
                     owner == principal
                 } else {
-                    let reference = actor_ref(&origin.actor, origin.actor_profile.as_ref());
+                    let reference = bound_actor_ref(
+                        &reads,
+                        &origin.actor,
+                        origin.actor_is_workload,
+                        origin.actor_profile.as_ref(),
+                    );
                     let (wire_owner, _) = author_parts(&reference);
                     let wanted = wanted.trim_start_matches('@');
                     owner.eq_ignore_ascii_case(wanted) || wire_owner.eq_ignore_ascii_case(wanted)
@@ -402,7 +415,7 @@ pub(super) async fn list(
             || !query.assignee.as_deref().is_none_or(|wanted| {
                 task.assignee().is_some_and(|assignee| {
                     let profile = assignee_profile(&origin.actor, origin.actor_profile.as_ref(), assignee);
-                    author_matches(wanted, &actor, assignee, profile)
+                    bound_author_matches(&reads, wanted, &actor, assignee, origin.actor_is_workload, profile)
                 })
             })
             || !query.needs.as_ref().is_none_or(|needs| task.needs().contains(needs))
@@ -411,7 +424,7 @@ pub(super) async fn list(
             continue;
         }
         load_block_reader(&reads, &mut blocks, history.state.messages.values()).await?;
-        if let Some((activity, view)) = summary(&history, &thread, blocks.as_ref()) {
+        if let Some((activity, view)) = summary(&reads, &history, &thread, blocks.as_ref()) {
             let position = if latest {
                 activity.max(history.messages[&root.id].version)
             } else {
@@ -472,8 +485,14 @@ fn matches_state(requested: &str, actual: &str) -> bool {
 
 pub(super) use super::task_state::{state, state_at};
 
-fn native_assignee(owner: &str, details: Option<&ActorProfile>, assignee: String) -> String {
-    let public_owner = actor_ref(owner, details);
+fn native_assignee(
+    reads: &Reads,
+    owner: &str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+    assignee: String,
+) -> String {
+    let public_owner = bound_actor_ref(reads, owner, workload, details);
     if matches!(public_owner, Cow::Owned(_))
         && let Some((principal, profile)) = assignee.split_once('+')
         && principal == author_parts(&public_owner).0
@@ -489,8 +508,19 @@ fn assignee_profile<'a>(owner: &str, details: Option<&'a ActorProfile>, assignee
     details.filter(|_| valid_vercel_assignee(owner, assignee))
 }
 
-pub(super) fn assignee_ref<'a>(owner: &str, details: Option<&ActorProfile>, assignee: &'a str) -> Cow<'a, str> {
-    actor_ref(assignee, assignee_profile(owner, details, assignee))
+pub(super) fn assignee_ref<'a>(
+    reads: &Reads,
+    owner: &str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+    assignee: &'a str,
+) -> Cow<'a, str> {
+    bound_actor_ref(
+        reads,
+        assignee,
+        workload.filter(|_| valid_vercel_assignee(owner, assignee)),
+        assignee_profile(owner, details, assignee),
+    )
 }
 
 #[cfg_attr(
@@ -500,16 +530,26 @@ pub(super) fn assignee_ref<'a>(owner: &str, details: Option<&ActorProfile>, assi
         reason = "The compatibility task view adds fields according to its current lifecycle and lease."
     )
 )]
-pub(super) fn view(history: &ThreadHistory) -> Option<Value> {
+pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
     let task = history.state.task.as_ref()?;
     let origin = history.task_origin.as_ref()?;
-    let author = actor_ref(&origin.actor, origin.actor_profile.as_ref());
+    let author = bound_actor_ref(
+        reads,
+        &origin.actor,
+        origin.actor_is_workload,
+        origin.actor_profile.as_ref(),
+    );
     let (owner, _) = author_parts(&author);
     let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
     let claim = match task.status() {
         TaskStatus::Claimed { lease } if now < lease.expires_at_ms => {
             let until = DateTime::from_timestamp_millis(i64::try_from(lease.expires_at_ms).ok()?)?;
-            let holder = actor_ref(&lease.holder, history.claim_actor_profile.as_ref());
+            let holder = bound_actor_ref(
+                reads,
+                &lease.holder,
+                history.claim_actor_is_workload,
+                history.claim_actor_profile.as_ref(),
+            );
             Some(json!({
                 "actor": holder, "until": until.to_rfc3339_opts(SecondsFormat::Millis, true)
             }))
@@ -517,7 +557,7 @@ pub(super) fn view(history: &ThreadHistory) -> Option<Value> {
         _ => None,
     };
     let blocked = match task.status() {
-        TaskStatus::Blocked { reason } => Some(json!({"reason": reason, "kind": task.block_kind()})),
+        TaskStatus::Blocked { reason } => Some(json!({"kind": task.block_kind(), "reason": reason})),
         _ => None,
     };
     Some(json!({
@@ -525,7 +565,7 @@ pub(super) fn view(history: &ThreadHistory) -> Option<Value> {
         "owner": owner,
         "by": author,
         "for": task.assignee().map(|assignee| {
-            assignee_ref(&origin.actor, origin.actor_profile.as_ref(), assignee)
+            assignee_ref(reads, &origin.actor, origin.actor_is_workload, origin.actor_profile.as_ref(), assignee)
         }),
         "needs": task.needs(),
         "epoch": task.attempts(),

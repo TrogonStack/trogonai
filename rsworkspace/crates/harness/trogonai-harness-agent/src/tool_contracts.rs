@@ -311,6 +311,9 @@ pub struct ToolExecutionResult {
     pub command_replay_capture: Option<Box<Capture>>,
     /// What the model is told this result was, when it is not ordinary.
     pub model_content_kind: ModelContentKind,
+    /// Calls a code-mode program made that were refused for what they asked,
+    /// for the turn to hold against a repeat.
+    pub script_refusals: Vec<crate::script_refusal::ScriptRefusal>,
 }
 
 pub(crate) use crate::constants::CANCELLED_OUTPUT;
@@ -348,6 +351,7 @@ impl ToolExecutionResult {
             deferred_tool_completion: None,
             command_replay_capture: None,
             model_content_kind: ModelContentKind::default(),
+            script_refusals: Vec::new(),
         }
     }
 

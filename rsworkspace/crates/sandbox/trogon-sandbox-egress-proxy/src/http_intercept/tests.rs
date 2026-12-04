@@ -6,9 +6,11 @@ use std::task::{Context, Poll};
 use tokio::io::duplex;
 use trogon_sandbox_contract::{CredentialProvider, CredentialRequest, CredentialScope, HeaderName, PullSecretId};
 
+use super::check_tests::checked;
 use crate::credential_source::tests::FakeCredentialSource;
 use crate::held_writes::{HeldWrites, WAIT, expect_bytes};
 use crate::request_decision::HeaderEdits;
+use crate::request_filter::{RequestDecision, RequestView};
 use crate::upstream_leg::UpstreamLeg;
 
 const HOST: &str = "api.example.com";
@@ -17,7 +19,7 @@ fn locked<T: Clone>(value: &std::sync::Mutex<T>) -> Result<T, Box<dyn std::error
     Ok(value.lock().map_err(|_| "a test lock was poisoned")?.clone())
 }
 
-fn guard() -> RequestGuard {
+pub(super) fn guard() -> RequestGuard {
     RequestGuard::new(TlsTarget::new(HOST, 443))
 }
 
@@ -101,76 +103,6 @@ async fn a_guard_without_a_keep_alive_never_cuts_a_connection() -> Result<(), Bo
     Ok(())
 }
 
-struct CountingObserver(std::sync::atomic::AtomicUsize);
-
-#[async_trait::async_trait]
-impl crate::request_filter::DeniedRequestObserver for CountingObserver {
-    async fn request_denied(&self, _host: &str, _port: u16, _request: RefusedRequest) {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-fn checked_guard(
-    rule: trogon_sandbox_contract::RequestRule,
-) -> Result<(RequestGuard, Arc<CountingObserver>), Box<dyn std::error::Error>> {
-    let policy = trogon_sandbox_contract::NetworkPolicy::UserDefined {
-        rules: Vec::new(),
-        allow_ranges: Vec::new(),
-        deny_ranges: Vec::new(),
-        denied_domains: Vec::new(),
-        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
-        request_rules: vec![rule],
-    };
-    let observer = Arc::new(CountingObserver(Default::default()));
-    let filter = crate::request_filter::PolicyRequestFilter::from_policy(&policy).ok_or("expected a value")?;
-    let checks = RequestChecks::new(Arc::new(filter)).with_observer(observer.clone());
-    Ok((guard().with_request_checks(Some(checks)), observer))
-}
-
-fn deny_rule(
-    methods: &[&str],
-    prefix: Option<&str>,
-) -> Result<trogon_sandbox_contract::RequestRule, Box<dyn std::error::Error>> {
-    Ok(trogon_sandbox_contract::RequestRule {
-        action: trogon_sandbox_contract::RequestRuleAction::Deny,
-        domains: Vec::new(),
-        methods: methods
-            .iter()
-            .map(|method| HttpMethod::new(*method))
-            .collect::<Result<_, _>>()?,
-        path_prefix: prefix.map(trogon_sandbox_contract::PathPrefix::new).transpose()?,
-        headers: Vec::new(),
-    })
-}
-
-async fn checked(guard: &RequestGuard, bytes: &[u8]) -> Result<(bool, String), Box<dyn std::error::Error>> {
-    let (mut client, mut server) = duplex(64 * 1024);
-    client.write_all(bytes).await?;
-    let mut buf = Vec::new();
-    let parsed = read_checked_request(&mut server, &mut buf, guard).await?;
-    drop(server);
-    let mut answer = String::new();
-    client.read_to_string(&mut answer).await?;
-    Ok((parsed.is_some(), answer))
-}
-
-#[tokio::test]
-async fn terminated_requests_are_checked_against_the_request_rules() -> Result<(), Box<dyn std::error::Error>> {
-    let (guard, observer) = checked_guard(deny_rule(&["DELETE"], Some("/admin"))?)?;
-    let (allowed, _) = checked(&guard, &get("/admin/x")).await?;
-    assert!(allowed);
-    let (allowed, _) = checked(&guard, b"DELETE /public HTTP/1.1\r\nHost: api.example.com\r\n\r\n").await?;
-    assert!(allowed);
-    assert_eq!(observer.0.load(std::sync::atomic::Ordering::SeqCst), 0);
-
-    let (allowed, answer) = checked(&guard, b"DELETE /admin/x?y=1 HTTP/1.1\r\nHost: api.example.com\r\n\r\n").await?;
-    assert!(!allowed);
-    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
-    assert!(answer.contains("denied by sandbox policy\n"), "{answer}");
-    assert_eq!(observer.0.load(std::sync::atomic::Ordering::SeqCst), 1);
-    Ok(())
-}
-
 struct Fixed(RequestDecision);
 
 #[async_trait::async_trait]
@@ -220,6 +152,7 @@ async fn an_allow_with_edits_rewrites_the_forwarded_request() -> Result<(), Box<
 
 /// A writer that, like a TLS stream whose socket was not writable, holds
 /// what it is given until it is flushed.
+
 #[derive(Default)]
 struct HoldsUntilFlushed {
     held: Vec<u8>,
@@ -265,7 +198,7 @@ async fn a_request_body_is_flushed_upstream_once_relayed() -> Result<(), Box<dyn
     let mut upstream = HoldsUntilFlushed::default();
     let sent = Arc::clone(&upstream.sent);
     let relayed = relay_body_only(&mut server, &mut buf, &mut upstream, &parsed, None).await?;
-    assert_eq!(relayed, body.len() as u64);
+    assert_eq!(relayed.sent, body.len() as u64);
     assert_eq!(locked(&sent)?.len(), body.len());
     Ok(())
 }
@@ -638,7 +571,7 @@ fn path_rule(matcher: StringMatcher) -> MatchRule {
     }
 }
 
-fn get(target: &str) -> Vec<u8> {
+pub(super) fn get(target: &str) -> Vec<u8> {
     format!("GET {target} HTTP/1.1\r\nHost: {HOST}\r\n\r\n").into_bytes()
 }
 

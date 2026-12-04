@@ -4,6 +4,9 @@ Browse the [documentation home](./index.md) for the full project navigation.
 Documents distinguish proposed architecture, normative contract reference and
 runtime acceptance evidence.
 
+Explore [the TrogonAI stack](./stack.md) for the tools that model behavior,
+execute decisions, store events, deploy services, and observe them.
+
 ## Protocols
 
 - Understand [how A2A, ACP and MCP fit together](./architecture/agent-protocols.md).

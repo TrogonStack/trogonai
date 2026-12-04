@@ -16,6 +16,7 @@ use trogonai_harness_host::{Environment, Host};
 use trogonai_harness_workspace::{GitReader, HeadRef, WorktreeState};
 
 use crate::core::trogonstack::trogonai_context::workspace_context as wit;
+use trogonai_harness_agent::context_rule_report::relative_path;
 use trogonai_harness_agent::project_context::InstructionScopeMetadata;
 
 mod constants;
@@ -74,6 +75,8 @@ struct SelectionState {
     upstream_omissions: Vec<String>,
     upstream_omission_overflow: Option<wit::OmissionSummary>,
     truncations: Vec<trogonai_harness_agent::project_context::InstructionTruncationMetadata>,
+    /// Home as the provider resolved it, for labelling sources under it.
+    home_root: Option<String>,
     targets: Vec<wit::InstructionTarget>,
     initial: bool,
     acknowledged: Option<u64>,
@@ -256,6 +259,7 @@ impl ContextService {
                 .collect(),
             upstream_omission_overflow: request.upstream_omission_overflow,
             truncations: structured.truncations,
+            home_root: structured.home_root,
             targets: request.targets,
             initial: true,
             acknowledged: None,
@@ -324,6 +328,7 @@ impl ContextService {
             upstream_omissions: Vec::new(),
             upstream_omission_overflow: None,
             truncations: structured.truncations,
+            home_root: structured.home_root,
             targets,
             initial: false,
             acknowledged: None,
@@ -351,13 +356,14 @@ impl ContextService {
             .selections
             .get(&selection)
             .ok_or(wit::ContextError::Conflict)?;
+        let home_root = selection.home_root.as_deref();
         Ok(wit::InstructionBatch {
             based_on: revision(selection.based_on),
             model_context: selection.context.content.clone(),
             included: selection
                 .included
                 .iter()
-                .map(|included| included_to_wit(active, included))
+                .map(|included| included_to_wit(active, home_root, included))
                 .collect(),
             evaluated_targets: selection.targets.clone(),
             unavailable_sources: selection
@@ -365,7 +371,7 @@ impl ContextService {
                 .unavailable_sources
                 .iter()
                 .map(|stamp| wit::InstructionSourceStamp {
-                    source_id: safe_source(active, &stamp.source).id,
+                    source_id: safe_source(active, home_root, &stamp.source).id,
                     content_revision: wit::Revision {
                         value: stamp.revision.as_bytes().to_vec(),
                     },
@@ -376,6 +382,8 @@ impl ContextService {
                 .iter()
                 .map(|omission| {
                     omission_to_wit(
+                        active,
+                        home_root,
                         omission,
                         if selection.upstream_omissions.contains(&omission.source) {
                             wit::DiagnosticOrigin::Upstream
@@ -398,7 +406,7 @@ impl ContextService {
                 .truncations
                 .iter()
                 .map(|truncation| wit::InstructionTruncation {
-                    source: safe_source(active, &truncation.source),
+                    source: safe_source(active, home_root, &truncation.source),
                     observed_bytes: truncation.observed_bytes as u64,
                     included_bytes: truncation.included_bytes as u64,
                 })
@@ -622,10 +630,11 @@ fn revision(value: u64) -> wit::Revision {
 
 fn included_to_wit(
     active: &ActiveContextService,
+    home_root: Option<&str>,
     included: &trogonai_harness_agent::project_context::IncludedInstructionMetadata,
 ) -> wit::IncludedInstruction {
     wit::IncludedInstruction {
-        source: safe_source(active, &included.source),
+        source: safe_source(active, home_root, &included.source),
         scope: match &included.scope {
             InstructionScopeMetadata::Global => wit::InstructionScope::Global,
             InstructionScopeMetadata::Ancestor(distance) => wit::InstructionScope::Ancestor(*distance),
@@ -645,6 +654,7 @@ fn included_to_wit(
             start_byte: included.start_byte as u64,
             end_byte: included.end_byte as u64,
         },
+        included_bytes: included.included_bytes as u64,
     }
 }
 
@@ -690,17 +700,22 @@ fn bind_prior_stamps(
     Ok(prior_revisions)
 }
 
-fn safe_source(active: &ActiveContextService, source: &str) -> wit::InstructionSource {
-    let label = Path::new(source)
-        .strip_prefix(&active.workspace_root)
-        .ok()
-        .map(|path| path.to_string_lossy().into_owned())
-        .filter(|path| !path.is_empty())
-        .unwrap_or_else(|| "profile/AGENTS.md".to_owned());
+fn safe_source(active: &ActiveContextService, home_root: Option<&str>, source: &str) -> wit::InstructionSource {
     wit::InstructionSource {
         id: source_id(source),
-        label: bounded_label(&label),
+        label: safe_label(active, home_root, source),
     }
+}
+
+/// `source` as the guest may see it: relative to the workspace, `~/` under
+/// home (as the provider resolved it or as configured), `../` above the
+/// workspace, or only its name.
+fn safe_label(active: &ActiveContextService, home_root: Option<&str>, source: &str) -> String {
+    let homes: Vec<&str> = home_root
+        .into_iter()
+        .chain(Some(active.workspace.home.as_str()).filter(|home| !home.is_empty()))
+        .collect();
+    bounded_label(&relative_path(source, &active.workspace_root, &homes))
 }
 
 fn source_id(source: &str) -> String {
@@ -710,7 +725,12 @@ fn source_id(source: &str) -> String {
     trogonai_harness_types::hex::encode(&digest.finalize())
 }
 
-fn omission_to_wit(omission: &ContextOmissionInput, origin: wit::DiagnosticOrigin) -> wit::InstructionOmission {
+fn omission_to_wit(
+    active: &ActiveContextService,
+    home_root: Option<&str>,
+    omission: &ContextOmissionInput,
+    origin: wit::DiagnosticOrigin,
+) -> wit::InstructionOmission {
     let reason = match omission.reason {
         OmissionReason::HomeUnavailable => wit::OmissionReason::HomeUnavailable,
         OmissionReason::HomeOutsideWorkspace => wit::OmissionReason::WorkspaceOutsideHome,
@@ -728,7 +748,9 @@ fn omission_to_wit(omission: &ContextOmissionInput, origin: wit::DiagnosticOrigi
     wit::InstructionOmission {
         source: wit::InstructionSource {
             id: trogonai_harness_types::hex::encode(&digest.finalize()),
-            label: bounded_label(&omission.source),
+            // The guest has no use for the machine's layout, and a path it
+            // was not given cannot leak.
+            label: safe_label(active, home_root, &omission.source),
         },
         reason,
         origin,

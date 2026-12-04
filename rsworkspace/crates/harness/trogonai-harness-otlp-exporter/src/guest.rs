@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::pin::pin;
 use std::time::Duration;
 
-use futures_util::future::{Either, join, select};
+use futures_util::future::{Either, join, join3, select};
 
 use crate::constants;
 use crate::exporter::{Config, Endpoint, Exporter, Outgoing};
@@ -85,45 +85,80 @@ fn unix_nanos() -> u64 {
 /// Sends everything `outgoing` holds, trying every request even after one
 /// fails. Returns what was sent, the first failure if there was one, and
 /// whether the collector accepted the metrics.
+///
+/// Each signal goes out at the same time as the others, under the one
+/// deadline, so an endpoint that hangs costs only its own signal: a stalled
+/// `/v1/traces` no longer uses up the time the logs and metrics needed.
 async fn deliver(config: &Config, outgoing: Outgoing) -> (wit::ExportReport, Option<wit::ExportError>, bool) {
     let deadline = monotonic_clock::now().saturating_add(u64::from(config.timeout_millis).saturating_mul(1_000_000));
-    let mut report = wit::ExportReport {
-        spans_sent: 0,
-        spans_rejected: 0,
-        data_points_sent: 0,
-        data_points_rejected: 0,
-        retries: 0,
+    let headers = config.headers.as_slice();
+    let metrics_endpoint = config.metrics_endpoint.as_ref().filter(|_| outgoing.metrics.is_some());
+    let (traces, logs, metrics) = join3(
+        post_all(config.traces_endpoint.as_ref(), headers, outgoing.traces, deadline),
+        post_all(config.logs_endpoint.as_ref(), headers, outgoing.logs, deadline),
+        post_all(
+            metrics_endpoint,
+            headers,
+            outgoing.metrics.into_iter().collect(),
+            deadline,
+        ),
+    )
+    .await;
+    let metrics_accepted = metrics_endpoint.is_some() && metrics.failure.is_none();
+    let report = wit::ExportReport {
+        spans_sent: traces.sent,
+        spans_rejected: traces.rejected,
+        data_points_sent: metrics.sent,
+        data_points_rejected: metrics.rejected,
+        log_records_sent: logs.sent,
+        log_records_rejected: logs.rejected,
+        retries: traces
+            .retries
+            .saturating_add(logs.retries)
+            .saturating_add(metrics.retries),
     };
-    let mut failure = None;
-    let mut metrics_accepted = false;
-    if let Some(endpoint) = &config.traces_endpoint {
-        for (body, spans) in outgoing.traces {
-            match post(endpoint, &config.headers, body, deadline).await {
-                Ok(posted) => {
-                    report.spans_sent = report.spans_sent.saturating_add(spans);
-                    report.spans_rejected = report.spans_rejected.saturating_add(posted.rejected);
-                    report.retries = report.retries.saturating_add(posted.retries);
-                }
-                Err(error) => {
-                    failure.get_or_insert(error);
-                }
-            }
-        }
-    }
-    if let (Some(endpoint), Some((body, points))) = (&config.metrics_endpoint, outgoing.metrics) {
-        match post(endpoint, &config.headers, body, deadline).await {
+    // The first failure taking traces, then logs, then metrics, so the
+    // error a caller sees does not depend on which endpoint answered first.
+    let failure = traces.failure.or(logs.failure).or(metrics.failure);
+    (report, failure, metrics_accepted)
+}
+
+/// What one signal's requests came to.
+#[derive(Default)]
+struct Delivered {
+    /// Items in the requests the collector accepted.
+    sent: u32,
+    /// Items the collector said it rejected from those requests.
+    rejected: u64,
+    retries: u32,
+    failure: Option<wit::ExportError>,
+}
+
+/// Posts each body in turn, trying every one even after one fails. A signal
+/// with no endpoint sends nothing.
+async fn post_all(
+    endpoint: Option<&Endpoint>,
+    headers: &[(String, String)],
+    bodies: Vec<(Vec<u8>, u32)>,
+    deadline: u64,
+) -> Delivered {
+    let mut delivered = Delivered::default();
+    let Some(endpoint) = endpoint else {
+        return delivered;
+    };
+    for (body, items) in bodies {
+        match post(endpoint, headers, body, deadline).await {
             Ok(posted) => {
-                report.data_points_sent = points;
-                metrics_accepted = true;
-                report.data_points_rejected = posted.rejected;
-                report.retries = report.retries.saturating_add(posted.retries);
+                delivered.sent = delivered.sent.saturating_add(items);
+                delivered.rejected = delivered.rejected.saturating_add(posted.rejected);
+                delivered.retries = delivered.retries.saturating_add(posted.retries);
             }
             Err(error) => {
-                failure.get_or_insert(error);
+                delivered.failure.get_or_insert(error);
             }
         }
     }
-    (report, failure, metrics_accepted)
+    delivered
 }
 
 /// What one request came to once the collector accepted it.
@@ -291,6 +326,7 @@ fn config_in(config: wit::ExporterConfig) -> Result<Config, wit::ConfigError> {
     Ok(Config {
         traces_endpoint: endpoint(config.traces_endpoint)?,
         metrics_endpoint: endpoint(config.metrics_endpoint)?,
+        logs_endpoint: endpoint(config.logs_endpoint)?,
         headers: config.headers,
         timeout_millis: config.timeout_millis.max(1),
         resource: config
@@ -345,6 +381,7 @@ const fn purpose_in(purpose: wit::ModelPurpose) -> model::ModelPurpose {
         wit::ModelPurpose::Vision => model::ModelPurpose::Vision,
         wit::ModelPurpose::Title => model::ModelPurpose::Title,
         wit::ModelPurpose::PermissionReview => model::ModelPurpose::PermissionReview,
+        wit::ModelPurpose::WebSearch => model::ModelPurpose::WebSearch,
         wit::ModelPurpose::Auxiliary => model::ModelPurpose::Auxiliary,
     }
 }
@@ -444,5 +481,63 @@ fn record_in(record: wit::TelemetryRecord) -> model::Record {
             status: call.status,
             failure: call.failure,
         }),
+        wit::TelemetryRecord::ContextRule(rule) => model::Record::ContextRule(context_rule_in(rule)),
+    }
+}
+
+fn context_rule_in(rule: wit::ContextRule) -> model::ContextRule {
+    use crate::conventions as names;
+    let shown = |bytes, observed_bytes, revision| (Some(bytes), observed_bytes, Some(revision));
+    let (action, omission_reason, (bytes, observed_bytes, revision)) = match rule.action {
+        wit::ContextRuleAction::Loaded(loaded) => (
+            names::TROGONAI_CONTEXT_RULE_ACTION_LOADED,
+            None,
+            shown(loaded.bytes, None, loaded.revision),
+        ),
+        wit::ContextRuleAction::Truncated(cut) => (
+            names::TROGONAI_CONTEXT_RULE_ACTION_TRUNCATED,
+            None,
+            shown(cut.bytes, Some(cut.observed_bytes), cut.revision),
+        ),
+        wit::ContextRuleAction::Omitted(reason) => (
+            names::TROGONAI_CONTEXT_RULE_ACTION_OMITTED,
+            Some(match reason {
+                wit::ContextRuleOmission::HomeUnavailable => {
+                    names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_HOME_UNAVAILABLE
+                }
+                wit::ContextRuleOmission::HomeOutsideWorkspace => {
+                    names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_HOME_OUTSIDE_WORKSPACE
+                }
+                wit::ContextRuleOmission::UnsafeTarget => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_UNSAFE_TARGET,
+                wit::ContextRuleOmission::Unreadable => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_UNREADABLE,
+                wit::ContextRuleOmission::Oversized => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_OVERSIZED,
+                wit::ContextRuleOmission::NonRegular => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_NON_REGULAR,
+                wit::ContextRuleOmission::Symlink => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_SYMLINK,
+                wit::ContextRuleOmission::SelectionCap => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_SELECTION_CAP,
+                wit::ContextRuleOmission::TotalLimit => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_TOTAL_LIMIT,
+            }),
+            (None, None, None),
+        ),
+    };
+    model::ContextRule {
+        within: context_in(rule.within),
+        scope: scope_in(rule.scope),
+        at: rule.at,
+        path: rule.path,
+        rule_scope: rule.rule_scope.map(|scope| match scope {
+            wit::ContextRuleScope::Global => names::TROGONAI_CONTEXT_RULE_SCOPE_GLOBAL,
+            wit::ContextRuleScope::Ancestor => names::TROGONAI_CONTEXT_RULE_SCOPE_ANCESTOR,
+            wit::ContextRuleScope::Workspace => names::TROGONAI_CONTEXT_RULE_SCOPE_WORKSPACE,
+            wit::ContextRuleScope::Subtree => names::TROGONAI_CONTEXT_RULE_SCOPE_SUBTREE,
+        }),
+        load_reason: match rule.load_reason {
+            wit::ContextRuleLoadReason::TurnStart => names::TROGONAI_CONTEXT_RULE_LOAD_REASON_TURN_START,
+            wit::ContextRuleLoadReason::ToolTarget => names::TROGONAI_CONTEXT_RULE_LOAD_REASON_TOOL_TARGET,
+        },
+        action,
+        omission_reason,
+        bytes,
+        observed_bytes,
+        revision,
     }
 }

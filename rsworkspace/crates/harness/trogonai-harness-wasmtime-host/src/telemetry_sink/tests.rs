@@ -138,3 +138,47 @@ fn a_model_call_from_the_component_keeps_what_the_provider_reported() {
     assert_eq!(usage.charged_micros, Some(12));
     assert_eq!(call.first_output_at, Some(unix(2_000)));
 }
+
+fn context_rule(path: &str) -> types::TelemetryRecord {
+    types::TelemetryRecord::ContextRule(types::ContextRule {
+        within: span(3, None).context,
+        scope: scope(),
+        at: 1_700_000_000_000_000_000,
+        path: path.into(),
+        rule_scope: Some(types::ContextRuleScope::Subtree),
+        load_reason: types::ContextRuleLoadReason::ToolTarget,
+        action: types::ContextRuleAction::Truncated(types::ContextRuleTruncated {
+            bytes: 20,
+            observed_bytes: 36,
+            revision: "ab".repeat(32),
+        }),
+    })
+}
+
+#[test]
+fn an_instruction_file_from_the_component_keeps_its_relative_path_and_its_cut() {
+    let Some(TelemetryRecord::ContextRule(rule)) = record_in(context_rule("crates/AGENTS.md")) else {
+        panic!("an instruction file record");
+    };
+
+    assert_eq!(rule.path, "crates/AGENTS.md");
+    assert_eq!(
+        rule.action,
+        trogonai_harness_telemetry::ContextRuleAction::Truncated {
+            bytes: 20,
+            observed_bytes: 36,
+            revision: "ab".repeat(32),
+        }
+    );
+}
+
+#[test]
+fn an_instruction_file_named_by_an_absolute_path_never_leaves_the_host() {
+    for path in [
+        "/home/dev/repo/AGENTS.md",
+        "\\\\server\\AGENTS.md",
+        "C:\\repo\\AGENTS.md",
+    ] {
+        assert!(record_in(context_rule(path)).is_none(), "{path}");
+    }
+}

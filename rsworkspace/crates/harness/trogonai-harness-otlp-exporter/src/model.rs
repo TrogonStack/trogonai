@@ -75,6 +75,8 @@ pub enum ModelPurpose {
     Title,
     /// Reviewing a permission request.
     PermissionReview,
+    /// A web search answered by a model of its own.
+    WebSearch,
     /// Anything else.
     Auxiliary,
 }
@@ -89,6 +91,7 @@ impl ModelPurpose {
             Self::Vision => "vision",
             Self::Title => "title",
             Self::PermissionReview => "permission_review",
+            Self::WebSearch => "web_search",
             Self::Auxiliary => "auxiliary",
         }
     }
@@ -336,6 +339,36 @@ impl NetworkCall {
     }
 }
 
+/// A project instruction file and what became of it: an event, written as a
+/// log record under the span it belongs to.
+///
+/// The values are the registry's spellings, settled at the boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextRule {
+    /// The span the event belongs to.
+    pub within: SpanContext,
+    /// Where it happened.
+    pub scope: Scope,
+    /// When, in Unix nanoseconds.
+    pub at: u64,
+    /// `trogonai.context.rule.path`.
+    pub path: String,
+    /// `trogonai.context.rule.scope`, when the file was found.
+    pub rule_scope: Option<&'static str>,
+    /// `trogonai.context.rule.load_reason`.
+    pub load_reason: &'static str,
+    /// `trogonai.context.rule.action`.
+    pub action: &'static str,
+    /// `trogonai.context.rule.omission_reason`, when it was left out.
+    pub omission_reason: Option<&'static str>,
+    /// `trogonai.context.rule.bytes`, when it was shown.
+    pub bytes: Option<u64>,
+    /// `trogonai.context.rule.observed_bytes`, when it was cut short.
+    pub observed_bytes: Option<u64>,
+    /// `trogonai.context.rule.revision`, when it was shown.
+    pub revision: Option<String>,
+}
+
 /// Any record the exporter takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Record {
@@ -349,4 +382,6 @@ pub enum Record {
     ToolCall(ToolCall),
     /// A tool's own HTTP request settled.
     NetworkCall(NetworkCall),
+    /// An instruction file was shown, cut short or left out.
+    ContextRule(ContextRule),
 }

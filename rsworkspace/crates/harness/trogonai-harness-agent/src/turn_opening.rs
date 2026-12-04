@@ -50,6 +50,8 @@ pub struct TurnOpening {
     pub capabilities: Capabilities,
     /// The prompt, in the form a request carries it.
     pub current_user_message: Message,
+    /// The check of the agent's notes, as they stood when the turn opened, when it keeps any.
+    pub project_notes: Option<crate::project_notes::NotesCheck>,
 }
 
 impl TurnOpening {
@@ -190,6 +192,13 @@ impl TurnOpening {
         }
 
         append_turn_guidance(&config.preamble.turn_guidance, &mut within_turn_suffix);
+        let project_notes = if let Some(notes) = &config.project_notes {
+            let check = crate::project_notes::NotesCheck::start(notes.clone()).await;
+            append_turn_guidance(&check.opening_note(), &mut within_turn_suffix);
+            Some(check)
+        } else {
+            None
+        };
 
         let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
 
@@ -214,6 +223,7 @@ impl TurnOpening {
             claimed_context_notes,
             local_grants: job.grants.clone(),
             capabilities,
+            project_notes,
             current_user_message: Message::User {
                 content: if skill_text.is_empty() {
                     job.prompt.clone()

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_telemetry::CapturingTelemetrySink;
-use trogonai_harness_types::{ToolCallId, ToolName};
+use trogonai_harness_types::{ToolCallId, ToolName, ToolUsage};
 
 use super::*;
 use trogonai_harness_types::web::{ToolNetworkCall, ToolNetworkCallKind};
@@ -125,7 +125,7 @@ fn a_request_outside_any_turn_is_the_root_of_a_trace_of_its_own() {
 
     let records = sink.records();
     assert_eq!(records.len(), 2, "no turn opened or closed: {records:?}");
-    let spans: Vec<_> = records.iter().map(TelemetryRecord::span).collect();
+    let spans: Vec<_> = records.iter().filter_map(TelemetryRecord::span).collect();
     assert!(spans.iter().all(|span| span.parent.is_none()));
     assert_ne!(spans[0].context.trace_id, spans[1].context.trace_id);
     let later = session.turn(NonZeroU64::MIN, None);
@@ -238,4 +238,144 @@ fn a_request_a_tool_sent_hangs_under_its_call_even_after_the_call_ended() {
     assert_eq!(request.kind, trogonai_harness_telemetry::NetworkCallKind::WebFetch);
     assert_eq!(request.status, Some(503));
     assert_eq!(request.failure.as_deref(), Some("Upstream"));
+}
+
+fn report(path: &str) -> ContextRuleReport {
+    ContextRuleReport {
+        source: format!("/home/dev/repo/{path}"),
+        path: path.to_owned(),
+        scope: Some(trogonai_harness_telemetry::ContextRuleScope::Subtree),
+        action: trogonai_harness_telemetry::ContextRuleAction::Loaded {
+            bytes: 12,
+            revision: "ab".repeat(32),
+        },
+    }
+}
+
+#[test]
+fn each_instruction_file_is_an_event_within_the_turns_span_at_its_step() {
+    let (turn, sink) = turn();
+
+    turn.context_rules(
+        &[report("AGENTS.md"), report("crates/AGENTS.md")],
+        ContextRuleLoadReason::ToolTarget,
+        TraceContext::new().with_step(NonZeroU64::new(3).unwrap()),
+    );
+
+    let records = sink.records();
+    assert_eq!(records.len(), 2);
+    for record in &records {
+        let TelemetryRecord::ContextRule(rule) = record else {
+            unreachable!("only instruction files were reported");
+        };
+        assert_eq!(rule.within, turn.span());
+        assert_eq!(rule.load_reason, ContextRuleLoadReason::ToolTarget);
+        assert_eq!(rule.scope.step.map(NonZeroU64::get), Some(3));
+        assert!(record.span().is_none(), "an event is not a span");
+    }
+}
+
+#[test]
+fn a_request_outside_any_turn_reports_no_instruction_files() {
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let session = SessionTelemetry::new(
+        sink.clone(),
+        Arc::new(Counting(AtomicU8::new(0))),
+        Arc::new(FixedClock::new()),
+    );
+
+    session.detached().context_rules(
+        &[report("AGENTS.md")],
+        ContextRuleLoadReason::TurnStart,
+        TraceContext::new(),
+    );
+
+    assert!(sink.records().is_empty());
+}
+
+#[test]
+fn a_file_left_out_is_reported_once_a_turn_however_many_steps_find_it() {
+    let (turn, sink) = turn();
+    let omitted = ContextRuleReport {
+        source: "/home/dev/repo/crates/AGENTS.md".to_owned(),
+        path: "crates/AGENTS.md".to_owned(),
+        scope: None,
+        action: trogonai_harness_telemetry::ContextRuleAction::Omitted(
+            trogonai_harness_telemetry::ContextRuleOmission::Oversized,
+        ),
+    };
+
+    for _ in 0..3 {
+        turn.context_rules(
+            &[omitted.clone(), report("AGENTS.md")],
+            ContextRuleLoadReason::ToolTarget,
+            TraceContext::new(),
+        );
+    }
+
+    let records = sink.records();
+    assert_eq!(records.len(), 4, "one omission and three loads: {records:?}");
+
+    let capped = ContextRuleReport {
+        action: trogonai_harness_telemetry::ContextRuleAction::Omitted(
+            trogonai_harness_telemetry::ContextRuleOmission::TotalLimit,
+        ),
+        ..omitted
+    };
+    turn.context_rules(&[capped], ContextRuleLoadReason::ToolTarget, TraceContext::new());
+    assert_eq!(sink.records().len(), 5, "a new reason for the same file is reported");
+}
+
+#[test]
+fn a_search_a_model_answered_is_also_reported_as_a_web_search_model_call() {
+    let (turn, sink) = turn();
+    let search = call("web_search");
+    let tool_span = turn.tool_started(&search);
+    let mut sent = ToolNetworkCall::new(
+        ToolNetworkCallKind::WebSearch,
+        SystemTime::UNIX_EPOCH,
+        Duration::from_millis(900),
+    );
+    sent.status = Some(200);
+    sent.model = Some("search-worker".to_owned());
+    sent.usage = Some(ToolUsage {
+        input_tokens: 40,
+        output_tokens: 12,
+        web_search_requests: 1,
+    });
+    sent.stop_reason = Some("end_turn".to_owned());
+
+    turn.network_call(&search.id, &sent, TraceContext::new());
+
+    let records = sink.records();
+    let [TelemetryRecord::ModelCall(model), TelemetryRecord::NetworkCall(request)] = records.as_slice() else {
+        unreachable!("a model call and a network call were reported: {records:?}");
+    };
+    assert_eq!(model.purpose, SpanPurpose::WebSearch);
+    assert_eq!(model.requested_model, "search-worker");
+    assert_eq!(model.span.parent, Some(tool_span.span_id));
+    assert_ne!(model.span.context.span_id, request.span.context.span_id);
+    assert_eq!(model.finish_reason.as_deref(), Some("end_turn"));
+    let usage = model.usage.expect("the worker's usage is reported");
+    assert_eq!((usage.input_tokens, usage.output_tokens), (Some(40), Some(12)));
+}
+
+#[test]
+fn a_request_no_model_answered_is_only_a_network_call() {
+    let (turn, sink) = turn();
+    let fetch = call("fetch");
+    turn.tool_started(&fetch);
+    let sent = ToolNetworkCall::new(
+        ToolNetworkCallKind::WebFetch,
+        SystemTime::UNIX_EPOCH,
+        Duration::from_millis(40),
+    );
+
+    turn.network_call(&fetch.id, &sent, TraceContext::new());
+
+    let records = sink.records();
+    assert!(
+        matches!(records.as_slice(), [TelemetryRecord::NetworkCall(_)]),
+        "{records:?}"
+    );
 }

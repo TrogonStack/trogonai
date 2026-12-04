@@ -22,7 +22,6 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_subprocess_worker::lease_secrets::FixedCredentialSources;
 use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
-use trogon_std::env::{ReadEnv, SystemEnv};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -84,28 +83,6 @@ os.rename("/workspace/report.json.tmp", "/workspace/report.json")
 
 fn tools_available() -> bool {
     ["bwrap", "bash"].iter().all(|tool| which::which(tool).is_ok())
-}
-
-fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {
-    if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
-        return Ok(PathBuf::from(path));
-    }
-    let exe = std::env::current_exe()?;
-    let profile_dir = exe.parent().and_then(Path::parent).ok_or("target profile directory")?;
-    let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
-    if !candidate.exists() {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "-p",
-                "trogon-sandbox-egress-proxy",
-                "--bin",
-                "trogon-sandbox-egress-proxyd",
-            ])
-            .status()?;
-        assert!(status.success(), "building trogon-sandbox-egress-proxyd failed");
-    }
-    Ok(candidate)
 }
 
 struct TestPki {
@@ -249,8 +226,10 @@ fn worker(workspace_root: &Path, upstream_ca: &Path) -> Result<SubprocessWorker,
         workspace_root: workspace_root.to_path_buf(),
         isolation_backend: IsolationBackendKind::Bubblewrap,
         bwrap_binary_path: None,
-        egress_proxy_binary_path: Some(proxy_binary()?),
-        relay_binary_path: Some(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))),
+        egress_proxy_binary_path: Some(support::proxy_binary()?),
+        relay_binary_path: Some(support::absolute(env!(
+            "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+        ))),
         fuse: FuseConfig {
             enabled: false,
             mount_s3_binary: PathBuf::from("mount-s3"),

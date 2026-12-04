@@ -25,7 +25,7 @@ use trogonai_harness_types::ContentHash;
 
 mod constants;
 pub use constants::{DEFAULT_TIMEOUT, MAX_CONTEXT_BYTES, MAX_HOOKS, MAX_TIMEOUT, PROMPT_HOOKS_FIELD};
-use constants::{HOOK_OUTPUT_CONTEXT, MAX_PENDING, MAX_REMEMBERED, VARIABLES};
+use constants::{HOOK_OUTPUT_CONTEXT, MAX_PENDING, MAX_REMEMBERED, MAX_WAKE_EVERY, MIN_WAKE_EVERY, VARIABLES};
 
 /// Where in a session's life a prompt hook is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,7 +37,8 @@ pub enum HookPoint {
     /// After the model's final answer, before the turn closes. Context found
     /// here continues the turn once.
     Stop,
-    /// When the client sends `_libtrogonai/wake` for an idle session.
+    /// When the client sends `_libtrogonai/wake` for an idle session, and
+    /// every `wakeEveryMs` while the session is idle.
     Wake,
 }
 
@@ -100,6 +101,12 @@ pub enum PromptHookConfigError {
         /// Which hook.
         path: String,
     },
+    /// A `wakeEveryMs` outside [`MIN_WAKE_EVERY`]..=[`MAX_WAKE_EVERY`].
+    #[error("_meta.trogonai.promptHooks.wakeEveryMs must be 250..=3600000")]
+    WakeEvery,
+    /// A `wakeEveryMs` with no hook at the `wake` point to run.
+    #[error("_meta.trogonai.promptHooks.wakeEveryMs needs a hook at the wake point")]
+    WakeEveryWithoutWakeHook,
     /// A JSON pointer that does not start with `/`.
     #[error("_meta.trogonai.promptHooks{path} must be a JSON pointer starting with '/'")]
     Pointer {
@@ -151,6 +158,9 @@ impl PromptHook {
 pub struct PromptHookConfig {
     /// The hooks, in the order they run at a shared point.
     pub hooks: Vec<PromptHook>,
+    /// How often the host runs the `wake` hooks of an idle session by
+    /// itself; `None` leaves waking to the client.
+    pub wake_every: Option<Duration>,
 }
 
 impl PromptHookConfig {
@@ -170,7 +180,7 @@ impl PromptHookConfig {
 
     fn parse(value: &Value) -> Result<Self, PromptHookConfigError> {
         let root = object(value, "")?;
-        known_members(root, "", &["hooks"])?;
+        known_members(root, "", &["hooks", "wakeEveryMs"])?;
         let hooks = match root.get("hooks") {
             None => Vec::new(),
             Some(hooks) => {
@@ -185,7 +195,27 @@ impl PromptHookConfig {
                     .collect::<Result<_, _>>()?
             }
         };
-        Ok(Self { hooks })
+        let wake_every = root
+            .get("wakeEveryMs")
+            .map(|value| {
+                value
+                    .as_u64()
+                    .map(Duration::from_millis)
+                    .filter(|every| (MIN_WAKE_EVERY..=MAX_WAKE_EVERY).contains(every))
+                    .ok_or(PromptHookConfigError::WakeEvery)
+            })
+            .transpose()?;
+        let config = Self { hooks, wake_every };
+        if config.wake_every.is_some() && !config.runs_at(HookPoint::Wake) {
+            return Err(PromptHookConfigError::WakeEveryWithoutWakeHook);
+        }
+        Ok(config)
+    }
+
+    /// Whether any hook runs at `point`.
+    #[must_use]
+    pub fn runs_at(&self, point: HookPoint) -> bool {
+        self.hooks.iter().any(|hook| hook.runs_at(point))
     }
 
     /// Whether the model must not see `tool` on `server`: every hook tool is
@@ -569,7 +599,7 @@ impl PromptHooks {
     /// Whether any hook runs at `point`.
     #[must_use]
     pub fn runs_at(&self, point: HookPoint) -> bool {
-        self.config.hooks.iter().any(|hook| hook.runs_at(point))
+        self.config.runs_at(point)
     }
 
     /// The hooks that run at `point`, by index.

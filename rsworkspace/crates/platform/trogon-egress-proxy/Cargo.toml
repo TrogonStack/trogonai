@@ -39,7 +39,7 @@ tracing = { workspace = true }
 trogon-audit = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-semconv = { workspace = true }
-trogon-std = { workspace = true, features = ["signal", "uuid"] }
+trogon-std = { workspace = true, features = ["signal", "tls", "uuid"] }
 trogon-telemetry = { workspace = true }
 trogon-workload-identity = { workspace = true }
 trogonai-proto = { workspace = true, features = ["audit"] }

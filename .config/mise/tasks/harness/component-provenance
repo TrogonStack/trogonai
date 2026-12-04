@@ -274,6 +274,7 @@ for named in record["artifacts"]:
         paths.add(Path("wasm-shared/wasi_clock.rs"))
     for name in (
         "Cargo.toml", "Cargo.lock", "../.config/mise/tasks/harness/components",
+        "../.config/mise/tasks/harness/components-build",
         "../.config/mise/tasks/harness/component-provenance", task,
     ):
         path = Path(name)

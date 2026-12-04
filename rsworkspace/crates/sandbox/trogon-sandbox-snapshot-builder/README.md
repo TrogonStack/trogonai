@@ -2,6 +2,10 @@
 
 A NATS service that turns a released lease into a published snapshot.
 
+Lease releases wait in the `sandbox-lease-releases` JetStream stream, so a release published while no builder runs is
+taken by the next builder that starts. A release whose builder stops mid-capture is delivered again. If its capture
+was never bound to an export, it is abandoned without exporting again.
+
 For every lease release that asks for a snapshot, the builder:
 
 1. Reserves the capture with the broker, so a snapshot is counted once.

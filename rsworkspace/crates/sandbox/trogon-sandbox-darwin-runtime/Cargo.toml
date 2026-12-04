@@ -20,7 +20,7 @@ rcgen.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-aws-lc-rs = "=1.18.1"
+aws-lc-rs = { workspace = true }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs","io-util","process","time"] }
 tokio-util = { workspace = true, features = ["io"] }

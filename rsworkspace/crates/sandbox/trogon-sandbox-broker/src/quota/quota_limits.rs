@@ -1,3 +1,4 @@
+use super::snapshot_usage::SnapshotCaps;
 use crate::constants::{
     DEFAULT_ACTIVE_LEASE_CAP, DEFAULT_PREWARM_COUNT_CAP, DEFAULT_PREWARM_CPU_CAP, DEFAULT_QUOTA_CPU_SECONDS,
     DEFAULT_QUOTA_WALL_SECONDS, MAX_LEASE_TTL_SECONDS,
@@ -12,6 +13,7 @@ pub struct QuotaLimits {
     pub active: u32,
     pub prewarm_count: u32,
     pub prewarm_cpu: u64,
+    pub snapshot: SnapshotCaps,
     /// The broker's configured lease lifetime cap. An attempt can be held
     /// for as long as its lease may live, so the admission window scales
     /// with this rather than with the built-in one-day ceiling.
@@ -33,6 +35,7 @@ impl QuotaLimits {
             active: DEFAULT_ACTIVE_LEASE_CAP,
             prewarm_count: DEFAULT_PREWARM_COUNT_CAP,
             prewarm_cpu: DEFAULT_PREWARM_CPU_CAP,
+            snapshot: SnapshotCaps::default(),
             max_lease_lifetime_seconds: MAX_LEASE_TTL_SECONDS,
         }
     }

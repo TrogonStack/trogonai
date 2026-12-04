@@ -1,7 +1,8 @@
 //! Drives the real `trogonai-agent acp` binary with an MCP prompt hook: the
 //! hook's context reaches the model at the turn's boundaries once, the hook
-//! tool is the host's alone, and `_libtrogonai/wake` holds new context for
-//! the next turn.
+//! tool is the host's alone, `_libtrogonai/wake` holds new context for the
+//! next turn, and with `wakeEveryMs` an idle session tells its client once
+//! when new context arrives.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -18,11 +19,15 @@ mod terminal_acceptance_tests;
 use terminal_acceptance_tests::{Profile, Provider, Reply};
 
 const FRAME_WAIT: Duration = Duration::from_secs(30);
+const PENDING: &str = "_libtrogonai/context_pending";
+/// Three idle wake rounds at the test's 250ms `wakeEveryMs`.
+const SETTLE: Duration = Duration::from_millis(750);
 
 struct AcpClient {
     child: Child,
     input: Option<ChildStdin>,
     frames: mpsc::Receiver<Value>,
+    notifications: Vec<Value>,
     next_id: u64,
 }
 
@@ -68,6 +73,7 @@ impl AcpClient {
             child,
             input,
             frames,
+            notifications: Vec::new(),
             next_id: 0,
         };
         let initialized = client.call(
@@ -98,6 +104,10 @@ impl AcpClient {
             if frame["id"] == id && frame.get("method").is_none() {
                 return frame;
             }
+            if is_notification(&frame) {
+                self.notifications.push(frame);
+                continue;
+            }
             if frame.get("id").is_some() && frame.get("method").is_some() {
                 let input = self.input.as_mut().expect("stdin is open");
                 writeln!(
@@ -108,6 +118,49 @@ impl AcpClient {
                 .expect("frame is written");
             }
         }
+    }
+
+    /// Every `method` notification that arrives within `window`, including
+    /// those already seen while waiting for a response.
+    fn notifications_within(&mut self, method: &str, window: Duration) -> Vec<Value> {
+        let deadline = Instant::now() + window;
+        while let Ok(frame) = self
+            .frames
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            if is_notification(&frame) {
+                self.notifications.push(frame);
+            }
+        }
+        self.take_notifications(method)
+    }
+
+    /// The first `method` notification, waiting up to `FRAME_WAIT` for it.
+    fn next_notification(&mut self, method: &str) -> Value {
+        let deadline = Instant::now() + FRAME_WAIT;
+        while !self.notifications.iter().any(|frame| frame["method"] == method) {
+            let frame = self
+                .frames
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("no {method} before the deadline"));
+            if is_notification(&frame) {
+                self.notifications.push(frame);
+            }
+        }
+        let index = self
+            .notifications
+            .iter()
+            .position(|frame| frame["method"] == method)
+            .expect("found above");
+        self.notifications.remove(index)
+    }
+
+    fn take_notifications(&mut self, method: &str) -> Vec<Value> {
+        let (wanted, rest) = std::mem::take(&mut self.notifications)
+            .into_iter()
+            .partition(|frame| frame["method"] == method);
+        self.notifications = rest;
+        wanted
     }
 }
 
@@ -123,6 +176,10 @@ impl Drop for AcpClient {
         }
         let _ = self.child.wait();
     }
+}
+
+fn is_notification(frame: &Value) -> bool {
+    frame.get("id").is_none() && frame.get("method").is_some()
 }
 
 struct Mailbox(PathBuf);
@@ -317,4 +374,67 @@ fn acp_wake_is_refused_for_a_session_without_a_wake_hook() {
     assert_eq!(refused["error"]["code"], -32600, "{refused}");
     let unknown = client.call("_libtrogonai/wake", json!({"sessionId": "nope"}));
     assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+}
+
+#[test]
+fn acp_an_idle_session_tells_its_client_once_when_new_context_arrives() {
+    let provider = Provider::with_titles_apart(vec![Reply::Text("READ_IT")]);
+    let profile = Profile::new("prompt-hook-idle-wake", Some(provider.url()), false);
+    provider.retain_requests(&profile);
+    let mailbox = Mailbox::new(&profile);
+    let mut client = AcpClient::spawn(&profile, &profile.workspace());
+    let mut hooks = inbox_hook(&["turn_start", "wake"]);
+    hooks["wakeEveryMs"] = json!(250);
+    let created = client.call("session/new", session_params(&profile.workspace(), &mailbox, hooks));
+    let session = created["result"]["sessionId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("session/new failed: {created}"))
+        .to_owned();
+
+    // Counted from the raw log, which the server may be appending to.
+    let wake_calls = |mailbox: &Mailbox| {
+        std::fs::read_to_string(mailbox.0.join("calls.jsonl"))
+            .unwrap_or_default()
+            .matches("\"prompt_id\": \"wake-")
+            .count()
+    };
+    let deadline = Instant::now() + FRAME_WAIT;
+    while wake_calls(&mailbox) < 2 {
+        assert!(Instant::now() < deadline, "the host never ran the wake hook by itself");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        client.notifications_within(PENDING, SETTLE),
+        Vec::<Value>::new(),
+        "the hook ran and found nothing, so nothing is pending"
+    );
+
+    mailbox.deliver("MAIL-1");
+    assert_eq!(
+        client.next_notification(PENDING),
+        json!({"jsonrpc": "2.0", "method": PENDING, "params": {"sessionId": session}})
+    );
+    assert_eq!(
+        client.notifications_within(PENDING, SETTLE),
+        Vec::<Value>::new(),
+        "one notification for one arrival, though the hook keeps returning it"
+    );
+
+    let prompted = client.call(
+        "session/prompt",
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": "check mail"}]}),
+    );
+    assert!(prompted.get("error").is_none(), "{prompted}");
+    let turns = model_turns(&provider);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(
+        count(&user_texts(&turns[0]), &hook_context_message("MAIL-1")),
+        1,
+        "the prompt the client sent delivers the held mail once"
+    );
+    assert_eq!(
+        client.notifications_within(PENDING, SETTLE),
+        Vec::<Value>::new(),
+        "delivered mail does not wake the session again"
+    );
 }

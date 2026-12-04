@@ -2,8 +2,8 @@
 //!
 //! The harness records what it did and never exports it; an application that
 //! wants its telemetry in an OpenTelemetry backend loads this component and
-//! hands it the records. It turns them into spans and cumulative metrics,
-//! encodes both as OTLP protobuf and posts them to the configured endpoints,
+//! hands it the records. It turns them into spans, events and cumulative
+//! metrics, encodes them as OTLP protobuf and posts them to the configured endpoints,
 //! retrying only what the OTLP specification says to retry.
 //!
 //! Everything but the component boundary is plain Rust: [`exporter`] keeps
@@ -16,6 +16,7 @@
 pub mod constants;
 pub mod conventions;
 pub mod exporter;
+pub mod logs;
 pub mod metrics;
 pub mod model;
 pub mod otlp;

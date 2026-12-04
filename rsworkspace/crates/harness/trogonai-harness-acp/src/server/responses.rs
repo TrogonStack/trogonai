@@ -48,6 +48,12 @@ struct Fork<'a> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ContextPending<'a> {
+    session_id: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct CancelRequest {
     request_id: u64,
 }
@@ -101,6 +107,11 @@ pub(super) fn fork(handle: &str, lineage: &str, revision: u64, in_flight: bool) 
 /// Params of `$/cancel_request`.
 pub(super) fn cancel_request(request_id: u64) -> Value {
     to_value(&CancelRequest { request_id })
+}
+
+/// Params of `_libtrogonai/context_pending`.
+pub(super) fn context_pending(session_id: &str) -> Value {
+    to_value(&ContextPending { session_id })
 }
 
 /// The empty result object.

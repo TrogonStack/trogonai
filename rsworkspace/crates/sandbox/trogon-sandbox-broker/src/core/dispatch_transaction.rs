@@ -33,6 +33,8 @@ pub(super) struct TargetedAdmission {
     /// Set when a durable operation drives this create: the payload is stored
     /// on it before the send so a re-drive can resend it.
     pub operation: Option<super::create_operation::OperationHandle>,
+    /// The pick of `target`'s worker, settled once the dispatch reached it.
+    pub reservation: Option<crate::worker_registry::WorkerReservation>,
 }
 
 mod cancel;
@@ -62,9 +64,10 @@ impl BrokerCore {
             cpu: self.config.default_cpu_cap,
             wall: self.config.default_wall_cap,
             active: self.config.default_active_lease_cap,
+            prewarm_count: self.config.default_prewarm_count_cap,
+            prewarm_cpu: self.config.default_prewarm_cpu_cap,
+            snapshot: self.config.default_snapshot_caps,
             max_lease_lifetime_seconds: self.lifetime.max_lease_lifetime_seconds,
-            // Prewarm caps have no configuration yet.
-            ..QuotaLimits::built_in()
         }
     }
 

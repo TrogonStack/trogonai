@@ -187,7 +187,7 @@ pub(super) async fn replay_saved_session(
                         .plain_label()
                         .map_err(|error| error.to_string())?;
                     let entry = projection
-                        .append_tool_status(ToolOutcomeKind::Cancelled, &label)
+                        .append_tool_status(ToolOutcomeKind::Unknown, &label)
                         .map_err(|error| error.to_string())?;
                     projection
                         .attach_historical_tool_call_without_result(entry, call)
@@ -238,7 +238,7 @@ pub(super) async fn replay_saved_session(
                 let replayed = replay_output(&mut artifacts, &mut projection, command.output_replay.as_ref()).await?;
                 if let Some(call) = &turn.tool_call {
                     let entry = projection
-                        .append_tool_status(ToolOutcomeKind::Cancelled, call.name.as_str())
+                        .append_tool_status(ToolOutcomeKind::Unknown, call.name.as_str())
                         .map_err(|error| error.to_string())?;
                     projection
                         .attach_historical_cancelled_command_detail(

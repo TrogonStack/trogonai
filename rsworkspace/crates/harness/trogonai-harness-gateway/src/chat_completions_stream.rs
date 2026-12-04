@@ -200,6 +200,17 @@ fn provider_error(error: ChatStreamError) -> ProviderError {
             NetworkFailureCause::TransportInterrupted,
         ),
         ChatStreamError::Transport(HttpError::InvalidRequest(message)) => ProviderError::BadRequest(message),
+        // A body that ends before the protocol's terminal event is a connection
+        // that ended early, whether or not its framing was complete: the
+        // provider took the request and nothing usable came back. It is the
+        // same interruption a dropped connection is, so the provider's
+        // `unknown_outcome` setting decides it the same way, rather than the
+        // turn ending on it as an unreadable answer.
+        error if error.ended_before_finishing() => interrupted(
+            error.to_string(),
+            Delivery::PossiblySent,
+            NetworkFailureCause::TransportInterrupted,
+        ),
         ChatStreamError::Protocol(crate::chat_completions_protocol::ChatCompletionsProtocolError::Reducer(_))
         | ChatStreamError::Protocol(crate::chat_completions_protocol::ChatCompletionsProtocolError::Stream(_)) => {
             ProviderError::Malformed(error.to_string())
@@ -236,3 +247,6 @@ fn interrupted(message: String, delivery: Delivery, cause: NetworkFailureCause) 
         failure: NetworkFailure { cause, delivery },
     }
 }
+
+#[cfg(test)]
+mod tests;
