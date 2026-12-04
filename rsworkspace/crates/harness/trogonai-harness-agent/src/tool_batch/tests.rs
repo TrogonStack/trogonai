@@ -408,6 +408,21 @@ impl ToolLifecycleSink for Rows {
     }
 }
 
+/// Each closed row's call id and how it ended, in the order they closed.
+pub(crate) fn ended(sink: &Rows) -> Vec<(String, ToolOutcomeKind)> {
+    sink.events
+        .lock()
+        .expect("no panic held the rows")
+        .iter()
+        .filter_map(|event| match event {
+            ToolLifecycleEvent::Terminal(finished) => {
+                Some((finished.id.call.as_str().to_owned(), finished.outcome.kind))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// A sink that refuses every row it is handed.
 pub(crate) struct NoRows;
 
@@ -719,7 +734,10 @@ fn the_first_call_that_was_stopped_is_the_one_the_batch_answers_with() {
     let rows = rows(&sink, &registry, &styles);
     let recording = batch_recording(&rows, &heard);
     let calls = [call("a-call", "read_file"), call("b-call", "read_file")];
-    let attempts = [ParallelToolAttempt::Cancelled, ParallelToolAttempt::Cancelled];
+    let attempts = [
+        ParallelToolAttempt::Cancelled { dispatched: false },
+        ParallelToolAttempt::Cancelled { dispatched: false },
+    ];
     let mut suffix = TurnSuffix::new();
     let mut batch = StepBatch::new();
     let mut open_rows = ProvisionalToolStatuses::new();
@@ -738,6 +756,44 @@ fn the_first_call_that_was_stopped_is_the_one_the_batch_answers_with() {
     assert_eq!(cancelled.map(|call| call.id), Some(calls[0].id.clone()));
     assert!(suffix.messages().is_empty());
     assert_eq!(batch.total_count(), 0);
+}
+
+#[test]
+fn a_call_stopped_mid_run_may_have_executed_and_one_never_started_was_cancelled() {
+    let registry = registry();
+    let styles = markers();
+    let sink = Rows::default();
+    let heard = Heard::default();
+    let rows = rows(&sink, &registry, &styles);
+    let recording = batch_recording(&rows, &heard);
+    let calls = [call("a-call", "read_file"), call("b-call", "read_file")];
+    let attempts = [
+        ParallelToolAttempt::Cancelled { dispatched: true },
+        ParallelToolAttempt::Cancelled { dispatched: false },
+    ];
+    let mut suffix = TurnSuffix::new();
+    let mut batch = StepBatch::new();
+    let mut open_rows = ProvisionalToolStatuses::new();
+
+    let cancelled = futures_executor::block_on(assemble_parallel_tool_results(
+        &mut suffix,
+        &mut batch,
+        &mut open_rows,
+        &recording,
+        preparation(),
+        &[batch_call(&calls[0]), batch_call(&calls[1])],
+        &attempts,
+    ))
+    .expect("a sink that accepts everything");
+
+    assert_eq!(cancelled.map(|call| call.id), Some(calls[0].id.clone()));
+    assert_eq!(
+        ended(&sink),
+        vec![
+            ("a-call".to_owned(), ToolOutcomeKind::Unknown),
+            ("b-call".to_owned(), ToolOutcomeKind::Cancelled),
+        ]
+    );
 }
 
 #[test]

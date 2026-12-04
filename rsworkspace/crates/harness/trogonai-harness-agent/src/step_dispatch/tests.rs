@@ -25,7 +25,7 @@ use crate::parallel_execution::ToolRunError;
 use crate::runtime_deps::LiveToolAuthorityDecision;
 use crate::runtime_deps::TextEmission;
 use crate::tool_admission::PermissionRequestFailedError;
-use crate::tool_batch::tests::{Heard, Publisher, Rows, batch_recording, call, markers, preparation, rows};
+use crate::tool_batch::tests::{Heard, Publisher, Rows, batch_recording, call, ended, markers, preparation, rows};
 use crate::tool_contracts::LiveToolAuthority;
 use crate::tool_contracts::{
     SecondaryPublicationReport, SecondarySinkOutcome, SelectedDynamicTool, ToolExecutionRequest, ToolExecutionResult,
@@ -815,19 +815,6 @@ fn a_child(id: &str, task: &str) -> ToolCall {
 }
 
 /// Which call each row that ended belongs to, in the order they ended.
-fn ended(sink: &Rows) -> Vec<(String, ToolOutcomeKind)> {
-    sink.events
-        .lock()
-        .expect("no panic held the rows")
-        .iter()
-        .filter_map(|event| match event {
-            ToolLifecycleEvent::Terminal(finished) => {
-                Some((finished.id.call.as_str().to_owned(), finished.outcome.kind))
-            }
-            _ => None,
-        })
-        .collect()
-}
 
 fn first_ending(sink: &Rows) -> usize {
     sink.events
