@@ -1,0 +1,31 @@
+[package]
+name = "slack-bot"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "slack-bot"
+path = "src/main.rs"
+
+[dependencies]
+async-nats = { workspace = true, features = ["jetstream"] }
+futures = { workspace = true }
+slack-morphism = { version = "2", features = ["hyper"] }
+slack-nats = { workspace = true }
+slack-types = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+trogon-nats = { workspace = true }
+trogon-std = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+trogon-std = { workspace = true, features = ["test-support"] }
+wiremock = { workspace = true }
