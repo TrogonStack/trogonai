@@ -171,7 +171,9 @@ async fn reports_a_reply_that_is_not_base64() -> TestResult {
 
 #[tokio::test]
 async fn refuses_a_file_over_the_limit() -> TestResult {
-    let rig = Rig::start().await?;
+    // Reading 16 MiB in pieces through the fake takes seconds on a loaded or instrumented runner,
+    // so the read deadline has to be far beyond that or the read times out before the size check.
+    let rig = Rig::reading_for(Duration::from_secs(120)).await?;
     let lease = rig.lease("lease-1").await?;
     rig.space
         .state()
@@ -184,7 +186,7 @@ async fn refuses_a_file_over_the_limit() -> TestResult {
             .err()
             .ok_or("read")?,
     )?;
-    assert!(matches!(error, FileTransferError::TooLarge));
+    assert!(matches!(error, FileTransferError::TooLarge), "{error:?}");
     Ok(())
 }
 

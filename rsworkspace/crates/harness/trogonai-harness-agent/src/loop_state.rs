@@ -480,7 +480,7 @@ impl SettledAttempt {
 ///
 /// These are the ones the opening state is computed from; the rest belong to the turn around
 /// the loop rather than to the loop.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TurnLoopStart<'a> {
     /// What this runtime was set up to do.
     pub config: &'a RuntimeConfig,
@@ -494,6 +494,8 @@ pub struct TurnLoopStart<'a> {
     pub stable_prefix: &'a [Message],
     /// The conversation the model is answering.
     pub history_messages: &'a [Message],
+    /// The notes check the opening started, when the agent keeps notes.
+    pub project_notes: Option<crate::project_notes::NotesCheck>,
 }
 
 /// Why a prompt loop could not be started.
@@ -533,6 +535,8 @@ pub struct TurnLoopState {
     pub silent_steps: SilentSteps,
     /// The reviews of its own work this turn has asked the model for.
     pub finish_review: FinishReview,
+    /// Whether this turn has kept the agent's notes up to date, when it keeps any.
+    pub project_notes: Option<crate::project_notes::NotesCheck>,
     /// The output cap selected by this turn's one empty length-limited retry.
     pub empty_length_retry_output_tokens: Option<std::num::NonZeroU32>,
     /// The request-local effort of the single resend of a cut-short reply.
@@ -563,6 +567,8 @@ pub struct TurnLoopState {
     /// The request body limit a size rejection taught this turn, for the
     /// model that refused it.
     pub request_byte_limit: Option<ModelRequestByteLimit>,
+    /// The phase of the run's time the model was last told about.
+    pub run_time_told: Option<crate::run_clock::RunPhase>,
 }
 
 /// A request body limit learned from a provider's size rejection, scoped to
@@ -613,6 +619,7 @@ impl TurnLoopState {
             turn_context,
             stable_prefix,
             history_messages,
+            project_notes,
         } = start;
         Self::validate_recovery(job)?;
         let pending_image_ids: Vec<usize> = job.images.iter().map(|attachment| attachment.id).collect();
@@ -648,6 +655,7 @@ impl TurnLoopState {
             authorization: job.route.authorization.clone(),
             silent_steps: SilentSteps::new(),
             finish_review: FinishReview::new(),
+            project_notes,
             empty_length_retry_output_tokens: None,
             length_resend: crate::request_shape::LengthResend::default(),
             current_step_index: 0,
@@ -676,6 +684,7 @@ impl TurnLoopState {
             latest_recovery_diagnostic: None,
             request_token_calibration: None,
             request_byte_limit: None,
+            run_time_told: None,
         })
     }
 

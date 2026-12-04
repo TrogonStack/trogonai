@@ -283,9 +283,15 @@ pub(in crate::vercel_reads) async fn write(
     if let VercelTaskCommand::Assign { assignee } = &mut command
         && let Some(origin) = &history.task_origin
     {
-        *assignee = assignee
-            .take()
-            .map(|assignee| native_assignee(&origin.actor, origin.actor_profile.as_ref(), assignee));
+        *assignee = assignee.take().map(|assignee| {
+            native_assignee(
+                &reads,
+                &origin.actor,
+                origin.actor_is_workload,
+                origin.actor_profile.as_ref(),
+                assignee,
+            )
+        });
     }
     let scoped = scope.as_ref().map(|scope| scope.for_channel(&caller, &channel));
     let writer = scoped.as_ref().unwrap_or(&caller);
@@ -396,7 +402,7 @@ pub(super) async fn reply(
     let message = history.state.root().ok_or(NOT_A_TASK)?;
     let mut blocks = None;
     load_block_reader(reads, &mut blocks, [message]).await?;
-    let mut view = message_view(history, root, message, blocks.as_ref());
+    let mut view = message_view(reads, history, root, message, blocks.as_ref());
     refresh_message_authors(reads, caller, scope, [&mut view]).await?;
     let mut response = super::super::wire::TaskLeaseResponse {
         task: view,

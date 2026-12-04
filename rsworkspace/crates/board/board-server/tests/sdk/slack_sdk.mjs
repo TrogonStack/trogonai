@@ -48,6 +48,13 @@ assert.deepEqual(await connector.syncFind({thread: slackThread, message: replySt
 const boardReply = await asBoardWriter((writer) =>
   writer.reply(root, {text: "Reply from Board", noSync: false})
 );
+const echoes = await connector.matches({wait: 2});
+assert.equal(echoes.length, 1);
+const [echo] = echoes;
+assert.equal(echo.watcher, "@sync");
+assert.equal(echo.event.message.id, imported.message);
+assert.equal(echo.event.message.from, key);
+await connector.ack(echo.id, {lease: echo.lease});
 const matches = await connector.matches({wait: 2});
 assert.equal(matches.length, 1);
 const [match] = matches;
@@ -60,7 +67,7 @@ assert.equal(match.event.payload.noSync, false);
 assert.deepEqual(await connector.syncThread(root), {
   thread: root, root, channel, targets: [slackThread], external: {[slackThread]: slackThread},
 });
-assert.deepEqual(await connector.syncCopies([boardReply.id]), {});
+assert.deepEqual(await connector.syncCopies([boardReply.id]), {[boardReply.id]: {}});
 const external = {thread: slackThread, message: "1730000001.000001"};
 assert.deepEqual(await connector.syncReceipt({kind: "message", message: boardReply.id, target: slackThread, external}), {ok: true});
 assert.deepEqual(await connector.syncCopies([boardReply.id]), {[boardReply.id]: {[slackThread]: external}});

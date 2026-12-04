@@ -431,6 +431,7 @@ pub(crate) fn stub_load_startup_state_without_credentials(
         subagent_step_limit: Default::default(),
         running_subagent_limit: Default::default(),
         subagent_worktrees: true,
+        project_notes: false,
         max_tool_result_bytes: trogonai_harness_tooling::limits::OutputLimit::DEFAULT,
         context_limits: trogonai_harness_config::context_limits::Limits::default(),
         context_enabled: true,

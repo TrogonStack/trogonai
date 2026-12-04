@@ -438,26 +438,23 @@ fn stream_assignments() {
     assert_eq!(responses::ExtReadySubject::STREAM, Some(AcpStream::Responses));
     assert_eq!(responses::ResponseSubject::STREAM, Some(AcpStream::Responses));
 
-    assert_eq!(client_ops::FsReadTextFileSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::FsWriteTextFileSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(
-        client_ops::SessionRequestPermissionSubject::STREAM,
-        Some(AcpStream::ClientOps)
-    );
+    // Only the client notifications are stored; the requests (and extension
+    // calls, which share a subject with extension notifications) stay core,
+    // so no stream answers a request first.
     assert_eq!(client_ops::SessionUpdateSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::ElicitationCreateSubject::STREAM, Some(AcpStream::ClientOps));
     assert_eq!(
         client_ops::ElicitationCompleteSubject::STREAM,
         Some(AcpStream::ClientOps)
     );
-    assert_eq!(client_ops::TerminalCreateSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalKillSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalOutputSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalReleaseSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(
-        client_ops::TerminalWaitForExitSubject::STREAM,
-        Some(AcpStream::ClientOps)
-    );
+    assert_eq!(client_ops::FsReadTextFileSubject::STREAM, None);
+    assert_eq!(client_ops::FsWriteTextFileSubject::STREAM, None);
+    assert_eq!(client_ops::SessionRequestPermissionSubject::STREAM, None);
+    assert_eq!(client_ops::ElicitationCreateSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalCreateSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalKillSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalOutputSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalReleaseSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalWaitForExitSubject::STREAM, None);
 
     assert_eq!(subscriptions::AllAgentSubject::STREAM, None);
     assert_eq!(subscriptions::AllAgentExtSubject::STREAM, None);

@@ -58,6 +58,8 @@ interface workspace-context {
     scope: instruction-scope,
     content-revision: revision,
     span: text-span,
+    /// Bytes of the file's own text in `span`, without the markup around it.
+    included-bytes: u64,
   }
 
   enum omission-reason {

@@ -64,6 +64,9 @@ interface types {
     title,
     permission-review,
     auxiliary,
+    /// A web search answered by a model of its own. Last, so the cases
+    /// before it keep their discriminants.
+    web-search,
   }
 
   /// A short closed list, because it becomes a metric label.
@@ -129,6 +132,20 @@ interface types {
     call-id: string,
     kind: tool-kind,
     outcome: tool-outcome,
+    /// The Agent Skill the call loaded, or the resource of one it read, for a
+    /// call that used one.
+    skill: option<skill-use>,
+  }
+
+  /// An Agent Skill a tool call used, by name only. Never where it was read
+  /// from: that is a host path.
+  record skill-use {
+    /// The skill's catalog name.
+    name: string,
+    /// The skill-relative path of the resource read, such as
+    /// `references/review_policy.md`, for a call that read one rather than
+    /// loading the skill itself.
+    %resource: option<string>,
   }
 
   /// What a tool's own request was for.
@@ -153,12 +170,82 @@ interface types {
     failure: option<string>,
   }
 
+  /// Which rules an instruction file holds.
+  enum context-rule-scope {
+    global,
+    ancestor,
+    workspace,
+    subtree,
+  }
+
+  /// Why an instruction file was looked for.
+  enum context-rule-load-reason {
+    /// The context gathered before the turn's first request.
+    turn-start,
+    /// A tool call was about a path under the file's directory.
+    tool-target,
+  }
+
+  /// Why an instruction file was left out.
+  enum context-rule-omission {
+    home-unavailable,
+    home-outside-workspace,
+    unsafe-target,
+    unreadable,
+    oversized,
+    non-regular,
+    symlink,
+    selection-cap,
+    total-limit,
+  }
+
+  /// A file shown to the model whole.
+  record context-rule-loaded {
+    /// The bytes shown.
+    bytes: u64,
+    /// The SHA-256 of what was admitted, as lowercase hex.
+    revision: string,
+  }
+
+  /// A file shown to the model cut short.
+  record context-rule-truncated {
+    /// The bytes shown.
+    bytes: u64,
+    /// The bytes the file held.
+    observed-bytes: u64,
+    /// The SHA-256 of what was admitted, as lowercase hex.
+    revision: string,
+  }
+
+  /// What became of an instruction file.
+  variant context-rule-action {
+    loaded(context-rule-loaded),
+    truncated(context-rule-truncated),
+    omitted(context-rule-omission),
+  }
+
+  /// A project instruction file was shown to the model, cut short, or left
+  /// out: an event inside the turn's span, not a span of its own. The path
+  /// is relative to the workspace, or starts with `~/` under home; never
+  /// absolute. The file's text is never carried.
+  record context-rule {
+    /// The span the event belongs to.
+    within: span-context,
+    scope: scope,
+    at: u64,
+    path: string,
+    rule-scope: option<context-rule-scope>,
+    load-reason: context-rule-load-reason,
+    action: context-rule-action,
+  }
+
   variant telemetry-record {
     turn-started(turn-started),
     turn-finished(turn-finished),
     model-call(model-call),
     tool-call(tool-call),
     network-call(network-call),
+    context-rule(context-rule),
   }
 
   /// One resource attribute, such as `service.name`.
@@ -175,6 +262,9 @@ interface types {
     traces-endpoint: option<string>,
     /// The full metrics URL. Absent: metrics are not exported.
     metrics-endpoint: option<string>,
+    /// The full logs URL, for events such as `trogonai.context.rule`.
+    /// Absent: events are not exported.
+    logs-endpoint: option<string>,
     /// Extra request headers, such as an authorization header.
     headers: list<tuple<string, string>>,
     /// The longest one export may take, retries included.
@@ -200,6 +290,9 @@ interface types {
     data-points-sent: u32,
     /// Data points the collector said it rejected.
     data-points-rejected: u64,
+    log-records-sent: u32,
+    /// Log records the collector said it rejected.
+    log-records-rejected: u64,
     /// Requests sent again after a retryable answer.
     retries: u32,
   }

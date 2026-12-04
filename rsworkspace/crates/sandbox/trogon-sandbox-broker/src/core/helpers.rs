@@ -5,7 +5,8 @@ use super::*;
 
 /// `Nats-Msg-Id` of a lease's `lease_released` event. A lease is released
 /// once, so every publish of its event, a retry or a reconciler's re-announce
-/// included, carries the same id and dedupes as one message.
+/// included, carries the same id, and the lease release stream keeps one
+/// within its duplicate window.
 pub fn lease_released_msg_id(lease_id: &LeaseId) -> String {
     format!("lease_released.{}", lease_id.as_str())
 }
@@ -20,6 +21,34 @@ pub(super) fn freeze_settle_backoff(attempts: u32) -> Duration {
 }
 
 /// Wraps any displayable failure as a backend lease error.
+/// The answer of a lease request task; a task that panicked is a backend
+/// failure.
+pub(super) fn joined(finished: Result<LeaseResponse, tokio::task::JoinError>) -> LeaseResponse {
+    finished.unwrap_or_else(|error| {
+        LeaseResponse::Denied(LeaseError::Backend {
+            message: format!("lease request task failed: {error}"),
+        })
+    })
+}
+
+/// Whether `record`'s dispatch is journaled, so the reconciler re-sends it
+/// until it settles.
+pub(super) fn dispatch_journaled(record: &LeaseRecord) -> bool {
+    record
+        .dispatch_attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.pending_dispatch.is_some())
+}
+
+/// The answer for a lease whose sandbox is still launching: the caller asks
+/// again with the same key after the usual delay.
+pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::LeaseLaunching {
+        lease_id,
+        retry_after_ms: super::constants::LAUNCH_RETRY_AFTER_MS,
+    })
+}
+
 pub(super) fn backend(error: impl std::fmt::Display) -> LeaseError {
     LeaseError::Backend {
         message: error.to_string(),

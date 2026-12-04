@@ -9,9 +9,41 @@ use trogon_decider_nats::{StreamSubject, subject_current_position};
 use trogon_decider_runtime::{ExecutionResult, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead};
 
 use super::{Lookups, bucket, component, posted, sequence};
-use crate::{Family, Store, board_id, thread_id};
+use crate::{
+    Family, Store,
+    access::{AccessError, Caller},
+    board_id,
+    connector_admission::ConnectorIntake,
+    thread_id,
+};
 
 type Outcome = ExecutionResult<ThreadState, ThreadEvent>;
+
+#[derive(Clone, Copy)]
+struct ConnectorGuard<'a> {
+    caller: &'a Caller,
+    intake: Option<&'a ConnectorIntake>,
+}
+
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+struct InboxIntent {
+    id: String,
+    key: String,
+    channel: String,
+    thread: String,
+}
+
+impl ConnectorGuard<'_> {
+    fn intent(self) -> Option<InboxIntent> {
+        let event = self.intake?.event();
+        Some(InboxIntent {
+            id: event.id.clone(),
+            key: event.key.clone(),
+            channel: event.channel.clone(),
+            thread: event.thread.clone(),
+        })
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 enum Claim {
@@ -19,6 +51,8 @@ enum Claim {
     Pending {
         expected: StreamPosition,
         command: Box<ThreadCommand>,
+        #[serde(default)]
+        intake: Option<InboxIntent>,
     },
     Committed {
         thread: String,
@@ -36,7 +70,35 @@ async fn update(bucket: &kv::Store, key: &str, revision: u64, claim: &Claim) -> 
 impl Lookups {
     /// The intent and stream revision let another writer safely finish a reply after a lost acknowledgement.
     pub(crate) async fn reply(store: &Store, board: &str, cmd: &ThreadCommand) -> Result<Outcome> {
-        let (ThreadAction::Reply { id, .. } | ThreadAction::ImportSlackReply { id, .. }) = &cmd.action else {
+        Box::pin(Self::reply_guarded(store, board, cmd, None)).await
+    }
+
+    pub(crate) async fn connector_reply(
+        store: &Store,
+        board: &str,
+        caller: &Caller,
+        cmd: &ThreadCommand,
+        intake: Option<&ConnectorIntake>,
+    ) -> Result<Outcome> {
+        Box::pin(Self::reply_guarded(
+            store,
+            board,
+            cmd,
+            Some(ConnectorGuard { caller, intake }),
+        ))
+        .await
+    }
+
+    async fn reply_guarded(
+        store: &Store,
+        board: &str,
+        cmd: &ThreadCommand,
+        connector: Option<ConnectorGuard<'_>>,
+    ) -> Result<Outcome> {
+        let (ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. }) = &cmd.action
+        else {
             anyhow::bail!("expected reply command");
         };
         board_id(board)?;
@@ -55,11 +117,33 @@ impl Lookups {
             match claim {
                 Claim::Committed { thread } => {
                     ensure!(thread == cmd.thread_id, "message id belongs to another thread");
-                    return Box::pin(store.append_thread(board, cmd, None)).await;
+                    return if matches!(cmd.action, ThreadAction::ImportConnectorReply { .. }) {
+                        let guard = connector.ok_or(AccessError::Denied)?;
+                        let caller = guard.caller;
+                        Box::pin(store.append_connector_import_scoped(board, caller, cmd, None, guard.intake)).await
+                    } else {
+                        Box::pin(store.append_thread(board, cmd, None)).await
+                    };
                 }
-                Claim::Pending { expected, command } => {
-                    let result =
-                        Box::pin(finish(store, board, (&claims, &key, revision), &command, expected, id)).await;
+                Claim::Pending {
+                    expected,
+                    command,
+                    intake,
+                } => {
+                    ensure!(
+                        intake.is_none() || connector.and_then(ConnectorGuard::intent) == intake,
+                        AccessError::Denied
+                    );
+                    let result = Box::pin(finish(
+                        store,
+                        board,
+                        (&claims, &key, revision),
+                        &command,
+                        expected,
+                        id,
+                        connector,
+                    ))
+                    .await;
                     if command.as_ref() == cmd {
                         return result;
                     }
@@ -97,9 +181,19 @@ impl Lookups {
                     let pending = Claim::Pending {
                         expected,
                         command: Box::new(cmd.clone()),
+                        intake: connector.and_then(ConnectorGuard::intent),
                     };
                     if let Some(locked) = update(&claims, &key, revision, &pending).await? {
-                        return Box::pin(finish(store, board, (&claims, &key, locked), cmd, expected, id)).await;
+                        return Box::pin(finish(
+                            store,
+                            board,
+                            (&claims, &key, locked),
+                            cmd,
+                            expected,
+                            id,
+                            connector,
+                        ))
+                        .await;
                     }
                 }
             }
@@ -114,9 +208,20 @@ async fn finish(
     cmd: &ThreadCommand,
     expected: StreamPosition,
     id: &str,
+    connector: Option<ConnectorGuard<'_>>,
 ) -> Result<Outcome> {
+    if matches!(cmd.action, ThreadAction::ImportConnectorReply { .. }) {
+        let guard = connector.ok_or(AccessError::Denied)?;
+        let caller = guard.caller;
+        ensure!(caller.authored_message(&cmd.actor), AccessError::Denied);
+        if let Some(intake) = guard.intake {
+            store
+                .verify_connector_intake_command(board, caller, intake, cmd)
+                .await?;
+        }
+    }
     let (claims, key, revision) = claim;
-    let result = match Box::pin(append_reply(store, board, cmd, expected, id)).await {
+    let result = match Box::pin(append_reply(store, board, cmd, expected, id, connector)).await {
         Ok(written) => Ok(written),
         Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::MessageExists)) => Err(error),
         Err(error) => {
@@ -179,7 +284,18 @@ async fn append_reply(
     cmd: &ThreadCommand,
     expected: StreamPosition,
     id: &str,
+    connector: Option<ConnectorGuard<'_>>,
 ) -> Result<Outcome> {
+    if matches!(cmd.action, ThreadAction::ImportConnectorReply { .. }) {
+        return Box::pin(store.append_connector_import_scoped(
+            board,
+            connector.ok_or(AccessError::Denied)?.caller,
+            cmd,
+            Some(expected),
+            connector.and_then(|guard| guard.intake),
+        ))
+        .await;
+    }
     let index = Box::pin(Lookups::open(store)).await?;
     let occurrence = Box::pin(crate::schedules::occurrence_header(
         store,

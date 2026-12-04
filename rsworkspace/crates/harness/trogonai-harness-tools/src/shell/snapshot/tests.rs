@@ -278,6 +278,77 @@ fn shell_snapshot_keeps_bounded_head_tail_and_control_metadata() {
 }
 
 #[test]
+fn a_clipped_view_keeps_a_failure_from_the_middle_of_the_output() {
+    let passing = |from: usize| -> String {
+        (from..from + 1200)
+            .map(|n| format!("test_ok_{n:04} (tests.test_suite.Case) ... ok\n"))
+            .collect()
+    };
+    let output = format!(
+        "HEAD_SENTINEL\n{}test_ledger_balance_0417 (tests.test_ledger.LedgerTest) ... FAIL\n{}\
+======================================================================\n\
+FAIL: test_ledger_balance_0417 (tests.test_ledger.LedgerTest)\n\
+----------------------------------------------------------------------\n\
+Traceback (most recent call last):\n  File \"tests/test_ledger.py\", line 9, in test\n\
+AssertionError: 7731 != 7713\n\n{}Ran 2400 tests\n\nFAILED (failures=1)\n",
+        passing(0),
+        passing(1200),
+        passing(2400),
+    );
+    let mut observed = snapshot(
+        SnapshotState::Completed(CommandStatus::ExitCode(1)),
+        output.into_bytes(),
+    );
+    observed.output_file = Some("trogonai-command-replay-suite.bin".to_owned());
+    let body = format_snapshot(&observed, None).expect("a large snapshot formats");
+    assert!(body.len() <= LARGE_RESULT_THRESHOLD_BYTES);
+    let parsed: Value = serde_json::from_str(&body).expect("json");
+    let shown = parsed["output_delta"].as_str().expect("projected output");
+    assert!(shown.contains("HEAD_SENTINEL"), "{shown}");
+    assert!(shown.contains("FAILED (failures=1)"), "{shown}");
+    assert!(
+        shown.contains("test_ledger_balance_0417 (tests.test_ledger.LedgerTest) ... FAIL"),
+        "{shown}"
+    );
+    assert!(shown.contains("AssertionError: 7731 != 7713"), "{shown}");
+
+    // The request-time rewrite folds the passing tests the cut kept; the
+    // failure lines survive it.
+    let projected = crate::shell::model_snapshot_content(&body, true).expect("the view is rewritten");
+    let parsed: Value = serde_json::from_str(&projected).expect("json");
+    let shown = parsed["output_delta"].as_str().expect("projected output");
+    assert!(shown.contains("passing tests omitted"), "{shown}");
+    assert!(
+        shown.contains("test_ledger_balance_0417 (tests.test_ledger.LedgerTest) ... FAIL"),
+        "{shown}"
+    );
+    assert!(shown.contains("AssertionError: 7731 != 7713"), "{shown}");
+}
+
+#[test]
+fn a_clipped_view_without_failures_is_the_head_and_tail() {
+    let output = format!("HEAD_SENTINEL\n{}\nTAIL_SENTINEL", "x\n".repeat(35 * 1024));
+    let bytes = output.as_bytes();
+    let failures = failure_windows(bytes);
+    assert!(failures.is_empty());
+    assert_eq!(
+        excerpt_raw(bytes, &failures, 4096, OMISSION_MARKER),
+        head_tail_raw(bytes, 4096, OMISSION_MARKER)
+    );
+}
+
+#[test]
+fn failure_lines_stay_within_the_room_they_are_given() {
+    let output = "ok\nERROR one\nok\nok\nok\nok\nok\nERROR two\nok\n".repeat(400);
+    let bytes = output.as_bytes();
+    let failures = failure_windows(bytes);
+    assert_eq!(&bytes[failures[0].clone()], b"ok\nERROR one\nok\nok");
+    let excerpt = excerpt_raw(bytes, &failures, 3000, OMISSION_MARKER);
+    assert_eq!(excerpt.len(), 3000);
+    assert!(excerpt.windows(5).any(|window| window == b"ERROR"));
+}
+
+#[test]
 fn a_clipped_view_points_at_saved_output_only_when_there_is_some() {
     let output = format!("HEAD_SENTINEL\n{}\nTAIL_SENTINEL", "x".repeat(70 * 1024));
     let mut observed = snapshot(

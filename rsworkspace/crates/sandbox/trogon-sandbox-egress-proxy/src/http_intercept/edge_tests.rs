@@ -1,8 +1,10 @@
 use super::*;
+use crate::request_filter::{RequestDecision, RequestView};
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 use tokio::io::{DuplexStream, ReadBuf, duplex};
+use trogon_sandbox_contract::HttpMethod;
 use trogon_sandbox_contract::{DomainPattern, HeaderName, InjectHosts, ShortLivedToken};
 use trogon_sandbox_protocol::{RealValue, SentinelRegistry};
 
@@ -358,6 +360,7 @@ async fn a_proxied_header_that_substitution_makes_unfit_is_refused() -> TestResu
         headers: vec![("X-Key".to_string(), sentinel)],
         framing: Framing::None,
         forms,
+        substituted: BTreeSet::new(),
     };
     let outcome = substitute_proxied(&mut head, &scope).await;
     assert!(matches!(
@@ -541,7 +544,9 @@ async fn a_pending_body_without_a_scanner_is_rechunked_when_its_framing_changed(
     });
     let mut client: &[u8] = b"hello";
     let mut upstream = Vec::new();
-    let sent = relay_body_only(&mut client, &mut Vec::new(), &mut upstream, &request, None).await?;
+    let sent = relay_body_only(&mut client, &mut Vec::new(), &mut upstream, &request, None)
+        .await?
+        .sent;
     assert_eq!(upstream, b"5\r\nhello\r\n0\r\n\r\n");
     assert_eq!(sent, upstream.len() as u64);
     Ok(())

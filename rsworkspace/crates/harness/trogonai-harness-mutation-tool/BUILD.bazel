@@ -8,7 +8,59 @@ cargo_build_script(
     edition = "2024",
 )
 
+# The build script picks the one tool a component serves from its features, so
+# each tool's component builds with a script run under just that feature.
+
+cargo_build_script(
+    name = "trogonai-harness-mutation-tool_bs_edit",
+    srcs = ["build.rs"],
+    crate_features = ["edit"],
+    edition = "2024",
+)
+
+cargo_build_script(
+    name = "trogonai-harness-mutation-tool_bs_create_folder",
+    srcs = ["build.rs"],
+    crate_features = ["create-folder"],
+    edition = "2024",
+)
+
+cargo_build_script(
+    name = "trogonai-harness-mutation-tool_bs_delete_file",
+    srcs = ["build.rs"],
+    crate_features = ["delete-file"],
+    edition = "2024",
+)
+
+cargo_build_script(
+    name = "trogonai-harness-mutation-tool_bs_rename_file",
+    srcs = ["build.rs"],
+    crate_features = ["rename-file"],
+    edition = "2024",
+)
+
+cargo_build_script(
+    name = "trogonai-harness-mutation-tool_bs_copy_file",
+    srcs = ["build.rs"],
+    crate_features = ["copy-file"],
+    edition = "2024",
+)
+
+cargo_build_script(
+    name = "trogonai-harness-mutation-tool_bs_write",
+    srcs = ["build.rs"],
+    edition = "2024",
+)
+
 workspace_crate(
     build_script = ":trogonai-harness-mutation-tool_bs",
     compile_data = ["//rsworkspace:wit"],
+    guest_components = {
+        "trogonai-edit-tool": {"build_script": ":trogonai-harness-mutation-tool_bs_edit"},
+        "trogonai-create-folder-tool": {"build_script": ":trogonai-harness-mutation-tool_bs_create_folder"},
+        "trogonai-delete-tool": {"build_script": ":trogonai-harness-mutation-tool_bs_delete_file"},
+        "trogonai-rename-tool": {"build_script": ":trogonai-harness-mutation-tool_bs_rename_file"},
+        "trogonai-copy-tool": {"build_script": ":trogonai-harness-mutation-tool_bs_copy_file"},
+        "trogonai-write-tool": {"build_script": ":trogonai-harness-mutation-tool_bs_write"},
+    },
 )

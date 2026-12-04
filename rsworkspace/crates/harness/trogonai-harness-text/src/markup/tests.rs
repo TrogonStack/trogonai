@@ -57,3 +57,20 @@ fn a_json_scalar_is_markup_escaped_before_it_is_quoted() {
     assert_eq!(ModelScalar::encode_json("a\"b<c"), "\"a&quot;b&lt;c\"");
     assert_eq!(ModelScalar::encode("safe").into_string(), "safe");
 }
+
+#[test]
+fn decoding_reverses_scalar_and_body_encoding() {
+    for raw in ["Ship it & tell <ops> \"now\"", "tab\there\u{1}\u{2028}", "plain"] {
+        assert_eq!(decode_model_text(ModelScalar::encode(raw).as_str()), raw);
+    }
+    let body = ModelBody::encode("line one\n<b> & more").to_string();
+    assert_eq!(decode_model_text(&body), "line one\n<b> & more");
+}
+
+#[test]
+fn decoding_leaves_text_that_is_not_an_entity_alone() {
+    assert_eq!(
+        decode_model_text("AT&T; R&D &bogus; trailing &"),
+        "AT&T; R&D &bogus; trailing &"
+    );
+}

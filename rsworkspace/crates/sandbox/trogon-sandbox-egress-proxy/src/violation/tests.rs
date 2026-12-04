@@ -3,12 +3,12 @@ use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::EgressViolationReason;
 
 #[derive(Default)]
-struct CollectingSink {
+pub(crate) struct CollectingSink {
     events: Mutex<Vec<(String, Vec<u8>)>>,
 }
 
 impl CollectingSink {
-    fn taken(&self) -> Vec<(String, Vec<u8>)> {
+    pub(crate) fn taken(&self) -> Vec<(String, Vec<u8>)> {
         self.events
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

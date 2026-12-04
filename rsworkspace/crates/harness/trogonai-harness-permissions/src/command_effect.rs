@@ -621,7 +621,7 @@ fn plan_printf(words: &[&str], target_os: SupportedOs) -> StageAdmission {
         return StageAdmission::ApprovalRequired(ApprovalReason::UnsupportedArgument);
     }
 
-    let mut argv = vec![policy.executable.to_owned()];
+    let mut argv = vec![policy.executable.to_owned(), "--".to_owned()];
     argv.extend(words[1..].iter().map(|word| (*word).to_owned()));
     StageAdmission::Direct(DirectStage {
         executable: policy.executable,

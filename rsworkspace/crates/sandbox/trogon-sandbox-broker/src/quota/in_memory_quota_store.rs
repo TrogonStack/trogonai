@@ -15,7 +15,7 @@ use super::quota_limits::QuotaLimits;
 use super::quota_record::{QuotaRecord, unix_seconds};
 use super::quota_store::QuotaStore;
 use super::quota_store_error::QuotaStoreError;
-use super::snapshot_usage::{SnapshotCaps, SnapshotUsage};
+use super::snapshot_usage::SnapshotUsage;
 use crate::snapshot_accounting::SnapshotAccountingStore;
 
 pub struct InMemoryQuotaStore {
@@ -23,21 +23,15 @@ pub struct InMemoryQuotaStore {
     pub(super) attempts: tokio::sync::Mutex<HashMap<DispatchAttemptId, AttemptQuotaReceipt>>,
     snapshots: Arc<SnapshotAccountingStore>,
     snapshot_live: Arc<crate::snapshot_live::InMemoryLiveSnapshotStore>,
-    snapshot_caps: SnapshotCaps,
 }
 
 impl InMemoryQuotaStore {
-    pub fn with_snapshot_caps(mut self, caps: SnapshotCaps) -> Self {
-        self.snapshot_caps = caps;
-        self
-    }
     pub fn new() -> Self {
         Self {
             records: tokio::sync::Mutex::new(HashMap::new()),
             attempts: tokio::sync::Mutex::new(HashMap::new()),
             snapshots: SnapshotAccountingStore::memory(),
             snapshot_live: crate::snapshot_live::InMemoryLiveSnapshotStore::new(),
-            snapshot_caps: SnapshotCaps::default(),
         }
     }
 
@@ -81,9 +75,6 @@ impl Default for InMemoryQuotaStore {
 
 #[async_trait]
 impl QuotaStore for InMemoryQuotaStore {
-    fn snapshot_caps(&self) -> SnapshotCaps {
-        self.snapshot_caps
-    }
     fn snapshot_live_store(&self) -> Option<Arc<dyn crate::snapshot_live::LiveSnapshotStore>> {
         Some(self.snapshot_live.clone())
     }

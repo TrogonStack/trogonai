@@ -25,4 +25,8 @@ pub enum BoardError {
     ConnectorSyncChannelMissing,
     #[error("connector sync key already belongs to another workload in this channel")]
     ConnectorSyncConflict,
+    #[error("connector source requires a matching channel sync opt-in")]
+    ConnectorSourceOptInMissing,
+    #[error("connector source already belongs to a different native channel")]
+    ConnectorSourceConflict,
 }

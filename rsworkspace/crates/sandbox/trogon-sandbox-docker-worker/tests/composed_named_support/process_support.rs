@@ -177,7 +177,10 @@ pub(super) async fn grpc(address: &str, token: &str, method: &str, value: Value)
 }
 
 pub(super) async fn nats(children: &mut Vec<ManagedChild>, directory: &Path) -> anyhow::Result<(Client, String)> {
-    let mut command = Command::new("nats-server");
+    let mut command = Command::new(
+        trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, "SANDBOX_TEST_NATS_SERVER")
+            .unwrap_or_else(|| "nats-server".into()),
+    );
     command
         .args(["-a", "127.0.0.1", "-p", "-1", "-js", "-sd"])
         .arg(directory)

@@ -30,7 +30,7 @@ fn rejected(message: impl Into<String>) -> OciError {
 }
 fn network(error: reqwest::Error) -> OciError {
     if error.is_timeout() {
-        rejected("bounded OCI transport deadline exceeded")
+        OciError::Unreachable("bounded OCI transport deadline exceeded".into())
     } else {
         let error = error.without_url();
         let mut message = format!("bounded OCI transport failed: {error}");
@@ -39,7 +39,13 @@ fn network(error: reqwest::Error) -> OciError {
             message.push_str(&format!(": {cause}"));
             source = cause.source();
         }
-        rejected(message)
+        // Only a request that never got a whole answer is unreachable; a client that could not be built, a redirect,
+        // or an undecodable answer fails the same way again.
+        if error.is_connect() || error.is_request() || error.is_body() {
+            OciError::Unreachable(message)
+        } else {
+            rejected(message)
+        }
     }
 }
 
@@ -103,7 +109,7 @@ impl BoundedRegistry {
         self.deadline
             .checked_duration_since(Instant::now())
             .filter(|value| !value.is_zero())
-            .ok_or_else(|| rejected("bounded OCI transport deadline exceeded"))
+            .ok_or_else(|| OciError::Unreachable("bounded OCI transport deadline exceeded".into()))
     }
 
     fn resource(&self, kind: &str, selector: &str) -> Result<reqwest::Url, OciError> {

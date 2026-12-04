@@ -43,6 +43,11 @@ pub struct InboxMatch {
     pub attempt: u8,
 }
 
+pub struct InboxLease<'a> {
+    pub id: &'a str,
+    pub lease: &'a str,
+}
+
 #[derive(Clone, Copy)]
 pub enum InboxDisposition {
     Complete,
@@ -162,6 +167,32 @@ impl WatchSnapshot {
 }
 
 impl PullWatchers {
+    pub async fn verify_inbox_lease(
+        &self,
+        board: &str,
+        owner: &Principal,
+        key: &str,
+        proof: InboxLease<'_>,
+        now: u64,
+    ) -> Result<InboxEvent> {
+        let snapshot = self.snapshot(board, owner).await?;
+        snapshot.require_inbox(key)?;
+        let item = snapshot
+            .state
+            .inbox
+            .pending
+            .get(proof.id)
+            .filter(|item| item.event.key == key)
+            .ok_or(PullWatcherError::NoMatch)?;
+        ensure!(
+            item.lease
+                .as_ref()
+                .is_some_and(|lease| lease.key == proof.lease && lease.until_ms > now),
+            PullWatcherError::StaleLease
+        );
+        Ok(item.event.clone())
+    }
+
     pub async fn push_inbox(
         &self,
         board: &str,

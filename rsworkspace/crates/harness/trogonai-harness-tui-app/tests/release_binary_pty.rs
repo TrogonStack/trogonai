@@ -317,6 +317,10 @@ fn spawn_shepherd_with_fixture_socket(
         command.env(DIAGNOSTICS_ENV, path);
     }
     diagnostic("spawn_entry", this_test_name);
+    command.env(
+        terminal_acceptance::AGENT_BINARY_ENV,
+        terminal_acceptance::agent_binary(),
+    );
     command.args([this_test_name, "--exact", "--nocapture"]);
     command.env(CHILD_MARKER_VAR, "1");
     command.env("HOME", home);
@@ -668,7 +672,7 @@ fn become_shepherd_and_hand_off() -> Box<dyn ForegroundChild> {
         let policy = std::env::var(terminal_acceptance::FIXTURE_SOCKET_POLICY_ENV).ok();
         terminal_acceptance::isolated_command_with_fixture_policy(&args, policy.as_deref())
     } else {
-        Command::new(env!("CARGO_BIN_EXE_trogonai-tui")).arg("tui")
+        Command::new(terminal_acceptance::agent_binary()).arg("tui")
     };
     let size = std::env::var("TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_SIZE")
         .map(|size| serde_json::from_str::<(u16, u16)>(&size).expect("fixture dimensions"))
@@ -947,14 +951,20 @@ fn wait_for_provider_request(
     mut consume: impl FnMut(&[u8]),
 ) {
     let started = Instant::now();
+    // The last output read, so a stalled turn shows what the terminal was asking.
+    let mut recent = Vec::new();
     while provider.request_count() < number && started.elapsed() < CHILD_TIMEOUT {
-        consume(&read_master_for(&terminal.master, Duration::from_millis(20)));
+        let bytes = read_master_for(&terminal.master, Duration::from_millis(20));
+        recent.extend_from_slice(&bytes);
+        recent.drain(..recent.len().saturating_sub(8192));
+        consume(&bytes);
     }
     assert!(
         provider.request_count() >= number,
-        "provider request {number} was not admitted after {:?}: requests={} stderr={}",
+        "provider request {number} was not admitted after {:?}: requests={} screen={} stderr={}",
         started.elapsed(),
         provider.request_count(),
+        String::from_utf8_lossy(&recent),
         terminal.shepherd.stderr_buffer.lock().expect("stderr")
     );
 }
@@ -1856,8 +1866,7 @@ enum ResumeStartup {
 
 fn configure_echo_startup_delay(profile: &terminal_acceptance::Profile) -> PathBuf {
     let wire = profile.home().join("startup-delay-wire.internal.trogonai.md");
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py");
+    let fixture = stale_tool_scenarios::fixture();
     let mcp = serde_json::json!({"mcp":{"startup":{"command":"/usr/bin/python3","args":["-I","-S",fixture,"stdio-echo-startup-delay",wire],"required":true}}});
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), mcp.to_string()).unwrap();
     wire
@@ -2613,11 +2622,11 @@ fn assert_standalone_http_mcp_cleanup(completion_delay: Duration) {
     let mut command = {
         let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-tui"));
+        command.arg(terminal_acceptance::agent_binary());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = std::process::Command::new(terminal_acceptance::agent_binary());
     let mut child = command
         .args(["ask", "Return the controlled cleanup answer without executing tools."])
         .env_clear()
@@ -2975,8 +2984,7 @@ fn configure_mcp_question_fixture_with_mode(
     settings["permission"][format!("mcp_wire_ask_{kind}")] = serde_json::json!("allow");
     std::fs::write(settings_path, settings.to_string()).unwrap();
     let wire = profile.home().join(format!("{kind}-wire.internal.trogonai.md"));
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py");
+    let fixture = stale_tool_scenarios::fixture();
     let mcp = serde_json::json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture,fixture_mode,wire],"required":true}}});
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), mcp.to_string()).unwrap();
     wire
@@ -3148,8 +3156,7 @@ fn standalone_terminal_ask_opens_only_the_explicitly_approved_mcp_url() {
     settings["permission"] = serde_json::json!({"*":"deny","capability_search":"allow","mcp_select_tool":"allow","mcp_wire_ask_url":"allow"});
     std::fs::write(settings_path, settings.to_string()).unwrap();
     let wire = profile.home().join("url-wire.internal.trogonai.md");
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py");
+    let fixture = stale_tool_scenarios::fixture();
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture,"stdio-url",wire],"required":true}}}).to_string()).unwrap();
     let launchers = profile.home().join("browser-bin");
     std::fs::create_dir(&launchers).unwrap();
@@ -3288,8 +3295,7 @@ fn assert_native_tui_mcp_abandonment(test: &str, fixture_mode: &str) {
     settings["permission"] = serde_json::json!({"*":"deny","capability_search":"allow","mcp_select_tool":"allow","mcp_wire_ask_abandon":"allow"});
     std::fs::write(settings_path, settings.to_string()).unwrap();
     let wire = profile.home().join("abandon-wire.internal.trogonai.md");
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py");
+    let fixture = stale_tool_scenarios::fixture();
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture,fixture_mode,wire],"required":true}}}).to_string()).unwrap();
     let environment = if fixture_mode.ends_with("-cold-initialize") {
         &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30")][..]
@@ -5106,7 +5112,7 @@ fn run_native_host_terminal_scenario(stop_while_running: bool, terminal_count: u
         .expect("a freshly created temp directory's path is absolute");
 
     let launcher = BuiltBinaryHostLauncher {
-        binary: PathBuf::from(env!("CARGO_BIN_EXE_trogonai-tui")),
+        binary: PathBuf::from(terminal_acceptance::agent_binary()),
         home: home.path().to_path_buf(),
         fail_accept: stop_while_running.then(|| home.path().join("stop-accepting")),
         spawned: Mutex::new(None),
@@ -5459,12 +5465,12 @@ impl trogonai_harness_host::HostLauncher for OwnedTerminalHostLauncher {
             command.args([
                 "-p",
                 &terminal_acceptance::sandbox_policy(&self.home),
-                env!("CARGO_BIN_EXE_trogonai-tui"),
+                &terminal_acceptance::agent_binary(),
             ]);
             command
         };
         #[cfg(not(target_os = "macos"))]
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+        let mut command = std::process::Command::new(terminal_acceptance::agent_binary());
         command
             .args(args)
             .env("HOME", &self.home)
@@ -6172,11 +6178,11 @@ fn trogonai_command(profile: &terminal_acceptance::Profile, args: &[&str]) -> st
     let mut command = {
         let mut command = std::process::Command::new("/usr/bin/sandbox-exec");
         command.args(["-p", &terminal_acceptance::sandbox_policy(profile.home())]);
-        command.arg(env!("CARGO_BIN_EXE_trogonai-tui"));
+        command.arg(terminal_acceptance::agent_binary());
         command
     };
     #[cfg(not(target_os = "macos"))]
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-tui"));
+    let mut command = std::process::Command::new(terminal_acceptance::agent_binary());
     command
         .args(args)
         .env_clear()

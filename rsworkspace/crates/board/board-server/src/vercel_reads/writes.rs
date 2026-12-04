@@ -198,10 +198,11 @@ pub(super) async fn create(
             let settled = mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None).await?;
             (
                 String::new(),
-                ThreadAction::Post {
+                ThreadAction::PostWithSync {
                     channel,
                     content,
                     labels: input.labels,
+                    no_sync: input.no_sync,
                 },
                 authorized_channel,
                 settled,
@@ -273,7 +274,7 @@ pub(super) async fn create(
         .ok_or(ReadError::MISSING)?;
     let mut blocks = None;
     load_block_reader(&reads, &mut blocks, [message]).await?;
-    let mut view = message_view(&history, &receipt.thread_id, message, blocks.as_ref());
+    let mut view = message_view(&reads, &history, &receipt.thread_id, message, blocks.as_ref());
     refresh_message_authors(&reads, &caller, scope.as_ref(), [&mut view]).await?;
     let mut response = crate::vercel_reads::wire::encode(crate::vercel_reads::wire::MessageResponse { message: view })?;
     settled.add_to(

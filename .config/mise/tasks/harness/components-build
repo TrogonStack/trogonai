@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate the harness component artifacts, recording their provenance, without the cache"
+#MISE depends=["harness:component-test-fixtures", "harness:component-workspace-read-tool", "harness:component-search-tool", "harness:component-mutation-tool", "harness:component-process-tool", "harness:component-check-tool", "harness:component-pty-tool", "harness:component-http-tool", "harness:component-desktop-tool", "harness:component-lsp", "harness:component-contract-checker", "harness:component-contract-approver", "harness:component-reference-roles", "harness:component-herdr-hook", "harness:component-otlp-exporter", "harness:component-embed", "harness:component-term", "harness:component-proof", "harness:component-script-sandbox"]
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+# The core package shares its output path across feature selections.
+mise run harness:component-durable-embed
+mise run harness:component-durable-bound-embed
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+artifacts=(
+  target/components/trogonai-workspace-read-tool.wasm
+  target/components/trogonai-list-files-tool.wasm
+  target/components/trogonai-grep-tool.wasm
+  target/components/trogonai-glob-tool.wasm
+  target/components/trogonai-write-tool.wasm
+  target/components/trogonai-edit-tool.wasm
+  target/components/trogonai-create-folder-tool.wasm
+  target/components/trogonai-delete-tool.wasm
+  target/components/trogonai-rename-tool.wasm
+  target/components/trogonai-copy-tool.wasm
+  target/components/trogonai-process-tool.wasm
+  target/components/trogonai-check-tool.wasm
+  target/components/trogonai-pty-tool.wasm
+  target/components/trogonai-http-tool.wasm
+  target/components/trogonai-desktop-tool.wasm
+  target/components/trogonai-lsp.wasm
+  target/components/trogonai-contract-checker.wasm
+  target/components/trogonai-contract-approver.wasm
+  target/components/trogonai-reference-provider.wasm
+  target/components/trogonai-reference-hook.wasm
+  target/components/trogonai-reference-mcp-server.wasm
+  target/components/trogonai-herdr-hook.wasm
+  target/components/trogonai-otlp-exporter.wasm
+  target/components/trogonai-core.wasm
+  target/components/trogonai-term.wasm
+  target/components/trogonai-embed.wasm
+  target/components/trogonai-durable-embed.wasm
+  target/components/trogonai-durable-bound-embed.wasm
+  target/components/trogonai-wasi-p3-proof.wasm
+  target/components/trogonai-script-sandbox.wasm
+)
+
+for artifact in "${artifacts[@]}"; do
+  printed="$("$wasm_tools_bin" component wit "$artifact")"
+  if printf '%s\n' "$printed" | grep -E 'wasi:filesystem'; then
+    echo "$artifact imports wasi:filesystem" >&2
+    exit 1
+  fi
+done
+mise run harness:component-provenance -- "${artifacts[@]}"

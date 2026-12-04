@@ -1,6 +1,7 @@
-//! A session's title is asked of the provider the session runs on, with that
-//! provider's own key, driven through the real binary against loopback
-//! stand-ins for both the configured provider and the hosted gateway.
+//! A session on a configured provider spends no model call on its title and
+//! never sends one to the hosted gateway, driven through the real binary
+//! against loopback stand-ins for both the configured provider and the
+//! hosted gateway.
 
 #![cfg(unix)]
 
@@ -179,7 +180,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn a_configured_session_is_titled_by_its_own_provider_and_never_by_the_gateway() {
+fn a_configured_session_spends_no_title_call_and_never_reaches_the_gateway() {
     let done = Arc::new(Mutex::new(false));
     let (provider, server, seen) = serve_provider(Arc::clone(&done));
     let (gateway, watcher, reached) = watch_gateway(Arc::clone(&done));
@@ -210,16 +211,21 @@ fn a_configured_session_is_titled_by_its_own_provider_and_never_by_the_gateway()
         "the title request reached the hosted gateway, carrying the configured provider's key"
     );
     let requests = seen.lock().unwrap().clone();
-    // The turn and the title, both asked of the session's own provider.
-    assert_eq!(requests.len(), 2, "{requests:?}");
+    // Only the turn: a configured provider has no title model, so the session
+    // keeps the title taken from its first prompt.
+    assert_eq!(requests.len(), 1, "{requests:?}");
     for (head, body) in &requests {
         assert!(head.starts_with("post /v1/chat/completions "), "{head}");
         assert_eq!(header(head, "authorization"), Some(format!("bearer {KEY}").as_str()));
         assert_eq!(body["model"], MODEL, "{body}");
     }
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["model_calls"]["by_purpose"]["title"], 1, "{result}");
-    assert_eq!(profile.saved_title().as_deref(), Some(MARKER));
+    assert_eq!(
+        result["model_calls"]["by_purpose"]["title"].as_u64().unwrap_or(0),
+        0,
+        "{result}"
+    );
+    assert_ne!(profile.saved_title().as_deref(), Some(MARKER));
 }
 
 #[test]

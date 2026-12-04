@@ -40,7 +40,9 @@ pub enum Disposition {
     Rejected,
     /// The command was admitted and is still running.
     Pending,
-    /// No receipt for this identity exists in this session.
+    /// No receipt for this identity exists in this session, or the command's
+    /// durable write may have been stored but was never confirmed. Sending
+    /// it again under a new identity may repeat it.
     Unknown,
 }
 
@@ -246,7 +248,30 @@ fn rejected(id: &str, message: &str) -> CommandResult {
 /// Existing ACP turn future, driven by the embedding's executor.
 pub type TurnTask = Pin<Box<dyn Future<Output = ()>>>;
 
-type Responses = Arc<Mutex<BTreeMap<String, Result<(), String>>>>;
+type Responses = Arc<Mutex<BTreeMap<String, Result<(), RequestFailure>>>>;
+
+/// Why a session request failed, and whether it may still have taken effect.
+#[derive(Debug)]
+struct RequestFailure {
+    disposition: Disposition,
+    message: String,
+}
+
+impl RequestFailure {
+    fn rejected(message: impl Into<String>) -> Self {
+        Self {
+            disposition: Disposition::Rejected,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<RequestFailure> for String {
+    fn from(failure: RequestFailure) -> Self {
+        failure.message
+    }
+}
+
 type Permissions = Arc<Mutex<BTreeSet<PermissionRequestId>>>;
 
 /// Cancellation capabilities detached from the runtime's mutable state lock.
@@ -437,11 +462,22 @@ impl FrameSink for ResponseSink {
             }
         } else if let Some(id) = value.get("id").and_then(serde_json::Value::as_str) {
             let result = match value.get("error") {
-                Some(error) => Err(error
-                    .get("message")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("session request failed")
-                    .to_owned()),
+                Some(error) => {
+                    let code = error.get("code").and_then(serde_json::Value::as_i64);
+                    let disposition = if code == Some(crate::jsonrpc::error_code::OUTCOME_UNKNOWN) {
+                        Disposition::Unknown
+                    } else {
+                        Disposition::Rejected
+                    };
+                    let message = error
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("session request failed");
+                    Err(RequestFailure {
+                        disposition,
+                        message: message.to_owned(),
+                    })
+                }
                 None => Ok(()),
             };
             self.responses
@@ -1128,13 +1164,20 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
                 .await
         }
         .await;
+        self.finish_journal_write(request_id, result)
+    }
+
+    /// Settles a journaled command's receipt. A write the store may have kept
+    /// is unknown rather than rejected, so it is not sent again as if refused.
+    fn finish_journal_write(&self, request_id: &str, result: Result<(), JournalError>) -> CommandResult {
+        let disposition = match &result {
+            Ok(()) => Disposition::Accepted,
+            Err(error) if error.outcome_unknown() => Disposition::Unknown,
+            Err(_) => Disposition::Rejected,
+        };
         self.receipts.borrow_mut().finish(
             request_id,
-            if result.is_ok() {
-                Disposition::Accepted
-            } else {
-                Disposition::Rejected
-            },
+            disposition,
             result.err().map(|error| format!("portable journal: {error}")),
         )
     }
@@ -1300,12 +1343,13 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         let active = state.active_prompt.take();
         let failure = dispatched
             .err()
-            .map(|error| error.to_string())
+            .map(|error| RequestFailure::rejected(error.to_string()))
             .or_else(|| self.responses.lock().ok()?.remove(request_id)?.err());
         let Some(active) = active else {
-            let message = failure.unwrap_or_else(|| "prompt was not admitted".to_owned());
+            let RequestFailure { disposition, message } =
+                failure.unwrap_or_else(|| RequestFailure::rejected("prompt was not admitted"));
             self.observed.finish(TurnPresentationOutcome::Failed, Some(&message));
-            guard.finish(Disposition::Rejected, Some(message));
+            guard.finish(disposition, Some(message));
             return (self.result(request_id), None);
         };
         drop(state);
@@ -1472,19 +1516,7 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
             Ok(())
         }
         .await;
-        self.receipts.borrow_mut().finish(
-            request_id,
-            if result.is_ok() {
-                Disposition::Accepted
-            } else {
-                Disposition::Rejected
-            },
-            result
-                .err()
-                .map(|error: trogonai_harness_agent::portable_journal::JournalError| {
-                    format!("portable journal: {error}")
-                }),
-        )
+        self.finish_journal_write(request_id, result)
     }
 
     /// Cancels the current turn and releases outstanding permission waits.

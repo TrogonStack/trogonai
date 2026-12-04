@@ -52,7 +52,7 @@ pub use object_store::{ClaimBucketBinding, ObjectStoreGet, ObjectStorePut};
 pub use processor::{HandlerVerdict, MessageHandler, PoisonReason, Processor, ProcessorError, RedeliveryPolicy};
 pub use publish::{PublishOutcome, publish_event};
 pub use stream_max_age::StreamMaxAge;
-pub use stream_sequence::stream_sequence;
+pub use stream_sequence::{consumer_sequence, stream_sequence};
 pub use strict_kv::{
     JetStreamStrictKvRead, NativeKvReadError, StrictNativeKvStore, strict_native_kv_operation,
     strict_native_kv_raw_operation,

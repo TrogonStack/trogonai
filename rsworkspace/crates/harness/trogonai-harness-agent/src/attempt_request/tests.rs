@@ -149,6 +149,7 @@ fn a_state(config: &RuntimeConfig, job: &QueuedPrompt) -> TurnLoopState {
         turn_context: TraceContext::new(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     })
     .expect("a prompt that can be run")
 }

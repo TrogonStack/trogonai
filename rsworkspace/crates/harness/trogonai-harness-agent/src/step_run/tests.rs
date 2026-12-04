@@ -2130,7 +2130,14 @@ fn stopped(sink: &Rows, start: AuthoritativeStart) -> Vec<ToolOutcomeKind> {
     let styles = markers();
     let context = rows(sink, &registry, &styles);
     let mut statuses = ProvisionalToolStatuses::new();
-    settle_stopped_call(&context, &mut statuses, start, &a_read("a-call")).expect("a sink that accepts everything");
+    settle_stopped_call(
+        &context,
+        &mut statuses,
+        start,
+        &a_read("a-call"),
+        &DeniedStatusLabel::Cancelled,
+    )
+    .expect("a sink that accepts everything");
     endings(sink)
 }
 

@@ -374,6 +374,35 @@ pub enum SnapshotCommand {
     Delete(SnapshotDeleteArgs),
     /// Look up whether a lease's snapshot capture succeeded or failed.
     Status(SnapshotStatusArgs),
+    /// List Docker live checkpoints by the key that sealed them.
+    ///
+    /// A checkpoint key can be retired once no checkpoint that is still needed is listed under
+    /// its id. Reads manifests only; no archive is downloaded or opened.
+    CheckpointKeys(SnapshotCheckpointKeysArgs),
+}
+
+#[derive(Args)]
+pub struct SnapshotCheckpointKeysArgs {
+    /// Tenants whose snapshot repositories, current and legacy, to read.
+    #[arg(required_unless_present = "repositories")]
+    pub tenants: Vec<TenantId>,
+    /// A further repository to read. Repeat the flag for more.
+    #[arg(long = "repository")]
+    pub repositories: Vec<String>,
+    #[arg(long, env = "SANDBOX_SNAPSHOT_REGISTRY", default_value = DEFAULT_SNAPSHOT_REGISTRY)]
+    pub registry: RegistryHost,
+    #[arg(long, default_value_t = false)]
+    pub insecure_registry: bool,
+    /// The Docker workers' sealing key, to mark which listed key id it is.
+    #[arg(long, env = "SANDBOX_CHECKPOINT_KEY_FILE")]
+    pub checkpoint_key_file: Option<PathBuf>,
+    /// The Docker workers' decrypt-only keys, to mark which listed key ids they are.
+    #[arg(
+        long = "checkpoint-decrypt-key-file",
+        env = "SANDBOX_CHECKPOINT_DECRYPT_KEY_FILES",
+        value_delimiter = ','
+    )]
+    pub checkpoint_decrypt_key_files: Vec<PathBuf>,
 }
 
 #[derive(Args)]

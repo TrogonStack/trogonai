@@ -13,6 +13,17 @@ pub enum ExportError {
     ScanRejected(String),
     #[error("snapshot published but tag not moved: {0}")]
     TagNotMoved(String),
+    #[error("an earlier attempt at this release stopped before binding its snapshot; the capture was abandoned")]
+    Interrupted,
+    /// A step failed in a way the next delivery can finish: the release stays in the stream, and its next delivery
+    /// resumes from the capture's accounting record without exporting again. After `RELEASE_MAX_DELIVERIES` the
+    /// failure is final.
+    #[error("the release will be delivered again: {0}")]
+    Deferred(String),
+    /// An unbound capture whose exporter stopped was not abandoned. Left pending it refuses every deletion claim for
+    /// the tenant, so unlike `Deferred` the release keeps coming back until a delivery abandons it.
+    #[error("an unbound snapshot capture was not abandoned; the release will be delivered again: {0}")]
+    AbandonDeferred(String),
 }
 
 impl ExportError {
@@ -25,6 +36,9 @@ impl ExportError {
             Self::OutcomeUnknown(_) => "outcome_unknown",
             Self::ScanRejected(_) => "scan_rejected",
             Self::TagNotMoved(_) => "tag_not_moved",
+            Self::Interrupted => "interrupted",
+            Self::Deferred(_) => "deferred",
+            Self::AbandonDeferred(_) => "abandon_deferred",
         }
     }
 }

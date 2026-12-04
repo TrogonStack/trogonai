@@ -100,6 +100,10 @@ pub const SAFETY_SECTION: &str = "\
 
 /// Proving a change worked before saying it did.
 ///
+/// A rule that only said "verify with a test" sent qwen3.6-35b-a3b hunting with
+/// `find` for tests a log-analysis task never had, five calls in one run, so
+/// the rule says what to do when there is no check to run.
+///
 /// The only section without a trailing newline, because it is the last one
 /// and the prompt does not end in one.
 pub const TOOLS_AND_VERIFICATION_SECTION: &str = "\
@@ -107,9 +111,8 @@ pub const TOOLS_AND_VERIFICATION_SECTION: &str = "\
 
 - Choose the smallest suitable available capability.
 - When several tool calls do not depend on each other, make them together in one step instead of one at a time.
-- After code changes, verify the relevant behavior with direct checks such as formatting, a focused test, build, CLI run, or eval before claiming it works. Broaden when the touched surface is shared, focused proof fails, or the user asks.
-- If the user names a test file, run it directly or infer the closest command from local conventions. When no test is named, inspect only enough changed-file metadata to select the checks.
-- Prefer build, test, typecheck, CLI, or other direct checks appropriate to the change.
+- After code changes, verify the relevant behavior with the narrowest direct check that exists, such as a focused test, build, typecheck, formatter, CLI run, or eval, before claiming it works. Broaden when the touched surface is shared, focused proof fails, or the user asks. If the user names a test file, run it.
+- When the task changed no code, or no test or check covers the change, do not search for one: check the result itself, such as reading back the file you wrote.
 - In the final response, preserve the exact commands, pass or fail status, exit code when available, meaningful output, and any blocker or unverified behavior.";
 
 /// Guidance attached to every user turn rather than to the system prompt.
@@ -386,6 +389,11 @@ pub const HTTP_ERROR_DETAIL_MAX_BYTES: usize = 4096;
 /// What the model is told when invalid terminal calls ended its tool loop.
 pub const REPEATED_TERMINAL_VALIDATION_NOTICE: &str = "Repeated terminal validation failures stopped the tool loop. The invalid terminal calls were not executed and produced no terminal effect.";
 
+/// What the model is told when a code-mode program's repeated invalid calls
+/// ended its tool loop.
+pub const REPEATED_SCRIPT_REFUSAL_NOTICE: &str =
+    "Repeated invalid calls inside mcp_run_script stopped the tool loop. The refused calls were not executed.";
+
 pub(crate) const TOOL_TRACE_SCOPE: &str = "tool";
 
 /// A `format!` into a `String` cannot fail.
@@ -459,6 +467,10 @@ pub(crate) const FINISH_REVIEW_MIN_STEPS: usize = 50;
 
 /// What the model reads when its final answer is sent back for a review.
 pub(crate) const FINISH_REVIEW_GUIDANCE: &str = "Before this run ends, check your work against the original request. Nobody is watching this run, so no one will ask you to continue, and only what you leave behind counts. Re-read the request and every spec or file it points to, and list each requirement, including edge cases and error behavior. Check each one by running it, not by reading code, and check the ones you have not exercised yet first. Treat every failing or surprising result as a bug in your work unless the request itself says otherwise. Fix what is wrong or missing and check it again. When every requirement checks out, give your final answer.";
+
+/// The share of a run's time limit, as one part in this many, left when the
+/// model is told to stop starting changes and leave its work passing.
+pub(crate) const RUN_TIME_WIND_DOWN_SHARE: u32 = 4;
 
 pub(crate) const RETRY_DELAY: Duration = Duration::from_secs(1);
 

@@ -30,7 +30,7 @@ fn a_memory_that_would_cross_the_budget_does_not_grow() {
         ..ResourceBudget::default()
     });
     let mut store = store(&engine, state);
-    let memory = Memory::new(&mut store, MemoryType::new(1, None)).expect("one page");
+    let memory = Memory::new(&mut store, MemoryType::new(1, None).expect("a one-page memory type")).expect("one page");
     memory.grow(&mut store, 3).expect("growth within the budget");
     assert!(memory.grow(&mut store, 1).is_err());
     assert_eq!(memory.size(&store), 4);

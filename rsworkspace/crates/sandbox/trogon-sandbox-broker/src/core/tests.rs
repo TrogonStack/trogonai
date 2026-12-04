@@ -273,8 +273,12 @@ fn default_config() -> BrokerConfig {
         default_max_cpu_per_request: 3600,
         default_max_memory_mib_per_request: 8192,
         default_active_lease_cap: 50,
+        default_snapshot_caps: crate::quota::SnapshotCaps::default(),
+        default_prewarm_count_cap: crate::constants::DEFAULT_PREWARM_COUNT_CAP,
+        default_prewarm_cpu_cap: crate::constants::DEFAULT_PREWARM_CPU_CAP,
         snapshot_registry: "snapshots.trogon.internal".to_string(),
         provider_dispatch_timeout: Duration::from_secs(600),
+        lease_acquire_wait: Duration::from_secs(600),
     }
 }
 
@@ -713,6 +717,7 @@ mod idle_policy;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod lease_admission;
+mod lease_launching_tests;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
@@ -838,5 +843,6 @@ mod worker_replies_and_delete;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod worker_requirements;
+mod worker_spread_tests;
 
 mod terminal_receipts_tests;

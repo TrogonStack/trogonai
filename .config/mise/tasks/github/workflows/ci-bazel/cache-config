@@ -60,10 +60,13 @@ fi
   echo "build --remote_timeout=60s"
   echo "build --remote_retries=2"
   echo "build --remote_retry_max_delay=2s"
-  # Stop calling the cache once more than 10% of calls failed within a minute,
-  # so a dead server costs one window of failures and the build then runs cold.
+  # Stop calling the cache once more than half the calls failed within a
+  # minute, so a dead server costs one window of failures and the build then
+  # runs cold. Bazel 9 never closes the breaker again, so at 10% a burst of
+  # slow uploads early in a main push turned off the cache for the rest of the
+  # build: 845 remote hits out of 25693 processes, and nothing uploaded.
   echo "build --experimental_circuit_breaker_strategy=failure"
-  echo "build --experimental_remote_failure_rate_threshold=10"
+  echo "build --experimental_remote_failure_rate_threshold=50"
   echo "build --experimental_remote_failure_window_interval=60s"
   # Without these two, an unreachable cache fails the first action with
   # "Failed to query remote execution capabilities". Verified on Bazel 9.3.2:

@@ -1,5 +1,5 @@
 use crate::{
-    board::{ChannelPath, GrantScope},
+    board::{ChannelPath, GrantScope, Principal},
     thread::{ActorProfile, Content, Labels},
     watcher::Owner,
 };
@@ -70,6 +70,8 @@ pub struct VercelSchedule {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleCancellation {
     pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<Principal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_repository_id: Option<String>,
     pub reason: ScheduleCancellationReason,

@@ -401,6 +401,20 @@ pub enum Event {
 }
 
 impl Event {
+    /// Whether this event only keeps the session's own books: reply usage and
+    /// the recovery and usage checkpoints change nothing a session listing
+    /// shows except the time.
+    #[must_use]
+    pub const fn only_keeps_books(&self) -> bool {
+        matches!(
+            self,
+            Self::ReplyUsageRecorded(_)
+                | Self::UsageCheckpointed(_)
+                | Self::RecoveryCheckpointSet(_)
+                | Self::RecoveryCheckpointCleared
+        )
+    }
+
     /// What this event is.
     #[must_use]
     pub const fn kind(&self) -> Kind {

@@ -17,25 +17,7 @@ use super::super::token::ProxyToken;
 use crate::decider::{
     Decider, DeciderLimits, DeciderTransport, DeciderTransportError, LivePolicyAmender, PolicyPublisher,
 };
-use crate::held_writes::{HeldWrites, WAIT, expect_bytes};
 use crate::resolve::{NameLookup, SsrfFloor, VettingResolver};
-
-#[tokio::test]
-async fn bytes_written_ahead_of_a_splice_are_flushed_upstream_first() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut client, proxy_client) = duplex(64 * 1024);
-    let (proxy_upstream, mut upstream) = duplex(64 * 1024);
-    let splice = tokio::spawn(super::splice_after(
-        proxy_client,
-        HeldWrites::new(proxy_upstream),
-        b"\x16\x03\x01hello",
-    ));
-    expect_bytes(&mut upstream, b"\x16\x03\x01hello", "the lead bytes").await;
-    client.shutdown().await?;
-    upstream.shutdown().await?;
-    let outcome = tokio::time::timeout(WAIT, splice).await??;
-    assert!(matches!(outcome, ProxyOutcome::Completed { .. }));
-    Ok(())
-}
 
 #[test]
 fn first_byte_dispatch() -> Result<(), Box<dyn std::error::Error>> {

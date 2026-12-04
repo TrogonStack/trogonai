@@ -1,5 +1,7 @@
 //! Building the runtime configuration one ACP turn hands its agent.
 
+use std::sync::Arc;
+
 use trogonai_harness_agent::runtime_config::{GatewayTarget, RootAuthority, RuntimeConfig, StepBudget, SystemPreamble};
 use trogonai_harness_permissions::classification::ReviewOrigin;
 use trogonai_harness_session::writable::{ExternalPrompt, ExternalPromptOrigin};
@@ -92,6 +94,13 @@ pub fn build_agent_config<Transport>(
         current_prompt_is_root_authority,
     };
     config.context_limits = handles.context_limits;
+    config.project_notes = handles
+        .workspace_root
+        .as_ref()
+        .filter(|_| handles.connection.borrow().project_notes)
+        .map(|root| {
+            trogonai_harness_agent::project_notes::ProjectNotes::under(Arc::clone(&handles.host.files), root.as_path())
+        });
     config
 }
 

@@ -204,6 +204,10 @@ impl Lookups {
             } else {
                 observe(&self.buckets.actors, actor_key, seq).await?;
             }
+            for (actor, _) in event.message.mentioned_profiles() {
+                let key = format!("v3.{board}.{}.{channel}.{}", dimension(actor), event.thread_id);
+                observe_latest(&self.buckets.actors, &key, seq).await?;
+            }
             if posted(&event) {
                 observe(
                     &self.buckets.messages,

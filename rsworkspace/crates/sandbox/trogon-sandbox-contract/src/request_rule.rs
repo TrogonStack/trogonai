@@ -9,7 +9,7 @@ use crate::{DomainPattern, HeaderCondition, HttpMethod, PathPrefix, RequestRuleA
 /// one of `methods` (any when empty), sits under `path_prefix` (any path when absent), and carries every header in
 /// `headers`. The first matching rule decides, and a request no rule matches is allowed. The contract carries the
 /// rule only; it does not evaluate it.
-#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct RequestRule {
     pub action: RequestRuleAction,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

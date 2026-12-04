@@ -13,6 +13,7 @@
 //! any specific provider's network setup (iptables, Docker network modes,
 //! etc.); it is a reusable core any worker can drive.
 
+pub mod activity_log;
 mod address_turns;
 mod aws_sigv4;
 pub mod binding_cache;
@@ -21,6 +22,7 @@ mod body_limit;
 mod body_streaming_tests;
 #[cfg(test)]
 mod bulk_transfers;
+mod call_counters;
 mod chunked_body;
 #[cfg(test)]
 mod chunked_decode_tests;
@@ -36,6 +38,7 @@ mod deny_explanation;
 pub mod deny_header_style;
 pub mod dial;
 mod early_answer;
+pub mod egress_record;
 mod fold_mapped;
 mod framed_head;
 mod framing;
@@ -45,6 +48,7 @@ pub mod fuzz_support;
 mod head_parse_error;
 pub mod header_mutator;
 mod header_syntax;
+pub mod held_requests;
 #[cfg(test)]
 mod held_writes;
 mod host_kind;
@@ -116,6 +120,8 @@ mod upstream_stream;
 pub mod violation;
 pub mod violation_store;
 
+pub use activity_log::ActivityLog;
+pub use call_counters::CallCounters;
 pub use credential_source::{
     BrokerCredentialSource, CredentialSource, CredentialSourceError, SecretLoadError, load_sentinel_registry,
 };
@@ -123,7 +129,9 @@ pub use decider::{
     Decider, DeciderLimits, DeciderTransport, DeciderTransportError, Judgment, LivePolicyAmender, NatsDeciderTransport,
     NatsPolicyPublisher, PolicyAmender, PolicyPublisher,
 };
+pub use egress_record::{EgressRecorder, default_record_rate_limit};
 pub use header_mutator::HeaderMutator;
+pub use held_requests::{HeldRequests, HoldLimits, HoldLimitsError};
 pub use http_intercept::{
     BodyLimit, CompiledMatchRules, HostMismatchError, HttpInterceptError, InvalidMatchRuleError, RefusalError,
     RelayCounts, RequestGuard, StatusCode, TlsTarget, run_http_intercept,

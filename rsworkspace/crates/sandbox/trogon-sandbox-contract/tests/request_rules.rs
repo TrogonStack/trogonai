@@ -2,8 +2,8 @@ use serde::de::DeserializeOwned;
 use serde_json::error::Category::Data;
 use serde_json::json;
 use trogon_sandbox_contract::{
-    DomainPattern, HeaderCondition, HeaderName, HeaderNameError, HeaderValue, HeaderValueError, HttpMethod,
-    HttpMethodError, PathPrefix, PathPrefixError, RequestRule, RequestRuleAction,
+    CallLimit, CallLimitError, DomainPattern, HeaderCondition, HeaderName, HeaderNameError, HeaderValue,
+    HeaderValueError, HttpMethod, HttpMethodError, PathPrefix, PathPrefixError, RequestRule, RequestRuleAction,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -334,5 +334,33 @@ fn a_request_rule_rejects_a_bad_condition() -> TestResult {
     rejects::<RequestRule>(json!({"action": "deny", "methods": ["GE T"]}))?;
     rejects::<RequestRule>(json!({"action": "deny", "domains": ["*"]}))?;
     rejects::<RequestRule>(json!({"action": "maybe"}))?;
+    Ok(())
+}
+
+#[test]
+fn a_capped_allow_carries_its_limit_on_the_wire() -> TestResult {
+    let action = RequestRuleAction::AllowUpTo(CallLimit::new(60, 3600)?);
+    let wire = json!({"allow_up_to": {"maximum": 60, "window_seconds": 3600}});
+    assert_eq!(serde_json::to_value(action)?, wire);
+    assert_eq!(serde_json::from_value::<RequestRuleAction>(wire)?, action);
+    assert_eq!(serde_json::to_value(RequestRuleAction::Allow)?, json!("allow"));
+    Ok(())
+}
+
+#[test]
+fn a_call_limit_allows_at_least_one_call_in_a_window_of_at_most_a_day() -> TestResult {
+    assert_eq!(error_of(CallLimit::new(0, 60))?, CallLimitError::NoCalls);
+    assert_eq!(
+        error_of(CallLimit::new(1, 0))?,
+        CallLimitError::Window {
+            max: CallLimit::MAX_WINDOW_SECONDS
+        }
+    );
+    assert!(CallLimit::new(1, CallLimit::MAX_WINDOW_SECONDS + 1).is_err());
+    let limit = CallLimit::new(1, CallLimit::MAX_WINDOW_SECONDS)?;
+    assert_eq!(limit.window(), std::time::Duration::from_secs(86_400));
+    rejects::<RequestRuleAction>(json!({"allow_up_to": {"maximum": 0, "window_seconds": 60}}))?;
+    rejects::<RequestRuleAction>(json!({"allow_up_to": {"maximum": 1, "window_seconds": 86_401}}))?;
+    rejects::<RequestRuleAction>(json!({"allow_up_to": {"maximum": 1, "window_seconds": 60, "burst": 2}}))?;
     Ok(())
 }

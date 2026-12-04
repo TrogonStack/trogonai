@@ -297,6 +297,8 @@ pub struct ToolExecutionResult {
     pub inner_usage: Option<ToolUsage>,
     /// The dynamic tool this call resolved to.
     pub selected_dynamic_tool: Option<SelectedDynamicTool>,
+    /// The Agent Skill this call loaded, or the resource of one it read.
+    pub skill: Option<trogonai_harness_types::skill_use::SkillUse>,
     /// Dynamic tools this call retired from the turn's advertisement.
     pub retired_dynamic_tool_names: Vec<String>,
     /// What the session should remember about this result.
@@ -311,6 +313,9 @@ pub struct ToolExecutionResult {
     pub command_replay_capture: Option<Box<Capture>>,
     /// What the model is told this result was, when it is not ordinary.
     pub model_content_kind: ModelContentKind,
+    /// Calls a code-mode program made that were refused for what they asked,
+    /// for the turn to hold against a repeat.
+    pub script_refusals: Vec<crate::script_refusal::ScriptRefusal>,
 }
 
 pub(crate) use crate::constants::CANCELLED_OUTPUT;
@@ -341,6 +346,7 @@ impl ToolExecutionResult {
             subagent_completion: None,
             inner_usage: None,
             selected_dynamic_tool: None,
+            skill: None,
             retired_dynamic_tool_names: Vec::new(),
             tool_result_memory: None,
             prepared_result_memory: None,
@@ -348,6 +354,7 @@ impl ToolExecutionResult {
             deferred_tool_completion: None,
             command_replay_capture: None,
             model_content_kind: ModelContentKind::default(),
+            script_refusals: Vec::new(),
         }
     }
 

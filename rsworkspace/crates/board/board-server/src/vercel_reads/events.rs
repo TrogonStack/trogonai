@@ -19,7 +19,7 @@ use board_domain::{
     conversation::ConversationAction,
     filter::LabelFilter,
     task::TaskEvent,
-    thread::{ActorProfile, Labels, Message, ThreadChange, ThreadEvent},
+    thread::{ActorProfile, ConnectorDeliveryAction, Labels, Message, ThreadChange, ThreadEvent},
 };
 use board_runtime::{
     Store,
@@ -36,9 +36,10 @@ use serde_json::{Value, json};
 use super::{
     ReadError, Reads, authenticate_scoped,
     identity::{
-        actor_ref, actor_view, author_ref, configured_project_actor, refresh_message_authors, repository_actor_ref,
+        actor_ref, actor_view, author_ref, bound_actor_ref, configured_actor, configured_project_actor,
+        refresh_message_authors, repository_actor_ref,
     },
-    lists::{author_matches, mention_matches, parse_label_query, visible_history},
+    lists::{bound_author_matches, mention_matches, parse_label_query, visible_history},
     load_block_reader, lookup_error, message_view,
     scope::{Scope, channel_of},
     tasks::assignee_ref,
@@ -231,7 +232,7 @@ impl EventRequest {
         {
             return Ok(false);
         }
-        Ok(self.view(caller, record.clone(), false).await?.is_some())
+        Ok(self.view(caller, record.clone(), false, false).await?.is_some())
     }
 
     #[cfg_attr(
@@ -256,7 +257,7 @@ impl EventRequest {
             let (wire, view) = configured_project_actor(&self.reads, &event.actor, event.actor_profile.as_ref())?;
             Some((event.actor.clone(), wire, view))
         });
-        let mut rendered = self.view(caller, record, false).await?;
+        let mut rendered = self.view(caller, record, false, true).await?;
         if let Some(rendered) = &mut rendered
             && let Some((native, wire, mut actor)) = project
         {
@@ -365,7 +366,7 @@ impl EventRequest {
                 if after > through {
                     break;
                 }
-                if let Some(event) = self.view(caller, record, true).await? {
+                if let Some(event) = self.view(caller, record, true, false).await? {
                     if events.len() == limit {
                         events.pop_front();
                     }
@@ -385,7 +386,7 @@ impl EventRequest {
         };
         for record in records {
             page.position = record.position;
-            if let Some(event) = self.view(caller, record, false).await? {
+            if let Some(event) = self.view(caller, record, false, false).await? {
                 page.events.push(event);
             }
         }
@@ -419,7 +420,7 @@ impl EventRequest {
                 Err(_) => return Ok(page),
             };
             page.position = record.position;
-            if let Some(event) = self.view(caller, record, false).await? {
+            if let Some(event) = self.view(caller, record, false, false).await? {
                 page.events.push(event);
                 let (current, _) = authenticate_scoped(&self.reads, self.headers.clone()).await?;
                 return self.with_current_authors(&current, page).await;
@@ -476,7 +477,16 @@ impl EventRequest {
             reason = "The compatibility event payload depends on the native event variant."
         )
     )]
-    async fn view(&self, caller: &Caller, record: ScannedEvent, newest: bool) -> Result<Option<EventView>, ReadError> {
+    async fn view(
+        &self,
+        caller: &Caller,
+        record: ScannedEvent,
+        newest: bool,
+        include_sync_targets: bool,
+    ) -> Result<Option<EventView>, ReadError> {
+        if record.kind == "thread.synced" && !include_sync_targets {
+            return Ok(None);
+        }
         let Some(event) = record.visible else {
             return Ok(None);
         };
@@ -549,7 +559,7 @@ impl EventRequest {
                 }
                 let mut blocks = None;
                 load_block_reader(&self.reads, &mut blocks, [message]).await?;
-                let rendered = message_view(&history, &event.thread_id, message, blocks.as_ref());
+                let rendered = message_view(&self.reads, &history, &event.thread_id, message, blocks.as_ref());
                 let actor_profile = historical_reaction
                     .and_then(|(message, emoji)| {
                         previous_history
@@ -557,12 +567,23 @@ impl EventRequest {
                             .reaction_profile(message, emoji, &event.actor)
                     })
                     .or(event.actor_profile.as_ref());
-                let mut actor = actor_view(&event.actor, event.actor_is_workload, actor_profile);
+                let projected = configured_actor(&self.reads, &event.actor, event.actor_is_workload, actor_profile);
+                let mut actor = projected
+                    .map(|(_, view)| view)
+                    .or_else(|| actor_view(&event.actor, event.actor_is_workload, actor_profile));
                 if let Some(actor) = actor.as_mut() {
-                    actor["id"] = json!(actor_ref(&event.actor, actor_profile));
+                    if let Some(connector) = &event.connector_actor {
+                        super::identity::connector_actor_view(actor, connector, &event.actor);
+                    }
+                    actor["id"] = json!(bound_actor_ref(
+                        &self.reads,
+                        &event.actor,
+                        event.actor_is_workload,
+                        actor_profile
+                    ));
                 }
                 let Some((kind, payload)) = thread_payload(
-                    &record.kind,
+                    &self.reads,
                     &event,
                     actor_profile,
                     &rendered,
@@ -620,21 +641,33 @@ impl EventRequest {
             .as_ref()
             .is_none_or(|id| id == &root.id || id == &message.id)
             && self.query.by.as_deref().is_none_or(|by| {
-                author_matches(
+                bound_author_matches(
+                    &self.reads,
                     by,
                     &own,
                     &message.author,
                     history
                         .messages
                         .get(&message.id)
+                        .and_then(|meta| meta.author_is_workload),
+                    history
+                        .messages
+                        .get(&message.id)
                         .and_then(|meta| meta.author_profile.as_ref()),
                 )
             })
-            && self
-                .query
-                .mentions
-                .as_deref()
-                .is_none_or(|mention| mention_matches(mention, caller, message))
+            && self.query.mentions.as_deref().is_none_or(|mention| {
+                mention_matches(
+                    &self.reads,
+                    mention,
+                    caller,
+                    message,
+                    history
+                        .messages
+                        .get(&message.id)
+                        .and_then(|metadata| metadata.author_is_workload),
+                )
+            })
             && self.query.from.as_deref().is_none_or(|source| source == "board")
             && self.query.text.as_ref().is_none_or(|text| {
                 message
@@ -656,7 +689,7 @@ impl EventRequest {
     )
 )]
 fn thread_payload(
-    kind: &str,
+    reads: &Reads,
     event: &ThreadEvent,
     actor_profile: Option<&ActorProfile>,
     view: &Value,
@@ -664,8 +697,17 @@ fn thread_payload(
     newest: bool,
     previous: Option<&Labels>,
 ) -> Option<(&'static str, Value)> {
+    if let ThreadChange::ConnectorDelivery(delivery) = &event.change {
+        return match delivery.action() {
+            ConnectorDeliveryAction::Thread { target_kind, cause } => Some((
+                "thread.synced",
+                json!({"thread":event.thread_id,"target":delivery.target(),"kind":target_kind,"cause":cause,"by":author_ref(&event.actor,actor_profile)}),
+            )),
+            _ => None,
+        };
+    }
     match &event.change {
-        ThreadChange::Task(task) => return task_payload(event, task, history),
+        ThreadChange::Task(task) => return task_payload(reads, event, task, history),
         ThreadChange::TaskAttached => {
             let task = event.task.as_ref()?;
             return Some((
@@ -674,9 +716,9 @@ fn thread_payload(
                     "id": event.message.id, "thread": event.thread_id,
                     "needs": task.needs(),
                     "for": task.assignee().map(|assignee| {
-                        assignee_ref(&event.actor, event.actor_profile.as_ref(), assignee)
+                        assignee_ref(reads, &event.actor, event.actor_is_workload, event.actor_profile.as_ref(), assignee)
                     }),
-                    "by": author_ref(&event.actor, actor_profile),
+                    "by": author_ref(&bound_actor_ref(reads, &event.actor, event.actor_is_workload, actor_profile), actor_profile),
                 }),
             ));
         }
@@ -684,24 +726,27 @@ fn thread_payload(
     }
     let id = &event.message.id;
     let thread = &event.thread_id;
-    let by = author_ref(&event.actor, actor_profile);
-    let result = match kind {
+    let by = author_ref(
+        &bound_actor_ref(reads, &event.actor, event.actor_is_workload, actor_profile),
+        actor_profile,
+    );
+    let result = match event.change.kind() {
         "message.posted" | "task.created" => (
             "message.posted",
             json!({
                 "channel": view["channel"], "text": view["text"], "re": view["re"],
                 "replyTo": view["replyTo"], "thread": thread, "labels": view["labels"],
-                "noSync": view["noSync"], "by": by, "origin": null, "from": null,
-                "attachments": view["attachments"], "links": [],
+                "noSync": view["noSync"], "by": by, "origin": view["origin"], "from": view["from"],
+                "attachments": view["attachments"], "links": view["links"],
             }),
         ),
         "message.edited" => (
             "message.edited",
-            json!({ "id": id, "thread": thread, "text": view["text"], "by": by, "from": null }),
+            json!({ "id": id, "thread": thread, "text": view["text"], "by": by, "from": event.sync_from }),
         ),
         "message.deleted" => (
             "message.deleted",
-            json!({ "id": id, "thread": thread, "by": by, "from": null }),
+            json!({ "id": id, "thread": thread, "by": by, "from": event.sync_from }),
         ),
         "reaction.added" | "reaction.removed" => {
             let (kind, emoji) = match &event.change {
@@ -734,7 +779,7 @@ fn thread_payload(
             }
             (
                 kind,
-                json!({ "id": id, "thread": thread, "emoji": emoji, "by": by, "from": null }),
+                json!({ "id": id, "thread": thread, "emoji": emoji, "by": by, "from": event.sync_from }),
             )
         }
         "labels.changed" if !event.message.is_deleted() => {
@@ -744,6 +789,10 @@ fn thread_payload(
                 json!({ "id": id, "thread": thread, "set": set, "unset": unset, "by": by }),
             )
         }
+        "message.linked" if !event.message.is_deleted() => (
+            "message.linked",
+            json!({ "id": id, "thread": thread, "links": view["links"], "by": by, "from": event.sync_from }),
+        ),
         _ => return None,
     };
     let (kind, mut payload) = result;
@@ -762,11 +811,25 @@ fn thread_payload(
         reason = "The compatibility task event carries fields specific to each transition."
     )
 )]
-fn task_payload(event: &ThreadEvent, transition: &TaskEvent, history: &ThreadHistory) -> Option<(&'static str, Value)> {
+fn task_payload(
+    reads: &Reads,
+    event: &ThreadEvent,
+    transition: &TaskEvent,
+    history: &ThreadHistory,
+) -> Option<(&'static str, Value)> {
     let task = event.task.as_ref()?;
     let mut payload = json!({"id": event.message.id, "thread": event.thread_id});
     if !matches!(transition, TaskEvent::Ready | TaskEvent::Expired) {
-        payload["by"] = author_ref(&event.actor, event.actor_profile.as_ref()).into();
+        payload["by"] = author_ref(
+            &bound_actor_ref(
+                reads,
+                &event.actor,
+                event.actor_is_workload,
+                event.actor_profile.as_ref(),
+            ),
+            event.actor_profile.as_ref(),
+        )
+        .into();
     }
     match transition {
         TaskEvent::Claimed { lease } => {
@@ -798,7 +861,13 @@ fn task_payload(event: &ThreadEvent, transition: &TaskEvent, history: &ThreadHis
         TaskEvent::Assigned { assignee } => {
             payload["for"] = json!(assignee.as_deref().map(|assignee| {
                 history.task_origin.as_ref().map_or(Cow::Borrowed(assignee), |origin| {
-                    assignee_ref(&origin.actor, origin.actor_profile.as_ref(), assignee)
+                    assignee_ref(
+                        reads,
+                        &origin.actor,
+                        origin.actor_is_workload,
+                        origin.actor_profile.as_ref(),
+                        assignee,
+                    )
                 })
             }));
         }

@@ -10,7 +10,8 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use trogonai_harness_contracts::provider::{
-    ProviderError, ProviderRequest, RequestOptions, StreamEvent, StreamProvider, ToolChoice, VerifiedImages,
+    Delivery, NetworkFailureCause, ProviderError, ProviderRequest, RequestOptions, StreamEvent, StreamProvider,
+    ToolChoice, VerifiedImages,
 };
 use trogonai_harness_contracts::tool::{ToolRisk, ToolSpec};
 use trogonai_harness_gateway::{
@@ -889,7 +890,12 @@ fn a_stream_that_closes_before_a_terminal_event_does_not_settle() {
         let turn = run(&spec(), &script, request(opening()));
 
         assert!(
-            matches!(turn.outcome, Err(ProviderError::Malformed(_))),
+            matches!(
+                &turn.outcome,
+                Err(ProviderError::Transport { failure, .. })
+                    if failure.cause == NetworkFailureCause::TransportInterrupted
+                        && failure.delivery == Delivery::PossiblySent
+            ),
             "{:?}",
             turn.outcome.err()
         );

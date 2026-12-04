@@ -40,7 +40,6 @@ use trogonai_harness_permissions::review_calls::ReviewCalls;
 use trogonai_harness_session::history_messages::append_execution_memory_messages_with_steering;
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
-use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::{Attempt, FinishReason, StepId, ToolName, TurnId, TurnPresentationOutcome};
 use trogonai_harness_types::{Message, ProviderReplay, ProviderSelection};
@@ -110,7 +109,7 @@ use crate::turn_loop::{
 use crate::turn_opening::{TurnOpening, TurnOpeningRuntime};
 use crate::turn_telemetry::TurnTelemetry;
 
-use crate::constants::{AGENT_TRACE_SCOPE, FINISH_REVIEW_GUIDANCE, PERMISSION_TRACE_SCOPE};
+use crate::constants::{AGENT_TRACE_SCOPE, PERMISSION_TRACE_SCOPE};
 use trogonai_harness_contracts::ProviderReplayError;
 
 /// Where the trace files a last word that called tools anyway, and what it
@@ -248,7 +247,7 @@ pub async fn open_turn<'a>(
         .reporting_to(seams.closing)
         .with_telemetry(seams.telemetry);
 
-    let opened = match TurnOpening::open(&seams.opening, config, job, seams.context).await {
+    let mut opened = match TurnOpening::open(&seams.opening, config, job, seams.context).await {
         Ok(opened) => opened,
         Err(CancelledError) => {
             if let (Some(store), Some(recovery)) = (seams.checkpoints, &job.recovery) {
@@ -300,6 +299,7 @@ pub async fn open_turn<'a>(
         turn_context: seams.context,
         stable_prefix: &opened.stable_prefix,
         history_messages: &opened.history_messages,
+        project_notes: opened.project_notes.take(),
     }) {
         Ok(state) => state,
         Err(err) => {
@@ -316,6 +316,14 @@ pub async fn open_turn<'a>(
             return Err(err.into());
         }
     };
+
+    if context_enabled && let Some(telemetry) = seams.telemetry {
+        telemetry.context_rules(
+            &job.context_snapshot.rule_reports,
+            trogonai_harness_telemetry::ContextRuleLoadReason::TurnStart,
+            seams.context,
+        );
+    }
 
     Ok(TurnOpened::Ready(Box::new(ReadyTurn {
         opening: opened,
@@ -527,16 +535,6 @@ pub(crate) fn advertised_mcp_bindings(
         .iter()
         .filter_map(|tool| Some((tool.name.clone(), tool.mcp_binding?)))
         .collect()
-}
-
-/// The note that sends a final answer back for a check against the request.
-fn finish_review_note() -> String {
-    ContextNote {
-        kind: ContextNoteKind::RuntimeGuidance,
-        sources: Vec::new(),
-        text: FINISH_REVIEW_GUIDANCE.to_owned(),
-    }
-    .render()
 }
 
 fn trace_unusable_answer(
@@ -951,6 +949,23 @@ async fn run_step_loop(
                     tracer: seams.tracer,
                     surface: seams.surface,
                     contract_guidance: config.contract.current().as_deref().map(crate::contract_gate::guidance),
+                    time_guidance: config.run_clock.and_then(|clock| {
+                        let told_before = state.run_time_told;
+                        let note = clock.step_guidance(&mut state.run_time_told, seams.clock.elapsed())?;
+                        // The notes are asked for once, with the wind-down's announcement, not
+                        // with every reminder after it.
+                        let enters_wind_down =
+                            crate::run_clock::RunPhase::entered_wind_down(told_before, state.run_time_told);
+                        let keeps_notes = state
+                            .project_notes
+                            .as_ref()
+                            .is_some_and(crate::project_notes::NotesCheck::writable);
+                        Some(if enters_wind_down && keeps_notes {
+                            crate::project_notes::winding_down(note)
+                        } else {
+                            note
+                        })
+                    }),
                 },
                 state,
                 open.turn_id,
@@ -1692,6 +1707,9 @@ async fn run_step_loop(
                     }),
                 )?;
                 state.finish_review.stepped(batch.had_writes());
+                if let Some(notes) = &mut state.project_notes {
+                    notes.stepped(batch.had_writes());
+                }
                 if let Some(ended) = stop_for_repeated_validation(
                     &mut state.terminal_validation_retry,
                     seams.notices,
@@ -1814,28 +1832,6 @@ async fn run_step_loop(
                 }
                 SilentStepEnding::Settles => {}
             }
-            if config.finish_review
-                && disposition == Disposition::Completed
-                && opened.opening.last_word.is_none()
-                && config.steps.limit.allows_step(step + 1)
-                && state.finish_review.asks(step)
-            {
-                trace_event!(
-                    seams.tracer,
-                    AGENT_TRACE_SCOPE,
-                    "finish_review_requested",
-                    context,
-                    "review={}",
-                    state.finish_review.asked()
-                );
-                seams
-                    .text
-                    .push_text(crate::runtime_deps::TextEmission::AssistantRendered("\n".to_owned()))
-                    .await;
-                suffix.send_answer_back(Some(said), final_replay, &finish_review_note());
-                break 'step StepFlow::Again;
-            }
-
             let stop_already_asked = open.stop_state.dispatched;
             let held_to = config.contract.current();
             let ending = settle_terminal_completion(
@@ -1845,6 +1841,16 @@ async fn run_step_loop(
                     recording: &recording,
                     text: seams.text,
                     contract: held_to.as_deref(),
+                    // Once the run is told to wind down, a review would only
+                    // start the changes that note just stopped.
+                    finish_review: (config.finish_review
+                        && opened.opening.last_word.is_none()
+                        && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown))
+                    .then_some(&mut state.finish_review),
+                    project_notes: state
+                        .project_notes
+                        .as_mut()
+                        .filter(|_| opened.opening.last_word.is_none()),
                 },
                 &mut open.stop_state,
                 &mut *suffix,

@@ -76,7 +76,7 @@ async fn repeated_snapshot_publications_charge_the_same_artifact_once() -> Resul
     let quota = InMemoryQuotaStore::new();
     let event = sample_event(&quota, 500).await?;
     for _ in 0..3 {
-        handle_snapshot_published(live.as_ref(), &quota, event.clone()).await;
+        handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
     }
     let record = quota.quota_record(&event.tenant).await?.ok_or("not found")?;
     assert_eq!((record.snapshot.count_used, record.snapshot.bytes_used), (1, 500));
@@ -93,7 +93,7 @@ async fn repeated_snapshot_deletions_preserve_another_artifacts_budget() -> Resu
     other.digest = Digest::new(format!("sha256:{}", "b".repeat(64)))?;
     register(&quota, &mut other).await?;
     for event in [first.clone(), other.clone()] {
-        handle_snapshot_published(live.as_ref(), &quota, event).await;
+        handle_snapshot_published(live.as_ref(), &quota, event, SnapshotCaps::default()).await;
     }
     complete_delete(&quota, &first).await?;
     for _ in 0..3 {
@@ -119,7 +119,13 @@ async fn published_event_records_live_set_and_quota() -> Result<(), Box<dyn std:
     let live = InMemoryLiveSnapshotStore::new();
     let quota = InMemoryQuotaStore::new();
 
-    handle_snapshot_published(live.as_ref(), &quota, sample_event(&quota, 500).await?).await;
+    handle_snapshot_published(
+        live.as_ref(),
+        &quota,
+        sample_event(&quota, 500).await?,
+        SnapshotCaps::default(),
+    )
+    .await;
 
     let entry = live.get(&sample_digest()?).await?.ok_or("not found")?;
     assert_eq!(entry.bytes, 500);
@@ -129,11 +135,12 @@ async fn published_event_records_live_set_and_quota() -> Result<(), Box<dyn std:
 #[tokio::test]
 async fn publish_over_quota_fails_loudly_without_live_entry() -> Result<(), Box<dyn std::error::Error>> {
     let live = InMemoryLiveSnapshotStore::new();
-    let quota = InMemoryQuotaStore::new().with_snapshot_caps(SnapshotCaps { count: 1, bytes: 1000 });
+    let quota = InMemoryQuotaStore::new();
+    let caps = SnapshotCaps { count: 1, bytes: 1000 };
 
-    handle_snapshot_published(live.as_ref(), &quota, sample_event(&quota, 500).await?).await;
+    handle_snapshot_published(live.as_ref(), &quota, sample_event(&quota, 500).await?, caps).await;
 
-    handle_snapshot_published(live.as_ref(), &quota, sample_event(&quota, 100).await?).await;
+    handle_snapshot_published(live.as_ref(), &quota, sample_event(&quota, 100).await?, caps).await;
 
     assert!(live.get(&sample_digest()?).await?.is_some());
     Ok(())
@@ -144,7 +151,7 @@ async fn deleted_event_removes_live_set_and_quota() -> Result<(), Box<dyn std::e
     let quota = InMemoryQuotaStore::new();
 
     let event = sample_event(&quota, 500).await?;
-    handle_snapshot_published(live.as_ref(), &quota, event.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
 
     complete_delete(&quota, &event).await?;
     handle_snapshot_deleted(
@@ -166,7 +173,13 @@ async fn deleted_event_removes_live_set_and_quota() -> Result<(), Box<dyn std::e
 async fn removing_another_tenants_snapshot_reads_as_not_found_and_keeps_it() -> Result<(), Box<dyn std::error::Error>> {
     let live = InMemoryLiveSnapshotStore::new();
     let quota = InMemoryQuotaStore::new();
-    handle_snapshot_published(live.as_ref(), &quota, sample_event(&quota, 500).await?).await;
+    handle_snapshot_published(
+        live.as_ref(),
+        &quota,
+        sample_event(&quota, 500).await?,
+        SnapshotCaps::default(),
+    )
+    .await;
     let live_store: Arc<dyn LiveSnapshotStore> = live.clone();
     let remover = RegistrySnapshotRemover::new(
         live_store,

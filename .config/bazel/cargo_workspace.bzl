@@ -145,18 +145,67 @@ def _is_component(package):
     cdylib = any(["cdylib" in target["crate_types"] for target in package["targets"]])
     return cdylib and "component" in (package.get("metadata") or {})
 
+def _guest_artifacts(package):
+    """The component artifacts of a harness guest, by name.
+
+    A guest is a member whose library is a cdylib and whose manifest has
+    `[package.metadata.wasm-guest.artifacts]`. Each entry is an artifact the
+    crate builds with `features`, and without its default features when
+    `no-default-features` is set. Cargo builds one wasm per feature set, so
+    each artifact is resolved on its own.
+    """
+    cdylib = any(["cdylib" in target["crate_types"] for target in package["targets"]])
+    guest = (package.get("metadata") or {}).get("wasm-guest")
+    if not cdylib or not guest:
+        return {}
+    return guest["artifacts"]
+
+def _artifact_features(package, artifact):
+    """The features Cargo requests for one guest artifact."""
+    features = list(artifact.get("features", []))
+    if not artifact.get("no-default-features") and "default" in package["features"]:
+        features.append("default")
+    return features
+
+# External crates whose library is itself a proc macro, which rules_rust wants
+# in `proc_macro_deps` and which run on the host.
+_EXTERNAL_PROC_MACROS = ["async-trait"]
+
+def _applies_to_wasm(dep):
+    """Whether a dependency's target cfg holds for wasm32-unknown-unknown.
+
+    Only the cfgs the workspace uses are understood; anything else fails
+    loudly rather than guessing.
+    """
+    target = dep.get("target")
+    if not target:
+        return True
+    if 'not(target_arch = "wasm32")' in target or target in ["cfg(unix)", "cfg(windows)"]:
+        return False
+    if 'target_arch = "wasm32"' in target:
+        return True
+    fail("unsupported target cfg {} on dependency {}".format(target, dep["name"]))
+
 def _wasm_features(packages, by_name, by_dir):
     """The features each crate gets when Cargo builds the wasm components.
 
     A component is a member whose library is a cdylib and whose manifest has
-    `[package.metadata.component]`. Cargo builds it for wasm32 on its own, so only the normal dependencies it
+    `[package.metadata.component]`, or a harness guest. Cargo builds it for wasm32 on its own, so only the normal dependencies it
     reaches count, with the features they ask for. Proc macros run on the host
-    and keep their workspace build.
+    and keep their workspace build. A guest asks for the union of its
+    artifacts' features, which is what its dependencies are built with.
     """
     wanted = {}
     for package in packages:
         if _is_component(package):
             wanted[package["name"]] = _as_set(["default"] if "default" in package["features"] else [])
+        artifacts = _guest_artifacts(package)
+        if artifacts:
+            requested = {}
+            for artifact in artifacts.values():
+                for feature in _artifact_features(package, artifact):
+                    requested[feature] = True
+            wanted[package["name"]] = requested
     for _ in range(len(packages) * 64):
         changed = False
         for name in list(wanted.keys()):
@@ -166,8 +215,8 @@ def _wasm_features(packages, by_name, by_dir):
                 key = _dep_key(dep)
                 if dep["kind"] or not dep.get("path") or (dep["optional"] and key not in closure.activated):
                     continue
-                if dep.get("target"):
-                    fail("{} has a platform-specific path dependency, which the wasm build does not support yet".format(name))
+                if not _applies_to_wasm(dep):
+                    continue
                 target = by_dir[dep["path"]]
                 if _is_proc_macro(target):
                     continue
@@ -202,8 +251,8 @@ def _wasm_crate(package, features, workspace_package, workspace_root, by_dir):
         key = _dep_key(dep)
         if dep["kind"] or (dep["optional"] and key not in closure.activated):
             continue
-        if dep.get("target"):
-            fail("{} has a platform-specific dependency, which the wasm build does not support yet".format(package["name"]))
+        if not _applies_to_wasm(dep):
+            continue
         if dep.get("path"):
             member = by_dir[dep["path"]]
             label = "//{}/{}:{}".format(workspace_package, _relative(_dirname(member["manifest_path"]), workspace_root), member["name"])
@@ -213,6 +262,9 @@ def _wasm_crate(package, features, workspace_package, workspace_root, by_dir):
             label = label + "_wasm"
         else:
             label = "@crates_wasm//:" + dep["name"]
+            if dep["name"] in _EXTERNAL_PROC_MACROS:
+                proc_macro_deps.append(label)
+                continue
         if dep.get("rename"):
             aliases[label] = dep["rename"].replace("-", "_")
         deps.append(label)
@@ -325,6 +377,10 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, lo
         "name": package["name"],
         "proc_macro_deps": deps["proc_macro"],
         "version": package["version"],
+        "guest_artifacts": {
+            name: _wasm_crate(package, _as_set(_artifact_features(package, artifact)), workspace_package, workspace_root, by_dir)
+            for name, artifact in _guest_artifacts(package).items()
+        },
         "wasm": _wasm_crate(package, wasm[package["name"]], workspace_package, workspace_root, by_dir) if package["name"] in wasm else None,
     }
 

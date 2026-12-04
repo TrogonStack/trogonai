@@ -38,3 +38,16 @@ fn rejects_replies_that_are_not_jetstream_acks() {
     assert_eq!(stream_sequence(&with_reply(Some("$JS.ACK.S.C.1.2"))), None);
     assert_eq!(stream_sequence(&with_reply(Some("$JS.ACK.S.C.1.x.7.0.0"))), None);
 }
+
+#[test]
+fn reads_the_consumer_sequence_in_both_layouts() {
+    let original = with_reply(Some("$JS.ACK.ACP_CLIENT_OPS.feed.1.42.7.1700000000000000000.0"));
+    assert_eq!(consumer_sequence(&original), Some(7));
+
+    let longer = with_reply(Some(
+        "$JS.ACK._.HASH.ACP_CLIENT_OPS.feed.1.42.7.1700000000000000000.0",
+    ));
+    assert_eq!(consumer_sequence(&longer), Some(7));
+
+    assert_eq!(consumer_sequence(&with_reply(None)), None);
+}

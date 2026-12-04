@@ -893,6 +893,8 @@ pub(crate) struct RunOptions<T: HttpTransport + Clone + 'static> {
     pub(crate) permission_rules: Vec<trogonai_harness_permissions::PermissionRule>,
     /// The task contract the run is held to, when `--contract` named one.
     pub(crate) contract: Option<super::final_verification::LaunchContract>,
+    /// The time `--max-duration` gave the run, which the model is told about.
+    pub(crate) time_limit: Option<run_deadline::TimeLimit>,
     pub(crate) deps: RunDeps<T>,
 }
 
@@ -1050,12 +1052,16 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) model_catalog_access: CatalogAccess<'ctx>,
     pub(crate) model: String,
     pub(crate) agent_step_limit: MaxAgentSteps,
+    /// When the run stops, for a run with a time limit.
+    pub(crate) run_clock: Option<trogonai_harness_agent::run_clock::RunClock>,
     /// The cap on one turn of a child session, beside the run's own.
     pub(crate) subagent_step_limit: MaxAgentSteps,
     /// How many children of the root may run a turn at once.
     pub(crate) running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
     /// Whether a child may ask for a git worktree of its own.
     pub(crate) subagent_worktrees: bool,
+    /// Whether the agent keeps notes for its later sessions in the project.
+    pub(crate) project_notes: bool,
     pub(crate) max_tool_result_bytes: usize,
     pub(crate) context_limits: context_limits::Limits,
     pub(crate) fast_mode: bool,
@@ -1293,9 +1299,11 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             model_catalog_access: CatalogAccess::PublicOnly(CatalogPublicOnly::NoCredential),
             model: model.clone(),
             agent_step_limit: MaxAgentSteps::default(),
+            run_clock: None,
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
+            project_notes: false,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
             fast_mode: false,
@@ -1654,23 +1662,27 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     }
 
     /// Writes the whole session down once, when a replacement that never
-    /// landed says it has to be.
+    /// landed says it has to be, and otherwise brings the session listing up to
+    /// whatever bookkeeping commits left it behind.
     ///
     /// `clear_recovery_checkpoint` is false there and stays false here: a run that is closing must not throw away the checkpoint a `--continue-recovery` would answer from.
     async fn flush_final_ask_state(&self) {
-        let owes_replacement = self
+        let Some(owes_replacement) = self
             .writable
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .is_some_and(NativeWritableSession::needs_final_state_replacement);
-        if !owes_replacement {
+            .map(NativeWritableSession::needs_final_state_replacement)
+        else {
             return;
-        }
-        if let Err(error) = self.commit_ask_state_replacement(false).await {
+        };
+        if owes_replacement && let Err(error) = self.commit_ask_state_replacement(false).await {
             self.tracer
                 .log("session", &format!("failed to flush ask session state err={error}"));
         }
+        // A landed replacement already carried the listing; after a refused one
+        // the bookkeeping commits it left behind are still in the log.
+        self.publish_ask_listing_if_behind().await;
     }
 
     /// Whether this run's cancellation flag has been set.
@@ -2196,6 +2208,7 @@ fn live_run_options<T: HttpTransport + Clone + 'static>(queued: &QueuedPrompt, d
         prompt_permissions: false,
         permission_rules: Vec::new(),
         contract: None,
+        time_limit: None,
         deps,
     }
 }
@@ -2306,6 +2319,7 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
         prompt_permissions: parsed.prompt_permissions,
         permission_rules: parsed.permission_rules,
         contract,
+        time_limit: deadline.as_ref().and_then(run_deadline::RunDeadline::time_limit),
         deps,
     };
 
@@ -2460,6 +2474,7 @@ fn run_prompt_common(
         prompt_permissions: false,
         permission_rules: Vec::new(),
         contract: None,
+        time_limit: None,
         deps,
     };
 
@@ -2949,9 +2964,11 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.seed_provider = Some(startup.active_provider);
         ctx.requested_resume = options.resume_target.clone();
         ctx.agent_step_limit = startup.agent_step_limit;
+        ctx.run_clock = options.time_limit.map(|time| time.on_host_clock(ctx.clock.elapsed()));
         ctx.subagent_step_limit = startup.subagent_step_limit;
         ctx.running_subagent_limit = startup.running_subagent_limit;
         ctx.subagent_worktrees = startup.subagent_worktrees;
+        ctx.project_notes = startup.project_notes;
         ctx.max_tool_result_bytes = startup.max_tool_result_bytes.max_bytes;
         ctx.context_limits = startup.context_limits;
         ctx.context_limits.apply_command_line(&ctx.cfg.context_limit_overrides);
@@ -3608,6 +3625,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     };
     config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);
+    config.run_clock = ctx.run_clock;
     config.settings.result_limit = OutputLimit {
         max_bytes: ctx.max_tool_result_bytes,
     };
@@ -3616,6 +3634,12 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     config.settings.routing = ctx.provider_routing.clone();
     config.settings.effort = ctx.effort.clone();
     config.settings.first_call_tool_choice = ctx.first_call_tool_choice.clone();
+    config.project_notes = ctx.project_notes.then(|| {
+        trogonai_harness_agent::project_notes::ProjectNotes::under(
+            ctx.deps.host.file_system(),
+            workspace_root.as_path(),
+        )
+    });
     config.workspace_root = Some(workspace_root.clone());
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();
