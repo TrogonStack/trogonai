@@ -38,7 +38,10 @@ fn same_mtime_rewrites_update_policy_and_keep_invalid_rules_denied() -> Result<(
         ("true  ", Tier2Decision::Allow),
     ] {
         std::fs::write(&path, source)?;
-        filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(original_mtime))?;
+        std::fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_times(std::fs::FileTimes::new().set_modified(original_mtime))?;
         assert_eq!(std::fs::metadata(&path)?.modified()?, original_mtime);
         assert_eq!(std::fs::metadata(&path)?.len(), 6);
         assert_eq!(evaluator.evaluate(&context), expected);

@@ -15,8 +15,33 @@ pub const MIN_TIMEOUT_SECS: u64 = 1;
 
 // TODO: replace with Duration::from_days(30) once duration_constructors is stable
 pub const DEFAULT_STREAM_MAX_AGE: Duration = Duration::from_hours(30 * 24);
+/// How long `CLIENT_OPS` keeps a stored notification. A reader that lost its
+/// connection resumes after the last update it saw, so this bounds the outage
+/// it can resume across, not how long anyone may look back.
+pub const CLIENT_OPS_MAX_AGE: Duration = Duration::from_hours(1);
+/// How long one try at storing a notification waits for the stream's
+/// acknowledgement before sending it again. A stream acknowledges in
+/// milliseconds; a try that gets nothing back was most likely lost with a
+/// connection that dropped.
+pub const STORE_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a finished prompt or other session command waits for the bridge to deliver
+/// the session's stored updates before answering anyway. They are normally
+/// delivered within milliseconds; this only bounds a feed that lost its place.
+pub const UPDATE_CATCH_UP_TIMEOUT: Duration = Duration::from_secs(5);
 pub const SESSION_READY_DELAY: Duration = Duration::from_millis(100);
 pub const TEST_PROMPT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How far before the request a recreated response consumer starts reading.
+///
+/// The first consumer delivers only new messages, which is exact because it
+/// exists before the request is published. A consumer recreated after a
+/// failure cannot know which responses it missed, so it rereads the session's
+/// responses from a wall-clock point before the request. The margin absorbs
+/// clock skew between this host and the NATS server; replies to other requests
+/// it rereads are skipped by `Jsonrpc-Id`.
+pub const RESUME_REWIND: Duration = Duration::from_secs(60);
+pub const RESUME_BACKOFF_MIN: Duration = Duration::from_millis(100);
+pub const RESUME_BACKOFF_MAX: Duration = Duration::from_secs(2);
 
 pub const AGENT_UNAVAILABLE: i32 = -32001;
 
@@ -43,3 +68,9 @@ pub const CAUSATION_ID_HEADER: &str = "X-Causation-Id";
 ///
 /// See `docs/how-to/retire-acp-notifications-stream.md`.
 pub const RETIRED_STREAM_SUFFIXES: [&str; 1] = ["NOTIFICATIONS"];
+
+/// The header naming the client that sent a request: the `clientInfo.name`
+/// from that client's last `initialize`. Absent when the client sent no
+/// `clientInfo`, when the name cannot travel as a header value, and on
+/// requests from older bridges.
+pub const ACP_CLIENT_HEADER: &str = "X-Acp-Client";

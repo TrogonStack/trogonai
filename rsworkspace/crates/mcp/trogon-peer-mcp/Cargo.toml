@@ -1,0 +1,45 @@
+[package]
+name = "trogon-peer-mcp"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa-types = { workspace = true }
+schemars = { workspace = true }
+rmcp = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time", "macros", "io-std", "rt-multi-thread", "signal"] }
+trogon-peer = { path = "../../peers/trogon-peer" }
+trogon-peer-context = { path = "../../peers/trogon-peer-context" }
+trogonai-proto = { path = "../../platform/trogonai-proto", features = ["peers"] }
+
+tokio-util = { workspace = true }
+
+grpc-nats-micro = { workspace = true }
+trogon-nats = { path = "../../platform/trogon-nats" }
+trogon-peer-nats = { path = "../../peers/trogon-peer-nats" }
+trogon-std = { workspace = true, features = ["signal"] }
+uuid = { workspace = true }
+
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+buffa = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "io-util", "test-util", "net"] }
+trogon-std = { workspace = true, features = ["test-support"] }
+trogon-peer-nats = { path = "../../peers/trogon-peer-nats", features = ["test-support"] }
+trogon-peer-service = { path = "../../peers/trogon-peer-service", features = ["test-support"] }
+trogon-decider-runtime = { workspace = true }
+async-nats = { workspace = true }
+futures = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }

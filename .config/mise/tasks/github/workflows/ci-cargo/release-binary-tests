@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+#MISE description="Run the auth entry point and terminal scenario tests against optimized Bazel builds and refuse a skipped scenario"
+set -euo pipefail
+
+# The Cargo-only job runs these tests in the debug profile. Users run the
+# release binary, so raw mode, signals and terminal restore are checked on an
+# optimized build too. Bazel builds them with -c opt, which reuses the remote
+# cache the Bazel job fills (ci-cargo:bazel-cache-config writes it to .bazelrc.local).
+# Both targets are tagged manual, so `bazel coverage //...` skips them and they
+# are named here. The fixtures expect the settings they write to come out
+# owner-only under this umask. The terminal scenarios run one at a time and
+# together take longer than Bazel's default 300-second test timeout.
+umask 0022
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root"
+
+bazel test \
+  --config=ci \
+  -c opt \
+  --keep_going \
+  --test_output=errors \
+  --test_timeout=3600 \
+  --test_env=RUST_MIN_STACK \
+  --test_env=TROGONAI_AGENT_AUTO_UPGRADE \
+  --test_env=TROGONAI_AGENT_DISABLE_KEYCHAIN \
+  --test_arg=--nocapture \
+  --test_arg=--test-threads=1 \
+  //rsworkspace/crates/harness/trogonai-harness-cli:trogonai-harness-cli_production_auth_entry_point_test \
+  //rsworkspace/crates/harness/trogonai-harness-tui-app:trogonai-harness-tui-app_release_binary_pty_test
+
+# A scenario that cannot get a controlling terminal reports itself skipped or
+# ignored instead of failing; on CI that is a lost check, not a pass.
+log="$root/bazel-testlogs/rsworkspace/crates/harness/trogonai-harness-tui-app/trogonai-harness-tui-app_release_binary_pty_test/test.log"
+if grep -qE 'SKIPP?ED|[1-9][0-9]* ignored' "$log"; then
+  echo "release terminal scenarios were skipped" >&2
+  exit 1
+fi

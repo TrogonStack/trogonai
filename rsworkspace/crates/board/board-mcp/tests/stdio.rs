@@ -1,0 +1,361 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+use board_runtime::test_support as common;
+
+use anyhow::{Context, Result};
+use board_domain::board::{AccessContext, Permission, Principal};
+use board_runtime::{Store, access::Caller};
+use board_server::{Gateway, auth::Authority};
+use connectrpc::{ConnectError, ErrorCode};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, process::Stdio, sync::Arc, time::Duration};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use ulid::Ulid;
+
+struct AuthorityFixture(String);
+#[async_trait::async_trait]
+impl Authority for AuthorityFixture {
+    async fn assignment_ids(&self) -> Result<BTreeSet<String>, ConnectError> {
+        Ok(BTreeSet::from(["operator".into()]))
+    }
+    async fn assignment_identity(&self, store: &Store, board: &str, id: &str) -> Result<Option<Caller>, ConnectError> {
+        if id == "operator" {
+            self.caller(store, board, &self.0, None).await.map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+    async fn caller(&self, _: &Store, _: &str, bearer: &str, _: Option<&str>) -> Result<Caller, ConnectError> {
+        if self.0 != bearer {
+            return Err(ConnectError::new(ErrorCode::Unauthenticated, "unrecognized credential"));
+        }
+        Ok(Caller {
+            profile_details: None,
+            credential_until: None,
+            can_create_board: true,
+            profile: None,
+            access: AccessContext {
+                github: None,
+                principal: Principal::Person("operator".to_owned().try_into().unwrap()),
+                groups: BTreeSet::new(),
+                role_cap: BTreeSet::from([
+                    Permission::Read,
+                    Permission::React,
+                    Permission::Post,
+                    Permission::Label,
+                    Permission::Manage,
+                ]),
+                delegated_cap: None,
+            },
+        })
+    }
+}
+
+struct Mcp {
+    process: Child,
+    input: ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+}
+
+impl Mcp {
+    async fn open(endpoint: &str, credential: &str) -> Result<Self> {
+        let mut process = Command::new(env!("CARGO_BIN_EXE_board-mcp"))
+            .env("BOARD_ENDPOINT", endpoint)
+            .env("BOARD_TOKEN", credential)
+            .env_remove("BOARD_PROFILE")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()?;
+        let input = process.stdin.take().context("MCP stdin")?;
+        let output = BufReader::new(process.stdout.take().context("MCP stdout")?).lines();
+        let mut mcp = Self { process, input, output };
+        let init=mcp.request(1,"initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"board-test","version":"1"}})).await?;
+        assert_eq!(init["protocolVersion"], "2025-11-25");
+        mcp.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .await?;
+        Ok(mcp)
+    }
+    async fn send(&mut self, value: Value) -> Result<()> {
+        let mut bytes = serde_json::to_vec(&value)?;
+        bytes.push(b'\n');
+        self.input.write_all(&bytes).await?;
+        self.input.flush().await?;
+        Ok(())
+    }
+    async fn request(&mut self, id: u64, method: &str, params: Value) -> Result<Value> {
+        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+            .await?;
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let line = self.output.next_line().await?.context("MCP closed stdout")?;
+                let frame: Value = serde_json::from_str(&line)?;
+                if frame["id"].as_u64() == Some(id) {
+                    return frame.get("result").cloned().context("MCP returned a protocol error");
+                }
+            }
+        })
+        .await?
+    }
+    async fn close(mut self) -> Result<()> {
+        drop(self.input);
+        let status = tokio::time::timeout(Duration::from_secs(5), self.process.wait()).await??;
+        anyhow::ensure!(status.success(), "MCP exited unsuccessfully");
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn stdio_discovery_and_authorized_tools_use_real_gateway_and_jetstream() -> Result<()> {
+    let broker = common::Server::start().await;
+    let fixture = Arc::new(AuthorityFixture(Ulid::new().to_string()));
+    let gateway = Gateway {
+        store: Store::open(broker.jetstream().await).await?,
+        auth: fixture.clone(),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let service = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
+    let mut authorized = Mcp::open(&endpoint, &fixture.0).await?;
+    let list = authorized.request(2, "tools/list", json!({})).await?;
+    let tools = list["tools"].as_array().context("tool catalog")?;
+    assert!(tools.iter().any(|tool| tool["name"] == "board_mutate_board"));
+    assert!(tools.iter().all(|tool| tool["name"] != "board_narrow_handle"));
+    let board = format!("brd-{}", Ulid::new().to_string().to_lowercase());
+    let created = authorized
+        .request(
+            3,
+            "tools/call",
+            json!({"name":"board_mutate_board","arguments":{"boardId":board,"createName":"MCP board"}}),
+        )
+        .await?;
+    assert_ne!(created["isError"], true);
+    assert!(
+        created["structuredContent"]["cursor"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    let params = json!({"name":"board_get_board","arguments":{"boardId":board}});
+    let read = authorized.request(4, "tools/call", params.clone()).await?;
+    assert_eq!(read["structuredContent"]["name"], "MCP board");
+    for name in [
+        "board_create_issue",
+        "board_change_message_reaction",
+        "board_prepare_issue_clone",
+        "board_clone_issue",
+        "board_update_issue",
+        "board_close_issue",
+        "board_reopen_issue",
+        "board_propose_issue_suggestion",
+        "board_list_issue_suggestions",
+        "board_approve_issue_suggestion",
+        "board_dismiss_issue_suggestion",
+        "board_search_issues",
+        "board_list_issue_comments",
+        "board_get_issue_comment",
+        "board_update_issue_comment",
+        "board_delete_issue_comment",
+        "board_get_board_event",
+        "board_list_milestone_labels",
+        "board_get_repository_board",
+        "board_create_issue_artifact",
+        "board_get_issue_artifact",
+        "board_get_artifact_media",
+        "board_list_issue_artifacts",
+        "board_update_issue_artifact",
+        "board_delete_issue_artifact",
+    ] {
+        assert!(tools.iter().any(|tool| tool["name"] == name), "missing {name}");
+    }
+    let post = authorized
+        .request(
+            82,
+            "tools/call",
+            json!({"name":"board_write_message","arguments":{
+                "boardId":board,"post":{"channel":"general","content":{"markdown":"Message to react to"}}
+            }}),
+        )
+        .await?;
+    let root = &post["structuredContent"]["threadId"];
+    let reaction = authorized
+        .request(
+            83,
+            "tools/call",
+            json!({"name":"board_change_message_reaction","arguments":{
+                "boardId":board,"threadId":root,"messageId":root,"emoji":"rocket"
+            }}),
+        )
+        .await?;
+    assert_eq!(reaction["structuredContent"]["reactions"][0]["emoji"], "rocket");
+    let issue=authorized.request(5,"tools/call",json!({"name":"board_create_issue","arguments":{"boardId":board,"channel":"work","title":"Investigate cold starts","labels":["latency"]}})).await?;
+    assert_ne!(issue["isError"], true);
+    let number = issue["structuredContent"]["number"].clone();
+    assert_eq!(number, "1");
+    let prepared = authorized.request(80,"tools/call",json!({"name":"board_prepare_issue_clone","arguments":{"boardId":board,"issueId":"1","destinationBoardId":board}})).await?;
+    let mut draft = prepared["structuredContent"].clone();
+    assert_eq!(draft["draft"]["title"], "Investigate cold starts");
+    draft["draft"]["title"] = json!("MCP clone");
+    draft["draft"]["idempotencyKey"] = json!("clone-mcp");
+    let copy = authorized
+        .request(81, "tools/call", json!({"name":"board_clone_issue","arguments":draft}))
+        .await?;
+    assert_eq!(copy["structuredContent"]["title"], "MCP clone");
+    let results = authorized
+        .request(
+            6,
+            "tools/call",
+            json!({"name":"board_search_issues","arguments":{"boardId":board,"query":"label:latency cold"}}),
+        )
+        .await?;
+    assert_eq!(results["structuredContent"]["issues"][0]["number"], number);
+    let artifact = authorized
+        .request(
+            7,
+            "tools/call",
+            json!({"name":"board_create_issue_artifact","arguments":{
+        "boardId":board,"issueId":"1","kind":"ISSUE_ARTIFACT_KIND_PLAN","name":"Rollout","body":"Verify service",
+        "attachments":[{"name":"status.gif","content":"R0lGODlh"}]}}),
+        )
+        .await?;
+    assert_eq!(artifact["structuredContent"]["number"], "1");
+    let media = authorized.request(70, "tools/call", json!({"name":"board_get_artifact_media","arguments":{
+        "boardId":board,"issueId":"1","artifactNumber":"1","revision":"1","mediaId":artifact["structuredContent"]["attachments"][0]["id"]}})).await?;
+    assert_eq!(media["structuredContent"]["content"], "R0lGODlh");
+    let read = authorized
+        .request(
+            8,
+            "tools/call",
+            json!({"name":"board_get_issue_artifact","arguments":{
+        "boardId":board,"issueId":"1","artifactNumber":"1"}}),
+        )
+        .await?;
+    assert_eq!(read["structuredContent"]["body"], "Verify service");
+    let changed = authorized
+        .request(
+            9,
+            "tools/call",
+            json!({"name":"board_update_issue_artifact","arguments":{
+        "boardId":board,"issueId":"1","artifactNumber":"1","ifRevision":"1","body":"Service verified"}}),
+        )
+        .await?;
+    assert_eq!(changed["structuredContent"]["revision"], "2");
+    let page = authorized
+        .request(
+            10,
+            "tools/call",
+            json!({"name":"board_list_issue_artifacts","arguments":{"boardId":board,"issueId":"1"}}),
+        )
+        .await?;
+    assert_eq!(page["structuredContent"]["artifacts"][0]["body"], "Service verified");
+    let removed = authorized
+        .request(
+            11,
+            "tools/call",
+            json!({"name":"board_delete_issue_artifact","arguments":{
+        "boardId":board,"issueId":"1","artifactNumber":"1","ifRevision":"2"}}),
+        )
+        .await?;
+    assert_eq!(removed["structuredContent"]["revision"], "3");
+    let suggestion = authorized
+        .request(
+            12,
+            "tools/call",
+            json!({"name":"board_propose_issue_suggestion","arguments":{
+        "boardId":board,"issueId":"1","action":{"addLabel":"investigate"}}}),
+        )
+        .await?;
+    assert_eq!(suggestion["structuredContent"]["state"], "pending");
+    let approved = authorized
+        .request(
+            13,
+            "tools/call",
+            json!({"name":"board_approve_issue_suggestion","arguments":{
+        "boardId":board,"issueId":"1","id":suggestion["structuredContent"]["id"]}}),
+        )
+        .await?;
+    assert_eq!(approved["structuredContent"]["state"], "approved");
+    assert_eq!(approved["structuredContent"]["issueEventRevision"], "2");
+    let reply = authorized.request(25,"tools/call",json!({"name":"board_write_message","arguments":{"boardId":board,"threadId":issue["structuredContent"]["id"],"reply":{"content":{"markdown":"Review complete"}}}})).await?;
+    let message = &reply["structuredContent"]["messageId"];
+    let cursor = &reply["structuredContent"]["cursor"];
+    let read = authorized
+        .request(
+            26,
+            "tools/call",
+            json!({"name":"board_get_issue_comment","arguments":{"boardId":board,"commentId":message}}),
+        )
+        .await?;
+    assert_eq!(
+        read["structuredContent"]["message"]["content"]["markdown"],
+        "Review complete"
+    );
+    let item = authorized
+        .request(
+            27,
+            "tools/call",
+            json!({"name":"board_get_board_event","arguments":{"boardId":board,"cursor":cursor}}),
+        )
+        .await?;
+    assert_eq!(item["structuredContent"]["kind"], "message.posted");
+    let saved = authorized
+        .request(
+            28,
+            "tools/call",
+            json!({
+                "name":"board_save_tenant_issue_definition",
+                "arguments":{"id":"estimate","definition":{"name":"Estimate","field":{"number":{}}}}
+            }),
+        )
+        .await?;
+    assert_eq!(saved["structuredContent"]["revision"], "1");
+    let updated = authorized
+        .request(
+            29,
+            "tools/call",
+            json!({
+                "name":"board_update_issue",
+                "arguments":{"boardId":board,"issueId":"1","patch":{"tenantFields":{"estimate":{"number":3}}}}
+            }),
+        )
+        .await?;
+    assert_eq!(updated["structuredContent"]["tenantFieldNames"]["estimate"], "Estimate");
+    let schema = authorized
+        .request(
+            30,
+            "tools/call",
+            json!({
+                "name":"board_list_tenant_issue_definitions","arguments":{"boardId":board,"channel":"work"}
+            }),
+        )
+        .await?;
+    assert_eq!(schema["structuredContent"]["entries"][0]["id"], "estimate");
+    let definition = authorized.request(31,"tools/call",json!({"name":"board_save_tenant_issue_definition","arguments":{"id":"zones",
+        "definition":{"name":"Zones","field":{"multiSelect":{"options":[{"id":"a","name":"A","color":"aa0000"},{"id":"b","name":"B","color":"00bb00"}]}}}}})).await?;
+    assert_eq!(
+        definition["structuredContent"]["field"]["multiSelect"]["options"][1]["id"],
+        "b"
+    );
+    let selected = authorized
+        .request(
+            32,
+            "tools/call",
+            json!({"name":"board_update_issue","arguments":{"boardId":board,"issueId":"1",
+        "patch":{"tenantFields":{"zones":{"multiSelect":{"values":["b","a"]}}}}}}),
+        )
+        .await?;
+    assert_eq!(
+        selected["structuredContent"]["tenantFields"]["zones"]["multiSelect"]["values"],
+        json!(["a", "b"])
+    );
+    let matches = authorized.request(33,"tools/call",json!({"name":"board_discover_issues","arguments":{"filter":{"tenantFields":{"zones":{"multiSelect":{"values":["b"]}}}}}})).await?;
+    assert_eq!(matches["structuredContent"]["issues"][0]["boardId"], board);
+    let mut untrusted = Mcp::open(&endpoint, &Ulid::new().to_string()).await?;
+    let denied = untrusted.request(2, "tools/call", params).await?;
+    assert_eq!(denied["isError"], true);
+    assert!(denied["structuredContent"].get("name").is_none());
+    authorized.close().await?;
+    untrusted.close().await?;
+    service.abort();
+    Ok(())
+}

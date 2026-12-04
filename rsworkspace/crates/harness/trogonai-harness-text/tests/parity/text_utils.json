@@ -1,0 +1,1277 @@
+{
+  "unit": "text_utils",
+  "generator": "cargo xtask parity-fixtures text_utils; regenerate conformance fixtures rather than editing them by hand",
+  "source_commit": "d6c7b89d7fdea00c56a94fba62c228421ae067ff",
+  "source_toolchain_version": "0.16.0",
+  "cases": [
+    {
+      "function": "maskSecrets",
+      "input": "plain text with nothing to hide",
+      "output": "plain text with nothing to hide"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "OPENAI_API_KEY=sk-live_abcdefghijklmnopqrstuvwxyz0123456789 then more",
+      "output": "OPENAI_API_KEY=[redacted] then more"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "export GITHUB_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij",
+      "output": "export GITHUB_TOKEN=[redacted]"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "token github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ok",
+      "output": "token [redacted] ok"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "aws AKIAIOSFODNN7EXAMPLE and ASIAIOSFODNN7EXAMPLE",
+      "output": "aws [redacted] and [redacted]"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc",
+      "output": "Authorization: [redacted]"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "slack xox\u0062-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx",
+      "output": "slack [redacted]"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "PASSWORD=hunter2\nDATABASE_URL=postgres://user:secret@host/db",
+      "output": "PASSWORD=[redacted]\nDATABASE_URL=[redacted]"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "sk-short",
+      "output": "sk-short"
+    },
+    {
+      "function": "maskSecrets",
+      "input": "sk\u005flive_0123456789abcdefghijklmnop pk_live_0123456789abcdefghijklmnop",
+      "output": "[redacted] [redacted]"
+    },
+    {
+      "function": "sanitizeAssistantText",
+      "input": "  hello there  \n",
+      "output": "hello there"
+    },
+    {
+      "function": "sanitizeAssistantText",
+      "input": "I'm trogonai, your local coding assistant.\nHere is the answer.",
+      "output": "Here is the answer."
+    },
+    {
+      "function": "sanitizeAssistantText",
+      "input": "I am TROGONAI and I help.\n\n  Second line stays.",
+      "output": "Second line stays."
+    },
+    {
+      "function": "sanitizeAssistantText",
+      "input": "Not an intro\nSecond line",
+      "output": "Not an intro\nSecond line"
+    },
+    {
+      "function": "sanitizeAssistantText",
+      "input": "\n\n\t",
+      "output": ""
+    },
+    {
+      "function": "sanitizeAssistantText",
+      "input": "single line only",
+      "output": "single line only"
+    },
+    {
+      "function": "redactUrlForDisplay",
+      "input": "https://user:pass@example.com/path?token=abc&x=1#frag",
+      "output": "https://[redacted]@example.com/path?token=[redacted]&x=1#frag"
+    },
+    {
+      "function": "redactUrlForDisplay",
+      "input": "https://example.com/path?api_key=secret&keep=this",
+      "output": "https://example.com/path?api_key=[redacted]&keep=this"
+    },
+    {
+      "function": "redactUrlForDisplay",
+      "input": "http://example.com/plain",
+      "output": "http://example.com/plain"
+    },
+    {
+      "function": "redactUrlForDisplay",
+      "input": "not a url at all",
+      "output": "not a url at all"
+    },
+    {
+      "function": "redactUrlForDisplay",
+      "input": "https://example.com/?access_token=1&refresh_token=2&code=3",
+      "output": "https://example.com/?access_token=[redacted]&refresh_token=[redacted]&code=3"
+    },
+    {
+      "function": "redactUrlForDisplay",
+      "input": "https://example.com/a?key=v",
+      "output": "https://example.com/a?key=v"
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "68656c6c6f",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "68656c6c6f",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "68656c6c6f",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "68656c6c6f",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "68656c6c6f",
+      "limit": 4,
+      "output": "h...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "68656c6c6f",
+      "limit": 8,
+      "output": "hello",
+      "truncated": false
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "68656c6c6f",
+      "limit": 64,
+      "output": "hello",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "68656c6c6f",
+      "output_bool": true
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "68656c6c6f",
+      "output_count": 5
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "1b5b33316d726564",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "1b5b33316d726564",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "1b5b33316d726564",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "1b5b33316d726564",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "1b5b33316d726564",
+      "limit": 4,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "1b5b33316d726564",
+      "limit": 8,
+      "output": "\\x1b[...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "1b5b33316d726564",
+      "limit": 64,
+      "output": "\\x1b[31mred",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "1b5b33316d726564",
+      "output_bool": false
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "1b5b33316d726564",
+      "output_count": 11
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7461620974657874",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7461620974657874",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7461620974657874",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7461620974657874",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7461620974657874",
+      "limit": 4,
+      "output": "t...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7461620974657874",
+      "limit": 8,
+      "output": "tab...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7461620974657874",
+      "limit": 64,
+      "output": "tab\\x09text",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "7461620974657874",
+      "output_bool": false
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "7461620974657874",
+      "output_count": 11
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e4bda0e5a5bd",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e4bda0e5a5bd",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e4bda0e5a5bd",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e4bda0e5a5bd",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e4bda0e5a5bd",
+      "limit": 4,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e4bda0e5a5bd",
+      "limit": 8,
+      "output": "你好",
+      "truncated": false
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e4bda0e5a5bd",
+      "limit": 64,
+      "output": "你好",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "e4bda0e5a5bd",
+      "output_bool": true
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "e4bda0e5a5bd",
+      "output_count": 4
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "ff41fe",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "ff41fe",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "ff41fe",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "ff41fe",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "ff41fe",
+      "limit": 4,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "ff41fe",
+      "limit": 8,
+      "output": "\\xffA...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "ff41fe",
+      "limit": 64,
+      "output": "\\xffA\\xfe",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "ff41fe",
+      "output_bool": false
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "ff41fe",
+      "output_count": 9
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "6e756c6c0062797465",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "6e756c6c0062797465",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "6e756c6c0062797465",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "6e756c6c0062797465",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "6e756c6c0062797465",
+      "limit": 4,
+      "output": "n...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "6e756c6c0062797465",
+      "limit": 8,
+      "output": "null...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "6e756c6c0062797465",
+      "limit": 64,
+      "output": "null\\x00byte",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "6e756c6c0062797465",
+      "output_bool": false
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "6e756c6c0062797465",
+      "output_count": 12
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "c3a9c3a9",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "c3a9c3a9",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "c3a9c3a9",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "c3a9c3a9",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "c3a9c3a9",
+      "limit": 4,
+      "output": "éé",
+      "truncated": false
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "c3a9c3a9",
+      "limit": 8,
+      "output": "éé",
+      "truncated": false
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "c3a9c3a9",
+      "limit": 64,
+      "output": "éé",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "c3a9c3a9",
+      "output_bool": true
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "c3a9c3a9",
+      "output_count": 2
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7f0a0d",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7f0a0d",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7f0a0d",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7f0a0d",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7f0a0d",
+      "limit": 4,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7f0a0d",
+      "limit": 8,
+      "output": "\\x7f...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "7f0a0d",
+      "limit": 64,
+      "output": "\\x7f\\x0a\\x0d",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "7f0a0d",
+      "output_bool": false
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "7f0a0d",
+      "output_count": 12
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e28098e28099",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e28098e28099",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e28098e28099",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e28098e28099",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e28098e28099",
+      "limit": 4,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e28098e28099",
+      "limit": 8,
+      "output": "‘’",
+      "truncated": false
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "e28098e28099",
+      "limit": 64,
+      "output": "‘’",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "e28098e28099",
+      "output_bool": true
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "e28098e28099",
+      "output_count": 2
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "f09f9880",
+      "limit": 0,
+      "output": "",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "f09f9880",
+      "limit": 1,
+      "output": ".",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "f09f9880",
+      "limit": 2,
+      "output": "..",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "f09f9880",
+      "limit": 3,
+      "output": "...",
+      "truncated": true
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "f09f9880",
+      "limit": 4,
+      "output": "😀",
+      "truncated": false
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "f09f9880",
+      "limit": 8,
+      "output": "😀",
+      "truncated": false
+    },
+    {
+      "function": "encodeTerminalSafe",
+      "input_hex": "f09f9880",
+      "limit": 64,
+      "output": "😀",
+      "truncated": false
+    },
+    {
+      "function": "isTerminalSafe",
+      "input_hex": "f09f9880",
+      "output_bool": true
+    },
+    {
+      "function": "terminalSafeVisibleWidth",
+      "input_hex": "f09f9880",
+      "output_count": 2
+    },
+    {
+      "function": "isModelSafeText",
+      "input_hex": "68656c6c6f",
+      "output_bool": true
+    },
+    {
+      "function": "sanitizeModelText",
+      "input_hex": "68656c6c6f",
+      "output": "hello"
+    },
+    {
+      "function": "isModelSafeText",
+      "input_hex": "6e756c6c0062797465",
+      "output_bool": false
+    },
+    {
+      "function": "sanitizeModelText",
+      "input_hex": "6e756c6c0062797465",
+      "output": "binary or non-utf8 tool output omitted (9 bytes)"
+    },
+    {
+      "function": "isModelSafeText",
+      "input_hex": "ff41",
+      "output_bool": false
+    },
+    {
+      "function": "sanitizeModelText",
+      "input_hex": "ff41",
+      "output": "binary or non-utf8 tool output omitted (2 bytes)"
+    },
+    {
+      "function": "isModelSafeText",
+      "input_hex": "",
+      "output_bool": true
+    },
+    {
+      "function": "sanitizeModelText",
+      "input_hex": "",
+      "output": ""
+    },
+    {
+      "function": "isModelSafeText",
+      "input_hex": "e4bda0",
+      "output_bool": true
+    },
+    {
+      "function": "sanitizeModelText",
+      "input_hex": "e4bda0",
+      "output": "你"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "short",
+      "limit": 0,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "short",
+      "limit": 1,
+      "output": "s"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "short",
+      "limit": 2,
+      "output": "sh"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "short",
+      "limit": 3,
+      "output": "sho"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "short",
+      "limit": 4,
+      "output": "s..."
+    },
+    {
+      "function": "clippedLabel",
+      "input": "short",
+      "limit": 5,
+      "output": "short"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "short",
+      "limit": 10,
+      "output": "short"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "short",
+      "limit": 40,
+      "output": "short"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "a rather long label that will not fit",
+      "limit": 0,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "a rather long label that will not fit",
+      "limit": 1,
+      "output": "a"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "a rather long label that will not fit",
+      "limit": 2,
+      "output": "a "
+    },
+    {
+      "function": "clippedLabel",
+      "input": "a rather long label that will not fit",
+      "limit": 3,
+      "output": "a r"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "a rather long label that will not fit",
+      "limit": 4,
+      "output": "a..."
+    },
+    {
+      "function": "clippedLabel",
+      "input": "a rather long label that will not fit",
+      "limit": 5,
+      "output": "a ..."
+    },
+    {
+      "function": "clippedLabel",
+      "input": "a rather long label that will not fit",
+      "limit": 10,
+      "output": "a rathe..."
+    },
+    {
+      "function": "clippedLabel",
+      "input": "a rather long label that will not fit",
+      "limit": 40,
+      "output": "a rather long label that will not fit"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "你好世界你好世界",
+      "limit": 0,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "你好世界你好世界",
+      "limit": 1,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "你好世界你好世界",
+      "limit": 2,
+      "output": "你"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "你好世界你好世界",
+      "limit": 3,
+      "output": "你"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "你好世界你好世界",
+      "limit": 4,
+      "output": "你好"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "你好世界你好世界",
+      "limit": 5,
+      "output": "你..."
+    },
+    {
+      "function": "clippedLabel",
+      "input": "你好世界你好世界",
+      "limit": 10,
+      "output": "你好世..."
+    },
+    {
+      "function": "clippedLabel",
+      "input": "你好世界你好世界",
+      "limit": 40,
+      "output": "你好世界你好世界"
+    },
+    {
+      "function": "clippedLabel",
+      "input": "",
+      "limit": 0,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "",
+      "limit": 1,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "",
+      "limit": 2,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "",
+      "limit": 3,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "",
+      "limit": 4,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "",
+      "limit": 5,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "",
+      "limit": 10,
+      "output": ""
+    },
+    {
+      "function": "clippedLabel",
+      "input": "",
+      "limit": 40,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "abc",
+      "limit": 0,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "abc",
+      "limit": 1,
+      "output": "a"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "abc",
+      "limit": 2,
+      "output": "ab"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "abc",
+      "limit": 3,
+      "output": "abc"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "abc",
+      "limit": 4,
+      "output": "abc"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "abc",
+      "limit": 5,
+      "output": "abc"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "abc",
+      "limit": 6,
+      "output": "abc"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "abc",
+      "limit": 100,
+      "output": "abc"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "héllo",
+      "limit": 0,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "héllo",
+      "limit": 1,
+      "output": "h"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "héllo",
+      "limit": 2,
+      "output": "h"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "héllo",
+      "limit": 3,
+      "output": "hé"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "héllo",
+      "limit": 4,
+      "output": "hél"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "héllo",
+      "limit": 5,
+      "output": "héll"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "héllo",
+      "limit": 6,
+      "output": "héllo"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "héllo",
+      "limit": 100,
+      "output": "héllo"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "你好",
+      "limit": 0,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "你好",
+      "limit": 1,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "你好",
+      "limit": 2,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "你好",
+      "limit": 3,
+      "output": "你"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "你好",
+      "limit": 4,
+      "output": "你"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "你好",
+      "limit": 5,
+      "output": "你"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "你好",
+      "limit": 6,
+      "output": "你好"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "你好",
+      "limit": 100,
+      "output": "你好"
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "",
+      "limit": 0,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "",
+      "limit": 1,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "",
+      "limit": 2,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "",
+      "limit": 3,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "",
+      "limit": 4,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "",
+      "limit": 5,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "",
+      "limit": 6,
+      "output": ""
+    },
+    {
+      "function": "utf8PrefixByBytes",
+      "input": "",
+      "limit": 100,
+      "output": ""
+    },
+    {
+      "function": "normalizeLineEndingsInPlace",
+      "input": "a\r\nb\rc\nd",
+      "output": "a\nb\nc\nd"
+    },
+    {
+      "function": "normalizeLineEndingsInPlace",
+      "input": "\r\n\r\n",
+      "output": "\n\n"
+    },
+    {
+      "function": "normalizeLineEndingsInPlace",
+      "input": "\r",
+      "output": "\n"
+    },
+    {
+      "function": "normalizeLineEndingsInPlace",
+      "input": "no breaks",
+      "output": "no breaks"
+    },
+    {
+      "function": "normalizeLineEndingsInPlace",
+      "input": "trailing\r",
+      "output": "trailing\n"
+    },
+    {
+      "function": "containsIgnoreCase",
+      "input": "Hello World",
+      "needle": "world",
+      "output_bool": true
+    },
+    {
+      "function": "containsIgnoreCase",
+      "input": "Hello World",
+      "needle": "WORLD!",
+      "output_bool": false
+    },
+    {
+      "function": "containsIgnoreCase",
+      "input": "abc",
+      "needle": "",
+      "output_bool": true
+    },
+    {
+      "function": "containsIgnoreCase",
+      "input": "",
+      "needle": "a",
+      "output_bool": false
+    },
+    {
+      "function": "containsIgnoreCase",
+      "input": "I'm TROGONAI here",
+      "needle": "i'm trogonai",
+      "output_bool": true
+    },
+    {
+      "function": "StreamingEstimator",
+      "chunks": [
+        "split 你好 inside words"
+      ],
+      "output_count": 8
+    },
+    {
+      "function": "StreamingEstimator",
+      "chunks": [
+        "spl",
+        "it 你",
+        "好 ins",
+        "ide wo",
+        "rds"
+      ],
+      "output_count": 8
+    },
+    {
+      "function": "StreamingEstimator",
+      "chunks": [
+        ""
+      ],
+      "output_count": 0
+    },
+    {
+      "function": "StreamingEstimator",
+      "chunks": [
+        "   "
+      ],
+      "output_count": 0
+    },
+    {
+      "function": "StreamingEstimator",
+      "chunks": [
+        "abcd",
+        "efgh"
+      ],
+      "output_count": 2
+    },
+    {
+      "function": "StreamingEstimator",
+      "chunks": [
+        "abcd ",
+        "efgh"
+      ],
+      "output_count": 2
+    },
+    {
+      "function": "StreamingEstimator",
+      "chunks": [
+        "a"
+      ],
+      "output_count": 1
+    },
+    {
+      "function": "scalarAlloc",
+      "input": "plain",
+      "output": "plain"
+    },
+    {
+      "function": "scalarAlloc",
+      "input": "<skill name=\"x\">&</skill>",
+      "output": "&lt;skill name=&quot;x&quot;&gt;&amp;&lt;/skill&gt;"
+    },
+    {
+      "function": "scalarAlloc",
+      "input": "linesep para ",
+      "output": "line&#x85;sep&#x2028;para&#x2029;"
+    },
+    {
+      "function": "scalarAlloc",
+      "input": "ctl\u0001\u001f",
+      "output": "ctl&#x01;&#x1f;&#x7f;"
+    },
+    {
+      "function": "scalarAlloc",
+      "input": "",
+      "output": ""
+    }
+  ]
+}

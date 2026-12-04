@@ -1,0 +1,56 @@
+[package]
+name = "trogonai-harness-agent"
+description = "The trogonai agent turn loop."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+futures-channel = { workspace = true }
+futures-core = { workspace = true }
+futures-util = { workspace = true }
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-background = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-input = { workspace = true }
+trogonai-harness-interaction = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
+trogonai-harness-subagent = { workspace = true }
+trogonai-harness-telemetry = { workspace = true }
+trogonai-harness-terminal = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+trogonai-harness-usage = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+trogonai-harness-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+futures-executor = { workspace = true }
+futures-util = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+# The file tools are components; tests serve the real ones.
+trogonai-harness-tool-roles = { workspace = true, features = ["test-components"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

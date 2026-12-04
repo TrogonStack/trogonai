@@ -1,0 +1,11 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    compile_data = ["//rsworkspace:wit"],
+    guest_components = {
+        "trogonai-tool-trap-fixture": {
+            "directory": "test-fixtures",
+            "forbid": ["workspace-mutate", "process", "network", "http"],
+        },
+    },
+)

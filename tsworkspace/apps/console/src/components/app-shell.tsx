@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { OnboardingDialog } from '@/components/onboarding-dialog';
 import { useTheme, type ThemePreference } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Segmented, type SegmentedOption } from '@/components/ui/segmented';
@@ -556,6 +557,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="bg-background text-foreground flex min-h-screen">
+      <OnboardingDialog />
       <a
         href="#main"
         className="bg-card sr-only z-50 rounded-md px-3 py-1.5 text-[13px] shadow-md focus:not-sr-only focus:fixed focus:top-2 focus:left-2"

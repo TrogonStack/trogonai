@@ -1,0 +1,31 @@
+[package]
+name = "trogonai-harness-upgrade"
+description = "Which build trogonai would install next, and whether installing it would change anything."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+futures-executor = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

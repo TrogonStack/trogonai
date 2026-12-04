@@ -1,5 +1,6 @@
 use super::*;
 use crate::constants::{ACP_CONNECTION_ID_HEADER, ACP_ENDPOINT, ACP_PROTOCOL_VERSION_HEADER};
+use trogon_nats::jetstream::MockJetStreamClient;
 
 /// Upstream owns session-header routing now, so this lives with the tests.
 const ACP_SESSION_ID_HEADER: &str = "acp-session-id";
@@ -25,47 +26,6 @@ fn canonical_result(result: &str) -> bytes::Bytes {
     format!(r#"{{"jsonrpc":"2.0","id":1,"result":{result}}}"#).into()
 }
 
-#[derive(Clone)]
-struct MockJs {
-    publisher: trogon_nats::jetstream::MockJetStreamPublisher,
-    consumer_factory: trogon_nats::jetstream::MockJetStreamConsumerFactory,
-}
-
-impl MockJs {
-    fn new() -> Self {
-        Self {
-            publisher: trogon_nats::jetstream::MockJetStreamPublisher::new(),
-            consumer_factory: trogon_nats::jetstream::MockJetStreamConsumerFactory::new(),
-        }
-    }
-}
-
-impl trogon_nats::jetstream::JetStreamPublisher for MockJs {
-    type PublishError = trogon_nats::mocks::MockError;
-    type AckFuture = std::future::Ready<Result<async_nats::jetstream::publish::PublishAck, Self::PublishError>>;
-
-    async fn publish_with_headers<S: async_nats::subject::ToSubject + Send>(
-        &self,
-        subject: S,
-        headers: async_nats::HeaderMap,
-        payload: bytes::Bytes,
-    ) -> Result<Self::AckFuture, Self::PublishError> {
-        self.publisher.publish_with_headers(subject, headers, payload).await
-    }
-}
-
-impl trogon_nats::jetstream::JetStreamGetStream for MockJs {
-    type Error = async_nats::jetstream::context::GetStreamError;
-    type Stream = trogon_nats::jetstream::MockJetStreamStream;
-
-    async fn get_stream<T: AsRef<str> + Send>(
-        &self,
-        stream_name: T,
-    ) -> Result<trogon_nats::jetstream::MockJetStreamStream, Self::Error> {
-        self.consumer_factory.get_stream(stream_name).await
-    }
-}
-
 fn test_config() -> Config {
     Config::new(
         acp_nats::AcpPrefix::new("acp").unwrap(),
@@ -83,7 +43,14 @@ fn build_test_app(nats_mock: AdvancedMockNatsClient) -> (axum::Router, watch::Se
 async fn start_test_server(
     nats_mock: AdvancedMockNatsClient,
 ) -> (std::net::SocketAddr, watch::Sender<bool>, tokio::task::JoinHandle<()>) {
-    let (app, shutdown_tx) = build_upstream_app(nats_mock);
+    start_test_server_with_js(nats_mock, MockJetStreamClient::new()).await
+}
+
+async fn start_test_server_with_js(
+    nats_mock: AdvancedMockNatsClient,
+    js: MockJetStreamClient,
+) -> (std::net::SocketAddr, watch::Sender<bool>, tokio::task::JoinHandle<()>) {
+    let (app, shutdown_tx) = build_upstream_app_with_js(nats_mock, js);
     let mut shutdown_rx = shutdown_tx.subscribe();
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1007,7 +974,12 @@ async fn streamable_http_rejects_mismatched_protocol_version_after_initialize() 
 #[tokio::test]
 async fn streamable_http_allows_one_reader_per_scope_and_delivers_session_updates() {
     let nats_mock = AdvancedMockNatsClient::new();
-    let notification_tx = nats_mock.inject_messages();
+    let _core = nats_mock.inject_messages();
+    // The connection's client proxy reads `session/update` from CLIENT_OPS.
+    let js = MockJetStreamClient::new();
+    js.consumer_factory.set_info(trogon_nats::jetstream::mocks::mock_stream_info(0, 0));
+    let (update_consumer, stored_updates) = trogon_nats::jetstream::MockJetStreamConsumer::new();
+    js.consumer_factory.add_consumer(update_consumer);
     nats_mock.set_response(
             "acp.v1.global.agent.initialize",
             canonical_result(r#"{"agentCapabilities":{"loadSession":false,"mcpCapabilities":{"http":false,"sse":false},"promptCapabilities":{"audio":false,"embeddedContext":false,"image":false},"sessionCapabilities":{}},"authMethods":[],"protocolVersion":1}"#));
@@ -1016,7 +988,7 @@ async fn streamable_http_allows_one_reader_per_scope_and_delivers_session_update
         canonical_result(r#"{"sessionId":"test-session-1"}"#),
     );
 
-    let (addr, shutdown_tx, server_task) = start_test_server(nats_mock).await;
+    let (addr, shutdown_tx, server_task) = start_test_server_with_js(nats_mock, js).await;
     let client = reqwest::Client::builder().build().unwrap();
     let url = format!("http://{}{}", addr, ACP_ENDPOINT);
 
@@ -1109,16 +1081,16 @@ async fn streamable_http_allows_one_reader_per_scope_and_delivers_session_update
         "params": serde_json::to_value(&notification).unwrap(),
     }))
     .unwrap();
-    notification_tx
-        .unbounded_send(async_nats::Message {
+    stored_updates
+        .unbounded_send(Ok(trogon_nats::jetstream::MockJsMessage::new(async_nats::Message {
             subject: format!("acp.v1.session.{}.client.session.update", session_id).into(),
-            reply: None,
+            reply: Some("$JS.ACK.ACP_CLIENT_OPS.feed.1.1.1.0.0".into()),
             payload: payload.clone().into(),
             headers: None,
             length: payload.len(),
             status: None,
             description: None,
-        })
+        })))
         .unwrap();
 
     let expected = json!({
@@ -1139,12 +1111,19 @@ async fn streamable_http_allows_one_reader_per_scope_and_delivers_session_update
 /// Builds the router from the SDK's own HTTP transport, driving the NATS bridge
 /// through `NatsAgentComponent` instead of the hand-rolled connection actors.
 fn build_upstream_app(nats_mock: AdvancedMockNatsClient) -> (axum::Router, watch::Sender<bool>) {
+    build_upstream_app_with_js(nats_mock, MockJetStreamClient::new())
+}
+
+fn build_upstream_app_with_js(
+    nats_mock: AdvancedMockNatsClient,
+    js: MockJetStreamClient,
+) -> (axum::Router, watch::Sender<bool>) {
     let (shutdown_tx, _) = watch::channel(false);
     // Production's own assembly, not a parallel one: this is the exact router `main`
     // serves, so a layer or option that only exists on one side cannot hide here.
     let router = build_router(
         nats_mock,
-        MockJs::new(),
+        js,
         test_config(),
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         &shutdown_tx,
@@ -1203,7 +1182,7 @@ async fn draining_closes_an_upstream_transport_connection_cleanly() {
 
     let component = crate::component::NatsAgentComponent::new(
         nats_mock,
-        MockJs::new(),
+        MockJetStreamClient::new(),
         test_config(),
         trogon_telemetry::meter("acp-nats-server"),
         shutdown_rx,
@@ -1225,3 +1204,4 @@ async fn draining_closes_an_upstream_transport_connection_cleanly() {
 
     assert!(result.is_ok(), "a drained connection is a clean close: {result:?}");
 }
+

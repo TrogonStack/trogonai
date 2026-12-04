@@ -1,10 +1,11 @@
 name: CI Bazel
+run-name: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && 'Bazel PR validation' || 'Full Bazel verification' }}
 
 on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, labeled]
     # No paths filter: branch rules require Bazel result, and a pull request
     # the filter skipped would wait forever on a check nothing reports.
 
@@ -17,22 +18,39 @@ concurrency:
 permissions:
   contents: read
 
-jobs:
-  # Sends verify to an idle self-hosted runner when one is free and to a hosted
-  # runner otherwise. The selection lives in ci-selection.yml because the Baton
-  # key is only readable from that workflow file.
-  choose-runner:
-    uses: ./.github/workflows/ci-selection.yml
-    with:
-      self-hosted-job-names: verify
-    permissions:
-      contents: read
-      id-token: write
-      pull-requests: read
+env:
+  FULL_BAZEL: &full-bazel ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
+jobs:
+  # Trusted runs send the job that does their Bazel work straight to the
+  # sunny-go self-hosted runners: verify on full runs, and the result job's
+  # package and workflow validation on the rest. The organization's hosted
+  # queue is the bottleneck on the Free plan, and a selection job in front
+  # would itself wait in that line, so nothing is placed by asking which
+  # runner is idle. A job waits for a self-hosted slot instead of a hosted
+  # one. Fork pull requests stay hosted, because their code must not run on
+  # a runner that holds the private cache.
+  #
+  # Each slot keeps its own extracted Bazel repositories, so verify's crate
+  # actions never read files another slot's user extracted.
+  #
+  # Self-hosted needs all three: a trusted run, a first attempt, and the
+  # SELF_HOSTED_RUNNERS repository variable not set to off. A rerun, including
+  # the one watch-self-hosted-queue starts, lands on hosted runners, and
+  # setting the variable to off sends every job there at once.
+  #
+  # Pushes to main ask for sunny-go-trogonstack-main instead of the pool
+  # label. One slot carries that label alone, so no pull request can take it,
+  # and every pool slot carries it as well, so main's verify takes the held
+  # slot when it is free and any pool slot otherwise. Without it, main queued
+  # behind every pull request for a slot: run 47267776820 waited about 35
+  # minutes.
   verify:
-    needs: choose-runner
-    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job).verify }}
+    if: *full-bazel
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && (github.event_name == 'push' && 'sunny-go-trogonstack-main' || 'sunny-go-trogonstack-linux-x64') || 'ubuntu-latest' }}
+    # A full run takes 80 to 95 minutes on a self-hosted runner. Without a
+    # limit, one that hangs holds its runner slot for six hours.
+    timeout-minutes: 240
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,8 +64,12 @@ jobs:
           # enough on hosted runners to fail the install without retries.
           CARGO_NET_RETRY: '10'
         with:
-          install_args: bazel buf go kubeconform node rust cargo:wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
+          install_args: bazel buf go kubeconform node rust github:nats-io/nats-server github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Free runner disk
+        if: ${{ runner.environment == 'github-hosted' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:free-disk
 
       # Self-hosted sunny-go runners have a bazel-remote cache on their private
       # network, so they skip the GitHub Actions Bazel caches below. Pushes to
@@ -71,7 +93,13 @@ jobs:
             bazel-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.config/mise/config.toml', '.config/mise/mise.lock') }}-
 
       - name: Test Bazel targets with coverage
+        id: bazel-coverage
         run: mise run --skip-tools github:workflows:ci-bazel:test
+
+      - name: Record hosted Bazel disk and test log diagnostics
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && (steps.bazel-coverage.outcome == 'success' || steps.bazel-coverage.outcome == 'failure') }}
+        continue-on-error: true
+        run: mise run --skip-tools github:workflows:ci-bazel:diagnostics
 
       - name: Convert coverage report
         run: mise run --skip-tools github:workflows:ci-bazel:coverage-report
@@ -100,10 +128,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Build Bazel targets
-        run: mise run --skip-tools github:workflows:ci-bazel:build
-
-      # Lint even when tests or the build fail, so their findings are not
+      # The test step builds every target in //..., tests or not, so there is no
+      # separate build step. Lint even when it fails, so lint findings are not
       # hidden behind an unrelated failure.
       - name: Lint Bazel targets
         if: ${{ !cancelled() && (steps.bazel-cache.outcome == 'success' || steps.cache-config.outputs.remote == 'true') }}
@@ -119,20 +145,22 @@ jobs:
           retention-days: 7
 
       - name: Trim Bazel disk cache
-        if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && (steps.bazel-cache.outcome == 'success' || steps.cache-config.outputs.seed-actions-cache == 'true') && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: mise run --skip-tools github:workflows:ci-bazel:trim-disk-cache
 
       # Bazel's disk cache is keyed by action inputs, so what a failing run
       # cached is still valid; saving only on success left main without a
       # cache because its runs were either cancelled by newer merges or red.
+      # On self-hosted runners the restore step is skipped, so the key is
+      # spelled out here; it must stay the restore step's key.
       - name: Save Bazel cache
-        if: ${{ !cancelled() && steps.bazel-cache.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && (steps.bazel-cache.outcome == 'success' || steps.cache-config.outputs.seed-actions-cache == 'true') && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/bazel-disk-cache
             ${{ runner.temp }}/bazel-repository-cache
-          key: ${{ steps.bazel-cache.outputs.cache-primary-key }}
+          key: bazel-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.config/mise/config.toml', '.config/mise/mise.lock') }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # Self-hosted workspaces outlive the job, and the file holds the write credential on
       # pushes to main. It is deleted even when the job fails or is cancelled.
@@ -140,13 +168,21 @@ jobs:
         if: ${{ always() }}
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup
 
-  # Nothing reserves the self-hosted runner choose-runner saw idle, so verify
-  # can wait behind another run, or for up to 24 hours if every self-hosted
-  # runner goes offline. Past the limit this cancels the run and has
-  # ci-requeue.yml run it again, which chooses runners afresh.
+  # Nothing reserves a self-hosted runner for verify, so it can wait behind
+  # another run, or for up to 24 hours if every self-hosted runner goes
+  # offline. Past the limit this cancels the run and has ci-requeue.yml run it
+  # again. The requeued run is attempt 2, so verify falls back to hosted.
+  #
+  # Pushes to main never fall back. A full verify on a hosted runner has no
+  # remote cache and fills the runner's disk before it finishes: main run
+  # 47235082111 waited past the limit for a slot, was requeued to hosted, and
+  # its tests and lint both failed with "No space left on device" after an
+  # hour and a half. A main run that waits for a self-hosted slot finishes and
+  # fills the cache; one that falls back only spends hosted minutes on a
+  # failure. The runner slots are monitored, and setting SELF_HOSTED_RUNNERS
+  # to off is still the way to send everything hosted.
   watch-self-hosted-queue:
-    needs: choose-runner
-    if: ${{ needs.choose-runner.outputs.self-hosted-count != '0' }}
+    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -168,6 +204,7 @@ jobs:
     needs: verify
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
       pull-requests: write
@@ -289,28 +326,99 @@ jobs:
           COVERAGE_TOOLS: .coverage-tools/actions/coverage-report
           GH_TOKEN: ${{ github.token }}
 
+  cargo:
+    if: &full-pr ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+    uses: ./.github/workflows/ci-cargo.yml
+    permissions:
+      actions: write
+      contents: read
+
+  # Dylint runs on every pull request, scoped to the Rust packages it changes
+  # unless ci:full selects the whole workspace.
+  dylint:
+    if: ${{ github.event_name == 'pull_request' }}
+    uses: ./.github/workflows/ci-dylint.yml
+    permissions:
+      actions: write
+      contents: read
+
+  sandbox-conformance:
+    if: *full-pr
+    uses: ./.github/workflows/ci-sandbox-conformance.yml
+
+  sandbox-windows:
+    if: *full-pr
+    uses: ./.github/workflows/ci-sandbox-windows.yml
+
+  sandbox-ratchets:
+    if: *full-pr
+    uses: ./.github/workflows/ci-sandbox-ratchets.yml
+
   result:
     # Branch rules require this job instead of verify, because a job named
     # verify also exists in other workflows and a cancelled run skips it.
     name: Bazel result
-    needs: [choose-runner, verify, coverage, fork-coverage]
+    needs: [verify, coverage, fork-coverage, cargo, dylint, sandbox-conformance, sandbox-windows, sandbox-ratchets]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    # On a run without ci:full this loads every Bazel package and runs
+    # actionlint, so it waits for a self-hosted slot rather than for the
+    # hosted queue. On a full run it only reads the other jobs' results and
+    # runs hosted: watch-self-hosted-queue cancels a run whose verify waited
+    # too long for a self-hosted slot, and ci-requeue.yml can only rerun it
+    # once it has finished. A result job waiting for one of those same busy
+    # slots kept the cancelled run open past the requeue's timeout, so the
+    # rerun never started.
+    runs-on: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise
+      - name: Install validation tools
         uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
         with:
-          install: false
-          cache: false
+          install: ${{ env.FULL_BAZEL != 'true' }}
+          install_args: bazel rust go node github:rhysd/actionlint
+          cache: ${{ env.FULL_BAZEL != 'true' }}
+          cache_save: false
+
+      # On a self-hosted runner the validation reads the bazel-remote cache
+      # instead of building actionlint cold. No password is passed, so it can
+      # only read. Hosted runners skip it: they cannot reach the cache, and the
+      # config would only point Bazel at empty disk cache directories.
+      - name: Configure Bazel cache
+        if: ${{ env.FULL_BAZEL != 'true' && runner.environment == 'self-hosted' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:cache-config
+
+      - name: Validate Bazel packages and workflows
+        if: ${{ env.FULL_BAZEL != 'true' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:validate-pr
 
       - name: Check Bazel jobs
+        if: ${{ env.FULL_BAZEL == 'true' }}
         env:
           SELECTION_RESULT: success
           SELECTED: 'true'
-          JOB_RESULTS: ${{ needs.choose-runner.result }} ${{ needs.verify.result }} ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && needs['fork-coverage'].result || needs.coverage.result }}
+          JOB_RESULTS: >-
+            ${{ needs.verify.result }}
+            ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && needs['fork-coverage'].result || needs.coverage.result }}
+            ${{ github.event_name == 'pull_request' && format('{0} {1} {2} {3} {4}', needs.cargo.result, needs.dylint.result, needs.sandbox-conformance.result, needs.sandbox-windows.result, needs.sandbox-ratchets.result) || '' }}
         run: mise run --skip-tools github:workflows:ci-bazel:result
+
+      # Dylint is the one supplemental job every pull request runs, so it gates
+      # the fast path too. A skipped or cancelled run must fail, never pass.
+      - name: Check Dylint
+        if: ${{ env.FULL_BAZEL != 'true' }}
+        env:
+          SELECTION_RESULT: success
+          SELECTED: 'true'
+          JOB_RESULTS: ${{ needs.dylint.result }}
+        run: mise run --skip-tools github:workflows:ci-bazel:result
+
+      # Self-hosted workspaces outlive the job, and nothing in this config is a
+      # secret here, but a stale file would steer the next job's Bazel.
+      - name: Remove Bazel cache config
+        if: ${{ always() && env.FULL_BAZEL != 'true' && runner.environment == 'self-hosted' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup

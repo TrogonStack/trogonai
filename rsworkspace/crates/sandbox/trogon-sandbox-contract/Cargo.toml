@@ -10,8 +10,17 @@ description = "Validated sandbox identifiers, capability profiles, and operation
 workspace = true
 
 [dependencies]
+hex = { workspace = true }
+ipnet = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+regress = { workspace = true }
 serde = { workspace = true }
+percent-encoding = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
+unicode-ident = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
+trogon-std = { workspace = true }

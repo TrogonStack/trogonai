@@ -941,10 +941,9 @@ pub(crate) fn resolve_policy<H: SettingsHost>(
             merge(&mut merged, part)?;
         }
         if let Some(slice) = &slice {
-            for key in ["availableModelsMatch"] {
-                if slice.get(key) == Some(&Value::String("exact".into())) {
-                    merged.insert(key.to_owned(), Value::String("exact".into()));
-                }
+            let key = "availableModelsMatch";
+            if slice.get(key) == Some(&Value::String("exact".into())) {
+                merged.insert(key.to_owned(), Value::String("exact".into()));
             }
             for key in [
                 "allowManagedHooksOnly",

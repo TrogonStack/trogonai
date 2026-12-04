@@ -1,0 +1,18 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Scoped transactions over the canonical session backend.
+interface scheduler-transactions {
+  use authority-reads.{durable-record};
+  variant transaction-error { unavailable, not-found, unauthorized, invalid-record, too-large, busy, unsupported, read-only, commit-indeterminate, unsupported-schema(u64), capacity-exceeded, identity-mismatch, path-unsafe, permissions-unsupported, cancelled }
+  enum record-kind { control, ledger, reservation, managed }
+  resource scope-lock;
+  resource transaction {
+    /// Untrusted command locator. The host requires independently observed provider provenance.
+    prepare-operation: async func(kind: record-kind, operation: string, child: string, timestamp-ms: s64) -> result<string, transaction-error>;
+    acquire-lock: async func(kind: record-kind) -> result<scope-lock, transaction-error>;
+    load: async func(kind: record-kind) -> result<option<durable-record>, transaction-error>;
+    save: async func(kind: record-kind, value: list<u8>) -> result<_, transaction-error>;
+  }
+  open-scope: async func(parent: string, id: string, writable: bool) -> result<transaction, transaction-error>;
+  open: async func(parent: string, id: string, writable: bool) -> result<transaction, transaction-error>;
+}

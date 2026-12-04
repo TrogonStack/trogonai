@@ -1,0 +1,16 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # The wasmtime bindgen! macros read the shared WIT tree while compiling.
+    compile_data = ["//rsworkspace:wit"],
+    unit_test_args = [
+        # These look up the identity of a running process by id, which the Bazel
+        # sandbox on macOS refuses. They pass under `cargo test`.
+        "--skip",
+        "background_process::tests::",
+        "--skip",
+        "terminal_session::tests::",
+        "--skip",
+        "terminal_session::detached_child_public_close_tests::",
+    ],
+)

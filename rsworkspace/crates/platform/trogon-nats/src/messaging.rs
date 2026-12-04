@@ -62,7 +62,7 @@ where
 
     let response = tokio::time::timeout(
         timeout,
-        client.request_with_headers(subject.to_string(), headers, payload.into()),
+        client.request_with_headers_and_timeout(subject.to_string(), headers, payload.into(), timeout),
     )
     .await
     .map_err(|_| {

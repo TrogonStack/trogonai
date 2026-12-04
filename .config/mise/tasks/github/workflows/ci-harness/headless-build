@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Fail if the headless trogonai-agent binary links a terminal UI crate"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace"
+
+# The agent binary runs on servers and in containers with no terminal. The UI
+# lives in trogonai-tui; a normal dependency on any of these crates would pull
+# the renderer and its terminal stack into the headless binary.
+tree="$(cargo tree --locked -p trogonai-harness-cli -e normal --prefix none)"
+if linked="$(grep -E '^trogonai-harness-(tui|tui-app|render|core) ' <<<"$tree")"; then
+  echo "trogonai-harness-cli links a terminal UI crate:" >&2
+  sort -u <<<"$linked" >&2
+  exit 1
+fi
+echo "trogonai-harness-cli links no terminal UI crate"

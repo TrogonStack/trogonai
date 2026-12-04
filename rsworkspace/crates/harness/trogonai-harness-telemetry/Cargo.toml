@@ -1,0 +1,20 @@
+[package]
+name = "trogonai-harness-telemetry"
+description = "What the agent reports about its own work: W3C trace context, span identity, and finished-operation records an application may export."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+trogonai-harness-host = { workspace = true }
+trogonai-harness-types = { workspace = true }
+thiserror = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

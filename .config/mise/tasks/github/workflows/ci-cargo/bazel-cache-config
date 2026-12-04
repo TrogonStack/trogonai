@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Point this job's Bazel at the cache the Bazel workflow fills"
+set -euo pipefail
+
+# The release binary job reads the same remote cache as ci-bazel's verify job,
+# so it writes the same .bazelrc.local the Bazel workflow does.
+exec "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/tasks/github/workflows/ci-bazel/cache-config"

@@ -28,5 +28,5 @@ impl std::fmt::Display for TerminalKillSubject {
 impl super::super::markers::ClientRequestable for TerminalKillSubject {}
 
 impl super::super::stream::StreamAssignment for TerminalKillSubject {
-    const STREAM: Option<super::super::stream::AcpStream> = Some(super::super::stream::AcpStream::ClientOps);
+    const STREAM: Option<super::super::stream::AcpStream> = None;
 }

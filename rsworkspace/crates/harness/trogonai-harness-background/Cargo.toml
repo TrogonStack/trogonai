@@ -1,0 +1,30 @@
+[package]
+name = "trogonai-harness-background"
+description = "Processes trogonai started and left running: what one is, whether it is still alive, and what it published while nobody was watching."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+futures-executor = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

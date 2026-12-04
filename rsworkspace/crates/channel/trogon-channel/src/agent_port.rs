@@ -112,6 +112,9 @@ pub trait AgentPortError: std::error::Error + 'static {
 pub enum ReleaseReason {
     /// The user asked for a fresh conversation.
     NewSession,
+    /// A thread's conversation went quiet for longer than the bridge keeps
+    /// one, and is being forgotten; a later message there starts afresh.
+    Idle,
     /// A session opened to repair a suspected lost session failed the same way
     /// the old one did, so the session was never the problem and this one is
     /// handed back unused.

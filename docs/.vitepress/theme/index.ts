@@ -11,6 +11,7 @@ import ConnectorGallery from "./ConnectorGallery.vue";
 import ConnectorHeader from "./ConnectorHeader.vue";
 import ConnectorIngress from "./ConnectorIngress.vue";
 import ConnectorVerification from "./ConnectorVerification.vue";
+import CustomerIdentityLayers from "./CustomerIdentityLayers.vue";
 import FeatureGrid from "./FeatureGrid.vue";
 import GenericWebhook from "./GenericWebhook.vue";
 import KeyCustodyTiers from "./KeyCustodyTiers.vue";
@@ -45,6 +46,7 @@ export default {
     app.component("ConnectorHeader", ConnectorHeader);
     app.component("ConnectorIngress", ConnectorIngress);
     app.component("ConnectorVerification", ConnectorVerification);
+    app.component("CustomerIdentityLayers", CustomerIdentityLayers);
     app.component("FeatureGrid", FeatureGrid);
     app.component("GenericWebhook", GenericWebhook);
     app.component("KeyCustodyTiers", KeyCustodyTiers);

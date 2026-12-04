@@ -2,15 +2,30 @@ use super::*;
 use acp_nats::nats::{ParsedAgentSubject, parse_agent_subject};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    ArchiveSessionResponse, AuthState, AuthStatusResponse, AuthenticateResponse, InitializeResponse, LogoutResponse,
-    NewSessionResponse, PromptResponse, SessionStatus, SessionStatusResponse, SetSessionTitleResponse, StopReason,
-    UnarchiveSessionResponse,
+    ArchiveSessionResponse, AuthState, AuthStatusResponse, AuthenticateResponse, InitializeRequest, InitializeResponse,
+    LogoutResponse, NewSessionResponse, PromptResponse, SessionOptionsResponse, SessionStatus, SessionStatusResponse,
+    SetSessionTitleResponse, StopReason, UnarchiveSessionResponse,
 };
 use agent_client_protocol::{Error as AcpError, ErrorCode};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing_subscriber::util::SubscriberInitExt;
 use trogon_nats::MockNatsClient;
 use trogon_nats::jetstream::{MockJetStreamConsumer, MockJetStreamConsumerFactory};
+
+/// A mock JetStream whose COMMANDS stream has `retention`.
+fn commands_stream(retention: RetentionPolicy) -> MockJetStreamConsumerFactory {
+    let factory = MockJetStreamConsumerFactory::new();
+    factory.set_info(trogon_nats::jetstream::mocks::mock_stream_info_with_retention(
+        retention,
+    ));
+    factory
+}
+
+/// As provisioned (ADR#0100).
+fn work_queue_commands() -> MockJetStreamConsumerFactory {
+    commands_stream(RetentionPolicy::WorkQueue)
+}
 
 struct MockAgent {
     initialized: Mutex<bool>,
@@ -44,12 +59,31 @@ impl MockAgent {
 
 #[async_trait::async_trait]
 impl AgentHandler for MockAgent {
+    async fn ext_notification(&self, args: ExtNotification) -> agent_client_protocol::Result<()> {
+        self.schema_calls
+            .lock()
+            .unwrap()
+            .push(("ext_notification".into(), serde_json::to_value(args).unwrap()));
+        Ok(())
+    }
+
     async fn auth_status(&self, args: AuthStatusRequest) -> agent_client_protocol::Result<AuthStatusResponse> {
         self.schema_calls
             .lock()
             .unwrap()
             .push(("auth/status".into(), serde_json::to_value(args).unwrap()));
         Ok(AuthStatusResponse::new(AuthState::Unauthenticated))
+    }
+
+    async fn session_options(
+        &self,
+        args: SessionOptionsRequest,
+    ) -> agent_client_protocol::Result<SessionOptionsResponse> {
+        self.schema_calls
+            .lock()
+            .unwrap()
+            .push(("session/options".into(), serde_json::to_value(args).unwrap()));
+        Ok(SessionOptionsResponse::new().meta(serde_json::json!({"handled":true}).as_object().unwrap().clone()))
     }
 
     async fn archive_session(
@@ -143,7 +177,7 @@ fn serialize<T: serde::Serialize>(value: &T) -> Vec<u8> {
 
 fn wire_method_for_subject(subject: &str) -> String {
     match parse_agent_subject(subject).expect("valid test subject") {
-        ParsedAgentSubject::Global(method) => method.protocol_method(),
+        ParsedAgentSubject::Global(method) => method.protocol_method().to_string(),
         ParsedAgentSubject::Session { method, .. } => method.protocol_method().to_string(),
     }
 }
@@ -167,7 +201,7 @@ async fn dispatch<T: serde::Serialize>(subject: &str, args: &T, reply: Option<&s
     };
     let mut msg = make_nats_message(subject, &encoded.body, reply);
     msg.headers = Some(encoded.headers);
-    dispatch_message(msg, &agent, &nats).await;
+    dispatch_message(msg, &agent, &AdmitAll, &nats).await;
     (nats, agent)
 }
 
@@ -175,7 +209,7 @@ async fn dispatch_raw(subject: &str, payload: &[u8], reply: Option<&str>) -> (Mo
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
     let msg = make_nats_message(subject, payload, reply);
-    dispatch_message(msg, &agent, &nats).await;
+    dispatch_message(msg, &agent, &AdmitAll, &nats).await;
     (nats, agent)
 }
 
@@ -231,7 +265,7 @@ async fn dispatch_authenticate<T: serde::Serialize>(
     let encoded = acp_nats::wire::encode_request("authenticate", jsonrpc_nats::RequestId::Number(1), args).unwrap();
     let mut msg = make_nats_message(subject, &encoded.body, reply);
     msg.headers = Some(encoded.headers);
-    dispatch_message(msg, &agent, &nats).await;
+    dispatch_message(msg, &agent, &AdmitAll, &nats).await;
     (nats, agent)
 }
 
@@ -279,6 +313,20 @@ async fn dispatch_invalid_payload_publishes_error_reply() {
 
     assert!(!*agent.initialized.lock().unwrap());
     let error = published_wire_error(&nats);
+    assert_eq!(error.code, ErrorCode::PARSE_ERROR);
+}
+
+#[tokio::test]
+async fn dispatch_well_formed_json_with_bad_params_publishes_invalid_params() {
+    let (nats, agent) = dispatch(
+        "acp.v1.global.agent.initialize",
+        &serde_json::json!({"protocolVersion": "not a version"}),
+        Some("_INBOX.err"),
+    )
+    .await;
+
+    assert!(!*agent.initialized.lock().unwrap());
+    let error = published_wire_error(&nats);
     assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
 }
 
@@ -289,8 +337,28 @@ async fn dispatch_request_without_reply_subject_does_not_publish() {
 }
 
 #[tokio::test]
-async fn dispatch_unknown_subject_is_silently_ignored() {
-    let (nats, _) = dispatch_raw("acp.something.else", b"{}", Some("_INBOX.1")).await;
+async fn dispatch_unrecognized_subject_with_reply_publishes_method_not_found() {
+    let too_long_ext_name = "x".repeat(129);
+    for subject in [
+        "acp.something.else".to_owned(),
+        "acp.v1.global.agent.no_such_method".to_owned(),
+        format!("acp.v1.global.agent.ext.{too_long_ext_name}"),
+        format!("acp.v1.session.s1.agent.ext.{too_long_ext_name}"),
+    ] {
+        let (nats, _) = dispatch_raw(&subject, b"{}", Some("_INBOX.1")).await;
+
+        assert_eq!(nats.published_messages(), vec!["_INBOX.1"], "{subject}");
+        assert_eq!(
+            published_wire_error(&nats).code,
+            ErrorCode::METHOD_NOT_FOUND,
+            "{subject}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn dispatch_unrecognized_subject_without_reply_publishes_nothing() {
+    let (nats, _) = dispatch_raw("acp.v1.global.agent.no_such_method", b"{}", None).await;
     assert!(nats.published_messages().is_empty());
 }
 
@@ -382,6 +450,30 @@ async fn dispatch_ext_without_reply_calls_ext_notification() {
     )
     .await;
     assert!(nats.published_messages().is_empty());
+}
+
+#[tokio::test]
+async fn the_bridges_session_ready_signal_never_reaches_the_agent() {
+    let ready = acp_nats::nats::ExtSessionReady::new(agent_client_protocol::v1::schema::SessionId::from("s1"));
+    let payload = serde_json::to_vec(&ready).unwrap();
+
+    let (nats, agent) = dispatch_raw("acp.v1.session.s1.agent.ext.ready", &payload, None).await;
+
+    assert!(nats.published_messages().is_empty());
+    assert!(agent.schema_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn other_session_extension_notifications_still_reach_the_agent() {
+    let (_, agent) = dispatch_raw("acp.v1.session.s1.agent.ext.my_tool", b"{}", None).await;
+    assert_eq!(agent.schema_calls.lock().unwrap().len(), 1);
+
+    let (_, agent) = dispatch_raw("acp.v1.global.agent.ext.ready", b"{}", None).await;
+    assert_eq!(
+        agent.schema_calls.lock().unwrap().len(),
+        1,
+        "only the session-scoped signal is the bridge's"
+    );
 }
 
 async fn assert_dispatch_method_not_found<T: serde::Serialize>(subject: &str, args: &T) {
@@ -602,7 +694,7 @@ fn make_js_msg<T: serde::Serialize>(subject: &str, args: &T, reply: Option<&str>
 async fn with_jetstream_runs_both_loops() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
 
     // Global + ext subs — drop immediately to end serve_global
     let global_tx = nats.inject_messages();
@@ -640,9 +732,15 @@ async fn serve_global_subscribes_to_global_and_ext() {
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async {
-            let _ = serve_global(Rc::new(agent), nats.clone(), &test_prefix_custom("myprefix"), |fut| {
-                tokio::task::spawn_local(fut);
-            })
+            let _ = serve_global(
+                Rc::new(agent),
+                Rc::new(AdmitAll),
+                nats.clone(),
+                &test_prefix_custom("myprefix"),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+            )
             .await;
 
             let subjects = nats.subscribed_to();
@@ -679,7 +777,7 @@ async fn serve_global_dispatches_message() {
             drop(global_tx);
             drop(ext_tx);
 
-            let _ = serve_global(Rc::new(agent), nats.clone(), &test_prefix(), |fut| {
+            let _ = serve_global(Rc::new(agent), Rc::new(AdmitAll), nats.clone(), &test_prefix(), |fut| {
                 tokio::task::spawn_local(fut);
             })
             .await;
@@ -698,7 +796,7 @@ async fn serve_global_dispatches_message() {
 async fn serve_js_dispatches_message() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
 
     let (consumer, tx) = MockJetStreamConsumer::new();
     factory.add_consumer(consumer);
@@ -714,9 +812,17 @@ async fn serve_js_dispatches_message() {
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async {
-            let _ = serve_js(Rc::new(agent), nats.clone(), factory, &test_prefix(), |fut| {
-                tokio::task::spawn_local(fut);
-            })
+            let _ = serve_js(
+                Rc::new(agent),
+                Rc::new(AdmitAll),
+                nats.clone(),
+                factory,
+                &test_prefix(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+                std::future::pending(),
+            )
             .await;
 
             tokio::task::yield_now().await;
@@ -731,7 +837,7 @@ async fn serve_js_dispatches_message() {
 async fn serve_js_handles_consumer_stream_error() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
 
     let (consumer, tx) = MockJetStreamConsumer::new();
     factory.add_consumer(consumer);
@@ -743,9 +849,17 @@ async fn serve_js_handles_consumer_stream_error() {
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async {
-            let _ = serve_js(Rc::new(agent), nats.clone(), factory, &test_prefix(), |fut| {
-                tokio::task::spawn_local(fut);
-            })
+            let _ = serve_js(
+                Rc::new(agent),
+                Rc::new(AdmitAll),
+                nats.clone(),
+                factory,
+                &test_prefix(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+                std::future::pending(),
+            )
             .await;
         })
         .await;
@@ -755,14 +869,22 @@ async fn serve_js_handles_consumer_stream_error() {
 async fn serve_js_consumer_creation_failure() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
 
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async {
-            let result = serve_js(Rc::new(agent), nats.clone(), factory, &test_prefix(), |fut| {
-                tokio::task::spawn_local(fut);
-            })
+            let result = serve_js(
+                Rc::new(agent),
+                Rc::new(AdmitAll),
+                nats.clone(),
+                factory,
+                &test_prefix(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+                std::future::pending(),
+            )
             .await;
             assert!(result.is_err());
         })
@@ -775,7 +897,7 @@ async fn dispatch_js_message_unknown_subject_terms() {
     let agent = MockAgent::new();
     let js_msg = make_js_msg_raw("acp.unknown.something", b"{}", None);
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert!(nats.published_messages().is_empty());
 }
@@ -786,11 +908,11 @@ async fn dispatch_js_message_bad_payload_terms() {
     let agent = MockAgent::new();
     let js_msg = make_js_msg_raw("acp.v1.session.s1.agent.load", b"not json", None);
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_eq!(nats.published_messages(), vec!["acp.v1.session.s1.agent.response"]);
     let error = published_wire_error(&nats);
-    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+    assert_eq!(error.code, ErrorCode::PARSE_ERROR);
 }
 
 #[tokio::test]
@@ -799,7 +921,7 @@ async fn dispatch_js_message_missing_reply_terms() {
     let agent = MockAgent::new();
     let js_msg = make_js_msg("acp.v1.global.agent.initialize", &init_request(), None);
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert!(nats.published_messages().is_empty());
 }
@@ -819,7 +941,7 @@ async fn dispatch_js_message_missing_id_header() {
         description: None,
         length: payload.len(),
     });
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
     // No reply published because no req_id → no reply subject
     assert!(nats.published_messages().is_empty());
 }
@@ -833,7 +955,7 @@ async fn dispatch_js_message_global_method_returns_early() {
         &InitializeRequest::new(ProtocolVersion::V0),
         Some("_INBOX.1"),
     );
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
     // Global methods return early — no dispatch, no reply
     assert!(nats.published_messages().is_empty());
 }
@@ -846,7 +968,7 @@ async fn dispatch_js_message_global_method_ack_failure() {
         "acp.v1.global.agent.initialize",
         &InitializeRequest::new(ProtocolVersion::V0),
     );
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 fn make_js_msg_no_headers(subject: &str, payload: &[u8]) -> MockJsMessage {
@@ -871,7 +993,7 @@ async fn dispatch_js_message_ext_notification_handler_error() {
     let payload = serialize(&agent_client_protocol::v1::schema::ExtNotification::new("my_tool", raw));
     // No Jsonrpc-Id → ext notification path (reply_subject is None → msg.reply is None)
     let js_msg = make_js_msg_no_headers("acp.v1.session.s1.agent.ext.my_tool", &payload);
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -891,7 +1013,7 @@ async fn dispatch_js_message_ext_notification_handler_error_ack_failure() {
         description: None,
         length: payload.len(),
     });
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -901,7 +1023,7 @@ async fn dispatch_js_message_global_ext_no_session_id() {
     let raw = std::sync::Arc::from(serde_json::value::RawValue::from_string("{}".to_string()).unwrap());
     let payload = serialize(&agent_client_protocol::v1::schema::ExtNotification::new("my_tool", raw));
     let js_msg = make_js_msg_no_headers("acp.v1.global.agent.ext.my_tool", &payload);
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -914,7 +1036,7 @@ async fn dispatch_js_message_prompt_uses_response_subject() {
         None,
     );
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_eq!(nats.published_messages(), vec!["acp.v1.session.s1.agent.response"]);
     let response: PromptResponse = published_response(&nats);
@@ -931,7 +1053,7 @@ async fn dispatch_js_message_non_prompt_session_uses_response_subject() {
         None,
     );
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_js_response_method_not_found(&nats, "acp.v1.session.s1.agent.response");
 }
@@ -945,7 +1067,7 @@ async fn dispatch_error_logs_warning_with_subscriber() {
     let payload = serialize(&InitializeRequest::new(ProtocolVersion::V0));
     let msg = make_nats_message("acp.v1.global.agent.initialize", &payload, None);
 
-    dispatch_message(msg, &agent, &nats).await;
+    dispatch_message(msg, &agent, &AdmitAll, &nats).await;
 }
 
 #[tokio::test]
@@ -974,7 +1096,7 @@ async fn serve_subscribes_and_dispatches_messages() {
             drop(global_tx);
             drop(session_tx);
 
-            let result = serve(agent, nats.clone(), &test_prefix(), |fut| {
+            let result = serve(agent, AdmitAll, nats.clone(), &test_prefix(), |fut| {
                 tokio::task::spawn_local(fut);
             })
             .await;
@@ -1005,7 +1127,7 @@ async fn serve_returns_ok_when_subscription_ends() {
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async {
-            let result = serve(agent, nats, &test_prefix(), |fut| {
+            let result = serve(agent, AdmitAll, nats, &test_prefix(), |fut| {
                 tokio::task::spawn_local(fut);
             })
             .await;
@@ -1029,7 +1151,7 @@ async fn serve_subscribes_to_correct_subjects() {
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async {
-            let _ = serve(agent, nats.clone(), &test_prefix_custom("myprefix"), |fut| {
+            let _ = serve(agent, AdmitAll, nats.clone(), &test_prefix_custom("myprefix"), |fut| {
                 tokio::task::spawn_local(fut);
             })
             .await;
@@ -1055,7 +1177,7 @@ async fn dispatch_js_message_cancel_notification() {
     let agent = MockAgent::new();
     let js_msg = make_js_msg("acp.v1.session.s1.agent.cancel", &CancelNotification::new("s1"), None);
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_eq!(agent.cancelled.lock().unwrap().as_slice(), ["s1"]);
 }
@@ -1076,7 +1198,7 @@ async fn dispatch_js_message_set_mode() {
         None,
     );
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_js_response_method_not_found(&nats, "acp.v1.session.s1.agent.response");
 }
@@ -1087,7 +1209,7 @@ async fn dispatch_js_message_close_session() {
     let agent = MockAgent::new();
     let js_msg = make_js_msg("acp.v1.session.s1.agent.close", &CloseSessionRequest::new("s1"), None);
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_js_response_method_not_found(&nats, "acp.v1.session.s1.agent.response");
 }
@@ -1098,7 +1220,7 @@ async fn dispatch_js_message_delete_session() {
     let agent = MockAgent::new();
     let js_msg = make_js_msg("acp.v1.session.s1.agent.delete", &DeleteSessionRequest::new("s1"), None);
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_js_response_method_not_found(&nats, "acp.v1.session.s1.agent.response");
 }
@@ -1113,7 +1235,7 @@ async fn dispatch_js_message_fork_session() {
         None,
     );
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_js_response_method_not_found(&nats, "acp.v1.session.s1.agent.response");
 }
@@ -1128,7 +1250,7 @@ async fn dispatch_js_message_set_config_option() {
         None,
     );
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_js_response_method_not_found(&nats, "acp.v1.session.s1.agent.response");
 }
@@ -1143,7 +1265,7 @@ async fn dispatch_js_message_resume_session() {
         None,
     );
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 
     assert_js_response_method_not_found(&nats, "acp.v1.session.s1.agent.response");
 }
@@ -1159,7 +1281,7 @@ async fn dispatch_js_message_reply_failure_acks() {
         Some("_INBOX.r"),
     );
 
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 fn make_failing_js_msg<T: serde::Serialize>(subject: &str, args: &T) -> MockJsMessage {
@@ -1200,7 +1322,7 @@ async fn dispatch_js_message_ack_failure_logs_warning() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
     let js_msg = make_failing_js_msg("acp.v1.session.s1.agent.load", &LoadSessionRequest::new("s1", "/tmp"));
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -1208,7 +1330,7 @@ async fn dispatch_js_message_term_failure_logs_warning() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
     let js_msg = make_failing_js_msg_raw("unknown.subject", b"{}");
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -1216,7 +1338,7 @@ async fn dispatch_js_message_term_bad_payload_failure_logs_warning() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
     let js_msg = make_failing_js_msg_raw("acp.v1.session.s1.agent.load", b"not json");
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -1234,7 +1356,7 @@ async fn dispatch_js_message_no_reply_term_failure() {
         description: None,
         length: payload.len(),
     });
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -1243,7 +1365,7 @@ async fn dispatch_js_message_reply_failure_ack_failure() {
     nats.fail_next_publish();
     let agent = MockAgent::new();
     let js_msg = make_failing_js_msg("acp.v1.session.s1.agent.load", &LoadSessionRequest::new("s1", "/tmp"));
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -1251,7 +1373,7 @@ async fn dispatch_js_message_cancel_notification_ack_failure() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
     let js_msg = make_failing_js_msg("acp.v1.session.s1.agent.cancel", &CancelNotification::new("s1"));
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
 }
 
 #[tokio::test]
@@ -1270,7 +1392,7 @@ async fn dispatch_js_message_cancel_notification_handler_error_ack_failure() {
         description: None,
         length: encoded.body.len(),
     });
-    dispatch_js_message(js_msg, &agent, &nats, &test_prefix()).await;
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
     assert!(
         agent.cancelled.lock().unwrap().is_empty(),
         "the failing handler must not have recorded the cancel"
@@ -1292,8 +1414,8 @@ async fn handle_request_with_keepalive_completes_fast() {
     let js_msg = make_js_msg("acp.v1.global.agent.initialize", &init, Some("_INBOX.1"));
 
     let agent = MockAgent::new();
-    let result = handle_jsonrpc_request_with_keepalive(&msg, "initialize", &nats, &js_msg, |req: InitializeRequest| {
-        agent.initialize(req)
+    let result = handle_jsonrpc_request(&msg, "initialize", &nats, |req: InitializeRequest| {
+        with_keepalive(&js_msg, agent.initialize(req))
     })
     .await;
     assert!(result.is_ok());
@@ -1311,7 +1433,10 @@ async fn handle_request_with_keepalive_no_reply_subject() {
     let mut msg = msg;
     msg.headers = Some(encoded.headers);
     let js_msg = make_js_msg("acp.v1.global.agent.initialize", &init, None);
-    let result = handle_jsonrpc_request_with_keepalive(&msg, "initialize", &nats, &js_msg, init_handler_error).await;
+    let result = handle_jsonrpc_request(&msg, "initialize", &nats, |req| {
+        with_keepalive(&js_msg, init_handler_error(req))
+    })
+    .await;
     assert!(result.is_err());
 }
 
@@ -1320,7 +1445,10 @@ async fn handle_request_with_keepalive_bad_payload() {
     let nats = MockNatsClient::new();
     let msg = make_nats_message("acp.v1.global.agent.initialize", b"not json", Some("_INBOX.1"));
     let js_msg = make_js_msg_raw("acp.v1.global.agent.initialize", b"not json", Some("_INBOX.1"));
-    let result = handle_jsonrpc_request_with_keepalive(&msg, "initialize", &nats, &js_msg, init_handler_error).await;
+    let result = handle_jsonrpc_request(&msg, "initialize", &nats, |req| {
+        with_keepalive(&js_msg, init_handler_error(req))
+    })
+    .await;
     assert!(result.is_err());
 }
 
@@ -1333,7 +1461,10 @@ async fn handle_request_with_keepalive_handler_returns_error() {
     let mut msg = msg;
     msg.headers = Some(encoded.headers);
     let js_msg = make_js_msg("acp.v1.global.agent.initialize", &init, Some("_INBOX.1"));
-    let result = handle_jsonrpc_request_with_keepalive(&msg, "initialize", &nats, &js_msg, init_handler_error).await;
+    let result = handle_jsonrpc_request(&msg, "initialize", &nats, |req| {
+        with_keepalive(&js_msg, init_handler_error(req))
+    })
+    .await;
     assert!(result.is_ok());
     assert_eq!(nats.published_messages(), vec!["_INBOX.1"]);
     let error = published_wire_error(&nats);
@@ -1363,12 +1494,13 @@ async fn handle_request_with_keepalive_progress_ack_failure() {
     });
 
     let agent = MockAgent::new();
-    let result =
-        handle_jsonrpc_request_with_keepalive(&msg, "initialize", &nats, &js_msg, |req: InitializeRequest| async {
+    let result = handle_jsonrpc_request(&msg, "initialize", &nats, |req: InitializeRequest| {
+        with_keepalive(&js_msg, async {
             tokio::time::sleep(Duration::from_secs(20)).await;
             agent.initialize(req).await
         })
-        .await;
+    })
+    .await;
     assert!(result.is_ok());
 }
 
@@ -1383,11 +1515,10 @@ async fn handle_request_with_keepalive_handler_error() {
     let js_msg = make_js_msg("acp.v1.global.agent.authenticate", &auth, Some("_INBOX.1"));
 
     let agent = MockAgent::new();
-    let result =
-        handle_jsonrpc_request_with_keepalive(&msg, "authenticate", &nats, &js_msg, |req: AuthenticateRequest| {
-            agent.authenticate(req)
-        })
-        .await;
+    let result = handle_jsonrpc_request(&msg, "authenticate", &nats, |req: AuthenticateRequest| {
+        with_keepalive(&js_msg, agent.authenticate(req))
+    })
+    .await;
     assert!(result.is_ok());
     assert_eq!(nats.published_messages(), vec!["_INBOX.1"]);
     let error = published_wire_error(&nats);
@@ -1440,14 +1571,735 @@ async fn schema_1_15_core_dispatch_preserves_request_and_response() {
 }
 
 #[tokio::test]
+async fn session_options_dispatch_preserves_request_and_response() {
+    let params = serde_json::json!({
+        "cwd": "/workspace",
+        "additionalDirectories": ["/workspace/shared"],
+        "sessionId": "s1",
+        "_meta": {"probe":"options"}
+    });
+    let (nats, agent) = dispatch("acp.v1.global.agent.session.options", &params, Some("_INBOX.options")).await;
+    assert_eq!(
+        *agent.schema_calls.lock().unwrap(),
+        vec![("session/options".to_owned(), params)]
+    );
+    assert_eq!(
+        published_response::<serde_json::Value>(&nats),
+        serde_json::json!({"_meta":{"handled":true}})
+    );
+    assert_eq!(nats.published_messages(), vec!["_INBOX.options"]);
+}
+
+#[tokio::test]
 async fn schema_1_15_durable_dispatch_preserves_request_and_response() {
     for (subject, method, params, result) in schema_1_15_requests().into_iter().skip(1) {
         let nats = MockNatsClient::new();
         let agent = MockAgent::new();
         let msg = make_js_msg(subject, &params, None);
-        dispatch_js_message(msg, &agent, &nats, &test_prefix()).await;
+        dispatch_js_message(&msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
         assert_eq!(*agent.schema_calls.lock().unwrap(), vec![(method.to_owned(), params)]);
         assert_eq!(published_response::<serde_json::Value>(&nats), result);
         assert_eq!(nats.published_messages(), vec!["acp.v1.session.s1.agent.response"]);
     }
+}
+
+/// Serves only `discord`, as `acp-host` does once that client has claimed it.
+struct OnlyDiscord;
+
+impl ClientGate for OnlyDiscord {
+    fn admit(&self, client: Option<&str>) -> agent_client_protocol::Result<()> {
+        match client {
+            None | Some("discord") => Ok(()),
+            Some(other) => Err(AcpError::new(
+                ErrorCode::INVALID_REQUEST,
+                format!("not serving {other}"),
+            )),
+        }
+    }
+}
+
+fn from_client(mut msg: Message, client: Option<&str>) -> Message {
+    if let Some(client) = client {
+        msg.headers
+            .get_or_insert_with(async_nats::HeaderMap::new)
+            .insert(acp_nats::ACP_CLIENT_HEADER, client);
+    }
+    msg
+}
+
+async fn dispatch_from<T: serde::Serialize>(
+    client: Option<&str>,
+    subject: &str,
+    args: &T,
+    reply: Option<&str>,
+) -> (MockNatsClient, MockAgent) {
+    let nats = MockNatsClient::new();
+    let agent = MockAgent::new();
+    let method = wire_method_for_subject(subject);
+    let encoded = wire_encode_request(&method, args);
+    let mut msg = make_nats_message(subject, &encoded.body, reply);
+    msg.headers = Some(encoded.headers);
+    dispatch_message(from_client(msg, client), &agent, &OnlyDiscord, &nats).await;
+    (nats, agent)
+}
+
+#[tokio::test]
+async fn a_refused_client_gets_the_gates_error_and_the_agent_never_sees_the_request() {
+    let (nats, agent) = dispatch_from(
+        Some("zed"),
+        "acp.v1.global.agent.session.new",
+        &NewSessionRequest::new("/tmp"),
+        Some("_INBOX.zed"),
+    )
+    .await;
+
+    assert!(agent.received_new_session.lock().unwrap().is_none());
+    assert_eq!(nats.published_messages(), vec!["_INBOX.zed"]);
+    let error = published_wire_error(&nats);
+    assert_eq!(error.code, ErrorCode::INVALID_REQUEST);
+    assert_eq!(error.message, "not serving zed");
+}
+
+#[tokio::test]
+async fn a_refused_initialize_never_reaches_the_agent() {
+    let (nats, agent) = dispatch_from(
+        Some("zed"),
+        "acp.v1.global.agent.initialize",
+        &init_request(),
+        Some("_INBOX.zed"),
+    )
+    .await;
+
+    assert!(!*agent.initialized.lock().unwrap());
+    assert_eq!(published_wire_error(&nats).code, ErrorCode::INVALID_REQUEST);
+}
+
+#[tokio::test]
+async fn the_admitted_client_and_unlabelled_requests_are_served() {
+    for client in [Some("discord"), None] {
+        let (nats, agent) = dispatch_from(
+            client,
+            "acp.v1.global.agent.session.new",
+            &NewSessionRequest::new("/tmp"),
+            Some("_INBOX.1"),
+        )
+        .await;
+
+        assert!(agent.received_new_session.lock().unwrap().is_some(), "{client:?}");
+        let response: NewSessionResponse = published_response(&nats);
+        assert_eq!(response.session_id.to_string(), "sess-1");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_notification_is_dropped_without_a_reply() {
+    let nats = MockNatsClient::new();
+    let agent = MockAgent::new();
+    let encoded = wire_encode_notification("_note", &serde_json::json!({}));
+    let mut msg = make_nats_message("acp.v1.global.agent.ext.note", &encoded.body, None);
+    msg.headers = Some(encoded.headers);
+
+    dispatch_message(from_client(msg, Some("zed")), &agent, &OnlyDiscord, &nats).await;
+
+    assert!(agent.schema_calls.lock().unwrap().is_empty());
+    assert!(nats.published_messages().is_empty());
+}
+
+fn js_from<T: serde::Serialize>(client: Option<&str>, subject: &str, args: &T) -> MockJsMessage {
+    let msg = make_js_msg(subject, args, None);
+    MockJsMessage::new(from_client(msg.message().clone(), client))
+}
+
+#[tokio::test]
+async fn a_refused_clients_session_command_is_answered_with_the_refusal_and_consumed() {
+    let nats = MockNatsClient::new();
+    let agent = MockAgent::new();
+    let js_msg = js_from(
+        Some("zed"),
+        "acp.v1.session.s1.agent.prompt",
+        &PromptRequest::new("s1", vec![]),
+    );
+    let signals = js_msg.clone();
+
+    dispatch_js_message(&js_msg, &agent, &OnlyDiscord, &nats, &test_prefix()).await;
+
+    assert_eq!(nats.published_messages(), vec!["acp.v1.session.s1.agent.response"]);
+    let error = published_wire_error(&nats);
+    assert_eq!(error.code, ErrorCode::INVALID_REQUEST);
+    assert_eq!(signals.signals(), vec![AckKindSnapshot::Ack]);
+}
+
+#[tokio::test]
+async fn a_refused_clients_cancel_never_reaches_the_agent() {
+    let nats = MockNatsClient::new();
+    let agent = MockAgent::new();
+    let js_msg = js_from(
+        Some("zed"),
+        "acp.v1.session.s1.agent.cancel",
+        &CancelNotification::new("s1"),
+    );
+
+    dispatch_js_message(&js_msg, &agent, &OnlyDiscord, &nats, &test_prefix()).await;
+
+    assert!(agent.cancelled.lock().unwrap().is_empty());
+    assert!(nats.published_messages().is_empty());
+}
+
+#[tokio::test]
+async fn the_admitted_clients_session_command_is_served() {
+    let nats = MockNatsClient::new();
+    let agent = MockAgent::new();
+    let js_msg = js_from(
+        Some("discord"),
+        "acp.v1.session.s1.agent.cancel",
+        &CancelNotification::new("s1"),
+    );
+
+    dispatch_js_message(&js_msg, &agent, &OnlyDiscord, &nats, &test_prefix()).await;
+
+    assert_eq!(*agent.cancelled.lock().unwrap(), vec!["s1".to_string()]);
+}
+
+/// An agent whose `session/load` never finishes, like a command the host is
+/// still working on when it is told to stop.
+struct StuckLoadAgent {
+    loads: Mutex<u32>,
+}
+
+#[async_trait::async_trait]
+impl AgentHandler for StuckLoadAgent {
+    async fn initialize(&self, args: InitializeRequest) -> agent_client_protocol::Result<InitializeResponse> {
+        Ok(InitializeResponse::new(args.protocol_version))
+    }
+
+    async fn authenticate(&self, _args: AuthenticateRequest) -> agent_client_protocol::Result<AuthenticateResponse> {
+        Ok(AuthenticateResponse::new())
+    }
+
+    async fn new_session(&self, _args: NewSessionRequest) -> agent_client_protocol::Result<NewSessionResponse> {
+        Ok(NewSessionResponse::new("s1"))
+    }
+
+    async fn prompt(&self, _args: PromptRequest) -> agent_client_protocol::Result<PromptResponse> {
+        Ok(PromptResponse::new(StopReason::EndTurn))
+    }
+
+    async fn cancel(&self, _args: CancelNotification) -> agent_client_protocol::Result<()> {
+        Ok(())
+    }
+
+    async fn load_session(
+        &self,
+        _args: LoadSessionRequest,
+    ) -> agent_client_protocol::Result<agent_client_protocol::v1::schema::LoadSessionResponse> {
+        *self.loads.lock().unwrap() += 1;
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn stopping_nacks_in_flight_and_undispatched_commands_and_returns() {
+    let nats = MockNatsClient::new();
+    let factory = work_queue_commands();
+    let (consumer, tx) = MockJetStreamConsumer::new();
+    factory.add_consumer(consumer);
+    let agent = Rc::new(StuckLoadAgent { loads: Mutex::new(0) });
+    let in_flight = make_js_msg(
+        "acp.v1.session.s1.agent.load",
+        &LoadSessionRequest::new("s1", "/tmp"),
+        None,
+    );
+    let undispatched = make_js_msg(
+        "acp.v1.session.s2.agent.load",
+        &LoadSessionRequest::new("s2", "/tmp"),
+        None,
+    );
+    let stop = Rc::new(tokio::sync::Notify::new());
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            tx.unbounded_send(Ok(in_flight.clone())).unwrap();
+            let serving = tokio::task::spawn_local({
+                let stop = stop.clone();
+                let agent = agent.clone();
+                async move {
+                    serve_js(
+                        agent,
+                        Rc::new(AdmitAll),
+                        nats.clone(),
+                        factory,
+                        &test_prefix(),
+                        |fut| {
+                            tokio::task::spawn_local(fut);
+                        },
+                        async move { stop.notified().await },
+                    )
+                    .await
+                }
+            });
+            while *agent.loads.lock().unwrap() == 0 {
+                tokio::task::yield_now().await;
+            }
+
+            // The next command is delivered as the stop arrives: it is read
+            // but never dispatched.
+            tx.unbounded_send(Ok(undispatched.clone())).unwrap();
+            stop.notify_one();
+            let result = tokio::time::timeout(Duration::from_secs(5), serving)
+                .await
+                .expect("serving returns once every command is settled")
+                .unwrap();
+
+            assert!(result.is_ok());
+            let nak = vec![AckKindSnapshot::AckWith(AckKindValue::Nak(None))];
+            assert_eq!(in_flight.signals(), nak);
+            assert_eq!(undispatched.signals(), nak);
+            assert_eq!(*agent.loads.lock().unwrap(), 1);
+        })
+        .await;
+}
+
+/// An agent that relays the handshake: it keeps `initialize` params as sent.
+#[derive(Default)]
+struct RelayingAgent {
+    initialize_params: Mutex<Vec<serde_json::Value>>,
+}
+
+#[async_trait::async_trait]
+impl AgentHandler for RelayingAgent {
+    async fn initialize(&self, _args: InitializeRequest) -> agent_client_protocol::Result<InitializeResponse> {
+        panic!("a relaying agent is initialized with the params as sent")
+    }
+
+    async fn initialize_raw(&self, params: serde_json::Value) -> agent_client_protocol::Result<InitializeResponse> {
+        self.initialize_params.lock().unwrap().push(params);
+        Ok(InitializeResponse::new(ProtocolVersion::V1))
+    }
+
+    async fn authenticate(&self, _args: AuthenticateRequest) -> agent_client_protocol::Result<AuthenticateResponse> {
+        Ok(AuthenticateResponse::new())
+    }
+
+    async fn new_session(&self, _args: NewSessionRequest) -> agent_client_protocol::Result<NewSessionResponse> {
+        Ok(NewSessionResponse::new("s1"))
+    }
+
+    async fn prompt(&self, _args: PromptRequest) -> agent_client_protocol::Result<PromptResponse> {
+        Ok(PromptResponse::new(StopReason::EndTurn))
+    }
+
+    async fn cancel(&self, _args: CancelNotification) -> agent_client_protocol::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn initialize_reaches_the_agent_with_members_the_schema_does_not_name() {
+    let nats = MockNatsClient::new();
+    let agent = RelayingAgent::default();
+    let sent = serde_json::json!({
+        "protocolVersion": 1,
+        "clientCapabilities": {"libtrogonai": {"tools": [{"name": "send_message"}]}},
+    });
+    let encoded = wire_encode_request("initialize", &sent);
+    let mut msg = make_nats_message("acp.v1.global.agent.initialize", &encoded.body, Some("_INBOX.1"));
+    msg.headers = Some(encoded.headers);
+
+    dispatch_message(msg, &agent, &AdmitAll, &nats).await;
+
+    assert_eq!(*agent.initialize_params.lock().unwrap(), vec![sent]);
+    let response: InitializeResponse = published_response(&nats);
+    assert_eq!(response.protocol_version, ProtocolVersion::V1);
+}
+
+/// Agent whose prompts block until released, counting how many it received.
+#[derive(Default)]
+struct GatedPromptAgent {
+    prompts: AtomicUsize,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl AgentHandler for GatedPromptAgent {
+    async fn initialize(&self, _args: InitializeRequest) -> agent_client_protocol::Result<InitializeResponse> {
+        Err(AcpError::method_not_found())
+    }
+
+    async fn authenticate(&self, _args: AuthenticateRequest) -> agent_client_protocol::Result<AuthenticateResponse> {
+        Err(AcpError::method_not_found())
+    }
+
+    async fn new_session(&self, _args: NewSessionRequest) -> agent_client_protocol::Result<NewSessionResponse> {
+        Err(AcpError::method_not_found())
+    }
+
+    async fn prompt(&self, _args: PromptRequest) -> agent_client_protocol::Result<PromptResponse> {
+        self.prompts.fetch_add(1, Ordering::SeqCst);
+        self.release.notified().await;
+        Ok(PromptResponse::new(StopReason::EndTurn))
+    }
+
+    async fn cancel(&self, _args: CancelNotification) -> agent_client_protocol::Result<()> {
+        Ok(())
+    }
+}
+
+/// Yields to the spawned tasks until `reached` holds.
+async fn yield_until(mut reached: impl FnMut() -> bool) {
+    for _ in 0..10_000 {
+        if reached() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("condition not reached");
+}
+
+#[tokio::test]
+async fn serve_js_does_not_dispatch_a_redelivery_of_an_in_flight_command() {
+    let nats = MockNatsClient::new();
+    let agent = Rc::new(GatedPromptAgent::default());
+    let factory = work_queue_commands();
+    let (consumer, tx) = MockJetStreamConsumer::new();
+    factory.add_consumer(consumer);
+
+    let original = make_js_msg(
+        "acp.v1.session.s1.agent.prompt",
+        &PromptRequest::new("s1", Vec::new()),
+        Some("$JS.ACK.ACP_COMMANDS.AGENT_COMMANDS.1.7.1.0.0"),
+    );
+    // A redelivery carries the same stream sequence, with its own ack handle.
+    let redelivered = MockJsMessage::new(original.message().clone());
+    let redelivered_signals = redelivered.clone();
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let serve = tokio::task::spawn_local({
+                let (agent, nats) = (agent.clone(), nats.clone());
+                async move {
+                    serve_js(
+                        agent,
+                        Rc::new(AdmitAll),
+                        nats,
+                        factory,
+                        &test_prefix(),
+                        |fut| {
+                            tokio::task::spawn_local(fut);
+                        },
+                        std::future::pending(),
+                    )
+                    .await
+                }
+            });
+
+            tx.unbounded_send(Ok(original)).unwrap();
+            yield_until(|| agent.prompts.load(Ordering::SeqCst) > 0).await;
+            tx.unbounded_send(Ok(redelivered)).unwrap();
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+            }
+
+            assert_eq!(
+                agent.prompts.load(Ordering::SeqCst),
+                1,
+                "the redelivery must not reach the agent"
+            );
+            assert!(
+                redelivered_signals.signals().is_empty(),
+                "the redelivery waits for the original"
+            );
+            assert!(nats.published_messages().is_empty());
+
+            agent.release.notify_one();
+            yield_until(|| !redelivered_signals.signals().is_empty()).await;
+            assert_eq!(nats.published_messages(), ["acp.v1.session.s1.agent.response"]);
+            assert_eq!(
+                redelivered_signals.signals(),
+                [AckKindSnapshot::Ack],
+                "the redelivery is settled with the original"
+            );
+
+            drop(tx);
+            serve.await.unwrap().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn serve_js_recreates_a_lost_consumer() {
+    let nats = MockNatsClient::new();
+    let agent = MockAgent::new();
+    let factory = work_queue_commands();
+    let (lost, lost_tx) = MockJetStreamConsumer::new();
+    let (recreated, recreated_tx) = MockJetStreamConsumer::new();
+    factory.add_consumer(lost);
+    factory.add_consumer(recreated);
+
+    lost_tx
+        .unbounded_send(Err(trogon_nats::mocks::MockError::consumer_deleted()))
+        .unwrap();
+    recreated_tx
+        .unbounded_send(Ok(make_js_msg(
+            "acp.v1.session.s1.agent.load",
+            &LoadSessionRequest::new("s1", "/tmp"),
+            None,
+        )))
+        .unwrap();
+    drop(recreated_tx);
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let result = serve_js(
+                Rc::new(agent),
+                Rc::new(AdmitAll),
+                nats.clone(),
+                factory.clone(),
+                &test_prefix(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+                std::future::pending(),
+            )
+            .await;
+            yield_until(|| !nats.published_messages().is_empty()).await;
+
+            assert!(result.is_ok());
+            assert_eq!(factory.get_stream_calls(), ["ACP_COMMANDS", "ACP_COMMANDS"]);
+            assert_js_response_method_not_found(&nats, "acp.v1.session.s1.agent.response");
+        })
+        .await;
+}
+
+/// Runs `serve_js` over a consumer that yields `before_loss` and is then
+/// deleted, and returns the configs it bound the durable with.
+async fn durable_configs_around_a_loss() -> Vec<async_nats::jetstream::consumer::pull::Config> {
+    let nats = MockNatsClient::new();
+    let factory = work_queue_commands();
+    let (lost, lost_tx) = MockJetStreamConsumer::new();
+    let (recreated, recreated_tx) = MockJetStreamConsumer::new();
+    factory.add_consumer(lost);
+    factory.add_consumer(recreated);
+    lost_tx
+        .unbounded_send(Err(trogon_nats::mocks::MockError::consumer_deleted()))
+        .unwrap();
+    drop(recreated_tx);
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            serve_js(
+                Rc::new(MockAgent::new()),
+                Rc::new(AdmitAll),
+                nats,
+                factory.clone(),
+                &test_prefix(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+                std::future::pending(),
+            )
+            .await
+            .unwrap();
+        })
+        .await;
+    factory.consumer_configs()
+}
+
+fn cancel_delivered_at(stream_sequence: u64) -> MockJsMessage {
+    let reply = format!("$JS.ACK.ACP_COMMANDS.AGENT_COMMANDS.1.{stream_sequence}.1.0.0");
+    make_js_msg(
+        "acp.v1.session.s1.agent.cancel",
+        &CancelNotification::new("s1"),
+        Some(&reply),
+    )
+}
+
+#[tokio::test]
+async fn handing_back_an_in_flight_command_nacks_its_held_redelivery() {
+    let deliveries = Deliveries::default();
+    let original = cancel_delivered_at(41);
+    let redelivery = MockJsMessage::new(original.message().clone());
+    let Received::New(_, Some(settle)) = deliveries.receive(original) else {
+        panic!("expected a new command with a stream sequence");
+    };
+    assert!(matches!(deliveries.receive(redelivery.clone()), Received::Running));
+
+    settle.hand_back().await;
+
+    assert_eq!(
+        redelivery.signals(),
+        [AckKindSnapshot::AckWith(AckKindValue::Nak(None))]
+    );
+}
+
+#[tokio::test]
+async fn recreated_consumer_uses_the_startup_config() {
+    // The recreated durable delivers every command still in the WorkQueue
+    // stream, from the start, as at startup.
+    let configs = durable_configs_around_a_loss().await;
+
+    assert_eq!(configs, [agent_commands_consumer(), agent_commands_consumer()]);
+}
+
+#[tokio::test]
+async fn a_commands_stream_that_is_not_a_work_queue_is_refused_before_any_consumer() {
+    // Reading from the start would run every command a Limits stream keeps.
+    let factory = commands_stream(RetentionPolicy::Limits);
+
+    let result = serve_js(
+        Rc::new(MockAgent::new()),
+        Rc::new(AdmitAll),
+        MockNatsClient::new(),
+        factory.clone(),
+        &test_prefix(),
+        |_| {},
+        std::future::pending(),
+    )
+    .await;
+
+    assert!(matches!(
+        result,
+        Err(ConnectionError::CommandsRetentionMismatch {
+            live: RetentionPolicy::Limits,
+            declared: RetentionPolicy::WorkQueue,
+            ..
+        })
+    ));
+    assert!(factory.consumer_configs().is_empty());
+}
+
+/// Receives command `sequence` as new and settles it.
+async fn settle(deliveries: &Deliveries<MockJsMessage>, sequence: u64) {
+    let Received::New(_, Some(settle)) = deliveries.receive(cancel_delivered_at(sequence)) else {
+        panic!("command {sequence} is new");
+    };
+    settle.finish().await;
+}
+
+fn tracked(deliveries: &Deliveries<MockJsMessage>) -> Vec<u64> {
+    deliveries.by_sequence.borrow().keys().copied().collect()
+}
+
+#[tokio::test]
+async fn a_settled_command_is_acked_again_not_run() {
+    let deliveries = Deliveries::default();
+    settle(&deliveries, 5).await;
+
+    assert!(matches!(
+        deliveries.receive(cancel_delivered_at(5)),
+        Received::Settled(_)
+    ));
+}
+
+#[tokio::test]
+async fn settled_commands_are_forgotten_once_the_stream_deletes_them() {
+    let factory = work_queue_commands();
+    // 4 is below the first sequence and 6 was deleted; the stream still holds 7.
+    factory.set_deleted_sequences(trogon_nats::jetstream::DeletedSequences {
+        first_sequence: 5,
+        deleted: vec![6],
+    });
+    let stream = factory.get_stream("ACP_COMMANDS").await.unwrap();
+    let deliveries = Deliveries::default();
+    for sequence in [4, 6, 7] {
+        settle(&deliveries, sequence).await;
+    }
+    deliveries.receive(cancel_delivered_at(3));
+
+    deliveries.forget_deleted(&stream).await;
+
+    assert_eq!(
+        tracked(&deliveries),
+        [3, 7],
+        "settled 7 stays, running 3 is never dropped"
+    );
+}
+
+/// One request of every session-scoped kind, each naming session `s2` in its body.
+fn requests_naming_another_session() -> Vec<(&'static str, serde_json::Value)> {
+    fn body<T: serde::Serialize>(request: T) -> serde_json::Value {
+        serde_json::to_value(request).unwrap()
+    }
+    vec![
+        ("load", body(LoadSessionRequest::new("s2", "/tmp"))),
+        ("prompt", body(PromptRequest::new("s2", vec![]))),
+        ("set_mode", body(SetSessionModeRequest::new("s2", "code"))),
+        (
+            "set_config_option",
+            body(SetSessionConfigOptionRequest::new("s2", "key", "val")),
+        ),
+        ("fork", body(ForkSessionRequest::new("s2", "/tmp"))),
+        ("resume", body(ResumeSessionRequest::new("s2", "/tmp"))),
+        ("close", body(CloseSessionRequest::new("s2"))),
+        ("archive", body(ArchiveSessionRequest::new("s2"))),
+        ("unarchive", body(UnarchiveSessionRequest::new("s2"))),
+        ("status", body(SessionStatusRequest::new("s2"))),
+        ("set_title", body(SetSessionTitleRequest::new("s2", "Renamed"))),
+        ("delete", body(DeleteSessionRequest::new("s2"))),
+    ]
+}
+
+fn assert_session_mismatch_error(nats: &MockNatsClient, terminal: &str) {
+    let error = published_wire_error(nats);
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{terminal}");
+    assert!(
+        error.message.contains("does not match subject session id"),
+        "{terminal}"
+    );
+}
+
+#[tokio::test]
+async fn dispatch_rejects_request_whose_body_names_another_session() {
+    for (terminal, params) in requests_naming_another_session() {
+        let subject = format!("acp.v1.session.s1.agent.{terminal}");
+        let (nats, agent) = dispatch(&subject, &params, Some("_INBOX.mismatch")).await;
+
+        assert_eq!(nats.published_messages(), vec!["_INBOX.mismatch"], "{terminal}");
+        assert_session_mismatch_error(&nats, terminal);
+        assert!(agent.schema_calls.lock().unwrap().is_empty(), "{terminal}");
+    }
+}
+
+#[tokio::test]
+async fn dispatch_drops_cancel_whose_body_names_another_session() {
+    let (nats, agent) = dispatch("acp.v1.session.s1.agent.cancel", &CancelNotification::new("s2"), None).await;
+
+    assert!(agent.cancelled.lock().unwrap().is_empty());
+    assert!(nats.published_messages().is_empty());
+}
+
+#[tokio::test]
+async fn dispatch_js_message_rejects_request_whose_body_names_another_session() {
+    for (terminal, params) in requests_naming_another_session() {
+        let nats = MockNatsClient::new();
+        let agent = MockAgent::new();
+        let js_msg = make_js_msg(&format!("acp.v1.session.s1.agent.{terminal}"), &params, None);
+
+        dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
+
+        assert_eq!(
+            nats.published_messages(),
+            vec!["acp.v1.session.s1.agent.response"],
+            "{terminal}"
+        );
+        assert_session_mismatch_error(&nats, terminal);
+        assert!(agent.schema_calls.lock().unwrap().is_empty(), "{terminal}");
+        assert_eq!(js_msg.signals(), vec![AckKindSnapshot::Ack], "{terminal}");
+    }
+}
+
+#[tokio::test]
+async fn dispatch_js_message_drops_cancel_whose_body_names_another_session() {
+    let nats = MockNatsClient::new();
+    let agent = MockAgent::new();
+    let js_msg = make_js_msg("acp.v1.session.s1.agent.cancel", &CancelNotification::new("s2"), None);
+
+    dispatch_js_message(&js_msg, &agent, &AdmitAll, &nats, &test_prefix()).await;
+
+    assert!(agent.cancelled.lock().unwrap().is_empty());
+    assert!(nats.published_messages().is_empty());
+    assert_eq!(js_msg.signals(), vec![AckKindSnapshot::Ack]);
 }

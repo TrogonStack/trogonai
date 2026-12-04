@@ -74,6 +74,56 @@ pub fn build_acp_requests(meter: &opentelemetry::metrics::Meter) -> opentelemetr
         .build()
 }
 
+/// Board credential and membership checks, including stream reauthorization
+///
+/// Instrument: `counter`. Unit: `{attempt}`.
+pub const BOARD_AUTHENTICATION_ATTEMPTS: &str = "board.authentication.attempts";
+
+/// Board credential and membership checks, including stream reauthorization
+///
+/// Instrument: `counter`. Unit: `{attempt}`.
+pub fn build_board_authentication_attempts(
+    meter: &opentelemetry::metrics::Meter,
+) -> opentelemetry::metrics::Counter<u64> {
+    meter
+        .u64_counter(BOARD_AUTHENTICATION_ATTEMPTS)
+        .with_description("Board credential and membership checks, including stream reauthorization.")
+        .with_unit("{attempt}")
+        .build()
+}
+
+/// Completed Board RPC calls across transports, including tail admissions
+///
+/// Instrument: `counter`. Unit: `{request}`.
+pub const BOARD_RPC_REQUESTS: &str = "board.rpc.requests";
+
+/// Completed Board RPC calls across transports, including tail admissions
+///
+/// Instrument: `counter`. Unit: `{request}`.
+pub fn build_board_rpc_requests(meter: &opentelemetry::metrics::Meter) -> opentelemetry::metrics::Counter<u64> {
+    meter
+        .u64_counter(BOARD_RPC_REQUESTS)
+        .with_description("Completed Board RPC calls across transports, including tail admissions.")
+        .with_unit("{request}")
+        .build()
+}
+
+/// Terminal errors produced after a Board tail was admitted
+///
+/// Instrument: `counter`. Unit: `{error}`.
+pub const BOARD_TAIL_ERRORS: &str = "board.tail.errors";
+
+/// Terminal errors produced after a Board tail was admitted
+///
+/// Instrument: `counter`. Unit: `{error}`.
+pub fn build_board_tail_errors(meter: &opentelemetry::metrics::Meter) -> opentelemetry::metrics::Counter<u64> {
+    meter
+        .u64_counter(BOARD_TAIL_ERRORS)
+        .with_description("Terminal errors produced after a Board tail was admitted.")
+        .with_unit("{error}")
+        .build()
+}
+
 /// Optimistic concurrency conflicts (wrong expected stream version) surfaced by an append
 ///
 /// Instrument: `counter`. Unit: `{conflict}`.

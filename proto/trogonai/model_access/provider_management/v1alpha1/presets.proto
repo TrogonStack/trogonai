@@ -1,0 +1,54 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/model_access/provider_management/v1alpha1/configuration.proto";
+
+message ProviderPresetId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+// Each authentication variant preserves a complete observed default set. A
+// change of auth choice can also change endpoint, models and compatibility.
+message ProviderPresetAuthenticationVariant {
+  string variant_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  string display_name = 2;
+  ProviderConfigurationSpecification defaults = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Presets prefill authoring data only. Their identity and brand never infer a
+// connection instance, provider authority, credential, or driver support.
+message ProviderPresetDefinition {
+  ProviderPresetId id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string display_name = 2;
+  ProviderConfigurationSpecification defaults = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated ProviderPresetAuthenticationVariant authentication_variants = 4;
+  // A special preset can select another provider in the native form control.
+  ProviderPresetId native_selector_default = 5;
+}
+
+// An absent preset ID records a placeholder such as Select a provider.
+message ProviderPresetSelectorOption {
+  string display_name = 1;
+  ProviderPresetId preset_id = 2;
+}
+
+// Order is retained literally. The Add provider menu and native form select
+// can have distinct inventories and ordering; neither is alphabetically sorted.
+// Actual preset defaults belong in data, not enum values or schema options.
+message ProviderPresetCatalog {
+  option (buf.validate.message).cel = {
+    id: "provider_preset_catalog.unique"
+    message: "preset identifiers must be unique"
+    expression: "this.presets.map(p, p.id.value).unique()"
+  };
+  repeated ProviderPresetDefinition presets = 1;
+  repeated ProviderPresetSelectorOption native_selector_options = 2;
+}

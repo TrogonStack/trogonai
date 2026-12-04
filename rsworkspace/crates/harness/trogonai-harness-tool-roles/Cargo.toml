@@ -1,0 +1,83 @@
+[package]
+name = "trogonai-harness-tool-roles"
+description = "Loads, admits and runs trogonai tool components on Wasmtime."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-host-native = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+futures-channel = { workspace = true }
+futures-executor = { workspace = true }
+futures-util = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1"] }
+rustls = { workspace = true, features = ["ring", "tls12"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+webpki-roots = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+# The same engine build the component host links, so the two never disagree
+# about what a component is.
+wasmtime = { workspace = true, features = [
+    "anyhow",
+    "async",
+    # Keeps compiled tool components on disk, so a binary that carries them
+    # compiles them once rather than at every launch.
+    "cache",
+    "cranelift",
+    "parallel-compilation",
+    "runtime",
+    "component-model",
+    "component-model-async",
+    "std",
+] }
+wasmtime-wasi = { workspace = true, features = ["p3"] }
+wasmtime-wasi-http = { workspace = true, features = ["default-send-request", "p3"] }
+
+[features]
+# Real file-tool components for other crates' tests, read from the workspace's
+# target/components (see `test_components`).
+test-components = ["trogonai-harness-host/memory"]
+
+[dev-dependencies]
+# The store tests write their guests as text.
+wasmtime = { workspace = true, features = ["wat"] }
+tempfile = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+rustix = { workspace = true }
+wat = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Claims about the file tools, held against the built components.
+[[test]]
+name = "file_tool_components"
+path = "tests/file_tool_components/main.rs"
+required-features = ["test-components"]

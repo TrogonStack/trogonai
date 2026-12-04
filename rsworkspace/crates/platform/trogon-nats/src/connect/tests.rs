@@ -597,13 +597,6 @@ fn token_server_config(server: &CoreTestServer, auth: NatsAuth) -> NatsConfig {
     NatsConfig::new(vec![server.address().to_owned()], auth).with_tls(NatsTls::Disabled)
 }
 
-fn handshake_error(err: &async_nats::ConnectError) -> Option<&async_nats::rustls::Error> {
-    std::error::Error::source(err)?
-        .downcast_ref::<std::io::Error>()?
-        .get_ref()?
-        .downcast_ref::<async_nats::rustls::Error>()
-}
-
 #[tokio::test]
 async fn default_settings_cannot_connect_to_a_plaintext_server() {
     let server = CoreTestServer::start().await;
@@ -611,13 +604,9 @@ async fn default_settings_cannot_connect_to_a_plaintext_server() {
 
     let err = connection_failure(connect_once_from(&env).await.unwrap_err());
 
-    assert!(
-        matches!(
-            handshake_error(&err),
-            Some(async_nats::rustls::Error::InvalidMessage(_))
-        ),
-        "{err:?}"
-    );
+    // The client requires TLS by default, so it refuses a server that does not offer it, without sending anything in
+    // the clear.
+    assert_eq!(err.kind(), async_nats::ConnectErrorKind::Tls, "{err:?}");
 }
 
 #[tokio::test]

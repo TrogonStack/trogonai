@@ -22,7 +22,7 @@ fn auth_status_keeps_the_subject_projection_distinct_from_the_body_method() -> R
         );
 
         let request = AuthStatusRequest::new();
-        let encoded = encode_request(&method.protocol_method(), RequestId::Number(7), &request)?;
+        let encoded = encode_request(method.protocol_method(), RequestId::Number(7), &request)?;
         let decoded: AuthStatusRequest = decode_request_params("auth/status", &encoded.headers, &encoded.body)?;
         assert_eq!(decoded, request);
         assert!(
@@ -41,12 +41,13 @@ fn schema_1_15_methods_have_canonical_nats_routes() {
         ("acp.v1.session.s1.agent.set_title", "session/set_title"),
         ("acp.v1.session.s1.agent.archive", "session/archive"),
         ("acp.v1.session.s1.agent.unarchive", "session/unarchive"),
+        ("acp.v1.global.agent.session.options", "session/options"),
     ];
     let missing: Vec<_> = cases
         .into_iter()
         .filter_map(|(subject, expected)| {
             let actual = match parse_agent_subject(subject) {
-                Some(ParsedAgentSubject::Global(method)) => Some(method.protocol_method()),
+                Some(ParsedAgentSubject::Global(method)) => Some(method.protocol_method().to_owned()),
                 Some(ParsedAgentSubject::Session { method, .. }) => Some(method.protocol_method().to_owned()),
                 None => None,
             };

@@ -27,11 +27,17 @@ pub mod command;
 pub mod command_trigger;
 pub mod command_trigger_input;
 pub mod conversation;
+pub mod conversation_key;
 pub mod endpoint;
 pub mod event;
+pub mod media_key;
+pub mod media_reader;
+pub mod media_record;
+pub mod media_tool;
 pub mod render;
 pub mod safe_token;
 pub mod store;
+pub mod thread_ref;
 
 pub use agent_port::{
     AgentPort, AgentPortError, AgentSessionId, AgentSessionIdError, PromptOutcome, ReleaseReason, ReleaseStep,
@@ -41,11 +47,19 @@ pub use command::{Command, CommandTriggers, ParsedText};
 pub use command_trigger::{CommandTrigger, CommandTriggerError};
 pub use command_trigger_input::CommandTriggerInput;
 pub use conversation::{AgentId, ConversationId, ConversationRecord};
-pub use endpoint::{ChannelAccount, Endpoint, EndpointError, PrincipalId};
+pub use conversation_key::ConversationKey;
+pub use endpoint::{ChannelAccount, ChannelAccountError, Endpoint, EndpointError, PrincipalId};
 pub use event::{
-    Attachment, AttachmentKind, EventFieldError, InboundEvent, MediaTypeError, MessageRef, MimeType, PlatformRef,
-    PlatformUserId, Sender,
+    AlbumRef, Attachment, AttachmentKind, EventFieldError, InboundEvent, MediaTypeError, MessageRef, MimeType,
+    PlatformRef, PlatformUserId, Sender,
 };
+pub use media_key::{MediaKey, MediaKeyError};
+pub use media_reader::{MediaReadError, MediaReader};
+pub use media_record::{MediaOutcome, MediaRecord};
 pub use render::RenderCommand;
 pub use safe_token::{SafeToken, SafeTokenError};
-pub use store::{BoundConversationError, ChannelStore, ChannelStoreError, EndpointBinding, ReserveEndpointError};
+pub use store::{
+    Activity, Adopted, BoundConversationError, ChannelStore, ChannelStoreError, EndpointBinding, ForgetOutcome,
+    IdleThread, MediaWrite, ReserveEndpointError, ensure_media_objects, open_media_objects,
+};
+pub use thread_ref::ThreadRef;

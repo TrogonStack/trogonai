@@ -1,4 +1,5 @@
 use super::*;
+use channel_acp_port::sender_endpoint;
 
 fn account() -> ChannelAccount {
     ChannelAccount::new("telegram", "mybot").expect("valid account")
@@ -51,33 +52,42 @@ fn photo_update(chat_id: i64, user_id: u64, caption: Option<&str>) -> Update {
 }
 
 /// A caption is the user talking, so it reaches the agent as the message text and
-/// is read for a trigger like any other sentence. Nothing else about the photo is
-/// carried: redeeming the handle is out of band (ADR#0044), and waiting for a
-/// downloader that does not exist yet would lose the words too.
+/// is read for a trigger like any other sentence. The photo travels beside it as
+/// an attachment naming its handle, never its bytes: redeeming the handle is the
+/// downloader's (ADR#0044).
 #[test]
-fn a_captioned_photo_carries_the_caption_as_the_message_text() {
+fn a_captioned_photo_carries_the_caption_and_announces_the_photo() {
     let triggers = CommandTriggers::default();
 
     let update = photo_update(42, 42, Some("what does this say?"));
     let event = inbound_event(&update, &account(), &triggers).expect("event");
     assert_eq!(event.text.as_deref(), Some("what does this say?"));
     assert!(event.command.is_none());
-    assert!(event.attachments.is_empty(), "no handle may be named before ADR#0044");
+    let [photo] = event.attachments.as_slice() else {
+        panic!("one attachment, got {:?}", event.attachments)
+    };
+    assert_eq!(photo.kind, trogon_channel::AttachmentKind::Image);
+    assert_eq!(photo.platform_ref.as_str(), "photo-file-id");
+    assert_eq!((photo.mime.as_str(), photo.size), ("image/jpeg", Some(3452)));
 
     let update = photo_update(42, 42, Some("/new read this one"));
     let event = inbound_event(&update, &account(), &triggers).expect("event");
     assert_eq!(event.command, Some(trogon_channel::Command::NewSession));
     assert_eq!(event.text.as_deref(), Some("read this one"));
+    assert_eq!(event.attachments.len(), 1);
 }
 
-/// A photo with nothing said about it is still dropped: there are no words to
-/// forward, and the bytes are the downloader's to fetch, so an event here would
-/// prompt the agent with an empty turn.
+/// A photo with nothing said about it is still the user talking: it reaches the
+/// agent as an attachment with no text, rather than vanishing as it did when
+/// only words were carried.
 #[test]
-fn a_photo_with_no_caption_yields_no_inbound_event() {
+fn a_photo_with_no_caption_is_an_attachment_without_text() {
     let update = photo_update(42, 42, None);
-    let triggers = CommandTriggers::default();
-    assert!(inbound_event(&update, &account(), &triggers).is_none());
+    let event = inbound_event(&update, &account(), &CommandTriggers::default()).expect("event");
+    assert!(event.text.is_none());
+    assert!(event.command.is_none());
+    assert_eq!(event.attachments.len(), 1);
+    assert!(event.has_content());
 }
 
 /// `inbound_event` only carries `UpdateKind::Message`. An edit is a real update
@@ -125,4 +135,29 @@ fn sender_endpoint_peer_is_the_sender_not_the_chat() {
     let endpoint = sender_endpoint(&account(), &event.sender);
     assert_eq!(endpoint.peer(), "42");
     assert_ne!(endpoint.peer(), event.endpoint.peer());
+}
+
+/// A file sent as part of an album says which, and one sent alone says none.
+#[test]
+fn a_photo_in_an_album_names_the_album() {
+    let alone = photo_update(42, 42, None);
+    let grouped = update_from(serde_json::json!({
+        "update_id": 1,
+        "message": {
+            "message_id": 1,
+            "date": 1_700_000_000,
+            "chat": { "id": 42, "type": "private", "first_name": "Test" },
+            "from": { "id": 42, "is_bot": false, "first_name": "Test" },
+            "media_group_id": "album-1",
+            "photo": [{ "file_id": "p", "file_unique_id": "u-p", "width": 1, "height": 1, "file_size": 1 }],
+        }
+    }));
+    let album_of = |update| {
+        inbound_event(update, &account(), &CommandTriggers::default())
+            .expect("event")
+            .album
+    };
+
+    assert_eq!(album_of(&alone), None);
+    assert_eq!(album_of(&grouped), Some(AlbumRef::new("album-1").expect("album")));
 }

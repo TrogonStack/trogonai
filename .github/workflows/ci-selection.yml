@@ -56,10 +56,10 @@ jobs:
         uses: TrogonStack/github-actions/actions/github-app-token/gcp-secret-manager@6ae8d6965cca4cc2eb558cb3705d523459ad9ce9 # github-app-token-gcp-secret-manager@v0.0.1
         with:
           on-failure: return-empty-token
-          gcp-workload-identity-provider: ${{ vars.BATON_WORKLOAD_IDENTITY_PROVIDER }}
-          gcp-project-id: ${{ vars.BATON_PROJECT_ID }}
-          gcp-private-key-secret: ${{ vars.BATON_PRIVATE_KEY_SECRET }}
-          github-app-client-id: ${{ vars.BATON_APP_CLIENT_ID }}
+          gcp-workload-identity-provider: ${{ secrets.BATON_WORKLOAD_IDENTITY_PROVIDER }}
+          gcp-project-id: ${{ secrets.BATON_PROJECT_ID }}
+          gcp-private-key-secret: ${{ secrets.BATON_PRIVATE_KEY_SECRET }}
+          github-app-client-id: ${{ secrets.BATON_APP_CLIENT_ID }}
           # The installation holds no repository, so the token is the
           # organization's: its only permission is reading self-hosted runners.
           permission-organization-self-hosted-runners: read
@@ -90,8 +90,9 @@ jobs:
       - name: Install selector runtime
         uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
         with:
+          version: '2026.11.14'
           install_args: node@26.3.0
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          cache: false
 
       - name: Install selector dependencies
         run: mise run --skip-tools github:workflows:ci-selection:install
