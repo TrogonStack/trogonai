@@ -1,10 +1,7 @@
+use crate::constants::{GEMINI_API_BASE, INITIAL_BACKOFF};
 use futures::StreamExt;
-use llm_types::{LlmPromptRequest, LlmStreamChunk};
+use llm_types::{LlmPromptRequest, LlmStreamChunk, json_object};
 use reqwest::Client as HttpClient;
-use std::time::Duration;
-
-const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/models";
-const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 
 /// Handle one `LlmPromptRequest`: call the Gemini API, stream chunks to
 /// `req.stream_inbox`, and publish a final `done=true` chunk.
@@ -30,24 +27,26 @@ pub async fn handle_request(
         .messages
         .iter()
         .map(|msg| {
-            serde_json::json!({
-                "role": gemini_role(&msg.role),
-                "parts": to_gemini_parts(&msg.content),
-            })
+            json_object([
+                ("role", serde_json::Value::String(gemini_role(&msg.role).to_string())),
+                ("parts", serde_json::Value::Array(to_gemini_parts(&msg.content))),
+            ])
         })
         .collect();
 
     // Build request body.
-    let mut body = serde_json::json!({
-        "contents": contents,
-        "generationConfig": {
-            "maxOutputTokens": max_tokens,
-        },
-    });
+    let mut body = json_object([
+        ("contents", serde_json::Value::Array(contents)),
+        (
+            "generationConfig",
+            json_object([("maxOutputTokens", serde_json::Value::Number(max_tokens.into()))]),
+        ),
+    ]);
     if let Some(system) = &req.system {
-        body["systemInstruction"] = serde_json::json!({
-            "parts": [{"text": system}],
-        });
+        body["systemInstruction"] = json_object([(
+            "parts",
+            serde_json::Value::Array(vec![json_object([("text", serde_json::Value::String(system.clone()))])]),
+        )]);
     }
 
     let body_bytes = match serde_json::to_vec(&body) {
@@ -194,17 +193,21 @@ fn gemini_role(role: &str) -> &str {
 /// Convert an `LlmMessage` content value (Anthropic format) to Gemini `parts` array.
 fn to_gemini_parts(content: &serde_json::Value) -> Vec<serde_json::Value> {
     match content {
-        serde_json::Value::String(s) => vec![serde_json::json!({"text": s})],
+        serde_json::Value::String(s) => vec![json_object([("text", serde_json::Value::String(s.clone()))])],
         serde_json::Value::Array(blocks) => blocks
             .iter()
             .filter_map(|block| match block["type"].as_str() {
-                Some("text") => Some(serde_json::json!({"text": block["text"]})),
+                Some("text") => Some(json_object([("text", block["text"].clone())])),
                 Some("image") => {
                     let media_type = block["source"]["media_type"].as_str()?;
                     let data = block["source"]["data"].as_str()?;
-                    Some(serde_json::json!({
-                        "inline_data": {"mime_type": media_type, "data": data}
-                    }))
+                    Some(json_object([(
+                        "inline_data",
+                        json_object([
+                            ("mime_type", serde_json::Value::String(media_type.to_string())),
+                            ("data", serde_json::Value::String(data.to_string())),
+                        ]),
+                    )]))
                 }
                 _ => None,
             })

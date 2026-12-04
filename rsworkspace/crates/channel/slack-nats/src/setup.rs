@@ -2,16 +2,8 @@ use async_nats::jetstream::Context;
 use async_nats::jetstream::stream::{Config as StreamConfig, RetentionPolicy, StorageType};
 use std::time::Duration;
 
-/// Name of the single JetStream stream that carries all Slack traffic.
-pub const STREAM_NAME: &str = "SLACK";
-
-/// Subjects covered by the stream.
-///
-/// Uses `slack.>` so that both raw events from `trogon-source-slack`
-/// (`slack.event.*`, `slack.interaction.*`, `slack.command.*`) and enriched
-/// events (`slack.inbound.*`, `slack.outbound.*`) land in the same stream.
-/// Consumers filter by specific subject prefixes.
-const STREAM_SUBJECTS: &[&str] = &["slack.>"];
+pub use crate::constants::STREAM_NAME;
+use crate::constants::STREAM_SUBJECTS;
 
 /// Create (or verify) the `SLACK` JetStream stream.
 ///

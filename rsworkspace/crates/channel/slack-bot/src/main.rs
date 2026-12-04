@@ -1,6 +1,8 @@
 mod config;
+mod constants;
 mod format;
 mod health;
+mod json;
 mod listener;
 mod rate_limit;
 mod sender;
@@ -174,7 +176,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Ok(resp) => match resp.json::<serde_json::Value>().await {
                 Ok(v) if v["ok"].as_bool() == Some(true) => {
                     if let Some(uid) = v["user_id"].as_str() {
-                        let payload = serde_json::json!({"bot_user_id": uid}).to_string();
+                        let payload = json::json_object([("bot_user_id", serde_json::Value::String(uid.to_string()))])
+                            .to_string();
                         let subject = for_account("slack.bot.identity", account_id);
                         let _ = nats_client.publish(subject, payload.into()).await;
                         tracing::info!(bot_user_id = %uid, "Published bot identity from auth.test");

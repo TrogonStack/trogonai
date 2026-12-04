@@ -4,6 +4,16 @@ pub mod constants;
 
 pub use constants::*;
 
+/// Builds a JSON object from key/value pairs without the `json!` macro.
+pub fn json_object(entries: impl IntoIterator<Item = (&'static str, serde_json::Value)>) -> serde_json::Value {
+    serde_json::Value::Object(
+        entries
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value))
+            .collect(),
+    )
+}
+
 /// Inserts an optional account-ID namespace into an LLM subject.
 /// `"llm.request.prompt.anthropic"` → `"llm.ws1.request.prompt.anthropic"`
 pub fn llm_subject_for_account(subject: &str, account_id: Option<&str>) -> String {

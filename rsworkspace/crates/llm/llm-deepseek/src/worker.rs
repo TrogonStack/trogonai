@@ -1,11 +1,8 @@
+use crate::constants::{CHAT_COMPLETIONS_URL, INITIAL_BACKOFF};
 use futures::StreamExt;
-use llm_types::{LlmPromptRequest, LlmStreamChunk};
+use llm_types::{LlmPromptRequest, LlmStreamChunk, json_object};
 use reqwest::Client as HttpClient;
 use serde::Serialize;
-use std::time::Duration;
-
-const CHAT_COMPLETIONS_URL: &str = "https://api.deepseek.com/v1/chat/completions";
-const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 
 #[derive(Serialize)]
 struct ChatRequest {
@@ -37,13 +34,16 @@ pub async fn handle_request(
     // Build messages: optional system message first, then conversation.
     let mut messages: Vec<serde_json::Value> = Vec::new();
     if let Some(system) = &req.system {
-        messages.push(serde_json::json!({"role": "system", "content": system}));
+        messages.push(json_object([
+            ("role", serde_json::Value::String("system".to_string())),
+            ("content", serde_json::Value::String(system.clone())),
+        ]));
     }
     for msg in &req.messages {
-        messages.push(serde_json::json!({
-            "role": msg.role,
-            "content": to_openai_content(&msg.content),
-        }));
+        messages.push(json_object([
+            ("role", serde_json::Value::String(msg.role.clone())),
+            ("content", to_openai_content(&msg.content)),
+        ]));
     }
 
     let request_body = ChatRequest {
@@ -189,16 +189,28 @@ fn to_openai_content(content: &serde_json::Value) -> serde_json::Value {
             let parts: Vec<serde_json::Value> = blocks
                 .iter()
                 .map(|block| match block["type"].as_str() {
-                    Some("text") => serde_json::json!({"type": "text", "text": block["text"]}),
+                    Some("text") => json_object([
+                        ("type", serde_json::Value::String("text".to_string())),
+                        ("text", block["text"].clone()),
+                    ]),
                     Some("image") => {
                         let media_type = block["source"]["media_type"].as_str().unwrap_or("image/jpeg");
                         let data = block["source"]["data"].as_str().unwrap_or("");
-                        serde_json::json!({
-                            "type": "image_url",
-                            "image_url": {"url": format!("data:{media_type};base64,{data}")}
-                        })
+                        json_object([
+                            ("type", serde_json::Value::String("image_url".to_string())),
+                            (
+                                "image_url",
+                                json_object([(
+                                    "url",
+                                    serde_json::Value::String(format!("data:{media_type};base64,{data}")),
+                                )]),
+                            ),
+                        ])
                     }
-                    _ => serde_json::json!({"type": "text", "text": ""}),
+                    _ => json_object([
+                        ("type", serde_json::Value::String("text".to_string())),
+                        ("text", serde_json::Value::String(String::new())),
+                    ]),
                 })
                 .collect();
             serde_json::Value::Array(parts)

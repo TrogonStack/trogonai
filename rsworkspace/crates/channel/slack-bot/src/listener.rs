@@ -1,4 +1,5 @@
 use async_nats::jetstream::Context as JsContext;
+use base64::Engine as _;
 use reqwest::Client as HttpClient;
 use slack_morphism::errors::SlackClientError;
 use slack_morphism::prelude::*;
@@ -17,9 +18,7 @@ use slack_types::events::{
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// Maximum image size that will be base64-encoded and forwarded to the agent.
-/// Matches the practical limit for Claude's vision API.
-const MAX_IMAGE_BYTES: u64 = 5_000_000;
+use crate::constants::MAX_IMAGE_BYTES;
 
 /// Shared state injected into the Socket Mode listener via `with_user_state`.
 #[derive(Clone)]
@@ -683,7 +682,6 @@ async fn fetch_file_contents(
                 match http_client.get(url).bearer_auth(bot_token).send().await {
                     Ok(resp) if resp.status().is_success() => match resp.bytes().await {
                         Ok(bytes) => {
-                            use base64::Engine as _;
                             file.base64_content = Some(base64::engine::general_purpose::STANDARD.encode(&bytes));
                         }
                         Err(e) => {

@@ -1,12 +1,8 @@
+use crate::constants::{ANTHROPIC_API_URL, ANTHROPIC_VERSION, INITIAL_BACKOFF};
 use futures::StreamExt;
-use llm_types::{LlmPromptRequest, LlmStreamChunk};
+use llm_types::{LlmPromptRequest, LlmStreamChunk, json_object};
 use reqwest::Client as HttpClient;
 use serde::Serialize;
-use std::time::Duration;
-
-const ANTHROPIC_API_URL: &str = "https://api.anthropic.com/v1/messages";
-const ANTHROPIC_VERSION: &str = "2023-06-01";
-const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 
 #[derive(Serialize)]
 struct MessagesRequest<'a> {
@@ -41,7 +37,12 @@ pub async fn handle_request(
     let wire_messages: Vec<serde_json::Value> = req
         .messages
         .iter()
-        .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+        .map(|m| {
+            json_object([
+                ("role", serde_json::Value::String(m.role.clone())),
+                ("content", m.content.clone()),
+            ])
+        })
         .collect();
 
     let request_body = MessagesRequest {

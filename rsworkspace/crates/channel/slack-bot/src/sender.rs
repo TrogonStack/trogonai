@@ -5,20 +5,17 @@ use slack_morphism::prelude::*;
 use slack_types::events::{
     SlackDeleteFile, SlackDeleteMessage, SlackEphemeralMessage, SlackOutboundMessage, SlackProactiveMessage,
     SlackReactionAction, SlackResponseUrlMessage, SlackSetStatusRequest, SlackSetSuggestedPromptsRequest,
-    SlackStreamAppendMessage, SlackStreamStopMessage, SlackUnfurlRequest, SlackUpdateMessage, SlackViewOpenRequest,
-    SlackViewPublishRequest,
+    SlackStreamAppendMessage, SlackStreamStopMessage, SlackUnfurlRequest, SlackUpdateMessage, SlackUploadRequest,
+    SlackViewOpenRequest, SlackViewPublishRequest,
 };
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::format;
+use crate::json::json_object;
 use crate::rate_limit::RateLimiter;
 
-/// Slack rate limit for `chat.postMessage`: ~1 request/second per channel.
-/// We use a conservative global delay to stay safely below the limit.
-const POST_MESSAGE_DELAY: Duration = Duration::from_millis(1_100);
-
-const SLACK_API_BASE: &str = "https://slack.com";
+use crate::constants::{POST_MESSAGE_DELAY, SLACK_API_BASE};
 
 pub async fn run_outbound_loop(
     consumer: Consumer<pull::Config>,
@@ -208,11 +205,11 @@ pub async fn run_stream_append_loop(
 
         match serde_json::from_slice::<SlackStreamAppendMessage>(&msg.payload) {
             Ok(append) => {
-                let body = serde_json::json!({
-                    "channel": append.channel,
-                    "message_ts": append.ts,
-                    "content": append.text,
-                });
+                let body = json_object([
+                    ("channel", serde_json::Value::String(append.channel)),
+                    ("message_ts", serde_json::Value::String(append.ts)),
+                    ("content", serde_json::Value::String(append.text)),
+                ]);
                 rate_limiter.acquire().await;
                 match http_client.post(&url).bearer_auth(&bot_token).json(&body).send().await {
                     Ok(resp) => match resp.json::<serde_json::Value>().await {
@@ -267,10 +264,10 @@ pub async fn run_stream_stop_loop(
 
         match serde_json::from_slice::<SlackStreamStopMessage>(&msg.payload) {
             Ok(stop) => {
-                let body = serde_json::json!({
-                    "channel": stop.channel,
-                    "message_ts": stop.ts,
-                });
+                let body = json_object([
+                    ("channel", serde_json::Value::String(stop.channel)),
+                    ("message_ts", serde_json::Value::String(stop.ts)),
+                ]);
                 rate_limiter.acquire().await;
                 match http_client.post(&url).bearer_auth(&bot_token).json(&body).send().await {
                     Ok(resp) => match resp.json::<serde_json::Value>().await {
@@ -487,7 +484,10 @@ async fn upload_file_to_slack(
 
     // 4. Complete the upload and associate it with the channel (retry once on rate limit).
     let mut body = serde_json::Map::new();
-    body.insert("files".into(), serde_json::json!([{"id": file_id}]));
+    body.insert(
+        "files".into(),
+        serde_json::Value::Array(vec![json_object([("id", serde_json::Value::String(file_id.clone()))])]),
+    );
     body.insert("channel_id".into(), serde_json::Value::String(channel.0.clone()));
     if !text.is_empty() {
         body.insert("initial_comment".into(), serde_json::Value::String(text.to_string()));
@@ -888,7 +888,12 @@ pub async fn run_suggested_prompts_loop(
                 let prompts: Vec<serde_json::Value> = req
                     .prompts
                     .iter()
-                    .map(|p| serde_json::json!({"title": p.title, "message": p.message}))
+                    .map(|p| {
+                        json_object([
+                            ("title", serde_json::Value::String(p.title.clone())),
+                            ("message", serde_json::Value::String(p.message.clone())),
+                        ])
+                    })
                     .collect();
                 let mut body = serde_json::Map::new();
                 body.insert("channel_id".into(), serde_json::Value::String(req.channel_id.clone()));
@@ -994,7 +999,7 @@ pub async fn run_proactive_loop(
                         match http_client
                             .post(&open_url)
                             .bearer_auth(&bot_token)
-                            .json(&serde_json::json!({"users": uid}))
+                            .json(&json_object([("users", serde_json::Value::String(uid.to_string()))]))
                             .send()
                             .await
                         {
@@ -1233,7 +1238,7 @@ pub async fn run_delete_file_loop(
 
         match serde_json::from_slice::<SlackDeleteFile>(&msg.payload) {
             Ok(req) => {
-                let body = serde_json::json!({"file": req.file_id});
+                let body = json_object([("file", serde_json::Value::String(req.file_id.clone()))]);
 
                 let make_req = || http_client.post(&url).bearer_auth(&bot_token).json(&body);
                 rate_limiter.acquire().await;
@@ -1288,259 +1293,7 @@ pub async fn run_delete_file_loop(
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn channel(id: &str) -> SlackChannelId {
-        SlackChannelId(id.to_string())
-    }
-
-    // ── extract_upload_filename ───────────────────────────────────────────────
-
-    #[test]
-    fn filename_basic_path() {
-        assert_eq!(extract_upload_filename("https://example.com/foo/bar.png"), "bar.png");
-    }
-
-    #[test]
-    fn filename_strips_query() {
-        assert_eq!(
-            extract_upload_filename("https://cdn.example.com/image.jpg?X-Amz-Expires=300"),
-            "image.jpg"
-        );
-    }
-
-    #[test]
-    fn filename_trailing_slash_falls_back() {
-        assert_eq!(extract_upload_filename("https://example.com/path/"), "file");
-    }
-
-    #[test]
-    fn filename_no_path_falls_back() {
-        assert_eq!(extract_upload_filename("https://example.com"), "example.com");
-    }
-
-    // ── upload_file_to_slack (wiremock) ───────────────────────────────────────
-
-    #[tokio::test]
-    async fn upload_success() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("GET"))
-            .and(path("/media/photo.png"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_bytes(b"PNGDATA".as_ref())
-                    .insert_header("content-type", "image/png"),
-            )
-            .mount(&server)
-            .await;
-
-        Mock::given(method("POST"))
-            .and(path("/api/files.getUploadURLExternal"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "ok": true,
-                "upload_url": format!("{}/upload-slot", server.uri()),
-                "file_id": "FTEST"
-            })))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("PUT"))
-            .and(path("/upload-slot"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("POST"))
-            .and(path("/api/files.completeUploadExternal"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true})))
-            .mount(&server)
-            .await;
-
-        let result = upload_file_to_slack(
-            &HttpClient::new(),
-            "xoxb-test",
-            &channel("C123"),
-            None,
-            "look at this",
-            &format!("{}/media/photo.png", server.uri()),
-            &server.uri(),
-            &RateLimiter::new(100.0),
-        )
-        .await;
-
-        assert!(result.is_ok(), "{result:?}");
-    }
-
-    #[tokio::test]
-    async fn upload_with_thread_ts_and_empty_text() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("GET"))
-            .and(path("/f.txt"))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"hello".as_ref()))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("POST"))
-            .and(path("/api/files.getUploadURLExternal"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "ok": true,
-                "upload_url": format!("{}/slot", server.uri()),
-                "file_id": "F2"
-            })))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("PUT"))
-            .and(path("/slot"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("POST"))
-            .and(path("/api/files.completeUploadExternal"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true})))
-            .mount(&server)
-            .await;
-
-        let ts = SlackTs("1234567890.000100".to_string());
-        let result = upload_file_to_slack(
-            &HttpClient::new(),
-            "xoxb-test",
-            &channel("C456"),
-            Some(&ts),
-            "",
-            &format!("{}/f.txt", server.uri()),
-            &server.uri(),
-            &RateLimiter::new(100.0),
-        )
-        .await;
-
-        assert!(result.is_ok(), "{result:?}");
-    }
-
-    #[tokio::test]
-    async fn upload_geturl_error_propagated() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("GET"))
-            .and(path("/file.bin"))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"data".as_ref()))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("POST"))
-            .and(path("/api/files.getUploadURLExternal"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": false, "error": "not_allowed"})),
-            )
-            .mount(&server)
-            .await;
-
-        let result = upload_file_to_slack(
-            &HttpClient::new(),
-            "xoxb-test",
-            &channel("C123"),
-            None,
-            "",
-            &format!("{}/file.bin", server.uri()),
-            &server.uri(),
-            &RateLimiter::new(100.0),
-        )
-        .await;
-
-        assert!(result.is_err());
-        assert!(
-            result.unwrap_err().contains("not_allowed"),
-            "expected not_allowed in error"
-        );
-    }
-
-    #[tokio::test]
-    async fn upload_complete_error_propagated() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("GET"))
-            .and(path("/f.bin"))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"x".as_ref()))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("POST"))
-            .and(path("/api/files.getUploadURLExternal"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "ok": true,
-                "upload_url": format!("{}/slot", server.uri()),
-                "file_id": "F3"
-            })))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("PUT"))
-            .and(path("/slot"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-
-        Mock::given(method("POST"))
-            .and(path("/api/files.completeUploadExternal"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": false, "error": "invalid_auth"})),
-            )
-            .mount(&server)
-            .await;
-
-        let result = upload_file_to_slack(
-            &HttpClient::new(),
-            "xoxb-test",
-            &channel("C123"),
-            None,
-            "",
-            &format!("{}/f.bin", server.uri()),
-            &server.uri(),
-            &RateLimiter::new(100.0),
-        )
-        .await;
-
-        assert!(result.is_err());
-        assert!(
-            result.unwrap_err().contains("invalid_auth"),
-            "expected invalid_auth in error"
-        );
-    }
-
-    #[test]
-    fn delete_message_roundtrip() {
-        let msg = SlackDeleteMessage {
-            channel: "C123".into(),
-            ts: "1234567890.001".into(),
-        };
-        let json = serde_json::to_string(&msg).unwrap();
-        let decoded: SlackDeleteMessage = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.channel, "C123");
-        assert_eq!(decoded.ts, "1234567890.001");
-    }
-
-    #[test]
-    fn update_message_roundtrip() {
-        let msg = SlackUpdateMessage {
-            channel: "C456".into(),
-            ts: "1234567890.002".into(),
-            text: "updated text".into(),
-            blocks: Some(serde_json::json!([{"type": "section"}])),
-        };
-        let json = serde_json::to_string(&msg).unwrap();
-        let decoded: SlackUpdateMessage = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded.channel, "C456");
-        assert_eq!(decoded.ts, "1234567890.002");
-        assert_eq!(decoded.text, "updated text");
-        assert!(decoded.blocks.is_some());
-    }
-}
+mod tests;
 
 pub async fn run_upload_loop(
     consumer: Consumer<pull::Config>,
@@ -1549,8 +1302,6 @@ pub async fn run_upload_loop(
     rate_limiter: Arc<RateLimiter>,
     nats_client: async_nats::Client,
 ) {
-    use slack_types::events::SlackUploadRequest;
-
     let mut messages = match consumer.messages().await {
         Ok(m) => m,
         Err(e) => {
@@ -1625,10 +1376,19 @@ pub async fn run_upload_loop(
                 }
 
                 // Step 3: Complete upload
-                let mut complete_body = serde_json::json!({
-                    "files": [{"id": file_id, "title": req.title.as_deref().unwrap_or(&req.filename)}],
-                    "channel_id": req.channel,
-                });
+                let mut complete_body = json_object([
+                    (
+                        "files",
+                        serde_json::Value::Array(vec![json_object([
+                            ("id", serde_json::Value::String(file_id.clone())),
+                            (
+                                "title",
+                                serde_json::Value::String(req.title.as_deref().unwrap_or(&req.filename).to_string()),
+                            ),
+                        ])]),
+                    ),
+                    ("channel_id", serde_json::Value::String(req.channel.clone())),
+                ]);
                 if let Some(ref thread_ts) = req.thread_ts {
                     complete_body["thread_ts"] = serde_json::Value::String(thread_ts.clone());
                 }
@@ -1645,11 +1405,17 @@ pub async fn run_upload_loop(
                         Ok(v) if v["ok"].as_bool().unwrap_or(false) => {
                             tracing::info!(file_id = %file_id, "File uploaded successfully");
                             // Notify agent of the file_id for potential future deletion.
-                            let notification = serde_json::json!({
-                                "channel": req.channel,
-                                "thread_ts": req.thread_ts,
-                                "file_id": file_id,
-                            })
+                            let notification = json_object([
+                                ("channel", serde_json::Value::String(req.channel.clone())),
+                                (
+                                    "thread_ts",
+                                    req.thread_ts
+                                        .clone()
+                                        .map(serde_json::Value::String)
+                                        .unwrap_or(serde_json::Value::Null),
+                                ),
+                                ("file_id", serde_json::Value::String(file_id.clone())),
+                            ])
                             .to_string();
                             let _ = nats_client.publish("slack.file.uploaded", notification.into()).await;
                         }
@@ -1705,11 +1471,11 @@ pub async fn run_unfurl_loop(
                         .collect(),
                 );
 
-                let body = serde_json::json!({
-                    "channel": req.channel,
-                    "ts": req.ts,
-                    "unfurls": unfurls,
-                });
+                let body = json_object([
+                    ("channel", serde_json::Value::String(req.channel.clone())),
+                    ("ts", serde_json::Value::String(req.ts.clone())),
+                    ("unfurls", unfurls),
+                ]);
 
                 rate_limiter.acquire().await;
                 match http_client

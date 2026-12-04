@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 use async_nats::jetstream;
+use base64::Engine as _;
 use slack_nats::publisher::{
     publish_app_home, publish_block_action, publish_channel, publish_inbound, publish_link_shared, publish_member,
     publish_message_changed, publish_message_deleted, publish_pin, publish_reaction, publish_slash_command,
@@ -16,8 +17,7 @@ use slack_types::events::{
 };
 
 use crate::config::EnricherConfig;
-
-const MAX_IMAGE_BYTES: u64 = 5_000_000;
+use crate::constants::MAX_IMAGE_BYTES;
 
 static USER_DISPLAY_NAME_CACHE: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -538,7 +538,6 @@ async fn extract_and_fetch_files(event: &serde_json::Value, ctx: &EnrichContext)
             match ctx.http_client.get(url).bearer_auth(&ctx.config.bot_token).send().await {
                 Ok(resp) if resp.status().is_success() => {
                     if let Ok(bytes) = resp.bytes().await {
-                        use base64::Engine as _;
                         file.base64_content = Some(base64::engine::general_purpose::STANDARD.encode(&bytes));
                     }
                 }
