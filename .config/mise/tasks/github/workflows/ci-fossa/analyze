@@ -2,8 +2,9 @@
 #MISE description="Upload the current dependency graph to FOSSA"
 set -euo pipefail
 
+root="${MISE_PROJECT_ROOT:-${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}}"
+args=(-c "$root/.config/fossa/.fossa.yml")
 if [ -n "${FOSSA_PROJECT:-}" ]; then
-  fossa analyze --project "$FOSSA_PROJECT"
-else
-  fossa analyze
+  args+=(--project "$FOSSA_PROJECT")
 fi
+fossa analyze "${args[@]}"
