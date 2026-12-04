@@ -290,3 +290,11 @@ fn build_egress_sidecar_forwards_violation_event_settings() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn a_mapped_deny_range_inside_an_ipv4_allow_is_excepted_as_ipv4() -> TestResult {
+    let policy = user_defined(vec![], vec![range("10.0.0.0/8")?], vec![range("::ffff:10.1.2.0/120")?]);
+    let block = first_ip_block(&manifest(&policy)?)?;
+    assert_eq!(block.except, Some(vec!["10.1.2.0/24".to_string()]));
+    Ok(())
+}

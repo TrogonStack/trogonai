@@ -10,6 +10,7 @@ use trogon_sandbox_contract::{AllowRange, DomainRule, DomainRuleAction, EgressAl
 use trogon_sandbox_contract::{DeniedDomain, DomainPattern, Host, Port};
 use trogon_sandbox_protocol::{denied_domain_matches, exact_denied_domain, exact_pattern, pattern_matches};
 
+use crate::fold_mapped::fold_mapped;
 use crate::resolve::embedded_ipv4;
 
 /// Outcome of evaluating a [`NetworkPolicy`] against a connection attempt.
@@ -164,7 +165,7 @@ pub fn refuses_address(policy: &NetworkPolicy, addr: IpAddr, port: u16) -> bool 
     let carried = embedded_ipv4(addr).map(IpAddr::V4);
     std::iter::once(addr).chain(carried).any(|candidate| {
         let host = Host::from(candidate);
-        any_range_contains(deny_ranges, candidate)
+        addresses_contain(deny_ranges, candidate)
             || denied_domains
                 .iter()
                 .any(|denied| denied_domain_matches(denied, &host, port))
@@ -230,7 +231,7 @@ fn decide_user_defined(
     dest_ip: IpAddr,
     dest_port: u16,
 ) -> Ruling {
-    if any_range_contains(deny_ranges, dest_ip) {
+    if addresses_contain(deny_ranges, dest_ip) {
         return Ruling::Deny;
     }
 
@@ -297,13 +298,6 @@ pub fn allow_rests_on_sni(policy: &NetworkPolicy, sni: Option<&str>, dest_ip: Ip
         .is_some_and(|rule| domain_matches(&rule.domain, &sni_host, dest_port))
 }
 
-/// Whether any of `ranges` covers `ip`, read as the IPv4 address it spells
-/// when it is an IPv4-mapped IPv6 address.
-pub fn addresses_contain(ranges: &[IpRange], ip: IpAddr) -> bool {
-    let folded = crate::fold_mapped::fold_mapped(ip);
-    any_range_contains(ranges, ip) || any_range_contains(ranges, folded)
-}
-
 /// Whether the policy names `ip` itself as allowed on `port`: an allow range of
 /// exactly that one address, or an exact rule for the address literal. An allow like
 /// that does not depend on which name the client presented.
@@ -314,7 +308,7 @@ pub fn address_allowed_exactly(policy: &NetworkPolicy, ip: IpAddr, port: u16) ->
     else {
         return matches!(policy, NetworkPolicy::AllowAll);
     };
-    let ip = crate::fold_mapped::fold_mapped(ip);
+    let ip = fold_mapped(ip);
     let single = allow_ranges.iter().any(|range| {
         let cidr = range.cidr();
         range.allows_port(port)
@@ -327,12 +321,17 @@ pub fn address_allowed_exactly(policy: &NetworkPolicy, ip: IpAddr, port: u16) ->
             .any(|rule| domain_matches(&rule.domain, &Host::from(ip), port))
 }
 
-fn any_range_contains(ranges: &[IpRange], ip: IpAddr) -> bool {
+/// Whether any of `ranges` covers `ip`; see [`ip_range_contains`].
+pub fn addresses_contain(ranges: &[IpRange], ip: IpAddr) -> bool {
     ranges.iter().any(|range| ip_range_contains(range, ip))
 }
 
+/// Whether `range` covers `ip`, reading an IPv4-mapped IPv6 address as the
+/// IPv4 address it spells. An IPv4-mapped range is already the IPv4 range it
+/// spells (see [`IpRange`]), so `::ffff:10.0.0.0/104` holds `10.0.0.5` and
+/// `10.0.0.0/8` holds `::ffff:10.0.0.5`.
 fn ip_range_contains(range: &IpRange, ip: IpAddr) -> bool {
-    IpNet::new(range.address(), range.prefix_len()).is_ok_and(|net| net.contains(&ip))
+    IpNet::new(range.address(), range.prefix_len()).is_ok_and(|net| net.contains(&ip) || net.contains(&fold_mapped(ip)))
 }
 
 /// Matches a pattern against a canonical destination host and port. A pattern
