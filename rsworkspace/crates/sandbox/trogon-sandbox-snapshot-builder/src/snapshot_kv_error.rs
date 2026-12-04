@@ -1,5 +1,7 @@
 use async_nats::jetstream::context::CreateKeyValueError;
-use async_nats::jetstream::kv::{CreateError, EntryError, HistoryError, UpdateError, WatcherError};
+use async_nats::jetstream::kv::{
+    CreateError, CreateErrorKind, EntryError, EntryErrorKind, HistoryError, UpdateError, UpdateErrorKind, WatcherError,
+};
 
 /// Why the snapshot metadata bucket could not be read or written.
 #[derive(Debug, thiserror::Error)]
@@ -29,18 +31,19 @@ pub enum SnapshotKvError {
 }
 
 impl SnapshotKvError {
-    /// Whether the bucket was unavailable or contended rather than the record refused, so writing it again can
-    /// succeed.
+    /// Whether writing the record again can succeed: the bucket was unavailable or contended rather than the key or
+    /// record refused. The client reports an unreachable bucket and a server-side rejection under the same kinds, so
+    /// a rejection the server keeps repeating is bounded by the release's delivery limit instead.
     pub fn is_transient(&self) -> bool {
-        matches!(
-            self,
-            Self::Bucket(_)
-                | Self::Entry(_)
-                | Self::Create(_)
-                | Self::Update(_)
-                | Self::Listing(_)
-                | Self::Key(_)
-                | Self::RetriesExhausted
-        )
+        match self {
+            Self::Entry(error) => error.kind() != EntryErrorKind::InvalidKey,
+            Self::Create(error) => error.kind() != CreateErrorKind::InvalidKey,
+            Self::Update(error) => error.kind() != UpdateErrorKind::InvalidKey,
+            Self::Bucket(_) | Self::Listing(_) | Self::Key(_) | Self::RetriesExhausted => true,
+            Self::Encoding(_) | Self::IdentityMismatch | Self::ConflictingMetadata | Self::TenantRequired => false,
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

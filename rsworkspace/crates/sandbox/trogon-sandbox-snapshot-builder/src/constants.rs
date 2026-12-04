@@ -11,6 +11,8 @@ pub(crate) const RELEASE_FETCH_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// return doubles the wait, up to `RELEASE_REDELIVERY_MAX_DELAY`.
 pub(crate) const RELEASE_REDELIVERY_DELAY: Duration = Duration::from_secs(5);
 pub(crate) const RELEASE_REDELIVERY_MAX_DELAY: Duration = Duration::from_secs(300);
+/// Deliveries after which a release that still cannot be settled is recorded as failed, about 80 minutes of retries.
+pub(crate) const RELEASE_MAX_DELIVERIES: i64 = 20;
 pub(crate) const TAG_RECOVERY_CONSUMER: &str = "trogon-sandbox-snapshot-tag-recovery";
 pub(crate) const TAG_RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 pub(crate) const TAG_RECOVERY_ACK_WAIT: Duration = Duration::from_secs(30);

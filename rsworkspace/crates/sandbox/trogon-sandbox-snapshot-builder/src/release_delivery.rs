@@ -4,7 +4,7 @@ use async_nats::jetstream::{self, AckKind};
 use tokio::task::JoinHandle;
 use tracing::warn;
 
-use crate::constants::{RELEASE_REDELIVERY_DELAY, RELEASE_REDELIVERY_MAX_DELAY};
+use crate::constants::{RELEASE_MAX_DELIVERIES, RELEASE_REDELIVERY_DELAY, RELEASE_REDELIVERY_MAX_DELAY};
 
 /// A release taken from the release stream. Until it is finished, it tells the stream the builder is still working
 /// on it, so the stream delivers a release again only when the builder holding it stopped.
@@ -46,6 +46,11 @@ impl ReleaseDelivery {
     /// Whether an earlier delivery of this release was returned to the stream or went unacknowledged.
     pub(crate) fn redelivered(&self) -> bool {
         self.delivered > 1
+    }
+
+    /// Whether this release has been delivered as often as a release may be returned to the stream.
+    pub(crate) fn exhausted(&self) -> bool {
+        self.delivered >= RELEASE_MAX_DELIVERIES
     }
 
     pub(crate) fn payload(&self) -> &[u8] {
