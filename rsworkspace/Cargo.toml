@@ -327,6 +327,7 @@ object_store = { version = "=0.14.2", default-features = false, features = ["aws
 # Misc
 criterion = { version = "=0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
 aes-gcm = "=0.11.1"
+aws-lc-rs = "=1.18.1"
 fs2 = "=0.4.3"
 getrandom = "=0.4.3"
 goblin = { version = "=0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
