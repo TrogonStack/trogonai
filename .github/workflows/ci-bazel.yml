@@ -83,7 +83,13 @@ jobs:
             bazel-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.config/mise/config.toml', '.config/mise/mise.lock') }}-
 
       - name: Test Bazel targets with coverage
+        id: bazel-coverage
         run: mise run --skip-tools github:workflows:ci-bazel:test
+
+      - name: Record hosted Bazel disk and test log diagnostics
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' && (steps.bazel-coverage.outcome == 'success' || steps.bazel-coverage.outcome == 'failure') }}
+        continue-on-error: true
+        run: mise run --skip-tools github:workflows:ci-bazel:diagnostics
 
       - name: Convert coverage report
         run: mise run --skip-tools github:workflows:ci-bazel:coverage-report
