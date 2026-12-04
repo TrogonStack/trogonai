@@ -72,7 +72,7 @@ use crate::prompt_recovery::clear_recovery_checkpoint_on_user_cancel;
 use crate::provider_calls::RemainingAnswer;
 use crate::route_recovery_line::RouteRecoveryLine;
 use crate::route_status::{RecoveryLine, terminal_auto_retry};
-use crate::runtime_config::{RuntimeConfig, STEP_LIMIT_WRAP_UP_MARK};
+use crate::runtime_config::RuntimeConfig;
 use crate::runtime_deps::{
     DiffMarkerStyles, FailedCallRecorder, FailedPromptRestorer, FullDetailRecordPublisher, HttpFailureSink, NoticeSink,
     ParentTurnDeliveryAck, PreparedParentTurnContext, RecoveryCheckpointStore, RejectedCallRecorder,
@@ -118,6 +118,7 @@ const fn rejected_tools_trace(last_word: LastWord) -> (&'static str, &'static st
     match last_word {
         LastWord::PermissionRecovery => (PERMISSION_TRACE_SCOPE, "permission_recovery_final_tool_rejected"),
         LastWord::StepLimitWrapUp => (AGENT_TRACE_SCOPE, "step_limit_wrap_up_tool_rejected"),
+        LastWord::ReportDue => (AGENT_TRACE_SCOPE, "report_due_tool_rejected"),
     }
 }
 
@@ -943,6 +944,9 @@ async fn run_step_loop(
                 Some(parent) => parent.prepare().await,
                 None => None,
             };
+            // One reading serves the time note and the report-due check, so the
+            // two cannot fall on opposite sides of the deadline.
+            let now = seams.clock.elapsed();
             let opened = match open_step(
                 StepOpeningSeams {
                     config,
@@ -951,7 +955,7 @@ async fn run_step_loop(
                     contract_guidance: config.contract.current().as_deref().map(crate::contract_gate::guidance),
                     time_guidance: config.run_clock.and_then(|clock| {
                         let told_before = state.run_time_told;
-                        let note = clock.step_guidance(&mut state.run_time_told, seams.clock.elapsed())?;
+                        let note = clock.step_guidance(&mut state.run_time_told, now)?;
                         // The notes are asked for once, with the wind-down's announcement, not
                         // with every reminder after it.
                         let enters_wind_down =
@@ -966,6 +970,7 @@ async fn run_step_loop(
                             note
                         })
                     }),
+                    report_due: config.run_clock.is_some_and(|clock| clock.report_due(now)),
                 },
                 state,
                 open.turn_id,
@@ -1971,21 +1976,19 @@ async fn run_step_loop(
                         }
                         StepFlow::Again
                     } else {
-                        if opened.opening.last_word == Some(LastWord::StepLimitWrapUp) {
+                        if let Some(mark) = opened.opening.last_word.and_then(LastWord::summary_mark) {
                             // Whoever delegated reads only the answer, and a
                             // summary reads like a finished job unless it says
                             // otherwise. The model was asked to say so, but a
                             // mark the runtime writes cannot be left out.
                             seams
                                 .text
-                                .push_text(crate::runtime_deps::TextEmission::Operational(format!(
-                                    "\n{STEP_LIMIT_WRAP_UP_MARK}\n"
-                                )))
+                                .push_text(crate::runtime_deps::TextEmission::Operational(format!("\n{mark}\n")))
                                 .await;
                             let kept = finished.assistant_text.trim_end().len();
                             finished.assistant_text.truncate(kept);
                             finished.assistant_text.push_str("\n\n");
-                            finished.assistant_text.push_str(STEP_LIMIT_WRAP_UP_MARK);
+                            finished.assistant_text.push_str(mark);
                         }
                         if let Some(store) = seams.checkpoints.filter(|store| store.journals_progress())
                             && !finished.assistant_text.is_empty()

@@ -30,7 +30,10 @@ use crate::recovery::{Decision, FailureCause, Progress, RetryPacing, StallPolicy
 use crate::recovery_pause::pause_requested;
 use crate::request_image_budget::RequestByteLimit;
 use crate::route_status::default_recovery_diagnostic;
-use crate::runtime_config::{RuntimeConfig, STEP_LIMIT_WRAP_UP_GUIDANCE, StepBudget};
+use crate::runtime_config::{
+    REPORT_DUE_WRAP_UP_GUIDANCE, REPORT_DUE_WRAP_UP_MARK, RuntimeConfig, STEP_LIMIT_WRAP_UP_GUIDANCE,
+    STEP_LIMIT_WRAP_UP_MARK, StepBudget,
+};
 use crate::runtime_deps::ParentTurnDeliveryAck;
 use crate::telemetry::trace_step_begin;
 use crate::tool_admission::{IdenticalFailureEscalationState, TerminalValidationRetryState, TurnFileMutationDenials};
@@ -876,6 +879,9 @@ pub enum LastWord {
     /// The step budget allows this step and no more, and the turn spends it
     /// summarizing what it got done.
     StepLimitWrapUp,
+    /// A subagent's report fell due before this step, and the step is spent
+    /// giving it.
+    ReportDue,
 }
 
 impl LastWord {
@@ -885,6 +891,18 @@ impl LastWord {
         match self {
             Self::PermissionRecovery => PERMISSION_RECOVERY_FINAL_GUIDANCE,
             Self::StepLimitWrapUp => STEP_LIMIT_WRAP_UP_GUIDANCE,
+            Self::ReportDue => REPORT_DUE_WRAP_UP_GUIDANCE,
+        }
+    }
+
+    /// The line the runtime ends a successful summary with, so whoever
+    /// delegated reads it as unfinished work, when this last word is one.
+    #[must_use]
+    pub const fn summary_mark(self) -> Option<&'static str> {
+        match self {
+            Self::PermissionRecovery => None,
+            Self::StepLimitWrapUp => Some(STEP_LIMIT_WRAP_UP_MARK),
+            Self::ReportDue => Some(REPORT_DUE_WRAP_UP_MARK),
         }
     }
 
@@ -897,6 +915,7 @@ impl LastWord {
         match self {
             Self::PermissionRecovery => ExhaustedTurn::permission_recovery(),
             Self::StepLimitWrapUp => ExhaustedTurn::step_limit(budget),
+            Self::ReportDue => ExhaustedTurn::report_due(),
         }
     }
 
@@ -906,6 +925,7 @@ impl LastWord {
         match self {
             Self::PermissionRecovery => PromptOutcome::PermissionRecoveryFallback,
             Self::StepLimitWrapUp => PromptOutcome::StepLimit,
+            Self::ReportDue => PromptOutcome::ReportDue,
         }
     }
 }
@@ -919,7 +939,9 @@ impl TurnLoopState {
     /// loop condition that let this step run is the same one that decides it.
     ///
     /// A turn whose budget wraps up gets the same kind of last word on the
-    /// final step the budget allows. Recovery's last word takes precedence when
+    /// final step the budget allows, and a subagent the first step it opens
+    /// once its report is due (`report_due`), except its first step, which has
+    /// done nothing to report yet. Recovery's last word takes precedence when
     /// both fall on one step, because a blocked action is the reason the person
     /// needs to hear.
     pub fn begin_step(
@@ -927,6 +949,7 @@ impl TurnLoopState {
         config: &RuntimeConfig,
         turn: TurnId,
         step: usize,
+        report_due: bool,
         within_turn_suffix: &[Message],
         tracer: &Tracer,
     ) -> StepOpening {
@@ -954,6 +977,8 @@ impl TurnLoopState {
                 Some(LastWord::PermissionRecovery)
             } else if config.steps.wraps_up_at(step) {
                 Some(LastWord::StepLimitWrapUp)
+            } else if report_due && step > 0 {
+                Some(LastWord::ReportDue)
             } else {
                 None
             },
