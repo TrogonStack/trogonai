@@ -6,13 +6,11 @@ use std::time::Duration;
 use channel_acp_port::{BotToken, EditText, SendText, SendTyping, chunk_utf16};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use trogon_channel::{EndpointError, PlatformUserId};
 
 use crate::constants::{EDIT_INTERVAL, MAX_RETRY_AFTER, POST_EVERY, TEXT_CHUNK_LIMIT, UPDATE_EVERY};
 use crate::pace::{Limit, Pace};
 use crate::parse::SlackTarget;
-use crate::slack_channel_id::{SlackChannelId, SlackChannelIdError};
-use crate::slack_ts::SlackTs;
+use channel_slack::{SlackChannelId, SlackChannelIdError, SlackTs};
 
 /// Why a Slack Web API call failed. Slack answers most failures with HTTP 200
 /// and `"ok": false`, so a refusal is its own variant, naming the method and
@@ -29,8 +27,6 @@ pub enum SlackApiError {
         #[source]
         source: serde_json::Error,
     },
-    #[error("Slack named this bot with an id that cannot be an endpoint")]
-    BotId(#[source] EndpointError),
     #[error("Slack posted the message to a channel id it cannot be edited in")]
     PostedChannel(#[source] SlackChannelIdError),
 }
@@ -82,15 +78,6 @@ struct UpdateWire<'a> {
     text: String,
 }
 
-/// The body of a call that takes no arguments, such as `auth.test`.
-#[derive(Serialize)]
-struct EmptyWire {}
-
-#[derive(Deserialize)]
-struct AuthTestWire {
-    user_id: String,
-}
-
 /// The bridge's side of the Slack Web API, authenticated as the bot.
 pub struct SlackOutbound {
     http: reqwest::Client,
@@ -109,14 +96,6 @@ impl SlackOutbound {
             base: base.into(),
             pace: Pace::new(UPDATE_EVERY, POST_EVERY),
         }
-    }
-
-    /// Who this bot is, which decides what counts as being mentioned and which
-    /// messages are its own. Asked of Slack at boot rather than configured, so
-    /// the two can never disagree with the token.
-    pub async fn bot_user(&self) -> Result<PlatformUserId, SlackApiError> {
-        let auth: AuthTestWire = self.call("auth.test", Limit::Unpaced, &EmptyWire {}).await?;
-        PlatformUserId::new(auth.user_id).map_err(SlackApiError::BotId)
     }
 
     /// One Web API call, admitted by the shared [`Pace`]. A rate-limited call

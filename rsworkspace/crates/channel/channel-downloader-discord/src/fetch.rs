@@ -74,16 +74,7 @@ fn transient(source: DiscordFetchError, retry_after: Option<Duration>) -> FetchE
     FetchError::Transient { source, retry_after }
 }
 
-/// How long Discord asked to be left alone, in whole seconds, if it said.
+/// How long Discord asked to be left alone, if it said.
 fn retry_after(response: &reqwest::Response) -> Option<Duration> {
-    response
-        .headers()
-        .get(RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-        .map(Duration::from_secs_f64)
+    channel_downloader::retry_after(response.headers().get(RETRY_AFTER)?.to_str().ok()?)
 }

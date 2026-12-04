@@ -22,6 +22,7 @@ pub enum ServiceName {
     ChannelBridgeSlack,
     ChannelDownloaderTelegram,
     ChannelDownloaderDiscord,
+    ChannelDownloaderSlack,
     TrogonDeciderNatsServer,
     TrogonEgressProxy,
 }
@@ -48,6 +49,7 @@ impl ServiceName {
             Self::ChannelBridgeSlack => "channel-bridge-slack",
             Self::ChannelDownloaderTelegram => "channel-downloader-telegram",
             Self::ChannelDownloaderDiscord => "channel-downloader-discord",
+            Self::ChannelDownloaderSlack => "channel-downloader-slack",
             Self::TrogonDeciderNatsServer => "trogon-decider-nats-server",
             Self::TrogonEgressProxy => "trogon-egress-proxy",
         }
