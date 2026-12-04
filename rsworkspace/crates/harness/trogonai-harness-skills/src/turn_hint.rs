@@ -44,7 +44,11 @@ pub fn turn_hint(catalog_section: &str, request: &str) -> String {
 
     let mut hint = String::from(LEAD);
     for (_, skill) in &matches {
-        write!(hint, "\n- {}: {}", skill.name, skill.description.trim()).expect(WRITE_CANNOT_FAIL);
+        write!(hint, "\n- {}:", skill.name).expect(WRITE_CANNOT_FAIL);
+        // A decoded description can hold line breaks, which would split the bullet.
+        for word in skill.description.split_whitespace() {
+            write!(hint, " {word}").expect(WRITE_CANNOT_FAIL);
+        }
     }
     hint.push('\n');
     hint.push_str(CLOSING);
