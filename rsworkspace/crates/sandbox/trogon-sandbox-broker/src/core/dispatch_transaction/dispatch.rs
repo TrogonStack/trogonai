@@ -291,6 +291,7 @@ impl BrokerCore {
                 message: format!("lease {} grant index failed: {error}", lease_id.as_str()),
             });
         }
+        lease_grants::log_lease_grants(&lease_id, trogon_sandbox_contract::LeaseGrant::of(&record.spec));
         if let Some(name) = &record.name {
             let _ = self.named_leases.set(&record.tenant, name.as_str(), &lease_id).await;
         }

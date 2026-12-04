@@ -198,6 +198,7 @@ impl BrokerCore {
         match &response {
             NetworkPolicyUpdateResponse::Applied => {
                 info!(lease_id = %req.lease_id, "network policy updated");
+                lease_grants::log_network_grants(&req.lease_id, updated.spec.network_policy());
             }
             NetworkPolicyUpdateResponse::Denied(e) => {
                 warn!(lease_id = %req.lease_id, error = ?e, "network policy update denied by worker");
