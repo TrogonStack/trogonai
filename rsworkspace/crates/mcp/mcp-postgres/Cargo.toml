@@ -33,8 +33,8 @@ url = { workspace = true }
 [dev-dependencies]
 base64 = { workspace = true }
 rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest"] }
-rcgen = "=0.14.8"
-rsa = { version = "=0.9.10", features = ["pem"] }
+rcgen = { workspace = true }
+rsa = { workspace = true }
 rustls = { workspace = true }
 tempfile = { workspace = true }
 testcontainers-modules = { workspace = true, features = ["postgres"] }
