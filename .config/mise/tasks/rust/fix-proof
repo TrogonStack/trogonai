@@ -261,15 +261,19 @@ def plan_undo(base: str, targets: list[Target]) -> list[Undo]:
             else:
                 header.append(line)
         wanted = [(target.start, target.end) for target in targets if target.path == path]
-        picked = []
+        picked, hit = [], set()
         for hunk in hunks:
             match = HUNK.match(hunk[0])
             first, count = int(match.group(1)), int(match.group(2) or 1)
             last = first + count - 1 if count else first + 1
-            if any(start <= last and first <= end for start, end in wanted):
+            overlapping = {(start, end) for start, end in wanted if start <= last and first <= end}
+            if overlapping:
                 picked.append(hunk)
-        if not picked:
-            raise SystemExit(usage(f"{relative}: the given lines have no change since {base}"))
+                hit |= overlapping
+        # Every range must touch a change, or the check would quietly undo less than asked.
+        for start, end in wanted:
+            if (start, end) not in hit:
+                raise SystemExit(usage(f"{relative}:{start}-{end}: those lines have no change since {base}"))
         patch = "".join(header) + "".join("".join(hunk) for hunk in picked)
         undos.append(Undo(path, top, patch, [hunk[0].strip() for hunk in picked]))
     return undos
