@@ -1,6 +1,6 @@
 //! Native OAuth completion must retain the authority selected by reload.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -15,6 +15,9 @@ use pty_harness_tests as pty_harness;
 mod terminal_acceptance_tests;
 use std::os::unix::fs::PermissionsExt;
 use terminal_acceptance_tests as terminal_acceptance;
+#[path = "../../trogonai-harness-cli/tests/support/fixture_server.rs"]
+mod fixture_server;
+use fixture_server::FixtureServer;
 
 struct OwnedChild(Child);
 
@@ -36,58 +39,28 @@ impl Drop for OwnedChild {
     }
 }
 
-struct Fixture {
-    child: Child,
-    base: String,
+fn oauth_fixture(home: &Path, gate_metadata: bool) -> FixtureServer {
+    let mut command = Command::new("/usr/bin/python3");
+    command
+        .args(["-I", "-S"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_oauth_server.py"))
+        .arg(home.join("oauth-wire.internal.trogonai.md"));
+    if gate_metadata {
+        command.arg("gate-metadata");
+    }
+    FixtureServer::start(command)
 }
 
-impl Fixture {
-    fn start(home: &Path) -> Self {
-        Self::start_with_metadata_gate(home, false)
-    }
-
-    fn start_with_metadata_gate(home: &Path, gated: bool) -> Self {
-        let mut command = Command::new("/usr/bin/python3");
-        command
-            .args(["-I", "-S"])
-            .arg(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../trogonai-harness-cli/tests/fixtures/mcp_oauth_server.py"),
-            )
-            .arg(home.join("oauth-wire.internal.trogonai.md"))
-            .stdout(Stdio::piped());
-        if gated {
-            command.arg("gate-metadata");
-        }
-        let mut child = command.spawn().unwrap();
-        let mut base = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut base)
-            .unwrap();
-        Self {
-            child,
-            base: base.trim().to_owned(),
-        }
-    }
-
-    fn configure(&self, home: &Path, endpoint: &str) {
-        std::fs::write(
-            home.join(".trogonai-agent/mcp.json"),
-            json!({"mcp":{"api":{
-                "type":"http", "url":format!("{}{endpoint}", self.base),
-                "auth":{"client_id":"fixture-client"}
-            }}})
-            .to_string(),
-        )
-        .unwrap();
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
+fn configure(fixture: &FixtureServer, home: &Path, endpoint: &str) {
+    std::fs::write(
+        home.join(".trogonai-agent/mcp.json"),
+        json!({"mcp":{"api":{
+            "type":"http", "url":format!("{}{endpoint}", fixture.base),
+            "auth":{"client_id":"fixture-client"}
+        }}})
+        .to_string(),
+    )
+    .unwrap();
 }
 
 fn capture_launcher(home: &Path) -> String {
@@ -174,13 +147,13 @@ fn delayed_native_authentication_cannot_replace_a_changed_endpoint() {
     }
     let provider = terminal_acceptance::Provider::new(Vec::new());
     let profile = terminal_acceptance::Profile::new("mcp-auth-reload", Some(provider.url()), false);
-    let fixture = Fixture::start(profile.home());
-    fixture.configure(profile.home(), "/old");
+    let fixture = oauth_fixture(profile.home(), false);
+    configure(&fixture, profile.home(), "/old");
     let path = capture_launcher(profile.home());
     let pty = pty_harness::AcceptancePty::start_with_environment(TEST, &profile, &["tui"], &[("PATH", &path)]);
     pty.submit("/mcp auth api --open");
     let (authorization, _) = await_authorization(profile.home(), &pty);
-    fixture.configure(profile.home(), "/new");
+    configure(&fixture, profile.home(), "/new");
     pty.submit("/mcp reload");
     let mut completion = pty.until("MCP reloaded.");
     let before_completion = tools_menu(&pty);
@@ -236,7 +209,7 @@ fn native_authentication_survives_a_different_servers_endpoint_reload() {
     }
     let provider = terminal_acceptance::Provider::new(Vec::new());
     let profile = terminal_acceptance::Profile::new("mcp-kept-auth-reload", Some(provider.url()), false);
-    let fixture = Fixture::start(profile.home());
+    let fixture = oauth_fixture(profile.home(), false);
     let configure = |other: &str| {
         std::fs::write(
             profile.home().join(".trogonai-agent/mcp.json"),
@@ -296,8 +269,8 @@ fn native_exit_closes_the_concrete_session_owned_by_a_pending_sign_in() {
     }
     let provider = terminal_acceptance::Provider::new(Vec::new());
     let profile = terminal_acceptance::Profile::new("mcp-exit-pending-auth", Some(provider.url()), false);
-    let fixture = Fixture::start(profile.home());
-    fixture.configure(profile.home(), "/old");
+    let fixture = oauth_fixture(profile.home(), false);
+    configure(&fixture, profile.home(), "/old");
     let path = capture_launcher(profile.home());
     let pty = pty_harness::AcceptancePty::start_with_environment(TEST, &profile, &["tui"], &[("PATH", &path)]);
     pty.submit("/mcp auth api --open");
@@ -327,8 +300,8 @@ fn native_authentication_without_reload_keeps_its_completion() {
     }
     let provider = terminal_acceptance::Provider::new(Vec::new());
     let profile = terminal_acceptance::Profile::new("mcp-auth-current", Some(provider.url()), false);
-    let fixture = Fixture::start(profile.home());
-    fixture.configure(profile.home(), "/old");
+    let fixture = oauth_fixture(profile.home(), false);
+    configure(&fixture, profile.home(), "/old");
     let path = capture_launcher(profile.home());
     let pty = pty_harness::AcceptancePty::start_with_environment(TEST, &profile, &["tui"], &[("PATH", &path)]);
     pty.submit("/mcp auth api");
@@ -399,8 +372,8 @@ fn native_authentication_preserves_the_manual_link_when_the_browser_fails() {
     }
     let provider = terminal_acceptance::Provider::new(Vec::new());
     let profile = terminal_acceptance::Profile::new("mcp-auth-browser-fails", Some(provider.url()), false);
-    let fixture = Fixture::start(profile.home());
-    fixture.configure(profile.home(), "/old");
+    let fixture = oauth_fixture(profile.home(), false);
+    configure(&fixture, profile.home(), "/old");
     let path = capture_launcher(profile.home());
     std::fs::write(profile.home().join("launcher-fails"), "").unwrap();
     let pty = pty_harness::AcceptancePty::start_with_environment(TEST, &profile, &["tui"], &[("PATH", &path)]);
@@ -438,8 +411,8 @@ fn headless_auth_error_callback_fails_without_exchanging_a_token() {
 
 fn headless_auth(open: bool, suppress: bool, denied: bool) {
     let profile = terminal_acceptance::Profile::new("fresh-mcp-auth", None, false);
-    let fixture = Fixture::start(profile.home());
-    fixture.configure(profile.home(), "/probe");
+    let fixture = oauth_fixture(profile.home(), false);
+    configure(&fixture, profile.home(), "/probe");
     let path = capture_launcher(profile.home());
     let stdout = profile.home().join("auth-stdout.internal.trogonai.md");
     let stderr = profile.home().join("auth-stderr.internal.trogonai.md");
@@ -655,8 +628,8 @@ fn finish_menu(pty: pty_harness::AcceptancePty, frames: &mut Vec<u8>) {
 fn menu_sign_in_roundtrip(test: &str, opener_fails: bool) {
     let provider = terminal_acceptance::Provider::new(Vec::new());
     let profile = terminal_acceptance::Profile::new("mcp-menu-sign-in", Some(provider.url()), false);
-    let fixture = Fixture::start_with_metadata_gate(profile.home(), true);
-    fixture.configure(profile.home(), "/probe");
+    let fixture = oauth_fixture(profile.home(), true);
+    configure(&fixture, profile.home(), "/probe");
     let path = capture_launcher(profile.home());
     if opener_fails {
         std::fs::write(profile.home().join("launcher-fails"), b"yes").unwrap();
@@ -791,7 +764,7 @@ fn adding_a_native_http_server_starts_one_owned_sign_in_when_challenged() {
     }
     let provider = terminal_acceptance::Provider::new(Vec::new());
     let profile = terminal_acceptance::Profile::new("mcp-add-sign-in", Some(provider.url()), false);
-    let fixture = Fixture::start(profile.home());
+    let fixture = oauth_fixture(profile.home(), false);
     let path = capture_launcher(profile.home());
     let pty = pty_harness::AcceptancePty::start_with_environment(
         TEST,
@@ -825,7 +798,7 @@ fn adding_a_native_http_server_starts_one_owned_sign_in_when_challenged() {
 #[test]
 fn top_level_http_add_completes_one_owned_oauth_exchange() {
     let profile = terminal_acceptance::Profile::new("mcp-cli-add-sign-in", None, false);
-    let fixture = Fixture::start(profile.home());
+    let fixture = oauth_fixture(profile.home(), false);
     let path = capture_launcher(profile.home());
     let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
         .args([

@@ -108,4 +108,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 base = "http://127.0.0.1:" + str(server.server_port)
 print(base, flush=True)
-server.serve_forever()
+threading.Thread(target=server.serve_forever, daemon=True).start()
+# The test holds stdin open; EOF means it finished or died, so a killed test leaves no server behind.
+sys.stdin.read()
