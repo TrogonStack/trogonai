@@ -96,7 +96,7 @@ recently, per destination:
 | Field | Holds |
 | --- | --- |
 | `host`, `port` | The name the lease used, or the address when it used none. |
-| `connections`, `requests` | Connections let through, and requests read on them. |
+| `connections`, `requests` | Tunnels let through, and requests read on them. Plain HTTP is admitted request by request, so it adds requests, not connections. |
 | `denied` | Connections and requests refused. |
 | `bytes_sent` | Bytes sent upstream on connections that finished. |
 | `bindings` | Up to 8 secret binding names substituted into requests, never values. |
@@ -118,7 +118,8 @@ question while it has room:
    `sandbox.egress.held.{lease_id}.{hold_id}` as a NATS request.
    `HeldRequests::serve_nats` takes those verdicts and answers each with
    `applied`, `unknown` (nothing is held under that id any more) or `malformed`
-   (the verdict did not parse and the request was refused).
+   (the verdict did not parse and the request was refused). A verdict published
+   with no reply subject still settles the request; it just gets no answer.
 4. An `allow` sends the request on, with the same header edits a direct answer
    may make. A `deny` refuses it with the status and reason given.
 5. A request with no verdict when its ticket expires gets `503`, marked

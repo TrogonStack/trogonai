@@ -117,9 +117,11 @@ impl HeldRequests {
     }
 
     /// Subscribes to [`egress_held_verdicts`] for this lease and takes the
-    /// verdicts sent there until the subscription ends, answering each with a
-    /// [`HeldVerdictReply`]. A verdict that does not parse refuses the
-    /// request it names. Returns once the subscription is in place.
+    /// verdicts sent there until the subscription ends, answering each one
+    /// sent as a request with a [`HeldVerdictReply`]. A verdict published with
+    /// no reply subject still settles its request, unanswered. A verdict that
+    /// does not parse refuses the request it names. Returns once the
+    /// subscription is in place.
     pub async fn serve_nats(
         self: Arc<Self>,
         client: async_nats::Client,

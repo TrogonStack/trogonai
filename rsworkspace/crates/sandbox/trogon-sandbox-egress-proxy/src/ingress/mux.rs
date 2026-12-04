@@ -6,7 +6,7 @@ use crate::host_kind::{HostClassification, HostKind};
 use std::io;
 use std::net::IpAddr;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::time::{Instant, timeout};
 use trogon_sandbox_contract::Host;
 use trogon_sandbox_contract::{
@@ -25,7 +25,9 @@ use crate::deny_explanation::{deny_explanation, opaque_tunnels};
 use crate::dial::{LegAddresses, LegVetting};
 use crate::egress_record::{AllowedDestination, FlowRecords};
 use crate::opaque_tunnel::{self, would_splice_unread};
-use crate::proxy::{Denial, ProxyOutcome, TlsInterceptContext, forward_decided, interception_for, splices_opaquely};
+use crate::proxy::{
+    Denial, ProxyOutcome, TlsInterceptContext, forward_decided, interception_for, splice_with_prefix, splices_opaquely,
+};
 use crate::resolve::{VettedAddr, VettedEndpoint};
 use crate::tls_intercept::PrefixedStream;
 use crate::tunnel_deadlines::TunnelDeadlines;
@@ -409,7 +411,7 @@ impl Ingress {
                     .record_connection(destination, EgressCarriage::Spliced)
                     .await;
                 socks5::reply(&mut client, Reply::Succeeded).await;
-                let outcome = FlowRecords::finish(records.as_ref(), splice(client, upstream).await);
+                let outcome = FlowRecords::finish(records.as_ref(), splice_with_prefix(client, upstream, &[]).await);
                 IngressOutcome::Proxied {
                     outcome,
                     target,
@@ -461,7 +463,10 @@ impl Ingress {
         if let Err(err) = connect::respond_established(&mut client).await {
             return IngressOutcome::Rejected(IngressRejectionError::Io(err));
         }
-        let outcome = FlowRecords::finish(records.as_ref(), splice_after(client, upstream, &early_bytes).await);
+        let outcome = FlowRecords::finish(
+            records.as_ref(),
+            splice_with_prefix(client, upstream, &early_bytes).await,
+        );
         IngressOutcome::Proxied {
             target,
             dest_ip: dest.reported_ip(),
@@ -489,7 +494,7 @@ impl Ingress {
                 let records = tls_intercept
                     .record_connection(destination, EgressCarriage::Spliced)
                     .await;
-                FlowRecords::finish(records.as_ref(), splice_after(client, upstream, &prefix).await)
+                FlowRecords::finish(records.as_ref(), splice_with_prefix(client, upstream, &prefix).await)
             }
             Err(err) => ProxyOutcome::UpstreamConnectFailed(err),
         };
@@ -685,34 +690,6 @@ fn opaque_refused(target: ConnectTarget, dest_ip: Option<IpAddr>) -> IngressOutc
         target,
         dest_ip,
         outcome: ProxyOutcome::Denied(denial),
-    }
-}
-
-/// Writes `lead` to the upstream ahead of the splice. The splice only flushes
-/// what it relays, so a TLS record left buffered here would never reach the
-/// upstream.
-async fn splice_after<S: ClientIo, U: AsyncRead + AsyncWrite + Unpin>(
-    client: S,
-    mut upstream: U,
-    lead: &[u8],
-) -> ProxyOutcome {
-    let led = async {
-        upstream.write_all(lead).await?;
-        upstream.flush().await
-    };
-    match led.await {
-        Ok(()) => splice(client, upstream).await,
-        Err(err) => ProxyOutcome::UpstreamConnectFailed(err),
-    }
-}
-
-async fn splice<S: ClientIo, U: AsyncRead + AsyncWrite + Unpin>(mut client: S, mut upstream: U) -> ProxyOutcome {
-    match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
-        Ok((bytes_client_to_upstream, bytes_upstream_to_client)) => ProxyOutcome::Completed {
-            bytes_client_to_upstream,
-            bytes_upstream_to_client,
-        },
-        Err(err) => ProxyOutcome::UpstreamConnectFailed(err),
     }
 }
 
