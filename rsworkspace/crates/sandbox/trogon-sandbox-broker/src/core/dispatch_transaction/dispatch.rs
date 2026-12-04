@@ -69,7 +69,7 @@ impl BrokerCore {
                 return match self.idempotency.get_attempt(&record.tenant, &key).await {
                     Ok(Some(existing)) => match self.check_existing_guest(&request, &existing).await {
                         Ok(()) => self.attempt_response(existing).await,
-                        Err(denied) => denied,
+                        Err(denied) => *denied,
                     },
                     _ => LeaseResponse::Denied(LeaseError::Backend {
                         message: "request attempt changed while reserving it; retry".into(),

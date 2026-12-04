@@ -212,7 +212,7 @@ impl BrokerCore {
 
         let drive_records = match self.preflight_lease_request(&mut req, ctx).await {
             Ok(records) => records,
-            Err(response) => return response,
+            Err(response) => return *response,
         };
 
         let cpu_seconds = req.spec.cpu_seconds().get();
@@ -240,7 +240,7 @@ impl BrokerCore {
 
         let native_snapshot_provider = match self.check_lease_policy(&req, ctx).await {
             Ok(provider) => provider,
-            Err(response) => return response,
+            Err(response) => return *response,
         };
         if !potentially_targeted && (!prewarm.is_prewarm() || ctx.operation.is_some()) {
             if let Err(error) = self
@@ -271,7 +271,7 @@ impl BrokerCore {
             .await
         {
             Ok(selected) => selected,
-            Err(response) => return response,
+            Err(response) => return *response,
         };
         let snapshot_digest = tag_resolved_digest
             .as_ref()

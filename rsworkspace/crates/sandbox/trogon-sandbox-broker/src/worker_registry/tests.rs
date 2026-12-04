@@ -905,3 +905,22 @@ async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_w
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_capability_refusal_retains_the_complete_requirements() -> Result<(), Box<dyn std::error::Error>> {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let requirements = CapabilityRequirements {
+        needs_snapshot: CapabilityNeed::Required,
+        needs_privileged: CapabilityNeed::Required,
+        min_isolation_tier: Some(IsolationTier::MicroVm),
+        vcpu_millis: Some(2000),
+        region: Some("test-region".to_owned()),
+        ..Default::default()
+    };
+    let result = select_provider(registry.as_ref(), &[ProviderKind::Mock], Some(&requirements), None).await;
+    let Err(ProviderSelectionError::NoWorkerSatisfiesCapabilities(returned)) = result else {
+        return Err(std::io::Error::other("expected a capability refusal").into());
+    };
+    assert_eq!(*returned, requirements);
+    Ok(())
+}

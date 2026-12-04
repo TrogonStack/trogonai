@@ -219,13 +219,19 @@ async fn required_capabilities_unsatisfied_returns_typed_error() -> TestResult {
     req.idempotency_key = LeaseRequestKey::new("cap-req-test")?;
 
     let response = core.handle_lease_request(req).await;
-    assert!(
-        matches!(
-            response,
-            LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { .. })
-        ),
-        "expected NoWorkerSatisfiesCapabilities, got {response:?}"
-    );
+    let wire = serde_json::to_value(&response)?;
+    assert_eq!(wire["outcome"], "denied");
+    assert_eq!(wire["kind"], "no_worker_satisfies_capabilities");
+    assert_eq!(wire["requirements"]["needs_snapshot"], true);
+    let decoded: LeaseResponse = serde_json::from_value(wire)?;
+    assert_eq!(decoded, response);
+    let LeaseResponse::Denied(error) = decoded else {
+        return Err(std::io::Error::other("expected a capability refusal").into());
+    };
+    use trogon_sandbox_protocol::{Classified, ErrorKind};
+    assert_eq!(error.kind(), "no_worker_satisfies_capabilities");
+    assert!(!error.class().retryable);
+    assert!(!error.class().outcome_unknown);
     Ok(())
 }
 

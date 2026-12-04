@@ -17,7 +17,7 @@ impl BrokerCore {
         >,
         native_snapshot_provider: Option<ProviderKind>,
         quota: InitialLeaseQuota,
-    ) -> Result<SelectedLease, LeaseResponse> {
+    ) -> Result<SelectedLease, Box<LeaseResponse>> {
         let tenant = req.tenant.clone();
         let InitialLeaseQuota {
             reserved: initial_quota_reserved,
@@ -28,7 +28,7 @@ impl BrokerCore {
             self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
                 .await;
             warn!(tenant = %tenant, "lease request denied: no provider available");
-            return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
+            return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable).into());
         }
 
         let mut provider_pref: Vec<trogon_sandbox_contract::ProviderKind> = match req.isolation_tier {
@@ -44,7 +44,7 @@ impl BrokerCore {
                     self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
                         .await;
                     warn!(tenant = %tenant, ?tier, "lease request denied: no preferred provider supports isolation tier");
-                    return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
+                    return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable).into());
                 }
                 filtered
             }
@@ -64,7 +64,7 @@ impl BrokerCore {
         let Some(&preferred_provider) = provider_pref.first() else {
             self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
                 .await;
-            return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
+            return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable).into());
         };
 
         let mut dispatch_req = req.clone();
@@ -76,23 +76,21 @@ impl BrokerCore {
                     self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
                         .await;
                     warn!(error = %e, tenant = %tenant, tag = %tag.name, "lease request denied: tag store error");
-                    return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }));
+                    return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }).into());
                 }
                 Ok(None) => match create_from {
                     Some(fallback_image) => {
                         warn!(tenant = %tenant, tag = %tag.name, "snapshot tag not found: falling back to create_from image");
                         match with_image(&dispatch_req.spec, (**fallback_image).clone()) {
                             Ok(spec) => dispatch_req.spec = spec,
-                            Err(e) => return Err(LeaseResponse::Denied(e)),
+                            Err(e) => return Err(LeaseResponse::Denied(e).into()),
                         }
                     }
                     None => {
                         self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
                             .await;
                         warn!(tenant = %tenant, tag = %tag.name, "lease request denied: snapshot tag not found");
-                        return Err(LeaseResponse::Denied(LeaseError::SnapshotTagNotFound {
-                            tag: tag.clone(),
-                        }));
+                        return Err(LeaseResponse::Denied(LeaseError::SnapshotTagNotFound { tag: tag.clone() }).into());
                     }
                 },
                 Ok(Some(resolved)) => {
@@ -111,7 +109,7 @@ impl BrokerCore {
                     };
                     match with_image(&dispatch_req.spec, image) {
                         Ok(spec) => dispatch_req.spec = spec,
-                        Err(e) => return Err(LeaseResponse::Denied(e)),
+                        Err(e) => return Err(LeaseResponse::Denied(e).into()),
                     }
                 }
             }
@@ -122,7 +120,7 @@ impl BrokerCore {
             .and_then(|spec| with_bucket_backed_drives(&spec, drive_records))
         {
             Ok(spec) => spec,
-            Err(error) => return Err(LeaseResponse::Denied(error)),
+            Err(error) => return Err(LeaseResponse::Denied(error).into()),
         };
         let mut effective_capabilities = infer_capability_requirements(&capability_request);
         let restoring = tag_resolved_digest
@@ -223,7 +221,7 @@ impl BrokerCore {
                     warn!(tenant = %tenant, regions = ?regions, "lease request denied: no worker in the requested regions");
                     self.metrics
                         .record_dispatch(tenant.as_str(), ProviderKind::Mock, "denied_no_worker_in_region");
-                    return Err(LeaseResponse::Denied(LeaseError::NoWorkerInRegion { regions }));
+                    return Err(LeaseResponse::Denied(LeaseError::NoWorkerInRegion { regions }).into());
                 }
                 Err(ProviderSelectionError::NoWorkerCanRestoreSnapshot(digest)) => {
                     self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -235,7 +233,7 @@ impl BrokerCore {
                     );
                     self.metrics
                         .record_dispatch(tenant.as_str(), ProviderKind::Mock, "denied_no_restore");
-                    return Err(LeaseResponse::Denied(LeaseError::NoWorkerCanRestoreSnapshot { digest }));
+                    return Err(LeaseResponse::Denied(LeaseError::NoWorkerCanRestoreSnapshot { digest }).into());
                 }
                 Err(ProviderSelectionError::NoWorkerSatisfiesCapabilities(requirements)) => {
                     self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -246,9 +244,9 @@ impl BrokerCore {
                     );
                     self.metrics
                         .record_dispatch(tenant.as_str(), ProviderKind::Mock, "denied_capabilities");
-                    return Err(LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
-                        requirements: Box::new(requirements),
-                    }));
+                    return Err(
+                        LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements }).into(),
+                    );
                 }
                 Err(ProviderSelectionError::NoProviderAvailable) => {
                     self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -256,7 +254,7 @@ impl BrokerCore {
                     warn!(tenant = %tenant, "lease request denied: no worker available for any preferred provider");
                     self.metrics
                         .record_dispatch(tenant.as_str(), ProviderKind::Mock, "denied_no_worker");
-                    return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable));
+                    return Err(LeaseResponse::Denied(LeaseError::NoProviderAvailable).into());
                 }
             }
         } else {
