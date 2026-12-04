@@ -148,7 +148,12 @@ impl PrivateConnection for NativePrivateConnection {
                     ));
                 }
                 Ok(count) => filled += count,
-                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) =>
+                {
                     yield_once().await
                 }
                 Err(error) => return Err(PrivateListenerError::Failed(error.to_string())),
@@ -171,7 +176,12 @@ impl PrivateConnection for NativePrivateConnection {
             match self.stream.read(&mut buffer) {
                 Ok(0) => return Ok(Received::Closed),
                 Ok(count) => return Ok(Received::Bytes(buffer[..count].to_vec())),
-                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) =>
+                {
                     yield_once().await;
                     if Instant::now() >= deadline {
                         return Ok(Received::TimedOut);
