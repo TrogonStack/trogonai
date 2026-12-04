@@ -73,9 +73,6 @@ fn source_only_changes_invalidate_trap_and_recovery_artifacts() {
         std::fs::create_dir_all(root.0.join("wit")).unwrap();
         std::fs::write(root.0.join("wit/world.wit"), b"package test:fixture; world tool {}").unwrap();
         std::fs::create_dir_all(root.0.join(guest).join("src")).unwrap();
-        for directory in support::shared_source_directories(named) {
-            std::fs::create_dir_all(root.0.join(directory)).unwrap();
-        }
         let source = root.0.join(guest).join("src/lib.rs");
         std::fs::write(&source, b"fn guest() { before(); }").unwrap();
         std::fs::write(root.0.join("Cargo.toml"), b"[workspace]\n").unwrap();
@@ -91,7 +88,8 @@ fn source_only_changes_invalidate_trap_and_recovery_artifacts() {
         let record = serde_json::json!({
             "artifacts": {(named): digest},
             "wit_sha256": support::wit_tree_sha256_at(&root.0),
-            "source_inputs": {(named): support::component_source_inputs(&root.0, named).unwrap()},
+            "source_roots": {(named): [guest]},
+            "source_inputs": {(named): support::source_record(&root.0, &[guest], &["Cargo.toml", "Cargo.lock"])},
         });
         std::fs::write(root.0.join("provenance.json"), serde_json::to_vec(&record).unwrap()).unwrap();
         support::verify_provenance_at(&artifact, named, &root.0);
@@ -101,6 +99,13 @@ fn source_only_changes_invalidate_trap_and_recovery_artifacts() {
             "source-only change must invalidate {named} with unchanged artifact and WIT",
         );
         std::fs::write(&source, b"fn guest() { before(); }").unwrap();
+        let added = root.0.join(guest).join("src/added.rs");
+        std::fs::write(&added, b"fn added() {}").unwrap();
+        assert!(
+            std::panic::catch_unwind(|| support::verify_provenance_at(&artifact, named, &root.0)).is_err(),
+            "a file added to the guest must invalidate {named}",
+        );
+        std::fs::remove_file(added).unwrap();
         std::fs::write(root.0.join("Cargo.lock"), b"version = 4\n# changed\n").unwrap();
         assert!(
             std::panic::catch_unwind(|| { support::verify_provenance_at(&artifact, named, &root.0) }).is_err(),
@@ -217,10 +222,23 @@ fn core_embed_and_terminal_refuse_changed_shared_source_inputs() {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
+        let roots: Vec<&str> = directories.iter().copied().chain([guest, "wasm-shared"]).collect();
+        // The producer records every component task for every artifact.
+        let files = [
+            "Cargo.toml",
+            "Cargo.lock",
+            "../.config/mise/tasks/harness/components",
+            "../.config/mise/tasks/harness/components-build",
+            "../.config/mise/tasks/harness/component-provenance",
+            "../.config/mise/tasks/harness/component-core",
+            "../.config/mise/tasks/harness/component-embed",
+            "../.config/mise/tasks/harness/component-term",
+        ];
         let record = serde_json::json!({
             "artifacts": {(named): digest},
             "wit_sha256": support::wit_tree_sha256_at(&root.0),
-            "source_inputs": {(named): support::component_source_inputs(&root.0, named).unwrap_or_default()},
+            "source_roots": {(named): roots},
+            "source_inputs": {(named): support::source_record(&root.0, &roots, &files)},
         });
         let record_path = root.0.join("provenance.json");
         std::fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
@@ -239,6 +257,15 @@ fn core_embed_and_terminal_refuse_changed_shared_source_inputs() {
             );
             assert_eq!(std::fs::read(&artifact).unwrap(), artifact_bytes);
             std::fs::write(root.0.join(&changed), before).unwrap();
+        }
+        for directory in &directories {
+            let added = root.0.join(directory).join("src/added.rs");
+            std::fs::write(&added, before).unwrap();
+            assert!(
+                std::panic::catch_unwind(|| support::verify_provenance_at(&artifact, named, &root.0)).is_err(),
+                "a file added to {directory} must refuse stale {named}",
+            );
+            std::fs::remove_file(added).unwrap();
         }
         for task in [
             "component-provenance",
@@ -288,7 +315,10 @@ fn bound_durable_provenance_fixture() -> (TempRoot, PathBuf, serde_json::Value) 
             .join("rsworkspace"),
     );
     let inputs: &[(&str, &[u8])] = &[
-        ("Cargo.toml", b"[workspace]\n"),
+        (
+            "Cargo.toml",
+            b"[workspace]\nmembers = [\"crates/harness/*\"]\nresolver = \"3\"\n",
+        ),
         ("Cargo.lock", b"version = 4\n"),
         (".cargo/config.toml", b"[net]\noffline = true\n"),
         (
@@ -307,9 +337,28 @@ fn bound_durable_provenance_fixture() -> (TempRoot, PathBuf, serde_json::Value) 
             "../.config/mise/tasks/harness/component-durable-bound-embed",
             b"bound fixture producer\n",
         ),
+        // Real manifests: the producer asks Cargo for the guest's path
+        // dependencies. Nothing lists tool-text; the producer must find it
+        // through acp.
         (
             "crates/harness/trogonai-harness-core-component/Cargo.toml",
-            b"[package]\nname = 'fixture'\n",
+            b"[package]\nname = \"trogonai-harness-core-component\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\
+              [dependencies]\ntrogonai-harness-acp = { path = \"../trogonai-harness-acp\" }\n\
+              [package.metadata.wasm-guest.artifacts]\ntrogonai-durable-bound-embed = {}\n",
+        ),
+        (
+            "crates/harness/trogonai-harness-acp/Cargo.toml",
+            b"[package]\nname = \"trogonai-harness-acp\"\nversion = \"0.0.1\"\nedition = \"2024\"\n\
+              [lib]\npath = \"src/provider.rs\"\n\
+              [dependencies]\ntrogonai-harness-tool-text = { path = \"../trogonai-harness-tool-text\" }\n",
+        ),
+        (
+            "crates/harness/trogonai-harness-tool-text/Cargo.toml",
+            b"[package]\nname = \"trogonai-harness-tool-text\"\nversion = \"0.0.1\"\nedition = \"2024\"\n",
+        ),
+        (
+            "crates/harness/trogonai-harness-tool-text/src/lib.rs",
+            b"fn text() { before(); }\n",
         ),
         (
             "crates/harness/trogonai-harness-core-component/src/lib.rs",
@@ -322,20 +371,27 @@ fn bound_durable_provenance_fixture() -> (TempRoot, PathBuf, serde_json::Value) 
         ("wasm-shared/context_adapter.rs", b"fn adapter() { before(); }\n"),
         ("wasm-shared/wasi_clock.rs", b"fn clock() { before(); }\n"),
     ];
-    let mut sources = serde_json::Map::new();
     for (relative, bytes) in inputs {
         let path = root.0.join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, bytes).unwrap();
-        sources.insert(
-            (*relative).to_owned(),
-            serde_json::Value::String(ContentHash::of(bytes).to_string()),
-        );
     }
     let named = "trogonai-durable-bound-embed.wasm";
-    for directory in support::shared_source_directories(named) {
-        std::fs::create_dir_all(root.0.join(directory)).unwrap();
-    }
+    let roots = [
+        "crates/harness/trogonai-harness-acp",
+        "crates/harness/trogonai-harness-core-component",
+        "crates/harness/trogonai-harness-tool-text",
+        "wasm-shared",
+        ".cargo",
+    ];
+    let files = [
+        "Cargo.toml",
+        "Cargo.lock",
+        "../.config/mise/tasks/harness/components",
+        "../.config/mise/tasks/harness/components-build",
+        "../.config/mise/tasks/harness/component-provenance",
+        "../.config/mise/tasks/harness/component-durable-bound-embed",
+    ];
     std::fs::create_dir_all(root.0.join("wit")).unwrap();
     std::fs::write(root.0.join("wit/world.wit"), b"package test:fixture; world bound {}\n").unwrap();
     let artifact = root.0.join(named);
@@ -344,7 +400,8 @@ fn bound_durable_provenance_fixture() -> (TempRoot, PathBuf, serde_json::Value) 
     let record = serde_json::json!({
         "artifacts": {(named): ContentHash::of(bytes).to_string()},
         "wit_sha256": support::wit_tree_sha256_at(&root.0),
-        "source_inputs": {(named): sources},
+        "source_roots": {(named): roots},
+        "source_inputs": {(named): support::source_record(&root.0, &roots, &files)},
     });
     std::fs::write(root.0.join("provenance.json"), serde_json::to_vec(&record).unwrap()).unwrap();
     support::verify_provenance_at(&artifact, named, &root.0);
@@ -421,6 +478,7 @@ fn ignored_sources_fixture_locks_keep_freshness_guards() {
     let required = [
         "crates/harness/trogonai-harness-core-component/src/lib.rs".to_owned(),
         "crates/harness/trogonai-harness-acp/src/provider.rs".to_owned(),
+        "crates/harness/trogonai-harness-tool-text/src/lib.rs".to_owned(),
         "wasm-shared/context_adapter.rs".to_owned(),
         "../.config/mise/tasks/harness/component-durable-bound-embed".to_owned(),
         "../.config/mise/tasks/harness/component-provenance".to_owned(),
