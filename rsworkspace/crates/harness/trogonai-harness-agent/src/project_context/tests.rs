@@ -346,6 +346,15 @@ fn rules_beyond_the_total_limit_keep_the_global_one_and_the_nearest_one() {
     }));
     let context = structured.context;
 
+    assert!(
+        structured
+            .omissions
+            .iter()
+            .any(|omission| omission.source == "/home/dev/repo/AGENTS.md"
+                && omission.reason == OmissionReason::TotalLimit),
+        "the rule left out is recorded, for telemetry: {:?}",
+        structured.omissions
+    );
     let content = context.content.expect("rules were found");
     assert!(content.contains(&"g".repeat(400)), "the global rule stays");
     assert!(content.contains(&"c".repeat(400)), "the nearest rule stays");
@@ -543,3 +552,5 @@ fn a_run_nobody_is_watching_is_told_to_state_a_blocker_rather_than_ask() {
     assert_eq!(interactive[1], permission_mode_context(PermissionMode::Ask));
     assert_eq!(interactive.len(), 2);
 }
+
+mod rule_reports_tests;

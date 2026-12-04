@@ -317,6 +317,14 @@ pub async fn open_turn<'a>(
         }
     };
 
+    if context_enabled && let Some(telemetry) = seams.telemetry {
+        telemetry.context_rules(
+            &job.context_snapshot.rule_reports,
+            trogonai_harness_telemetry::ContextRuleLoadReason::TurnStart,
+            seams.context,
+        );
+    }
+
     Ok(TurnOpened::Ready(Box::new(ReadyTurn {
         opening: opened,
         state,

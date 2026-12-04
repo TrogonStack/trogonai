@@ -57,7 +57,7 @@ pub struct Span {
     pub status: StatusCode,
 }
 
-fn scope_attributes(scope: &Scope, attributes: &mut Vec<Attribute>) {
+pub(crate) fn scope_attributes(scope: &Scope, attributes: &mut Vec<Attribute>) {
     if let Some(session) = &scope.session {
         attributes.push(Attribute::str(names::GEN_AI_CONVERSATION_ID, session.clone()));
     }

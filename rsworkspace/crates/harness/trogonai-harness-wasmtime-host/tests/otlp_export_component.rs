@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use prost::Message;
@@ -21,8 +22,9 @@ use trogonai_harness_host_native::otlp_export::types::ExportError;
 use trogonai_harness_host_native::otlp_export::{ExporterConfig, OtlpExport, OtlpExporterComponent, exporter_engine};
 use trogonai_harness_telemetry::TelemetrySink;
 use trogonai_harness_telemetry::{
-    ModelCallRecord, ModelPurpose, SpanMint, SpanPosition, TelemetryRecord, TelemetryScope, ToolCallRecord, ToolKind,
-    ToolOutcome, TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleRecord, ContextRuleScope, ModelCallRecord, ModelPurpose,
+    SpanMint, SpanPosition, TelemetryRecord, TelemetryScope, ToolCallRecord, ToolKind, ToolOutcome, TurnFinishedRecord,
+    TurnOutcome, TurnStartedRecord,
 };
 use trogonai_harness_types::{ProviderUsage, SessionId, ToolCallId, ToolName};
 
@@ -126,6 +128,7 @@ fn config(collector: &Collector) -> ExporterConfig {
     ExporterConfig {
         traces_endpoint: Some(collector.url("/v1/traces")),
         metrics_endpoint: Some(collector.url("/v1/metrics")),
+        logs_endpoint: None,
         headers: Vec::new(),
         timeout: Duration::from_secs(10),
         resource: vec![("service.name".to_owned(), "exporter-under-test".to_owned())],
@@ -291,6 +294,51 @@ async fn a_turn_reaches_the_collector_as_two_protobuf_posts() -> Result<(), Box<
     assert!(names.contains(&"gen_ai.client.operation.duration".to_owned()));
     assert!(names.contains(&"gen_ai.client.inference.usage.input_tokens".to_owned()));
     assert!(names.contains(&"gen_ai.execute_tool.duration".to_owned()));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn an_instruction_file_reaches_the_collector_as_a_log_record_under_its_turn()
+-> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(Vec::new()).await;
+    let (mut exporter, _ticker) = loaded(&ExporterConfig {
+        logs_endpoint: Some(collector.url("/v1/logs")),
+        ..config(&collector)
+    })
+    .await;
+    let (started, _) = turn();
+    let rule = TelemetryRecord::ContextRule(ContextRuleRecord {
+        within: started.span.context,
+        scope: scope(),
+        at: started.started_at,
+        path: "AGENTS.md".to_owned(),
+        rule_scope: Some(ContextRuleScope::Workspace),
+        load_reason: ContextRuleLoadReason::TurnStart,
+        action: ContextRuleAction::Loaded {
+            bytes: 30,
+            revision: "ab".repeat(32),
+        },
+    });
+
+    let report = exporter.send(&[rule]).await?.expect("the export is accepted");
+
+    assert_eq!(report.log_records_sent, 1);
+    let received = collector.received();
+    let logs = received
+        .iter()
+        .find(|request| request.path == "/v1/logs")
+        .expect("a logs request");
+    let decoded = ExportLogsServiceRequest::decode(logs.body.as_slice())?;
+    let record = &decoded.resource_logs[0].scope_logs[0].log_records[0];
+    assert_eq!(record.event_name, "trogonai.context.rule");
+    assert_eq!(record.span_id, started.span.context.span_id.to_bytes().to_vec());
+    assert!(
+        record
+            .attributes
+            .iter()
+            .any(|pair| pair.key == "trogonai.context.rule.path")
+    );
     Ok(())
 }
 

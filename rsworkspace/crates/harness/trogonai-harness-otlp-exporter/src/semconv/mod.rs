@@ -15,6 +15,66 @@ pub const TROGONAI_ATTEMPT: &str = "trogonai.attempt";
 /// What the provider reported billing for a request, in millionths of a US dollar.
 pub const TROGONAI_BILLED_USD_MICROS: &str = "trogonai.billed_usd_micros";
 
+/// What became of an instruction file.
+pub const TROGONAI_CONTEXT_RULE_ACTION: &str = "trogonai.context.rule.action";
+/// `trogonai.context.rule.action`: Shown to the model whole.
+pub const TROGONAI_CONTEXT_RULE_ACTION_LOADED: &str = "loaded";
+/// `trogonai.context.rule.action`: Shown to the model cut short.
+pub const TROGONAI_CONTEXT_RULE_ACTION_TRUNCATED: &str = "truncated";
+/// `trogonai.context.rule.action`: Not shown.
+pub const TROGONAI_CONTEXT_RULE_ACTION_OMITTED: &str = "omitted";
+
+/// The bytes of an instruction file's own text shown to the model, without the markup around it.
+pub const TROGONAI_CONTEXT_RULE_BYTES: &str = "trogonai.context.rule.bytes";
+
+/// Why an instruction file was looked for.
+pub const TROGONAI_CONTEXT_RULE_LOAD_REASON: &str = "trogonai.context.rule.load_reason";
+/// `trogonai.context.rule.load_reason`: The context gathered before the turn's first request.
+pub const TROGONAI_CONTEXT_RULE_LOAD_REASON_TURN_START: &str = "turn_start";
+/// `trogonai.context.rule.load_reason`: A tool call was about a path under the file's directory.
+pub const TROGONAI_CONTEXT_RULE_LOAD_REASON_TOOL_TARGET: &str = "tool_target";
+
+/// The bytes an instruction file held before it was cut short.
+pub const TROGONAI_CONTEXT_RULE_OBSERVED_BYTES: &str = "trogonai.context.rule.observed_bytes";
+
+/// Why an instruction file was left out.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON: &str = "trogonai.context.rule.omission_reason";
+/// `trogonai.context.rule.omission_reason`: The host would not say where home is.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_HOME_UNAVAILABLE: &str = "home_unavailable";
+/// `trogonai.context.rule.omission_reason`: The project is not below home, so the global rules do not reach it.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_HOME_OUTSIDE_WORKSPACE: &str = "home_outside_workspace";
+/// `trogonai.context.rule.omission_reason`: The path resolved somewhere the runtime will not read.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_UNSAFE_TARGET: &str = "unsafe_target";
+/// `trogonai.context.rule.omission_reason`: The file would not read.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_UNREADABLE: &str = "unreadable";
+/// `trogonai.context.rule.omission_reason`: The file is longer than one may be.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_OVERSIZED: &str = "oversized";
+/// `trogonai.context.rule.omission_reason`: The entry is not a plain file.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_NON_REGULAR: &str = "non_regular";
+/// `trogonai.context.rule.omission_reason`: The entry is a symlink, which the runtime does not follow for rules.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_SYMLINK: &str = "symlink";
+/// `trogonai.context.rule.omission_reason`: There were more candidates than may be selected.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_SELECTION_CAP: &str = "selection_cap";
+/// `trogonai.context.rule.omission_reason`: The rendered instructions were longer than the total byte budget.
+pub const TROGONAI_CONTEXT_RULE_OMISSION_REASON_TOTAL_LIMIT: &str = "total_limit";
+
+/// A project instruction file, relative to the workspace, `~/` under home or `../` above the workspace; never absolute.
+pub const TROGONAI_CONTEXT_RULE_PATH: &str = "trogonai.context.rule.path";
+
+/// The SHA-256 of the instruction file as admitted, as lowercase hex, naming the version the model saw.
+pub const TROGONAI_CONTEXT_RULE_REVISION: &str = "trogonai.context.rule.revision";
+
+/// Which rules an instruction file holds.
+pub const TROGONAI_CONTEXT_RULE_SCOPE: &str = "trogonai.context.rule.scope";
+/// `trogonai.context.rule.scope`: The user's own rules, for every project.
+pub const TROGONAI_CONTEXT_RULE_SCOPE_GLOBAL: &str = "global";
+/// `trogonai.context.rule.scope`: Rules in a directory above the workspace.
+pub const TROGONAI_CONTEXT_RULE_SCOPE_ANCESTOR: &str = "ancestor";
+/// `trogonai.context.rule.scope`: The workspace's own rules.
+pub const TROGONAI_CONTEXT_RULE_SCOPE_WORKSPACE: &str = "workspace";
+/// `trogonai.context.rule.scope`: Rules in a directory inside the workspace, applying below it.
+pub const TROGONAI_CONTEXT_RULE_SCOPE_SUBTREE: &str = "subtree";
+
 /// Why a model request was made.
 pub const TROGONAI_MODEL_PURPOSE: &str = "trogonai.model.purpose";
 /// `trogonai.model.purpose`: The conversation itself.
@@ -241,6 +301,9 @@ pub const METRIC_TROGONAI_INFERENCE_UNREPORTED_USAGE_BRIEF: &str =
     "Model requests whose usage the provider did not report.";
 
 // Events.
+
+/// A project instruction file was shown to the model, cut short, or left out. Emitted as a log record under the turn's span; never carries the file's text.
+pub const EVENT_TROGONAI_CONTEXT_RULE: &str = "trogonai.context.rule";
 
 /// Marks when a model request's first output arrived, the latency a person feels.
 pub const EVENT_TROGONAI_FIRST_OUTPUT: &str = "trogonai.first_output";

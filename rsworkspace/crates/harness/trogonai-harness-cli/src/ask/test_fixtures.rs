@@ -936,6 +936,7 @@ impl trogonai_harness_agent::context_contract::ContextProvider for TestContextRe
                 });
         self.targets_match.store(matches, Ordering::SeqCst);
         ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: vec![trogonai_harness_types::context_note::ContextSourceStamp {
                 source: "/workspace/AGENTS.md".to_owned(),

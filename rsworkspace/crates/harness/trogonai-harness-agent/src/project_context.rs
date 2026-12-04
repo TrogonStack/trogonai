@@ -35,6 +35,7 @@ use crate::context_contract::{
     Interactivity, LaterContextInput, OmissionReason, ProviderContext, ProviderLimits, StaticContextInput,
     TransientContextInput,
 };
+use crate::context_rule_report::reports;
 use crate::runtime_context::{
     append_focused_verification_context, append_static, append_workspace_access_context, permission_mode_context,
 };
@@ -113,6 +114,8 @@ struct RenderedRule {
     observed_bytes: usize,
     /// Rule-body bytes included before markup.
     included_bytes: usize,
+    /// Whether the per-file cap cut it, as the marker the model sees says.
+    truncated: bool,
 }
 
 struct CappedInstructions {
@@ -146,6 +149,9 @@ pub struct IncludedInstructionMetadata {
     pub start_byte: usize,
     /// End byte in the exact model-visible selection.
     pub end_byte: usize,
+    /// Bytes of the file's own text in the section, without the markup
+    /// around it.
+    pub included_bytes: usize,
 }
 
 /// One source whose body was bounded before delivery.
@@ -430,49 +436,27 @@ impl ContextProvider for DefaultContextProvider {
     }
 
     async fn gather_project_context(&self, input: &InitialContextInput<'_>) -> ProviderContext {
-        self.gather_structured(input).await.context
+        let gathered = self.gather_structured(input).await;
+        let rule_reports = reports(&gathered, None, input.workspace_root, self.home.as_deref());
+        ProviderContext {
+            rule_reports,
+            ..gathered.context
+        }
     }
 
     async fn select_applicable_project_context(&self, input: &LaterContextInput<'_>) -> ProviderContext {
         let mut gathered = self.select_structured(input).await;
-        let Some(text) = gathered.context.content.as_ref() else {
-            return gathered.context;
-        };
-        let retained: Vec<_> = gathered
-            .included
-            .iter()
-            .filter(|rule| {
-                let revision = trogonai_harness_types::hash::ContentHash::from_bytes(rule.content_revision);
-                !input
-                    .delivered_revisions
-                    .iter()
-                    .any(|stamp| stamp.source == rule.source && stamp.revision == revision)
-            })
-            .collect();
-        if !gathered.included.is_empty() && retained.is_empty() && gathered.omissions.is_empty() {
-            gathered.context.content = None;
-            gathered.context.source_stamps.clear();
-            gathered.context.delivered_sources.clear();
-            return gathered.context;
+        drop_already_delivered(&mut gathered, input);
+        let rule_reports = reports(
+            &gathered,
+            Some(&gathered.context.delivered_sources),
+            input.workspace_root,
+            self.home.as_deref(),
+        );
+        ProviderContext {
+            rule_reports,
+            ..gathered.context
         }
-        if retained.len() != gathered.included.len() {
-            gathered.context.content = Some(
-                retained
-                    .iter()
-                    .map(|rule| &text[rule.start_byte..rule.end_byte])
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-            gathered
-                .context
-                .source_stamps
-                .retain(|stamp| retained.iter().any(|rule| rule.source == stamp.source));
-            gathered
-                .context
-                .delivered_sources
-                .retain(|source| retained.iter().any(|rule| rule.source == *source));
-        }
-        gathered.context
     }
 
     fn append_static(&self, input: &StaticContextInput<'_>, messages: &mut Vec<Message>) {
@@ -513,6 +497,54 @@ impl ContextProvider for DefaultContextProvider {
             });
         }
         append_focused_verification_context(input.tracker, messages);
+    }
+}
+
+/// Leaves out of a later selection the rules the turn has already been shown,
+/// keeping the selection whole when it carries omissions to report.
+fn drop_already_delivered(gathered: &mut StructuredProviderContext, input: &LaterContextInput<'_>) {
+    let Some(text) = gathered.context.content.as_ref() else {
+        return;
+    };
+    let retained: Vec<_> = gathered
+        .included
+        .iter()
+        .filter(|rule| {
+            let revision = trogonai_harness_types::hash::ContentHash::from_bytes(rule.content_revision);
+            !input
+                .delivered_revisions
+                .iter()
+                .any(|stamp| stamp.source == rule.source && stamp.revision == revision)
+        })
+        .collect();
+    // A rule dropped for the total limit is recorded for telemetry only; the
+    // limit marker already told the model, so it is nothing new to deliver.
+    let nothing_new_left_out = gathered
+        .omissions
+        .iter()
+        .all(|omission| omission.reason == OmissionReason::TotalLimit);
+    if !gathered.included.is_empty() && retained.is_empty() && nothing_new_left_out {
+        gathered.context.content = None;
+        gathered.context.source_stamps.clear();
+        gathered.context.delivered_sources.clear();
+        return;
+    }
+    if retained.len() != gathered.included.len() {
+        gathered.context.content = Some(
+            retained
+                .iter()
+                .map(|rule| &text[rule.start_byte..rule.end_byte])
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        gathered
+            .context
+            .source_stamps
+            .retain(|stamp| retained.iter().any(|rule| rule.source == stamp.source));
+        gathered
+            .context
+            .delivered_sources
+            .retain(|source| retained.iter().any(|rule| rule.source == *source));
     }
 }
 
@@ -642,7 +674,13 @@ async fn select_project_context(
     if let Some(rule) = &global_rule {
         let start = out.len();
         append_section_from(&mut out, "global-rules", &rule.source, &rule.body);
-        append_project_instruction_limit_marker(&mut out, &mut scratch, &rule.source, rule.observed_bytes, file_limit);
+        let truncated = append_project_instruction_limit_marker(
+            &mut out,
+            &mut scratch,
+            &rule.source,
+            rule.observed_bytes,
+            file_limit,
+        );
         rendered_rules.push(RenderedRule {
             source: rule.source.clone(),
             start,
@@ -651,6 +689,7 @@ async fn select_project_context(
             scope: InstructionScopeMetadata::Global,
             observed_bytes: rule.observed_bytes,
             included_bytes: rule.body.len(),
+            truncated,
         });
     }
     for candidate in selected
@@ -662,7 +701,13 @@ async fn select_project_context(
     if let Some(rule) = &project_rule {
         let start = out.len();
         append_section_from(&mut out, "project-rules", &rule.source, &rule.body);
-        append_project_instruction_limit_marker(&mut out, &mut scratch, &rule.source, rule.observed_bytes, file_limit);
+        let truncated = append_project_instruction_limit_marker(
+            &mut out,
+            &mut scratch,
+            &rule.source,
+            rule.observed_bytes,
+            file_limit,
+        );
         rendered_rules.push(RenderedRule {
             source: rule.source.clone(),
             start,
@@ -671,6 +716,7 @@ async fn select_project_context(
             scope: InstructionScopeMetadata::Workspace,
             observed_bytes: rule.observed_bytes,
             included_bytes: rule.body.len(),
+            truncated,
         });
     }
     for candidate in selected
@@ -710,12 +756,14 @@ async fn select_project_context(
                 content_revision: Sha256::digest(&text.as_bytes()[rule.start..rule.end]).into(),
                 start_byte: rule.start,
                 end_byte: rule.end,
+                included_bytes: rule.included_bytes,
             })
             .collect()
     });
     let truncations = retained_rules
         .iter()
-        .filter(|rule| rule.observed_bytes > rule.included_bytes)
+        // A body only trimmed of surrounding whitespace was not cut short.
+        .filter(|rule| rule.truncated)
         .map(|rule| InstructionTruncationMetadata {
             source: rule.source.clone(),
             observed_bytes: rule.observed_bytes,
@@ -725,6 +773,7 @@ async fn select_project_context(
 
     StructuredProviderContext {
         context: ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: included
                 .iter()
@@ -758,7 +807,8 @@ fn render_scoped_candidate(
     let body = candidate.body.as_deref().expect("a selected candidate has been read");
     let start = out.len();
     append_scoped_section_from(out, &candidate.source, &candidate.scope, body);
-    append_project_instruction_limit_marker(out, scratch, &candidate.source, candidate.observed_bytes, limit);
+    let truncated =
+        append_project_instruction_limit_marker(out, scratch, &candidate.source, candidate.observed_bytes, limit);
     rendered_rules.push(RenderedRule {
         source: candidate.source.clone(),
         start,
@@ -772,6 +822,7 @@ fn render_scoped_candidate(
         },
         observed_bytes: candidate.observed_bytes,
         included_bytes: body.len(),
+        truncated,
     });
 }
 
@@ -1324,16 +1375,16 @@ fn write_omission_repair(out: &mut String, reason: OmissionReason) {
     }
 }
 
-/// Says a rule file was longer than one rule file may be.
+/// Says a rule file was longer than one rule file may be, and whether it was.
 fn append_project_instruction_limit_marker(
     out: &mut String,
     scratch: &mut SelectionScratch,
     source: &str,
     observed_bytes: usize,
     limit: Resolved,
-) {
+) -> bool {
     if observed_bytes <= limit.effective_bytes() {
-        return;
+        return false;
     }
     if !out.is_empty() {
         out.push_str("\n\n");
@@ -1357,6 +1408,7 @@ fn append_project_instruction_limit_marker(
     )
     .expect(WRITE_INTO_STRING_CANNOT_FAIL);
     scratch.notices.push(notice);
+    true
 }
 
 /// Drops whole rules until the rendered instructions fit.
@@ -1421,6 +1473,14 @@ fn cap_project_instructions_total(
         }
         write!(omitted_names, "{}", ModelScalar::encode(&rule.source)).expect(WRITE_INTO_STRING_CANNOT_FAIL);
         omitted_count += 1;
+        // The marker and the notice below already tell the model and the
+        // person; this keeps the record for telemetry.
+        if scratch.omissions.len() < RETAINED_OMISSION_COUNT {
+            scratch.omissions.push(ContextOmissionInput {
+                source: rule.source.clone(),
+                reason: OmissionReason::TotalLimit,
+            });
+        }
     }
 
     let mut capped = String::new();

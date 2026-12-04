@@ -16,6 +16,7 @@ use trogonai_harness_host::{Environment, Host};
 use trogonai_harness_workspace::{GitReader, HeadRef, WorktreeState};
 
 use crate::core::trogonstack::trogonai_context::workspace_context as wit;
+use trogonai_harness_agent::context_rule_report::relative_path;
 use trogonai_harness_agent::project_context::InstructionScopeMetadata;
 
 mod constants;
@@ -376,6 +377,7 @@ impl ContextService {
                 .iter()
                 .map(|omission| {
                     omission_to_wit(
+                        active,
                         omission,
                         if selection.upstream_omissions.contains(&omission.source) {
                             wit::DiagnosticOrigin::Upstream
@@ -645,6 +647,7 @@ fn included_to_wit(
             start_byte: included.start_byte as u64,
             end_byte: included.end_byte as u64,
         },
+        included_bytes: included.included_bytes as u64,
     }
 }
 
@@ -691,16 +694,20 @@ fn bind_prior_stamps(
 }
 
 fn safe_source(active: &ActiveContextService, source: &str) -> wit::InstructionSource {
-    let label = Path::new(source)
-        .strip_prefix(&active.workspace_root)
-        .ok()
-        .map(|path| path.to_string_lossy().into_owned())
-        .filter(|path| !path.is_empty())
-        .unwrap_or_else(|| "profile/AGENTS.md".to_owned());
     wit::InstructionSource {
         id: source_id(source),
-        label: bounded_label(&label),
+        label: safe_label(active, source),
     }
+}
+
+/// `source` as the guest may see it: relative to the workspace, `~/` under
+/// home, `../` above the workspace, or only its name.
+fn safe_label(active: &ActiveContextService, source: &str) -> String {
+    bounded_label(&relative_path(
+        source,
+        &active.workspace_root,
+        Some(active.workspace.home.as_str()).filter(|home| !home.is_empty()),
+    ))
 }
 
 fn source_id(source: &str) -> String {
@@ -710,7 +717,11 @@ fn source_id(source: &str) -> String {
     trogonai_harness_types::hex::encode(&digest.finalize())
 }
 
-fn omission_to_wit(omission: &ContextOmissionInput, origin: wit::DiagnosticOrigin) -> wit::InstructionOmission {
+fn omission_to_wit(
+    active: &ActiveContextService,
+    omission: &ContextOmissionInput,
+    origin: wit::DiagnosticOrigin,
+) -> wit::InstructionOmission {
     let reason = match omission.reason {
         OmissionReason::HomeUnavailable => wit::OmissionReason::HomeUnavailable,
         OmissionReason::HomeOutsideWorkspace => wit::OmissionReason::WorkspaceOutsideHome,
@@ -728,7 +739,9 @@ fn omission_to_wit(omission: &ContextOmissionInput, origin: wit::DiagnosticOrigi
     wit::InstructionOmission {
         source: wit::InstructionSource {
             id: trogonai_harness_types::hex::encode(&digest.finalize()),
-            label: bounded_label(&omission.source),
+            // The guest has no use for the machine's layout, and a path it
+            // was not given cannot leak.
+            label: safe_label(active, &omission.source),
         },
         reason,
         origin,

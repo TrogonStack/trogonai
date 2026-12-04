@@ -44,6 +44,7 @@ pub mod context_compaction_transaction;
 pub mod context_contract;
 pub mod context_gate;
 pub mod context_overflow_retry;
+pub mod context_rule_report;
 pub mod contract_gate;
 pub mod credential_renewal;
 pub mod diagnostics;
