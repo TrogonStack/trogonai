@@ -287,7 +287,7 @@ fn execution_result_from_dispatch(outcome: DispatchOutcome) -> ToolExecutionResu
             command_result_json,
             network_calls,
             model_content_kind,
-            loaded_skill,
+            skill,
         } = *observations;
         result.command_result_json = command_result_json;
         result.inner_usage = usage;
@@ -295,7 +295,7 @@ fn execution_result_from_dispatch(outcome: DispatchOutcome) -> ToolExecutionResu
         result.web_fetch_completion = web_fetch;
         result.network_calls = network_calls;
         result.model_content_kind = model_content_kind;
-        result.loaded_skill = loaded_skill;
+        result.skill = skill;
         result.selected_dynamic_tool = selected_dynamic_tool.map(|selected| SelectedDynamicTool {
             name: selected.name.as_str().to_owned(),
             schema_json: selected.schema_json,

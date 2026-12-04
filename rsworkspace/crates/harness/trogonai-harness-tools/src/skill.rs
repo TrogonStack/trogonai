@@ -13,12 +13,13 @@ use trogonai_harness_contracts::{
 use trogonai_harness_host::{FileSystem, Tracer};
 use trogonai_harness_skills::{
     CallPreparation, Catalog, ExecuteOutput, LoadEnv, PreparedSkill, RootPolicy, SharedSymlinkAuthorities, Skill,
-    SkillDiagnostic, SkillExecution, SkillLoadLog, SkillLocationError, SkillLocations, SkillName, SkillRequest,
-    load_skill, load_visible_skills_with_authorities, load_whole_by_location, prepare_identity, resource_path_or_main,
+    SkillDiagnostic, SkillExecution, SkillLoadLog, SkillLocationError, SkillLocations, SkillRequest, load_skill,
+    load_visible_skills_with_authorities, load_whole_by_location, prepare_identity, resource_path_or_main,
     trace_diagnostics,
 };
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_types::ToolActivityKind;
+use trogonai_harness_types::skill_use::SkillUse;
 
 mod constants;
 use constants::{MANAGED_SKILLS_SUFFIX, SKILL_DESCRIPTION};
@@ -403,7 +404,7 @@ impl SkillTool {
         input: &SkillArguments,
         resolved: Option<&PreparedSkill>,
         retained: Option<&RetainedSkillCatalog<'_>>,
-    ) -> Result<(SkillExecution, Option<SkillName>), ToolError> {
+    ) -> Result<(SkillExecution, Option<SkillUse>), ToolError> {
         if context.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
@@ -434,19 +435,16 @@ impl SkillTool {
             .load_selected(files, input, prepared, &context.cancel)
             .await
             .map_err(skill_resource_error_to_tool_error)?;
-        // Only a load of the skill itself is named for it. A read of one of
-        // its resources is the conventions' `read_skill_resource` refinement,
-        // whose span is not named for the skill alone.
-        let skill = input.resource.is_none().then(|| prepared.skill.name().clone());
+        let skill = trogonai_harness_skills::skill_use(prepared.skill.name().as_str(), input.resource.as_deref());
         Ok((execution, skill))
     }
 
-    /// The outcome of `execution`, naming `skill` when it loaded so telemetry
-    /// can report it as `gen_ai.skill.name`.
+    /// The outcome of `execution`, naming the `skill` it used so telemetry can
+    /// report it as `gen_ai.skill.name` and `gen_ai.skill.resource.name`.
     fn execution_to_outcome(
         &self,
         execution: SkillExecution,
-        skill: Option<SkillName>,
+        skill: Option<SkillUse>,
     ) -> Result<ToolOutcome, ToolError> {
         let mut notices = Vec::new();
         if let Some(notice) = execution.context_notice() {
@@ -475,7 +473,7 @@ impl SkillTool {
             outcome = outcome.as_complete_skill();
         }
         if let Some(skill) = skill {
-            outcome = outcome.loading_skill(skill.as_str());
+            outcome = outcome.using_skill(skill);
         }
         for notice in notices {
             outcome = outcome.noticing(notice);

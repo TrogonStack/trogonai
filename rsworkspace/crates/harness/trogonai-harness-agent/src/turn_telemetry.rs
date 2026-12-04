@@ -336,13 +336,13 @@ impl TurnTelemetry {
     /// refused call can pass more than one refusal on its way out, and it is
     /// still one call.
     ///
-    /// `skill` is the catalog name of the Agent Skill the call loaded, for a
-    /// call that loaded one.
+    /// `skill` is the Agent Skill the call loaded, or the resource of one it
+    /// read, for a call that used one.
     pub(crate) fn tool_finished(
         &self,
         call: &ToolCall,
         outcome: ToolOutcome,
-        skill: Option<&str>,
+        skill: Option<&trogonai_harness_types::skill_use::SkillUse>,
         context: TraceContext,
     ) {
         let now = self.clock.now();
@@ -367,7 +367,7 @@ impl TurnTelemetry {
             call_id: call.id.clone(),
             kind: tool_kind(call),
             outcome,
-            skill: skill.map(str::to_owned),
+            skill: skill.cloned(),
         }));
     }
 

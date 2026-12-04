@@ -156,6 +156,9 @@ pub const GEN_AI_RESPONSE_MODEL: &str = "gen_ai.response.model";
 /// The name of the [Agent Skill](https://agentskills.io/specification#skill-md-format).
 pub const GEN_AI_SKILL_NAME: &str = "gen_ai.skill.name";
 
+/// The skill-relative name of the resource (script, reference, or asset) being accessed or executed.
+pub const GEN_AI_SKILL_RESOURCE_NAME: &str = "gen_ai.skill.resource.name";
+
 /// The modality a token count covers.
 pub const GEN_AI_TOKEN_MODALITY: &str = "gen_ai.token.modality";
 /// `gen_ai.token.modality`: Text tokens; the one modality the harness writes, since it does not see modalities.

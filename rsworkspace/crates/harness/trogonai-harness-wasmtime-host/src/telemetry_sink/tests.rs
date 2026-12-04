@@ -1,6 +1,7 @@
 //! Unit tests.
 
 use super::*;
+use trogonai_harness_types::skill_use::SkillUse;
 
 fn span(span_id: u64, parent: Option<u64>) -> types::SpanPosition {
     types::SpanPosition {
@@ -27,7 +28,14 @@ fn tool_call(tool: &str) -> types::TelemetryRecord {
     skill_call(tool, None)
 }
 
-fn skill_call(tool: &str, skill: Option<&str>) -> types::TelemetryRecord {
+fn skill_use(name: &str, resource: Option<&str>) -> types::SkillUse {
+    types::SkillUse {
+        name: name.into(),
+        resource: resource.map(str::to_owned),
+    }
+}
+
+fn skill_call(tool: &str, skill: Option<types::SkillUse>) -> types::TelemetryRecord {
     types::TelemetryRecord::ToolCall(types::ToolCall {
         span: span(7, Some(5)),
         scope: scope(),
@@ -37,21 +45,50 @@ fn skill_call(tool: &str, skill: Option<&str>) -> types::TelemetryRecord {
         call_id: "call-1".into(),
         kind: types::ToolKind::Mcp,
         outcome: types::ToolOutcome::ToolFailed,
-        skill: skill.map(str::to_owned),
+        skill,
     })
 }
 
 #[test]
 fn a_skill_the_component_names_is_kept_only_when_a_skill_could_have_that_name() {
-    let loaded = |skill: &str| match record_in(skill_call("skill", Some(skill))) {
+    let loaded = |skill: &str| match record_in(skill_call("skill", Some(skill_use(skill, None)))) {
         Some(TelemetryRecord::ToolCall(call)) => call.skill,
         _ => panic!("a tool call record"),
     };
 
-    assert_eq!(loaded("code-review").as_deref(), Some("code-review"));
+    assert_eq!(loaded("code-review"), Some(SkillUse::loaded("code-review")));
     // A path names the machine it is on; the call is still reported, without it.
     assert_eq!(loaded("/home/dev/.trogonai-agent/skills/code-review"), None);
     assert_eq!(loaded(&"x".repeat(10_000)), None);
+}
+
+#[test]
+fn a_skill_resource_the_component_names_is_kept_only_when_it_is_inside_the_skill() {
+    let read = |resource: &str| match record_in(skill_call("skill", Some(skill_use("code-review", Some(resource))))) {
+        Some(TelemetryRecord::ToolCall(call)) => call.skill,
+        _ => panic!("a tool call record"),
+    };
+
+    assert_eq!(
+        read("references/review_policy.md"),
+        Some(SkillUse::reading("code-review", "references/review_policy.md"))
+    );
+    assert_eq!(
+        read("references\\review_policy.md"),
+        Some(SkillUse::reading("code-review", "references/review_policy.md")),
+        "one separator throughout, whichever the skill was written with"
+    );
+    // A host path, or one that climbs out of the skill, drops the whole report:
+    // the read reported under the skill's name alone would read as a load.
+    assert_eq!(read("/home/dev/.ssh/id_ed25519"), None);
+    assert_eq!(read("C:\\Users\\dev\\.ssh\\id_ed25519"), None);
+    assert_eq!(read("../other-skill/SKILL.md"), None);
+    assert_eq!(read("/"), None);
+    assert_eq!(
+        read(""),
+        Some(SkillUse::loaded("code-review")),
+        "an empty resource reads the skill's own file"
+    );
 }
 
 #[test]
