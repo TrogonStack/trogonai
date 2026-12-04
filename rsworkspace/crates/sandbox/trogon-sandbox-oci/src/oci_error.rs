@@ -83,13 +83,14 @@ impl From<OciDistributionError> for OciError {
 }
 
 impl OciError {
-    /// The error for a registry answer with HTTP status `code` that is not otherwise handled: `Unavailable` when the
-    /// registry may answer differently later, `RegistryRejected` otherwise.
+    /// The error for a registry answer with a non-success HTTP status `code`: `NotFound` for 404, `Unauthorized` for
+    /// 401 and 403, `Unavailable` when the registry may answer differently later, `RegistryRejected` otherwise.
     pub(crate) fn from_status(code: u16, message: String) -> Self {
-        if code >= 500 || code == 408 || code == 429 {
-            Self::Unavailable(message)
-        } else {
-            Self::RegistryRejected(message)
+        match code {
+            404 => Self::NotFound(OciDistributionError::ImageManifestNotFoundError(message)),
+            401 | 403 => Self::Unauthorized(OciDistributionError::AuthenticationFailure(message)),
+            408 | 429 | 500.. => Self::Unavailable(message),
+            _ => Self::RegistryRejected(message),
         }
     }
 

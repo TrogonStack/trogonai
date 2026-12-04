@@ -38,19 +38,17 @@ impl OciClient {
         }
         let body = response.text().await.unwrap_or_default();
         let snippet: String = body.chars().take(ERROR_BODY_SNIPPET_CHARS).collect();
-        Err(OciError::RegistryRejected(format!(
-            "delete manifest {} returned HTTP {}: {snippet}",
-            target.digest,
-            status.as_u16()
-        )))
+        let code = status.as_u16();
+        Err(OciError::from_status(
+            code,
+            format!("delete manifest {} returned HTTP {code}: {snippet}", target.digest),
+        ))
     }
 }
 
 fn request_error(error: reqwest::Error) -> OciError {
     if error.is_timeout() || error.is_connect() {
-        OciError::Network(oci_client::errors::OciDistributionError::IoError(
-            std::io::Error::other(error.without_url().to_string()),
-        ))
+        OciError::Unreachable(format!("delete request failed: {}", error.without_url()))
     } else {
         OciError::RegistryRejected(format!("delete request failed: {}", error.without_url()))
     }

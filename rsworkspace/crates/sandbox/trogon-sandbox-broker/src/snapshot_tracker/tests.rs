@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::quota::{QuotaStore, SnapshotCaps};
 use trogon_sandbox_contract::{SnapshotDeleted, SnapshotPublished};
@@ -194,5 +195,45 @@ async fn removing_another_tenants_snapshot_reads_as_not_found_and_keeps_it() -> 
     assert_eq!(removal, SnapshotRemoval::NotFound);
     let entry = live.get(&sample_digest()?).await?.ok_or("not found")?;
     assert_eq!(entry.tenant, TenantId::new("tenant-a")?);
+    Ok(())
+}
+
+/// Fails its first delete, as a registry that briefly answers 503 would, then deletes.
+struct FlakyDeleter(AtomicBool);
+
+#[async_trait::async_trait]
+impl crate::snapshot_catalog::ArtifactDeleter for FlakyDeleter {
+    async fn delete(&self, _artifact: &OciArtifactRef) -> Result<(), crate::snapshot_catalog::ArtifactDeleteError> {
+        if self.0.swap(false, Ordering::SeqCst) {
+            return Err(trogon_sandbox_oci::OciError::Unavailable("HTTP 503".to_owned()).into());
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_deletion_the_registry_refused_once_finishes_on_retry_and_frees_the_tenant()
+-> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let deleter = FlakyDeleter(AtomicBool::new(true));
+
+    let first = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await;
+    assert!(matches!(first, Err(SnapshotRemovalError::Delete(_))), "{first:?}");
+
+    let retried = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await?;
+    assert!(retried.is_some_and(|claim| claim.completed));
+    assert!(live.get(&event.digest).await?.is_none());
+    let record = quota.quota_record(&event.tenant).await?.ok_or("not found")?;
+    assert_eq!((record.snapshot.count_used, record.snapshot.bytes_used), (0, 0));
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "next-capture")
+            .await
+            .is_ok()
+    );
     Ok(())
 }

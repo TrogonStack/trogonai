@@ -15,19 +15,22 @@ async fn deleting_removes_the_manifest_and_reports_later_failures() -> TestResul
     assert!(registry.manifest("snapshots", artifact.digest.as_str()).is_none());
 
     let error = client.delete_artifact(&artifact).await.err();
-    assert!(matches!(error, Some(OciError::RegistryRejected(message)) if message.contains("HTTP 404")));
+    assert!(matches!(error, Some(OciError::NotFound(_))), "{error:?}");
     Ok(())
 }
 
 #[tokio::test]
-async fn deleting_reports_connection_failures_as_network_errors() -> TestResult {
+async fn deleting_reports_connection_failures_as_unreachable() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?.to_string();
     drop(listener);
     let client = support::client_for(&address)?;
     let (artifact, _) = support::artifact(&address, b"x")?;
     let error = client.delete_artifact(&artifact).await.err();
-    assert!(matches!(error, Some(OciError::Network(_))), "{error:?}");
+    assert!(
+        matches!(&error, Some(error @ OciError::Unreachable(_)) if error.is_transient()),
+        "{error:?}"
+    );
     Ok(())
 }
 

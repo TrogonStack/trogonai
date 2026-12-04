@@ -32,7 +32,13 @@ pub async fn remove_accounted_snapshot(
     if claim.reference.repository != trogon_sandbox_protocol::snapshot_repository_for_tenant(tenant) {
         return Err(SnapshotRemovalError::LegacyRepository);
     }
-    deleter.delete(&claim.reference).await?;
+    if let Err(error) = deleter.delete(&claim.reference).await {
+        // Holding the claim would refuse every later deletion of this digest and every capture for the tenant.
+        if let Err(refusal) = accounting.release_delete(&claim).await {
+            tracing::warn!(error = ?refusal, digest = %digest, "could not release a failed snapshot deletion claim");
+        }
+        return Err(error.into());
+    }
     let completed = accounting
         .complete_delete(&claim)
         .await

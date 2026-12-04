@@ -260,13 +260,6 @@ impl BoundedRegistry {
         if response.status().is_redirection() && redirects {
             return Ok(response);
         }
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(OciError::NotFound(
-                oci_client::errors::OciDistributionError::ImageManifestNotFoundError(
-                    "registry resource not found".into(),
-                ),
-            ));
-        }
         if !response.status().is_success() {
             let code = response.status().as_u16();
             return Err(OciError::from_status(code, format!("registry returned HTTP {code}")));
