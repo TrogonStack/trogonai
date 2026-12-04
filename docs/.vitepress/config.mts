@@ -40,6 +40,7 @@ export default async () => {
       },
       nav: [
         { text: "Product", activeMatch: "^/product/", items: productItems },
+        { text: "Stack", link: "/stack" },
         { text: "Releases", link: "/releases/" },
         {
           text: "Docs",
