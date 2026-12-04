@@ -76,15 +76,18 @@ pub async fn jsonrpc_request_raw<N>(
 where
     N: RequestClient,
 {
-    let response = tokio::time::timeout(timeout, client.request_with_headers(subject.to_string(), headers, body))
-        .await
-        .map_err(|_| TransportError::Timeout {
-            subject: subject.to_string(),
-        })?
-        .map_err(|error| TransportError::Request {
-            subject: subject.to_string(),
-            error: error.to_string(),
-        })?;
+    let response = tokio::time::timeout(
+        timeout,
+        client.request_with_headers_and_timeout(subject.to_string(), headers, body, timeout),
+    )
+    .await
+    .map_err(|_| TransportError::Timeout {
+        subject: subject.to_string(),
+    })?
+    .map_err(|error| TransportError::Request {
+        subject: subject.to_string(),
+        error: error.to_string(),
+    })?;
 
     Ok((response.headers.unwrap_or_default(), response.payload))
 }

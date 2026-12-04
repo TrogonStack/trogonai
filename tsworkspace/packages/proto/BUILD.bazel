@@ -1,4 +1,4 @@
-load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library")
 load("@aspect_rules_js//npm:defs.bzl", "npm_package")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
 load("@npm_tsworkspace//:defs.bzl", "npm_link_all_packages")
@@ -36,7 +36,10 @@ ts_project(
     srcs = [":sources"],
     no_emit = True,
     tsconfig = "tsconfig.json",
-    deps = [":node_modules/@bufbuild/protobuf"],
+    deps = [
+        ":node_modules/@buf/googleapis_googleapis.bufbuild_es",
+        ":node_modules/@bufbuild/protobuf",
+    ],
 )
 
 oxlint_bin.oxlint_test(
@@ -76,6 +79,20 @@ protoc_gen_es_bin.protoc_gen_es_binary(
     name = "protoc_gen_es",
 )
 
+js_binary(
+    name = "validation_report",
+    entry_point = "//.config/mise:proto_validation_worker",
+    data = [
+        "package.json",
+        ":node_modules/@bufbuild/protobuf",
+        ":node_modules/@bufbuild/protovalidate",
+    ],
+    visibility = [
+        "//proto:__pkg__",
+        "//tests/proto:__pkg__",
+    ],
+)
+
 # Regenerates the key custody bindings the way
 # `mise run proto:generate-key-custody-typescript` does and fails when any file
 # under src/gen differs from the committed tree.
@@ -89,21 +106,21 @@ sh_test(
         package_name(),
         "$(rootpath :protoc_gen_es)",
         "--",
-        "$(rootpaths //:buf.lock)",
-        "$(rootpaths //:buf.yaml)",
+        "$(rootpaths //proto:buf.lock)",
+        "$(rootpaths //proto:buf.yaml)",
         "$(rootpaths //proto:sources)",
         "$(rootpaths buf.key-custody.gen.yaml)",
-        "$(rootpaths generate-key-custody.sh)",
+        "$(rootpaths //.config/mise:lib/proto-typescript.sh)",
         "$(rootpaths :generated)",
     ],
     data = [
         "buf.key-custody.gen.yaml",
-        "generate-key-custody.sh",
+        "//.config/mise:lib/proto-typescript.sh",
         ":generated",
         ":protoc_gen_es",
         "//.config/bazel:buf",
-        "//:buf.lock",
-        "//:buf.yaml",
+        "//proto:buf.lock",
+        "//proto:buf.yaml",
         "//proto:buf_cache",
         "//proto:sources",
     ],

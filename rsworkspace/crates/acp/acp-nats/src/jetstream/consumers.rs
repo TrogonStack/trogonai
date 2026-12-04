@@ -1,6 +1,10 @@
 use async_nats::jetstream::consumer::pull::Config;
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, ReplayPolicy};
 
+mod constants;
+
+pub use constants::{COMMANDS_ACK_WAIT, COMMANDS_CONSUMER_DURABLE};
+
 use crate::acp_prefix::AcpPrefix;
 use crate::session_id::AcpSessionId;
 
@@ -23,14 +27,18 @@ pub fn response_consumer(prefix: &AcpPrefix, session_id: &AcpSessionId) -> Confi
     }
 }
 
-/// Observer consumer for the COMMANDS stream.
+/// Agent-side consumer for the COMMANDS stream.
 ///
-/// Acks messages for audit persistence. No filter needed — the stream-level
-/// subject list already scopes to session-scoped commands only.
-pub fn commands_observer() -> Config {
+/// COMMANDS is a `WorkQueue` stream holding only unsettled commands, so the
+/// durable delivers all of them (`DeliverPolicy::All`, which `WorkQueue`
+/// requires), at startup and after a loss alike (ADR#0100). No filter needed —
+/// the stream-level subject list already scopes to session-scoped commands.
+pub fn agent_commands_consumer() -> Config {
     Config {
+        durable_name: Some(COMMANDS_CONSUMER_DURABLE.to_owned()),
         deliver_policy: DeliverPolicy::All,
         ack_policy: AckPolicy::Explicit,
+        ack_wait: COMMANDS_ACK_WAIT,
         replay_policy: ReplayPolicy::Instant,
         ..Default::default()
     }

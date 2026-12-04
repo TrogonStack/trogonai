@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+#MISE description="Package the built trogonai-agent for TARGET as trogonai-<platform>.tar.gz with its .sha256, and export AGENT_ASSETS via GITHUB_ENV when set"
+set -euo pipefail
+
+: "${VERSION:?VERSION is required}"
+: "${TARGET:?TARGET is required}"
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+OUT_DIR="${OUT_DIR:-$ROOT/dist}"
+
+# The platform slugs the upgrader names published builds by.
+case "$TARGET" in
+    x86_64-unknown-linux-gnu) platform="linux-x86_64" ;;
+    aarch64-unknown-linux-gnu) platform="linux-aarch64" ;;
+    x86_64-apple-darwin) platform="macos-x86_64" ;;
+    aarch64-apple-darwin) platform="macos-aarch64" ;;
+    *)
+        echo "::error::the upgrader publishes no build for $TARGET" >&2
+        exit 1
+        ;;
+esac
+
+binary="$ROOT/rsworkspace/target/${TARGET}/release/trogonai-agent"
+if [[ ! -x "$binary" ]]; then
+    echo "::error::$binary is missing; run mise run harness:release with TARGET=$TARGET" >&2
+    exit 1
+fi
+
+staging="$(mktemp -d)"
+trap 'rm -rf "$staging"' EXIT
+
+# The upgrader unpacks the archive and runs the file named trogonai at its root.
+cp "$binary" "$staging/trogonai"
+chmod 0755 "$staging/trogonai"
+
+# The upgrader refuses a binary that does not answer --version with exactly
+# the release version, so refuse to publish one here first.
+reported="$("$staging/trogonai" --version)"
+if [[ "$reported" != "$VERSION" ]]; then
+    echo "::error::trogonai-agent --version printed '$reported', expected '$VERSION'" >&2
+    exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+archive="trogonai-${platform}.tar.gz"
+# COPYFILE_DISABLE keeps macOS tar from adding AppleDouble entries.
+COPYFILE_DISABLE=1 tar -czf "$OUT_DIR/$archive" -C "$staging" trogonai
+
+cd "$OUT_DIR"
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$archive" >"$archive.sha256"
+else
+    shasum -a 256 "$archive" >"$archive.sha256"
+fi
+cat "$archive.sha256"
+
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+    {
+        echo "AGENT_ASSETS<<EOF"
+        echo "$OUT_DIR/$archive"
+        echo "$OUT_DIR/$archive.sha256"
+        echo "EOF"
+    } >>"$GITHUB_ENV"
+fi

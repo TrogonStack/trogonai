@@ -1,0 +1,35 @@
+{
+  "name": "@trogonai/board-acceptance",
+  "version": "0.1.0",
+  "private": true,
+  "files": [
+    "scripts/acceptance.ts",
+    "scripts/run-acceptance.ts"
+  ],
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "lint": "oxlint --deny-warnings ."
+  },
+  "dependencies": {
+    "@chat-adapter/slack": "4.41.1",
+    "@trogonai/board-hosting": "workspace:*",
+    "@vercel/board": "0.57.0",
+    "@vercel/connect": "2.3.4",
+    "chat": "4.41.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.0",
+    "typescript": "6.0.3"
+  },
+  "dependenciesMeta": {
+    "@trogonai/board-hosting": {
+      "injected": true
+    }
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

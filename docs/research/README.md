@@ -6,6 +6,11 @@ corpora. Entries are public repositories unless the line says otherwise.
 - [xAI documentation](https://docs.x.ai): high-priority primary reference to
   consult and lean on when researching provider APIs, agent capabilities, and
   tool integrations.
+- Use the sequence diagrams in this external guide to compare agent
+  authentication and authorization flows, including MCP authorization, AAuth,
+  workload identity federation, token exchange, proof of possession, and
+  revocation. Verify protocol requirements against the specifications it links
+  to. [Who’s on First Flows](https://whosonfirst.ai/flows/)
 - [anthropics/claude-agent-sdk-python](https://github.com/anthropics/claude-agent-sdk-python) / [claude-agent-sdk-typescript](https://github.com/anthropics/claude-agent-sdk-typescript)
 - [openai/codex](https://github.com/openai/codex)
 - [openai/openai-agents-python](https://github.com/openai/openai-agents-python)
@@ -44,6 +49,8 @@ corpora. Entries are public repositories unless the line says otherwise.
   [docs](https://docs.litellm.ai) and
   [`llms.txt`](https://docs.litellm.ai/llms.txt) index, which now live in
   [BerriAI/litellm-docs](https://github.com/BerriAI/litellm-docs)
+- [hydro-project/infinity](https://github.com/hydro-project/infinity), studied in the
+  [Hydro Infinity dossier](./hydro-infinity/index.md)
 - [Guild](https://guild.ai): no public repo, studied through its
   [docs](https://docs.guild.ai) and [`llms.txt`](https://docs.guild.ai/llms.txt)
   index

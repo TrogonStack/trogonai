@@ -1,0 +1,11 @@
+name: trogonai-harness
+description: |
+  The telemetry the trogonai harness reports: the metric, span, event and
+  attribute names its OTLP exporter writes.
+
+  Names under `trogonai.` are the harness's own. Names under `gen_ai.`,
+  `http.` and `error.type` belong to the OpenTelemetry semantic conventions;
+  they are mirrored in `upstream_gen_ai.yaml` and `upstream_http.yaml` with
+  the definitions the harness relies on, so the registry checks and generates
+  offline.
+schema_url: https://github.com/TrogonStack/trogonai/schemas/0.1.0

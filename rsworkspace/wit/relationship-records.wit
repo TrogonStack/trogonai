@@ -1,0 +1,24 @@
+package trogonstack:trogonai@0.1.0;
+
+interface relationship-records {
+  enum index-error { session-not-found, invalid-cursor, stale-cursor, lock-busy, lock-unsupported, cancelled, invalid-index, path-unsafe, commit-indeterminate, recovery-required, store-unavailable, generation-exhausted, slot-exhausted }
+  record cursor { generation: u64, offset: u64 }
+  record candidate { child-id: string, slot: u64 }
+  record candidate-page { generation: u64, start-offset: u64, next-offset: u64, high-watermark: u64, candidates: list<candidate>, slots-read: u32, has-more: bool }
+  record ensure-result { slot: u64, generation: u64, changed: bool }
+  record index-state { generation: u64, high-watermark: u64 }
+  record lookup-result { generation: u64, slot: u64 }
+  record migration-stats { candidate-reads: u32, indexed-edges: u32 }
+  ensure-child: async func(parent: string, target: string, child-id: string) -> result<ensure-result, index-error>;
+  remove-child: async func(parent: string, target: string, child-id: string) -> result<bool, index-error>;
+  bump-generation: async func(parent: string, target: string) -> result<u64, index-error>;
+  recover-for-query: async func(parent: string, target: string) -> result<_, index-error>;
+  repair-for-query: async func(parent: string, target: string) -> result<_, index-error>;
+  page: async func(parent: string, target: string, cursor: option<cursor>, limit: u32, scan: u32) -> result<candidate-page, index-error>;
+  state: async func(parent: string, target: string) -> result<index-state, index-error>;
+  candidate-at: async func(parent: string, target: string, expected-generation: u64, slot-index: u64) -> result<option<candidate>, index-error>;
+  lookup-slot: async func(parent: string, target: string, child-id: string) -> result<option<lookup-result>, index-error>;
+  migrate-legacy-page: async func(parent: string, target: string) -> result<migration-stats, index-error>;
+  delivery-page: async func(parent: string, target: string, limit: u32, scan: u32) -> result<candidate-page, index-error>;
+  advance-delivery: async func(parent: string, target: string, expected-start: u64, next-offset: u64) -> result<_, index-error>;
+}

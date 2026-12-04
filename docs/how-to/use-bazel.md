@@ -1,13 +1,17 @@
 # Build and test with Bazel
 
-Bazel is the repository's CI. The `CI Bazel` workflow builds, lints, and tests
-every target with `bazel coverage //...`, and its `Bazel result` check covers the
-Rust, Go, protobuf, TypeScript, documentation, ADR, workload identity, and
-workflow checks that used to run in one workflow per language.
+On a pull request, the required `Bazel result` check loads all Bazel packages
+with `bazel query //...` and runs the workflow linter. Source compilation,
+workspace tests, Rust lint and coverage run on pushes to `main`.
+
+For full verification before merge, add the `ci:full` label to the PR. Adding it
+starts full verification of the current PR merge commit. Later pushes also get
+full verification while the label is present. The full run covers Bazel coverage and lint, Cargo,
+Dylint, sandbox conformance, Windows and sandbox ratchets in parallel where
+their dependencies allow. `Bazel result` requires all selected jobs to pass.
+CodeQL, title validation and DCO keep their own checks.
 
 ## What runs outside Bazel
-
-A few checks cannot run inside Bazel, so each keeps a small workflow of its own:
 
 | Workflow | Check | Why it is not a Bazel target |
 | --- | --- | --- |
@@ -18,14 +22,12 @@ A few checks cannot run inside Bazel, so each keeps a small workflow of its own:
 | `CI Automation` | CI selection tests, the canary helper tests, and `bash -n` over the mise tasks | `.bazelignore` leaves `.config/mise/tasks` out of Bazel. |
 | `CI Bazel Fork Coverage` | Independently compare a fork's report and publish its PR comment | Publishing needs a trusted default-branch workflow with separate token permissions. |
 
-Fork coverage comparison also gates `Bazel result` using a read-only job in
+On full PR runs, fork coverage comparison also gates `Bazel result` using a read-only job in
 `CI Bazel`. See the [fork coverage contract](../reference/bazel-fork-coverage.md)
 for policy, provenance, publishing boundaries and stale-run handling.
 
 `CI Cargo` reads the `manual` tags and `--skip` arguments from each crate's
 `BUILD.bazel`, so tagging a test `manual` moves it there with no list to update.
-CodeQL, release, PR title, and Pages workflows are unrelated to the build and
-stay as they are.
 
 ## Run the native targets
 
@@ -155,10 +157,11 @@ and actual cache results as well.
 
 ## GitHub Actions caching
 
-The `CI Bazel` workflow restores the repository download cache and action disk
-cache from GitHub Actions. Successful pushes to `main` publish cache entries.
-Pull requests can restore available entries and run all checks, but do not save
-them.
+Full verification on hosted runners restores the repository download cache and
+action disk cache from GitHub Actions. Only pushes to `main` save those caches.
+Self-hosted runners with the sunny-go remote cache fetch outputs for local
+actions, the combined coverage report and test logs. Cached top-level binaries
+and lint markers stay on the cache server.
 
 Cache archives have an immutable key for each commit and workflow
 attempt, with a restore prefix partitioned by runner operating system,
@@ -168,10 +171,9 @@ to managed tool configuration start a new cache namespace. Source-only updates
 can add new action results to a later archive. Bazel's own content keys decide
 which entries in a restored archive remain reusable.
 
-This cache follows GitHub's repository and branch access rules and eviction
-limits. It accelerates Actions jobs; it is not a globally writable cache endpoint
-for developer machines or agents. A future self-hosted remote cache can use the
-same native targets without replacing the build graph.
+GitHub Actions cache archives follow GitHub's branch access rules and eviction
+limits. Writes to the sunny-go remote cache use a separate credential supplied
+only on pushes to `main`.
 
 ## Configure a separate remote cache
 

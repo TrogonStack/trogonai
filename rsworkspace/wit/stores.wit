@@ -1,0 +1,101 @@
+package trogonstack:trogonai@0.1.0;
+
+/// The few settings a guest may read and change.
+///
+/// The store holds the records below; the rest of the host's settings
+/// never cross this boundary and are preserved untouched by every write.
+///
+///   `model`  the gateway model id, as UTF-8 text; non-empty.
+///   `core`   the JSON object `{"defaultModel": <model>}` and nothing else.
+///            It names the same setting as `model`: writing either rewrites
+///            both, and reading them never disagrees.
+///   `mode`   the permission mode, exactly `auto`, `ask`, or `full-access`.
+///
+/// Any other id reads as absent and is refused on write with `not-found`.
+/// A value that is not its record's shape is `failed`; one past the host's
+/// value limit is `too-large`. Writes are last-writer-wins at this boundary;
+/// the host commits them to its settings with its own conflict detection,
+/// and a write that lost such a race is `failed`, so re-read before retrying.
+/// A host whose settings are read-only or missing answers `unavailable`.
+interface config-store {
+  enum config-error {
+    unavailable,
+    not-found,
+    too-large,
+    failed,
+  }
+
+  get: async func(id: string) -> result<option<list<u8>>, config-error>;
+  set: async func(id: string, value: list<u8>) -> result<_, config-error>;
+}
+
+interface prompt-history {
+  enum history-error {
+    unavailable,
+    too-large,
+    write-failed,
+  }
+
+  enum append-outcome {
+    appended,
+    duplicate,
+    record-too-large,
+  }
+
+  available: func() -> bool;
+  recent: async func(workspace-root: string, limit: u32) -> result<list<string>, history-error>;
+  append: async func(
+    timestamp-ms: s64,
+    workspace-root: string,
+    text: list<u8>,
+  ) -> result<append-outcome, history-error>;
+  clear: async func(workspace-root: string) -> result<_, history-error>;
+}
+
+interface session-store {
+  use types.{versioned-bytes};
+
+  enum session-error {
+    unavailable,
+    not-found,
+    too-large,
+    revision-conflict,
+    invalid-record,
+    failed,
+  }
+
+  record session-metadata {
+    id: string,
+    updated-at-ms: s64,
+  }
+
+  load: async func(id: string) -> result<option<versioned-bytes>, session-error>;
+  commit: async func(
+    id: string,
+    value: list<u8>,
+    expected-revision: option<list<u8>>,
+  ) -> result<list<u8>, session-error>;
+  list-sessions: async func() -> result<list<session-metadata>, session-error>;
+  remove: async func(id: string) -> result<_, session-error>;
+}
+
+interface oauth-store {
+  use types.{versioned-bytes};
+
+  enum oauth-store-error {
+    unavailable,
+    not-found,
+    too-large,
+    revision-conflict,
+    invalid-record,
+    failed,
+  }
+
+  load: async func(provider: string) -> result<option<versioned-bytes>, oauth-store-error>;
+  commit: async func(
+    provider: string,
+    value: list<u8>,
+    expected-revision: option<list<u8>>,
+  ) -> result<list<u8>, oauth-store-error>;
+  remove: async func(provider: string) -> result<_, oauth-store-error>;
+}

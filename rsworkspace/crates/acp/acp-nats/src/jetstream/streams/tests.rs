@@ -1,7 +1,7 @@
 use async_nats::jetstream::stream::{DiscardPolicy, RetentionPolicy, StorageType};
 
 use crate::acp_prefix::AcpPrefix;
-use crate::constants::DEFAULT_STREAM_MAX_AGE;
+use crate::constants::{CLIENT_OPS_MAX_AGE, DEFAULT_STREAM_MAX_AGE};
 use crate::nats::{AcpStream, retired_stream_names};
 
 use super::*;
@@ -72,7 +72,13 @@ fn responses_subjects() {
 #[test]
 fn client_ops_subjects() {
     let config = AcpStream::ClientOps.config(&p("acp"));
-    assert_eq!(config.subjects, vec!["acp.v1.session.*.client.>"]);
+    assert_eq!(
+        config.subjects,
+        vec![
+            "acp.v1.session.*.client.session.update",
+            "acp.v1.session.*.client.elicitation.complete",
+        ]
+    );
 }
 
 #[test]
@@ -84,10 +90,15 @@ fn all_streams_use_file_storage() {
 }
 
 #[test]
-fn all_streams_have_30_day_max_age() {
+fn client_ops_keeps_an_hour_and_the_rest_keep_30_days() {
     let prefix = p("acp");
     for stream in AcpStream::ALL {
-        assert_eq!(stream.config(&prefix).max_age, DEFAULT_STREAM_MAX_AGE);
+        let expected = if stream == AcpStream::ClientOps {
+            CLIENT_OPS_MAX_AGE
+        } else {
+            DEFAULT_STREAM_MAX_AGE
+        };
+        assert_eq!(stream.config(&prefix).max_age, expected, "{stream}");
     }
 }
 
@@ -99,9 +110,14 @@ fn all_streams_use_discard_old() {
 }
 
 #[test]
-fn all_streams_use_limits_retention() {
+fn commands_is_a_work_queue_and_the_rest_keep_limits() {
     for config in all_configs(&p("acp")) {
-        assert_eq!(config.retention, RetentionPolicy::Limits);
+        let expected = if config.name == commands_stream_name(&p("acp")) {
+            RetentionPolicy::WorkQueue
+        } else {
+            RetentionPolicy::Limits
+        };
+        assert_eq!(config.retention, expected, "{}", config.name);
     }
 }
 

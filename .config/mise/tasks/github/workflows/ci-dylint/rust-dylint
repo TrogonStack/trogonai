@@ -3,9 +3,13 @@
 set -euo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+# shellcheck source=../../../../lib/rustup-path.sh
+source "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/lib/rustup-path.sh"
 cd "$ROOT/rsworkspace"
 
 unset RUSTUP_TOOLCHAIN
+PATH="$(rustup_proxy_path)"
+export PATH
 
 # A caching rustc wrapper replays the compile without invoking the linker, so
 # `dylint-link` never makes the `lib<name>@<toolchain>.dylib` copy dylint looks for.
@@ -19,4 +23,28 @@ export GIT_CONFIG_COUNT=1
 export GIT_CONFIG_KEY_0=clone.defaultRemoteName
 export GIT_CONFIG_VALUE_0=master
 
-cargo dylint --all --workspace --no-deps -- --keep-going --all-features --all-targets
+# DYLINT_PACKAGES is a space separated list of package names to lint; empty or
+# "all" lints the whole workspace.
+scope=(--workspace)
+if [[ -n "${DYLINT_PACKAGES:-}" && "$DYLINT_PACKAGES" != all ]]; then
+  scope=()
+  read -r -a packages <<<"$DYLINT_PACKAGES"
+  for package in "${packages[@]}"; do
+    if [[ ! "$package" =~ ^[A-Za-z0-9_-]+$ ]]; then
+      echo "::error::invalid package name in DYLINT_PACKAGES: $package"
+      exit 1
+    fi
+    scope+=(-p "$package")
+  done
+  if [[ ${#scope[@]} -eq 0 ]]; then
+    echo "::error::DYLINT_PACKAGES holds no package name"
+    exit 1
+  fi
+fi
+
+# No --no-deps: dylint-driver still passes `--cfg dylint_lib="..."` to a
+# workspace dependency it skips registering lints for, so every
+# `cfg_attr(dylint_lib = ..., allow(<lint>))` there fails as an unknown lint
+# when a scoped run builds it. A --workspace run is unaffected, since every
+# member is a primary package.
+cargo dylint --all "${scope[@]}" -- --keep-going --all-features --all-targets

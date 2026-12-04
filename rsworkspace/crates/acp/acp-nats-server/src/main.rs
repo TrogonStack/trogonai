@@ -117,6 +117,8 @@ where
         + 'static,
     J: acp_nats::JetStreamPublisher + acp_nats::JetStreamGetStream + Clone + Send + Sync + 'static,
     trogon_nats::jetstream::JsMessageOf<J>: trogon_nats::jetstream::JsRequestMessage,
+    <J as acp_nats::JetStreamGetStream>::Stream:
+        trogon_nats::jetstream::JetStreamGetStreamInfo + trogon_nats::jetstream::JetStreamLastRawMessageBySubject,
 {
     let meter = trogon_telemetry::meter("acp-nats-server");
     let shutdown_for_factory = shutdown_tx.clone();

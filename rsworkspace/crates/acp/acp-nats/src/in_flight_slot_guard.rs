@@ -18,12 +18,11 @@ impl InFlightSlotGuard {
 
 impl Drop for InFlightSlotGuard {
     fn drop(&mut self) {
-        // `fetch_update` rather than `fetch_sub`: a counter already at zero must
+        // `update` rather than `fetch_sub`: a counter already at zero must
         // saturate, not wrap to `usize::MAX`. Preserves the `saturating_sub`
         // behavior the single-threaded `Cell` version had.
-        let _ = self.0.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-            Some(current.saturating_sub(1))
-        });
+        self.0
+            .update(Ordering::AcqRel, Ordering::Acquire, |current| current.saturating_sub(1));
     }
 }
 

@@ -1,0 +1,19 @@
+package trogonstack:trogonai-provider@0.1.0;
+
+/// Host-admitted identity for required-bound provider guests.
+interface host-provider-binding {
+  use types.{turn-request, stream-event, provider-error};
+
+  /// Successive little-endian words of the fixed 32-byte identity.
+  /// Every digest is a value; option none denotes absent support.
+  type binding-id = tuple<u64, u64, u64, u64>;
+
+  /// Comparison evidence from current host configuration, without a delivery grant.
+  current-binding: async func() -> result<option<binding-id>, provider-error>;
+
+  /// The expected identity never chooses a backend or grants delivery authority.
+  stream-bound: async func(
+    expected-binding: binding-id,
+    request: turn-request,
+  ) -> result<stream<result<stream-event, provider-error>>, provider-error>;
+}

@@ -27,7 +27,7 @@ import { redactText, redactValuesSchema } from './redact.ts';
 import { fileEditInputSchema, fileListInputSchema, fileSearchInputSchema, parseFileInput } from './structured-files.ts';
 import { absorb, checkRelative, emptyReport, joinRemote, sha256Hex } from './transfer.ts';
 import type { DirFile, DownloadedDir, TransferReport } from './transfer.ts';
-import { capabilityRequirementsSchema } from './wire.ts';
+import { capabilityRequirementsSchema, guestTargetSchema } from './wire.ts';
 import type {
   ReapLeasesOptions,
   ReapLeasesResponse,
@@ -127,6 +127,8 @@ export const MEMORY_CAPABILITIES = {
     'command_launch_cancellation',
     'cancel_command_launch',
     'native_snapshot_delete',
+    'checkpoint_lease',
+    'reset_lease',
     'fork',
     'write_stdin',
     'terminal',
@@ -581,6 +583,7 @@ const leaseRequestSchema = z.object({
       env: z.record(z.string(), z.string()).optional(),
       working_dir: z.string().optional(),
       image: z.object({ kind: z.string() }).loose().optional(),
+      platform: z.looseObject({ guest: guestTargetSchema.optional() }).optional(),
     })
     .loose(),
   native: z.record(z.string(), z.unknown()).optional(),
@@ -926,6 +929,11 @@ export class MemorySandboxClient implements SandboxClientApi {
   async lease(request: LeaseRequest): Promise<LeaseGranted> {
     const parsed = parse(leaseRequestSchema, request, 'lease request');
     requireMemoryCapabilities(parsed.required_capabilities);
+    if (parsed.spec.platform?.guest !== undefined) {
+      throw new SandboxWsError('lease_denied', 'the in-memory sandbox has no guest runtime', {
+        variant: 'no_provider_available',
+      });
+    }
     // The fake has no vendor and no regions, so it refuses both the way a
     // deny-by-default tenant policy and a region-less fleet would.
     if (parsed.native !== undefined) {
@@ -1447,7 +1455,7 @@ export class MemorySandboxClient implements SandboxClientApi {
       }
       if (truncated) break;
     }
-    return { matches, truncated, filesScanned };
+    return { matches, truncated, skipped: [], filesScanned };
   }
 
   async readFile(leaseId: LeaseId, path: string): Promise<ReadFileResponse> {
@@ -1770,6 +1778,12 @@ export class MemorySandboxClient implements SandboxClientApi {
 
   fork: SandboxClientApi['fork'] = async () => {
     throw unsupported('fork');
+  };
+  checkpointLease: SandboxClientApi['checkpointLease'] = async () => {
+    throw unsupported('checkpoint_lease');
+  };
+  resetLease: SandboxClientApi['resetLease'] = async () => {
+    throw unsupported('reset_lease');
   };
   writeStdin: SandboxClientApi['writeStdin'] = async () => ({ outcome: 'unsupported' });
   openTerminal: SandboxClientApi['openTerminal'] = async () => {

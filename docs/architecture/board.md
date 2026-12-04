@@ -1,0 +1,61 @@
+# Board architecture
+
+Board runs a Rust gateway and background workers for a tenant. JetStream
+stores durable changes and derived views. SpiceDB provides tenant roles and
+membership for Board's resource authorization.
+
+## Issues, threads, and tasks
+
+A board organizes threads by channel path. A thread owns its root message,
+replies, labels, and revisions. An issue uses a thread for discussion and has
+a board-local number and planning status. An execution task attaches to that
+thread when a user queues the issue, preserving its discussion and history.
+
+The thread is the consistency boundary for edits, labels, and task claims.
+Each write checks the expected stream revision. Task claims carry an epoch
+that fences an earlier worker after expiry or reassignment. Workers coordinate
+dependencies, lease expiry, scheduled delivery, and watcher delivery outside
+the originating command.
+
+## Event log and views
+
+Each tenant uses its own NATS account. Within the account, `BOARD_EVENTS`
+stores the event history. Filtering to one board preserves the stream's
+order. Clients treat the cursor as opaque and pass it back to resume reading
+or waiting.
+
+JetStream KV projections serve thread summaries, ready tasks, dependency
+lookups, and other views. Claim-next selects ready candidates from a view and
+applies the claim to the chosen thread using its expected revision. View
+state can be rebuilt from the event log.
+
+Native watchers deliver matching events to approved NATS subjects or HTTP
+endpoints. Delivery is at least once and exhausted attempts go to a
+dead-letter subject. Consumers can deduplicate by event cursor. Scheduled
+posts use the scheduling principal's current access when they run.
+
+## Identity and authorization
+
+The gateway verifies credentials from the configured identity provider.
+SpiceDB resolves tenant admission, role, and group membership. Board grants
+apply to channel patterns. The most specific native pattern and the closest
+applicable grantee determine the permissions, capped by the tenant role and
+any delegated scope. A profile labels a caller's writes under the same
+principal. A delegated handle narrows that access for one board and profile.
+
+## Client contracts
+
+The native service exposes ConnectRPC, gRPC, resource HTTP endpoints, and
+NATS RPC. The CLI and stdio MCP server use the same native API. The browser
+uses authorized resource HTTP calls.
+
+An optional TypeScript mount adapts the SDK Backend interface to the Rust
+gateway. The host runs connector callbacks and polls native inbox and
+watcher leases; JetStream retains the authoritative records. Provider links,
+source reads and typing callbacks require that configured mount and current
+native authorization.
+[Mount the native backend](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
+
+- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/board/v1/board.proto)
+- [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)
+- [Run Board for a tenant](/how-to/board/run-for-a-tenant)

@@ -23,14 +23,30 @@ load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_proc_macro", "rust_shared_library", "rust_test")
 load("//.config/bazel:compiler_failures.bzl", "compiler_failure")
 load("//.config/bazel:decider.bzl", "decider_component")
+load("//.config/bazel:harness_components.bzl", "harness_guest")
 
 _RUSTC_FLAGS = ["-Dwarnings"]
 
 _TARGET_KEYS = {
     "binaries": ["compile_data", "rustc_env", "tags", "test_args"],
     "examples": ["compile_data", "rustc_env", "tags"],
-    "integration_tests": ["args", "compile_data", "data", "rustc_env", "tags"],
+    "integration_tests": ["args", "compile_data", "data", "rustc_env", "tags", "target_compatible_with", "use_libtest_harness"],
 }
+
+def crate_sources(under):
+    """Labels of the `rust_sources` of workspace crates, for a test that scans them.
+
+    Args:
+        under: A package path prefix; crates beneath it are selected.
+
+    Returns:
+        The `:rust_sources` labels of the selected crates.
+    """
+    return [
+        "//{}:rust_sources".format(package)
+        for package in sorted(CRATES)
+        if package.startswith(under + "/")
+    ]
 
 def workspace_compile_fail_library(crate_features, dependency_overrides = {}):
     """Isolates a fixture's feature set without reconfiguring its dependency graph.
@@ -114,6 +130,9 @@ def workspace_compile_fail_tests(name, fixtures, compile_data = [], dependency_o
 
 def _files(entries):
     """Resolves `compile_data` and `data` entries to globs and labels."""
+    if type(entries) == "select":
+        # A configurable list holds labels only; the caller concatenates it.
+        return entries
     labels = [entry for entry in entries if entry.startswith(("//", ":", "@"))]
     patterns = [entry for entry in entries if entry not in labels]
     return labels + (native.glob(patterns) if patterns else [])
@@ -135,10 +154,15 @@ def _target_settings(kind, entries, targets):
     settings = {}
     for name in names:
         entry = entries.get(name, {})
-        settings[name] = {
-            key: shared.get(key, {}) | entry.get(key, {}) if key == "rustc_env" else shared.get(key, []) + entry.get(key, [])
-            for key in _TARGET_KEYS[kind]
-        }
+        combined = {}
+        for key in _TARGET_KEYS[kind]:
+            if key == "rustc_env":
+                combined[key] = shared.get(key, {}) | entry.get(key, {})
+            elif key == "use_libtest_harness":
+                combined[key] = entry.get(key, shared.get(key, True))
+            else:
+                combined[key] = shared.get(key, []) + entry.get(key, [])
+        settings[name] = combined
     return settings
 
 def _target_srcs(root):
@@ -165,7 +189,9 @@ def workspace_crate(
         binaries = {},
         integration_tests = {},
         examples = {},
-        feature_variants = {}):
+        feature_variants = {},
+        guest_components = {},
+        build_script = None):
     """Declares the library, binaries, tests, doctests, and examples Cargo builds for this package.
 
     Dependencies, features, and targets come from Cargo. The arguments carry only
@@ -184,11 +210,17 @@ def workspace_crate(
         binaries: Maps a binary name to `compile_data`, `rustc_env`, `tags`, and
             `test_args` for its unit test.
         integration_tests: Maps a test name to `args`, `compile_data`, `data`,
-            `rustc_env`, and `tags`.
+            `rustc_env`, `tags`, `target_compatible_with`, and `use_libtest_harness`. Set the latter to False
+            for a Cargo test with `harness = false`.
         examples: Maps an example name to `compile_data`, `rustc_env`, and `tags`.
         feature_variants: Maps a variant name to another set of Cargo features.
             Each variant declares every target again with those features, named
             with a `_<variant>` suffix, for feature sets Cargo checks separately.
+        guest_components: For a harness guest, maps an artifact name to its
+            `directory` under rsworkspace/target/components, an optional `build_script`
+            built with that artifact's features, and the rules
+            `harness_component_test.py` applies: `forbid`, `allow_imports`, `require`.
+        build_script: A cargo_build_script target, required when Cargo declares a build script.
 
     Under `binaries`, `integration_tests`, and `examples`, the `*` entry applies
     to every target of that kind. `compile_data` and `data` entries are globs
@@ -199,6 +231,11 @@ def workspace_crate(
     crate = CRATES.get(package)
     if crate == None:
         fail("{} is not a member of the Cargo workspace".format(package))
+    unknown = [artifact for artifact in guest_components if artifact not in crate["guest_artifacts"]]
+    if unknown:
+        fail("workspace_crate(guest_components) names {}, which Cargo.toml does not declare under wasm-guest".format(unknown))
+    if crate["has_build_script"] != bool(build_script):
+        fail("{} must set build_script exactly when Cargo declares a build script".format(package))
 
     name = crate["name"]
     compile_data = _files(compile_data)
@@ -209,7 +246,8 @@ def workspace_crate(
 
     # crate_aliases may return a select, which only `|` can merge into.
     aliases = crate_aliases(normal = True, normal_dev = True, proc_macro = True, proc_macro_dev = True) | crate["aliases"]
-    normal_deps = all_crate_deps(normal = True) + crate["deps"]
+    build_script_deps = [build_script] if build_script else []
+    normal_deps = all_crate_deps(normal = True) + crate["deps"] + build_script_deps
     normal_proc_macro_deps = all_crate_deps(proc_macro = True) + crate["proc_macro_deps"]
     test_deps = all_crate_deps(normal_dev = True) + crate["dev_deps"]
     test_proc_macro_deps = all_crate_deps(proc_macro_dev = True) + crate["dev_proc_macro_deps"]
@@ -222,12 +260,21 @@ def workspace_crate(
         workspace = "//rsworkspace:Cargo.toml",
     )
 
+    # A test that scans sibling crates' sources lists `:rust_sources` of each
+    # as data, since a glob cannot cross a package boundary.
+    native.filegroup(
+        name = "rust_sources",
+        srcs = native.glob(["**/*.rs"], allow_empty = True),
+        visibility = ["//rsworkspace:__subpackages__"],
+    )
+
     variants = {"": crate["crate_features"]}
     for variant, variant_features in feature_variants.items():
         variants["_" + variant] = variant_features
     for suffix, crate_features in variants.items():
         _crate_targets(
             crate = crate,
+            build_script_deps = build_script_deps,
             suffix = suffix,
             crate_features = crate_features,
             compile_data = compile_data,
@@ -246,10 +293,12 @@ def workspace_crate(
             binaries = binaries,
             integration_tests = integration_tests,
             examples = examples,
+            guest_components = guest_components,
         )
 
 def _crate_targets(
         crate,
+        build_script_deps,
         suffix,
         crate_features,
         compile_data,
@@ -267,7 +316,8 @@ def _crate_targets(
         unit_test_tags,
         binaries,
         integration_tests,
-        examples):
+        examples,
+        guest_components):
     """Declares every target of one feature set, with `suffix` on each name."""
     name = crate["name"]
     version = crate["version"]
@@ -352,6 +402,8 @@ def _crate_targets(
             lint_config = lint_config,
             rustc_flags = _RUSTC_FLAGS,
             tags = settings["tags"],
+            target_compatible_with = settings["target_compatible_with"],
+            use_libtest_harness = settings["use_libtest_harness"],
             version = version,
             deps = lib_deps + normal_deps + test_deps,
         )
@@ -408,7 +460,42 @@ def _crate_targets(
     # The wasm build takes its features from Cargo's wasm32 resolution, so
     # feature variants do not declare it again.
     wasm = crate["wasm"] if not suffix else None
-    if wasm:
+    if wasm and crate["guest_artifacts"]:
+        # A harness guest builds one wasm per artifact, each with its own features.
+        for artifact, guest in crate["guest_artifacts"].items():
+            rust_shared_library(
+                name = "{}_{}_wasm".format(name, artifact),
+                aliases = guest["aliases"],
+                srcs = library_srcs,
+                compile_data = compile_data,
+                crate_features = guest["crate_features"],
+                # Variants of one crate would otherwise write the same file.
+                crate_name = library["crate_name"] + ("_" + artifact.replace("-", "_") if len(crate["guest_artifacts"]) > 1 else ""),
+                crate_root = library_root,
+                edition = edition,
+                proc_macro_deps = guest["proc_macro_deps"],
+                rustc_env = rustc_env,
+                lint_config = lint_config,
+                rustc_flags = _RUSTC_FLAGS,
+                target_compatible_with = ["@platforms//cpu:wasm32"],
+                version = version,
+                visibility = ["//visibility:public"],
+                # A build script that reads the features selects code, so a variant
+                # can carry its own.
+                deps = guest["deps"] + ([guest_components[artifact]["build_script"]] if guest_components.get(artifact, {}).get("build_script") else build_script_deps),
+            )
+        harness_guest(
+            crate_name = name,
+            artifacts = {
+                artifact: guest_components.get(artifact, {})
+                for artifact in crate["guest_artifacts"]
+            },
+            checks = {
+                artifact: {key: value for key, value in settings.items() if key not in ["directory", "build_script"]}
+                for artifact, settings in guest_components.items()
+            },
+        )
+    elif wasm:
         # Only buildable for wasm32; `bazel build //...` on the host skips it.
         wasm_rule = rust_shared_library if crate["component"] else rust_library
         wasm_rule(
@@ -427,7 +514,7 @@ def _crate_targets(
             target_compatible_with = ["@platforms//cpu:wasm32"],
             version = version,
             visibility = ["//visibility:public"],
-            deps = wasm["deps"],
+            deps = wasm["deps"] + build_script_deps,
         )
         if crate["component"]:
             decider_component(name = name, crate_name = library["crate_name"])

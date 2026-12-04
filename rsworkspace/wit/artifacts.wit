@@ -1,0 +1,168 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Durable artifact metadata and scoped access. References are not authority:
+/// every open is checked against the current host-bound scope.
+interface artifacts {
+  record artifact-id {
+    value: string,
+  }
+
+  record artifact-scope-id {
+    value: string,
+  }
+
+  enum artifact-error {
+    unsupported,
+    unavailable,
+    denied,
+    not-found,
+    expired,
+    invalid-range,
+    invalid-format,
+    too-large,
+    conflict,
+    failed,
+  }
+
+  enum lifetime {
+    invocation,
+    session,
+  }
+
+  enum format {
+    trogonai-rich-content-v1,
+    binary,
+  }
+
+  record artifact-ref {
+    id: artifact-id,
+    scope-id: artifact-scope-id,
+    format: format,
+    media-type: string,
+    byte-length: u64,
+    sha256: list<u8>,
+    expires-at-millis: option<u64>,
+  }
+
+  record binary-content {
+    media-type: string,
+    data: list<u8>,
+  }
+
+  record resource-link {
+    uri: string,
+    name: string,
+    title: option<string>,
+    description: option<string>,
+    media-type: option<string>,
+    size: option<u64>,
+    icons-json: option<string>,
+  }
+
+  record embedded-resource {
+    uri: string,
+    media-type: option<string>,
+    data: list<u8>,
+    text: bool,
+  }
+
+  variant content-value {
+    text(string),
+    json(string),
+    image(binary-content),
+    audio(binary-content),
+    resource-link(resource-link),
+    embedded(embedded-resource),
+  }
+
+  record content {
+    value: content-value,
+    annotations-json: option<string>,
+    metadata-json: option<string>,
+  }
+
+  variant payload {
+    rich-content(list<content>),
+    binary(binary-content),
+  }
+
+  record read-chunk {
+    offset: u64,
+    bytes: list<u8>,
+    next-offset: u64,
+    total-bytes: u64,
+    end: bool,
+  }
+
+  record search-hit {
+    byte-offset: u64,
+    line: u64,
+    text: string,
+  }
+
+  record search-page {
+    hits: list<search-hit>,
+    next-offset: option<u64>,
+    truncated: bool,
+  }
+
+  resource artifact {
+    info: func() -> artifact-ref;
+    read: async func(offset: u64, max-bytes: u32) -> result<read-chunk, artifact-error>;
+    /// Binary artifacts reject text search with `invalid-format`.
+    search-text: async func(query: string, start-offset: u64, limit: u32) -> result<search-page, artifact-error>;
+  }
+
+  /// One workspace, session, and account scope bound by the host. Retain and
+  /// release are idempotent session-membership operations, not refcounts.
+  resource scope {
+    put: async func(value: payload, lifetime: lifetime) -> result<artifact-ref, artifact-error>;
+    open: async func(reference: artifact-ref) -> result<artifact, artifact-error>;
+    retain: async func(reference: artifact-ref) -> result<_, artifact-error>;
+    release: async func(reference: artifact-ref) -> result<_, artifact-error>;
+  }
+
+  current-scope: async func() -> result<scope, artifact-error>;
+}
+//@ async = true
+
+/// Host-owned image verification and snapshot service.
+interface images {
+  use artifacts.{artifact-ref, artifact-error, scope};
+
+  record workspace-id {
+    value: string,
+  }
+
+  record relative-path {
+    value: string,
+  }
+
+  record workspace-file-source {
+    workspace: workspace-id,
+    path: relative-path,
+  }
+
+  variant image-source {
+    artifact(artifact-ref),
+    workspace-file(workspace-file-source),
+    clipboard,
+  }
+
+  record verified-image {
+    artifact: artifact-ref,
+    media-type: string,
+    width: u32,
+    height: u32,
+    byte-length: u64,
+    sha256: list<u8>,
+  }
+
+  /// Capture validates source authority, MIME, decoding, dimensions, byte
+  /// limits, and digest before returning a durable reference.
+  capture: async func(owner: borrow<scope>, source: image-source) -> result<verified-image, artifact-error>;
+  load: async func(owner: borrow<scope>, reference: artifact-ref) -> result<verified-image, artifact-error>;
+  /// Releases only this scope's ownership and is safe to repeat.
+  discard: async func(owner: borrow<scope>, reference: artifact-ref) -> result<_, artifact-error>;
+}
+//@ async = true

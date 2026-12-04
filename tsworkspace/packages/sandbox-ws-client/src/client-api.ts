@@ -37,6 +37,8 @@ export type SandboxClientApi = Pick<
   | 'resumeLease'
   | 'suspendLease'
   | 'wakeLease'
+  | 'checkpointLease'
+  | 'resetLease'
   | 'snapshotLease'
   | 'snapshotDelete'
   | 'nativeSnapshotDelete'

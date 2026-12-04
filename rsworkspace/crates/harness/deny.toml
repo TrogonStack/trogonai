@@ -1,0 +1,55 @@
+# Dependency policy for the coding agent harness: its crates in rsworkspace,
+# the fuzz crate, and the script sandbox guest. `mise run harness:deny` checks
+# every graph against it. The workspace-wide TLS policy stays in
+# rsworkspace/deny.toml.
+
+[graph]
+# Match `cargo test --all-features` so an optional dependency is not invisible
+# to the policy.
+all-features = true
+
+[advisories]
+version = 2
+unsound = "all"
+# A yanked crate is a warning: the build still runs, and the warning says which
+# crate to move off. A vulnerability is still an error.
+yanked = "warn"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+# Every license the harness graphs use. A crate offered under "A OR B" is
+# accepted when one side is listed.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception", # wasmtime and cranelift
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0", # webpki-roots, the CCADB trust-anchor data
+    "ISC",
+    "MIT",
+    "NCSA", # libfuzzer-sys declares this for its bundled runtime
+    "Unicode-3.0", # icu_* and unicode-ident
+    "Unlicense",
+    "Zlib",
+]
+exceptions = []
+
+[bans]
+# Two versions of one crate is a warning so a duplicate stays visible without
+# failing the build. Wildcards are allowed because the harness crates depend on
+# each other by path, which cargo-deny counts as a wildcard requirement.
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+
+[sources]
+# crates.io, and the git sources listed under allow-git, each pinned with `rev`
+# before it can land. djs (the code-mode engine) publishes no crates.
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "rev"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = ["https://github.com/earendil-works/djs"]

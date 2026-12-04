@@ -1,0 +1,11 @@
+```rust
+fn main() {
+    println!("hi");
+}
+```
+
+After the fence.
+
+~~~
+tilde fence
+~~~

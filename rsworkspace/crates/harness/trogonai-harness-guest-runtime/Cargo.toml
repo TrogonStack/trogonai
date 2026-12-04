@@ -1,0 +1,52 @@
+[package]
+name = "trogonai-harness-guest-runtime"
+description = "Shared typed runtime composition for trogonai guest entry points."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[dependencies]
+trogonai-harness-subagent = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
+futures-channel = { workspace = true }
+trogonai-harness-acp = { workspace = true }
+trogonai-harness-agent = { workspace = true }
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+trogonai-harness-telemetry = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+serde_json = { workspace = true }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
+
+[features]
+embed = []
+export-entrypoints = []
+durable-worker = ["embed"]
+durable-bound-worker = ["durable-worker"]
+
+[dev-dependencies]
+futures-executor = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,6 +1,6 @@
 # Bazel coverage on fork pull requests
 
-`CI Bazel` runs the fork coverage gate with a read-only token. `Bazel result`
+On a full PR run (`ci:full`), `CI Bazel` runs the fork coverage gate with a read-only token. `Bazel result`
 requires that gate, including the 95% threshold, the per-file missed-line rules,
 new uncovered statements, and the overall coverage-rate rule. The
 `rust:coverage-baseline-reset` label on the current PR waives the diff policy;

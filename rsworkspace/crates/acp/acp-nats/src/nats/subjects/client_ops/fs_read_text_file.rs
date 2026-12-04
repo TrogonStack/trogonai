@@ -28,5 +28,5 @@ impl std::fmt::Display for FsReadTextFileSubject {
 impl super::super::markers::ClientRequestable for FsReadTextFileSubject {}
 
 impl super::super::stream::StreamAssignment for FsReadTextFileSubject {
-    const STREAM: Option<super::super::stream::AcpStream> = Some(super::super::stream::AcpStream::ClientOps);
+    const STREAM: Option<super::super::stream::AcpStream> = None;
 }

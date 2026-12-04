@@ -1,0 +1,33 @@
+#!/bin/bash
+# Runs one generated suite under each named arm, one arm at a time, through
+# `trg ai skills eval run`.
+#
+# Usage: [EXTRA="--tag gaming"] run.sh <suite> <attempts> <arm...>
+#
+# Arms:
+#   trogonai-<name>  trogonai-agent found first on PATH in "$TROGONAI_WRAPPERS/<name>/"; a
+#                    wrapper there may export TROGONAI_EXPERIMENT_* (see
+#                    experiment-switches.patch) and exec a built binary.
+#   opencode         uses OPENCODE_CONFIG_DIR, model "$PROVIDER/$MODEL".
+#   pi               uses PI_CODING_AGENT_DIR, model "$PROVIDER/$MODEL".
+#
+# Required environment: TRG (the trg binary), TROGONAI_WRAPPERS, TROGONAI_AGENT_HOME (a
+# trogonai-agent profile selecting the provider), OPENCODE_CONFIG_DIR, PI_CODING_AGENT_DIR, PROVIDER,
+# MODEL, OUT (a directory outside any project tree), and the provider's API key.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+suite=$1; attempts=$2; shift 2
+mkdir -p "$OUT"
+for arm in "$@"; do
+  out="$OUT/$arm-$suite"
+  common=(--skill-dir "$here/build/skills/$suite" --scenario with_skill --permission unrestricted
+    --attempts "$attempts" --timeout-secs 900 --grade --trust-skill --out-dir "$out" ${EXTRA:-})
+  case $arm in
+    trogonai-*) PATH="$TROGONAI_WRAPPERS/${arm#trogonai-}:$PATH" "$TRG" ai skills eval run "${common[@]}" \
+            --runner trogonai-agent --runner-model "$MODEL" ;;
+    opencode) "$TRG" ai skills eval run "${common[@]}" --runner opencode --runner-model "$PROVIDER/$MODEL" ;;
+    pi) "$TRG" ai skills eval run "${common[@]}" --runner pi --runner-model "$PROVIDER/$MODEL" ;;
+    *) echo "unknown arm $arm" >&2; exit 2 ;;
+  esac > "$out.log" 2>&1
+  echo "$arm $suite exit=$? $(date +%H:%M)"
+done

@@ -11,10 +11,13 @@ export const providerKindSchema = z.enum([
   'e2b',
   'vercel',
   'space',
+  'agent37',
   'fly',
   'proxmox',
   'hyperlight',
   'v8_wasm',
+  'wasmcloud',
+  'darwin_vm',
   'kube_virt',
   'azure_container_apps',
   'substrate',
@@ -214,10 +217,24 @@ export interface DomainRule {
 
 export type IpRange = string;
 
+/**
+ * Whether the egress proxy carries a connection it cannot read (raw bytes after
+ * `CONNECT`, SOCKS5, or TLS it relays without terminating). Omitted means
+ * `'refuse'`; `'allow'` is the explicit opt-in.
+ */
+export type OpaqueTunnelPolicy = 'allow' | 'refuse';
+
 export type NetworkPolicy =
   | 'allow_all'
   | 'deny_all'
-  | { user_defined: { rules: DomainRule[]; allow_ranges: IpRange[]; deny_ranges: IpRange[] } };
+  | {
+      user_defined: {
+        rules: DomainRule[];
+        allow_ranges: IpRange[];
+        deny_ranges: IpRange[];
+        opaque_tunnels?: OpaqueTunnelPolicy;
+      };
+    };
 
 export interface DriveId {
   tenant: TenantId;
@@ -235,7 +252,7 @@ export interface DriveMount {
 export interface WasiPreopenSpec {
   host_dir: string;
   guest_path: string;
-  readonly?: boolean;
+  readonly: boolean;
 }
 
 export interface WasiEgressRule {
@@ -274,7 +291,26 @@ export interface SecretBinding {
   source: CredentialRequest;
 }
 
+export const guestTargetSchema = z
+  .strictObject({
+    os: z.enum(['darwin', 'linux']),
+    architecture: z.enum(['arm64', 'amd64']),
+    execution_mode: z.enum(['native']).optional(),
+    accelerator: z.literal('metal').optional(),
+  })
+  .refine(
+    (guest) =>
+      !guest.accelerator ||
+      (guest.os === 'darwin' &&
+        guest.architecture === 'arm64' &&
+        (guest.execution_mode === undefined || guest.execution_mode === 'native')),
+    { message: 'Metal requires a native Darwin ARM64 guest' },
+  );
+
+export type GuestTarget = z.infer<typeof guestTargetSchema>;
+
 export interface SandboxSpec {
+  platform?: { guest?: GuestTarget } & Record<string, unknown>;
   image: SandboxImage;
   workspace: WorkspaceSource;
   env: Record<string, string>;
@@ -369,6 +405,7 @@ export const capabilityRequirementsSchema = z.strictObject({
   needs_file_archive: z.boolean().optional(),
   needs_output_redaction: z.boolean().optional(),
   needs_usage_gauges: z.boolean().optional(),
+  needs_cpu_time_limit: z.boolean().optional(),
   needs_terminal: z.boolean().optional(),
   needs_network_policy_update: z.boolean().optional(),
   needs_sandbox_groups: z.boolean().optional(),
@@ -537,6 +574,8 @@ export interface SnapshotPublishedEvent {
 export interface WorkerCapabilitySummary {
   can_snapshot: boolean;
   can_restore: boolean;
+  can_checkpoint?: boolean;
+  can_reset?: boolean;
   can_checkpoint_running: boolean;
   supports_warm_pool: boolean;
   supports_named_tags: boolean;
@@ -846,9 +885,10 @@ export type WakeLeaseResponse = {
 
 export interface DeleteLeaseRequest {
   lease_id: LeaseId;
+  creation_key?: string;
 }
 
-export type DeleteLeaseResponse = { outcome: 'deleted' };
+export type DeleteLeaseResponse = { outcome: 'deleted'; lease_id?: LeaseId };
 
 export interface ExtendLeaseTimeoutRequest {
   lease_id: LeaseId;
@@ -1059,6 +1099,7 @@ export type SshAccessResponse =
   | { outcome: 'denied' };
 
 export type GetSandboxDomainResponse =
+  | { outcome: 'preview_only'; url: string; expires_at: number }
   | {
       outcome: 'available';
       endpoint: string;
@@ -1233,6 +1274,13 @@ export interface WireSearchMatch {
   text?: string;
 }
 
+/** A file a content search could not read; it is not counted in `files_scanned`. */
+export interface WireSkippedFile {
+  path: string;
+  kind: FileOpErrorKind;
+  message: string;
+}
+
 export type FileOpErrorKind =
   | 'invalid_path'
   | 'permission_denied'
@@ -1306,7 +1354,13 @@ export type FileOpResponse =
   | { outcome: 'written'; bytes: number; size: number }
   | { outcome: 'edited'; occurrences: number; size: number }
   | { outcome: 'edit_rejected'; occurrences: number; expected: number }
-  | { outcome: 'search_results'; matches: WireSearchMatch[]; truncated: boolean; files_scanned: number }
+  | {
+      outcome: 'search_results';
+      matches: WireSearchMatch[];
+      truncated: boolean;
+      skipped: WireSkippedFile[];
+      files_scanned: number;
+    }
   | { outcome: 'removed'; existed: boolean }
   | { outcome: 'created'; already_existed: boolean }
   | { outcome: 'renamed' }

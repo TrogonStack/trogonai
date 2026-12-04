@@ -1,0 +1,6 @@
+{"schema_version":2,"seq":1,"timestamp_ms":1700000060000,"event":{"user":{"text":"what does the log say","images":[],"work_id":null}}}
+{"schema_version":2,"seq":2,"timestamp_ms":1700000060000,"event":{"assistant":{"text":"it says the session resumed","provider_replay":null}}}
+{"schema_version":2,"seq":3,"timestamp_ms":1700000060000,"event":{"turn_completed":{"files":[],"turn_summary":null}}}
+{"schema_version":2,"seq":4,"timestamp_ms":1700000060000,"event":{"user":{"text":"and the second turn","images":[],"work_id":null}}}
+{"schema_version":2,"seq":5,"timestamp_ms":1700000060000,"event":{"assistant":{"text":"the second turn is here too","provider_replay":null}}}
+{"schema_version":2,"seq":6,"timestamp_ms":1700000060000,"event":{"turn_completed":{"files":[],"turn_summa

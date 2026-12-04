@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Fail when harness code built into a component reaches the std clock"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace"
+
+# Only clippy::disallowed_methods is on, configured by .config/clippy-wasm to
+# reject the std clock calls that panic on wasm32-unknown-unknown.
+CLIPPY_CONF_DIR="$PWD/.config/clippy-wasm" cargo clippy --locked \
+  --target wasm32-unknown-unknown --lib --all-features \
+  -p trogonai-harness-core-component -p trogonai-harness-guest-runtime -p trogonai-harness-term \
+  -p trogonai-harness-reference-provider -p trogonai-harness-reference-hook -p trogonai-harness-reference-mcp-server \
+  -p trogonai-harness-herdr-hook \
+  -- -A clippy::all -D clippy::disallowed_methods

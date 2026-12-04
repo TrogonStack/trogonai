@@ -1,0 +1,4 @@
+{
+  "publish": ["board.v1.*"],
+  "subscribe": ["_INBOX.{caller}.>"]
+}

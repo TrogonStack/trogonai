@@ -165,6 +165,16 @@ impl RequestClient for PanickingRequests {
     ) -> Result<async_nats::Message, Self::RequestError> {
         panic!("request transport failed while producing a reply");
     }
+
+    async fn request_with_headers_and_timeout<S: async_nats::subject::ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: async_nats::HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<async_nats::Message, Self::RequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
+    }
 }
 
 #[tokio::test]

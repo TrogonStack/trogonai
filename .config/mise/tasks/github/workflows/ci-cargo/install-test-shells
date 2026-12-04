@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+#MISE description="Install the shells and tmux the harness tests drive"
+set -euo pipefail
+
+# The completion tests run their scripts in real bash, zsh and fish, and the
+# PTY tests drive tmux. Hosted Ubuntu runners have bash only.
+#
+# On Linux a runner without passwordless sudo still gets them: the Ubuntu
+# packages, and whichever of their libraries the runner lacks, are unpacked
+# under rsworkspace/target/test-shells, and that bin directory goes on PATH for
+# the steps after this one.
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+# Where the unprivileged install lives.
+shells_root="${TROGONAI_TEST_SHELLS_DIR:-$PWD/rsworkspace/target/test-shells}"
+shells_bin="$shells_root/bin"
+# Bump when the unpacked layout or the wrappers change, so a cached install
+# from an older version of this script is rebuilt, not reused.
+shells_layout=1
+
+# The programs that do not run with the given directories in front of PATH.
+# Running each one, rather than finding it, also catches an earlier install the
+# runner can no longer load.
+not_running() {
+  local prefix="$1" package version_flag
+  for package in tmux zsh fish; do
+    version_flag=--version
+    [[ "$package" == tmux ]] && version_flag=-V
+    if ! PATH="$prefix$PATH" "$package" "$version_flag" >/dev/null 2>&1; then
+      printf '%s\n' "$package"
+    fi
+  done
+}
+
+# The programs that do not run, from PATH or from an earlier unprivileged
+# install.
+missing() {
+  if [[ -d "$shells_bin" && "$(cat "$shells_root/layout" 2>/dev/null)" != "$shells_layout" ]]; then
+    rm -rf "$shells_bin"
+  fi
+  not_running "$shells_bin:"
+}
+
+# Unpacks the named packages, and every package they depend on that dpkg does
+# not already have, into $shells_root, then writes a wrapper per program that
+# carries the paths the unpacked copy needs. The tests clear the environment
+# except HOME and PATH before they start a completion shell, so the paths must
+# live in the wrapper, not in the job's environment.
+install_unprivileged() {
+  local apt_dir="$shells_root/apt"
+  local unpacked="$shells_root/root"
+  local apt_opts=(
+    -o "Dir::State::Lists=$apt_dir/lists"
+    -o "Dir::Cache=$apt_dir/cache"
+    -o "Debug::NoLocking=1"
+    -o "APT::Sandbox::User=$(id -un)"
+  )
+  # Only what this writes is cleared; the directory itself may belong to
+  # whoever made it.
+  rm -rf "$apt_dir" "$unpacked" "$shells_bin"
+  mkdir -p "$apt_dir/lists/partial" "$apt_dir/cache/archives/partial" "$unpacked" "$shells_bin"
+  apt-get "${apt_opts[@]}" update -qq
+
+  local wanted=()
+  local package
+  while IFS= read -r package; do
+    case "$package" in
+      '' | '<'*) continue ;;
+    esac
+    # A requested program is always unpacked, even if dpkg lists it, because
+    # the reason to be here is that it is not on PATH.
+    if [[ " $* " == *" $package "* ]] ||
+      [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" != "install ok installed" ]]; then
+      wanted+=("$package")
+    fi
+  done < <(apt-cache "${apt_opts[@]}" depends --recurse --no-recommends --no-suggests \
+    --no-conflicts --no-breaks --no-replaces --no-enhances "$@" | grep -v '^ ' | sort -u)
+
+  (cd "$apt_dir/cache/archives" && apt-get "${apt_opts[@]}" download -qq "${wanted[@]}")
+  local deb
+  for deb in "$apt_dir"/cache/archives/*.deb; do
+    dpkg-deb -x "$deb" "$unpacked"
+  done
+  # fish uses the data beside its binary, rather than the path it was built
+  # with, only when it finds both share/fish and etc/fish there.
+  ln -sfn ../etc "$unpacked/usr/etc"
+
+  # Only libraries the runner lacked were unpacked, so this path never shadows
+  # one it has. zsh's modules are left off it: zsh ignores MODULE_PATH from the
+  # environment, so an unpacked zsh cannot load them, and the completion tests
+  # stub the two builtins they would provide.
+  local library_path
+  library_path="$(find "$unpacked" -path "$unpacked/usr/lib/*/zsh" -prune -o \
+    -name '*.so*' -printf '%h\n' | sort -u | paste -sd:)"
+
+  local program
+  for program in "$@"; do
+    case "$program" in
+      zsh)
+        local fpath
+        fpath="$(find "$unpacked/usr/share/zsh" -type d | sort | paste -sd:)"
+        cat >"$shells_bin/zsh" <<EOF
+#!/bin/sh
+LD_LIBRARY_PATH="$library_path\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" \\
+FPATH="$fpath" exec "$unpacked/bin/zsh" "\$@"
+EOF
+        ;;
+      *)
+        cat >"$shells_bin/$program" <<EOF
+#!/bin/sh
+LD_LIBRARY_PATH="$library_path\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}" \\
+exec "$unpacked/usr/bin/$program" "\$@"
+EOF
+        ;;
+    esac
+    chmod 755 "$shells_bin/$program"
+  done
+  printf '%s\n' "$shells_layout" >"$shells_root/layout"
+}
+
+case "$(uname -s)" in
+  Linux)
+    mapfile -t missing_packages < <(missing)
+    if ((${#missing_packages[@]})); then
+      if sudo -n true >/dev/null 2>&1; then
+        sudo apt-get update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing_packages[@]}"
+        # A broken wrapper from an earlier unprivileged install would still
+        # shadow the system copy on PATH; healthy ones stay.
+        for package in "${missing_packages[@]}"; do
+          rm -f "$shells_bin/$package"
+        done
+      else
+        # The unprivileged install starts from an empty bin directory, so it
+        # rebuilds every program the system lacks, not only the broken ones.
+        mapfile -t system_missing < <(not_running "")
+        if ((${#system_missing[@]})); then
+          install_unprivileged "${system_missing[@]}"
+        else
+          rm -rf "$shells_bin"
+        fi
+      fi
+    fi
+    # The tests look the shells up on PATH, so an unprivileged install has to
+    # be on it for the later steps of the job too.
+    if [[ -d "$shells_bin" ]]; then
+      PATH="$shells_bin:$PATH"
+      if [[ -n "${GITHUB_PATH:-}" ]]; then
+        printf '%s\n' "$shells_bin" >>"$GITHUB_PATH"
+      fi
+    fi
+    tmux -V
+    zsh --version
+    fish --version
+    ;;
+  Darwin)
+    # zsh ships with macOS.
+    if ! command -v tmux >/dev/null 2>&1; then
+      brew install tmux
+    fi
+    if ! command -v fish >/dev/null 2>&1; then
+      brew install fish
+    fi
+    tmux -V
+    zsh --version
+    fish --version
+    ;;
+  *)
+    echo "install-test-shells: no installer for $(uname -s)" >&2
+    exit 1
+    ;;
+esac

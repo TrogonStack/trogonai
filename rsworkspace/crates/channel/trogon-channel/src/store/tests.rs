@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent_port::AgentSessionId;
 use crate::conversation::AgentId;
+use crate::conversation_key::ConversationKey;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::UuidV7Generator;
 use uuid::Uuid;
@@ -65,6 +66,7 @@ async fn ensure_creates_its_buckets_then_reopens_them() {
             &principal,
             &PrincipalRecord {
                 display_name: Some("Ada".to_string()),
+                ..PrincipalRecord::default()
             },
             &endpoint,
         )
@@ -135,7 +137,7 @@ async fn a_conversation_round_trips_through_its_buckets() {
     let mut record = record(&principal);
     let id = created(
         store
-            .create_conversation(&endpoint, &record, &UuidV7Generator)
+            .create_conversation(&key(&endpoint), &record, &UuidV7Generator)
             .await
             .expect("create conversation"),
     );
@@ -144,7 +146,7 @@ async fn a_conversation_round_trips_through_its_buckets() {
     store.update_conversation(&id, &record).await.expect("update");
 
     let (found_id, found) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&key(&endpoint))
         .await
         .expect("conversation lookup")
         .expect("conversation is bound");
@@ -179,7 +181,7 @@ async fn a_binding_with_no_conversation_record_reads_as_unbound() {
 
     assert!(
         store
-            .conversation_for(&endpoint)
+            .conversation_for(&key(&endpoint))
             .await
             .expect("conversation lookup")
             .is_none(),
@@ -192,13 +194,13 @@ async fn a_binding_with_no_conversation_record_reads_as_unbound() {
     let record = record(&principal("user-3"));
     let fresh = created(
         store
-            .create_conversation(&endpoint, &record, &UuidV7Generator)
+            .create_conversation(&key(&endpoint), &record, &UuidV7Generator)
             .await
             .expect("re-point the dangling binding"),
     );
 
     let (bound_id, _) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&key(&endpoint))
         .await
         .expect("conversation lookup")
         .expect("the endpoint routes again");
@@ -222,7 +224,7 @@ async fn a_second_conversation_on_one_endpoint_yields_to_the_one_already_bound()
     let endpoint = endpoint("666");
     let winner = created(
         store
-            .create_conversation(&endpoint, &record(&principal("user-6")), &ids)
+            .create_conversation(&key(&endpoint), &record(&principal("user-6")), &ids)
             .await
             .expect("first claim"),
     );
@@ -230,7 +232,7 @@ async fn a_second_conversation_on_one_endpoint_yields_to_the_one_already_bound()
     // What the loser sees: it read the endpoint as unbound before the winner
     // wrote, so it arrives with a record of its own already built.
     let outcome = store
-        .create_conversation(&endpoint, &record(&principal("user-6-again")), &ids)
+        .create_conversation(&key(&endpoint), &record(&principal("user-6-again")), &ids)
         .await
         .expect("losing the claim is not a failure");
     let loser = ConversationId::from_string(QUEUED_IDS[1].simple().to_string()).expect("conversation id");
@@ -246,7 +248,7 @@ async fn a_second_conversation_on_one_endpoint_yields_to_the_one_already_bound()
     );
 
     let (still_bound, _) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&key(&endpoint))
         .await
         .expect("conversation lookup")
         .expect("the endpoint is still bound");
@@ -275,7 +277,7 @@ fn a_binding_hands_back_the_record_the_endpoint_routes_to() {
     let fresh = ConversationId::from_string("fresh").expect("conversation id");
     let bound = ConversationId::from_string("bound").expect("conversation id");
 
-    let (claimed, kept) = EndpointBinding::Created(fresh.clone()).into_conversation(&endpoint, mine.clone());
+    let (claimed, kept) = EndpointBinding::Created(fresh.clone()).into_conversation(&key(&endpoint), mine.clone());
     assert_eq!(claimed, fresh);
     assert_eq!(
         kept.principal, mine.principal,
@@ -283,7 +285,7 @@ fn a_binding_hands_back_the_record_the_endpoint_routes_to() {
     );
 
     let (yielded, adopted) =
-        EndpointBinding::AlreadyBound(bound.clone(), winner.clone()).into_conversation(&endpoint, mine);
+        EndpointBinding::AlreadyBound(bound.clone(), winner.clone()).into_conversation(&key(&endpoint), mine);
     assert_eq!(yielded, bound);
     assert_eq!(
         adopted.principal, winner.principal,
@@ -320,13 +322,13 @@ async fn a_lost_claim_whose_rollback_fails_reports_the_record_it_could_not_remov
     let endpoint = endpoint("777");
     let winner = created(
         store
-            .create_conversation(&endpoint, &record(&principal("user-7")), &ids)
+            .create_conversation(&key(&endpoint), &record(&principal("user-7")), &ids)
             .await
             .expect("first claim"),
     );
 
     let Err(error) = store
-        .create_conversation(&endpoint, &record(&principal("user-7-again")), &ids)
+        .create_conversation(&key(&endpoint), &record(&principal("user-7-again")), &ids)
         .await
     else {
         panic!("losing the claim without being able to roll back must not read as success");
@@ -351,7 +353,7 @@ async fn a_lost_claim_whose_rollback_fails_reports_the_record_it_could_not_remov
     );
 
     let (still_bound, _) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&key(&endpoint))
         .await
         .expect("conversation lookup")
         .expect("the endpoint is still bound");
@@ -377,7 +379,7 @@ async fn a_failed_binding_takes_the_conversation_record_with_it() {
 
     let endpoint = endpoint("444");
     let Err(error) = store
-        .create_conversation(&endpoint, &record(&principal("user-4")), &UuidV7Generator)
+        .create_conversation(&key(&endpoint), &record(&principal("user-4")), &UuidV7Generator)
         .await
     else {
         panic!("create must fail when the binding cannot be written");
@@ -431,7 +433,7 @@ async fn a_rollback_that_also_fails_reports_the_record_it_could_not_remove() {
         .expect("drop the bindings bucket so only the bind fails");
 
     let Err(error) = store
-        .create_conversation(&endpoint("555"), &record(&principal("user-5")), &UuidV7Generator)
+        .create_conversation(&key(&endpoint("555")), &record(&principal("user-5")), &UuidV7Generator)
         .await
     else {
         panic!("create must fail when the binding cannot be written");
@@ -485,7 +487,7 @@ async fn a_refused_re_point_takes_the_conversation_record_with_it() {
         .expect("write dangling binding");
 
     let Err(error) = store
-        .create_conversation(&endpoint, &record(&principal("user-8")), &UuidV7Generator)
+        .create_conversation(&key(&endpoint), &record(&principal("user-8")), &UuidV7Generator)
         .await
     else {
         panic!("create must fail when the dangling binding cannot be replaced");
@@ -544,7 +546,7 @@ async fn a_claim_that_cannot_be_read_back_takes_the_conversation_record_with_it(
         .expect("write a binding nothing can decode");
 
     let Err(error) = store
-        .create_conversation(&endpoint, &record(&principal("user-9")), &UuidV7Generator)
+        .create_conversation(&key(&endpoint), &record(&principal("user-9")), &UuidV7Generator)
         .await
     else {
         panic!("create must fail when the claim it lost cannot be read");
@@ -602,7 +604,7 @@ async fn a_bucket_created_with_a_different_config_between_the_get_and_the_create
     .await
     .expect("the other replica's create must land for there to be anything to recover");
 
-    create_bucket(&js, bucket.clone())
+    create_bucket(&js, registry_bucket(bucket.clone()))
         .await
         .expect("create_bucket must open the bucket the replica that beat it left behind");
 
@@ -639,7 +641,7 @@ async fn a_bucket_whose_subject_space_is_already_claimed_fails_to_create() {
     .await
     .expect("claim the bucket's subject space under an unrelated stream name");
 
-    let Err(error) = ensure_bucket(&js, bucket).await else {
+    let Err(error) = ensure_bucket(&js, registry_bucket(bucket)).await else {
         panic!("ensure_bucket must fail when STREAM.CREATE is rejected for a reason other than a name conflict");
     };
 
@@ -672,7 +674,7 @@ async fn a_recovery_read_that_also_fails_surfaces_as_a_bucket_read_failure() {
     .await
     .expect("the conflicting bucket must exist for there to be a recovery read to fail");
 
-    let Err(error) = create_bucket(&js, bucket.clone()).await else {
+    let Err(error) = create_bucket(&js, registry_bucket(bucket.clone())).await else {
         panic!("create_bucket must fail when its own recovery read also fails");
     };
     assert!(
@@ -698,7 +700,7 @@ async fn a_lookup_reports_a_binding_it_cannot_decode_and_a_record_it_cannot_read
         .await
         .expect("write a binding nothing can decode");
 
-    let Err(error) = store.conversation_for(&undecodable).await else {
+    let Err(error) = store.conversation_for(&key(&undecodable)).await else {
         panic!("a lookup must fail when the binding it finds is not a conversation id");
     };
     assert!(
@@ -710,7 +712,7 @@ async fn a_lookup_reports_a_binding_it_cannot_decode_and_a_record_it_cannot_read
     let record = record(&principal("user-8"));
     let bound = created(
         store
-            .create_conversation(&unreadable, &record, &UuidV7Generator)
+            .create_conversation(&key(&unreadable), &record, &UuidV7Generator)
             .await
             .expect("bind an endpoint to a record that can still be read"),
     );
@@ -722,11 +724,483 @@ async fn a_lookup_reports_a_binding_it_cannot_decode_and_a_record_it_cannot_read
         .await
         .expect("take the conversations bucket out from under the binding");
 
-    let Err(error) = store.conversation_for(&unreadable).await else {
+    let Err(error) = store.conversation_for(&key(&unreadable)).await else {
         panic!("a lookup must fail when the record its binding leads to cannot be read: {bound}");
     };
     assert!(
         matches!(error, ChannelStoreError::Read(_)),
         "expected the read failure to surface as itself, got {error:?}"
     );
+}
+
+/// A message is unhandled until marked, and the mark is scoped to the endpoint
+/// it arrived on: platforms number messages per chat, so one chat's message 7
+/// says nothing about another's.
+#[tokio::test]
+async fn a_handled_message_is_remembered_for_its_endpoint_only() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "handled").await.expect("ensure");
+    let message = MessageRef::from(7);
+    let (here, elsewhere) = (endpoint("111"), endpoint("222"));
+
+    assert!(!store.is_handled(&here, &message).await.expect("lookup"));
+    store.mark_handled(&here, &message).await.expect("mark");
+    store
+        .mark_handled(&here, &message)
+        .await
+        .expect("marking twice is harmless");
+
+    assert!(store.is_handled(&here, &message).await.expect("lookup"));
+    assert!(!store.is_handled(&elsewhere, &message).await.expect("lookup"));
+    assert!(!store.is_handled(&here, &MessageRef::from(8)).await.expect("lookup"));
+}
+
+/// A message reference is opaque and need not be a KV key (an email
+/// `Message-ID` carries `<`, `@` and `>`), yet it still has to be recordable.
+#[tokio::test]
+async fn a_message_reference_that_is_not_a_kv_key_is_still_recorded() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "opaque").await.expect("ensure");
+    let message = MessageRef::new("<abc.123@mail.example>").expect("message ref");
+
+    store.mark_handled(&endpoint("111"), &message).await.expect("mark");
+    assert!(store.is_handled(&endpoint("111"), &message).await.expect("lookup"));
+}
+
+/// The marker bucket expires entries on its own; without a max age it would
+/// grow by one key per message forever.
+#[tokio::test]
+async fn the_handled_bucket_forgets_on_its_own() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    ChannelStore::ensure(&js, "ttl").await.expect("ensure");
+
+    let mut stream = js.get_stream("KV_channel_handled_ttl").await.expect("handled bucket");
+    let info = stream.info().await.expect("stream info");
+    assert_eq!(info.config.max_age, HANDLED_RETENTION);
+    assert_eq!(info.config.max_messages_per_subject, 1);
+}
+
+/// The binding key for a chat with no threads, which is the endpoint's own.
+fn key(endpoint: &Endpoint) -> ConversationKey {
+    ConversationKey::chat(endpoint)
+}
+
+/// Each thread of one chat is a conversation of its own, and the chat without
+/// a thread keeps the binding it always had, so nothing already stored moves.
+#[tokio::test]
+async fn each_thread_of_a_chat_binds_its_own_conversation() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "threads").await.expect("store");
+    let endpoint = Endpoint::new("slack", "mybot", "C0CHAN").expect("endpoint");
+    let thread = |id: &str| ConversationKey::new(endpoint.clone(), Some(crate::ThreadRef::new(id).expect("thread")));
+
+    let mut bound = Vec::new();
+    for key in [key(&endpoint), thread("1"), thread("2")] {
+        let (id, _) = store
+            .create_conversation(&key, &record(&principal("user-t")), &UuidV7Generator)
+            .await
+            .expect("bound")
+            .into_conversation(&key, record(&principal("user-t")));
+        assert_eq!(
+            store
+                .conversation_for(&key)
+                .await
+                .expect("lookup")
+                .map(|(found, _)| found),
+            Some(id.clone())
+        );
+        bound.push(id);
+    }
+    bound.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    bound.dedup();
+    assert_eq!(bound.len(), 3, "the chat and each thread are three conversations");
+
+    let legacy = js.get_key_value("channel_bindings_threads").await.expect("bucket");
+    assert!(
+        legacy.get(endpoint.kv_key()).await.expect("get").is_some(),
+        "the threadless conversation sits at the endpoint's own key"
+    );
+}
+
+/// A thread found idle but rebound before the sweep reaches it came back to
+/// life, and is left with its binding and record.
+#[tokio::test]
+async fn a_thread_that_changed_after_it_was_found_idle_is_not_forgotten() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "revived").await.expect("store");
+    let channel = Endpoint::new("slack", "mybot", "C0CHAN").expect("endpoint");
+    let thread = ConversationKey::new(channel, Some(crate::ThreadRef::from(1)));
+    let mut old = record(&principal("user-r"));
+    old.last_activity_at = 0;
+    store
+        .create_conversation(&thread, &old, &UuidV7Generator)
+        .await
+        .expect("bound");
+
+    let idle = store.idle_threads(100).await.expect("listed");
+    assert_eq!(idle.len(), 1);
+    // A turn reaches the thread before the sweep does.
+    let (id, mut current) = store.conversation_for(&thread).await.expect("lookup").expect("bound");
+    assert_eq!(
+        store.mark_active(&id, &mut current, 500).await.expect("marked"),
+        crate::Activity::Marked
+    );
+
+    assert_eq!(
+        store.forget_thread(&idle[0]).await.expect("settled"),
+        crate::ForgetOutcome::Revived
+    );
+    assert!(store.conversation_for(&thread).await.expect("lookup").is_some());
+}
+
+/// A sweep that reaches a thread first wins: a turn that read the record
+/// before it was forgotten finds it gone when it marks it active, rather than
+/// writing back a record no binding leads to.
+#[tokio::test]
+async fn a_turn_that_reaches_a_thread_after_it_was_forgotten_finds_it_gone() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "racing").await.expect("store");
+    let channel = Endpoint::new("slack", "mybot", "C0CHAN").expect("endpoint");
+    let thread = ConversationKey::new(channel, Some(crate::ThreadRef::from(1)));
+    let mut old = record(&principal("user-s"));
+    old.last_activity_at = 0;
+    store
+        .create_conversation(&thread, &old, &UuidV7Generator)
+        .await
+        .expect("bound");
+    let (id, mut read_by_the_turn) = store.conversation_for(&thread).await.expect("lookup").expect("bound");
+
+    let idle = store.idle_threads(100).await.expect("listed");
+    assert_eq!(
+        store.forget_thread(&idle[0]).await.expect("settled"),
+        crate::ForgetOutcome::Forgotten
+    );
+
+    assert_eq!(
+        store
+            .mark_active(&id, &mut read_by_the_turn, 500)
+            .await
+            .expect("checked"),
+        crate::Activity::Gone
+    );
+    assert!(
+        store.conversation_for(&thread).await.expect("lookup").is_none(),
+        "nothing written back"
+    );
+}
+
+/// A room is linked in its own name, with who opened it on its record, and of
+/// two adoptions racing for it the first wins: the second is told who owns it.
+#[tokio::test]
+async fn a_room_is_adopted_in_its_own_name_and_racing_adoptions_settle_on_the_first() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "adopt").await.expect("store");
+    let room = endpoint("-100");
+    let own = PrincipalId::room(&room);
+
+    assert_eq!(
+        store.adopt_room(&principal("alice"), &room).await.expect("adopted"),
+        Adopted::Opened(own.clone())
+    );
+    assert_eq!(
+        store.adopt_room(&principal("bob"), &room).await.expect("settled"),
+        Adopted::AlreadyOwned(own.clone())
+    );
+    assert_eq!(store.principal_for(&room).await.expect("lookup"), Some(own.clone()));
+
+    assert_eq!(
+        adopted_by(&js, "adopt", &room).await,
+        Some(principal("alice")),
+        "who opened the room is kept"
+    );
+    let principals = js.get_key_value("channel_principals_adopt").await.expect("bucket");
+    assert!(
+        principals.get("alice").await.expect("get").is_none(),
+        "the adopter's own record is untouched"
+    );
+}
+
+/// Who the room's principal record says opened it.
+async fn adopted_by(js: &jetstream::Context, prefix: &str, room: &Endpoint) -> Option<PrincipalId> {
+    let principals = js
+        .get_key_value(format!("channel_principals_{prefix}"))
+        .await
+        .expect("bucket");
+    let record = principals
+        .get(PrincipalId::room(room).as_str())
+        .await
+        .expect("get")
+        .expect("recorded");
+    serde_json::from_slice::<PrincipalRecord>(&record)
+        .expect("decode")
+        .adopted_by
+}
+
+/// An adoption whose record could not be written leaves the room unlinked, so
+/// the message's retry adopts it afresh, record and all.
+#[tokio::test]
+async fn an_adoption_that_could_not_be_recorded_is_completed_by_a_retry() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "unrecorded").await.expect("store");
+    let room = endpoint("-100");
+
+    js.delete_key_value("channel_principals_unrecorded")
+        .await
+        .expect("drop the principals bucket so only the record fails");
+    store
+        .adopt_room(&principal("alice"), &room)
+        .await
+        .expect_err("no record");
+    assert_eq!(
+        store.principal_for(&room).await.expect("lookup"),
+        None,
+        "the room is not open without a record of who opened it"
+    );
+
+    let store = ChannelStore::ensure(&js, "unrecorded").await.expect("store");
+    assert_eq!(
+        store.adopt_room(&principal("alice"), &room).await.expect("adopted"),
+        Adopted::Opened(PrincipalId::room(&room))
+    );
+    assert_eq!(adopted_by(&js, "unrecorded", &room).await, Some(principal("alice")));
+}
+
+/// Deleting a room's link closes it, and the next linked sender to speak opens
+/// it again, under their own name rather than whoever opened it before.
+#[tokio::test]
+async fn a_room_whose_link_was_deleted_is_adopted_again() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "reopen").await.expect("store");
+    let endpoints = js.get_key_value("channel_endpoints_reopen").await.expect("bucket");
+    let room = endpoint("-100");
+    let opened = Adopted::Opened(PrincipalId::room(&room));
+
+    assert_eq!(
+        store.adopt_room(&principal("alice"), &room).await.expect("adopted"),
+        opened
+    );
+    endpoints.delete(room.kv_key()).await.expect("deleted");
+    assert_eq!(store.principal_for(&room).await.expect("lookup"), None);
+    assert_eq!(
+        store.adopt_room(&principal("bob"), &room).await.expect("reopened"),
+        opened
+    );
+    assert_eq!(adopted_by(&js, "reopen", &room).await, Some(principal("bob")));
+
+    endpoints.purge(room.kv_key()).await.expect("purged");
+    assert_eq!(
+        store.adopt_room(&principal("carol"), &room).await.expect("reopened"),
+        opened
+    );
+    assert_eq!(adopted_by(&js, "reopen", &room).await, Some(principal("carol")));
+}
+
+/// An adoption that loses the room cannot leave its own sender named, whichever
+/// side of the winning claim its record lands on.
+#[tokio::test]
+async fn an_adoption_that_lost_does_not_rename_the_winners_room() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "lost").await.expect("store");
+    let (alice, bob) = (principal("alice"), principal("bob"));
+    let before = endpoint("-100");
+    let own = PrincipalId::room(&before);
+
+    store.record_adoption(&bob, &before, 0).await.expect("recorded first");
+    assert_eq!(
+        store.claim_room(&alice, &before).await.expect("claimed"),
+        Adopted::Opened(own.clone())
+    );
+    assert_eq!(
+        store.claim_room(&bob, &before).await.expect("settled"),
+        Adopted::AlreadyOwned(own)
+    );
+    assert_eq!(adopted_by(&js, "lost", &before).await.as_ref(), Some(&alice));
+
+    let after = endpoint("-200");
+    store.adopt_room(&alice, &after).await.expect("adopted");
+    store.record_adoption(&bob, &after, 0).await.expect("yielded");
+    assert_eq!(adopted_by(&js, "lost", &after).await.as_ref(), Some(&alice));
+}
+
+/// Of many adoptions racing for a room exactly one opens it, and the record
+/// names that one's sender however the writes interleaved, whether the room is
+/// new or was closed before.
+#[tokio::test]
+async fn racing_adoptions_leave_the_winners_name_on_the_room() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "race").await.expect("store");
+    let endpoints = js.get_key_value("channel_endpoints_race").await.expect("bucket");
+    let room = endpoint("-100");
+    let adopters: Vec<PrincipalId> = (0..8).map(|n| principal(&format!("member-{n}"))).collect();
+
+    for _ in 0..20 {
+        let adopted = futures::future::join_all(adopters.iter().map(|adopter| store.adopt_room(adopter, &room))).await;
+        let openers: Vec<&PrincipalId> = adopters
+            .iter()
+            .zip(adopted)
+            .filter(|(_, adopted)| matches!(adopted.as_ref().expect("settled"), Adopted::Opened(_)))
+            .map(|(adopter, _)| adopter)
+            .collect();
+        assert_eq!(openers.len(), 1, "one adoption wins, got {openers:?}");
+        assert_eq!(adopted_by(&js, "race", &room).await.as_ref(), Some(openers[0]));
+        endpoints.delete(room.kv_key()).await.expect("closed");
+    }
+}
+
+fn ready(object: &str) -> crate::MediaRecord {
+    crate::MediaRecord::Ready {
+        object_ref: object.to_string(),
+        mime: crate::event::MimeType::new("image/jpeg").expect("mime"),
+        size: 10,
+    }
+}
+
+/// A reader waiting on an attachment sees an outcome recorded before it began
+/// at once, and one recorded while it waits as it lands.
+#[tokio::test]
+async fn a_reader_sees_an_attachments_outcome_whenever_it_is_recorded() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "media").await.expect("store");
+    let chat = endpoint("42");
+    let early = crate::PlatformRef::new("early").expect("ref");
+    let late = crate::PlatformRef::new("late").expect("ref");
+
+    store
+        .record_media(&crate::MediaKey::of(&chat, &early), &ready("o-early"))
+        .await
+        .expect("recorded");
+    assert!(matches!(
+        store.media_reader().await_media(&crate::MediaKey::of(&chat, &early), std::time::Duration::from_secs(5)).await.expect("waited"),
+        crate::MediaOutcome::Recorded(crate::MediaRecord::Ready { object_ref, .. }) if object_ref == "o-early"
+    ));
+
+    let late_key = crate::MediaKey::of(&chat, &late);
+    let reader = store.media_reader();
+    let (outcome, ()) = tokio::join!(
+        reader.await_media(&late_key, std::time::Duration::from_secs(5)),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            store
+                .record_media(
+                    &crate::MediaKey::of(&chat, &late),
+                    &crate::MediaRecord::Failed {
+                        error: "too large".to_string(),
+                    },
+                )
+                .await
+                .expect("recorded");
+        }
+    );
+    assert_eq!(
+        outcome.expect("waited"),
+        crate::MediaOutcome::Recorded(crate::MediaRecord::Failed {
+            error: "too large".to_string()
+        })
+    );
+}
+
+/// Nothing recorded by the deadline is unavailable, decided by the deadline
+/// alone; and one account's record never answers for another's handle.
+#[tokio::test]
+async fn an_unrecorded_attachment_is_unavailable_and_accounts_do_not_share_records() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "media2").await.expect("store");
+    let handle = crate::PlatformRef::new("shared-handle").expect("ref");
+    let ours = Endpoint::new("telegram", "bot", "42").expect("endpoint");
+    let theirs = Endpoint::new("telegram", "otherbot", "42").expect("endpoint");
+
+    store
+        .record_media(&crate::MediaKey::of(&theirs, &handle), &ready("theirs"))
+        .await
+        .expect("recorded");
+    assert_eq!(
+        store
+            .media_reader()
+            .await_media(
+                &crate::MediaKey::of(&ours, &handle),
+                std::time::Duration::from_millis(300)
+            )
+            .await
+            .expect("waited"),
+        crate::MediaOutcome::Unavailable
+    );
+    assert!(
+        !store
+            .media_recorded(&crate::MediaKey::of(&ours, &handle))
+            .await
+            .expect("checked")
+    );
+    assert!(
+        store
+            .media_recorded(&crate::MediaKey::of(&theirs, &handle))
+            .await
+            .expect("checked")
+    );
+}
+
+/// A failure never replaces an outcome: an attempt that gave up has nothing to
+/// say about a file another attempt stored. A stored file replaces a failure.
+#[tokio::test]
+async fn a_failure_is_recorded_only_where_nothing_is() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "media4").await.expect("store");
+    let chat = endpoint("42");
+    let failed = crate::MediaRecord::Failed {
+        error: "gave up".to_string(),
+    };
+    let key = |handle: &str| crate::MediaKey::of(&chat, &crate::PlatformRef::new(handle).expect("ref"));
+    let reader = store.media_reader();
+    let outcome = async |key: &crate::MediaKey| {
+        reader
+            .await_media(key, std::time::Duration::from_secs(1))
+            .await
+            .expect("waited")
+    };
+
+    let stored = key("stored");
+    for (record, expected) in [
+        (ready("o-1"), MediaWrite::Written),
+        (failed.clone(), MediaWrite::AlreadyRecorded),
+    ] {
+        assert_eq!(store.record_media(&stored, &record).await.expect("recorded"), expected);
+    }
+    assert_eq!(outcome(&stored).await, crate::MediaOutcome::Recorded(ready("o-1")));
+
+    let recovered = key("recovered");
+    for record in [failed, ready("o-2")] {
+        assert_eq!(
+            store.record_media(&recovered, &record).await.expect("recorded"),
+            MediaWrite::Written
+        );
+    }
+    assert_eq!(outcome(&recovered).await, crate::MediaOutcome::Recorded(ready("o-2")));
+}
+
+/// A media tool's credentials need only read: opening the object store creates
+/// nothing, and opens what a bridge or downloader created.
+#[tokio::test]
+async fn opening_the_media_objects_creates_none() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    assert!(open_media_objects(&js, "media5").await.is_err());
+    assert!(
+        js.get_object_store("channel_media_objects_media5").await.is_err(),
+        "the failed open created nothing"
+    );
+    ensure_media_objects(&js, "media5").await.expect("provisioned");
+    assert!(open_media_objects(&js, "media5").await.is_ok());
 }
