@@ -1,7 +1,8 @@
 use twilight_model::id::Id;
 
 use super::{Place, addressed, place};
-use crate::test_message::{BOT, DM_CHANNEL, GUILD_CHANNEL, Shape, USER, plain};
+use crate::constants::{BOT, DM_CHANNEL, GUILD_CHANNEL, USER};
+use crate::test_message::{Shape, plain};
 use trogon_channel::{SafeToken, ThreadRef};
 
 const DM: Shape = Shape {

@@ -26,3 +26,15 @@ pub const THREAD_LOOKUP_COOLDOWN: std::time::Duration = std::time::Duration::fro
 
 /// The media type of an attachment Discord gives none.
 pub const UNTYPED: &str = "application/octet-stream";
+
+/// The bot's own snowflake in test `MESSAGE_CREATE` payloads.
+pub const BOT: u64 = 900;
+
+/// The author's snowflake in test `MESSAGE_CREATE` payloads.
+pub const USER: u64 = 42;
+
+/// A direct-message channel snowflake in test `MESSAGE_CREATE` payloads.
+pub const DM_CHANNEL: u64 = 7001;
+
+/// A guild channel snowflake in test `MESSAGE_CREATE` payloads.
+pub const GUILD_CHANNEL: u64 = 8001;
