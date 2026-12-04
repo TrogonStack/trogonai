@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::io;
+use std::time::Duration;
 
 use futures::stream;
 
@@ -57,7 +58,7 @@ async fn a_body_that_breaks_off_is_transient() {
 /// another error type.
 #[test]
 fn mapping_the_cause_keeps_the_kind_and_the_wait() {
-    let wait = std::time::Duration::from_secs(3);
+    let wait = Duration::from_secs(3);
     let mapped = FetchError::Transient {
         source: io::Error::from(io::ErrorKind::TimedOut),
         retry_after: Some(wait),
@@ -69,4 +70,13 @@ fn mapping_the_cause_keeps_the_kind_and_the_wait() {
     );
     let refused = FetchError::<io::Error>::TooLarge { size: 9, max: 8 }.map_source(|source| source);
     assert!(matches!(refused, FetchError::TooLarge { size: 9, max: 8 }));
+}
+
+#[test]
+fn a_retry_after_is_read_in_seconds_whole_or_not() {
+    assert_eq!(super::retry_after("2"), Some(Duration::from_secs(2)));
+    assert_eq!(super::retry_after(" 2.5 "), Some(Duration::from_millis(2500)));
+    for not_a_wait in ["", "-1", "NaN", "inf", "Wed, 21 Oct 2026 07:28:00 GMT"] {
+        assert_eq!(super::retry_after(not_a_wait), None, "{not_a_wait:?}");
+    }
 }
