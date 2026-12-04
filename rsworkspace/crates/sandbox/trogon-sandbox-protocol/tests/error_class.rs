@@ -12,6 +12,10 @@ fn lease_error_samples() -> Vec<(Value, bool)> {
     vec![
         (json!({"kind": "quota_exceeded", "tenant": "t"}), false),
         (json!({"kind": "no_provider_available"}), true),
+        (
+            json!({"kind": "lease_launching", "lease_id": "l", "retry_after_ms": 250}),
+            true,
+        ),
         (json!({"kind": "invalid_spec", "reason": "r"}), false),
         (json!({"kind": "invalid_network_policy", "reason": "r"}), false),
         (json!({"kind": "backend", "message": "m"}), true),
@@ -129,7 +133,7 @@ fn every_lease_error_variant_is_classified_with_a_matching_kind() -> TestResult 
         assert!(!class.hint.is_empty(), "{tag}");
         assert!(seen.insert(tag.clone()), "duplicate sample {tag}");
     }
-    assert_eq!(seen.len(), 47);
+    assert_eq!(seen.len(), 48);
     Ok(())
 }
 
@@ -282,6 +286,7 @@ fn provider_and_lease_accessors_cover_exactly_the_variants_that_name_them() -> T
         "lease_not_running",
         "suspend_unsupported",
         "lease_waking",
+        "lease_launching",
         "suspend_artifact_lost",
         "snapshots_disabled",
     ];

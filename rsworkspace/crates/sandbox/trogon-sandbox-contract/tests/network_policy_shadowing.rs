@@ -180,3 +180,12 @@ fn an_ip_range_knows_what_it_holds() -> TestResult {
     assert!(IpRange::new("2001:db8::1/128")?.is_within(&IpRange::new("2001:db8::/32")?));
     Ok(())
 }
+
+#[test]
+fn a_mapped_deny_range_shadows_what_its_ipv4_range_holds() -> TestResult {
+    let rule = ranged(&["203.0.113.7"], &[], &["::ffff:203.0.113.0/120"])?.first_shadowed_rule();
+    assert!(matches!(rule, Some(ShadowedRule::DeniedAddress { .. })));
+    let range = ranged(&[], &["203.0.113.0/25"], &["::ffff:203.0.113.0/120"])?.first_shadowed_rule();
+    assert!(matches!(range, Some(ShadowedRule::AllowRangeDenied { .. })));
+    Ok(())
+}
