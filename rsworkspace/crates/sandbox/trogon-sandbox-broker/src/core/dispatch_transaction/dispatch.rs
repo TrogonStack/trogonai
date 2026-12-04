@@ -13,6 +13,7 @@ impl BrokerCore {
             correlation_id,
             deadline,
             operation,
+            reservation: worker_pick,
         } = admission;
         let key = request.idempotency_key.clone();
         let epoch = epoch_for_assignment(None, &target.worker_id, &target.attempt_id);
@@ -193,6 +194,9 @@ impl BrokerCore {
                     }
                     return LeaseResponse::Denied(denial.clone());
                 }
+                if let Some(pick) = worker_pick {
+                    self.settle_reservation(pick, provider, &target.worker_id).await;
+                }
                 // The worker may have launched the attempt even though no usable reply
                 // arrived. Workers dedupe a re-sent attempt id, so keep the payload for the
                 // reconciler to re-send instead of waiting for the deadline.
@@ -215,7 +219,24 @@ impl BrokerCore {
                 });
             }
         };
+        if let Some(pick) = worker_pick {
+            self.settle_reservation(pick, provider, &target.worker_id).await;
+        }
         self.commit_dispatch_running(record, receipt).await
+    }
+
+    /// The dispatch reached `worker`, or may have: its pick keeps counting
+    /// until a heartbeat newer than the one held now includes the lease. A
+    /// worker with no fresh heartbeat is not picked anyway, so its pick ends.
+    async fn settle_reservation(
+        &self,
+        reservation: crate::worker_registry::WorkerReservation,
+        provider: ProviderKind,
+        worker: &trogon_sandbox_contract::WorkerId,
+    ) {
+        if let Some(heartbeat) = self.worker_registry.current_worker(provider, worker).await {
+            reservation.settle(heartbeat.emitted_at);
+        }
     }
 
     /// Moves a Pending targeted attempt to Running once the worker's receipt
