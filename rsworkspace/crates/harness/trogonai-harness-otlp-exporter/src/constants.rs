@@ -11,6 +11,12 @@ pub const SCOPE_NAME: &str = "trogonai-harness";
 /// The most spans one request carries, well under the collector's body limit.
 pub const SPANS_PER_REQUEST: usize = 512;
 
+/// The most events one logs request carries, for the same reason.
+pub const EVENTS_PER_REQUEST: usize = 512;
+
+/// `SeverityNumber.SEVERITY_NUMBER_INFO`, the severity of every event.
+pub const SEVERITY_INFO: u64 = 9;
+
 /// The most turns kept open at once. A process that opens more without
 /// finishing them has lost track of them; the oldest are closed first.
 pub const OPEN_TURNS: usize = 256;

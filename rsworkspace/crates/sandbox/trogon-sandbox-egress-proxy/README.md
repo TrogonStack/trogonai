@@ -15,7 +15,8 @@ it, deny it, or rewrite it.
   `trogon-sandbox-credential-client`. AWS requests are re-signed with SigV4 and OIDC tokens are minted for the
   sandbox identity.
 - Refused requests are reported to a `ViolationSink`, allowed ones to an `EgressRecorder` (see below), and a
-  `Decider` can judge requests the static policy leaves open, over NATS or in process.
+  `Decider` can judge requests the static policy leaves open, over NATS or in process. A decider can be shown
+  what the lease did recently and can hold a request to settle it later (see below).
 - `ProxyServer` embeds the proxy in a process. The `trogon-sandbox-egress-proxyd` binary runs it as a daemon
   configured from the environment.
 
@@ -60,6 +61,89 @@ What a record does not promise:
 - Bindings substituted in a streamed body are listed only when the exchange
   finished; a request that failed midway lists the ones in its head.
 - Refusals stay on the violation subject and are not recorded here.
+
+## Call limits
+
+A request rule whose action is `allow_up_to` lets through at most `maximum`
+matching requests in each window of `window_seconds`. The window opens with the
+first matching request, and the request past the limit is answered `429` with
+the limit in the body and reported as a `call_limit_reached` violation. Only
+requests the proxy can read are counted: plain HTTP, and HTTPS it terminates. A
+request the rule does not match, or that an earlier rule decides, is not
+counted. Neither is one a later check refuses: the request filter supplied by
+the embedding process, a header edit the request cannot carry, or a header
+mutator that fails. A request counts once every check has let it through, so
+one whose upstream then cannot be reached, or whose secret substitution is
+refused, still counts.
+
+The counts live in the proxy process, which serves one lease:
+
+- A proxy that restarts opens every window afresh, so each restart can let up to
+  one more window of requests through. Keeping the counts in NATS would cost a
+  round trip on every capped request.
+- A rule is counted by what it says, not by its place in the list. A policy
+  replacement that keeps a rule keeps its count; one that changes the rule, its
+  limit included, starts a new count.
+
+## What a decider sees, and requests it holds
+
+A decider answers questions one at a time, so on its own it cannot tell an
+upload that follows a read of untrusted content from an ordinary one. Hand a
+decider the log `ProxyServerBuilder::activity_log` returns and each
+`DecideRequest` and `RequestDecideRequest` carries an `activity` summary of what
+the lease did recently, per destination:
+
+| Field | Holds |
+| --- | --- |
+| `host`, `port` | The name the lease used, or the address when it used none. |
+| `connections`, `requests` | Tunnels let through, and requests read on them. Plain HTTP is admitted request by request, so it adds requests, not connections. |
+| `denied` | Connections and requests refused. |
+| `bytes_sent` | Bytes sent upstream on connections that finished. |
+| `bindings` | Up to 8 secret binding names substituted into requests, never values. |
+| `last_at` | When the destination was last seen. |
+
+The summary lists the 32 destinations seen most recently, first to last, and
+counts the rest in `omitted`. The log itself is in memory, keeps at most 256
+destinations and forgets the one seen longest ago. The daemon keeps one for
+whichever deciders it runs, and `trogon-sandbox-policy-exec` keeps one for its
+request decider.
+
+A `RequestDecider` given `HeldRequests` offers a `hold` ticket with each
+question while it has room:
+
+1. The decider answers `{"verdict":"hold"}` instead of a verdict. A `hold` the
+   proxy did not offer is a malformed verdict and refuses the request.
+2. The request waits; the agent's other connections go on.
+3. The decider, a person or a slower model, sends a `RequestDecideResponse` to
+   `sandbox.egress.held.{lease_id}.{hold_id}` as a NATS request.
+   `HeldRequests::serve_nats` takes those verdicts and answers each with
+   `applied`, `unknown` (nothing is held under that id any more) or `malformed`
+   (the verdict did not parse and the request was refused). A verdict published
+   with no reply subject still settles the request; it just gets no answer.
+4. An `allow` sends the request on, with the same header edits a direct answer
+   may make. A `deny` refuses it with the status and reason given.
+5. A request with no verdict when its ticket expires gets `503`, marked
+   `hold_expired`.
+
+`HoldLimits` bounds the holds: 60 seconds by default and 10 minutes at most,
+8 requests at once, and 8 MiB of request body kept in memory across them. With
+every hold taken, a question offers none and the decider must answer at once.
+A body past the byte limit is refused instead of held. A verdict settles only
+the request it names and cannot change the policy. An upstream connection the
+proxy opened before the request may time out while the request is held; the
+request then fails rather than reaching the upstream.
+
+The daemon runs a request decider, and holds, when its environment asks for
+them. Both use the NATS server and lease of `EGRESS_PROXY_VIOLATION_NATS_URL`
+and `EGRESS_PROXY_LEASE_ID`.
+
+| Variable | Sets |
+| --- | --- |
+| `EGRESS_PROXY_REQUEST_DECIDER_TIMEOUT_MS` | Turns the request decider on, and how long to wait for its answer. |
+| `EGRESS_PROXY_REQUEST_DECIDER_MAX_IN_FLIGHT` | How many requests may await it at once (16 unless set). |
+| `EGRESS_PROXY_HOLD_TIMEOUT_MS` | Turns holds on, and how long a held request waits for its verdict. Needs the request decider. |
+| `EGRESS_PROXY_MAX_HELD` | How many requests may be held at once (8 unless set). |
+| `EGRESS_PROXY_MAX_HELD_BYTES` | How many body bytes the held requests may keep in memory together (8 MiB unless set). |
 
 The `fuzzing` feature exposes `fuzz_support`, entry points that feed untrusted bytes to the HTTP request
 parsers. It is for fuzz targets and is not meant for production builds.

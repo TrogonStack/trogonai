@@ -2,6 +2,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use async_nats::Client;
+use async_nats::jetstream;
 use bytes::Bytes;
 use futures::StreamExt;
 
@@ -95,6 +96,7 @@ async fn auth_requests_carry_the_header() -> TestResult {
 async fn publishes_arrive_with_their_headers() -> TestResult {
     let server = LocalNats::start().await;
     let bus = NatsBus::new(server.client.clone());
+    events_stream(&server).await?;
     let mut sub = server.client.subscribe("t.events").await?;
     server.client.flush().await?;
     bus.publish("t.events", Bytes::from_static(b"one")).await?;
@@ -134,5 +136,36 @@ async fn a_request_without_responder_fails() -> TestResult {
     let server = LocalNats::start().await;
     let bus = NatsBus::new(server.client.clone());
     assert!(bus.request("t.nobody", Bytes::new()).await.is_err());
+    Ok(())
+}
+
+async fn events_stream(server: &LocalNats) -> Result<jetstream::stream::Stream, Box<dyn Error>> {
+    Ok(jetstream::new(server.client.clone())
+        .create_stream(jetstream::stream::Config {
+            name: "t-events".to_string(),
+            subjects: vec!["t.events".to_string()],
+            ..Default::default()
+        })
+        .await?)
+}
+
+#[tokio::test]
+async fn a_publish_with_msg_id_no_stream_stores_fails() -> TestResult {
+    let server = LocalNats::start().await;
+    let bus = NatsBus::new(server.client.clone());
+    assert!(bus.publish_with_msg_id("t.events", "id-1", Bytes::new()).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_msg_id_is_stored_once() -> TestResult {
+    let server = LocalNats::start().await;
+    let bus = NatsBus::new(server.client.clone());
+    let mut stream = events_stream(&server).await?;
+    bus.publish_with_msg_id("t.events", "id-1", Bytes::from_static(b"one"))
+        .await?;
+    bus.publish_with_msg_id("t.events", "id-1", Bytes::from_static(b"one"))
+        .await?;
+    assert_eq!(stream.info().await?.state.messages, 1);
     Ok(())
 }

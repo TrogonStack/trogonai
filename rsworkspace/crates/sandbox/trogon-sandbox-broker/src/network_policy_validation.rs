@@ -1,6 +1,9 @@
 use trogon_sandbox_contract::{DomainRule, DomainRuleAction, MatchRule, NetworkPolicy, StringMatcher};
 
+mod constants;
 mod network_policy_validation_error;
+
+use constants::MAX_POLICY_ENTRIES;
 
 pub use network_policy_validation_error::NetworkPolicyValidationError;
 
@@ -8,12 +11,39 @@ pub use network_policy_validation_error::NetworkPolicyValidationError;
 /// always valid; `UserDefined` has its match-rule regexes compiled so a
 /// malformed one is rejected before the lease is dispatched to a worker. CIDR
 /// ranges, forward URLs and domain patterns are parsed by their value objects
-/// when the policy is deserialised, so they never reach this function. This
-/// performs parse-validity checks only, no enforcement.
+/// when the policy is deserialised, so they never reach this function. A rule
+/// or denied domain that can never decide a connection is refused too (see
+/// [`NetworkPolicy::first_shadowed_rule`]): its author meant it to do something.
+/// So is a policy with more than [`MAX_POLICY_ENTRIES`] entries in any of its
+/// lists, which keeps that check, quadratic in the entries, cheap.
 pub fn validate_network_policy(policy: &NetworkPolicy) -> Result<(), NetworkPolicyValidationError> {
-    let NetworkPolicy::UserDefined { rules, .. } = policy else {
+    let NetworkPolicy::UserDefined {
+        rules,
+        allow_ranges,
+        deny_ranges,
+        denied_domains,
+        ..
+    } = policy
+    else {
         return Ok(());
     };
+    for (list, count) in [
+        ("rules", rules.len()),
+        ("allow_ranges", allow_ranges.len()),
+        ("deny_ranges", deny_ranges.len()),
+        ("denied_domains", denied_domains.len()),
+    ] {
+        if count > MAX_POLICY_ENTRIES {
+            return Err(NetworkPolicyValidationError::TooManyEntries {
+                list,
+                count,
+                max: MAX_POLICY_ENTRIES,
+            });
+        }
+    }
+    if let Some(shadowed) = policy.first_shadowed_rule() {
+        return Err(NetworkPolicyValidationError::ShadowedRule(Box::new(shadowed)));
+    }
 
     for rule in rules {
         validate_domain_rule(rule)?;

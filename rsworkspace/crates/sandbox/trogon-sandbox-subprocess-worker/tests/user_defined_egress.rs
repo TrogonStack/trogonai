@@ -15,7 +15,6 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_contract::{DeniedDomain, DomainPattern};
 use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
-use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const UPSTREAM_BODY: &str = "upstream-ok";
 const ALLOWED_HOST: &str = "localhost";
@@ -76,40 +75,6 @@ fn tools_available() -> bool {
     ["bwrap", "bash"].iter().all(|tool| which::which(tool).is_ok()) && support::guest_visible_python().is_some()
 }
 
-fn target_profile_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let exe = std::env::current_exe()?;
-    Ok(exe
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("target profile directory")?
-        .to_path_buf())
-}
-
-fn proxy_binary() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
-        return Ok(PathBuf::from(path));
-    }
-    // Bazel names the built proxy; Cargo leaves this unset and builds it below.
-    if let Some(path) = option_env!("EGRESS_PROXYD_BIN") {
-        return Ok(support::absolute(path));
-    }
-    let profile_dir = target_profile_dir()?;
-    let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
-    if !candidate.exists() {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "-p",
-                "trogon-sandbox-egress-proxy",
-                "--bin",
-                "trogon-sandbox-egress-proxyd",
-            ])
-            .status()?;
-        assert!(status.success(), "building trogon-sandbox-egress-proxyd failed");
-    }
-    Ok(candidate)
-}
-
 async fn upstream() -> Result<u16, Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
@@ -159,7 +124,7 @@ fn worker(workspace_root: &Path) -> Result<SubprocessWorker, Box<dyn std::error:
         workspace_root: workspace_root.to_path_buf(),
         isolation_backend: IsolationBackendKind::Bubblewrap,
         bwrap_binary_path: None,
-        egress_proxy_binary_path: Some(proxy_binary()?),
+        egress_proxy_binary_path: Some(support::proxy_binary()?),
         relay_binary_path: Some(support::absolute(env!(
             "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
         ))),

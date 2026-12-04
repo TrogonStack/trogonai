@@ -1,0 +1,24 @@
+[package]
+name = "channel-discord"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "What the Discord bridge and media downloader both need to read a raw MESSAGE_CREATE the same way: which messages speak to the bot, which chat a message belongs to, and its attachments."
+
+[lints]
+workspace = true
+
+[dependencies]
+channel-acp-port = { workspace = true }
+trogon-channel = { workspace = true }
+trogon-std = { workspace = true }
+
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+twilight-http = { workspace = true }
+twilight-model = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
+trogon-std = { workspace = true, features = ["test-support"] }

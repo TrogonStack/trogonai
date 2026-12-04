@@ -15,7 +15,7 @@ use agent_client_protocol_schema::v2::{
     AvailableCommand, AvailableCommandInput, ClientCapabilities, ElicitationCapabilities, ElicitationFormCapabilities,
     Implementation, InitializeRequest, InitializeResponse, ListSessionsResponse, NewSessionResponse, PromptResponse,
     RequestPermissionRequest, RequestPermissionSubject, ResumeSessionResponse, SessionConfigKind, SessionUpdate,
-    SetSessionConfigOptionResponse, StateUpdate, StopReason as UpstreamStopReason, UpdateSessionNotification,
+    SetSessionConfigOptionResponse, StateUpdate, StopReason as UpstreamStopReason, UpdateSessionNotification, Usage,
 };
 use trogonai_harness_types::{
     Attempt, ModelRecoveryAction, ModelRecoveryCause, RetryProgress, RouteRecoveryKind, RouteRecoveryStatus, ToolCallId,
@@ -391,6 +391,32 @@ fn upstream_v2_reads_each_turn_state_as_the_state_it_is() {
         };
         assert!(matched, "{state:?} was read as {read:?}");
     }
+}
+
+#[test]
+fn upstream_v2_reads_the_turn_usage_from_its_draft_usage_member() {
+    let usage = ProviderUsage {
+        input_tokens: Some(10),
+        output_tokens: Some(4),
+        cache_write_tokens: Some(3),
+        ..ProviderUsage::default()
+    };
+    let frame = v2::session_update(
+        "s1",
+        &v2::state_update(TurnState::Ended {
+            reason: StopReason::EndTurn,
+            usage: Some(usage),
+        }),
+    );
+    let read = serde_json::from_str::<UpdateSessionNotification>(&frame)
+        .expect("upstream reads it")
+        .update;
+    let SessionUpdate::StateUpdate(StateUpdate::Idle(idle)) = read else {
+        panic!("the turn end was read as {read:?}");
+    };
+    let mut expected = Usage::new(14, 7, 4);
+    expected.cached_write_tokens = Some(3);
+    assert_eq!(idle.usage.map(|usage| *usage), Some(expected));
 }
 
 #[test]

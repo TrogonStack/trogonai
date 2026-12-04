@@ -401,6 +401,8 @@ pub async fn dispatch_step_calls(
             rows: seams.rows,
             output: seams.output,
             tracer: seams.tracer,
+            telemetry: seams.recording.telemetry,
+            trace_context: seams.recording.trace_context,
         },
         &preparation,
         &prepared,

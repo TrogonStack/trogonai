@@ -88,7 +88,8 @@ use crate::wire::v1::requests::{
     SetConfigOptionRequest, SetModeRequest, cancelled_request_id, config_option_id, parse_set_mode, session_id,
 };
 use crate::wire::{
-    self, AcpMethod, InitializeRefusal, ProtocolVersion, SessionMethods, initialize_response, parse_initialize_request,
+    self, AcpMethod, CONTEXT_PENDING_METHOD, InitializeRefusal, ProtocolVersion, SessionMethods, initialize_response,
+    parse_initialize_request,
 };
 
 /// How a request's `sessionId` relates to the connection's active session.
@@ -653,22 +654,69 @@ pub(crate) async fn handle_prompt_hook_wake<Transport>(
     };
     let outcome = if state.active_prompt.is_some() {
         crate::prompt_hook_runner::WakeOutcome::Running
-    } else if let Some(handles) = state.prompt_handles() {
-        let policy = crate::prompt::context::CapturedTurnPolicy::from_settings(&active.settings());
-        let context = crate::prompt::context::AcpContext::new(handles, policy);
-        crate::prompt_hook_runner::wake(&crate::prompt_hook_runner::HookRun {
-            hooks,
-            caller: &context,
-            timer: state.host.timer.as_ref(),
-            clock: state.host.clock.as_ref(),
-            tracer: state.host.tracer.as_ref(),
-            session_id: active.session_id.as_str(),
-        })
-        .await
+    } else if let Some(caller) = wake_caller(state, active) {
+        crate::prompt_hook_runner::wake(&wake_run(state, active, hooks, &caller)).await
     } else {
         crate::prompt_hook_runner::WakeOutcome::Empty
     };
     write_response(state, msg, &responses::outcome(outcome.name()))
+}
+
+/// Who carries an idle session's wake hook calls to its MCP servers; `None`
+/// when the session has no prompt handles to call them with.
+fn wake_caller<Transport>(
+    state: &ServerState<Transport>,
+    active: &crate::active_session::ActiveSessionState,
+) -> Option<crate::prompt::context::AcpContext<Transport>> {
+    let handles = state.prompt_handles()?;
+    let policy = crate::prompt::context::CapturedTurnPolicy::from_settings(&active.settings());
+    Some(crate::prompt::context::AcpContext::new(handles, policy))
+}
+
+/// One round of an idle session's wake hooks.
+fn wake_run<'run, Transport>(
+    state: &'run ServerState<Transport>,
+    active: &'run crate::active_session::ActiveSessionState,
+    hooks: Rc<crate::prompt_hooks::PromptHooks>,
+    caller: &'run crate::prompt::context::AcpContext<Transport>,
+) -> crate::prompt_hook_runner::HookRun<'run> {
+    crate::prompt_hook_runner::HookRun {
+        hooks,
+        caller,
+        timer: state.host.timer.as_ref(),
+        clock: state.host.clock.as_ref(),
+        tracer: state.host.tracer.as_ref(),
+        session_id: active.session_id.as_str(),
+    }
+}
+
+/// The idle session's hooks and how often to run their `wake` hooks, when
+/// it asked the host to with `wakeEveryMs`.
+fn idle_wake_hooks<Transport>(
+    state: &ServerState<Transport>,
+) -> Option<(Rc<crate::prompt_hooks::PromptHooks>, std::time::Duration)> {
+    let hooks = state.active_session.as_ref()?.prompt_hooks.borrow().clone()?;
+    let every = hooks.config().wake_every?;
+    Some((hooks, every))
+}
+
+/// Runs the idle session's `wake` hooks and, when they found something new,
+/// tells the client with one `_libtrogonai/context_pending` notification:
+/// ACP lets only the client start the turn that delivers it.
+async fn idle_wake<Transport>(state: &ServerState<Transport>, hooks: Rc<crate::prompt_hooks::PromptHooks>) {
+    let Some(active) = state.active_session.as_ref() else {
+        return;
+    };
+    let Some(caller) = wake_caller(state, active) else {
+        return;
+    };
+    if !crate::prompt_hook_runner::hold_wake_context(&wake_run(state, active, hooks, &caller)).await {
+        return;
+    }
+    let params = responses::context_pending(active.session_id.as_str());
+    if let Err(error) = state.writer.lock().write_notification(CONTEXT_PENDING_METHOD, &params) {
+        trace_log!(state.host.tracer, "acp", "context_pending not delivered: {error}");
+    }
 }
 
 /// Accepts idempotent textual guidance for the active libtrogonai turn.
@@ -1783,7 +1831,8 @@ impl<Transport> ServerState<Transport> {
     }
 
     /// Replaces the session's durable state with what the session runtime
-    /// now holds, when a failed tail left the log owing a replacement.
+    /// now holds, when a failed tail left the log owing a replacement, and
+    /// otherwise brings the session listing up to the session.
     ///
     /// The web core's session has no writable log, so it returns at the same
     /// check.
@@ -1799,31 +1848,44 @@ impl<Transport> ServerState<Transport> {
         let Some(writable) = log.as_mut() else {
             return Ok(());
         };
-        if !writable.needs_final_state_replacement() {
-            return Ok(());
-        }
-        let mut current = writable.state().clone();
-        {
-            let runtime = active.runtime.borrow();
-            current.history = DurableHistory::restored(runtime.snapshot_history(), runtime.context_history_start())
-                .ok_or(FlushError::InvalidHistory)?;
-            current.permission_state = runtime.permissions().clone();
-            current.conversation_language = runtime.conversation_language().clone();
-        }
-        current.updated_at = UnixMillis::from_system_time(self.host.clock.now()).unwrap_or(current.updated_at);
+        let flushed = if writable.needs_final_state_replacement() {
+            let mut current = writable.state().clone();
+            let restored = {
+                let runtime = active.runtime.borrow();
+                current.permission_state = runtime.permissions().clone();
+                current.conversation_language = runtime.conversation_language().clone();
+                DurableHistory::restored(runtime.snapshot_history(), runtime.context_history_start())
+            };
+            match restored {
+                Some(history) => {
+                    current.history = history;
+                    current.updated_at =
+                        UnixMillis::from_system_time(self.host.clock.now()).unwrap_or(current.updated_at);
+                    writable
+                        .commit_state_replacement(
+                            current,
+                            ReplacementReason::Compaction,
+                            FailedTailDisposition::RetryExpectedTail,
+                            &self.host.log_options,
+                            &self.host.session_host(),
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(FlushError::from)
+                }
+                None => Err(FlushError::InvalidHistory),
+            }
+        } else {
+            Ok(())
+        };
+        // A landed replacement already carried the listing; after a refused one
+        // the bookkeeping commits it left behind are still in the log.
         writable
-            .commit_state_replacement(
-                current,
-                ReplacementReason::Compaction,
-                FailedTailDisposition::RetryExpectedTail,
-                &self.host.log_options,
-                &self.host.session_host(),
-            )
-            .await?;
-        Ok(())
+            .publish_listing_if_behind(&self.host.log_options, &self.host.session_host())
+            .await;
+        flushed
     }
 }
-
 /// This binary's operating system, as the permission planner names it.
 #[must_use]
 pub fn current_target_os() -> TargetOs {
@@ -3521,7 +3583,16 @@ impl<Transport> ServerState<Transport> {
             let mut reading = Box::pin(reader.read_line_async());
             let line = loop {
                 let Some(prompt) = self.active_prompt.as_mut() else {
-                    break reading.await;
+                    let Some((hooks, every)) = idle_wake_hooks(self) else {
+                        break reading.await;
+                    };
+                    match futures_util::future::select(reading.as_mut(), self.host.timer.sleep(every)).await {
+                        futures_util::future::Either::Left((line, _)) => break line,
+                        futures_util::future::Either::Right(((), _)) => {
+                            idle_wake(self, hooks).await;
+                            continue;
+                        }
+                    }
                 };
                 match futures_util::future::select(prompt.future.as_mut(), reading.as_mut()).await {
                     futures_util::future::Either::Right((line, _)) => break line,

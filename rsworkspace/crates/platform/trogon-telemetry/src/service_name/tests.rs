@@ -27,6 +27,10 @@ fn as_str_returns_expected_values() {
         ServiceName::ChannelDownloaderTelegram.as_str(),
         "channel-downloader-telegram"
     );
+    assert_eq!(
+        ServiceName::ChannelDownloaderDiscord.as_str(),
+        "channel-downloader-discord"
+    );
     assert_eq!(ServiceName::TrogonEgressProxy.as_str(), "trogon-egress-proxy");
 }
 

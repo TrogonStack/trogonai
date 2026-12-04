@@ -216,7 +216,12 @@ impl Ingress {
                         &refusal.to_string(),
                     );
                     checks
-                        .report_denied(&target.host().to_string(), target.port().get(), refused)
+                        .report_denied(
+                            &target.host().to_string(),
+                            target.port().get(),
+                            refused,
+                            EgressViolationReason::RequestDenied,
+                        )
                         .await;
                 }
                 return Step::End(refuse(client, answered, refusal).await);
@@ -352,7 +357,12 @@ impl Ingress {
                 )
                 .await;
                 return Step::Answered {
-                    outcome: denied_request(target, dest.reported_ip(), refused),
+                    outcome: denied_request(
+                        target,
+                        dest.reported_ip(),
+                        refused,
+                        EgressViolationReason::RequestDenied,
+                    ),
                     keep_alive,
                 };
             }
@@ -369,7 +379,7 @@ impl Ingress {
                 Some((path, query)) => (path, Some(query)),
                 None => (parsed.target.as_str(), None),
             };
-            let verdict = {
+            let (verdict, slot) = {
                 let source = StreamedBody::new(
                     &mut *client,
                     &mut *buffered,
@@ -401,7 +411,12 @@ impl Ingress {
                         let _ = answer_denial(client, answered, &denial).await;
                         drain_unread(client).await;
                         let refused = refused_request(&target, &method, &parsed.target, &denial);
-                        return Step::End(denied_request(target, dest.reported_ip(), refused));
+                        return Step::End(denied_request(
+                            target,
+                            dest.reported_ip(),
+                            refused,
+                            denial.violation_reason(),
+                        ));
                     }
                     allow.header_edits().apply(&mut parsed.headers);
                     response_hook = allow.response_hook().cloned();
@@ -410,13 +425,23 @@ impl Ingress {
                     let _ = answer_denial(client, answered, &denial).await;
                     drain_unread(client).await;
                     let refused = refused_request(&target, &method, &parsed.target, &denial);
-                    return Step::End(denied_request(target, dest.reported_ip(), refused));
+                    return Step::End(denied_request(
+                        target,
+                        dest.reported_ip(),
+                        refused,
+                        denial.violation_reason(),
+                    ));
                 }
                 RequestDecision::Deny => {
                     let _ = answer_refusal(client, answered, RefusalError::RequestDenied).await;
                     drain_unread(client).await;
                     let refused = refused_request(&target, &method, &parsed.target, &RequestDenial::new());
-                    return Step::End(denied_request(target, dest.reported_ip(), refused));
+                    return Step::End(denied_request(
+                        target,
+                        dest.reported_ip(),
+                        refused,
+                        EgressViolationReason::RequestDenied,
+                    ));
                 }
             }
             if let Some(mutator) = checks.plaintext_mutator() {
@@ -431,6 +456,9 @@ impl Ingress {
                         return Step::End(denied(target, dest.reported_ip(), EgressViolationReason::RequestDenied));
                     }
                 }
+            }
+            if let Some(slot) = slot {
+                slot.commit();
             }
         }
 
@@ -536,17 +564,23 @@ impl Ingress {
                 .map(RelayedBody::unscanned),
         };
         let relayed_body = flush_relayed_body(&mut upstream, relayed_body).await;
-        if let Some(records) = tls_intercept.flow_records(
+        let records = tls_intercept.flow_records(
             AllowedDestination::admitted(&target, &dest, *allowed_by),
             EgressCarriage::Plain,
-        ) {
+        );
+        if let Some(records) = &records {
             let streamed = relayed_body.as_ref().ok().map(|body| &body.substituted);
             records
                 .request(method.as_str(), &parsed.target, &parsed.substituted, streamed, None)
                 .await;
         }
         match relayed_body {
-            Ok(body) => sent += body.sent,
+            Ok(body) => {
+                sent += body.sent;
+                if let Some(records) = &records {
+                    records.sent(sent);
+                }
+            }
             Err(HttpInterceptError::UpstreamWrite(err)) => {
                 return Step::End(bad_gateway(client, answered, target, dest.reported_ip(), err).await);
             }

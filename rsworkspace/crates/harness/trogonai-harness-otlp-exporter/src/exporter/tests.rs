@@ -7,8 +7,8 @@ use prost::Message;
 
 use super::*;
 use crate::model::{
-    ModelCall, ModelCallFailure, ModelPurpose, NetworkCall, NetworkCallKind, Scope, SpanContext, SpanPosition,
-    TokenUsage, ToolCall, ToolKind, ToolOutcome, TurnFinished, TurnOutcome,
+    ContextRule, ModelCall, ModelCallFailure, ModelPurpose, NetworkCall, NetworkCallKind, Scope, SpanContext,
+    SpanPosition, TokenUsage, ToolCall, ToolKind, ToolOutcome, TurnFinished, TurnOutcome,
 };
 
 const SECOND: u64 = 1_000_000_000;
@@ -17,6 +17,7 @@ fn config() -> Config {
     Config {
         traces_endpoint: Some(Endpoint::parse("https://collector.example/v1/traces").unwrap()),
         metrics_endpoint: Some(Endpoint::parse("https://collector.example/v1/metrics").unwrap()),
+        logs_endpoint: Some(Endpoint::parse("https://collector.example/v1/logs").unwrap()),
         headers: Vec::new(),
         timeout_millis: 10_000,
         resource: vec![
@@ -111,6 +112,22 @@ fn tool_call(span: u8, outcome: ToolOutcome) -> Record {
         call_id: "call-1".to_owned(),
         kind: ToolKind::Builtin,
         outcome,
+        skill: None,
+    })
+}
+
+/// A `skill` call that loaded `code-review`, or read `resource` of it.
+fn skill_call(span: u8, resource: Option<&str>) -> Record {
+    let Record::ToolCall(call) = tool_call(span, ToolOutcome::Succeeded) else {
+        unreachable!("a tool call");
+    };
+    Record::ToolCall(ToolCall {
+        tool: "skill".to_owned(),
+        skill: Some(crate::model::SkillUse {
+            name: "code-review".to_owned(),
+            resource: resource.map(str::to_owned),
+        }),
+        ..call
     })
 }
 
@@ -245,6 +262,7 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
         string(&tool.attributes, "gen_ai.tool.type").as_deref(),
         Some("function")
     );
+    assert_eq!(string(&tool.attributes, "gen_ai.skill.name"), None);
 
     let request = ExportTraceServiceRequest::decode(outgoing.traces[0].0.as_slice()).unwrap();
     let resource = request.resource_spans[0].resource.as_ref().unwrap();
@@ -255,6 +273,61 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
     let scope = &request.resource_spans[0].scope_spans[0];
     assert_eq!(scope.scope.as_ref().unwrap().name, "trogonai-harness");
     assert_eq!(scope.schema_url, crate::conventions::SCHEMA_URL);
+}
+
+#[test]
+fn a_call_that_loaded_a_skill_is_named_for_it_and_carries_its_name() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![skill_call(3, None)], SECOND);
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].name, "execute_tool skill code-review");
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.name").as_deref(),
+        Some("code-review")
+    );
+    assert_eq!(string(&spans[0].attributes, "gen_ai.skill.resource.name"), None);
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.tool.name").as_deref(),
+        Some("skill")
+    );
+    // The conventions put the skill's name on the span only, not on the metric.
+    let metrics = metrics_of(&outgoing);
+    let duration = named(&metrics, "gen_ai.execute_tool.duration");
+    let Some(metric::Data::Histogram(histogram)) = &duration.data else {
+        unreachable!("the duration is a histogram");
+    };
+    assert!(
+        histogram
+            .data_points
+            .iter()
+            .flat_map(|point| &point.attributes)
+            .all(|pair| pair.key != "gen_ai.skill.name")
+    );
+}
+
+#[test]
+fn a_read_of_a_skill_resource_is_named_for_the_skill_and_the_resource() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![skill_call(3, Some("references/review_policy.md"))], SECOND);
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(
+        spans[0].name, "execute_tool skill code-review references/review_policy.md",
+        "the conventions' `read_skill_resource` refinement never names it for the skill alone"
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.name").as_deref(),
+        Some("code-review")
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.resource.name").as_deref(),
+        Some("references/review_policy.md")
+    );
 }
 
 #[test]
@@ -489,4 +562,45 @@ fn a_tools_request_is_a_client_span_under_its_call_and_counts_as_an_http_request
 
     let metrics = metrics_of(&outgoing);
     assert_eq!(histogram_count(named(&metrics, "http.client.request.duration")), 3);
+}
+
+fn context_rule() -> Record {
+    Record::ContextRule(ContextRule {
+        within: context(1),
+        scope: scope(),
+        at: 100 * SECOND,
+        path: "AGENTS.md".to_owned(),
+        rule_scope: Some("workspace"),
+        load_reason: "turn_start",
+        action: "loaded",
+        omission_reason: None,
+        bytes: Some(10),
+        observed_bytes: None,
+        revision: Some("00".repeat(32)),
+    })
+}
+
+#[test]
+fn an_instruction_file_event_goes_out_as_a_log_record_and_adds_no_span_or_metric() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![context_rule(), context_rule()], SECOND);
+
+    assert_eq!(outgoing.logs.len(), 1);
+    assert_eq!(outgoing.logs[0].1, 2);
+    assert!(spans_of(&outgoing).is_empty());
+    assert!(outgoing.metrics.is_none(), "an event counts nothing");
+}
+
+#[test]
+fn events_are_not_sent_without_a_logs_endpoint() {
+    let mut exporter = Exporter::new(
+        Config {
+            logs_endpoint: None,
+            ..config()
+        },
+        0,
+    );
+
+    assert!(exporter.take(vec![context_rule()], SECOND).logs.is_empty());
 }

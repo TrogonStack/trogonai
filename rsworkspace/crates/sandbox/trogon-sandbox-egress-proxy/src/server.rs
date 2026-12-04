@@ -26,6 +26,7 @@ use tracing::{error, info, warn};
 use trogon_sandbox_contract::{DomainRuleAction, NetworkPolicy};
 use trogon_sandbox_contract::{NetworkOptions, UpstreamCaCertificates};
 
+use crate::activity_log::ActivityLog;
 use crate::credential_source::{CredentialSource, UnconfiguredCredentialSource};
 use crate::decider::Decider;
 use crate::deny_header_style::DenyHeaderStyle;
@@ -232,6 +233,7 @@ pub struct ProxyServerBuilder {
     decider: Option<Arc<Decider>>,
     violations: Option<Arc<ViolationReporter>>,
     records: Option<Arc<EgressRecorder>>,
+    activity: Option<Arc<ActivityLog>>,
     request_filter: Option<Arc<dyn RequestFilter>>,
     plaintext_header_set: bool,
     decision_window_capture: bool,
@@ -360,6 +362,13 @@ impl ProxyServerBuilder {
     pub fn records(mut self, records: Arc<EgressRecorder>) -> Self {
         self.records = Some(records);
         self
+    }
+
+    /// The log of what the lease does with each destination, to hand to the
+    /// deciders that show it with each question. The server keeps that log
+    /// once this is called, and every call returns the same one.
+    pub fn activity_log(&mut self) -> Arc<ActivityLog> {
+        Arc::clone(self.activity.get_or_insert_with(Default::default))
     }
 
     /// A filter consulted for each HTTP request the proxy can read, in
@@ -551,6 +560,9 @@ impl ProxyServerBuilder {
         if let Some(records) = self.records {
             tls_intercept = tls_intercept.with_records(records);
         }
+        if let Some(activity) = self.activity {
+            tls_intercept = tls_intercept.with_activity(activity);
+        }
         let tls_intercept = Arc::new(tls_intercept);
 
         let (shutdown, shutdown_signal) = watch::channel(None);
@@ -643,6 +655,7 @@ impl ProxyServer {
             decider: None,
             violations: None,
             records: None,
+            activity: None,
             request_filter: None,
             plaintext_header_set: false,
             decision_window_capture: false,
@@ -884,6 +897,10 @@ async fn handle_redirected(
     let policy = shared.read().await.clone();
 
     let outcome = handle_connection(stream, &policy, dest.ip(), dest.port(), &resolver, &tls_intercept).await;
+    if let ProxyOutcome::Denied(denial) = &outcome {
+        let host = denial.host.clone().unwrap_or_else(|| dest.ip().to_string());
+        tls_intercept.note_denied(&host, dest.port());
+    }
 
     if let Some(violations) = &violations {
         violations.report_outcome(&outcome, dest).await;
@@ -940,6 +957,14 @@ async fn handle_mux_connection(
 ) {
     let policy = shared.read().await.clone();
     let outcome = ingress.serve(stream, &policy, &tls_intercept).await;
+    if let IngressOutcome::Proxied {
+        target,
+        outcome: ProxyOutcome::Denied(_),
+        ..
+    } = &outcome
+    {
+        tls_intercept.note_denied(&target.host().to_string(), target.port().get());
+    }
 
     if let Some(violations) = &violations {
         violations.report_ingress(&outcome).await;

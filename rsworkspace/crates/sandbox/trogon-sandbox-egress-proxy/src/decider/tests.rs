@@ -127,6 +127,7 @@ async fn the_request_carries_lease_host_port_and_method_on_the_lease_subject() -
             host: host("api.example.com")?,
             port: port(443)?,
             method: Some(DecideMethod::Connect),
+            activity: None,
         }
     );
     Ok(())

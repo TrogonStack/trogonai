@@ -1,9 +1,10 @@
 //! Running a program on the machine.
 //!
-//! Every method blocks the calling thread, on the same terms as
-//! [`crate::fs::NativeFileSystem`]: the trait is async because a host may answer
-//! from somewhere that has to be awaited, not because this one does. Output is
-//! drained on threads of its own, so a child that fills its error pipe while
+//! The `_blocking` methods block the calling thread. The async [`ProcessSpawn`]
+//! methods that capture output wait on a thread of their own instead, so a
+//! caller racing a run against a deadline on the same executor still sees the
+//! deadline fire, and dropping the run ends the command's process group. Output
+//! is drained on threads of its own, so a child that fills its error pipe while
 //! nothing reads it cannot deadlock the caller.
 
 #[cfg(unix)]
@@ -12,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt as _;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt as _;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::process::{Child, ChildStderr, ChildStdout, Command as OsCommand, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +24,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use futures_channel::mpsc::{Receiver, Sender, channel};
 use futures_core::Stream;
+use futures_util::future::{Either, select};
 use trogonai_harness_host::{
     CancelToken, Command, ExitStatus, OutputCompleteness, ParentEnvironment, Pipeline, PipelineEvent, PipelineEvents,
     PipelineSpawn, PipelineStream, ProcessError, ProcessOutput, ProcessSpawn,
@@ -277,15 +279,54 @@ impl Default for NativeProcessSpawn {
 #[async_trait]
 impl ProcessSpawn for NativeProcessSpawn {
     async fn run(&self, command: Command) -> Result<ProcessOutput, ProcessError> {
-        self.run_blocking(command)
+        self.run_cancellable(command, &CancelToken::new()).await
     }
 
+    /// Runs the command on a thread of its own and waits for its answer.
+    ///
+    /// The executor stays free while the command runs. Dropping this future
+    /// before it answers stops the command the way cancelling it does: its
+    /// whole group is ended and reaped on that thread.
     async fn run_cancellable(&self, command: Command, cancel: &CancelToken) -> Result<ProcessOutput, ProcessError> {
-        self.run_with_cancel(command, Some(cancel))
+        if cancel.is_cancelled() {
+            return Err(ProcessError::Cancelled);
+        }
+        let stop = CancelOnDrop(CancelToken::new());
+        let worker = stop.0.clone();
+        let spawner = *self;
+        let (answer, answered) = futures_channel::oneshot::channel();
+        thread::Builder::new()
+            .name("process-run".to_owned())
+            .spawn(move || {
+                let _ = answer.send(spawner.run_with_cancel(command, Some(&worker)));
+            })
+            .map_err(|error| ProcessError::SpawnFailed(error.to_string()))?;
+        let answer = match select(answered, pin!(cancel.cancelled())).await {
+            Either::Left((answer, _)) => answer,
+            Either::Right(((), answered)) => {
+                stop.0.cancel();
+                answered.await
+            }
+        };
+        answer.unwrap_or_else(|_| {
+            Err(ProcessError::SpawnFailed(
+                "the process thread ended without an answer".to_owned(),
+            ))
+        })
     }
 
     async fn run_attached(&self, command: Command) -> Option<Result<ExitStatus, ProcessError>> {
         Some(self.run_attached_blocking(command))
+    }
+}
+
+/// Cancels a token when dropped, so work handed to another thread stops when
+/// whoever was waiting for it goes away.
+struct CancelOnDrop(CancelToken);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
     }
 }
 

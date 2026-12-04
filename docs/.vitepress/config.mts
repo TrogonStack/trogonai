@@ -40,6 +40,7 @@ export default async () => {
       },
       nav: [
         { text: "Product", activeMatch: "^/product/", items: productItems },
+        { text: "Stack", link: "/stack" },
         { text: "Releases", link: "/releases/" },
         {
           text: "Docs",
@@ -106,6 +107,7 @@ export default async () => {
               { text: "Product Overview", link: "/product/board" },
               { text: "Architecture", link: "/architecture/board" },
               { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
+              { text: "Package and Verify Board", link: "/how-to/board/package-and-verify" },
               { text: "Protocol Compatibility", link: "/how-to/board/protocol-compatibility" },
             ],
           },

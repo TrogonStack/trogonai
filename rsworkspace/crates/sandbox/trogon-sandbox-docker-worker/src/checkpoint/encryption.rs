@@ -15,8 +15,7 @@
 //! Sealed layout: salt, nonce, then ciphertext with its tag.
 use std::collections::BTreeMap;
 
-use aes_gcm::Nonce;
-use aes_gcm::aead::AeadInOut;
+use aws_lc_rs::aead::{Aad, MAX_TAG_LEN, Nonce};
 use rand_core::{OsRng, RngCore};
 
 use super::checkpoint_key::CheckpointKey;
@@ -83,7 +82,7 @@ impl CheckpointKeys {
 
     /// Encrypts `data` when a sealing key is configured and records how in
     /// `annotations`, which must already carry the checkpoint name and format.
-    pub(crate) fn seal(
+    pub fn seal(
         &self,
         mut data: Vec<u8>,
         annotations: &mut BTreeMap<String, String>,
@@ -96,9 +95,14 @@ impl CheckpointKeys {
         let mut header = [0u8; SALT_LEN + NONCE_LEN];
         OsRng.fill_bytes(&mut header);
         let (salt, nonce) = header.split_at(SALT_LEN);
-        let nonce = Nonce::try_from(nonce).map_err(|_| CheckpointSealError::Encrypt)?;
+        // Each archive's key is derived from its own random salt and seals
+        // only that archive, so its one nonce is never reused under it.
+        let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| CheckpointSealError::Encrypt)?;
+        // Room for the tag and the header up front, so neither grows the
+        // archive by copying it.
+        data.reserve_exact(MAX_TAG_LEN + header.len());
         key.cipher(salt)
-            .encrypt_in_place(&nonce, &associated_data(annotations), &mut data)
+            .seal_in_place_append_tag(nonce, Aad::from(associated_data(annotations)), &mut data)
             .map_err(|_| CheckpointSealError::Encrypt)?;
         data.splice(0..0, header);
         Ok(data)
@@ -106,7 +110,7 @@ impl CheckpointKeys {
 
     /// Decrypts a sealed archive, or passes a plaintext one through unless
     /// encrypted checkpoints are required.
-    pub(crate) fn open(
+    pub fn open(
         &self,
         mut data: Vec<u8>,
         annotations: &BTreeMap<String, String>,
@@ -138,10 +142,13 @@ impl CheckpointKeys {
             *slot = byte;
         }
         let (salt, nonce) = header.split_at(SALT_LEN);
-        let nonce = Nonce::try_from(nonce).map_err(|_| CheckpointOpenError::Truncated)?;
-        key.cipher(salt)
-            .decrypt_in_place(&nonce, &associated_data(annotations), &mut data)
-            .map_err(|_| CheckpointOpenError::Authentication)?;
+        let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| CheckpointOpenError::Truncated)?;
+        let plaintext = key
+            .cipher(salt)
+            .open_in_place(nonce, Aad::from(associated_data(annotations)), &mut data)
+            .map_err(|_| CheckpointOpenError::Authentication)?
+            .len();
+        data.truncate(plaintext);
         Ok(data)
     }
 }

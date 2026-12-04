@@ -267,6 +267,8 @@ pub struct RuntimeConfig {
     pub subagent: Option<NonZeroU64>,
     /// The byte ceilings in force for gathered context.
     pub context_limits: ContextLimits,
+    /// When the run stops, for a run with a time limit the model is told about.
+    pub run_clock: Option<crate::run_clock::RunClock>,
     /// The task contract this run is held to, read on every step so a contract
     /// activated or tightened mid-turn governs the rest of it.
     pub contract: crate::contract_gate::ContractSlot,
@@ -294,6 +296,7 @@ impl RuntimeConfig {
             tool_result_dir: None,
             subagent: None,
             context_limits: ContextLimits::default(),
+            run_clock: None,
             contract: crate::contract_gate::ContractSlot::default(),
         }
     }

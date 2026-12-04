@@ -5,32 +5,31 @@
 //! `edit_file` whose new text contains its old text applies again when it runs
 //! twice, and a rename or delete run twice acts on whatever is there by then.
 
-use trogonai_harness_contracts::HostToolReplayPolicy;
+use trogonai_harness_contracts::{HostToolReplayPolicy, ToolRisk};
 use trogonai_harness_host::memory::MemoryFileSystem;
+use trogonai_harness_tool_roles::test_components::FILE_TOOLS;
 use trogonai_harness_types::ToolName;
 
 use crate::support::Fixture;
 
-const CHANGES_FILES: [&str; 6] = [
-    "write_file",
-    "edit_file",
-    "create_folder",
-    "delete_file",
-    "rename_file",
-    "copy_file",
-];
-
 #[test]
 fn no_file_tool_that_changes_a_file_declares_a_rerun_safe() {
-    for tool in CHANGES_FILES {
-        let Some(registry) = Fixture::new(MemoryFileSystem::new()).registry(tool) else {
-            return;
-        };
-        let policy = registry
-            .get(&ToolName::new(tool).expect("a tool name"))
-            .expect("the tool is registered")
+    let Some(registry) = Fixture::new(MemoryFileSystem::new()).registry_of(&FILE_TOOLS) else {
+        return;
+    };
+    let mut changing = Vec::new();
+    for name in FILE_TOOLS {
+        let tool = registry
+            .get(&ToolName::new(name).expect("a tool name"))
+            .unwrap_or_else(|| panic!("{name} is served"));
+        if tool.spec().risk == ToolRisk::ReadOnly {
+            continue;
+        }
+        let policy = tool
             .host_execution_policy()
-            .expect("a component tool declares an execution policy");
-        assert_eq!(policy.replay(), HostToolReplayPolicy::Never, "{tool}");
+            .unwrap_or_else(|| panic!("{name} declares how it runs"));
+        assert_eq!(policy.replay(), HostToolReplayPolicy::Never, "{name}");
+        changing.push(name);
     }
+    assert!(changing.contains(&"edit_file"), "checked {changing:?}");
 }

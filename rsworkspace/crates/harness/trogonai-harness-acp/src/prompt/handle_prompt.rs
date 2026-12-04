@@ -13,7 +13,7 @@ use trogonai_harness_agent::finalization::{TurnClosing, TurnClosingError};
 use trogonai_harness_agent::gateway_step::TurnAccounting;
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
-use trogonai_harness_agent::parallel_execution::ToolRunError;
+use trogonai_harness_agent::parallel_execution::{InnerToolUsageSink, ToolRunError};
 use trogonai_harness_agent::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt};
 use trogonai_harness_agent::runtime_deps::{
     CheckpointNotKept, CommandOutputSink, DiffBlockSink, DiffMarkerStyles, FullDetailRecordPublisher, GrantPropagation,
@@ -47,8 +47,8 @@ use trogonai_harness_types::history::{FinishedPrompt, HistoryTurn};
 use trogonai_harness_types::lifecycle::ToolLifecycleEvent;
 use trogonai_harness_types::recovery::RouteRecoveryStatus;
 use trogonai_harness_types::{
-    CredentialSource, Disposition, HttpStatus, Message, ModelId, ProviderUsage, ToolLifecycleId, ToolName, TurnId,
-    TurnPresentationOutcome,
+    CredentialSource, Disposition, HttpStatus, Message, ModelId, ProviderUsage, ToolLifecycleId, ToolName, ToolUsage,
+    TurnId, TurnPresentationOutcome,
 };
 use trogonai_harness_workspace::access::AccessScope;
 
@@ -158,6 +158,20 @@ impl<Transport> SharedTurn<Transport> {
     }
 }
 
+/// A tool's own model spend, such as a search worker's or an image
+/// describer's, counts toward the turn's token totals. It does not count toward
+/// the context used: those tokens never entered the conversation.
+impl<Transport> InnerToolUsageSink for SharedTurn<Transport> {
+    fn record(&self, _tool_name: &ToolName, usage: &ToolUsage) {
+        let turn = self.turn.borrow();
+        turn.handles()
+            .session
+            .kernel_turn_usage
+            .borrow_mut()
+            .observe((*usage).into());
+    }
+}
+
 #[async_trait(?Send)]
 impl<Transport> UsageTally for SharedTurn<Transport> {
     async fn report_usage(&self, usage: ReportedUsage) {
@@ -184,7 +198,10 @@ impl<Transport> UsageTally for SharedTurn<Transport> {
             let session = &handles.handles().session;
             let mut total = session.kernel_turn_usage.borrow_mut();
             if first_report {
-                *total = provider_usage;
+                // The totals were zeroed when the turn began, so all they can
+                // hold yet is a tool's own spend, which has no reasoning count:
+                // add to it, keeping the provider's reasoning as reported.
+                total.observe(provider_usage);
             } else {
                 let mut reasoning = total.reasoning_tokens;
                 accumulate_usage(&mut reasoning, provider_usage.reasoning_tokens, false);
@@ -1348,7 +1365,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             rejected: Some(&outcomes),
             failed: Some(&outcomes),
             full_detail: Some(&shared),
-            inner_usage: None,
+            inner_usage: Some(&shared),
             activity: None,
             preparation: OutputPreparation {
                 store_available: false,

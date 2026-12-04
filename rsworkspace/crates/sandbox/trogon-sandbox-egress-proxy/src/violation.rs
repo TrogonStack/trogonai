@@ -18,7 +18,9 @@ use crate::ingress_rejection_error::IngressRejectionError;
 use crate::proxy_outcome::ProxyOutcome;
 
 mod constants;
+mod nats_sink;
 pub use constants::{DEFAULT_MAX_EVENTS_PER_WINDOW, DEFAULT_MAX_TRACKED_LEASES, DEFAULT_RATE_LIMIT_WINDOW};
+pub use nats_sink::NatsViolationSink;
 
 #[derive(Debug, thiserror::Error)]
 #[error("failed to publish egress violation: {0}")]
@@ -27,26 +29,6 @@ pub struct ViolationPublishError(pub String);
 #[async_trait]
 pub trait ViolationSink: Send + Sync {
     async fn publish(&self, subject: String, payload: Vec<u8>) -> Result<(), ViolationPublishError>;
-}
-
-pub struct NatsViolationSink {
-    client: async_nats::Client,
-}
-
-impl NatsViolationSink {
-    pub fn new(client: async_nats::Client) -> Self {
-        Self { client }
-    }
-}
-
-#[async_trait]
-impl ViolationSink for NatsViolationSink {
-    async fn publish(&self, subject: String, payload: Vec<u8>) -> Result<(), ViolationPublishError> {
-        self.client
-            .publish(subject, payload.into())
-            .await
-            .map_err(|err| ViolationPublishError(err.to_string()))
-    }
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -213,16 +195,15 @@ impl ViolationReporter {
             .await;
     }
 
-    pub async fn report_request_denied(&self, host: &str, port: u16, request: RefusedRequest) {
-        self.publish_violation(
-            Some(host.to_string()),
-            port,
-            None,
-            EgressViolationReason::RequestDenied,
-            None,
-            Some(request),
-        )
-        .await;
+    pub async fn report_request_denied(
+        &self,
+        host: &str,
+        port: u16,
+        request: RefusedRequest,
+        reason: EgressViolationReason,
+    ) {
+        self.publish_violation(Some(host.to_string()), port, None, reason, None, Some(request))
+            .await;
     }
 
     async fn publish_violation(
@@ -290,3 +271,6 @@ pub(crate) async fn publish_json<T: serde::Serialize>(
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod outage_tests;

@@ -3,7 +3,8 @@
 //! No clock and no network here: the guest passes the time in and sends the
 //! request bodies this returns, so the whole of it runs in native tests.
 
-pub use crate::constants::{OPEN_TURNS, SPANS_PER_REQUEST};
+pub use crate::constants::{EVENTS_PER_REQUEST, OPEN_TURNS, SPANS_PER_REQUEST};
+use crate::logs::{self, Event};
 use crate::metrics::Metrics;
 use crate::model::{Record, TurnStarted};
 use crate::otlp::Attribute;
@@ -16,6 +17,8 @@ pub struct Config {
     pub traces_endpoint: Option<Endpoint>,
     /// The metrics URL, when metrics are exported.
     pub metrics_endpoint: Option<Endpoint>,
+    /// The logs URL, when events are exported.
+    pub logs_endpoint: Option<Endpoint>,
     /// Extra request headers.
     pub headers: Vec<(String, String)>,
     /// The longest one export may take, retries included, in milliseconds.
@@ -77,6 +80,9 @@ pub struct Outgoing {
     pub traces: Vec<(Vec<u8>, u32)>,
     /// The metrics request body, with how many points it holds.
     pub metrics: Option<(Vec<u8>, u32)>,
+    /// Logs request bodies, each holding at most [`EVENTS_PER_REQUEST`]
+    /// events, with how many each holds.
+    pub logs: Vec<(Vec<u8>, u32)>,
 }
 
 /// The exporter's memory: configuration, open turns and the counts so far.
@@ -122,6 +128,7 @@ impl Exporter {
     pub fn take(&mut self, batch: Vec<Record>, now: u64) -> Outgoing {
         let agent = self.config.agent_name.clone();
         let mut finished = Vec::new();
+        let mut events = Vec::new();
         for record in batch {
             match record {
                 Record::TurnStarted(started) => self.open(started),
@@ -149,11 +156,12 @@ impl Exporter {
                     self.metrics.network_call(&call);
                     finished.push(spans::network_call(&call));
                 }
+                Record::ContextRule(rule) => events.push(logs::context_rule(&rule)),
             }
         }
         // Every send carries the metrics, changed or not: a cumulative series
         // with no new point goes stale in a Prometheus-style backend.
-        self.outgoing(&finished, now, true)
+        self.outgoing(&finished, &events, now, true)
     }
 
     /// Notes that the collector accepted the metrics as they now stand.
@@ -172,7 +180,7 @@ impl Exporter {
             .iter()
             .map(|opened| spans::abandoned_turn(opened, now, &agent))
             .collect();
-        self.outgoing(&abandoned, now, self.unsent)
+        self.outgoing(&abandoned, &[], now, self.unsent)
     }
 
     fn open(&mut self, started: TurnStarted) {
@@ -182,15 +190,11 @@ impl Exporter {
         self.open_turns.push(started);
     }
 
-    fn outgoing(&self, finished: &[Span], now: u64, with_metrics: bool) -> Outgoing {
+    fn outgoing(&self, finished: &[Span], events: &[Event], now: u64, with_metrics: bool) -> Outgoing {
         let traces = if self.config.traces_endpoint.is_some() {
-            finished
-                .chunks(SPANS_PER_REQUEST)
-                .map(|chunk| {
-                    let count = u32::try_from(chunk.len()).unwrap_or(u32::MAX);
-                    (spans::request(&self.resource, chunk), count)
-                })
-                .collect()
+            chunked(finished, SPANS_PER_REQUEST, |chunk| {
+                spans::request(&self.resource, chunk)
+            })
         } else {
             Vec::new()
         };
@@ -202,8 +206,21 @@ impl Exporter {
         } else {
             None
         };
-        Outgoing { traces, metrics }
+        let logs = if self.config.logs_endpoint.is_some() {
+            chunked(events, EVENTS_PER_REQUEST, |chunk| logs::request(&self.resource, chunk))
+        } else {
+            Vec::new()
+        };
+        Outgoing { traces, metrics, logs }
     }
+}
+
+/// `items` encoded `per` at a time, each body with how many items it holds.
+fn chunked<T>(items: &[T], per: usize, encode: impl Fn(&[T]) -> Vec<u8>) -> Vec<(Vec<u8>, u32)> {
+    items
+        .chunks(per)
+        .map(|chunk| (encode(chunk), u32::try_from(chunk.len()).unwrap_or(u32::MAX)))
+        .collect()
 }
 
 fn resource_attributes(config: &Config) -> Vec<Attribute> {

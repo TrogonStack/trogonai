@@ -295,6 +295,13 @@ impl PlatformRef {
     }
 }
 
+/// A numeric handle, such as a Discord attachment id: digits are a token.
+impl From<u64> for PlatformRef {
+    fn from(id: u64) -> Self {
+        Self(SafeToken::from(id))
+    }
+}
+
 impl std::fmt::Display for PlatformRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())

@@ -1,8 +1,10 @@
 use super::*;
+use crate::request_filter::{RequestDecision, RequestView};
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 use tokio::io::{DuplexStream, ReadBuf, duplex};
+use trogon_sandbox_contract::HttpMethod;
 use trogon_sandbox_contract::{DomainPattern, HeaderName, InjectHosts, ShortLivedToken};
 use trogon_sandbox_protocol::{RealValue, SentinelRegistry};
 

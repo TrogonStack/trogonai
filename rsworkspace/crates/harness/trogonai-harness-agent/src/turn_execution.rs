@@ -317,6 +317,14 @@ pub async fn open_turn<'a>(
         }
     };
 
+    if context_enabled && let Some(telemetry) = seams.telemetry {
+        telemetry.context_rules(
+            &job.context_snapshot.rule_reports,
+            trogonai_harness_telemetry::ContextRuleLoadReason::TurnStart,
+            seams.context,
+        );
+    }
+
     Ok(TurnOpened::Ready(Box::new(ReadyTurn {
         opening: opened,
         state,
@@ -941,6 +949,23 @@ async fn run_step_loop(
                     tracer: seams.tracer,
                     surface: seams.surface,
                     contract_guidance: config.contract.current().as_deref().map(crate::contract_gate::guidance),
+                    time_guidance: config.run_clock.and_then(|clock| {
+                        let told_before = state.run_time_told;
+                        let note = clock.step_guidance(&mut state.run_time_told, seams.clock.elapsed())?;
+                        // The notes are asked for once, with the wind-down's announcement, not
+                        // with every reminder after it.
+                        let enters_wind_down =
+                            crate::run_clock::RunPhase::entered_wind_down(told_before, state.run_time_told);
+                        let keeps_notes = state
+                            .project_notes
+                            .as_ref()
+                            .is_some_and(crate::project_notes::NotesCheck::writable);
+                        Some(if enters_wind_down && keeps_notes {
+                            crate::project_notes::winding_down(note)
+                        } else {
+                            note
+                        })
+                    }),
                 },
                 state,
                 open.turn_id,
@@ -1816,8 +1841,12 @@ async fn run_step_loop(
                     recording: &recording,
                     text: seams.text,
                     contract: held_to.as_deref(),
-                    finish_review: (config.finish_review && opened.opening.last_word.is_none())
-                        .then_some(&mut state.finish_review),
+                    // Once the run is told to wind down, a review would only
+                    // start the changes that note just stopped.
+                    finish_review: (config.finish_review
+                        && opened.opening.last_word.is_none()
+                        && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown))
+                    .then_some(&mut state.finish_review),
                     project_notes: state
                         .project_notes
                         .as_mut()

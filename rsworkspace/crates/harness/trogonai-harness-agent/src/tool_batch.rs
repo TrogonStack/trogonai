@@ -654,19 +654,18 @@ pub async fn assemble_parallel_tool_results(
             None => {
                 let attempt = attempts.get(attempt_index);
                 attempt_index += 1;
-                match attempt.and_then(ParallelToolAttempt::completed) {
-                    Some(result) => &result.execution,
-                    None => {
+                match attempt {
+                    Some(ParallelToolAttempt::Completed(result)) => &result.execution,
+                    other => {
                         if cancelled_call.is_none() {
                             cancelled_call = Some(call.clone());
                         }
-                        statuses.finish_denied_call(
-                            recording.rows,
-                            call,
-                            entry.start,
-                            None,
-                            &DeniedStatusLabel::Cancelled,
-                        )?;
+                        // A call stopped after it was dispatched may already have taken effect.
+                        let label = match other {
+                            Some(ParallelToolAttempt::Cancelled { dispatched: true }) => DeniedStatusLabel::Unknown,
+                            _ => DeniedStatusLabel::Cancelled,
+                        };
+                        statuses.finish_denied_call(recording.rows, call, entry.start, None, &label)?;
                         continue;
                     }
                 }
@@ -712,7 +711,12 @@ pub async fn assemble_parallel_tool_results(
                 "call_id={call_id} name={name} result_kind={result_kind} model_output_bytes={output_bytes}"
             );
             if let Some(telemetry) = recording.telemetry {
-                telemetry.tool_finished(call, ran_outcome(succeeded), recording.trace_context);
+                telemetry.tool_finished(
+                    call,
+                    ran_outcome(succeeded),
+                    execution.skill.as_ref(),
+                    recording.trace_context,
+                );
             }
             if let Some(recorder) = recording.activity {
                 let phase = if succeeded {

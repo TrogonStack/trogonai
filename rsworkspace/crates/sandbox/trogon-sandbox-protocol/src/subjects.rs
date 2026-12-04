@@ -1,18 +1,19 @@
 use trogon_sandbox_contract::{
-    CredentialProvider, Digest, ExecutionId, LeaseId, ProviderKind, SnapshotTagName, TenantId, TerminalId, WorkerId,
+    CredentialProvider, Digest, ExecutionId, HoldId, LeaseId, ProviderKind, SnapshotTagName, TenantId, TerminalId,
+    WorkerId,
 };
 
 pub use crate::constants::{
     CAPABILITY_LIST_REQUEST, CREDENTIAL_AUDIT_STREAM, CREDENTIAL_TOKEN_BUCKET, DELETE_NAMED_SANDBOX_REQUEST,
     DRIVE_CREATE_REQUEST, DRIVE_DELETE_REQUEST, DRIVE_KV_BUCKET, DRIVE_LIST_REQUEST, EGRESS_DECIDE_FILTER,
-    EGRESS_RECORD_FILTER, EGRESS_REQUEST_DECIDE_FILTER, EGRESS_VIOLATION_FILTER, ENTITY_DELETE_REQUEST,
-    ENTITY_EVENT_STREAM, ENTITY_EVENT_SUBJECT_PREFIX, ENTITY_GET_REQUEST, ENTITY_KV_BUCKET, ENTITY_LIST_REQUEST,
-    ENTITY_NAME_INDEX_KV_BUCKET, FS_VIOLATION_FILTER, LEASE_CANCEL_COMMAND_LAUNCH_FILTER, LEASE_CANCEL_FILTER,
-    LEASE_CHECKPOINT_REQUEST, LEASE_CREATE_GROUP_FILTER, LEASE_CREATE_USER_FILTER, LEASE_DELETE_FILTER,
-    LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST, LEASE_EXTEND_TIMEOUT_FILTER, LEASE_FILE_OP_FILTER, LEASE_FORK_REQUEST,
-    LEASE_GET_BY_NAME_REQUEST, LEASE_GET_DOMAIN_FILTER, LEASE_KILL_COMMAND_FILTER, LEASE_LIST_PROCESSES_FILTER,
-    LEASE_LIST_REQUEST, LEASE_MODIFY_GROUP_MEMBERSHIP_FILTER, LEASE_NAME_INDEX_KV_BUCKET, LEASE_NATIVE_HANDLE_FILTER,
-    LEASE_NETWORK_POLICY_UPDATE_FILTER, LEASE_PAUSE_FILTER, LEASE_PENDING_PURGE_KV_BUCKET,
+    EGRESS_HELD_VERDICT_FILTER, EGRESS_RECORD_FILTER, EGRESS_REQUEST_DECIDE_FILTER, EGRESS_VIOLATION_FILTER,
+    ENTITY_DELETE_REQUEST, ENTITY_EVENT_STREAM, ENTITY_EVENT_SUBJECT_PREFIX, ENTITY_GET_REQUEST, ENTITY_KV_BUCKET,
+    ENTITY_LIST_REQUEST, ENTITY_NAME_INDEX_KV_BUCKET, FS_VIOLATION_FILTER, LEASE_CANCEL_COMMAND_LAUNCH_FILTER,
+    LEASE_CANCEL_FILTER, LEASE_CHECKPOINT_REQUEST, LEASE_CREATE_GROUP_FILTER, LEASE_CREATE_USER_FILTER,
+    LEASE_DELETE_FILTER, LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST, LEASE_EXTEND_TIMEOUT_FILTER, LEASE_FILE_OP_FILTER,
+    LEASE_FORK_REQUEST, LEASE_GET_BY_NAME_REQUEST, LEASE_GET_DOMAIN_FILTER, LEASE_KILL_COMMAND_FILTER,
+    LEASE_LIST_PROCESSES_FILTER, LEASE_LIST_REQUEST, LEASE_MODIFY_GROUP_MEMBERSHIP_FILTER, LEASE_NAME_INDEX_KV_BUCKET,
+    LEASE_NATIVE_HANDLE_FILTER, LEASE_NETWORK_POLICY_UPDATE_FILTER, LEASE_PAUSE_FILTER, LEASE_PENDING_PURGE_KV_BUCKET,
     LEASE_PENDING_RELEASE_KV_BUCKET, LEASE_POLL_COMMAND_FILTER, LEASE_PREVIEW_HTTP_FILTER, LEASE_READ_FILE_FILTER,
     LEASE_READ_LOGS_FILTER, LEASE_REAP_REQUEST, LEASE_RELEASE_STREAM, LEASE_RELEASED_FILTER, LEASE_REQUEST,
     LEASE_RESET_REQUEST, LEASE_RESOLVED_DIGEST_KV_BUCKET, LEASE_RESTART_COMMAND_FILTER, LEASE_RESUME_FILTER,
@@ -424,6 +425,31 @@ pub fn egress_decide(lease: &LeaseId) -> String {
 /// `sandbox.egress.request.{lease_id}`.
 pub fn egress_request_decide(lease: &LeaseId) -> String {
     format!("sandbox.egress.request.{}", lease.as_str())
+}
+
+/// Request/reply a decider sends with its verdict on a request the lease's
+/// egress proxy holds under `hold` (see [`trogon_sandbox_contract::HoldTicket`]).
+/// The body is a [`trogon_sandbox_contract::RequestDecideResponse`] and the
+/// proxy answers with a [`trogon_sandbox_contract::HeldVerdictReply`]. Shaped
+/// `sandbox.egress.held.{lease_id}.{hold_id}`.
+pub fn egress_held_verdict(lease: &LeaseId, hold: &HoldId) -> String {
+    format!("sandbox.egress.held.{}.{}", lease.as_str(), hold.as_str())
+}
+
+/// The lease and hold an [`egress_held_verdict`] subject names, or `None`
+/// when the subject is not one.
+pub fn parse_egress_held_verdict(subject: &str) -> Option<(LeaseId, HoldId)> {
+    let (lease, hold) = subject.strip_prefix("sandbox.egress.held.")?.split_once('.')?;
+    if lease.is_empty() {
+        return None;
+    }
+    Some((LeaseId::new(lease), HoldId::new(hold).ok()?))
+}
+
+/// The subscription on which a lease's egress proxy takes the verdicts for
+/// every request it holds: `sandbox.egress.held.{lease_id}.*`.
+pub fn egress_held_verdicts(lease: &LeaseId) -> String {
+    format!("sandbox.egress.held.{}.*", lease.as_str())
 }
 
 /// Published by a lease's egress proxy once per denied connection, subject to

@@ -168,7 +168,12 @@ pub async fn settle_executed_call(
     let succeeded = execution.status == ToolExecutionStatus::Success;
 
     if let Some(telemetry) = recording.telemetry {
-        telemetry.tool_finished(call, ran_outcome(succeeded), recording.trace_context);
+        telemetry.tool_finished(
+            call,
+            ran_outcome(succeeded),
+            execution.skill.as_ref(),
+            recording.trace_context,
+        );
     }
     if let Some(activity) = recording.activity {
         let phase = if succeeded {

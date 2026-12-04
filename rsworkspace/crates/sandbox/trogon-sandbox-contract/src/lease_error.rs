@@ -136,6 +136,11 @@ pub enum LeaseError {
     /// `retry_after_ms`; the wake carries on in the background.
     #[error("lease {lease_id} is waking; retry in {retry_after_ms}ms")]
     LeaseWaking { lease_id: LeaseId, retry_after_ms: u64 },
+    /// The lease's sandbox is still launching. The launch carries on; repeat
+    /// the request with the same idempotency key after `retry_after_ms` to get
+    /// the grant.
+    #[error("lease {lease_id} is still launching; retry in {retry_after_ms}ms")]
+    LeaseLaunching { lease_id: LeaseId, retry_after_ms: u64 },
     /// The artifact a suspended lease needs is gone, so the lease cannot wake.
     #[error("the suspend artifact of lease {lease_id} is lost")]
     SuspendArtifactLost { lease_id: LeaseId },

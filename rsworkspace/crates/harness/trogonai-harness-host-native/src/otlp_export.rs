@@ -27,8 +27,9 @@ use http_body_util::BodyExt;
 use http_body_util::combinators::UnsyncBoxBody;
 use trogonai_harness_host::{TraceContext, Tracer, trace_event};
 use trogonai_harness_telemetry::{
-    ModelCallFailure, ModelPurpose, NetworkCallKind, SpanContext, SpanPosition, TelemetryRecord, TelemetryScope,
-    TelemetrySink, ToolKind, ToolOutcome, TurnOutcome,
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, ContextRuleScope, ModelCallFailure, ModelPurpose,
+    NetworkCallKind, SpanContext, SpanPosition, TelemetryRecord, TelemetryScope, TelemetrySink, ToolKind, ToolOutcome,
+    TurnOutcome,
 };
 use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
@@ -142,6 +143,19 @@ impl WasiHttpHooks for CollectorGrant {
     }
 }
 
+/// Makes the workspace's TLS provider the process default, unless one is set.
+///
+/// The exporter's HTTPS goes through `wasmtime-wasi-http`, which builds its
+/// client from the process default. Two providers are compiled in (`ureq`
+/// brings `ring`, the workspace `aws-lc-rs`), so rustls will not pick one on
+/// its own and the first HTTPS export panicked.
+fn install_tls_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // Losing a race to another installer leaves a default all the same.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+}
+
 /// Where and how the exporter sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExporterConfig {
@@ -149,6 +163,8 @@ pub struct ExporterConfig {
     pub traces_endpoint: Option<String>,
     /// The full metrics URL; `None` sends no metrics.
     pub metrics_endpoint: Option<String>,
+    /// The full logs URL, for events; `None` sends no events.
+    pub logs_endpoint: Option<String>,
     /// Extra request headers.
     pub headers: Vec<(String, String)>,
     /// The longest one send may take, retries included.
@@ -164,6 +180,7 @@ impl ExporterConfig {
         self.traces_endpoint
             .iter()
             .chain(&self.metrics_endpoint)
+            .chain(&self.logs_endpoint)
             .map(String::as_str)
     }
 
@@ -171,6 +188,7 @@ impl ExporterConfig {
         types::ExporterConfig {
             traces_endpoint: self.traces_endpoint.clone(),
             metrics_endpoint: self.metrics_endpoint.clone(),
+            logs_endpoint: self.logs_endpoint.clone(),
             headers: self.headers.clone(),
             timeout_millis: u32::try_from(self.timeout.as_millis()).unwrap_or(u32::MAX),
             resource_attributes: self
@@ -506,6 +524,7 @@ impl OtlpExport {
     /// [`OtlpExportError::Thread`] when the thread cannot start.
     pub fn start(bytes: Vec<u8>, config: ExporterConfig, tracer: Arc<Tracer>) -> Result<Arc<Self>, OtlpExportError> {
         CollectorGrant::for_endpoints(config.endpoints()).map_err(OtlpExportError::Endpoint)?;
+        install_tls_provider();
         let engine = exporter_engine()?;
         let (queue, records) = tokio::sync::mpsc::channel(BUFFERED_RECORDS);
         let counts = Arc::new(ExportCounts::default());
@@ -587,20 +606,32 @@ impl Run<'_> {
         match sent {
             // A send with nothing to carry, such as the metrics of a process
             // that has not counted anything yet, is not a send to report.
-            Ok(Ok(report)) if report.spans_sent == 0 && report.data_points_sent == 0 => true,
+            Ok(Ok(report))
+                if report.spans_sent == 0 && report.data_points_sent == 0 && report.log_records_sent == 0 =>
+            {
+                true
+            }
             Ok(Ok(report)) => {
                 self.counts.sends.fetch_add(1, Ordering::Relaxed);
                 self.counts
                     .spans_sent
                     .fetch_add(u64::from(report.spans_sent), Ordering::Relaxed);
-                let (spans, points, retries) = (report.spans_sent, report.data_points_sent, report.retries);
-                let rejected = report.spans_rejected.saturating_add(report.data_points_rejected);
+                let (spans, points, logs, retries) = (
+                    report.spans_sent,
+                    report.data_points_sent,
+                    report.log_records_sent,
+                    report.retries,
+                );
+                let rejected = report
+                    .spans_rejected
+                    .saturating_add(report.data_points_rejected)
+                    .saturating_add(report.log_records_rejected);
                 trace_event!(
                     self.tracer,
                     TRACE_SCOPE,
                     "export_sent",
                     TraceContext::new(),
-                    "spans={spans} points={points} retries={retries} rejected={rejected}"
+                    "spans={spans} points={points} logs={logs} retries={retries} rejected={rejected}"
                 );
                 if rejected > 0 {
                     self.counts
@@ -777,6 +808,7 @@ const fn purpose_out(purpose: ModelPurpose) -> types::ModelPurpose {
         ModelPurpose::Vision => types::ModelPurpose::Vision,
         ModelPurpose::Title => types::ModelPurpose::Title,
         ModelPurpose::PermissionReview => types::ModelPurpose::PermissionReview,
+        ModelPurpose::WebSearch => types::ModelPurpose::WebSearch,
         ModelPurpose::Auxiliary => types::ModelPurpose::Auxiliary,
     }
 }
@@ -868,6 +900,10 @@ pub fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             call_id: call.call_id.as_str().to_owned(),
             kind: kind_out(call.kind),
             outcome: tool_outcome_out(call.outcome),
+            skill: call.skill.as_ref().map(|skill| types::SkillUse {
+                name: skill.name.clone(),
+                resource: skill.resource.clone(),
+            }),
         }),
         TelemetryRecord::NetworkCall(call) => types::TelemetryRecord::NetworkCall(types::NetworkCall {
             span: position_out(&call.span),
@@ -877,6 +913,56 @@ pub fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             kind: network_kind_out(call.kind),
             status: call.status,
             failure: call.failure.clone(),
+        }),
+        TelemetryRecord::ContextRule(rule) => types::TelemetryRecord::ContextRule(types::ContextRule {
+            within: context_out(rule.within),
+            scope: scope_out(&rule.scope),
+            at: unix_nanos(rule.at),
+            path: rule.path.clone(),
+            rule_scope: rule.rule_scope.map(rule_scope_out),
+            load_reason: match rule.load_reason {
+                ContextRuleLoadReason::TurnStart => types::ContextRuleLoadReason::TurnStart,
+                ContextRuleLoadReason::ToolTarget => types::ContextRuleLoadReason::ToolTarget,
+            },
+            action: rule_action_out(&rule.action),
+        }),
+    }
+}
+
+const fn rule_scope_out(scope: ContextRuleScope) -> types::ContextRuleScope {
+    match scope {
+        ContextRuleScope::Global => types::ContextRuleScope::Global,
+        ContextRuleScope::Ancestor => types::ContextRuleScope::Ancestor,
+        ContextRuleScope::Workspace => types::ContextRuleScope::Workspace,
+        ContextRuleScope::Subtree => types::ContextRuleScope::Subtree,
+    }
+}
+
+fn rule_action_out(action: &ContextRuleAction) -> types::ContextRuleAction {
+    match action {
+        ContextRuleAction::Loaded { bytes, revision } => types::ContextRuleAction::Loaded(types::ContextRuleLoaded {
+            bytes: *bytes,
+            revision: revision.clone(),
+        }),
+        ContextRuleAction::Truncated {
+            bytes,
+            observed_bytes,
+            revision,
+        } => types::ContextRuleAction::Truncated(types::ContextRuleTruncated {
+            bytes: *bytes,
+            observed_bytes: *observed_bytes,
+            revision: revision.clone(),
+        }),
+        ContextRuleAction::Omitted(reason) => types::ContextRuleAction::Omitted(match reason {
+            ContextRuleOmission::HomeUnavailable => types::ContextRuleOmission::HomeUnavailable,
+            ContextRuleOmission::HomeOutsideWorkspace => types::ContextRuleOmission::HomeOutsideWorkspace,
+            ContextRuleOmission::UnsafeTarget => types::ContextRuleOmission::UnsafeTarget,
+            ContextRuleOmission::Unreadable => types::ContextRuleOmission::Unreadable,
+            ContextRuleOmission::Oversized => types::ContextRuleOmission::Oversized,
+            ContextRuleOmission::NonRegular => types::ContextRuleOmission::NonRegular,
+            ContextRuleOmission::Symlink => types::ContextRuleOmission::Symlink,
+            ContextRuleOmission::SelectionCap => types::ContextRuleOmission::SelectionCap,
+            ContextRuleOmission::TotalLimit => types::ContextRuleOmission::TotalLimit,
         }),
     }
 }

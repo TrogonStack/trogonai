@@ -192,6 +192,13 @@ impl TurnOpening {
         }
 
         append_turn_guidance(&config.preamble.turn_guidance, &mut within_turn_suffix);
+        // A turn whose named skills are already attached needs no pointer to others.
+        if job.skill_bindings.is_empty() || config.preamble.explicit_skills_section.is_empty() {
+            append_turn_guidance(
+                &trogonai_harness_skills::turn_hint(&config.preamble.skills_section, &job.prompt),
+                &mut within_turn_suffix,
+            );
+        }
         let project_notes = if let Some(notes) = &config.project_notes {
             let check = crate::project_notes::NotesCheck::start(notes.clone()).await;
             append_turn_guidance(&check.opening_note(), &mut within_turn_suffix);

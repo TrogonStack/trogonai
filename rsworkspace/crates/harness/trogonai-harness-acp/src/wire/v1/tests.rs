@@ -447,7 +447,38 @@ fn a_prompt_answer_with_usage_omits_halves_the_provider_did_not_report() {
     assert_eq!(usage["reasoningTokens"], 2);
     assert!(usage.get("cacheReadTokens").is_none());
     assert!(usage.get("cacheWriteTokens").is_none());
+}
+
+#[test]
+fn a_prompt_answer_carries_the_draft_acp_usage_member_clients_read() {
+    let usage = ProviderUsage {
+        input_tokens: Some(10),
+        output_tokens: Some(4),
+        cache_read_tokens: Some(6),
+        cache_write_tokens: None,
+        reasoning_tokens: Some(2),
+        charged_micros: None,
+    };
+    let rendered = prompt_response(StopReason::EndTurn, Some(usage));
+
+    let response: agent_client_protocol_schema::v1::PromptResponse =
+        serde_json::from_str(&rendered).expect("the answer parses as an ACP prompt response");
+    let mut expected = agent_client_protocol_schema::v1::Usage::new(14, 4, 4);
+    expected.thought_tokens = Some(2);
+    expected.cached_read_tokens = Some(6);
+    assert_eq!(response.usage, Some(expected));
+}
+
+#[test]
+fn a_prompt_answer_leaves_out_the_draft_usage_member_when_a_required_half_is_missing() {
+    let usage = ProviderUsage {
+        input_tokens: Some(10),
+        ..ProviderUsage::default()
+    };
+    let rendered = parsed(&prompt_response(StopReason::EndTurn, Some(usage)));
+
     assert!(rendered.get("usage").is_none());
+    assert_eq!(rendered["_meta"]["trogonai"]["usage"]["inputTokens"], 10);
 }
 
 #[test]

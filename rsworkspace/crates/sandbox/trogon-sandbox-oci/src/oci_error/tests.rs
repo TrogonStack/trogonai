@@ -52,3 +52,21 @@ fn distribution_errors_map_to_the_matching_variant() {
         OciError::Network(_)
     ));
 }
+
+#[tokio::test]
+async fn only_an_unreachable_registry_is_transient() -> Result<(), Box<dyn std::error::Error>> {
+    let reference: oci_client::Reference = "127.0.0.1:1/unreachable:latest".parse()?;
+    let unreachable = oci_client::Client::default()
+        .fetch_manifest_digest(&reference, &oci_client::secrets::RegistryAuth::Anonymous)
+        .await
+        .err()
+        .ok_or("nothing should listen on port 1")?;
+    assert!(
+        OciError::from(unreachable).is_transient(),
+        "a refused connection is transient"
+    );
+    assert!(!OciError::from(server_error(503)).is_transient());
+    assert!(!OciError::from(OciDistributionError::GenericError(None)).is_transient());
+    assert!(!OciError::RegistryRejected("manifest serialization failed".into()).is_transient());
+    Ok(())
+}

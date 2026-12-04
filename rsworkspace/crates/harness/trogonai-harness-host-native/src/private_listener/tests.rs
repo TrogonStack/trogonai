@@ -260,7 +260,7 @@ fn a_frame_a_peer_sent_before_hanging_up_is_still_read_whole() {
 }
 
 #[test]
-fn receive_reports_timed_out_rather_than_an_error_when_a_relay_falls_quiet() {
+fn a_quiet_relay_yields_and_then_reports_timed_out_rather_than_an_error() {
     let socket = ShortSocket::new();
     let path = socket.path();
     let listener = block_on(NativePrivateListeners::new().bind(path)).expect("the socket bound");
@@ -274,8 +274,13 @@ fn receive_reports_timed_out_rather_than_an_error_when_a_relay_falls_quiet() {
     let mut connection = block_on(listener.accept(Duration::from_secs(5)))
         .expect("accept ran")
         .expect("the peer's connection was accepted");
-    let received = block_on(connection.receive(Duration::from_millis(20))).expect("receive ran");
+    let mut receive = connection.receive(Duration::from_millis(20));
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
 
-    assert_eq!(received, Received::TimedOut);
+    assert!(
+        receive.as_mut().poll(&mut context).is_pending(),
+        "a quiet relay hands the thread back before reporting the timeout"
+    );
+    assert_eq!(block_on(receive).expect("receive ran"), Received::TimedOut);
     let _ = peer.join();
 }

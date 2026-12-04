@@ -581,6 +581,20 @@ impl TurnClosing for AgentTurn<'_> {
             .map_err(TurnClosingError::new)
     }
 }
+/// The dispatch an MCP call the terminal hands on runs through.
+///
+/// A started call that is cancelled is still given the cancel deadline to
+/// answer, the same as every other embedder's calls; past it the call is
+/// dropped and settled as unknown.
+fn mcp_dispatcher(
+    registry: Registry,
+    gate: Arc<dyn trogonai_harness_contracts::PermissionGate>,
+    timer: Arc<dyn trogonai_harness_host::Timer>,
+) -> trogonai_harness_tooling::dispatch::Dispatcher {
+    trogonai_harness_tooling::dispatch::Dispatcher::new(registry, gate)
+        .with_cancel_deadline(timer, trogonai_harness_tooling::dispatch::DEFAULT_TOOL_CANCEL_DEADLINE)
+}
+
 impl AgentTurn<'_> {
     /// Whether `name` is an MCP tool the host's broker serves this terminal.
     async fn mcp_serves(&self, name: &ToolName) -> bool {
@@ -618,7 +632,7 @@ impl AgentTurn<'_> {
         let rules = trogonai_harness_permissions::gate::RuleGate::new(self.rules.clone())
             .with_resolved_read_projection()
             .with_grants(request.session_grants.clone());
-        let dispatcher = trogonai_harness_tooling::dispatch::Dispatcher::new(self.registry.clone(), Arc::new(rules))
+        let dispatcher = mcp_dispatcher(self.registry.clone(), Arc::new(rules), Arc::new(WasiTimer))
             .admitting(&self.session_id, &request.call);
         let context = self.call_context(request.call.id.clone());
         let caller: Arc<dyn trogonai_harness_mcp::runtime::DynamicToolCaller> = broker.clone();
@@ -635,13 +649,7 @@ impl AgentTurn<'_> {
             script_replay: None,
             subagent: None,
         };
-        let call = trogonai_harness_agent::tool_runtime::execute_authorized(&machine, request);
-        let cancelled = self.cancel.cancelled();
-        futures_util::pin_mut!(call, cancelled);
-        match futures_util::future::select(call, cancelled).await {
-            futures_util::future::Either::Left((result, _)) => result,
-            futures_util::future::Either::Right(_) => Err(ToolRunError::Cancelled),
-        }
+        trogonai_harness_agent::tool_runtime::execute_authorized(&machine, request).await
     }
 
     /// What a call the terminal hands on runs against: this turn's session and
@@ -1272,3 +1280,6 @@ impl FileMutationTool for HostToolDescriptor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

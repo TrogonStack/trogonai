@@ -27,6 +27,7 @@ pub mod sink;
 
 pub use context::{InvalidTraceParentError, SpanContext, SpanId, SpanMint, TraceFlags, TraceId, TraceState};
 pub use record::{
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, ContextRuleRecord, ContextRuleScope,
     ModelCallFailure, ModelCallRecord, ModelPurpose, NetworkCallKind, NetworkCallRecord, SpanPosition, TelemetryRecord,
     TelemetryScope, ToolCallRecord, ToolKind, ToolOutcome, TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
 };

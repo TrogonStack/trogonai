@@ -24,7 +24,7 @@ unwrap_used = "deny"
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
-wasmtime = { version = "=49.0.7", default-features = false, features = ["anyhow", "component-model", "runtime", "cranelift"], optional = true }
+wasmtime = { workspace = true, features = ["anyhow", "component-model", "runtime", "cranelift"], optional = true }
 wit-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
