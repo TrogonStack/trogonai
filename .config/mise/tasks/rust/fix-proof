@@ -19,8 +19,9 @@ Exit codes:
     1  NOT PROVEN    the tests still pass without the fix
     2  usage error, the tests fail even with the fix, or the task itself fails
     3  INCONCLUSIVE  without the fix the crate does not compile, the tests
-                     time out, or the run fails with no test failing, so the
-                     failure says nothing about the behaviour the fix changes
+                     time out or do not run, or the run fails with no test
+                     failing, so the failure says nothing about the
+                     behaviour the fix changes
 
 Set FIX_PROOF_TIMEOUT (seconds, default 600) to change how long the test
 run may take once it is built.
@@ -190,6 +191,10 @@ def report(verdict: str, detail: str) -> None:
 
 
 def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -> int:
+    # Turn a hangup or terminate into SystemExit before the first cargo run, so
+    # cargo's process group is killed and the files are restored.
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(stop, lambda signum, _: sys.exit(128 + signum))
     print(f"fix-proof: building {crate} with the fix")
     built = build(crate)
     if built.code != 0:
@@ -207,8 +212,6 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
     print(f"fix-proof: {len(passed)} test(s) pass with the fix")
 
     originals = {target.path: target.path.read_bytes() for target in targets}
-    for stop in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(stop, lambda signum, _: sys.exit(128 + signum))
     try:
         for target in targets:
             comment_out(target)
@@ -242,8 +245,17 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
         )
         return INCONCLUSIVE
     failed = tests_with(without_fix.output, "FAILED")
+    still_passing = tests_with(without_fix.output, "ok")
+    missing = [name for name in passed if name not in still_passing]
+    if without_fix.code == 0 and missing:
+        report(
+            "INCONCLUSIVE: some tests did not run without the fix",
+            "These passed with the fix but did not run without it. Comment out the\n"
+            "code under test, not the test itself:\n  " + "\n  ".join(missing),
+        )
+        return INCONCLUSIVE
     if without_fix.code == 0:
-        report("NOT PROVEN: the tests still pass without the fix", "Still passing:\n  " + "\n  ".join(passed))
+        report("NOT PROVEN: the tests still pass without the fix", "Still passing:\n  " + "\n  ".join(still_passing))
         return NOT_PROVEN
     if not failed:
         report(
