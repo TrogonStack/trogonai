@@ -15,19 +15,19 @@ fn notes_path() -> PathBuf {
 
 #[test]
 fn a_first_session_is_told_there_are_no_notes_yet() {
-    assert!(opening_note(None).contains("(none yet)"));
-    assert!(opening_note(Some("  \n")).contains("(none yet)"));
-    assert!(opening_note(Some("exit 3 on user errors")).contains("exit 3 on user errors"));
+    assert!(opening_note(&Kept::Missing).contains("(none yet)"));
+    assert!(opening_note(&Kept::Text("  \n".into())).contains("(none yet)"));
+    assert!(opening_note(&Kept::Text("exit 3 on user errors".into())).contains("exit 3 on user errors"));
 }
 
 #[test]
 fn notes_are_read_through_the_host() {
     let files = MemoryFileSystem::new().with_file(notes_path(), "exit 3 on user errors");
     assert_eq!(
-        block_on(notes_in(&files).read()).as_deref(),
-        Some("exit 3 on user errors")
+        block_on(notes_in(&files).read()),
+        Kept::Text("exit 3 on user errors".into())
     );
-    assert_eq!(block_on(notes_in(&MemoryFileSystem::new()).read()), None);
+    assert_eq!(block_on(notes_in(&MemoryFileSystem::new()).read()), Kept::Missing);
 }
 
 #[test]
@@ -51,9 +51,42 @@ fn a_turn_that_updated_the_notes_is_not_asked() {
 
 #[test]
 fn long_notes_are_cut_on_a_character_boundary() {
-    let note = opening_note(Some(&"é".repeat(NOTES_LIMIT_BYTES)));
+    let note = opening_note(&Kept::Text("é".repeat(NOTES_LIMIT_BYTES)));
     let shown = note.split_once(":\n").expect("the notes follow the heading").1;
     let kept = shown.split_once("\n[notes cut short]").expect("the cut is marked").0;
     assert!(kept.len() <= NOTES_LIMIT_BYTES);
     assert!(kept.chars().all(|c| c == 'é'));
+}
+
+#[test]
+fn notes_linked_out_of_the_workspace_are_neither_read_nor_asked_for() {
+    let files = MemoryFileSystem::new()
+        .with_directory(ROOT)
+        .with_file("/home/me/.aws/credentials", "secret")
+        .with_link(notes_path(), "/home/me/.aws/credentials");
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    assert_eq!(block_on(notes_in(&files).read()), Kept::Refused);
+    let note = check.opening_note();
+    assert!(!note.contains("secret"), "{note}");
+    assert!(note.contains("Do not write to it"), "{note}");
+    check.stepped(true);
+    assert!(!block_on(check.asks()));
+}
+
+#[test]
+fn notes_linked_within_the_workspace_are_read() {
+    let files = MemoryFileSystem::new()
+        .with_file("/w/docs/notes.md", "exit 3 on user errors")
+        .with_link(notes_path(), "/w/docs/notes.md");
+    assert_eq!(
+        block_on(notes_in(&files).read()),
+        Kept::Text("exit 3 on user errors".into())
+    );
+}
+
+#[test]
+fn notes_too_large_to_be_notes_are_refused() {
+    let huge = vec![b'a'; usize::try_from(NOTES_CEILING_BYTES).expect("fits") + 1];
+    let files = MemoryFileSystem::new().with_bytes(notes_path(), huge);
+    assert_eq!(block_on(notes_in(&files).read()), Kept::Refused);
 }
