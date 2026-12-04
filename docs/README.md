@@ -72,6 +72,7 @@ ADR status or establish deployed adapter support.
 
 ## Third-party connections
 
+- [Receive LiveKit room and recording events](./product/connectors/livekit.md) through the gateway.
 - Understand the [architecture](./architecture/third-party-connections.md).
 - Look up [security defaults](./reference/connector-security-profile.md),
   [resource parents](./reference/connector-resource-parents.md),
