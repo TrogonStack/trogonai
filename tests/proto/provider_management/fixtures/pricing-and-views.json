@@ -1,0 +1,337 @@
+[
+  {
+    "name": "pricing-basis-catalog-reference",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderPricingBasis",
+    "valid": true,
+    "message": {
+      "source": {
+        "value": "vercel"
+      }
+    }
+  },
+  {
+    "name": "pricing-unknown-is-absent",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderTokenPricing",
+    "valid": true,
+    "message": {}
+  },
+  {
+    "name": "pricing-known-zero-is-present-money",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderTokenPricing",
+    "valid": true,
+    "message": {
+      "inputPerMillionTokens": {
+        "currencyCode": "USD",
+        "units": "0",
+        "nanos": 0
+      },
+      "outputPerMillionTokens": {
+        "currencyCode": "USD",
+        "units": "0",
+        "nanos": 0
+      }
+    }
+  },
+  {
+    "name": "pricing-exact-fractional-rates",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderTokenPricing",
+    "valid": true,
+    "message": {
+      "inputPerMillionTokens": {
+        "currencyCode": "USD",
+        "units": "0",
+        "nanos": 200000000
+      },
+      "outputPerMillionTokens": {
+        "currencyCode": "USD",
+        "units": "1",
+        "nanos": 200000000
+      }
+    }
+  },
+  {
+    "name": "pricing-snapshot-source-rate-and-timestamp",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelPricing",
+    "valid": true,
+    "message": {
+      "source": {
+        "value": "pricing-source-example"
+      },
+      "rateId": {
+        "value": "rate-example"
+      },
+      "tokenRates": {
+        "inputPerMillionTokens": {
+          "currencyCode": "USD",
+          "units": "10",
+          "nanos": 0
+        },
+        "outputPerMillionTokens": {
+          "currencyCode": "USD",
+          "units": "50",
+          "nanos": 0
+        }
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    }
+  },
+  {
+    "name": "pricing-negative-rate-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderTokenPricing",
+    "valid": false,
+    "message": {
+      "inputPerMillionTokens": {
+        "currencyCode": "USD",
+        "units": "-1",
+        "nanos": 0
+      }
+    },
+    "violations": [
+      "nonnegative exact money"
+    ]
+  },
+  {
+    "name": "pricing-negative-fraction-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderTokenPricing",
+    "valid": false,
+    "message": {
+      "outputPerMillionTokens": {
+        "currencyCode": "USD",
+        "units": "0",
+        "nanos": -1
+      }
+    },
+    "violations": [
+      "nonnegative exact money"
+    ]
+  },
+  {
+    "name": "pricing-unormalized-nanos-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderTokenPricing",
+    "valid": false,
+    "message": {
+      "inputPerMillionTokens": {
+        "currencyCode": "USD",
+        "units": "0",
+        "nanos": 1000000000
+      }
+    },
+    "violations": [
+      "nonnegative exact money"
+    ]
+  },
+  {
+    "name": "pricing-currency-uppercase-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderTokenPricing",
+    "valid": false,
+    "message": {
+      "inputPerMillionTokens": {
+        "currencyCode": "usd"
+      }
+    },
+    "violations": [
+      "uppercase ISO currency"
+    ]
+  },
+  {
+    "name": "pricing-paired-currency-agreement",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderTokenPricing",
+    "valid": false,
+    "message": {
+      "inputPerMillionTokens": {
+        "currencyCode": "USD"
+      },
+      "outputPerMillionTokens": {
+        "currencyCode": "EUR"
+      }
+    },
+    "violations": [
+      "same currency"
+    ]
+  },
+  {
+    "name": "managed-service-balance-credits-readiness-and-actions",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": true,
+    "message": {
+      "connectionId": {
+        "value": "managed-example"
+      },
+      "balance": {
+        "currencyCode": "USD",
+        "units": "1",
+        "nanos": 0
+      },
+      "creditKind": "PROVIDER_MANAGED_SERVICE_CREDIT_KIND_STARTER_CREDITS",
+      "readiness": "PROVIDER_MANAGED_SERVICE_READINESS_READY",
+      "includedModelCount": "2",
+      "billingRequiredModelCount": "204",
+      "actions": [
+        "PROVIDER_MANAGED_SERVICE_ACTION_BILLING",
+        "PROVIDER_MANAGED_SERVICE_ACTION_REFRESH",
+        "PROVIDER_MANAGED_SERVICE_ACTION_DISABLE"
+      ],
+      "observedAt": "2026-12-02T00:00:00Z",
+      "creditDisplayName": "Starter credits"
+    }
+  },
+  {
+    "name": "managed-service-zero-balance-and-counters-retained",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": true,
+    "message": {
+      "balance": {
+        "currencyCode": "USD",
+        "units": "0",
+        "nanos": 0
+      },
+      "includedModelCount": "0",
+      "billingRequiredModelCount": "0"
+    }
+  },
+  {
+    "name": "managed-service-unknown-balance-is-absent",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": true,
+    "message": {}
+  },
+  {
+    "name": "managed-service-normalized-negative-balance-is-observation",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": true,
+    "message": {
+      "balance": {
+        "currencyCode": "USD",
+        "units": "-1",
+        "nanos": -100000000
+      }
+    }
+  },
+  {
+    "name": "managed-service-invalid-money-sign-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": false,
+    "message": {
+      "balance": {
+        "currencyCode": "USD",
+        "units": "1",
+        "nanos": -1
+      }
+    },
+    "violations": [
+      "normalized money"
+    ]
+  },
+  {
+    "name": "managed-service-actions-unique",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": false,
+    "message": {
+      "connectionId": {
+        "value": "managed-example"
+      },
+      "balance": {
+        "currencyCode": "USD",
+        "units": "1",
+        "nanos": 0
+      },
+      "creditKind": "PROVIDER_MANAGED_SERVICE_CREDIT_KIND_STARTER_CREDITS",
+      "readiness": "PROVIDER_MANAGED_SERVICE_READINESS_READY",
+      "includedModelCount": "2",
+      "billingRequiredModelCount": "204",
+      "actions": [
+        "PROVIDER_MANAGED_SERVICE_ACTION_BILLING",
+        "PROVIDER_MANAGED_SERVICE_ACTION_BILLING"
+      ],
+      "observedAt": "2026-12-02T00:00:00Z",
+      "creditDisplayName": "Starter credits"
+    },
+    "violations": [
+      "unique"
+    ]
+  },
+  {
+    "name": "managed-service-unknown-readiness",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": false,
+    "message": {
+      "readiness": 999
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "managed-service-unknown-action",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": false,
+    "message": {
+      "actions": [
+        999
+      ]
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "saved-route-projection-is-distinct-from-draft-preview",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderSavedRouteProjection",
+    "valid": true,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "observedRevision": "3",
+      "observedAt": "2026-12-02T00:00:00Z",
+      "models": [
+        {
+          "identifier": {
+            "value": "Example/Native:alias"
+          },
+          "formats": {
+            "formats": [
+              "PROVIDER_API_FORMAT_OPENAI_RESPONSES"
+            ]
+          },
+          "pricing": {
+            "source": {
+              "value": "pricing-source-example"
+            },
+            "rateId": {
+              "value": "rate-example"
+            },
+            "tokenRates": {
+              "inputPerMillionTokens": {
+                "currencyCode": "USD",
+                "units": "10",
+                "nanos": 0
+              },
+              "outputPerMillionTokens": {
+                "currencyCode": "USD",
+                "units": "50",
+                "nanos": 0
+              }
+            },
+            "observedAt": "2026-12-02T00:00:00Z"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "saved-route-zero-revision-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderSavedRouteProjection",
+    "valid": false,
+    "message": {
+      "observedRevision": "0"
+    },
+    "violations": [
+      "greater than 0"
+    ]
+  }
+]

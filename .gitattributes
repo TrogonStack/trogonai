@@ -1,0 +1,13 @@
+# Generated code: collapse in diffs and exclude from language stats.
+rsworkspace/crates/platform/trogonai-proto/src/gen/** linguist-generated=true
+rsworkspace/crates/platform/trogonai-proto/src/session_gen/** linguist-generated=true
+rsworkspace/crates/platform/trogon-semconv/src/gen/** linguist-generated=true
+tsworkspace/packages/proto/src/gen/**/*_pb.ts linguist-generated=true whitespace=-blank-at-eof
+rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/src/proto/substrate.ateapi.v1.rs linguist-generated=true
+rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/src/proto/substrate.ateapi.v1.tonic.rs linguist-generated=true
+goworkspace/internal/spirepolicy/testdata/deployment.json linguist-generated=true
+MODULE.bazel.lock linguist-generated=true
+.config/mise/mise.lock linguist-generated=true
+
+# Descriptor sets are regenerated from proto/, never diffed or hand-merged.
+*.binpb binary

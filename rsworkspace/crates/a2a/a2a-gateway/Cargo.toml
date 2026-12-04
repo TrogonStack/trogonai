@@ -1,0 +1,70 @@
+[package]
+name = "a2a-gateway"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A2A gateway service: ingress on {prefix}.v1.gateway.*.*.*.> with policy-driven forwarding"
+publish = false
+
+[lib]
+name = "a2a_gateway"
+path = "src/lib.rs"
+
+[[bin]]
+name = "a2a-gateway"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[features]
+# Enables the SpiceDB-backed Tier-1 gate. Off by default so
+# deployments without an external authoriser don't pay the
+# authzed/tonic/moka compile cost.
+spicedb = ["a2a-nats/spicedb", "dep:authzed", "dep:tonic"]
+
+[dependencies]
+a2a = { workspace = true }
+async-trait = { workspace = true }
+authzed = { workspace = true, optional = true }
+tonic = { workspace = true, optional = true }
+a2a-auth-callout = { workspace = true }
+a2a-nats = { workspace = true }
+a2a-pack = { workspace = true }
+a2a-redaction = { workspace = true }
+async-nats = { workspace = true }
+bytes = { workspace = true }
+cel-interpreter = { workspace = true }
+clap = { workspace = true, features = ["derive", "env"] }
+futures = { workspace = true }
+opentelemetry = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+toml = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt", "env-filter"] }
+trogon-audit = { workspace = true }
+trogon-identity-types = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-semconv = { workspace = true }
+trogon-telemetry = { workspace = true }
+trogon-std = { workspace = true, features = ["signal", "uuid"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+buffa = { workspace = true }
+nkeys = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["net", "test-util"] }
+trogon-audit = { workspace = true, features = ["test-support"] }
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["test-support"] }
+trogonai-proto = { workspace = true, features = ["audit"] }

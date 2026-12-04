@@ -1,0 +1,159 @@
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+
+async function verify() {
+  const endpoint = process.env.BOARD_ENDPOINT;
+  const board = process.env.BOARD_ID;
+  const base = endpoint + "/v1/boards/" + board;
+  const ownerToken = process.env.BOARD_TOKEN;
+  const observerToken = process.env.BOARD_OBSERVER_TOKEN;
+
+  async function request(path, data, token = ownerToken) {
+    const response = await fetch(base + path, {
+      method: data ? "POST" : "GET",
+      headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      body: data && JSON.stringify(data),
+    });
+    assert.equal(response.status, 200, "fixture request " + path);
+    return response.json();
+  }
+
+  for (const person of ["owner", "observer"]) {
+    await request(":mutate", {grant: {
+      id: "inspector-lifecycle-" + person,
+      pattern: "task-lifecycle",
+      grantee: {person},
+      permissions: ["PERMISSION_READ", "PERMISSION_POST", ...(person === "owner" ? ["PERMISSION_MANAGE"] : [])],
+    }});
+  }
+  const created = await request("/tasks:change", {
+    create: {post: {channel: "task-lifecycle", content: {markdown: "Inspector lifecycle fixture."}}},
+  });
+  const path = "/threads/" + created.threadId;
+  const mutation = path + "/task:change";
+  const destination = endpoint + "/board/inspect?" + new URLSearchParams({board, view: "tasks", thread: created.threadId});
+  const browser = await chromium.launch({headless: true, executablePath: process.env.BOARD_TEST_CHROMIUM});
+
+  async function open(token) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(destination);
+    await page.getByLabel("Access token").fill(token);
+    await page.getByRole("button", {name: "Connect", exact: true}).click();
+    await state(page, "Ready");
+    await idle(page);
+    return page;
+  }
+
+  const idle = page => page.locator("#workspace:not([aria-busy])").waitFor();
+  const state = (page, name) => page.locator("#task-metadata").getByText(name, {exact: true}).waitFor();
+  const button = (page, name) => page.getByRole("region", {name: "Task details", exact: true})
+    .getByRole("button", {name, exact: true});
+
+  async function change(page, name, kind, nextState) {
+    await idle(page);
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.url() === base + mutation && response.request().method() === "POST"),
+      button(page, name).click(),
+    ]);
+    assert.equal(response.status(), 200, kind);
+    const action = response.request().postDataJSON()[kind];
+    assert.ok(action, "native " + kind + " payload");
+    await state(page, nextState);
+    await idle(page);
+    return action;
+  }
+
+  let phase = "ready access";
+  try {
+    const owner = await open(ownerToken);
+    const observer = await open(observerToken);
+    const sameActor = await open(ownerToken);
+    await button(owner, "Cancel task").waitFor();
+    await button(observer, "Block task").waitFor();
+    assert.equal(await button(observer, "Cancel task").isVisible(), false);
+    assert.equal(await button(owner, "Complete task").isVisible(), false);
+
+    phase = "tab-local lease controls";
+    await button(owner, "Claim task").click();
+    await owner.getByText("Claimed in this tab.", {exact: true}).waitFor();
+    const firstLease = (await request(path)).task.lease;
+    await sameActor.getByText("Claimed in another tab.", {exact: true}).waitFor();
+    await observer.getByText("Claimed by owner.", {exact: true}).waitFor();
+    await button(owner, "Complete task").waitFor();
+    await button(owner, "Fail task").waitFor();
+    for (const page of [sameActor, observer]) {
+      for (const label of ["Complete task", "Fail task", "Block task"]) {
+        assert.equal(await button(page, label).isVisible(), false, label);
+      }
+    }
+
+    phase = "complete and reopen";
+    assert.equal((await change(owner, "Complete task", "complete", "Completed")).epoch, firstLease.epoch);
+    await state(observer, "Completed");
+    assert.equal(await button(observer, "Reopen task").isVisible(), false);
+    await change(owner, "Reopen task", "reopen", "Ready");
+
+    phase = "unleased block and unblock";
+    await state(observer, "Ready");
+    await idle(observer);
+    await button(observer, "Block task").click();
+    await observer.getByLabel("Blocking reason", {exact: true}).fill("Waiting for the review.");
+    assert.deepEqual(await change(observer, "Block task", "block", "Blocked"), {reason: "Waiting for the review."});
+    await owner.locator("#task-metadata").getByText("Waiting for the review.", {exact: true}).waitFor();
+    await change(observer, "Unblock task", "unblock", "Ready");
+
+    phase = "leased failure and acknowledgement retry";
+    await state(owner, "Ready");
+    await idle(owner);
+    await button(owner, "Claim task").click();
+    await owner.getByText("Claimed in this tab.", {exact: true}).waitFor();
+    await idle(owner);
+    const secondLease = (await request(path)).task.lease;
+    assert.ok(BigInt(secondLease.epoch) > BigInt(firstLease.epoch));
+    await button(owner, "Fail task").click();
+    await owner.getByLabel("Failure reason", {exact: true}).fill("The fixture check failed.");
+    const attempts = [];
+    await owner.route("**" + mutation, async route => {
+      attempts.push(route.request().postDataJSON());
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      if (attempts.length === 1) {
+        await route.fulfill({status: 503, contentType: "application/json", body: JSON.stringify({message: "Simulated lost failure acknowledgement."})});
+      } else {
+        await route.fulfill({response});
+      }
+    });
+    await button(owner, "Fail task").click();
+    await owner.getByRole("status").filter({hasText: "Simulated lost failure acknowledgement."}).waitFor();
+    await state(owner, "Failed");
+    assert.equal(await button(owner, "Reopen task").isVisible(), false);
+    assert.equal(await owner.getByLabel("Failure reason", {exact: true}).inputValue(), "The fixture check failed.");
+    await change(owner, "Retry failure", "fail", "Failed");
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[0], attempts[1]);
+    assert.deepEqual(attempts[0].fail, {epoch: secondLease.epoch, reason: "The fixture check failed."});
+    await owner.unroute("**" + mutation);
+    await change(owner, "Reopen task", "reopen", "Ready");
+
+    phase = "confirmed cancellation";
+    await button(owner, "Cancel task").click();
+    assert.equal((await request(path)).task.state, "ready");
+    await change(owner, "Confirm cancellation", "cancel", "Canceled");
+    await state(observer, "Canceled");
+    assert.equal((await request(path)).task.state, "canceled");
+    assert.equal(await button(observer, "Reopen task").isVisible(), false);
+  } catch (error) {
+    error.message = "Inspector task lifecycle (" + phase + "): " + error.message;
+    throw error;
+  } finally {
+    await browser.close();
+  }
+}
+
+verify().catch(error => {
+  const message = [process.env.BOARD_TOKEN, process.env.BOARD_OBSERVER_TOKEN]
+    .filter(Boolean).reduce((message, token) => message.replaceAll(token, "[credential]"), error.message);
+  process.stderr.write(message + "\n");
+  process.exitCode = 1;
+});

@@ -1,0 +1,32 @@
+[package]
+name = "trogon-sandbox-darwin-vm-host"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Lease-scoped ARM64 Darwin virtual machine host"
+
+[lints]
+workspace = true
+
+[build-dependencies]
+cc = "=1.2.59"
+
+[dependencies]
+clap = { workspace = true }
+fs2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+core-foundation-sys = "=0.8.7"
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSDate", "NSError", "NSFileHandle", "NSRunLoop", "NSString", "NSURL"] }
+objc2-virtualization = { version = "=0.3.2", default-features = false, features = ["std", "block2", "VZBootLoader", "VZDiskImageStorageDeviceAttachment", "VZEntropyDeviceConfiguration", "VZFileHandleNetworkDeviceAttachment", "VZLinuxBootLoader", "VZDirectoryShare", "VZDirectorySharingDeviceConfiguration", "VZFileHandleSerialPortAttachment", "VZSerialPortAttachment", "VZSerialPortConfiguration", "VZSharedDirectory", "VZSingleDirectoryShare", "VZVirtioConsoleDeviceSerialPortConfiguration", "VZVirtioFileSystemDeviceConfiguration", "VZNetworkDeviceAttachment", "VZNetworkDeviceConfiguration", "VZStorageDeviceAttachment", "VZStorageDeviceConfiguration", "VZVirtualMachine", "VZVirtualMachineConfiguration", "VZVirtioBlockDeviceConfiguration", "VZVirtioEntropyDeviceConfiguration", "VZVirtioNetworkDeviceConfiguration"] }
+
+
+libc = { workspace = true }
+smoltcp = { version = "=0.13.1", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "socket-tcp"] }
+socket2 = { workspace = true }
+tempfile = { workspace = true }

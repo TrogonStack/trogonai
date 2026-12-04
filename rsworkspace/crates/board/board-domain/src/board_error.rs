@@ -1,0 +1,32 @@
+use crate::watcher_error::WatcherError;
+use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum BoardError {
+    #[error(transparent)]
+    Watcher(#[from] WatcherError),
+    #[error("invalid channel path")]
+    InvalidChannel,
+    #[error("board, principal, group, or grant name is empty")]
+    EmptyName,
+    #[error("board already exists")]
+    BoardExists,
+    #[error("board does not exist")]
+    BoardMissing,
+    #[error("channel already exists")]
+    ChannelExists,
+    #[error("grant id already exists")]
+    GrantExists,
+    #[error("grant id does not exist")]
+    GrantMissing,
+    #[error("invalid connector sync key")]
+    InvalidConnectorSyncKey,
+    #[error("connector sync channel does not exist")]
+    ConnectorSyncChannelMissing,
+    #[error("connector sync key already belongs to another workload in this channel")]
+    ConnectorSyncConflict,
+    #[error("connector source requires a matching channel sync opt-in")]
+    ConnectorSourceOptInMissing,
+    #[error("connector source already belongs to a different native channel")]
+    ConnectorSourceConflict,
+}

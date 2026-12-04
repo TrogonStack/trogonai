@@ -1,0 +1,110 @@
+name: CI Dylint
+
+# Bazel cannot run these lints: the dylint library links rustc_private crates
+# from a pinned nightly with rustc-dev, which the Bazel Rust toolchain lacks.
+on:
+  push:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  group: ci-dylint-${{ github.ref }}
+  # main runs are the only ones that save the cache every PR restores.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  MISE_TASK_RUN_AUTO_INSTALL: 'false'
+  # Source-built mise tools (dylint-link) fetch crates from crates.io during
+  # install; raise retry tolerance for spurious network errors.
+  CARGO_NET_RETRY: '10'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+
+permissions:
+  contents: read
+
+jobs:
+  # A pull request lints only the packages it changes, and the whole workspace
+  # when it changes what every package is linted with, carries ci:full, or lands
+  # on main. A pull request that changes no Rust package gets an empty list, and
+  # the dylint job then skips its steps instead of installing the toolchain.
+  scope:
+    name: Dylint scope
+    # Trusted runs go straight to the sunny-go self-hosted runners and wait for
+    # a slot there instead of in the organization's hosted queue, the
+    # bottleneck on the Free plan. It only reads the diff, with Node from mise. Fork pull requests stay hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      packages: ${{ steps.scope.outputs.packages }}
+      run-tests: ${{ steps.scope.outputs.run-tests }}
+    steps:
+      # The pull request checkout is a merge commit; its first parent is the base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          # The scope script runs on Node, which hosted images ship and the
+          # sunny-go image does not.
+          install_args: node
+          cache: false
+
+      - name: Choose packages
+        id: scope
+        run: mise run --skip-tools github:workflows:ci-dylint:scope
+        env:
+          CI_FULL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+
+  dylint:
+    name: Dylint
+    needs: scope
+    # A pull request with packages to lint goes straight to the sunny-go
+    # self-hosted runners and waits for a slot there instead of in the
+    # organization's hosted queue, the bottleneck on the Free plan. One with
+    # nothing to lint runs no steps, so it stays hosted rather than hold a
+    # slot for nothing, and forks always stay hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && needs.scope.outputs.packages != '' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    # The whole workspace takes about 12 minutes.
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.scope.outputs.packages != '' }}
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        if: ${{ needs.scope.outputs.packages != '' }}
+        uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust python buf cargo:cargo-dylint cargo:dylint-link
+          dylint-toolchain-dir: rsworkspace/dylints/trogonai_dylint
+
+      - name: Cache dependencies
+        if: ${{ needs.scope.outputs.packages != '' }}
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: v1-dylint
+          workspaces: rsworkspace -> target
+          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
+
+      # The tests read only the lint library, its toolchain and the setup, and
+      # every change to those selects the whole workspace.
+      - name: Test repo Rust policy lints
+        if: ${{ needs.scope.outputs.run-tests == 'true' }}
+        run: mise run github:workflows:ci-dylint:dylint-tests
+
+      - name: Run repo Rust policy lints
+        if: ${{ needs.scope.outputs.packages != '' }}
+        run: mise run --skip-tools github:workflows:ci-dylint:rust-dylint
+        env:
+          DYLINT_PACKAGES: ${{ needs.scope.outputs.packages }}

@@ -1,0 +1,20 @@
+[package]
+name = "trogonai-harness-script-djs"
+description = "The code-mode ScriptSandbox on djs, a no_std Rust JavaScript engine."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+trogonai-harness-host = { workspace = true }
+async-trait = { workspace = true }
+djs-embed = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,329 @@
+//! What one agent runtime was set up to do, for every turn it runs.
+
+use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
+
+use trogonai_harness_config::MaxAgentSteps;
+use trogonai_harness_config::context_limits::Limits as ContextLimits;
+use trogonai_harness_gateway::ChatUrl;
+use trogonai_harness_host::CancelToken;
+use trogonai_harness_permissions::RootUserContext;
+use trogonai_harness_permissions::classification::{ReviewOrigin, RootRequestSource};
+use trogonai_harness_types::chat::Message;
+use trogonai_harness_workspace::{AccessScope, WorkspaceRoot};
+
+use crate::prompt_queue::AgentTurnSettings;
+use crate::recovery::MAX_PROVIDER_ATTEMPTS;
+
+pub use crate::tool_progress::{ProgressEvidenceCapacity, StalledRoundLimit, ToolProgressPolicy};
+
+pub use crate::constants::{DEFAULT_STEP_LIMIT_NOTICE, STEP_LIMIT_WRAP_UP_GUIDANCE, STEP_LIMIT_WRAP_UP_MARK};
+
+/// Everything the runtime says to the model before the conversation starts.
+///
+/// The four stable pieces are what a provider may cache: they are the same on
+/// every step of every turn, so they are sent in a fixed order and left alone.
+/// The explicit skills section is the one piece that is not, because a person
+/// naming a skill mid-conversation changes it, so it rides the per-step overlay
+/// instead and a provider is told not to cache it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SystemPreamble {
+    /// The instructions the agent runs under.
+    pub system_prompt: String,
+    /// What the person's own configuration says about the tools.
+    pub custom_tool_guidance: String,
+    /// The skills the agent may reach for, described once.
+    pub skills_section: String,
+    /// What this particular model needs said that the others do not.
+    pub model_overlay: Option<String>,
+    /// Full named-skill instructions bound to the originating user turn.
+    pub explicit_skills_section: String,
+    /// Guidance attached once to each user turn as a context note, which a
+    /// provider receives beside the request instead of in the system prompt.
+    pub turn_guidance: String,
+}
+
+impl SystemPreamble {
+    /// The system messages every request of the turn opens with.
+    ///
+    /// Blank pieces are left out rather than sent empty: a system message with
+    /// nothing in it still costs a turn boundary the provider has to read.
+    #[must_use]
+    pub fn stable_prefix(&self) -> Vec<Message> {
+        let mut messages = Vec::new();
+        if !self.system_prompt.is_empty() {
+            messages.push(Message::system(self.system_prompt.clone()));
+        }
+        for section in [&self.custom_tool_guidance, &self.skills_section] {
+            if !section.is_empty() {
+                messages.push(Message::system(section.clone()));
+            }
+        }
+        if let Some(overlay) = &self.model_overlay {
+            messages.push(Message::system(overlay.clone()));
+        }
+        messages
+    }
+
+    /// Named skills remain with their user turn instead of changing instructions.
+    #[must_use]
+    pub fn ephemeral_overlay(&self) -> Vec<Message> {
+        Vec::new()
+    }
+}
+
+/// Where a turn's requests go and how many times they may be asked.
+///
+/// The two counts answer different questions. `retry_count` is what one request
+/// may spend on a transport that dropped it, and `max_provider_attempts` is what
+/// the whole turn may spend on a provider that answered but answered badly. A
+/// turn that conflated them would retry a refusal as though it were a timeout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayTarget {
+    /// Where a completion request is sent.
+    pub chat_url: ChatUrl,
+    /// How many times the transport may re-send one request.
+    pub retry_count: usize,
+    /// How many times the turn may ask a provider that keeps answering badly.
+    pub max_provider_attempts: u32,
+}
+
+impl GatewayTarget {
+    /// A target asking `chat_url`, retrying one request `retry_count` times.
+    #[must_use]
+    pub fn new(chat_url: ChatUrl, retry_count: usize) -> Self {
+        Self {
+            chat_url,
+            retry_count,
+            max_provider_attempts: MAX_PROVIDER_ATTEMPTS,
+        }
+    }
+}
+
+/// What a turn does with the last step its budget allows.
+///
+/// A root turn has a person watching who can say "continue", so failing with a
+/// notice hands control back to them. A child has only the model that
+/// delegated to it, and a failure tells that model nothing about what the
+/// child got done, so a child spends its last step summarizing instead.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StepLimitPolicy {
+    /// The last step is like any other, and a turn that has not finished by
+    /// the end of it fails with the budget's notice.
+    #[default]
+    Fail,
+    /// The last step offers no tools and asks the model for a summary, and the
+    /// turn completes on that summary, marked as cut short. The step is one of
+    /// the budget's, not one beyond it.
+    WrapUp,
+}
+
+/// How far a turn may go on its own, and what to say when it stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepBudget {
+    /// How many steps the turn may take before it has to hand back.
+    pub limit: MaxAgentSteps,
+    /// What the person is told when it does.
+    pub notice: String,
+    /// What the turn does with its last step.
+    pub on_limit: StepLimitPolicy,
+}
+
+impl Default for StepBudget {
+    fn default() -> Self {
+        Self {
+            limit: MaxAgentSteps::default(),
+            notice: DEFAULT_STEP_LIMIT_NOTICE.to_owned(),
+            on_limit: StepLimitPolicy::default(),
+        }
+    }
+}
+
+impl StepBudget {
+    /// A budget of `limit` steps, ending with the notice everything else uses.
+    #[must_use]
+    pub fn of(limit: MaxAgentSteps) -> Self {
+        Self {
+            limit,
+            ..Self::default()
+        }
+    }
+
+    /// The same budget, spending its last step on a summary instead of failing.
+    #[must_use]
+    pub fn wrapping_up(self) -> Self {
+        Self {
+            on_limit: StepLimitPolicy::WrapUp,
+            ..self
+        }
+    }
+
+    /// Whether step `step`, counting from zero, is the one spent wrapping up.
+    ///
+    /// Only the last step the limit allows is, and never the first: a turn
+    /// with a single step has done nothing yet to summarize, so it keeps its
+    /// tools and ends however an ordinary last step would.
+    #[must_use]
+    pub const fn wraps_up_at(&self, step: usize) -> bool {
+        matches!(self.on_limit, StepLimitPolicy::WrapUp)
+            && step > 0
+            && self.limit.allows_step(step)
+            && !self.limit.allows_step(step + 1)
+    }
+}
+
+/// Whose words a turn's permission reviews are weighed against.
+///
+/// The owned counterpart of [`RootRequestSource`], which borrows all of this for
+/// the length of one review. A root turn speaks for the person because the
+/// person typed its prompt; a child turn does not, so it is told separately what
+/// the person asked and is judged against that instead of against a prompt some
+/// model wrote for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RootAuthority {
+    /// Whose turn this is.
+    pub origin: ReviewOrigin,
+    /// What the person asked for, as a child was told it.
+    pub context: Option<RootUserContext>,
+    /// What the person said, in the order they said it.
+    pub messages: Vec<String>,
+    /// Whether the person's side of the conversation was handed down whole.
+    pub evidence_complete: bool,
+    /// Whether this turn's own prompt was handed down as the person's words.
+    pub current_prompt_is_root_authority: bool,
+}
+
+impl RootAuthority {
+    /// The person's own turn, speaking for themselves.
+    #[must_use]
+    pub fn root() -> Self {
+        Self::default()
+    }
+
+    /// What a review borrows for the length of one decision.
+    #[must_use]
+    pub fn source(&self) -> RootRequestSource<'_> {
+        RootRequestSource {
+            origin: self.origin,
+            current_prompt_is_root_authority: self.current_prompt_is_root_authority,
+            root_context: self.context.as_ref(),
+            root_user_messages: &self.messages,
+        }
+    }
+
+    /// What the person asked for, for a child acting on their behalf.
+    ///
+    /// A root turn has nothing to carry here: its own prompt is the request, and
+    /// repeating it as context would let the turn cite itself.
+    #[must_use]
+    pub fn intent_context(&self) -> &str {
+        match self.origin {
+            ReviewOrigin::Root => "",
+            ReviewOrigin::Subagent => self.context.as_ref().map_or("", RootUserContext::as_str),
+        }
+    }
+}
+
+/// Everything one agent runtime was configured with.
+///
+/// Here that convention is the type: a caller cannot reach a chat URL without the retry budget
+/// that governs it, or a step limit without the notice that explains it.
+#[derive(Debug, Clone)]
+pub struct RuntimeConfig {
+    /// What the model is told before the conversation.
+    pub preamble: SystemPreamble,
+    /// Where its requests go and what they may spend.
+    pub gateway: GatewayTarget,
+    /// The tool schemas the model is shown, already serialized.
+    pub advertised_tools_json: String,
+    /// How far the turn may go on its own.
+    pub steps: StepBudget,
+    /// Bounded observation of tool work, independent of the total step budget.
+    pub tool_progress: ToolProgressPolicy,
+    /// How the turn answers: how hard, how fast, how much it may be shown.
+    pub settings: AgentTurnSettings,
+    /// How the person asks the turn to stop.
+    pub cancel: CancelToken,
+    /// How the person asks a recovering turn to wait rather than stop.
+    pub recovery_pause: Option<CancelToken>,
+    /// Whether calls are put to a reviewing model before they run.
+    pub review_enabled: bool,
+    /// Whether a final answer that ends tool work goes back to the model for a
+    /// check against the request, for a run nobody is watching.
+    pub finish_review: bool,
+    /// The notes the agent keeps for later sessions, when it keeps any: each
+    /// turn is shown them and asked to update them before a turn that changed
+    /// files ends.
+    pub project_notes: Option<crate::project_notes::ProjectNotes>,
+    /// The project, when the run has one.
+    pub workspace_root: Option<WorkspaceRoot>,
+    /// The directories this run may reach, when the run is scoped.
+    pub access_scope: Option<AccessScope>,
+    /// Whose words this turn's reviews are weighed against.
+    pub authority: RootAuthority,
+    /// Where tool results too large to inline are written.
+    pub tool_result_dir: Option<PathBuf>,
+    /// The child this runtime is, for anything that traces its work.
+    pub subagent: Option<NonZeroU64>,
+    /// The byte ceilings in force for gathered context.
+    pub context_limits: ContextLimits,
+    /// When the run stops, for a run with a time limit the model is told about.
+    pub run_clock: Option<crate::run_clock::RunClock>,
+    /// The task contract this run is held to, read on every step so a contract
+    /// activated or tightened mid-turn governs the rest of it.
+    pub contract: crate::contract_gate::ContractSlot,
+}
+
+impl RuntimeConfig {
+    /// A runtime that talks to `gateway` under `cancel`, with nothing else set.
+    #[must_use]
+    pub fn new(gateway: GatewayTarget, cancel: CancelToken) -> Self {
+        Self {
+            preamble: SystemPreamble::default(),
+            gateway,
+            advertised_tools_json: String::new(),
+            steps: StepBudget::default(),
+            tool_progress: ToolProgressPolicy::default(),
+            settings: AgentTurnSettings::default(),
+            cancel,
+            recovery_pause: None,
+            review_enabled: false,
+            finish_review: false,
+            project_notes: None,
+            workspace_root: None,
+            access_scope: None,
+            authority: RootAuthority::root(),
+            tool_result_dir: None,
+            subagent: None,
+            context_limits: ContextLimits::default(),
+            run_clock: None,
+            contract: crate::contract_gate::ContractSlot::default(),
+        }
+    }
+
+    /// The project, as everything downstream wants to be handed it.
+    #[must_use]
+    pub fn workspace_root(&self) -> &Path {
+        self.workspace_root
+            .as_ref()
+            .map_or_else(|| Path::new(""), WorkspaceRoot::as_path)
+    }
+
+    /// The tool schemas one request advertises.
+    ///
+    /// A request that withholds tools, such as the turn's final answer to a
+    /// permission prompt, advertises nothing, because letting the model call a
+    /// tool while it is answering a question about a tool call is how a refusal
+    /// gets worked around.
+    #[must_use]
+    pub fn advertised_tools_json(&self, withholds_tools: bool) -> &str {
+        if withholds_tools {
+            "[]"
+        } else {
+            &self.advertised_tools_json
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,46 @@
+groups:
+  - id: metric.board.rpc.requests
+    type: metric
+    metric_name: board.rpc.requests
+    brief: Completed Board RPC calls across transports, including tail admissions.
+    instrument: counter
+    annotations:
+      code_generation:
+        metric_value_type: int
+    unit: "{request}"
+    stability: development
+    attributes:
+      - ref: operation
+        requirement_level: required
+        brief: Method name from the BoardService protobuf descriptor.
+      - ref: outcome
+        requirement_level: required
+        brief: The value ok or a Connect protocol error code.
+  - id: metric.board.authentication.attempts
+    type: metric
+    metric_name: board.authentication.attempts
+    brief: Board credential and membership checks, including stream reauthorization.
+    instrument: counter
+    annotations:
+      code_generation:
+        metric_value_type: int
+    unit: "{attempt}"
+    stability: development
+    attributes:
+      - ref: outcome
+        requirement_level: required
+        brief: The value ok or a Connect protocol error code.
+  - id: metric.board.tail.errors
+    type: metric
+    metric_name: board.tail.errors
+    brief: Terminal errors produced after a Board tail was admitted.
+    instrument: counter
+    annotations:
+      code_generation:
+        metric_value_type: int
+    unit: "{error}"
+    stability: development
+    attributes:
+      - ref: outcome
+        requirement_level: required
+        brief: Connect protocol error code.

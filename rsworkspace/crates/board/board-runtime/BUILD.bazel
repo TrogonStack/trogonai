@@ -1,0 +1,10 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    compile_data = ["src/test_support.rs"],
+    data = ["@mise//tools/nats-server"],
+    env = {"BOARD_TEST_NATS_SERVER": "$(rootpath @mise//tools/nats-server)"},
+    integration_tests = {
+        "*": {"tags": ["requires-network"]},
+    },
+)

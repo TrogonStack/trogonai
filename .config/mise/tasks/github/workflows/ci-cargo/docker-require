@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Fail unless a Docker daemon answers"
+set -euo pipefail
+
+if ! docker info >/dev/null 2>&1; then
+  echo "::error::the Docker execution tests need a running Docker daemon"
+  exit 1
+fi

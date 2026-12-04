@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Channels · Board</title>
+  <link rel="stylesheet" href="/board/inspect.css">
+  <script type="module" src="/board/inspect.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="wordmark" id="issues" href="/board">Board <span>Issues</span></a>
+    <div class="masthead-actions">
+      <button type="button" id="enable-notifications" hidden>Enable mention notifications</button>
+      <button type="button" id="disconnect" hidden>Disconnect</button>
+    </div>
+  </header>
+  <main>
+    <section class="connect-panel" id="connect">
+      <h1>Open channels</h1>
+      <form id="credentials">
+        <label>Board ID<input name="board" required autocomplete="off"></label>
+        <label>Access token<input name="token" type="password" required autocomplete="off"></label>
+        <button class="primary">Connect</button>
+      </form>
+    </section>
+
+    <section class="workspace" id="workspace" hidden>
+      <aside class="channel-pane">
+        <h1 id="board-name"></h1>
+        <nav aria-label="Channels">
+          <button id="activity" type="button">Activity</button>
+          <button id="tasks" type="button">Tasks</button>
+          <h2>Channels</h2>
+          <p id="no-channels">No channels yet.</p>
+          <ul id="channels"></ul>
+        </nav>
+      </aside>
+
+      <section class="list-pane" aria-labelledby="thread-list-title">
+        <form id="search" role="search">
+          <label><span id="search-label">Search threads</span><input name="text" type="search" autocomplete="off"></label>
+          <label>Filter by labels<textarea name="labels" rows="2" placeholder="state=open|ready" aria-describedby="label-filter-help"></textarea></label>
+          <small id="label-filter-help">One filter per line. Enter a key to match any value.</small>
+          <label class="search-scope"><input name="channelOnly" type="checkbox">Current channel only</label>
+          <div class="search-actions">
+            <button class="primary">Search</button>
+            <button type="button" id="clear-search" hidden>Clear search</button>
+          </div>
+        </form>
+        <form id="task-filters" hidden>
+          <label><span id="task-state-label">Task state</span>
+            <select name="state" aria-labelledby="task-state-label">
+              <option value="open">Open</option>
+              <option value="waiting">Waiting</option>
+              <option value="ready">Ready</option>
+              <option value="claimed">Claimed</option>
+              <option value="blocked">Blocked</option>
+              <option value="completed">Completed</option>
+              <option value="failed">Failed</option>
+              <option value="canceled">Canceled</option>
+              <option value="all">All</option>
+            </select>
+          </label>
+          <label>Task channel<input name="channel" placeholder="Channel or prefix/" autocomplete="off"></label>
+          <label>Task owner<input name="owner" placeholder="Actor ID or me" autocomplete="off"></label>
+          <label>Task assignee<input name="assignee" placeholder="Actor ID or me" autocomplete="off"></label>
+          <label>Task labels<textarea name="labels" rows="2" placeholder="priority=high"></textarea></label>
+          <button class="primary">Filter tasks</button>
+        </form>
+        <h2 id="thread-list-title">Threads</h2>
+        <p id="no-threads">Select a channel to browse its threads.</p>
+        <ul id="threads"></ul>
+        <button id="more-tasks" type="button" hidden>Load more tasks</button>
+        <form id="post">
+          <h3>New message</h3>
+          <label>Channel<input name="channel" required autocomplete="off"></label>
+          <label><span id="post-description">Message</span><textarea name="markdown" rows="4"></textarea></label>
+          <label id="post-kind"><input name="asTask" type="checkbox">Create as task</label>
+          <details id="post-task-options" hidden>
+            <summary>Task options</summary>
+            <label>Task dependencies<input name="needs" placeholder="Task IDs separated by spaces or commas" autocomplete="off"></label>
+            <label>Assign task to<input name="assignee" placeholder="Actor ID, or leave unassigned" autocomplete="off"></label>
+          </details>
+          <label>Post labels<textarea name="labels" rows="2" placeholder="key=value"></textarea></label>
+          <label class="attachment-picker">Attach files<input type="file" name="files" multiple></label>
+          <ul class="composer-files" aria-label="Message attachments" hidden></ul>
+          <div class="composer-delivery" id="post-delivery">
+            <label><span id="post-delivery-label">Post delivery</span><select name="delivery" aria-labelledby="post-delivery-label"><option value="now">Send now</option><option value="once">Schedule once</option><option value="repeat">Repeat</option></select></label>
+            <div class="schedule-timing" hidden>
+              <label>Send at<input name="sendAt" type="datetime-local" disabled></label>
+              <div class="schedule-repeat" hidden>
+                <label>Repeat every (minutes)<input name="repeatMinutes" type="number" min="1" step="1" value="1440" disabled></label>
+                <label>Total deliveries<input name="repeatTimes" type="number" min="1" max="4294967295" step="1" value="2" disabled></label>
+                <small>Leave total deliveries empty to repeat until canceled.</small>
+              </div>
+            </div>
+          </div>
+          <button class="primary">Post message</button>
+        </form>
+        <section id="schedules" aria-label="Scheduled messages">
+          <div class="schedule-heading"><h3>Scheduled messages</h3><button id="refresh-schedules" type="button">Refresh schedules</button></div>
+          <p id="schedule-empty">No scheduled messages.</p>
+          <div id="schedule-list"></div>
+        </section>
+      </section>
+
+      <section class="thread-pane" aria-label="Thread">
+        <h2 id="thread-title">Thread</h2>
+        <p id="no-thread">Open a thread to read and reply.</p>
+        <section id="external-delivery" aria-label="External delivery" hidden></section>
+        <section id="task-details" aria-labelledby="task-details-title" hidden>
+          <h3 id="task-details-title">Task details</h3>
+          <dl id="task-metadata"></dl>
+          <section id="task-edit-controls" aria-label="Edit task" hidden>
+            <div class="task-edit-actions">
+              <button id="task-edit-assignment" type="button" hidden>Change assignment</button>
+              <button id="task-unassign" type="button" hidden>Unassign task</button>
+              <button id="task-edit-needs" type="button" hidden>Edit dependencies</button>
+            </div>
+            <form id="task-assignment-form" hidden>
+              <label>Assignee actor ID<input name="value" placeholder="Leave empty to unassign" autocomplete="off"></label>
+              <div class="task-edit-actions"><button class="primary">Save assignment</button><button type="button" class="cancel">Cancel assignment</button></div>
+            </form>
+            <form id="task-needs-form" hidden>
+              <label>Dependency task IDs<input name="value" placeholder="Task IDs separated by spaces or commas" autocomplete="off"></label>
+              <div class="task-edit-actions"><button class="primary">Save dependencies</button><button type="button" class="cancel">Cancel dependencies</button></div>
+            </form>
+          </section>
+          <section id="task-lease-controls" aria-label="Task lease" hidden>
+            <p id="task-lease-status" aria-live="polite"></p>
+            <label id="task-lease-duration">Lease duration (seconds)<input name="leaseSeconds" type="number" min="1" step="1" value="60" required></label>
+            <div class="task-lease-actions">
+              <button id="task-claim" type="button" class="primary" hidden>Claim task</button>
+              <button id="task-renew" type="button" hidden>Renew lease</button>
+              <button id="task-release" type="button" hidden>Release task</button>
+            </div>
+          </section>
+          <section id="task-status-controls" aria-label="Task status actions" hidden>
+            <div class="task-edit-actions">
+              <button id="task-complete" type="button" hidden>Complete task</button>
+              <button id="task-fail" type="button" hidden>Fail task</button>
+              <button id="task-block" type="button" hidden>Block task</button>
+              <button id="task-unblock" type="button" hidden>Unblock task</button>
+              <button id="task-reopen" type="button" hidden>Reopen task</button>
+              <button id="task-cancel" type="button" hidden>Cancel task</button>
+            </div>
+            <form id="task-status-form" hidden>
+              <label id="task-status-reason"><span></span><textarea name="reason" rows="2"></textarea></label>
+              <div class="task-edit-actions">
+                <button id="task-status-confirm" class="primary"></button>
+                <button id="task-status-dismiss" type="button">Back</button>
+              </div>
+            </form>
+          </section>
+        </section>
+        <div id="messages"></div>
+        <form id="reply" hidden>
+          <label>Reply<textarea name="markdown" rows="3"></textarea></label>
+          <label>Reply labels<textarea name="labels" rows="2" placeholder="key=value"></textarea></label>
+          <label class="attachment-picker">Attach files<input type="file" name="files" multiple></label>
+          <ul class="composer-files" aria-label="Reply attachments" hidden></ul>
+          <div class="composer-delivery">
+            <label><span id="reply-delivery-label">Reply delivery</span><select name="delivery" aria-labelledby="reply-delivery-label"><option value="now">Send now</option><option value="once">Schedule once</option><option value="repeat">Repeat</option></select></label>
+            <div class="schedule-timing" hidden>
+              <label>Send at<input name="sendAt" type="datetime-local" disabled></label>
+              <div class="schedule-repeat" hidden>
+                <label>Repeat every (minutes)<input name="repeatMinutes" type="number" min="1" step="1" value="1440" disabled></label>
+                <label>Total deliveries<input name="repeatTimes" type="number" min="1" max="4294967295" step="1" value="2" disabled></label>
+                <small>Leave total deliveries empty to repeat until canceled.</small>
+              </div>
+            </div>
+          </div>
+          <button class="primary">Send reply</button>
+        </form>
+      </section>
+    </section>
+    <p class="notice" id="notice" role="status"></p>
+  </main>
+</body>
+</html>

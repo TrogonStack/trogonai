@@ -1,0 +1,53 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Checks the person declared, and the successful runs a check may reuse.
+///
+/// The host owns the list. A component cannot add a check or change one's
+/// program, arguments or inputs: the host refuses to start any command that
+/// is not exactly a declared check. A receipt is evidence that one declared
+/// check passed for one fingerprint. The component computes the fingerprint
+/// from the check's declaration, `program-identity`, and the `workspace-read`
+/// content revision of each declared input, and reuses a receipt only when
+/// the fingerprint is equal.
+interface check-receipts {
+  use types.{content-hash};
+
+  record declared-check {
+    /// The name the model calls the check by.
+    name: string,
+    /// What the check verifies, for the model.
+    description: string,
+    /// Absolute path of the executable the host runs.
+    program: string,
+    args: list<string>,
+    /// Workspace-relative files whose content the result depends on.
+    inputs: list<string>,
+    timeout-millis: u64,
+  }
+
+  /// One recorded successful run.
+  record receipt {
+    fingerprint: content-hash,
+    exit-code: s32,
+    output: string,
+  }
+
+  variant receipt-error {
+    /// No declared check has this name.
+    unknown-check,
+    /// The program or the store could not be reached; the reason is for the model.
+    unavailable(string),
+  }
+
+  /// The declared checks, in declaration order.
+  declared: func() -> list<declared-check>;
+
+  /// SHA-256 of the bytes of the program the named check runs, read by the host.
+  program-identity: async func(check: string) -> result<content-hash, receipt-error>;
+
+  /// The receipt last saved for the named check in this workspace, if any.
+  find: async func(check: string) -> result<option<receipt>, receipt-error>;
+
+  /// Replaces the named check's receipt. A store keeps at most one per check.
+  save: async func(check: string, receipt: receipt) -> result<_, receipt-error>;
+}

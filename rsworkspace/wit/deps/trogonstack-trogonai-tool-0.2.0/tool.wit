@@ -1,0 +1,13 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Guest export: one tool component describes itself and answers a call.
+/// Worlds below add least-privilege imports; they do not change this export.
+interface tool {
+  use types.{definition, call-request, outcome, call-error};
+  use trogonstack:trogonai-invocation/invocation-context@0.1.0.{invocation, tool-authority};
+
+  describe: func() -> definition;
+  /// The host owns both resources. Dropping `context` cancels unfinished work;
+  /// `authority` proves admission only for this exact request and is consumed.
+  call: async func(context: own<invocation>, authority: own<tool-authority>, request: call-request) -> result<outcome, call-error>;
+}

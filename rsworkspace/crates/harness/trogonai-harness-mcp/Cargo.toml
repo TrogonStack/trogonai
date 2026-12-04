@@ -1,0 +1,32 @@
+[package]
+name = "trogonai-harness-mcp"
+description = "Model Context Protocol: what a configured server is, what a caller may reach through it, and the JSON that crosses the wire."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-jsonrpc = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+futures-executor = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate target/components/trogonai-workspace-read-tool.wasm and trogonai-list-files-tool.wasm"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+build_tool() {
+  local artifact="$1"
+  shift
+  cargo build --release --target wasm32-unknown-unknown -p trogonai-harness-workspace-read-tool "$@"
+  mkdir -p target/components
+  "$wasm_tools_bin" component new \
+    target/wasm32-unknown-unknown/release/trogonai_harness_workspace_read_tool.wasm \
+    -o "target/components/$artifact.wasm"
+  "$wasm_tools_bin" component wit "target/components/$artifact.wasm" >/dev/null
+  "$wasm_tools_bin" validate --features cm-async "target/components/$artifact.wasm"
+}
+
+build_tool trogonai-workspace-read-tool
+build_tool trogonai-list-files-tool --features list
