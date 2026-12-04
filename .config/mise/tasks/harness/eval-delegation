@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#MISE description="Run the delegation and messaging replay suite against a model and print its scorecard"
+# Builds trogonai-agent (with its components), trogon-peer-mcp and the replay
+# peer backend, runs every case of experiments/harness-benchmarks/delegation-replay,
+# then prints the scorecard. Model calls are real: this is not a CI task.
+#
+# Required: REPLAY_SETTINGS (a trogonai-agent settings.json selecting the
+# provider), REPLAY_OUT (a directory outside any project tree), and the
+# provider's key in the variable REPLAY_PASS_ENV names (default
+# AGENTGATEWAY_KEY). Optional: REPLAY_MODEL, REPLAY_ATTEMPTS (default 3),
+# REPLAY_TAG, and extra arguments for run.py (for example `--case peer-exchange`).
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+suite="$ROOT/experiments/harness-benchmarks/delegation-replay"
+: "${REPLAY_SETTINGS:?REPLAY_SETTINGS names the trogonai-agent settings file}"
+: "${REPLAY_OUT:?REPLAY_OUT names the directory runs are written to}"
+
+mise run harness:components
+cd "$ROOT/rsworkspace"
+cargo build -p trogonai-harness-cli --bin trogonai-agent
+cargo build -p trogon-peer-mcp --bin trogon-peer-mcp
+REPLAY_PEER_BACKEND="$(cargo test -p trogon-peer-mcp --test replay_peer_backend --no-run --message-format=json |
+  python3 -c 'import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("target", {}).get("name") == "replay_peer_backend" and message.get("executable"):
+        print(message["executable"])')"
+export REPLAY_PEER_BACKEND
+python3 "$suite/run.py" --out "$REPLAY_OUT" --attempts "${REPLAY_ATTEMPTS:-3}" --tag "${REPLAY_TAG:-}" "$@"
+python3 "$suite/score.py" "$REPLAY_OUT/results.jsonl"
