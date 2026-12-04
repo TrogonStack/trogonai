@@ -35,6 +35,8 @@ jobs:
     # the private Bazel cache.
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      FOSSA_BASELINE_READY: ${{ secrets.FOSSA_BASELINE_READY }}
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +92,7 @@ jobs:
       # main then tests the whole project, and pull requests test only the
       # issues they introduce.
       - name: Test the license policy
-        if: steps.token.outputs.present == 'true' && secrets.FOSSA_BASELINE_READY == 'true'
+        if: steps.token.outputs.present == 'true' && env.FOSSA_BASELINE_READY == 'true'
         working-directory: ${{ matrix.working-directory }}
         env:
           FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
