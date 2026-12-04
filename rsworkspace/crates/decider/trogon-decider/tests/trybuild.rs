@@ -3,8 +3,12 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 fn expose_mbx_fingerprint_to_trybuild() {
-    let Some(exe) = std::env::args_os().next().map(std::path::PathBuf::from) else { return };
-    let Some(out) = exe.parent().and_then(|parent| parent.parent()) else { return };
+    let Some(exe) = std::env::args_os().next().map(std::path::PathBuf::from) else {
+        return;
+    };
+    let Some(out) = exe.parent().and_then(|parent| parent.parent()) else {
+        return;
+    };
     if out.join("deps").is_dir() {
         return;
     }
