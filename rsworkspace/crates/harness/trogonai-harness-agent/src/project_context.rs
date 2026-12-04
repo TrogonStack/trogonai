@@ -176,6 +176,9 @@ pub struct StructuredProviderContext {
     pub omissions: Vec<ContextOmissionInput>,
     /// Sources bounded per file and still included.
     pub truncations: Vec<InstructionTruncationMetadata>,
+    /// Home as the provider resolved it, which sources under home are
+    /// spelled from; the configured spelling differs when a parent is a link.
+    pub home_root: Option<String>,
 }
 
 /// What came of trying to read one rule file.
@@ -571,6 +574,7 @@ async fn select_project_context(
 
     let mut global_rule: Option<LoadedRule> = None;
     let mut global_source: Option<String> = None;
+    let mut resolved_home: Option<String> = None;
     let mut project_rule: Option<LoadedRule> = None;
 
     if options.initial {
@@ -588,6 +592,7 @@ async fn select_project_context(
             match files.canonicalize(Path::new(home)).await {
                 Ok(home_root) => {
                     let home_root = path_text(&home_root);
+                    resolved_home = Some(home_root.clone());
                     let source = path_text(&Path::new(&home_root).join(".trogonai-agent").join(RULE_FILE_NAME));
                     if options.profile.is_none() {
                         global_rule = load_rule_for_selection(
@@ -793,6 +798,7 @@ async fn select_project_context(
         included,
         omissions: scratch.omissions,
         truncations,
+        home_root: resolved_home,
     }
 }
 
