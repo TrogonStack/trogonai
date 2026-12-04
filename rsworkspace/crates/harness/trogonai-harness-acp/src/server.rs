@@ -1848,34 +1848,44 @@ impl<Transport> ServerState<Transport> {
         let Some(writable) = log.as_mut() else {
             return Ok(());
         };
-        if !writable.needs_final_state_replacement() {
-            writable
-                .publish_listing_if_behind(&self.host.log_options, &self.host.session_host())
-                .await;
-            return Ok(());
-        }
-        let mut current = writable.state().clone();
-        {
-            let runtime = active.runtime.borrow();
-            current.history = DurableHistory::restored(runtime.snapshot_history(), runtime.context_history_start())
-                .ok_or(FlushError::InvalidHistory)?;
-            current.permission_state = runtime.permissions().clone();
-            current.conversation_language = runtime.conversation_language().clone();
-        }
-        current.updated_at = UnixMillis::from_system_time(self.host.clock.now()).unwrap_or(current.updated_at);
+        let flushed = if writable.needs_final_state_replacement() {
+            let mut current = writable.state().clone();
+            let restored = {
+                let runtime = active.runtime.borrow();
+                current.permission_state = runtime.permissions().clone();
+                current.conversation_language = runtime.conversation_language().clone();
+                DurableHistory::restored(runtime.snapshot_history(), runtime.context_history_start())
+            };
+            match restored {
+                Some(history) => {
+                    current.history = history;
+                    current.updated_at =
+                        UnixMillis::from_system_time(self.host.clock.now()).unwrap_or(current.updated_at);
+                    writable
+                        .commit_state_replacement(
+                            current,
+                            ReplacementReason::Compaction,
+                            FailedTailDisposition::RetryExpectedTail,
+                            &self.host.log_options,
+                            &self.host.session_host(),
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(FlushError::from)
+                }
+                None => Err(FlushError::InvalidHistory),
+            }
+        } else {
+            Ok(())
+        };
+        // A landed replacement already carried the listing; after a refused one
+        // the bookkeeping commits it left behind are still in the log.
         writable
-            .commit_state_replacement(
-                current,
-                ReplacementReason::Compaction,
-                FailedTailDisposition::RetryExpectedTail,
-                &self.host.log_options,
-                &self.host.session_host(),
-            )
-            .await?;
-        Ok(())
+            .publish_listing_if_behind(&self.host.log_options, &self.host.session_host())
+            .await;
+        flushed
     }
 }
-
 /// This binary's operating system, as the permission planner names it.
 #[must_use]
 pub fn current_target_os() -> TargetOs {

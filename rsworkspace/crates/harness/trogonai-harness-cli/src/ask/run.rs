@@ -1676,12 +1676,13 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         else {
             return;
         };
-        if !owes_replacement {
-            self.publish_ask_listing_if_behind().await;
-        } else if let Err(error) = self.commit_ask_state_replacement(false).await {
+        if owes_replacement && let Err(error) = self.commit_ask_state_replacement(false).await {
             self.tracer
                 .log("session", &format!("failed to flush ask session state err={error}"));
         }
+        // A landed replacement already carried the listing; after a refused one
+        // the bookkeeping commits it left behind are still in the log.
+        self.publish_ask_listing_if_behind().await;
     }
 
     /// Whether this run's cancellation flag has been set.
