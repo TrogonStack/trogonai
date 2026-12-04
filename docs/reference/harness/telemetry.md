@@ -99,8 +99,7 @@ Spans, one trace per turn:
 - `invoke_agent trogonai`: the turn, with its outcome and the session as
   `gen_ai.conversation.id`, linked to the session's previous turn.
 - `chat {model}`: each model request, retries included, with provider, usage
-  the provider reported, finish reason or error type, and a
-  `trogonai.first_output` event.
+  the provider reported, and finish reason or error type.
 - `execute_tool {tool}`: each tool call, including calls policy refused. A
   `skill` call that loaded a skill is named `execute_tool skill {skill}` and
   carries the skill's catalog name as `gen_ai.skill.name`, as the
@@ -113,9 +112,17 @@ Spans, one trace per turn:
   machine.
 
 Events, as log records with an `event_name` and the trace and span ids of the
-turn they happened in. OpenTelemetry is retiring the span-event API in favour
+span they happened in. OpenTelemetry is retiring the span-event API in favour
 of these (OTEP 4430); a backend that joins logs to traces shows them beside
-the turn.
+that span. Each has a one-line body for a person reading the log, such as
+`truncated AGENTS.md`. Some log backends collapse records that share a
+timestamp and a body (Loki keeps one per stream, timestamp and line), so the
+bodies of events written at the same moment differ: two files named
+alike, such as two `AGENTS.md` outside the workspace and home, read
+`AGENTS.md` and `AGENTS.md #2`.
+
+- `trogonai.first_output`: when a model request's first output arrived,
+  under that request's `chat` span.
 
 - `trogonai.context.rule`: one per project instruction file (`AGENTS.md`) a
   turn looked at, when the turn opened (`load_reason=turn_start`) or when a

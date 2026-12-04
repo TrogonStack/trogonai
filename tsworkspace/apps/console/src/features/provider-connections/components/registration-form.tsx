@@ -7,7 +7,7 @@ import {
   ProviderRoutingEligibility,
 } from '@trogonai/proto';
 import { CircleAlertIcon, PlusIcon, SparklesIcon, Trash2Icon } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { FaultAlert } from '@/components/fault-alert';
 import { FieldError, FieldShell, SelectField, TextField, firstMessage, type SelectOption } from '@/components/field';
@@ -37,6 +37,7 @@ import {
   selectableProtocols,
 } from '../domain/labels';
 import { endpointHost } from '../domain/view';
+import { withProtocolAuthorization } from '../forms/binding';
 import { applyPreset, presets, type Preset } from '../forms/presets';
 import {
   emptyModelRow,
@@ -289,6 +290,7 @@ export function RegistrationForm({
   initialPreset,
 }: RegistrationFormProps) {
   const [presetKey, setPresetKey] = useState(initialPreset?.key ?? '');
+  const schemePicked = useRef(false);
   const [defaultValues, setDefaultValues] = useState(() =>
     initialPreset ? applyPreset(initialValues, initialPreset) : initialValues,
   );
@@ -306,6 +308,7 @@ export function RegistrationForm({
   const choosePreset = (preset: Preset | undefined) => {
     setPresetKey(preset?.key ?? '');
     if (!preset) return;
+    schemePicked.current = false;
     const next = applyPreset(form.state.values, preset);
     setDefaultValues(next);
     form.reset(next);
@@ -610,11 +613,16 @@ export function RegistrationForm({
                             label={protocolLabels[protocol]}
                             checked={checked}
                             onToggle={() => {
-                              field.handleChange(
-                                checked
-                                  ? field.state.value.filter((value) => value !== protocol)
-                                  : [...field.state.value, protocol],
-                              );
+                              const next = checked
+                                ? field.state.value.filter((value) => value !== protocol)
+                                : [...field.state.value, protocol];
+                              if (!schemePicked.current) {
+                                form.setFieldValue(
+                                  'binding',
+                                  withProtocolAuthorization(form.state.values.binding, next),
+                                );
+                              }
+                              field.handleChange(next);
                               field.handleBlur();
                             }}
                           />
@@ -666,7 +674,10 @@ export function RegistrationForm({
                   value={binding}
                   context={{ accessScope, endpointKind }}
                   showErrors={attempted}
-                  onChange={(next) => form.setFieldValue('binding', next)}
+                  onChange={(next) => {
+                    if (next.authorization !== binding.authorization) schemePicked.current = true;
+                    form.setFieldValue('binding', next);
+                  }}
                 />
               )}
             </form.Subscribe>

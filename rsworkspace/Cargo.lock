@@ -2082,6 +2082,7 @@ dependencies = [
  "agent-client-protocol",
  "anyhow",
  "channel-acp-port",
+ "channel-slack",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2173,6 +2174,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "channel-downloader-slack"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "channel-acp-port",
+ "channel-downloader",
+ "channel-slack",
+ "reqwest 0.12.28",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trogon-channel",
+ "trogon-std",
+ "trogon-telemetry",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "channel-downloader-telegram"
 version = "0.1.0"
 dependencies = [
@@ -2214,6 +2235,21 @@ dependencies = [
  "trogon-nats",
  "trogon-service-config",
  "trogon-std",
+]
+
+[[package]]
+name = "channel-slack"
+version = "0.1.0"
+dependencies = [
+ "channel-acp-port",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-channel",
+ "trogon-std",
+ "wiremock",
 ]
 
 [[package]]
@@ -12569,6 +12605,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "trogon-nats",
  "trogon-sandbox-auth",
  "trogon-sandbox-contract",

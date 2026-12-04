@@ -34,6 +34,8 @@ pub enum ShadowedRule {
         deny: usize,
         deny_range: IpRange,
     },
+    /// `request_rules[covered]` matches only requests the earlier `request_rules[by]` matches first.
+    RequestRule { covered: usize, by: usize },
     /// `denied_domains[covered]` refuses only destinations `denied_domains[by]` refuses already.
     DeniedDomain {
         covered: usize,
@@ -84,6 +86,10 @@ impl fmt::Display for ShadowedRule {
                 "allow_ranges[{range}] (\"{}\") never allows anything: it lies inside deny_ranges[{deny}] (\"{}\")",
                 allow_range.as_str(),
                 deny_range.as_str()
+            ),
+            Self::RequestRule { covered, by } => write!(
+                formatter,
+                "request_rules[{covered}] never applies: the earlier request_rules[{by}] matches every request it matches"
             ),
             Self::DeniedDomain {
                 covered,

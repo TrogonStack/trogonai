@@ -1,8 +1,10 @@
 //! A `MESSAGE_CREATE` as the gateway publishes it, for tests.
 
+pub mod constants;
+
 use twilight_model::channel::Message;
 
-use crate::constants::{BOT, DM_CHANNEL, GUILD_CHANNEL, USER};
+use self::constants::{BOT, DM_CHANNEL, GUILD_CHANNEL, USER};
 
 /// Who wrote a test message, and where.
 pub struct Shape {

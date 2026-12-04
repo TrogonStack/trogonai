@@ -1,3 +1,4 @@
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value};
@@ -255,8 +256,11 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
         attribute(&chat.attributes, "gen_ai.response.finish_reasons"),
         Some(any_value::Value::ArrayValue(array)) if array.values.len() == 1
     ));
-    assert_eq!(chat.events.len(), 1);
-    assert_eq!(chat.events[0].name, "trogonai.first_output");
+    assert!(chat.events.is_empty(), "first output is a log record, not a span event");
+    let logs = ExportLogsServiceRequest::decode(outgoing.logs[0].0.as_slice()).unwrap();
+    let first = &logs.resource_logs[0].scope_logs[0].log_records[0];
+    assert_eq!(first.event_name, "trogonai.first_output");
+    assert_eq!(first.span_id, chat.span_id);
     assert!(chat.status.is_none());
     assert_eq!(
         string(&tool.attributes, "gen_ai.tool.type").as_deref(),
