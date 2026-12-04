@@ -19,10 +19,13 @@ skipped.
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 BREAKER = "Call not executed due to a high failure rate"
+# Same check as cache-config: any other value leaves Bazel on the disk cache.
+REMOTE_ENDPOINT = re.compile(r"grpcs?://[A-Za-z0-9.:-]+")
 MAIN_MIN_HIT_RATE = 0.5
 
 
@@ -34,9 +37,18 @@ def runner_counts(bep: Path) -> dict[str, int]:
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            summary = event.get("buildMetrics", {}).get("actionSummary", {})
-            for runner in summary.get("runnerCount", []):
-                counts[runner.get("name", "")] = int(runner.get("count", 0))
+            if not isinstance(event, dict):
+                continue
+            metrics = event.get("buildMetrics")
+            summary = metrics.get("actionSummary") if isinstance(metrics, dict) else None
+            runners = summary.get("runnerCount") if isinstance(summary, dict) else None
+            for runner in runners if isinstance(runners, list) else []:
+                if not isinstance(runner, dict):
+                    continue
+                try:
+                    counts[str(runner.get("name", ""))] = int(runner.get("count", 0))
+                except (TypeError, ValueError):
+                    continue
     return counts
 
 
@@ -91,7 +103,7 @@ def report(directory: Path, remote: bool, main_push: bool) -> list[str]:
 
 def main() -> int:
     directory = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "bazel-cache-health"
-    remote = bool(os.environ.get("SUNNY_GO_BAZEL_CACHE"))
+    remote = bool(REMOTE_ENDPOINT.fullmatch(os.environ.get("SUNNY_GO_BAZEL_CACHE", "")))
     main_push = os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/main"
     try:
         rows = report(directory, remote, main_push)

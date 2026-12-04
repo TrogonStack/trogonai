@@ -66,6 +66,31 @@ class BazelCacheReportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn('| `lint` | 0 | 0 | n/a | closed |', summary)
 
+    def test_unexpected_build_event_shapes_are_skipped(self):
+        odd = '[1, 2]\n"text"\n' + json.dumps({'buildMetrics': {'actionSummary': {'runnerCount': [
+            {'name': 'remote cache hit', 'count': 'many'},
+            'not a runner',
+            {'name': 'total', 'count': '40'},
+        ]}}}) + '\n'
+        result, summary = self.run_report({'lint.bep.json': odd}, SUNNY_GO_BAZEL_CACHE='grpc://cache:9092')
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn('Bazel cache report failed', result.stdout)
+        self.assertIn('| `lint` | 40 | 0 | 0% | closed |', summary)
+
+    def test_an_endpoint_cache_config_rejects_counts_as_no_remote_cache(self):
+        result, summary = self.run_report(
+            {
+                'lint.bep.json': metrics(total=100, remote_cache_hit=1),
+                'lint.log': 'WARNING: Remote Cache: Call not executed due to a high failure rate\n',
+            },
+            SUNNY_GO_BAZEL_CACHE='http://cache:9092',
+            GITHUB_EVENT_NAME='push',
+            GITHUB_REF='refs/heads/main',
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn('::', result.stdout)
+        self.assertIn('This runner has no remote cache', summary)
+
 
 if __name__ == '__main__':
     unittest.main()
