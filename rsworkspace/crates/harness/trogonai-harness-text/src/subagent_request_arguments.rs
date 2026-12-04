@@ -81,6 +81,11 @@ pub fn legacy_subagent_action(arguments_json: &str) -> Option<&'static str> {
     let Value::Object(object) = parsed else {
         return None;
     };
+    // A request sent inside `command` is a request, not a removed command:
+    // the normalizer unwraps it, so history must keep it rather than drop it.
+    if request_inside_command(&object).is_some() {
+        return None;
+    }
     let command = object.get("command")?;
     let Value::Object(command_object) = command else {
         return Some("unknown");

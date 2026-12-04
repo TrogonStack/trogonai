@@ -54,6 +54,10 @@ fn legacy_subagent_command_branches_are_named() {
         Some("unknown")
     );
     assert!(legacy_subagent_action(r#"{"action":"run"}"#).is_none());
+    assert!(
+        legacy_subagent_action(r#"{"command":{"request":{"action":"run","task":"x"}}}"#).is_none(),
+        "a request inside command is kept for the normalizer to unwrap, not dropped as a removed command"
+    );
 }
 
 #[test]
