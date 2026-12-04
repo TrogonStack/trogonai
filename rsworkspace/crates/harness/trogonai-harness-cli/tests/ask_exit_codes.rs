@@ -141,6 +141,34 @@ fn a_run_that_finishes_inside_max_duration_is_not_cut_short() {
     assert_eq!(result(&output)["output"], "done in time");
 }
 
+fn time_note_sent(provider: &Provider) -> bool {
+    provider
+        .requests()
+        .iter()
+        .any(|request| request.to_string().contains("This run stops at its time limit in about 60 minutes"))
+}
+
+#[test]
+fn a_run_with_max_duration_tells_the_model_how_long_it_has() {
+    let provider = Provider::new(vec![Reply::Text("done in time")]);
+    let profile = Profile::new("max-duration-told", Some(provider.url()), false);
+    let output = ask(&profile, &["--json", "--no-save", "--max-duration", "3600"]);
+
+    assert_eq!(code(&output), 0, "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert!(time_note_sent(&provider), "requests={:?}", provider.requests());
+}
+
+#[test]
+fn a_run_without_max_duration_is_told_of_no_limit() {
+    let provider = Provider::new(vec![Reply::Text("done")]);
+    let profile = Profile::new("max-duration-untold", Some(provider.url()), false);
+    let output = ask(&profile, &["--json", "--no-save"]);
+
+    assert_eq!(code(&output), 0, "stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert!(!time_note_sent(&provider));
+    assert!(!provider.requests().iter().any(|request| request.to_string().contains("time limit")));
+}
+
 fn contract_ask(profile: &Profile, args: &[&str]) -> Output {
     ask_command(profile)
         .args(args)
