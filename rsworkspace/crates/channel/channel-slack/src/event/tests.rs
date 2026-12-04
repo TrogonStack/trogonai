@@ -1,6 +1,6 @@
 use trogon_channel::{PlatformUserId, SafeToken};
 
-use super::SlackEvent;
+use super::{SlackEvent, files_of};
 
 const BOT: &str = "UBOT";
 
@@ -82,4 +82,19 @@ fn only_an_event_callback_is_an_event() {
         serde_json::to_vec(&serde_json::json!({ "type": "url_verification", "event": direct() })).expect("serialize");
     assert!(SlackEvent::from_callback(&challenge).expect("parses").is_none());
     assert!(SlackEvent::from_callback(br#"{"command":"/new"}"#).is_err());
+}
+
+/// The files a shared-file message lists are the ones read from its event.
+#[test]
+fn a_shared_file_is_read_from_the_event() {
+    let mut shared = direct();
+    shared["subtype"] = serde_json::json!("file_share");
+    shared["files"] = serde_json::json!([{
+        "id": "F1", "mimetype": "image/png", "mode": "hosted",
+        "url_private": "https://files.slack.com/files-pri/T1-F1/file",
+    }]);
+    let files = files_of(&parsed(shared));
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].url, "https://files.slack.com/files-pri/T1-F1/file");
+    assert!(files_of(&parsed(direct())).is_empty());
 }

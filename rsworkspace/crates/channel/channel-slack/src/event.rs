@@ -5,7 +5,7 @@ use serde::Deserialize;
 use trogon_channel::{PlatformUserId, SafeToken};
 
 use crate::constants::FILE_SHARE;
-use crate::files::FileWire;
+use crate::files::{FileWire, SlackFile, served};
 use crate::slack_channel_id::SlackChannelId;
 
 /// The `event_callback` envelope as the gateway stores it: the bytes Slack
@@ -100,4 +100,11 @@ pub fn peer(user: &PlatformUserId, channel: SlackChannelId, direct: bool) -> Opt
     } else {
         SafeToken::new(channel.as_str()).ok()
     }
+}
+
+/// Every file in `event` Slack holds and serves, in the order it lists them.
+/// A link to a file kept elsewhere, a deleted or hidden file, and one the
+/// event does not say where to find are left out.
+pub fn files_of(event: &SlackEvent) -> Vec<SlackFile> {
+    served(&event.files)
 }
