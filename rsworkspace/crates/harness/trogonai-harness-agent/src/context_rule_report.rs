@@ -47,7 +47,10 @@ pub fn reports(
     workspace_root: &Path,
     home: Option<&str>,
 ) -> Vec<ContextRuleReport> {
-    let relative = |source: &str| relative_path(source, workspace_root, home);
+    // Sources under home are spelled from home as the provider resolved it,
+    // which differs from the configured spelling when a parent is a link.
+    let homes: Vec<&str> = structured.home_root.as_deref().into_iter().chain(home).collect();
+    let relative = |source: &str| relative_path(source, workspace_root, &homes);
     let mut reports: Vec<ContextRuleReport> = structured
         .included
         .iter()
@@ -113,12 +116,13 @@ const fn omission_reason(reason: OmissionReason) -> ContextRuleOmission {
 ///
 /// Inside the workspace it is relative to the workspace, and the workspace
 /// itself is `.`; home itself is `~`; above the workspace it climbs with
-/// `../`; elsewhere under home it starts with `~/`. Anywhere else only the
+/// `../`; elsewhere under home (any of `homes`, the spellings of one home
+/// directory) it starts with `~/`. Anywhere else only the
 /// file name is kept, and so it is for a relative path or one that climbs
 /// with `..`, whose place cannot be told without the file system. A label
 /// that is not a path, such as `HOME`, is kept as it is.
 #[must_use]
-pub fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) -> String {
+pub fn relative_path(source: &str, workspace_root: &Path, homes: &[&str]) -> String {
     let path = Path::new(source);
     if !source.contains(['/', '\\']) {
         return source.to_owned();
@@ -132,11 +136,11 @@ pub fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) ->
     }
     // A filesystem root is no anchor: everything is below it, so a path
     // relative to it is the whole path again.
-    let home = home.filter(|home| Path::new(home).parent().is_some());
+    let homes = homes.iter().filter(|home| Path::new(home).parent().is_some());
     if workspace_root.parent().is_none() {
         return file_name(source);
     }
-    if home.is_some_and(|home| path == Path::new(home)) {
+    if homes.clone().any(|home| path == Path::new(home)) {
         return "~".to_owned();
     }
     // Inside the workspace, or in a directory the workspace sits below.
@@ -145,9 +149,7 @@ pub fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) ->
         // The workspace itself, the source of an omission about the workspace.
         return if inside.is_empty() { ".".to_owned() } else { inside };
     }
-    if let Some(home) = home
-        && let Ok(under) = path.strip_prefix(home)
-    {
+    if let Some(under) = homes.filter_map(|home| path.strip_prefix(home).ok()).next() {
         return format!("~/{}", slashed(under));
     }
     file_name(source)

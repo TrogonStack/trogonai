@@ -44,6 +44,7 @@ impl HostContextProvider for EchoProvider {
                 observed_bytes: 20,
                 included_bytes: content.len(),
             }],
+            home_root: None,
         }
     }
 
@@ -878,7 +879,7 @@ async fn unreadable_sources_and_unrelated_or_hostile_ids_do_not_withdraw_authori
     let turn = service.open().unwrap();
     let initial = service.gather_initial(turn, request()).await.unwrap();
     service.acknowledge(initial).unwrap();
-    let source_id = safe_source(service.active_service().unwrap(), "/workspace/src/AGENTS.md").id;
+    let source_id = safe_source(service.active_service().unwrap(), None, "/workspace/src/AGENTS.md").id;
     let stamp = |source_id| wit::InstructionSourceStamp {
         source_id,
         content_revision: wit::Revision { value: vec![7; 32] },
