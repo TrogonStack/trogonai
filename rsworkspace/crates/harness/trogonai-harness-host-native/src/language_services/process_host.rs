@@ -410,7 +410,7 @@ impl<D: 'static> StreamProducer<D> for OutputProducer {
             self.output.take();
             return Poll::Ready(Ok(StreamResult::Cancelled));
         }
-        if destination.remaining(&mut store).unwrap_or(1) == 0 {
+        if destination.remaining(&mut store)? == Some(0) {
             return Poll::Ready(Ok(StreamResult::Completed));
         }
         let Some(output) = self.output.as_mut() else {
