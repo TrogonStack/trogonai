@@ -24,12 +24,6 @@ ALLOWED = {
     ("crates/platform/trogonai-proto/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
     ("crates/scheduler/trogon-scheduler-domain/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
     ("crates/scheduler/trogon-scheduler-domain/Cargo.toml", "uuid"): "turns default features off; the workspace entry turns them on",
-    # Moved onto the workspace pin by #1971; remove these once it merges.
-    ("crates/a2a/a2a-auth-callout/Cargo.toml", "libc"): "moved by #1971",
-    ("crates/platform/trogon-claude-agent-sdk/Cargo.toml", "libc"): "moved by #1971",
-    ("crates/decider/trogon-decider-wit/Cargo.toml", "wasmtime"): "moved by #1971",
-    ("crates/decider/trogon-decider-wasm-runtime/Cargo.toml", "wasmtime"): "moved by #1971",
-    ("crates/decider/trogon-decider-sim/Cargo.toml", "wasmtime"): "moved by #1971",
 }
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 

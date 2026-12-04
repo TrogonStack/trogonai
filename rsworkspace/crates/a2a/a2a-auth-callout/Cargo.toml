@@ -60,7 +60,7 @@ testcontainers = "=0.27.3"
 wiremock = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.186"
+libc = { workspace = true }
 
 [features]
 test-support = []

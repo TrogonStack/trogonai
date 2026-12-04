@@ -332,7 +332,7 @@ fs2 = "=0.4.3"
 getrandom = "=0.4.3"
 goblin = { version = "=0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
 httpmock = "=0.9.0"
-libc = "=0.2.186"
+libc = "=0.2.191"
 signal-hook-registry = "=1.4.8"
 nix = { version = "=0.32.0", default-features = false, features = ["fs", "signal", "term", "user"] }
 chrono = "=0.4.45"
@@ -350,7 +350,9 @@ hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev =
 # The djs embedding API moves with the engine and djs publishes no crates, so it is pinned to a commit.
 djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs", rev = "dd9480ebcf7193afdf6569bab7826fd187599f3d" }
 toml = "=1.2.0"
-wasmtime = "=49.0.7"
+# Off by default: each user names the features it needs, so a crate that
+# wants a lean runtime, such as a decider, can have one.
+wasmtime = { version = "=51.0.0", default-features = false }
 http = "=1.5.0"
 regex = "=1.12.3"
 http-auth = { version = "=0.1.10", default-features = false }
@@ -420,8 +422,8 @@ prost-reflect = "=0.14.7"
 prost-types = "=0.14.3"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
-wasmtime-wasi = "=49.0.7"
-wasmtime-wasi-http = "=49.0.7"
+wasmtime-wasi = "=51.0.0"
+wasmtime-wasi-http = "=51.0.0"
 wat = "=1.263.0"
 wasmparser = "=0.263.0"
 wasm-encoder = { version = "=0.263.0", features = ["wasmparser", "component-model"] }
