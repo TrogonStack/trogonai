@@ -16,7 +16,9 @@ on:
 
 concurrency:
   group: ci-fossa-${{ github.ref }}
-  cancel-in-progress: true
+  # A pull request can name any commit on main as its diff base, so a main
+  # scan must finish uploading before the next push can replace it.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
