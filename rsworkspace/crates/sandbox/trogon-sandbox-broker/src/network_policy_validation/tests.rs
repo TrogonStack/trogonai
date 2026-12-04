@@ -4,7 +4,7 @@ use super::*;
 use trogon_sandbox_contract::{
     AllowRange, CredentialInjection, CredentialProvider, CredentialRequest, CredentialScope, CredentialTransform,
     DomainPattern, ForwardUrl, HeaderMatcher, HeaderName, HttpMethod, IpRange, OpaqueTunnelPolicy, PullSecretId,
-    QueryMatcher, RequestForward,
+    QueryMatcher, RequestForward, ShadowedRule,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -182,10 +182,16 @@ fn a_rule_an_earlier_rule_shadows_is_refused_naming_both() -> TestResult {
     };
     let policy = policy(vec![rule("*.example.com")?, rule("api.example.com")?], vec![], vec![]);
     let err = validate_network_policy(&policy).err().ok_or("expected a refusal")?;
-    assert!(matches!(err, NetworkPolicyValidationError::ShadowedRule(_)));
-    let message = err.to_string();
-    assert!(message.contains("rules[1] (\"api.example.com\")"), "{message}");
-    assert!(message.contains("rules[0] (\"*.example.com\")"), "{message}");
+    let named = ShadowedRule::Rule {
+        covered: 1,
+        covered_domain: DomainPattern::new("api.example.com")?,
+        by: 0,
+        by_domain: DomainPattern::new("*.example.com")?,
+    };
+    assert!(
+        matches!(&err, NetworkPolicyValidationError::ShadowedRule(shadowed) if *shadowed == named),
+        "{err}"
+    );
     Ok(())
 }
 
