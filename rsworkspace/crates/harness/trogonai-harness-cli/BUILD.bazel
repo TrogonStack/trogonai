@@ -125,6 +125,7 @@ workspace_crate(
         "shell_startup_snapshot": {"tags": ["manual"]},
         "steering_replay_acp": {"tags": ["manual"]},
         "terminal_host_contracts": {"tags": ["manual"]},
+        "tty_cancel_acp": {"tags": ["manual"]},
         # This keeps its session evidence under the checkout's .trogonai directory,
         # which the Bazel sandbox does not let a test write. It passes under
         # `cargo test`.

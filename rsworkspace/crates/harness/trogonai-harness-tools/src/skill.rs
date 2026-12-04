@@ -13,8 +13,8 @@ use trogonai_harness_contracts::{
 use trogonai_harness_host::{FileSystem, Tracer};
 use trogonai_harness_skills::{
     CallPreparation, Catalog, ExecuteOutput, LoadEnv, PreparedSkill, RootPolicy, SharedSymlinkAuthorities, Skill,
-    SkillDiagnostic, SkillExecution, SkillLoadLog, SkillLocationError, SkillLocations, SkillRequest, load_skill,
-    load_visible_skills_with_authorities, load_whole_by_location, prepare_identity, resource_path_or_main,
+    SkillDiagnostic, SkillExecution, SkillLoadLog, SkillLocationError, SkillLocations, SkillName, SkillRequest,
+    load_skill, load_visible_skills_with_authorities, load_whole_by_location, prepare_identity, resource_path_or_main,
     trace_diagnostics,
 };
 use trogonai_harness_tooling::limits::OutputLimit;
@@ -403,38 +403,51 @@ impl SkillTool {
         input: &SkillArguments,
         resolved: Option<&PreparedSkill>,
         retained: Option<&RetainedSkillCatalog<'_>>,
-    ) -> Result<SkillExecution, ToolError> {
+    ) -> Result<(SkillExecution, Option<SkillName>), ToolError> {
         if context.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
 
-        if let Some(prepared) = resolved {
-            return self
-                .load_selected(files, input, prepared, &context.cancel)
-                .await
-                .map_err(skill_resource_error_to_tool_error);
-        }
-
-        let preparation = self
-            .prepare_input(files, context, input, retained)
-            .await
-            .map_err(|error| match error {
-                PrepareInputError::Cancelled => ToolError::Cancelled,
-                PrepareInputError::Location(error) => {
-                    ToolError::Failed(format!("skill failed: {}", skill_location_error_name(error)))
+        let selected;
+        let prepared = if let Some(prepared) = resolved {
+            prepared
+        } else {
+            let preparation =
+                self.prepare_input(files, context, input, retained)
+                    .await
+                    .map_err(|error| match error {
+                        PrepareInputError::Cancelled => ToolError::Cancelled,
+                        PrepareInputError::Location(error) => {
+                            ToolError::Failed(format!("skill failed: {}", skill_location_error_name(error)))
+                        }
+                    })?;
+            match preparation {
+                CallPreparation::Failure(output) => return Ok((execution_from_prepare_failure(output), None)),
+                CallPreparation::Selected(prepared) => {
+                    selected = prepared;
+                    &selected
                 }
-            })?;
+            }
+        };
 
-        match preparation {
-            CallPreparation::Failure(output) => Ok(execution_from_prepare_failure(output)),
-            CallPreparation::Selected(prepared) => self
-                .load_selected(files, input, &prepared, &context.cancel)
-                .await
-                .map_err(skill_resource_error_to_tool_error),
-        }
+        let execution = self
+            .load_selected(files, input, prepared, &context.cancel)
+            .await
+            .map_err(skill_resource_error_to_tool_error)?;
+        // Only a load of the skill itself is named for it. A read of one of
+        // its resources is the conventions' `read_skill_resource` refinement,
+        // whose span is not named for the skill alone.
+        let skill = input.resource.is_none().then(|| prepared.skill.name().clone());
+        Ok((execution, skill))
     }
 
-    fn execution_to_outcome(&self, execution: SkillExecution) -> Result<ToolOutcome, ToolError> {
+    /// The outcome of `execution`, naming `skill` when it loaded so telemetry
+    /// can report it as `gen_ai.skill.name`.
+    fn execution_to_outcome(
+        &self,
+        execution: SkillExecution,
+        skill: Option<SkillName>,
+    ) -> Result<ToolOutcome, ToolError> {
         let mut notices = Vec::new();
         if let Some(notice) = execution.context_notice() {
             notices.push(notice.to_owned());
@@ -460,6 +473,9 @@ impl SkillTool {
         let mut outcome = ToolOutcome::text(content);
         if complete {
             outcome = outcome.as_complete_skill();
+        }
+        if let Some(skill) = skill {
+            outcome = outcome.loading_skill(skill.as_str());
         }
         for notice in notices {
             outcome = outcome.noticing(notice);
@@ -569,10 +585,10 @@ impl Tool for SkillTool {
 
     async fn call(&self, arguments: serde_json::Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let request = SkillArguments::from_value(&arguments)?;
-        let execution = self
+        let (execution, skill) = self
             .load_input(context.host.files(), context, &request, None, None)
             .await?;
-        self.execution_to_outcome(execution)
+        self.execution_to_outcome(execution, skill)
     }
 }
 

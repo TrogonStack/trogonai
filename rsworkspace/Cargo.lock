@@ -323,6 +323,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -12411,8 +12412,10 @@ dependencies = [
  "chrono",
  "clap",
  "futures",
+ "hex",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -12423,10 +12426,13 @@ dependencies = [
  "trogon-sandbox-contract",
  "trogon-sandbox-credential-broker",
  "trogon-sandbox-credential-client",
+ "trogon-sandbox-docker-worker",
  "trogon-sandbox-oci",
  "trogon-sandbox-protocol",
  "trogon-sandbox-substrate-worker",
  "trogon-std",
+ "wiremock",
+ "zeroize",
 ]
 
 [[package]]
@@ -12608,6 +12614,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "hex",
+ "ipnet",
  "percent-encoding",
  "regress",
  "serde",
@@ -15621,6 +15628,7 @@ dependencies = [
  "trogonai-harness-permissions",
  "trogonai-harness-script-djs",
  "trogonai-harness-session",
+ "trogonai-harness-skills",
  "trogonai-harness-subagent",
  "trogonai-harness-telemetry",
  "trogonai-harness-terminal",

@@ -48,6 +48,7 @@ mod fs_path;
 mod host_paths;
 mod issue_wording;
 mod issues;
+mod network_checks;
 mod refine;
 #[cfg(any(windows, test))]
 pub(crate) mod windows_paths;
@@ -910,41 +911,6 @@ impl SandboxSettings {
         });
         self.warnings = warnings;
         Ok(self)
-    }
-
-    fn validate_network(&self) -> Result<(), SettingsError> {
-        let network = &self.network;
-        if network.tls_terminate.is_some() && network.mitm_proxy.is_some() {
-            return Err(SettingsError::new(
-                "",
-                "network.tlsTerminate and network.mitmProxy are mutually exclusive",
-            ));
-        }
-        if let Some(tls) = &network.tls_terminate
-            && tls.ca_cert_path.is_some() != tls.ca_key_path.is_some()
-        {
-            return Err(SettingsError::new(
-                "network.tlsTerminate",
-                "caCertPath and caKeyPath must be provided together",
-            ));
-        }
-        let external = network.http_proxy_port.is_some() && network.socks_proxy_port.is_some();
-        if external
-            && let Some(tls) = &network.tls_terminate
-            && (tls.ca_cert_path.is_some() || !tls.exclude_domains.is_empty() || !tls.extra_ca_cert_paths.is_empty())
-        {
-            return Err(SettingsError::new(
-                "network.tlsTerminate",
-                "tlsTerminate options need the runtime's own proxy, which httpProxyPort and socksProxyPort together replace",
-            ));
-        }
-        if external && self.credentials.is_some() {
-            return Err(SettingsError::new(
-                "credentials",
-                "credentials need the runtime's own proxy, which httpProxyPort and socksProxyPort together replace",
-            ));
-        }
-        Ok(())
     }
 
     /// The proxy behaviour these settings ask for. Environment variables are

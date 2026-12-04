@@ -471,6 +471,7 @@ fn record_in(record: wit::TelemetryRecord) -> model::Record {
             call_id: call.call_id,
             kind: kind_in(call.kind),
             outcome: tool_outcome_in(call.outcome),
+            skill: call.skill,
         }),
         wit::TelemetryRecord::NetworkCall(call) => model::Record::NetworkCall(model::NetworkCall {
             span: position_in(call.span),

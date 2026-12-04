@@ -181,6 +181,13 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
             call_id: ToolCallId::new(call.call_id).ok()?,
             kind: kind_in(call.kind),
             outcome: tool_outcome_in(call.outcome),
+            // The name leaves the machine, so only a name a skill could have
+            // is kept: anything else, such as a path, is not trusted to the
+            // component.
+            skill: call
+                .skill
+                .and_then(|name| trogonai_harness_skills::SkillName::new(name).ok())
+                .map(|name| name.as_str().to_owned()),
         }),
         types::TelemetryRecord::NetworkCall(call) => {
             TelemetryRecord::NetworkCall(NetworkCallRecord {

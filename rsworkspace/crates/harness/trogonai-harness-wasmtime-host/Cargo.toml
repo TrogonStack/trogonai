@@ -26,6 +26,7 @@ trogonai-harness-mcp = { workspace = true }
 trogonai-harness-output = { workspace = true }
 trogonai-harness-permissions = { workspace = true }
 trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
 trogonai-harness-telemetry = { workspace = true }
 trogonai-harness-text = { workspace = true }
 trogonai-harness-tool-roles = { workspace = true }

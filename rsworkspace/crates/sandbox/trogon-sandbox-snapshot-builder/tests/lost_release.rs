@@ -1,5 +1,6 @@
 //! Releases wait in the release stream for a builder. A release published while no builder runs is captured once one
-//! starts, and a release whose builder stopped mid-export is delivered again and does not block the tenant.
+//! starts, a release whose builder stopped mid-export is delivered again and does not block the tenant, and a release
+//! whose snapshot record could not be written stays in the stream until it can be.
 //!
 //! The broker announces releases with `NatsBus::publish_with_msg_id`, the same call used here. Starts a NATS server in
 //! a container through Docker.
@@ -24,7 +25,9 @@ use trogon_sandbox_contract::{
     ArtifactType, Digest, LeaseId, LeaseReleased, LeaseReleasedReason, SnapshotCaptureStatus, SnapshotExportOutcome,
     SnapshotPolicy, SnapshotReceipt, TenantId, WorkerId,
 };
-use trogon_sandbox_protocol::subjects::{LEASE_RELEASE_STREAM, lease_released, worker_snapshot_export};
+use trogon_sandbox_protocol::subjects::{
+    LEASE_RELEASE_STREAM, SNAPSHOT_KV_BUCKET, lease_released, worker_snapshot_export,
+};
 use trogon_sandbox_snapshot_builder::security::{SbomRequirement, UnscoredFindings};
 use trogon_sandbox_snapshot_builder::{BuilderConfig, SnapshotBuilder, SnapshotBuilderMetrics};
 
@@ -132,6 +135,50 @@ async fn a_release_whose_builder_stopped_mid_export_does_not_block_tenant_deleti
         exports.load(Ordering::SeqCst),
         0,
         "the redelivered release must not repeat the worker export"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_release_whose_snapshot_record_was_not_written_is_published_once_it_can_be() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let nats = server.client().await;
+    let js = jetstream::new(nats.clone());
+    let exports = answer_exports(&nats).await?;
+
+    let cancel = CancellationToken::new();
+    let builder = tokio::spawn(connect(&server).await?.run(cancel.clone()));
+    // The snapshot metadata bucket goes away after the builder opened it, so writing the record fails.
+    js.delete_key_value(SNAPSHOT_KV_BUCKET).await?;
+    let event = release("lease-record-unwritten")?;
+    announce(&NatsBus::new(nats.clone()), &event).await?;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while exports.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    js.create_key_value(jetstream::kv::Config {
+        bucket: SNAPSHOT_KV_BUCKET.to_string(),
+        history: 1,
+        ..Default::default()
+    })
+    .await?;
+    let status = wait_for_status(&nats, &event.lease_id).await;
+
+    cancel.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(10), builder).await;
+
+    let status = status?;
+    assert!(
+        matches!(status, SnapshotCaptureStatus::Created { .. }),
+        "a release whose record was not written was not published once it could be: {status:?}"
+    );
+    assert_eq!(
+        exports.load(Ordering::SeqCst),
+        1,
+        "the retry resumes from the bound capture instead of exporting again"
     );
     Ok(())
 }

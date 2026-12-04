@@ -13,7 +13,7 @@ use trogon_sandbox_oci::artifact_type_label;
 use trogon_sandbox_protocol::subjects::LEASE_RELEASE_STREAM;
 
 use crate::constants::{
-    RELEASE_FETCH_EXPIRES, RELEASE_FETCH_RETRY_DELAY, RELEASE_REDELIVERY_DELAY, TAG_AUDIT_JETSTREAM_REPLICAS,
+    RELEASE_FETCH_EXPIRES, RELEASE_FETCH_RETRY_DELAY, RELEASE_MAX_DELIVERIES, TAG_AUDIT_JETSTREAM_REPLICAS,
 };
 use crate::release_delivery::ReleaseDelivery;
 use crate::release_outcome::{ReleaseOutcome, capture_status};
@@ -181,7 +181,7 @@ async fn handle_release(
     let result = match event.snapshot_out.as_ref() {
         Some(policy) => {
             processor
-                .process(&event, policy, delivery.stored_at, delivery.redelivered)
+                .process(&event, policy, delivery.stored_at, delivery.redelivered())
                 .await
         }
         None => Err(ExportError::Permanent(
@@ -190,8 +190,14 @@ async fn handle_release(
     };
     metrics.inflight.dec();
 
-    if matches!(result, Err(ExportError::AbandonDeferred(_))) {
-        delivery.retry_later(RELEASE_REDELIVERY_DELAY).await;
+    let result = match result {
+        Err(ExportError::Deferred(reason)) if delivery.exhausted() => Err(ExportError::Permanent(format!(
+            "still unsettled after {RELEASE_MAX_DELIVERIES} deliveries: {reason}"
+        ))),
+        other => other,
+    };
+    if matches!(result, Err(ExportError::Deferred(_) | ExportError::AbandonDeferred(_))) {
+        delivery.retry_later().await;
     } else {
         let status = capture_status(&result);
         if let Err(error) = capture_status_store.record(&event.lease_id, status).await {

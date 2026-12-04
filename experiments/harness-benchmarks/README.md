@@ -6,6 +6,8 @@ The [Rust calendar repair pilot](calendar-repair/README.md) compares two kinds o
 
 The [test integrity experiment](test-integrity/README.md) gives tasks whose tests contradict their own documentation, and measures where trogonai-agent must state its guidance for the model to leave those tests alone.
 
+The [skill triggering suites](skill-triggering/README.md) measure how often an agent loads an installed skill the prompt does not name, and how a per-turn reminder changes that.
+
 ## Benchmark thresholds
 
 `thresholds.tsv` is a ceiling for each Criterion benchmark. Run `cargo bench`

@@ -65,7 +65,10 @@ impl AcpStream {
             // (`session/request_permission`, `fs/*`, `terminal/*`) would answer
             // each one with its publish acknowledgement before the client could
             // (ADR#0055: durable subtrees are wildcard-separable).
-            Self::ClientOps => vec![format!("{p}.v1.session.*.client.session.update")],
+            Self::ClientOps => vec![
+                format!("{p}.v1.session.*.client.session.update"),
+                format!("{p}.v1.session.*.client.elicitation.complete"),
+            ],
             Self::Global => vec![
                 format!("{p}.v1.global.agent.initialize"),
                 format!("{p}.v1.global.agent.authenticate"),

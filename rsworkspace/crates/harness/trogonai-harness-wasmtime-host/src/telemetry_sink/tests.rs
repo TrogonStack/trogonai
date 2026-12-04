@@ -24,6 +24,10 @@ fn scope() -> types::Scope {
 }
 
 fn tool_call(tool: &str) -> types::TelemetryRecord {
+    skill_call(tool, None)
+}
+
+fn skill_call(tool: &str, skill: Option<&str>) -> types::TelemetryRecord {
     types::TelemetryRecord::ToolCall(types::ToolCall {
         span: span(7, Some(5)),
         scope: scope(),
@@ -33,7 +37,21 @@ fn tool_call(tool: &str) -> types::TelemetryRecord {
         call_id: "call-1".into(),
         kind: types::ToolKind::Mcp,
         outcome: types::ToolOutcome::ToolFailed,
+        skill: skill.map(str::to_owned),
     })
+}
+
+#[test]
+fn a_skill_the_component_names_is_kept_only_when_a_skill_could_have_that_name() {
+    let loaded = |skill: &str| match record_in(skill_call("skill", Some(skill))) {
+        Some(TelemetryRecord::ToolCall(call)) => call.skill,
+        _ => panic!("a tool call record"),
+    };
+
+    assert_eq!(loaded("code-review").as_deref(), Some("code-review"));
+    // A path names the machine it is on; the call is still reported, without it.
+    assert_eq!(loaded("/home/dev/.trogonai-agent/skills/code-review"), None);
+    assert_eq!(loaded(&"x".repeat(10_000)), None);
 }
 
 #[test]

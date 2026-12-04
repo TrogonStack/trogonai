@@ -170,6 +170,7 @@ fn build_controller(
             default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
             snapshot_registry: "snapshots.local".into(),
             provider_dispatch_timeout: Duration::from_secs(600),
+            lease_acquire_wait: Duration::from_secs(600),
         },
         BrokerMetrics::new()?,
     ));
@@ -226,6 +227,7 @@ async fn prewarm_lease_request_is_granted_by_broker() -> TestResult {
             default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
             snapshot_registry: "snapshots.local".into(),
             provider_dispatch_timeout: Duration::from_secs(600),
+            lease_acquire_wait: Duration::from_secs(600),
         },
         BrokerMetrics::new()?,
     ));

@@ -189,6 +189,47 @@ fn a_skill_the_catalog_lists_comes_back_as_its_own_file() {
 }
 
 #[test]
+fn a_skill_that_loaded_is_named_for_telemetry_by_its_catalog_name() {
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/deploy/SKILL.md",
+        skill_file("deploy", "Ship it"),
+    );
+
+    let outcome = call(files, serde_json::json!({"name": "deploy"})).expect("a load");
+
+    let observations = outcome.observations.expect("a load reports what it loaded");
+    assert_eq!(observations.loaded_skill.as_deref(), Some("deploy"));
+}
+
+#[test]
+fn a_read_of_a_skill_resource_is_not_named_as_a_load_of_the_skill() {
+    let files = MemoryFileSystem::new()
+        .with_file(
+            "/work/.trogonai-agent/skills/deploy/SKILL.md",
+            skill_file("deploy", "Ship it"),
+        )
+        .with_file("/work/.trogonai-agent/skills/deploy/docs/runbook.md", "Step one.\n");
+
+    let outcome = call(
+        files,
+        serde_json::json!({"name": "deploy", "resource": "docs/runbook.md"}),
+    )
+    .expect("a read");
+
+    assert_eq!(outcome.observations.and_then(|reports| reports.loaded_skill), None);
+}
+
+#[test]
+fn a_skill_nobody_advertises_names_no_skill() {
+    let error = call(MemoryFileSystem::new(), serde_json::json!({"name": "deploy"})).expect_err("a refusal");
+
+    let ToolError::Reported { observations, .. } = error else {
+        unreachable!("an unknown skill is a refusal the model reads");
+    };
+    assert_eq!(observations.loaded_skill, None);
+}
+
+#[test]
 fn a_linked_skill_opens_once_the_run_shares_a_directory_that_admits_it() {
     let files = MemoryFileSystem::new()
         .with_file("/external-store/deploy/SKILL.md", skill_file("deploy", "Ship it"))

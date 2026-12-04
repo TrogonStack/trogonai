@@ -711,7 +711,12 @@ pub async fn assemble_parallel_tool_results(
                 "call_id={call_id} name={name} result_kind={result_kind} model_output_bytes={output_bytes}"
             );
             if let Some(telemetry) = recording.telemetry {
-                telemetry.tool_finished(call, ran_outcome(succeeded), recording.trace_context);
+                telemetry.tool_finished(
+                    call,
+                    ran_outcome(succeeded),
+                    execution.loaded_skill.as_deref(),
+                    recording.trace_context,
+                );
             }
             if let Some(recorder) = recording.activity {
                 let phase = if succeeded {

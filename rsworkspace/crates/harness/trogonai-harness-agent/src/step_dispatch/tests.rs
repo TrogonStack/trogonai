@@ -814,8 +814,7 @@ fn a_child(id: &str, task: &str) -> ToolCall {
     )
 }
 
-/// Which call each row that ended belongs to, in the order they ended.
-
+/// Where the first row that ended sits among all the rows.
 fn first_ending(sink: &Rows) -> usize {
     sink.events
         .lock()

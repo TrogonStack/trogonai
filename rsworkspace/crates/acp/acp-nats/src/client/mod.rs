@@ -175,8 +175,8 @@ async fn process_message<
         }
     };
 
-    // The update feed delivers these from the stream; this is the core copy.
-    if parsed.method == ClientMethod::SessionUpdate {
+    // The update feed delivers stored methods from their stream; this is the core copy.
+    if parsed.method.stream().is_some() {
         return;
     }
 
@@ -285,7 +285,7 @@ async fn dispatch_client_method<
             .await;
         }
         // Read from the stream by [`update_feed`]; `process_message` drops the core copy.
-        ClientMethod::SessionUpdate => {}
+        ClientMethod::SessionUpdate | ClientMethod::ElicitationComplete => {}
         ClientMethod::ElicitationCreate => {
             elicitation_create::handle(
                 headers,
@@ -296,9 +296,6 @@ async fn dispatch_client_method<
                 parsed.session_id.as_str(),
             )
             .await;
-        }
-        ClientMethod::ElicitationComplete => {
-            elicitation_complete::handle(headers, &payload, ctx.client, reply.is_some(), &ctx.bridge.metrics).await;
         }
         ClientMethod::TerminalCreate => {
             terminal_create::handle(

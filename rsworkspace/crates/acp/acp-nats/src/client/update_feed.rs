@@ -1,6 +1,7 @@
-//! Delivers `session/update` from the `CLIENT_OPS` stream, so updates the agent
+//! Delivers the stored client notifications (`session/update` and
+//! `elicitation/complete`) from the `CLIENT_OPS` stream, so what the agent
 //! sent while NATS restarted, or while this bridge was reconnecting, still
-//! reach the client: once each, in the order the stream stored them.
+//! reaches the client: once each, in the order the stream stored it.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -21,7 +22,7 @@ use crate::acp_prefix::AcpPrefix;
 use crate::client_handler::ClientHandler;
 use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN, UPDATE_CATCH_UP_TIMEOUT};
 use crate::nats::AcpStream;
-use crate::nats::client_ops::SessionUpdateSubject;
+use crate::nats::{ClientMethod, parse_client_subject};
 use crate::session_id::AcpSessionId;
 use crate::telemetry::metrics::Metrics;
 
@@ -36,8 +37,8 @@ pub(crate) struct UpdateFeedHandle {
 }
 
 impl UpdateFeedHandle {
-    /// Waits until the feed has delivered every update the stream held for
-    /// `session_id` when this was called, or [`UPDATE_CATCH_UP_TIMEOUT`].
+    /// Waits until the feed has delivered every notification the stream held
+    /// for `session_id` when this was called, or [`UPDATE_CATCH_UP_TIMEOUT`].
     ///
     /// The agent stores a turn's updates before it answers the turn, and the
     /// answer reaches the bridge on another stream, so without this a client
@@ -137,26 +138,34 @@ where
     J: JetStreamGetStream,
     J::Stream: JetStreamLastRawMessageBySubject,
 {
+    let patterns = AcpStream::ClientOps.subject_patterns(&prefix);
     Arc::new(move |session_id: AcpSessionId| {
         let js = js.clone();
-        let subject = SessionUpdateSubject::new(&prefix, &session_id).to_string();
         let stream_name = stream_name.clone();
+        // Each stored subject of this session; the stream is filtered by the
+        // same patterns, with the session token as a wildcard.
+        let session_token = format!(".session.{}.", session_id.as_str());
+        let subjects: Vec<String> = patterns
+            .iter()
+            .map(|pattern| pattern.replacen(".session.*.", &session_token, 1))
+            .collect();
         Box::pin(async move {
             let stream = match js.get_stream(&stream_name).await {
                 Ok(stream) => stream,
                 Err(e) => {
-                    warn!(stream = %stream_name, error = %e, "Could not look up the session's last update");
+                    warn!(stream = %stream_name, error = %e, "Could not look up the session's last stored notification");
                     return None;
                 }
             };
-            match stream.get_last_raw_message_by_subject(&subject).await {
-                Ok(message) => Some(message.sequence),
-                Err(e) => {
-                    // Most often the session has sent no update the stream still holds.
-                    debug!(subject = %subject, error = %e, "No stored update to wait for");
-                    None
+            let mut last = None;
+            for subject in &subjects {
+                match stream.get_last_raw_message_by_subject(subject).await {
+                    Ok(message) => last = last.max(Some(message.sequence)),
+                    // Most often the session has sent nothing the stream still holds here.
+                    Err(e) => debug!(subject = %subject, error = %e, "No stored notification to wait for"),
                 }
             }
+            last
         })
     })
 }
@@ -220,7 +229,15 @@ where
         }
         expected += 1;
         let headers = message.headers.as_ref().unwrap_or(&no_headers);
-        super::session_update::handle(headers, &message.payload, client, false, metrics).await;
+        match parse_client_subject(&message.subject).map(|parsed| parsed.method) {
+            Some(ClientMethod::SessionUpdate) => {
+                super::session_update::handle(headers, &message.payload, client, false, metrics).await;
+            }
+            Some(ClientMethod::ElicitationComplete) => {
+                super::elicitation_complete::handle(headers, &message.payload, client, false, metrics).await;
+            }
+            _ => warn!(subject = %message.subject, "Skipping a stored message that is not a client notification"),
+        }
         position.advance(sequence);
     }
     Err(FeedStop::Ended)

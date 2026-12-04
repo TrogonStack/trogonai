@@ -268,6 +268,7 @@ fn turn() -> (TurnStartedRecord, Vec<TelemetryRecord>) {
             call_id: ToolCallId::new("call-1").unwrap(),
             kind: ToolKind::Builtin,
             outcome: ToolOutcome::Succeeded,
+            skill: None,
         }),
         TelemetryRecord::TurnFinished(TurnFinishedRecord {
             span: root,
@@ -305,6 +306,57 @@ fn span_names(body: &[u8]) -> Vec<String> {
         .flat_map(|scope| scope.spans)
         .map(|span| span.name)
         .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn a_skill_load_reaches_the_collector_named_for_the_skill() -> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(Vec::new()).await;
+    let (mut exporter, _ticker) = loaded(&config(&collector)).await;
+    let (started, _) = turn();
+    let load = TelemetryRecord::ToolCall(ToolCallRecord {
+        span: SpanPosition {
+            context: SpanMint::new(&Counting(AtomicU8::new(40))).child_of(&started.span.context),
+            parent: Some(started.span.context.span_id),
+        },
+        scope: scope(),
+        started_at: started.started_at,
+        duration: Duration::from_millis(5),
+        tool: ToolName::new("skill").unwrap(),
+        call_id: ToolCallId::new("call-skill").unwrap(),
+        kind: ToolKind::Builtin,
+        outcome: ToolOutcome::Succeeded,
+        skill: Some("code-review".to_owned()),
+    });
+
+    exporter.send(&[load]).await?.expect("the export is accepted");
+
+    let received = collector.received();
+    let traces = received
+        .iter()
+        .find(|request| request.path == "/v1/traces")
+        .expect("a traces request");
+    let span = ExportTraceServiceRequest::decode(traces.body.as_slice())?
+        .resource_spans
+        .into_iter()
+        .flat_map(|resource| resource.scope_spans)
+        .flat_map(|scope| scope.spans)
+        .next()
+        .expect("the skill load's span");
+    assert_eq!(span.name, "execute_tool skill code-review");
+    let skill = span
+        .attributes
+        .iter()
+        .find(|pair| pair.key == "gen_ai.skill.name")
+        .and_then(|pair| pair.value.as_ref())
+        .and_then(|value| value.value.clone());
+    assert_eq!(
+        skill,
+        Some(opentelemetry_proto::tonic::common::v1::any_value::Value::StringValue(
+            "code-review".to_owned()
+        ))
+    );
+    Ok(())
 }
 
 #[tokio::test]

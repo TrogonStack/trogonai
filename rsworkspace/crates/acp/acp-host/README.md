@@ -166,14 +166,14 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   for up to `ACP_HOST_CLIENT_RETRY_WINDOW_SECS` (default 10s); a request made
   while the host itself is disconnected first waits up to as long for the
   connection. A timeout is never retried, since the client may have the
-  request. A `session/update` is stored in `CLIENT_OPS` instead, and sent again
-  until the stream acknowledges it (stored once, by its `Nats-Msg-Id`); the
-  client bridge reads the stream after the last update it delivered, so an
-  outage loses, repeats and reorders none. A prompt or other session command answers
+  request. A `session/update` or `elicitation/complete` is stored in `CLIENT_OPS`
+  instead, and sent again until the stream acknowledges it (stored once, by
+  its `Nats-Msg-Id`); the client bridge reads the stream after the last one it
+  delivered, so an outage loses, repeats and reorders none. A prompt or other session command answers
   only once the bridge has handed the client every update stored for the
-  session (waiting at most 5s). `elicitation/complete` and extension
-  notifications are still core NATS, and lost if sent while either side is
-  disconnected.
+  session (waiting at most 5s). Extension notifications are still core NATS,
+  and lost if sent while either side is disconnected: they share
+  `client.ext.*` with extension requests, which a stream must not capture.
 
 ## Configuration
 

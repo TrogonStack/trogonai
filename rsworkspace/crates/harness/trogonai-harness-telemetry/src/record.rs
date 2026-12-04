@@ -280,6 +280,10 @@ pub struct ToolCallRecord {
     pub kind: ToolKind,
     /// How it ended.
     pub outcome: ToolOutcome,
+    /// The catalog name of the Agent Skill the call loaded, for a call that
+    /// loaded one. Only the name: where the skill was read from is a path on
+    /// someone's machine and stays there.
+    pub skill: Option<String>,
 }
 
 /// One HTTP request a tool sent on the model's behalf, such as a page fetch.

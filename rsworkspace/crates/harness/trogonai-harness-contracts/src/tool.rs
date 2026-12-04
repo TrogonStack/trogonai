@@ -160,6 +160,10 @@ pub struct ToolObservations {
     /// Every request this call sent out to the network, failed ones included.
     #[serde(default)]
     pub network_calls: Vec<trogonai_harness_types::web::ToolNetworkCall>,
+    /// The catalog name of the Agent Skill this call loaded, for the calls that
+    /// load one, so telemetry can say which skill a turn ran under.
+    #[serde(default)]
+    pub loaded_skill: Option<String>,
 }
 
 /// What the model is told a successful tool result was, besides its text.
@@ -345,6 +349,13 @@ impl ToolOutcome {
         if calls.peek().is_some() {
             self.reports().network_calls.extend(calls);
         }
+        self
+    }
+
+    /// Records the Agent Skill this call loaded, by its catalog name.
+    #[must_use]
+    pub fn loading_skill(mut self, name: impl Into<String>) -> Self {
+        self.reports().loaded_skill = Some(name.into());
         self
     }
 

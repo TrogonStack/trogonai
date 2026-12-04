@@ -635,6 +635,17 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         Ok(())
     }
 
+    /// Brings the session listing up to the session as the run settles, when
+    /// bookkeeping commits left it behind.
+    pub(crate) async fn publish_ask_listing_if_behind(&self) {
+        let host = self.session_host();
+        self.with_writable_session(|mut writable| async move {
+            writable.publish_listing_if_behind(&self.log_options, &host).await;
+            (writable, ())
+        })
+        .await;
+    }
+
     /// Lands as an inherent method rather than a [`TurnClosing`] impl for the same `&self`-versus-`&mut self` reason [`Self::finalize_turn`] does: see the module doc comment.
     pub(crate) async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
         self.session
