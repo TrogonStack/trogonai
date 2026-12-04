@@ -19,6 +19,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_contract::{DenyReason, EgressAllowance, EgressCarriage, NetworkOptions};
 use trogon_sandbox_contract::{Host, Port};
 
+use crate::activity_log::ActivityLog;
 use crate::call_counters::CallCounters;
 use crate::credential_source::CredentialSource;
 use crate::decider::Decider;
@@ -44,6 +45,7 @@ use trogon_sandbox_protocol::{
     StandardDenyReason, response_strip, tls_exclusions_exclude, unlisted_destinations_refuse,
 };
 
+mod flow_recording;
 mod interception;
 #[cfg(test)]
 use interception::exempt_from_interception;
@@ -88,6 +90,7 @@ pub struct TlsInterceptContext {
     /// The counts of the policy's capped request rules, kept for the life of
     /// the process; see [`CallCounters`].
     pub call_counters: Arc<CallCounters>,
+    pub activity: Option<Arc<ActivityLog>>,
 }
 
 impl TlsInterceptContext {
@@ -98,7 +101,7 @@ impl TlsInterceptContext {
             policy,
             &self.call_counters,
             self.request_filter.as_ref(),
-            self.request_denials.as_ref(),
+            self.denied_requests().as_ref(),
             self.plaintext_header_set,
             self.header_mutator.as_ref(),
             self.plaintext_header_mutator.as_ref(),
@@ -134,33 +137,8 @@ impl TlsInterceptContext {
             live_flows: None,
             records: None,
             call_counters: Arc::default(),
+            activity: None,
         }
-    }
-
-    /// Records each connection and each read request it lets through; see
-    /// [`EgressRecorder`].
-    pub fn with_records(mut self, records: Arc<EgressRecorder>) -> Self {
-        self.records = Some(records);
-        self
-    }
-
-    /// Records a connection to `destination` carried as `carried`, and says
-    /// where the requests read on it are recorded.
-    pub(crate) async fn record_connection(
-        &self,
-        destination: AllowedDestination,
-        carried: EgressCarriage,
-    ) -> Option<FlowRecords> {
-        let records = self.flow_records(destination, carried)?;
-        records.connection().await;
-        Some(records)
-    }
-
-    /// Where the requests read on a connection to `destination` are recorded,
-    /// with no record of the connection itself.
-    pub(crate) fn flow_records(&self, destination: AllowedDestination, carried: EgressCarriage) -> Option<FlowRecords> {
-        let recorder = self.records.as_ref()?;
-        Some(FlowRecords::new(Arc::clone(recorder), destination, carried))
     }
 
     /// Registers each admitted transparent flow so a policy replacement can
@@ -766,11 +744,10 @@ where
                 Ok(stream) => stream,
                 Err(err) => return ProxyOutcome::UpstreamConnectFailed(err),
             };
-            tls_intercept
+            let records = tls_intercept
                 .record_connection(destination, EgressCarriage::Spliced)
                 .await;
-
-            splice_with_prefix(client, upstream, &prefix).await
+            FlowRecords::finish(records.as_ref(), splice_with_prefix(client, upstream, &prefix).await)
         }
         ConnectionDispatch::TlsInterceptRequiresSni => ProxyOutcome::TlsInterceptRequiresSni,
         ConnectionDispatch::TlsIntercept {
@@ -812,7 +789,8 @@ where
                 _ => None,
             };
 
-            match terminate_and_forward_checked(
+            let flow = records.clone();
+            let outcome = match terminate_and_forward_checked(
                 client_stream,
                 sni_host,
                 &tls_intercept.ca,
@@ -836,7 +814,8 @@ where
                     bytes_upstream_to_client,
                 },
                 Err(err) => ProxyOutcome::TlsInterceptFailed(err),
-            }
+            };
+            FlowRecords::finish(flow.as_ref(), outcome)
         }
     }
 }

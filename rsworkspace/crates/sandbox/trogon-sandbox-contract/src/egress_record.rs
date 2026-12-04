@@ -34,7 +34,7 @@ pub struct EgressRecord {
     pub at: SystemTime,
 }
 
-fn is_zero(count: &u64) -> bool {
+pub(crate) fn is_zero(count: &u64) -> bool {
     *count == 0
 }
 

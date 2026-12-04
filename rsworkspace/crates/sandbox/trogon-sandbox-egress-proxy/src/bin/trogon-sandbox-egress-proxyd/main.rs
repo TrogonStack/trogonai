@@ -38,7 +38,7 @@ use trogon_sandbox_egress_proxy::server::{
 };
 use trogon_sandbox_egress_proxy::tls_ca::{SandboxCa, install_default_crypto_provider};
 use trogon_sandbox_egress_proxy::violation::{NatsViolationSink, ViolationRateLimit, ViolationReporter};
-use trogon_sandbox_egress_proxy::{EgressRecorder, default_record_rate_limit};
+use trogon_sandbox_egress_proxy::{ActivityLog, EgressRecorder, default_record_rate_limit};
 #[cfg(unix)]
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_sandbox_protocol::SentinelRegistry;
@@ -665,12 +665,17 @@ async fn run(config: Config) -> io::Result<()> {
                 policy_handle.shared(),
                 Arc::new(NatsPolicyPublisher::new(client.clone())),
             );
-            Some(Arc::new(Decider::new(
-                decider.lease_id.clone(),
-                Arc::new(NatsDeciderTransport::new(client)),
-                Arc::new(amender),
-                decider.limits,
-            )))
+            let activity = Arc::new(ActivityLog::new());
+            builder = builder.activity(Arc::clone(&activity));
+            Some(Arc::new(
+                Decider::new(
+                    decider.lease_id.clone(),
+                    Arc::new(NatsDeciderTransport::new(client)),
+                    Arc::new(amender),
+                    decider.limits,
+                )
+                .with_activity(activity),
+            ))
         }
         None => None,
     };

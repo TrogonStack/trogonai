@@ -12,10 +12,10 @@ use trogon_sandbox_contract::{ExternalProxy, LeaseId, NetworkPolicy, Port};
 use trogon_sandbox_egress_proxy::ingress::ListenAddress;
 use trogon_sandbox_egress_proxy::ingress::Listener;
 use trogon_sandbox_egress_proxy::{
-    AskCallback, CallbackRequestFilter, CommandId, CredentialPlacement, DeciderTransport, DenialReasons, HeaderMutator,
-    ProxyServer, ProxyToken, RequestCallback, RequestDecider, RequestFilter, SandboxCa, SecretSubstitution,
-    StoreViolationSink, ViolationFilter, ViolationRateLimit, ViolationReporter, ViolationStore, all_of,
-    in_process_decider, install_default_crypto_provider, permitted_domains_for, workload_trust_bundle,
+    ActivityLog, AskCallback, CallbackRequestFilter, CommandId, CredentialPlacement, DeciderTransport, DenialReasons,
+    HeaderMutator, ProxyServer, ProxyToken, RequestCallback, RequestDecider, RequestFilter, SandboxCa,
+    SecretSubstitution, StoreViolationSink, ViolationFilter, ViolationRateLimit, ViolationReporter, ViolationStore,
+    all_of, in_process_decider, install_default_crypto_provider, permitted_domains_for, workload_trust_bundle,
 };
 use trogon_sandbox_egress_proxy::{DeciderLimits, PolicyHandle, TunnelGate};
 use trogon_sandbox_subprocess_worker::EgressPolicy;
@@ -154,13 +154,16 @@ impl CommandProxy {
             request_filters.push(Arc::new(CallbackRequestFilter::new(Arc::clone(request))));
         }
         if let Some(setup) = &callbacks.request_decider {
+            let activity = Arc::new(ActivityLog::new());
+            builder = builder.activity(Arc::clone(&activity));
             request_filters.push(Arc::new(
                 RequestDecider::new(
                     LeaseId::new(command.to_string()),
                     Arc::clone(&setup.transport),
                     setup.limits,
                 )
-                .credential_placements(setup.placements.clone()),
+                .credential_placements(setup.placements.clone())
+                .with_activity(activity),
             ));
         }
         match request_filters.len() {

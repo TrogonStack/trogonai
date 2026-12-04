@@ -13,6 +13,7 @@
 //! any specific provider's network setup (iptables, Docker network modes,
 //! etc.); it is a reusable core any worker can drive.
 
+pub mod activity_log;
 mod address_turns;
 mod aws_sigv4;
 pub mod binding_cache;
@@ -47,6 +48,7 @@ pub mod fuzz_support;
 mod head_parse_error;
 pub mod header_mutator;
 mod header_syntax;
+pub mod held_requests;
 #[cfg(test)]
 mod held_writes;
 mod host_kind;
@@ -118,6 +120,7 @@ mod upstream_stream;
 pub mod violation;
 pub mod violation_store;
 
+pub use activity_log::ActivityLog;
 pub use call_counters::CallCounters;
 pub use credential_source::{
     BrokerCredentialSource, CredentialSource, CredentialSourceError, SecretLoadError, load_sentinel_registry,
@@ -128,6 +131,7 @@ pub use decider::{
 };
 pub use egress_record::{EgressRecorder, default_record_rate_limit};
 pub use header_mutator::HeaderMutator;
+pub use held_requests::{HeldRequests, HoldLimits, HoldLimitsError};
 pub use http_intercept::{
     BodyLimit, CompiledMatchRules, HostMismatchError, HttpInterceptError, InvalidMatchRuleError, RefusalError,
     RelayCounts, RequestGuard, StatusCode, TlsTarget, run_http_intercept,
