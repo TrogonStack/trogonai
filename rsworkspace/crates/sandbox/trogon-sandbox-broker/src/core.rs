@@ -138,9 +138,9 @@ use self::constants::{
 };
 use self::helpers::{
     announcement, backend, build_dispatch_payload, decode_dispatch_reply, elapsed_at_least, freeze_settle_backoff,
-    is_no_responders, is_request_timeout, launch_lost, lease_summary, lost_launch_reply, native_for_provider,
-    region_order, retired_launch_reply, run_command_dispatch_timeout, substrate_unsupported_spec_reason,
-    unkept_launch_reply, validate_regions, validate_spec,
+    is_no_responders, is_request_timeout, joined, launch_lost, launching, lease_summary, lost_launch_reply,
+    native_for_provider, region_order, retired_launch_reply, run_command_dispatch_timeout,
+    substrate_unsupported_spec_reason, unkept_launch_reply, validate_regions, validate_spec,
 };
 
 /// Claim identity to its first sighting and the scan cycle that last saw it.

@@ -202,6 +202,12 @@ pub struct Cli {
     #[arg(long, env = "SANDBOX_PROVIDER_DISPATCH_TIMEOUT_SECS", default_value_t = 600)]
     pub provider_dispatch_timeout_secs: u64,
 
+    /// How long a lease request waits for a targeted sandbox launch before it
+    /// answers "still launching" with a retry hint. The launch keeps going, and
+    /// the client repeats the request with the same idempotency key.
+    #[arg(long, env = "SANDBOX_LEASE_ACQUIRE_WAIT_SECS", default_value_t = 30)]
+    pub lease_acquire_wait_secs: u64,
+
     /// Age past which a drive claim no lease backs is released by the sweeper.
     /// Raised to twice the dispatch timeout when shorter, since a grant claims
     /// its drives before it writes the lease record.

@@ -120,6 +120,9 @@ impl Classified for LeaseError {
                 "the provider cannot suspend to that level; ask for auto or pick a supported level",
             ),
             Self::LeaseWaking { .. } => ErrorClass::transient("the lease is waking; retry after the hinted delay"),
+            Self::LeaseLaunching { .. } => ErrorClass::transient(
+                "the sandbox is still launching; retry with the same idempotency key after the hinted delay",
+            ),
             Self::SuspendArtifactLost { .. } => {
                 ErrorClass::permanent("the suspend artifact is gone, so the lease cannot wake; release it and recreate")
             }

@@ -35,6 +35,8 @@ pub(super) struct TargetedAdmission {
     pub operation: Option<super::create_operation::OperationHandle>,
     /// The pick of `target`'s worker, settled once the dispatch reached it.
     pub reservation: Option<crate::worker_registry::WorkerReservation>,
+    /// Told the lease id once the attempt is journaled.
+    pub journaled: Option<tokio::sync::oneshot::Sender<LeaseId>>,
 }
 
 mod cancel;
@@ -151,6 +153,9 @@ impl BrokerCore {
                 created: LeaseCreation::Existing,
                 capabilities: Vec::new(),
             });
+        }
+        if record.status == LeaseStatus::Pending {
+            return launching(record.lease_id);
         }
         LeaseResponse::Denied(LeaseError::Backend {
             message: format!(

@@ -1,3 +1,5 @@
+use tracing::Instrument;
+
 use super::*;
 
 mod legacy_dispatch;
@@ -29,8 +31,35 @@ impl BrokerCore {
             let response = self.create_operation(req).await;
             return self.with_provider_capabilities(response).await;
         }
+        let Some(core) = self.self_handle.get().and_then(std::sync::Weak::upgrade) else {
+            return self.lease_request_settled(req, CreateCtx::default()).await;
+        };
+        // The request runs as its own task so a slow launch can finish after
+        // the caller is answered. Until a targeted attempt is journaled a
+        // repeat would not find it, so the caller waits that long regardless.
+        let until = tokio::time::Instant::now() + self.config.lease_acquire_wait;
+        let (journaled, attempt) = tokio::sync::oneshot::channel();
+        let ctx = CreateCtx {
+            journaled: Some(journaled),
+            ..CreateCtx::default()
+        };
+        let mut request = tokio::spawn(
+            async move { core.lease_request_settled(req, ctx).await }.instrument(tracing::Span::current()),
+        );
+        let lease_id = tokio::select! {
+            finished = &mut request => return joined(finished),
+            Ok(lease_id) = attempt => lease_id,
+        };
+        match tokio::time::timeout_at(until, &mut request).await {
+            Ok(finished) => joined(finished),
+            Err(_) => launching(lease_id),
+        }
+    }
+
+    /// Runs a plain lease request and the bookkeeping its answer settles: the
+    /// entity's start and, on a denial, the name it claimed.
+    async fn lease_request_settled(&self, req: LeaseRequest, mut ctx: CreateCtx) -> LeaseResponse {
         let tenant = req.tenant.clone();
-        let mut ctx = CreateCtx::default();
         let response = self.lease_request_inner(req, &mut ctx).await;
         self.entity_finish_start(
             &tenant,
@@ -456,6 +485,7 @@ impl BrokerCore {
                     deadline,
                     operation: ctx.operation.clone(),
                     reservation,
+                    journaled: ctx.journaled.take(),
                 })
                 .await;
         }
