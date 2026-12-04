@@ -45,6 +45,9 @@ trogonai-harness-workspace = { workspace = true }
 serde_json = { workspace = true }
 wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
 
+[dev-dependencies]
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+
 [package.metadata.wasm-guest.artifacts]
 trogonai-term = {}
 
