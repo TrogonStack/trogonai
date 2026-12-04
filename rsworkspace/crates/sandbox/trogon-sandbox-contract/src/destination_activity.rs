@@ -10,7 +10,8 @@ use crate::SecretName;
 ///
 /// `host` is the name the lease used, or the address when it used none. `bindings` names at most
 /// [`MAX_ACTIVITY_BINDINGS`](crate::MAX_ACTIVITY_BINDINGS) secret bindings substituted into requests to it, never
-/// their values. `bytes_sent` counts what went upstream on connections that finished.
+/// their values. `connections` counts tunnels let through; plain HTTP is admitted request by request and adds only
+/// to `requests`. `bytes_sent` counts what went upstream on connections that finished.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DestinationActivity {
     pub host: String,

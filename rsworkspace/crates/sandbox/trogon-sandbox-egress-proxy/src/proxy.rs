@@ -672,8 +672,9 @@ where
 
 /// Writes `prefix` to the upstream ahead of the splice. The splice only
 /// flushes what it relays, so a TLS record left buffered here would never
-/// reach the upstream.
-async fn splice_with_prefix<C, U>(mut client: C, mut upstream: U, prefix: &[u8]) -> ProxyOutcome
+/// reach the upstream. The prefix came from the client, so it counts toward
+/// what the client sent upstream.
+pub(crate) async fn splice_with_prefix<C, U>(mut client: C, mut upstream: U, prefix: &[u8]) -> ProxyOutcome
 where
     C: AsyncRead + AsyncWrite + Unpin,
     U: AsyncRead + AsyncWrite + Unpin,
@@ -685,7 +686,16 @@ where
     if let Err(err) = led.await {
         return ProxyOutcome::UpstreamConnectFailed(err);
     }
-    relay(&mut client, &mut upstream).await
+    match relay(&mut client, &mut upstream).await {
+        ProxyOutcome::Completed {
+            bytes_client_to_upstream,
+            bytes_upstream_to_client,
+        } => ProxyOutcome::Completed {
+            bytes_client_to_upstream: bytes_client_to_upstream.saturating_add(prefix.len() as u64),
+            bytes_upstream_to_client,
+        },
+        outcome => outcome,
+    }
 }
 
 /// Carries out an allowed connection: splices to `upstream`, or

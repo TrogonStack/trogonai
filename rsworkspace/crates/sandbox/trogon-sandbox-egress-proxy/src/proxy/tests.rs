@@ -37,10 +37,21 @@ async fn a_prefix_is_flushed_upstream_before_a_raw_splice_waits_on_either_side()
         b"\x16\x03\x01hello",
     ));
     expect_bytes(&mut upstream, b"\x16\x03\x01hello", "the prefix").await;
+    client.write_all(b"more").await?;
+    expect_bytes(&mut upstream, b"more", "the relayed bytes").await;
     client.shutdown().await?;
     upstream.shutdown().await?;
     let outcome = tokio::time::timeout(WAIT, splice).await??;
-    assert!(matches!(outcome, ProxyOutcome::Completed { .. }));
+    assert!(
+        matches!(
+            outcome,
+            ProxyOutcome::Completed {
+                bytes_client_to_upstream: 12,
+                ..
+            }
+        ),
+        "the prefix counts toward what the client sent: {outcome:?}"
+    );
     Ok(())
 }
 
