@@ -4,7 +4,7 @@ use bytes::Bytes;
 use trogon_sandbox_contract::SnapshotDeleted;
 use trogon_sandbox_protocol::subjects::SNAPSHOT_DELETED;
 
-use super::remove_accounted_snapshot::finish_deletion;
+use super::remove_accounted_snapshot::delete_and_complete;
 use crate::bus::BrokerBus;
 use crate::snapshot_accounting::SnapshotAccountingStore;
 use crate::snapshot_accounting::SnapshotDeletionClaim;
@@ -42,9 +42,19 @@ pub async fn resume_stale_deletions(
                 continue;
             }
         };
-        match finish_deletion(accounting, live, deleter, claim).await {
+        // No caller waits on this deletion, so a delete that failed only for now keeps its claim and is retried once the
+        // takeover goes stale; only a delete the registry refused outright is given up.
+        match delete_and_complete(accounting, deleter, claim, |error| !error.is_transient()).await {
             Ok(completed) => {
                 finished += 1;
+                if let Err(error) = live
+                    .remove_at(&digest, &completed.entry, completed.projection_revision)
+                    .await
+                {
+                    // The claim is complete, so this sweep will not see it again; every broker's snapshot_deleted
+                    // handler retries the removal.
+                    tracing::warn!(tenant = %tenant.as_str(), digest = %digest, %error, "deleted snapshot projection remains pending");
+                }
                 publish_snapshot_deleted(bus, &completed).await;
             }
             Err(error) => {
