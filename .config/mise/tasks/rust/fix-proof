@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+#MISE description="Show that a fix's tests fail when the lines that connect the fix are commented out"
+"""Show that a fix's tests fail without the fix.
+
+Usage:
+    mise run rust:fix-proof <crate> <test-filter> <file>:<line>[-<end>] [...]
+
+Example:
+    mise run rust:fix-proof trogonai-harness-agent \\
+        a_script_that_repeats_the_same_invalid_call \\
+        rsworkspace/crates/harness/trogonai-harness-agent/src/step_dispatch.rs:1007-1009
+
+The check runs the tests that match <test-filter> with the fix, then
+comments out the given lines and runs them again. It always restores the
+files, and checks that they match the originals byte for byte.
+
+Exit codes:
+    0  PROVEN        the tests pass with the fix and fail without it
+    1  NOT PROVEN    the tests still pass without the fix
+    2  usage error, the tests fail even with the fix, or the task itself fails
+    3  INCONCLUSIVE  without the fix the crate does not compile, the tests
+                     time out or do not run, or the run fails with no test
+                     failing, so the failure says nothing about the
+                     behaviour the fix changes
+
+Set FIX_PROOF_TIMEOUT (seconds, default 600) to change how long the test
+run may take once it is built.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import signal
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+MARKER = "// fix-proof: "
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Panics that usually mean the test lost its setup, not that an assertion caught the behaviour.
+SETUP_PANIC = re.compile(r"called `(?:Option|Result)::unwrap\(\)` on|index out of bounds|attempt to \w+ with overflow")
+# A stop signal never raises in the handler, which could fire anywhere, even
+# halfway through restoring the files. It records the signal and kills the
+# running cargo; prove() then stops at the next safe point.
+STOPPING: dict = {"pending": None, "process": None}
+PROVEN, NOT_PROVEN, USAGE, INCONCLUSIVE = 0, 1, 2, 3
+
+
+@dataclass
+class Target:
+    path: Path
+    start: int
+    end: int
+
+
+@dataclass
+class Run:
+    code: int | None
+    output: str
+
+    @property
+    def timed_out(self) -> bool:
+        return self.code is None
+
+
+def roots() -> tuple[Path, Path]:
+    root = os.environ.get("MISE_PROJECT_ROOT") or subprocess.run(
+        ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(root), Path(root) / "rsworkspace"
+
+
+def resolve(raw: str) -> Path | None:
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return candidate if candidate.is_file() else None
+    root, workspace = roots()
+    bases = [Path(os.environ["MISE_ORIGINAL_CWD"])] if os.environ.get("MISE_ORIGINAL_CWD") else []
+    for base in [*bases, root, workspace]:
+        if (base / candidate).is_file():
+            return (base / candidate).resolve()
+    return None
+
+
+def parse_target(raw: str) -> Target:
+    match = re.fullmatch(r"(.+):(\d+)(?:-(\d+))?", raw)
+    if not match:
+        raise SystemExit(usage(f"'{raw}' is not <file>:<line> or <file>:<line>-<end>"))
+    path = resolve(match.group(1))
+    if path is None:
+        raise SystemExit(usage(f"no such file: {match.group(1)}"))
+    start = int(match.group(2))
+    end = int(match.group(3) or start)
+    lines = path.read_text().splitlines()
+    if not 1 <= start <= end <= len(lines):
+        raise SystemExit(usage(f"{raw}: {path.name} has {len(lines)} lines"))
+    if all(not line.strip() or line.lstrip().startswith("//") for line in lines[start - 1 : end]):
+        raise SystemExit(usage(f"{raw}: those lines are blank or already comments"))
+    return Target(path, start, end)
+
+
+def usage(message: str) -> int:
+    print(f"fix-proof: {message}", file=sys.stderr)
+    print("usage: mise run rust:fix-proof <crate> <test-filter> <file>:<line>[-<end>] [...]", file=sys.stderr)
+    return USAGE
+
+
+def cargo(args: list[str], timeout: float | None = None) -> Run:
+    _, workspace = roots()
+    process = subprocess.Popen(
+        ["cargo", *args],
+        cwd=workspace,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "CARGO_TERM_COLOR": "never"},
+        start_new_session=True,
+    )
+    STOPPING["process"] = process
+    if STOPPING["pending"] is not None:
+        kill_group(process)
+    try:
+        output, _ = process.communicate(timeout=timeout)
+        return Run(process.returncode, output)
+    except subprocess.TimeoutExpired:
+        kill_group(process)
+        output, _ = process.communicate()
+        return Run(None, output)
+    except BaseException:
+        kill_group(process)
+        process.wait()
+        raise
+    finally:
+        STOPPING["process"] = None
+
+
+def on_stop(signum: int, _frame: object) -> None:
+    STOPPING["pending"] = signum
+    if STOPPING["process"] is not None:
+        kill_group(STOPPING["process"])
+
+
+def stop_if_asked() -> None:
+    if STOPPING["pending"] is not None:
+        sys.exit(128 + STOPPING["pending"])
+
+
+def kill_group(process: subprocess.Popen) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def build(crate: str) -> Run:
+    return cargo(["test", "-p", crate, "--all-features", "--tests", "--no-run"])
+
+
+def test(crate: str, test_filter: str, timeout: float) -> Run:
+    # --no-fail-fast keeps running later test binaries after one fails, so a
+    # test that did not run is told apart from one that was never reached.
+    return cargo(["test", "-p", crate, "--all-features", "--tests", "--no-fail-fast", "--", test_filter], timeout)
+
+
+def tests_with(output: str, outcome: str) -> list[str]:
+    """Tests with this outcome, named by test binary too, since two binaries can share a test name."""
+    found, binary = [], ""
+    for line in output.splitlines():
+        running = re.match(r"^\s*Running (.+?) \(", line)
+        if running:
+            binary = running.group(1)
+            continue
+        result = re.match(rf"^test (.+?) \.\.\. {outcome}$", line)
+        if result:
+            found.append(f"{binary}: {result.group(1)}" if binary else result.group(1))
+    return found
+
+
+def compile_errors(output: str) -> str:
+    lines = ANSI.sub("", output).splitlines()
+    picked = []
+    for index, line in enumerate(lines):
+        if line.startswith("error"):
+            picked.append(line)
+            following = lines[index + 1] if index + 1 < len(lines) else ""
+            if following.lstrip().startswith("-->"):
+                picked.append(following)
+    return "\n".join(picked[:12])
+
+
+def failures(output: str) -> str:
+    """The output libtest prints for each failing test: a panic, or the Err a test returned."""
+    sections = re.findall(r"^---- (.+?) stdout ----\n(.*?)(?=^---- .+? stdout ----$|^failures:$|\Z)", output, re.MULTILINE | re.DOTALL)
+    kept = []
+    for name, body in sections:
+        lines = [line for line in body.rstrip().splitlines() if not line.startswith("note: run with `RUST_BACKTRACE")]
+        kept.append(f"---- {name}\n" + "\n".join(lines))
+    return "\n\n".join(kept)
+
+
+def comment_out(target: Target) -> None:
+    lines = target.path.read_text().splitlines(keepends=True)
+    for index in range(target.start - 1, target.end):
+        line = lines[index]
+        indent = line[: len(line) - len(line.lstrip())]
+        if line.strip():
+            lines[index] = f"{indent}{MARKER}{line.lstrip()}"
+    target.path.write_text("".join(lines))
+
+
+def report(verdict: str, detail: str) -> None:
+    print()
+    print("================================================================")
+    print(verdict)
+    print("================================================================")
+    if detail:
+        print(detail)
+
+
+def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -> int:
+    for stop in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(stop, on_stop)
+    print(f"fix-proof: building {crate} with the fix")
+    built = build(crate)
+    stop_if_asked()
+    if built.code != 0:
+        report("ERROR: the crate does not build with the fix", compile_errors(built.output))
+        return USAGE
+    print(f"fix-proof: running tests matching '{test_filter}' with the fix")
+    with_fix = test(crate, test_filter, timeout)
+    stop_if_asked()
+    passed = tests_with(with_fix.output, "ok")
+    if with_fix.timed_out or with_fix.code != 0:
+        report("ERROR: the tests do not pass with the fix", failures(with_fix.output) or with_fix.output[-2000:])
+        return USAGE
+    if not passed:
+        report(f"ERROR: no test matches '{test_filter}'", "")
+        return USAGE
+    print(f"fix-proof: {len(passed)} test(s) pass with the fix")
+
+    originals = {target.path: target.path.read_bytes() for target in targets}
+    try:
+        for target in targets:
+            comment_out(target)
+            print(f"fix-proof: commented out {target.path}:{target.start}-{target.end}")
+        stop_if_asked()
+        print(f"fix-proof: building {crate} without the fix")
+        built = build(crate)
+        stop_if_asked()
+        if built.code == 0:
+            print(f"fix-proof: running tests matching '{test_filter}' without the fix")
+            without_fix = test(crate, test_filter, timeout)
+            stop_if_asked()
+    finally:
+        for path, original in originals.items():
+            path.write_bytes(original)
+        restored = all(path.read_bytes() == original for path, original in originals.items())
+        print(f"fix-proof: restored {len(originals)} file(s)" if restored else "fix-proof: RESTORE FAILED")
+    stop_if_asked()
+    if not restored:
+        return USAGE
+
+    if built.code != 0:
+        report(
+            "INCONCLUSIVE: the crate does not compile without the fix",
+            "Comment out a line whose removal still compiles, such as the call that\n"
+            "connects the fix, not a definition it needs.\n\n" + compile_errors(built.output),
+        )
+        return INCONCLUSIVE
+
+    if without_fix.timed_out:
+        report(
+            f"INCONCLUSIVE: the tests did not finish within {timeout:.0f}s without the fix",
+            "A test that hangs without the fix shows the fix matters, but not which\n"
+            "behaviour it checks. Give the test its own deadline and assert on the result.",
+        )
+        return INCONCLUSIVE
+    failed = tests_with(without_fix.output, "FAILED")
+    still_passing = tests_with(without_fix.output, "ok")
+    missing = [name for name in passed if name not in still_passing and name not in failed]
+    if missing:
+        report(
+            "INCONCLUSIVE: some tests did not run without the fix",
+            "These passed with the fix but did not run without it. Comment out the\n"
+            "code under test, not the test itself:\n  " + "\n  ".join(missing),
+        )
+        return INCONCLUSIVE
+    if without_fix.code == 0:
+        report("NOT PROVEN: the tests still pass without the fix", "Still passing:\n  " + "\n  ".join(still_passing))
+        return NOT_PROVEN
+    if not failed:
+        report(
+            "INCONCLUSIVE: the test run failed without the fix, but no test reported a failure",
+            "The run aborted or crashed before a test could fail:\n\n" + without_fix.output[-2000:],
+        )
+        return INCONCLUSIVE
+    detail = failures(without_fix.output)
+    caution = ""
+    if SETUP_PANIC.search(detail):
+        caution = (
+            "\n\nCheck: a failure above is an unwrap, index or overflow panic. That often\n"
+            "means the test lost setup it needs, not that an assertion caught the\n"
+            "behaviour the fix changes. Quote it only if it is the behaviour itself."
+        )
+    report(
+        f"PROVEN: {len(failed)} of {len(passed)} test(s) fail without the fix",
+        "Failing without the fix:\n  " + "\n  ".join(failed) + "\n\n" + detail + caution,
+    )
+    return PROVEN
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3 or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return USAGE if len(argv) < 3 else PROVEN
+    crate, test_filter, *raw_targets = argv
+    targets = [parse_target(raw) for raw in raw_targets]
+    timeout = float(os.environ.get("FIX_PROOF_TIMEOUT", "600"))
+    return prove(crate, test_filter, targets, timeout)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as error:
+        # Exit 1 means NOT PROVEN, so an unexpected failure must not use it.
+        print(f"fix-proof: ERROR: {type(error).__name__}: {error}", file=sys.stderr)
+        sys.exit(USAGE)
