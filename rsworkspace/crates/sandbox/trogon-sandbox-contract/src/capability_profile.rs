@@ -17,6 +17,10 @@ pub struct CapabilityProfile {
     pub supported_isolation_tiers: Vec<IsolationTier>,
     pub egress_enforcement: EgressEnforcementLevel,
     pub can_snapshot: CapabilitySupport,
+    #[serde(default)]
+    pub can_checkpoint: CapabilitySupport,
+    #[serde(default)]
+    pub can_reset: CapabilitySupport,
     pub can_checkpoint_running: CapabilitySupport,
     pub can_restore: CapabilitySupport,
     pub supported_artifact_types: Vec<ArtifactType>,
@@ -86,6 +90,12 @@ pub struct CapabilityProfile {
     pub dormancy: DormancyCapability,
     pub cold_start_p50_ms: u32,
     pub cold_restore_p50_ms: u32,
+    /// Median worker-local checkpoint latency in microseconds, when measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_p50_us: Option<u32>,
+    /// Median worker-local reset latency in microseconds, when measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_p50_us: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_concurrent_sandboxes: Option<u32>,
     #[serde(default)]
@@ -123,6 +133,8 @@ impl From<&ProviderCapabilityProfile> for CapabilityProfile {
             supported_isolation_tiers: isolation.supported_tiers.clone(),
             egress_enforcement: isolation.egress_enforcement,
             can_snapshot: snapshot.can_snapshot,
+            can_checkpoint: snapshot.can_checkpoint,
+            can_reset: snapshot.can_reset,
             can_checkpoint_running: snapshot.can_checkpoint_running,
             can_restore: snapshot.can_restore,
             supported_artifact_types: snapshot.supported_artifact_types.clone(),
@@ -167,6 +179,8 @@ impl From<&ProviderCapabilityProfile> for CapabilityProfile {
             dormancy: lifecycle.dormancy,
             cold_start_p50_ms: performance.cold_start_p50_ms,
             cold_restore_p50_ms: performance.cold_restore_p50_ms,
+            checkpoint_p50_us: performance.checkpoint_p50_us,
+            reset_p50_us: performance.reset_p50_us,
             max_concurrent_sandboxes: performance.max_concurrent_sandboxes,
             resources: profile.resources,
             egress: isolation.egress,

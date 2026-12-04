@@ -1,0 +1,18 @@
+package trogonstack:trogonai-provider@0.1.0;
+
+/// Host-owned, request-scoped authority to deliver one provider request.
+interface provider-admission {
+  variant admission-error {
+    missing,
+    refused(string),
+    already-admitted,
+    cancelled,
+    stale,
+  }
+
+  resource admission {
+    /// Succeeds exactly once after serialization and before delivery.
+    admit: async func() -> result<_, admission-error>;
+  }
+}
+//@ async = true

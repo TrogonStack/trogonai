@@ -8,8 +8,6 @@
 //! takes its requests from a subscription of its own instead of a micro
 //! registration.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use async_nats::service::ServiceExt as _;
@@ -19,32 +17,16 @@ use thiserror::Error;
 use trogon_nats::PublishClient;
 use trogonai_proto::nats::micro::v1alpha1::ServiceOptions;
 
-use crate::binding::ServiceBinding;
+use crate::binding::{ServiceBinding, ServiceDescriptor};
 use crate::constants::HEADER_CONTENT_TYPE;
 use crate::content_type::{ContentType, EncodeError};
 use crate::content_type_input::ContentTypeInput;
+use crate::discovery_metadata::DiscoveryMetadata;
+use crate::method_name::MethodName;
 use crate::service_fault::ServiceFault;
 use crate::status_codec::{self, EncodedReply, Outcome};
 
-/// Decodes a request payload and produces a reply payload for one endpoint.
-///
-/// The handler receives the request bytes already isolated from NATS
-/// transport concerns and returns the success reply body pre-encoded in
-/// `content_type`, or a [`ServiceFault`] to report on the micro error
-/// channel.
-/// Pre-encoding the success body here (rather than a typed message) keeps
-/// this trait's signature independent of any one request/response message
-/// pair, so one registration loop can dispatch to endpoints with unrelated
-/// message types. The trait is boxed-future based (rather than `impl
-/// Future`) so `Box<dyn EndpointHandler>` values with different concrete
-/// request/response types can share one `Vec` in [`serve`].
-pub trait EndpointHandler: Send + Sync {
-    fn handle<'a>(
-        &'a self,
-        request_bytes: &'a [u8],
-        content_type: ContentType,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, ServiceFault>> + Send + 'a>>;
-}
+pub use crate::endpoint_handler::EndpointHandler;
 
 #[derive(Debug, Error)]
 pub enum ServeError {
@@ -74,38 +56,130 @@ pub async fn serve(
     content_type_policy: ServiceOptions,
     handlers: Vec<Box<dyn EndpointHandler>>,
 ) -> Result<async_nats::service::Service, ServeError> {
+    let handlers = handlers.into_iter().map(RegisteredHandler::Legacy).collect();
+    serve_registered(client, binding, content_type_policy, handlers).await
+}
+
+pub struct AdmittedEndpoint {
+    pub subject: crate::ServerSubjectPattern,
+    pub admission: Box<dyn crate::EndpointAdmission>,
+}
+
+pub struct NamedAdmittedEndpoint {
+    pub method_name: MethodName,
+    pub metadata: DiscoveryMetadata,
+    pub subject: crate::ServerSubjectPattern,
+    pub admission: Box<dyn crate::EndpointAdmission>,
+}
+
+struct RegisteredEndpoint {
+    method_name: MethodName,
+    metadata: DiscoveryMetadata,
+    subject: String,
+    handler: RegisteredHandler,
+}
+
+enum RegisteredHandler {
+    Legacy(Box<dyn EndpointHandler>),
+    Admitted(AdmittedEndpoint),
+}
+
+pub async fn serve_admitted(
+    client: &Client,
+    binding: &ServiceBinding,
+    content_type_policy: ServiceOptions,
+    endpoints: Vec<AdmittedEndpoint>,
+) -> Result<async_nats::service::Service, ServeError> {
+    let handlers = endpoints.into_iter().map(RegisteredHandler::Admitted).collect();
+    serve_registered(client, binding, content_type_policy, handlers).await
+}
+
+/// Register named admitted endpoints on their validated subscription patterns.
+/// Each entry owns its method metadata and admission, so no unused concrete address is derived.
+pub async fn serve_named_admitted(
+    client: &Client,
+    descriptor: &ServiceDescriptor,
+    content_type_policy: ServiceOptions,
+    endpoints: Vec<NamedAdmittedEndpoint>,
+) -> Result<async_nats::service::Service, ServeError> {
+    let endpoints = endpoints
+        .into_iter()
+        .map(|endpoint| RegisteredEndpoint {
+            method_name: endpoint.method_name,
+            metadata: endpoint.metadata,
+            subject: endpoint.subject.as_str().to_owned(),
+            handler: RegisteredHandler::Admitted(AdmittedEndpoint {
+                subject: endpoint.subject,
+                admission: endpoint.admission,
+            }),
+        })
+        .collect();
+    serve_endpoints(client, descriptor, content_type_policy, endpoints).await
+}
+
+async fn serve_registered(
+    client: &Client,
+    binding: &ServiceBinding,
+    content_type_policy: ServiceOptions,
+    handlers: Vec<RegisteredHandler>,
+) -> Result<async_nats::service::Service, ServeError> {
     if binding.endpoints().len() != handlers.len() {
         return Err(ServeError::HandlerCount {
             endpoints: binding.endpoints().len(),
             handlers: handlers.len(),
         });
     }
+    let endpoints = binding
+        .endpoints()
+        .iter()
+        .zip(handlers)
+        .map(|(endpoint, handler)| RegisteredEndpoint {
+            method_name: endpoint.method_name().clone(),
+            metadata: endpoint.metadata().clone(),
+            subject: match &handler {
+                RegisteredHandler::Legacy(_) => endpoint.subject().as_str(),
+                RegisteredHandler::Admitted(endpoint) => endpoint.subject.as_str(),
+            }
+            .to_owned(),
+            handler,
+        })
+        .collect();
+    serve_endpoints(client, binding.descriptor(), content_type_policy, endpoints).await
+}
 
+async fn serve_endpoints(
+    client: &Client,
+    descriptor: &ServiceDescriptor,
+    content_type_policy: ServiceOptions,
+    endpoints: Vec<RegisteredEndpoint>,
+) -> Result<async_nats::service::Service, ServeError> {
     let mut builder = client.service_builder();
-    if let Some(description) = binding.description() {
+    if let Some(description) = descriptor.description() {
         builder = builder.description(description);
     }
-    // Only when there is something to report: micro omits the field entirely
-    // when it is unset, so setting an empty map would publish `metadata: {}`
-    // into every discovery record that declares none.
-    if !binding.metadata().is_empty() {
-        builder = builder.metadata(binding.metadata().entries().clone());
+    if !descriptor.metadata().is_empty() {
+        builder = builder.metadata(descriptor.metadata().entries().clone());
     }
     let service = builder
-        .start(binding.name().as_str(), binding.version().as_str())
+        .start(descriptor.name().as_str(), descriptor.version().as_str())
         .await
         .map_err(ServeError::Start)?;
 
     let content_type_policy = Arc::new(content_type_policy);
-    for (endpoint, handler) in binding.endpoints().iter().zip(handlers) {
-        let subject = endpoint.subject().as_str().to_string();
+    for endpoint in endpoints {
+        let RegisteredEndpoint {
+            method_name,
+            metadata,
+            subject,
+            handler,
+        } = endpoint;
         // Name the endpoint after the rpc method (ADR 0016 §2). Micro
         // otherwise derives the name from the full subject, so `$SRV.INFO`
         // and `$SRV.STATS` would report the dotted subject instead of the
         // method the binding declared.
-        let mut endpoint_builder = service.endpoint_builder().name(endpoint.method_name().as_str());
-        if !endpoint.metadata().is_empty() {
-            endpoint_builder = endpoint_builder.metadata(endpoint.metadata().entries().clone());
+        let mut endpoint_builder = service.endpoint_builder().name(method_name.as_str());
+        if !metadata.is_empty() {
+            endpoint_builder = endpoint_builder.metadata(metadata.entries().clone());
         }
         let registration = endpoint_builder.add(subject.clone()).await;
         let mut micro_endpoint = registration.map_err(|source| ServeError::Endpoint { subject, source })?;
@@ -114,12 +188,63 @@ pub async fn serve(
         let content_type_policy = content_type_policy.clone();
         tokio::spawn(async move {
             while let Some(request) = micro_endpoint.next().await {
-                dispatch(&client, &request, &content_type_policy, handler.as_ref()).await;
+                match &handler {
+                    RegisteredHandler::Legacy(handler) => {
+                        dispatch(&client, &request, &content_type_policy, handler.as_ref()).await
+                    }
+                    RegisteredHandler::Admitted(endpoint) => {
+                        if let Some(admitted) = admit_request(&request.message, endpoint.admission.as_ref()) {
+                            dispatch(&client, &request, &content_type_policy, admitted.handler.as_ref()).await;
+                        }
+                    }
+                }
             }
         });
     }
 
     Ok(service)
+}
+
+/// Admission is the only path to negotiation, execution and either reply channel.
+pub async fn dispatch_admitted<P: PublishClient>(
+    client: &P,
+    message: &async_nats::Message,
+    policy: &ServiceOptions,
+    admission: &dyn crate::EndpointAdmission,
+) {
+    let Some(AdmittedRequest { handler, reply }) = admit_request(message, admission) else {
+        return;
+    };
+    let (content_type, outcome) = resolve(message.headers.as_ref(), &message.payload, policy, handler.as_ref()).await;
+    match outcome {
+        Ok(body) => {
+            let mut headers = HeaderMap::new();
+            headers.insert(HEADER_CONTENT_TYPE, content_type.header_value());
+            let published = client.publish_with_headers(reply, headers, body.into()).await;
+            warn_if_undelivered(published, ReplyKind::Success);
+        }
+        Err(fault) => {
+            let published = reply_error(client, Some(reply), fault, content_type).await;
+            let _ = published.inspect_err(warn_unencodable);
+        }
+    }
+}
+
+struct AdmittedRequest<'a> {
+    handler: Box<dyn EndpointHandler + 'a>,
+    reply: async_nats::Subject,
+}
+
+fn admit_request<'a>(
+    message: &async_nats::Message,
+    admission: &'a dyn crate::EndpointAdmission,
+) -> Option<AdmittedRequest<'a>> {
+    let reply = message.reply.clone()?;
+    let handler = admission.admit(crate::RequestMetadata {
+        subject: message.subject.as_str(),
+        reply: Some(reply.as_str()),
+    })?;
+    Some(AdmittedRequest { handler, reply })
 }
 
 async fn dispatch<P: PublishClient>(
@@ -197,14 +322,14 @@ async fn resolve(
             let outcome = handler.handle(payload, content_type).await;
             (content_type, outcome)
         }
-        Err(error) => {
+        Err(_error) => {
             let rejection_content_type = requested
                 .as_ref()
                 .and_then(ContentType::from_input)
                 .unwrap_or(ContentType::Protobuf);
             (
                 rejection_content_type,
-                Err(ServiceFault::invalid_argument(error.to_string())),
+                Err(ServiceFault::invalid_argument("unsupported request encoding")),
             )
         }
     }

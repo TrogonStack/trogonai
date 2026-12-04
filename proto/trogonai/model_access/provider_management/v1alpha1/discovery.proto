@@ -1,0 +1,198 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/agents/agents/v1alpha1/digest.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/identity.proto";
+import "trogonai/model_access/provider_management/v1alpha1/formats.proto";
+import "trogonai/model_access/provider_management/v1alpha1/models.proto";
+
+enum ProviderDiscoveryMode {
+  PROVIDER_DISCOVERY_MODE_UNSPECIFIED = 0;
+  PROVIDER_DISCOVERY_MODE_OFF = 1;
+  PROVIDER_DISCOVERY_MODE_ALL = 2;
+  PROVIDER_DISCOVERY_MODE_SELECTED = 3;
+}
+
+enum ProviderDiscoveryReleasePolicy {
+  PROVIDER_DISCOVERY_RELEASE_POLICY_UNSPECIFIED = 0;
+  PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES = 1;
+  PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET = 2;
+}
+
+message ProviderLabSelection {
+  ProviderLabId lab = 1;
+}
+
+message ProviderFamilySelection {
+  ProviderModelFamilyId family = 1;
+}
+
+// An absent lab/family or empty model list records an incomplete draft. Saving
+// and evaluating executable selection require complete supported predicates.
+message ProviderDiscoveryMatch {
+  oneof match {
+    option (buf.validate.oneof).required = true;
+    google.protobuf.Empty whole_provider = 1;
+    ProviderLabSelection lab = 2;
+    ProviderFamilySelection family = 3;
+    ListedProviderModels model_ids = 4;
+  }
+}
+
+// The provider is a saved connection instance, not an implementation/preset ID.
+// Missing references and cycles match no models. Each referenced predicate is
+// evaluated against the current provider inventory and intersected with it.
+message ProviderDiscoveryRuleReference {
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionId provider_connection_id = 1;
+  string rule_name = 2;
+}
+
+// Within each selected capability group any selected value matches; every
+// selected group must match. Allowlists reject unknown metadata. Exclusions
+// retain unknown metadata and remove candidates advertising matching values.
+message ProviderDiscoveryConditions {
+  repeated ProviderModelGlob exclusion_patterns = 1;
+  ProviderModelCapabilities capability_allowlist = 2;
+  ProviderModelCapabilities capability_exclusions = 3;
+  repeated ProviderDiscoveryRuleReference rule_references = 4;
+}
+
+// The saved set is authoritative for a fixed rule, including a known-empty set.
+// It is not recomputed on read. Dynamic discovery can publish new offering
+// snapshots but never changes an admitted managed configuration or pinned route.
+message ProviderDiscoveryRule {
+  option (buf.validate.message).cel = {
+    id: "provider_discovery_rule.release_policy_match"
+    message: "adding new releases requires a whole-provider, lab or family match"
+    expression: "!has(this.match) || !has(this.release_policy) || this.release_policy != 1 || !has(this.match.model_ids)"
+  };
+  string rule_id = 1 [(buf.validate.field).string.min_len = 1];
+  string name = 2;
+  ProviderDiscoveryMatch match = 3;
+  ProviderDiscoveryReleasePolicy release_policy = 4 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  ListedProviderModels saved_fixed_models = 5;
+  ProviderDiscoveryConditions conditions = 6;
+}
+
+// Zero selected rules and omitted mode are representable draft states, not an
+// instruction to expose every model. ALL includes only priced, nonexcluded
+// candidates. Declaring discovery proves neither source availability nor access.
+message ProviderDiscoveryConfiguration {
+  ProviderDiscoveryMode mode = 1 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  repeated ProviderDiscoveryRule rules = 2;
+  repeated ProviderModelGlob exclusion_patterns = 3;
+}
+
+// Listed models and discovery can coexist. Presence of listed_models retains
+// the difference between an omitted models property and an explicit empty list.
+// Listed IDs bypass discovery, but unpriced work still fails spend admission.
+message ProviderModelSelection {
+  ListedProviderModels listed_models = 1;
+  ProviderDiscoveryConfiguration discovery = 2;
+}
+
+enum ProviderDiscoveryPreviewState {
+  PROVIDER_DISCOVERY_PREVIEW_STATE_UNSPECIFIED = 0;
+  PROVIDER_DISCOVERY_PREVIEW_STATE_CHECKING = 1;
+  PROVIDER_DISCOVERY_PREVIEW_STATE_NO_SOURCE = 2;
+  PROVIDER_DISCOVERY_PREVIEW_STATE_READY = 3;
+  PROVIDER_DISCOVERY_PREVIEW_STATE_FAILED = 4;
+}
+
+enum ProviderDiscoveryModelDisposition {
+  PROVIDER_DISCOVERY_MODEL_DISPOSITION_UNSPECIFIED = 0;
+  // A match whose pricing/eligibility assessment has not completed.
+  PROVIDER_DISCOVERY_MODEL_DISPOSITION_MATCHED = 1;
+  PROVIDER_DISCOVERY_MODEL_DISPOSITION_ELIGIBLE = 2;
+  PROVIDER_DISCOVERY_MODEL_DISPOSITION_HELD_FOR_PRICING = 3;
+  PROVIDER_DISCOVERY_MODEL_DISPOSITION_EXCLUDED = 4;
+  PROVIDER_DISCOVERY_MODEL_DISPOSITION_NOT_MATCHED = 5;
+}
+
+enum ProviderDiscoveryDiagnosticKind {
+  PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_UNSPECIFIED = 0;
+  PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_MISSING_REFERENCE = 1;
+  PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_REFERENCE_CYCLE = 2;
+  PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_INCOMPLETE_RULE = 3;
+  PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_UNSUPPORTED_BEHAVIOR = 4;
+}
+
+message ProviderDiscoveryDiagnostic {
+  ProviderDiscoveryDiagnosticKind kind = 1 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  ProviderDiscoveryRuleReference rule = 2;
+  repeated ProviderDiscoveryRuleReference references = 3;
+  // Safe display text only, never provider response bodies or credentials.
+  string detail = 4;
+}
+
+message ProviderModelInventoryReference {
+  string inventory_id = 1 [(buf.validate.field).string.min_len = 1];
+  google.protobuf.Timestamp observed_at = 2;
+  trogonai.agents.agents.v1alpha1.Digest inventory_digest = 3;
+}
+
+message ProviderDiscoveryPreviewModel {
+  ProviderModelInventoryEntry model = 1 [features.field_presence = LEGACY_REQUIRED];
+  // A candidate may be matched and subsequently held or excluded.
+  bool matched = 2;
+  ProviderDiscoveryModelDisposition disposition = 3 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  repeated ProviderDiscoveryRuleReference matched_rules = 4;
+}
+
+// Each model counts once in each applicable view. matched is not added to
+// eligible/held/excluded: those dispositions refine the same candidate set.
+message ProviderDiscoveryPreviewCounts {
+  uint64 discovered = 1;
+  uint64 matched = 2;
+  uint64 eligible = 3;
+  uint64 held_for_pricing = 4;
+  uint64 excluded = 5;
+}
+
+// This is a draft evaluation snapshot, never a saved route, successful access
+// probe, validation receipt, or promise that an upstream request succeeds.
+message ProviderDiscoveryPreview {
+  ProviderDiscoveryPreviewState state = 1 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  ProviderModelInventoryReference inventory = 2;
+  google.protobuf.Timestamp evaluated_at = 3;
+  repeated ProviderDiscoveryPreviewModel models = 4;
+  ProviderDiscoveryPreviewCounts counts = 5;
+  repeated ProviderDiscoveryDiagnostic diagnostics = 6;
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionId saved_connection_id = 7;
+  uint64 saved_revision = 8 [(buf.validate.field).uint64.gt = 0];
+  trogonai.agents.agents.v1alpha1.Digest evaluated_specification_digest = 9;
+}
+
+// Globs entered to look up IDs are query input, never persisted wildcard
+// authorization in listed_models. A lookup result is still only an observation.
+message ProviderModelGlobLookupRequest {
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionId connection_id = 1;
+  ProviderModelGlob glob = 2;
+  ProviderModelInventoryReference inventory = 3;
+}
+
+message ProviderModelGlobLookupResult {
+  ProviderModelGlob glob = 1;
+  ProviderModelInventoryReference inventory = 2;
+  ListedProviderModels matches = 3;
+  bool truncated = 4;
+}

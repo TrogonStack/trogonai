@@ -16,8 +16,8 @@ filegroup(
 )
 
 _WORKSPACE = [
-    "//:buf.lock",
-    "//:buf.yaml",
+    ":buf.lock",
+    ":buf.yaml",
     ":sources",
 ]
 
@@ -28,7 +28,7 @@ genrule(
     cmd = "work=$$(mktemp -d) && trap 'rm -rf \"$$work\"' EXIT && " +
           "TEST_TMPDIR=$$work $(execpath buf_test.sh) $(execpath //.config/bazel:buf) " +
           "$(execpath :buf_cache) schedules-descriptor $$PWD/$@ -- " +
-          "$(execpath //:buf.lock) $(execpath //:buf.yaml) $(execpaths :sources)",
+          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpaths :sources)",
     tools = [
         "buf_test.sh",
         "//.config/bazel:buf",
@@ -36,16 +36,40 @@ genrule(
     visibility = ["//rsworkspace/wasm-components/trogon-schedules-decider:__pkg__"],
 )
 
+genrule(
+    name = "board_descriptor_set",
+    srcs = [
+        "board/v1/board.proto",
+        ":buf.lock",
+        ":buf.yaml",
+        ":buf_cache",
+    ],
+    outs = ["board.binpb"],
+    cmd = "work=$$(mktemp -d) && trap 'rm -rf \"$$work\"' EXIT && " +
+          "TEST_TMPDIR=$$work $(execpath buf_test.sh) $(execpath //.config/bazel:buf) " +
+          "$(execpath :buf_cache) board-descriptor $$PWD/$@ -- " +
+          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpath board/v1/board.proto)",
+    tools = [
+        "buf_test.sh",
+        "//.config/bazel:buf",
+    ],
+    visibility = [
+        "//rsworkspace/crates/board/board-client:__pkg__",
+        "//rsworkspace/crates/board/board-mcp:__pkg__",
+        "//rsworkspace/crates/board/board-server:__pkg__",
+    ],
+)
+
 # The registry modules pinned in buf.lock. Fetching them is the only step that
 # needs the network; the tests below run offline from this archive.
 genrule(
     name = "buf_cache",
     srcs = [
-        "//:buf.lock",
-        "//:buf.yaml",
+        ":buf.lock",
+        ":buf.yaml",
     ],
     outs = ["buf_cache.tar"],
-    cmd = "$(execpath buf_cache.sh) $(execpath //.config/bazel:buf) $(execpath //:buf.yaml) $(execpath //:buf.lock) $@",
+    cmd = "$(execpath buf_cache.sh) $(execpath //.config/bazel:buf) $(execpath :buf.yaml) $(execpath :buf.lock) $@",
     tags = ["requires-network"],
     tools = [
         "buf_cache.sh",
@@ -58,9 +82,18 @@ genrule(
     ],
 )
 
+# Every other package reads the module configuration through these labels.
 exports_files(
-    ["buf_test.sh"],
-    visibility = ["//tsworkspace/packages/proto:__pkg__"],
+    [
+        "buf.lock",
+        "buf.yaml",
+        "buf_test.sh",
+    ],
+    visibility = [
+        "//rsworkspace/wasm-components/trogon-schedules-decider:__pkg__",
+        "//tests/proto:__pkg__",
+        "//tsworkspace/packages/proto:__pkg__",
+    ],
 )
 
 [
@@ -72,8 +105,8 @@ exports_files(
             "$(rootpath :buf_cache)",
             check,
             "--",
-            "$(rootpaths //:buf.lock)",
-            "$(rootpaths //:buf.yaml)",
+            "$(rootpaths :buf.lock)",
+            "$(rootpaths :buf.yaml)",
             "$(rootpaths :sources)",
         ],
         data = _WORKSPACE + [
@@ -106,15 +139,15 @@ sh_test(
         "$(rootpath @mise_rust//:bin/rustfmt)",
         "$(rootpath //rsworkspace:rustfmt.toml)",
         "--",
-        "$(rootpaths //:buf.gen.yaml)",
-        "$(rootpaths //:buf.lock)",
-        "$(rootpaths //:buf.yaml)",
+        "$(rootpaths //.config/buf:buf.gen.yaml)",
+        "$(rootpaths :buf.lock)",
+        "$(rootpaths :buf.yaml)",
         "$(rootpaths :sources)",
     ],
     data = _WORKSPACE + [
         ":buf_cache",
-        "//:buf.gen.yaml",
         "//.config/bazel:buf",
+        "//.config/buf:buf.gen.yaml",
         "//%s:Cargo.toml" % _TROGONAI_PROTO,
         "//%s:generated" % _TROGONAI_PROTO,
         "//rsworkspace:rustfmt.toml",
@@ -144,15 +177,15 @@ sh_test(
         "$(rootpath @mise_rust//:bin/rustfmt)",
         "$(rootpath //rsworkspace:rustfmt.toml)",
         "--",
-        "$(rootpaths //:buf.session.gen.yaml)",
-        "$(rootpaths //:buf.lock)",
-        "$(rootpaths //:buf.yaml)",
+        "$(rootpaths //.config/buf:buf.session.gen.yaml)",
+        "$(rootpaths :buf.lock)",
+        "$(rootpaths :buf.yaml)",
         "$(rootpaths :sources)",
     ],
     data = _WORKSPACE + [
         ":buf_cache",
-        "//:buf.session.gen.yaml",
         "//.config/bazel:buf",
+        "//.config/buf:buf.session.gen.yaml",
         "//%s:Cargo.toml" % _TROGONAI_PROTO,
         "//%s:session_generated" % _TROGONAI_PROTO,
         "//rsworkspace:rustfmt.toml",
@@ -176,10 +209,11 @@ sh_test(
         "$(rootpath :buf_cache)",
         "contracts",
         "$(rootpath :run_contract_validator)",
+        "$(rootpath //tsworkspace/packages/proto:validation_report)",
         "--",
         "$(rootpaths //.config/mise:config.toml)",
-        "$(rootpaths //:buf.lock)",
-        "$(rootpaths //:buf.yaml)",
+        "$(rootpaths :buf.lock)",
+        "$(rootpaths :buf.yaml)",
         "$(rootpaths :sources)",
         "$(rootpaths //tests/proto:contracts)",
     ],
@@ -189,5 +223,6 @@ sh_test(
         "//.config/bazel:buf",
         "//.config/mise:config.toml",
         "//tests/proto:contracts",
+        "//tsworkspace/packages/proto:validation_report",
     ],
 )

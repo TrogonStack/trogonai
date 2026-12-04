@@ -277,7 +277,7 @@ impl Accept for Flaky {
     async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
         let failing = self
             .failures
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
         if failing.is_ok() {
             return Err(io::Error::other("too many open files"));
         }

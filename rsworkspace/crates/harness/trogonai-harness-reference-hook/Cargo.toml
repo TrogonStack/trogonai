@@ -1,0 +1,39 @@
+[package]
+name = "trogonai-harness-reference-hook"
+description = "Deterministic offline reference hook component."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
+
+[features]
+second = []
+invalid = []
+observer-only = []
+# Binds `status-hook` and reports to the granted multiplexer pane.
+status = []
+
+[package.metadata.wasm-guest.artifacts]
+trogonai-reference-hook = { no-default-features = true }
+trogonai-reference-hook-second = { no-default-features = true, features = ["second"] }
+trogonai-reference-hook-invalid = { no-default-features = true, features = ["invalid"] }
+trogonai-reference-hook-observer-only = { no-default-features = true, features = ["observer-only"] }
+trogonai-reference-hook-status = { no-default-features = true, features = ["status"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

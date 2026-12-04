@@ -1,4 +1,4 @@
-use async_nats::header::IntoHeaderName;
+use async_nats::header::{IntoHeaderName, IntoHeaderValue};
 use async_nats::{HeaderMap, HeaderValue};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,7 +17,7 @@ impl HeaderText {
     }
 
     pub fn integer(value: i64) -> Self {
-        Self(HeaderValue::from(value.to_string()))
+        Self(HeaderValue::from(value))
     }
 
     pub fn value(&self) -> &HeaderValue {
@@ -25,7 +25,7 @@ impl HeaderText {
     }
 
     pub fn unknown() -> Self {
-        Self(HeaderValue::from("unknown"))
+        Self("unknown".into_header_value())
     }
 
     pub fn or_unknown(value: &str) -> Self {
@@ -33,7 +33,7 @@ impl HeaderText {
     }
 
     pub fn digest(prefix: &str, digest: &[u8]) -> Self {
-        Self(HeaderValue::from(format!("{prefix}{}", hex::encode(digest))))
+        Self(format!("{prefix}{}", hex::encode(digest)).into_header_value())
     }
 }
 

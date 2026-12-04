@@ -65,6 +65,14 @@ impl Endpoint {
         self.peer.as_str()
     }
 
+    /// The bot account this endpoint is reached through.
+    pub fn channel_account(&self) -> ChannelAccount {
+        ChannelAccount {
+            channel: self.channel.clone(),
+            account: self.account.clone(),
+        }
+    }
+
     /// Stable KV key for this endpoint (also a valid subject suffix).
     pub fn kv_key(&self) -> String {
         format!("{}.{}.{}", self.channel, self.account, self.peer)
@@ -110,6 +118,12 @@ impl ChannelAccount {
         })
     }
 
+    /// The channel token, which names the platform: the first part of every
+    /// endpoint on this account, and of every principal a bridge seeds for it.
+    pub fn channel(&self) -> &str {
+        self.channel.as_str()
+    }
+
     /// The account token, for the platform-facing uses that are not endpoints:
     /// a Telegram command may be addressed as `/new@account`.
     pub fn account(&self) -> &str {
@@ -126,6 +140,32 @@ impl ChannelAccount {
     }
 }
 
+/// Why a string is not a channel account.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ChannelAccountError {
+    #[error("a channel account is `channel.account`")]
+    Shape,
+    #[error("a channel account's part is not a token")]
+    Token(#[from] EndpointError),
+}
+
+/// `channel.account`: the one way an account is written down, as the prefix of
+/// a media key and as what a bridge tells the media tool it serves.
+impl std::fmt::Display for ChannelAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.channel.as_str(), self.account.as_str())
+    }
+}
+
+impl std::str::FromStr for ChannelAccount {
+    type Err = ChannelAccountError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        let (channel, account) = raw.split_once('.').ok_or(ChannelAccountError::Shape)?;
+        Ok(Self::new(channel, account)?)
+    }
+}
+
 /// The human behind one or more endpoints. Cross-channel by design: linking a
 /// Telegram user and a Discord user to the same principal is what lets one
 /// conversation continue across channels.
@@ -136,6 +176,15 @@ pub struct PrincipalId(SafeToken);
 impl PrincipalId {
     pub fn new(id: impl Into<String>) -> Result<Self, EndpointError> {
         Ok(Self(SafeToken::new(id)?))
+    }
+
+    /// The principal of a room: a group chat linked in its own name, so that
+    /// what is said there belongs to the room and never to one of its members.
+    pub fn room(endpoint: &Endpoint) -> Self {
+        Self(SafeToken::joined(
+            "room",
+            &[&endpoint.channel, &endpoint.account, &endpoint.peer],
+        ))
     }
 
     pub fn as_str(&self) -> &str {

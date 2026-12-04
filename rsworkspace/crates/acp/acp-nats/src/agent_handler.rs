@@ -5,10 +5,10 @@ use agent_client_protocol::v1::schema::{
     ForkSessionRequest, ForkSessionResponse, InitializeRequest, InitializeResponse, ListProvidersRequest,
     ListProvidersResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
     LogoutRequest, LogoutResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
-    ResumeSessionRequest, ResumeSessionResponse, SessionStatusRequest, SessionStatusResponse, SetProviderRequest,
-    SetProviderResponse, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-    SetSessionModeResponse, SetSessionTitleRequest, SetSessionTitleResponse, UnarchiveSessionRequest,
-    UnarchiveSessionResponse,
+    ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest, SessionOptionsResponse, SessionStatusRequest,
+    SessionStatusResponse, SetProviderRequest, SetProviderResponse, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, SetSessionTitleRequest,
+    SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
 };
 use agent_client_protocol::{Error, Result};
 
@@ -33,11 +33,26 @@ pub trait AgentHandler {
         Err(Error::method_not_found())
     }
 
+    async fn session_options(&self, _args: SessionOptionsRequest) -> Result<SessionOptionsResponse> {
+        Err(Error::method_not_found())
+    }
+
     async fn set_session_title(&self, _args: SetSessionTitleRequest) -> Result<SetSessionTitleResponse> {
         Err(Error::method_not_found())
     }
 
     async fn initialize(&self, args: InitializeRequest) -> Result<InitializeResponse>;
+
+    /// `initialize` with the client's params exactly as sent. The typed
+    /// request keeps only the members the schema names, so a member a vendor
+    /// adds (such as `clientCapabilities.libtrogonai`, where trogonai-agent looks for the
+    /// host tools a client offers) is lost in it. A handler that relays the
+    /// handshake to another agent overrides this to pass the params on whole;
+    /// the default reads them as an [`InitializeRequest`].
+    async fn initialize_raw(&self, params: serde_json::Value) -> Result<InitializeResponse> {
+        let args = serde_json::from_value(params).map_err(|e| Error::invalid_params().data(e.to_string()))?;
+        self.initialize(args).await
+    }
 
     async fn authenticate(&self, args: AuthenticateRequest) -> Result<AuthenticateResponse>;
 

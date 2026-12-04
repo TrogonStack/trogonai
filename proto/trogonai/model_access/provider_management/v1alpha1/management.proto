@@ -1,0 +1,124 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/model_access/provider_connections/state/v1alpha1/state.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/identity.proto";
+import "trogonai/model_access/provider_management/v1alpha1/actions.proto";
+import "trogonai/model_access/provider_management/v1alpha1/configuration.proto";
+import "trogonai/model_access/provider_management/v1alpha1/discovery.proto";
+import "trogonai/model_access/provider_management/v1alpha1/federation.proto";
+import "trogonai/model_access/provider_management/v1alpha1/presets.proto";
+import "trogonai/model_access/provider_management/v1alpha1/validation.proto";
+import "trogonai/model_access/provider_management/v1alpha1/views.proto";
+
+enum ProviderConfigurationIssueKind {
+  PROVIDER_CONFIGURATION_ISSUE_KIND_UNSPECIFIED = 0;
+  PROVIDER_CONFIGURATION_ISSUE_KIND_REQUIRED_FIELD = 1;
+  PROVIDER_CONFIGURATION_ISSUE_KIND_INVALID_VALUE = 2;
+  PROVIDER_CONFIGURATION_ISSUE_KIND_UNSUPPORTED_VERSION = 3;
+  PROVIDER_CONFIGURATION_ISSUE_KIND_UNSUPPORTED_FEATURE = 4;
+  PROVIDER_CONFIGURATION_ISSUE_KIND_REMOVES_LISTED_MODELS = 5;
+  PROVIDER_CONFIGURATION_ISSUE_KIND_REQUIRES_SAVED_PROVIDER = 6;
+  PROVIDER_CONFIGURATION_ISSUE_KIND_NO_DISCOVERY_SOURCE = 7;
+  PROVIDER_CONFIGURATION_ISSUE_KIND_PRICING_REQUIRED = 8;
+}
+
+enum ProviderConfigurationIssueSeverity {
+  PROVIDER_CONFIGURATION_ISSUE_SEVERITY_UNSPECIFIED = 0;
+  PROVIDER_CONFIGURATION_ISSUE_SEVERITY_INFORMATION = 1;
+  PROVIDER_CONFIGURATION_ISSUE_SEVERITY_WARNING = 2;
+  PROVIDER_CONFIGURATION_ISSUE_SEVERITY_ERROR = 3;
+}
+
+// Structured editor feedback; detail is display text, never a classification
+// input. Publishing checks remain authoritative even when no issue is displayed.
+message ProviderConfigurationIssue {
+  ProviderConfigurationIssueKind kind = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  ProviderConfigurationIssueSeverity severity = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  string field_path = 3;
+  string detail = 4;
+  uint64 affected_model_count = 5;
+}
+
+// A management read model, not a new admitted route or a command to activate
+// desired settings. Authored artifacts and their evaluations remain distinct
+// from the immutable V1 connection actually admitted for execution.
+message ProviderManagementEntry {
+  option (buf.validate.message).cel = {
+    id: "provider_management_entry.connection_identity"
+    message: "the admitted connection must match the management entry"
+    expression: "!has(this.admitted_connection) || this.admitted_connection.id.value == this.connection_id.value"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_management_entry.managed_identity"
+    message: "the managed service must match the management entry"
+    expression: "!has(this.managed_service) || !has(this.managed_service.connection_id) || this.managed_service.connection_id.value == this.connection_id.value"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_management_entry.saved_routes_identity"
+    message: "saved routes must belong to the management entry"
+    expression: "!has(this.saved_routes) || !has(this.saved_routes.connection_id) || this.saved_routes.connection_id.value == this.connection_id.value"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_management_entry.preview_identity"
+    message: "the saved preview target must belong to the management entry"
+    expression: "!has(this.discovery_preview) || !has(this.discovery_preview.saved_connection_id) || this.discovery_preview.saved_connection_id.value == this.connection_id.value"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_management_entry.probe_identity"
+    message: "probe connection targets must belong to the management entry"
+    expression: "this.probes.all(p, !has(p.connection_id) || p.connection_id.value == this.connection_id.value)"
+  };
+
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionId connection_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  ProviderConfigurationArtifact desired_configuration = 2;
+  oneof serving_state {
+    trogonai.model_access.provider_connections.state.v1alpha1.ProviderConnection admitted_connection = 3;
+    ManagedProviderServiceOverview managed_service = 4;
+  }
+  ProviderSavedRouteProjection saved_routes = 5;
+  ProviderDiscoveryPreview discovery_preview = 6;
+  ProviderFederationSetup federation_setup = 7;
+  repeated ProviderProbeObservation probes = 8;
+  ProviderManagementSupport support = 9;
+  repeated ProviderConfigurationIssue issues = 10;
+  repeated ProviderManagementActionCapability actions = 11;
+}
+
+// Order is presentation data. An empty entries list is a first-time state;
+// an empty filtered result is described by the query, not by deleting records.
+message ProviderManagementSnapshot {
+  option (buf.validate.message).cel = {
+    id: "provider_management_snapshot.unique_connections"
+    message: "management connection identities must be unique"
+    expression: "this.entries.map(e, e.connection_id.value).unique()"
+  };
+  ProviderPresetCatalog preset_catalog = 1;
+  repeated ProviderManagementEntry entries = 2;
+  google.protobuf.Timestamp observed_at = 3;
+}
+
+message ProviderManagementListQuery {
+  string search = 1;
+}
+
+message ProviderManagementListResult {
+  ProviderManagementListQuery query = 1;
+  ProviderManagementSnapshot snapshot = 2;
+  uint64 total_count = 3;
+}

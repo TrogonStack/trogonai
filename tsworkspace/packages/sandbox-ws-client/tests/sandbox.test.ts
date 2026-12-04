@@ -113,6 +113,36 @@ describe('SandboxWsClient low-level wrappers', () => {
     client.close();
   });
 
+  it('resets to the returned checkpoint or to grant-time state when omitted', async () => {
+    const requests: unknown[] = [];
+    ctx.wss.on('connection', (socket) => {
+      socket.on('message', (raw) => {
+        const frame = JSON.parse(String(raw)) as WsFrame;
+        if (frame.kind !== 'request') return;
+        requests.push([frame.tool, frame.payload]);
+        const result =
+          frame.tool === 'sandbox_checkpoint_lease'
+            ? { outcome: 'checkpointed', checkpoint_id: 'saved-1' }
+            : { outcome: 'reset' };
+        send(socket, { kind: 'response', id: frame.id, result });
+      });
+    });
+    const client = await connectTestClient(ctx);
+    try {
+      const lease = leaseId('counter');
+      const saved = await client.checkpointLease(lease);
+      await client.resetLease(lease, saved);
+      await client.resetLease(lease);
+      expect(requests).toEqual([
+        ['sandbox_checkpoint_lease', { lease_id: 'counter' }],
+        ['sandbox_reset_lease', { lease_id: 'counter', checkpoint_id: 'saved-1' }],
+        ['sandbox_reset_lease', { lease_id: 'counter' }],
+      ]);
+    } finally {
+      client.close();
+    }
+  });
+
   it('sends a correctly shaped sandbox_fork request frame', async () => {
     let receivedFrame: WsFrame | undefined;
     ctx.wss.on('connection', (socket) => {

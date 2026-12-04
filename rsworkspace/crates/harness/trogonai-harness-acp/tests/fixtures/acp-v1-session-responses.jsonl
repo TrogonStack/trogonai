@@ -1,0 +1,6 @@
+{"sessionId":"s1","configOptions":[{"id":"mode","name":"Session Mode","description":"Controls how the agent requests permission","category":"mode","type":"select","currentValue":"review","options":[{"value":"review","name":"Review","description":"Asks first","_meta":{"trogonai":{"permissionMode":"ask"}}}]},{"id":"fast","name":"Fast","category":"other","type":"select","currentValue":"false","options":[{"value":"false","name":"Off"},{"value":"true","name":"On"}]}],"modes":{"currentModeId":"review","availableModes":[{"id":"review","name":"Review","description":"Asks first"}]}}
+{"configOptions":[],"modes":{"currentModeId":"review","availableModes":[{"id":"review","name":"Review","description":"Asks first"}]}}
+{"configOptions":[{"id":"fast","name":"Fast","category":"other","type":"select","currentValue":"false","options":[{"value":"false","name":"Off"},{"value":"true","name":"On"}]}]}
+{"sessions":[{"sessionId":"s1","cwd":"/work/project","updatedAt":"2026-01-02T03:04:05Z"}]}
+{"sessions":[]}
+{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"Compact conversation history"},{"name":"model","description":"Switch model","input":{"hint":"model name"}}]}

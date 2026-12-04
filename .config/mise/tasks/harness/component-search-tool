@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate target/components/trogonai-grep-tool.wasm and trogonai-glob-tool.wasm"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+build_tool() {
+  local artifact="$1"
+  shift
+  cargo build --release --target wasm32-unknown-unknown -p trogonai-harness-search-tool "$@"
+  mkdir -p target/components
+  "$wasm_tools_bin" component new \
+    target/wasm32-unknown-unknown/release/trogonai_harness_search_tool.wasm \
+    -o "target/components/$artifact.wasm"
+  "$wasm_tools_bin" component wit "target/components/$artifact.wasm" >/dev/null
+  "$wasm_tools_bin" validate --features cm-async "target/components/$artifact.wasm"
+}
+
+build_tool trogonai-grep-tool
+build_tool trogonai-glob-tool --features glob

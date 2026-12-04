@@ -16,6 +16,21 @@ fn as_str_returns_expected_values() {
     assert_eq!(ServiceName::TrogonSourceSlack.as_str(), "trogon-source-slack");
     assert_eq!(ServiceName::TrogonSourceTelegram.as_str(), "trogon-source-telegram");
     assert_eq!(ServiceName::ChannelBridgeTelegram.as_str(), "channel-bridge-telegram");
+    assert_eq!(
+        ServiceName::TrogonDeciderNatsServer.as_str(),
+        "trogon-decider-nats-server"
+    );
+    assert_eq!(ServiceName::AcpHost.as_str(), "acp-host");
+    assert_eq!(ServiceName::ChannelBridgeDiscord.as_str(), "channel-bridge-discord");
+    assert_eq!(ServiceName::ChannelBridgeSlack.as_str(), "channel-bridge-slack");
+    assert_eq!(
+        ServiceName::ChannelDownloaderTelegram.as_str(),
+        "channel-downloader-telegram"
+    );
+    assert_eq!(
+        ServiceName::ChannelDownloaderDiscord.as_str(),
+        "channel-downloader-discord"
+    );
     assert_eq!(ServiceName::TrogonEgressProxy.as_str(), "trogon-egress-proxy");
 }
 

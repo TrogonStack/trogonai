@@ -135,7 +135,11 @@ flattens its storage into the record, and `DriveRecord::DEFAULT_SIZE_GIB` (100)
 and `DriveRecord::MAX_SIZE_GIB` (1024) bound a requested size. `DriveError` is
 tagged by `kind`. `SandboxUserName` and `SandboxGroupName` accept only
 `^[a-z_][a-z0-9_-]*$` within 32 bytes, on construction, parsing, and
-deserialization. These contracts describe drives and accounts; they do not
+deserialization. `CreateSandboxUserRequest`, `CreateSandboxGroupRequest`, and
+`ModifyGroupMembershipRequest` name a lease and those validated names, and their
+responses are tagged by `outcome` as `created`, `already_exists`,
+`missing_dependency`, `applied`, or `denied`. `GroupMembershipAction` is `add` or
+`remove`. These contracts describe drives and accounts; they do not
 provision storage, mount volumes, or create users.
 
 `WorkerHeartbeat` is the periodic report a worker publishes: its `WorkerId`,
@@ -147,6 +151,27 @@ flag. Fields added after the first heartbeat default when an older worker omits
 them, and empty volume bindings and warm-pool counts are left out of the JSON. A
 heartbeat reports state; it does not register a worker or route a lease.
 
+`EnvironmentDefinition` names what makes one execution environment differ from
+another: its `ProviderKind`, architecture, pinned `components` (a sorted map), boot
+arguments, snapshot format, isolation profile, and optional CPU template, stamped
+with `EnvironmentDefinition::SCHEMA_VERSION`. `EnvDigest` carries the manifest
+annotation key as `EnvDigest::ANNOTATION_KEY`. `LegacySnapshotPolicy` is
+`allow_with_warning` by default, or `refuse`, for snapshots that record no digest.
+The contract does not hash a definition into a digest or decide whether a restore
+may run.
+`SnapshotKvRecord` is the catalog entry a snapshot builder writes, with optional
+`parent`, `created_at` in serde's `SystemTime` encoding, and `env_digest` that are
+omitted when absent.
+
+`WorkerAuthorityRequest` asks the broker which of a worker's `LeaseId` values it
+still owns, and may report `lost` attempts as `LeaseAttemptIdentity` values.
+`WorkerAuthorityResponse` lists the `OwnedLease` values, each with an
+optional `LeaseEpoch` omitted when absent, the `not_assigned` leases, and one
+`LostLeaseAnswer` per reported attempt, whose `LostLeaseOutcome` is `releasing`,
+`ended`, `unknown`, or `retry`. `not_assigned` and both `lost` lists default to
+empty, and the `lost` lists are omitted when empty. These types carry the
+question and answer; they do not check ownership or freeze a lease.
+
 `LeaseStatus` uses the JSON strings `pending`, `running`, `paused`, `suspending`,
 `suspended`, `waking`, `cancelling`, `released`, and `failed`. `LeaseUsage`
 reports one lease's command and file counters, its running, paused, and suspended
@@ -157,7 +182,10 @@ bookkeeping untouched. `AccountLimits` pairs a
 tenant's usage with its caps, and `TagLimits` adds an optional cap on active
 leases per tag value. `ResourceUsageRequest`, `GetLeaseUsageRequest`,
 `GetTenantUsageRequest`, and `GetAccountLimitsRequest` carry the identifiers for
-those reads. These types report usage; they do not meter, bill, or enforce a
+those reads. `ResourceUsageResponse`, `GetLeaseUsageResponse`,
+`GetTenantUsageResponse`, and `GetAccountLimitsResponse` answer them, tagged by
+`outcome` as `gauges`, `unsupported`, `usage`, `limits`, or `denied` with a
+`LeaseError`. These types report usage; they do not meter, bill, or enforce a
 quota.
 
 The lease lifecycle messages cover stop, cancel, pause, resume, rollback, suspend,
@@ -189,11 +217,33 @@ digest a worker restored. `LeaseFailed` reports a `LeaseFailedReason`, tagged by
 These events describe snapshots; they do not push, delete, or charge for
 artifacts.
 
+The snapshot API carries the client-facing requests and responses for snapshots.
+Lookup, lineage, tag, and delete requests name a tenant and a `Digest` or a
+`SnapshotTagName`. Each response is tagged by `outcome`, and a refusal arrives as
+`denied` with a `LeaseError`, so it is never mistaken for `not_found`.
+`SnapshotTreeResponse` and `SnapshotTagHistoryResponse` carry an optional `denied`
+field that older brokers never send. `SnapshotLeaseRequest` captures a running
+lease. Its `accept_native` flag is a `NativeSnapshotAcceptance`, a JSON boolean
+that reads as `Declined` when omitted. `SnapshotLeaseResponse` returns an OCI
+`LeaseSnapshotReceipt` or a `NativeSnapshotReceipt`. `SnapshotPushTarget`,
+`SnapshotExportRequest`, `CheckpointRunningRequest`, and `SnapshotExportError`
+carry the worker-side export. These types describe the exchange; they do not
+export, delete, or authorize anything.
+
+The lease operations carry the other lease and drive requests. They cover fork,
+extend, tag update, list, delete by lease or by name, owned cleanup, and drive
+create, list, and delete. Lease names in by-name requests, lease rows, and name conflicts are a `LeaseName`, 1 to 128 bytes of text, enforced on construction, parsing, and deserialization. Each response is tagged by `outcome`. `ReapLeasesRequest`
+releases leases that match its filters, and its `dry_run` field is a `ReapMode`,
+a JSON boolean that reads as `Release` when omitted. A reap needs at least one of `tags`,
+`older_than_seconds`, or `idle_for_seconds`; construction and deserialization
+both enforce it with a `ReapLeasesRequestError`. The tag filters are `SandboxTags`. Page size, drive size, and lease lifetime limits
+are broker policy and are not part of these types.
+
 `WorkspaceSource` is keyed by its variant name: `clone` checks out a Git `sha`
 with `CloneAuth`, `host_mount` mounts a host directory, `s3_volume` mounts an S3
 prefix in a `VolumeMode` with an optional seed snapshot, and `empty` starts from
 nothing. A host mount's `HostMountAccess` serializes as the JSON boolean
-`readonly`, and an omitted value reads as `ReadWrite`. `CloneAuth` is `none`,
+`readonly`, which is required: an omitted value is rejected. `CloneAuth` is `none`,
 `bearer_token`, or `basic`, and each secret is a `SecretRef`, either a NATS
 key-value entry or a literal. `Debug` and `Display` never show a literal value,
 but serialization carries it to the worker. These types describe where a
@@ -236,6 +286,22 @@ trim output, or move bytes.
 `DispatchTarget` names the worker and attempt a lease is dispatched to, with an
 optional `LeaseEpoch` for workers that support epochs.
 
+`LeaseAttemptIdentity` binds a lease, a `ProviderKind`, and a `DispatchTarget`.
+`ProviderCleanupRequest` carries it with a `CancelIntent`, and
+`ProviderCleanupResponse` is tagged by `outcome` as `cleaned` or `failed`.
+`LeaseDispatchAttempt` records one attempt: its `DispatchAttemptId`, optional
+`LeaseEpoch`, `LeaseRequestKey`, `LeaseAccounting` (`tenant` or `prewarm`), and
+optional cleanup reason, cleanup start, and `PendingDispatch`, which keeps the
+dispatch payload as opaque JSON until the reply commits. A `LeaseRequestKey`
+holds 1 to 256 bytes of ASCII letters, digits, `_`, or `-`; construction,
+parsing, and deserialization all enforce it. `AttemptQuotaReservation` names the
+tenant, attempt, and CPU and wall seconds held for an attempt. `LeaseReleased`
+announces a lease ending with a `LeaseReleasedReason` (`completed`, `expired`,
+`cancelled`, `idle_timeout`, or `failed`). `IdlePauseRetry` and `FreezeInFlight`
+carry the backoff and in-flight markers of idle pauses; `FreezeAction` is
+`Pause` or `Resume`, serialized as the JSON boolean `thaw`. These types describe
+the wire; they do not reserve quota, pick a worker, or drive a retry.
+
 The credential broker contracts cover issuing, revoking, and rotating
 credentials. `CredentialIssueRequest` asks for a token with a
 `CredentialScope`, tagged by `kind`, and a nonzero `ttl_seconds`. It may carry a
@@ -248,6 +314,86 @@ credentials. `CredentialIssueRequest` asks for a token with a
 `CredentialAuditEvent` is tagged by `event` as `issued`, `revoked`, or
 `rotated`, and `CredentialProvider` parses its wire names. These types describe
 the broker's messages; they do not store, mint, or verify credentials.
+
+The network egress contracts carry a lease's outbound policy and what the proxy
+reports. `NetworkPolicy` is `allow_all`, `deny_all`, or `user_defined` with
+`DomainRule` entries, `AllowRange` allow and `IpRange` deny lists, `DeniedDomain` patterns, an
+`OpaqueTunnelPolicy`, and `RequestRule` entries. `OpaqueTunnelPolicy` is `refuse` unless the policy says
+`"opaque_tunnels": "allow"`: an omitted field reads as `refuse`, and the field is always serialized so an older
+reader never mistakes its absence for `allow`. An `IpRange` is CIDR notation; an `AllowRange` is a
+CIDR range, a single address, or an address with a port that allows that destination on that port only. A `DomainPattern` is a host, a
+`*.` wildcard, or `*`, with an optional `Port`; a `Host` is a lowercase DNS name
+or an IP address in WHATWG form, and an IPv4-mapped IPv6 address reads as IPv4.
+A `RequestRuleAction` is `allow`, `deny`, or `allow_up_to` with a `CallLimit`:
+at least one request in a fixed window of 1 to 86400 seconds, written
+`{"allow_up_to": {"maximum": 60, "window_seconds": 3600}}`.
+`HttpMethod`, `HeaderName`, `HeaderValue`, and `PathPrefix` bound and normalize
+what a request rule names, and the matcher DSL and credential injection reuse
+`HttpMethod` and `HeaderName`. A `ForwardUrl` is a URL with no query or
+fragment, a `Base64Data` is standard base64, and a `RefusedRequest` cuts the
+query and fragment of its target on deserialization too. `DeniedDomain` exposes
+its `target` and `port` rather than a `DomainPattern`, and `PortAccess` and
+`SshAccess` redact secrets in `Debug`. `DecideRequest` and `DecideResponse` carry a
+connection verdict, and `RequestDecideRequest` and `RequestDecideResponse` carry
+a per-request one, whose `Debug` shows header names but never values. Both
+questions may carry a `LeaseActivity`, a bounded list of `DestinationActivity`
+that names bindings but never values. A `RequestDecideRequest` may offer a
+`HoldTicket`, whose `HoldId` is one NATS subject token, so the decider can answer
+`hold` and send its verdict later; the proxy answers that verdict with a
+`HeldVerdictReply`.
+`EgressViolation` and `FsViolation` report a refusal, using a `SecretName` or a
+canonical `LiteralPath`. `EgressRecord` reports a connection or a request the
+egress proxy let through: the `EgressAllowance` that let it (a domain rule's
+pattern, an allow range, allow-all, or the decider), the `EgressCarriage`
+(`spliced`, `terminated` or `plain`), and for a request, a `RecordedRequest`
+whose target is cut like a `RefusedRequest`'s, the `SecretName` of each binding
+substituted in it, and the `EgressCredential` a rule added. None of them carries
+a value. `GetSandboxDomainRequest`, `NativeHandleRequest`, and
+`SshAccessRequest` and their responses are tagged by `outcome`. Every flag on
+these types is a two-variant enum, such as `BodyTruncation`, serialized as a
+JSON boolean. These types describe messages and policy; they do not match a
+request, enforce a rule, or open a connection.
+
+The filesystem policy contracts carry what a sandbox may read and write. An
+`FsPolicy` holds six lists of `FsPathEntry`: `deny_read`, `credential_deny_read`,
+`allow_read_within_deny`, `own_allow_within_deny`, `allow_write`, and
+`deny_write`. Each list holds at most 1024 entries. An entry is tagged by `kind`
+as `literal`, a `LiteralPath` with an optional `DirectoryMarker`, or `glob`, a
+`GlobPattern`. A `GlobPattern` is absolute, has at least one wildcard, and
+refuses a `..` that follows a wildcard segment. It is a JSON string, or an
+object with an `anchor` and a `tail` when the anchor is a plain name. A deny
+glob that ends in a separator is refused, because it could match nothing. These
+types describe the policy; they do not decide whether a path is allowed.
+
+`PlatformOptions` carries the opt-ins only some platforms can enforce, in
+`MacosOptions`, `LinuxOptions`, `FilesystemOptions`, and `ContainerOverrides`,
+plus a list of git safe directories. Every group is left out of the wire when it
+holds its defaults. Each flag is a two-variant enum, such as `PtyAccess`,
+serialized as a JSON boolean. A `MachServiceName` allows only a single trailing
+`*`. `ContainerOverrides` bounds a `PidsLimit` and a `ShmSizeMib`, and an
+`ExtraCapability` is an upper case name that is never on the forbidden list.
+A `MandatoryDenySearchDepth` is from 1 to 10.
+
+`FileOpRequest` carries a `LeaseId`, an optional `SandboxUserName`, and one `FileOp`, a
+structured file operation tagged by `op` as `list`, `stat`, `read`, `write`, `edit`,
+`search`, `remove`, `mkdir`, `rename`, `archive_get`, `archive_put`, `checkpoint`,
+`changes`, `watch_start`, `watch_poll`, `watch_stop`, or `checksum`. A worker answers
+with a `FileOpResponse` tagged by `outcome`, whose failures carry a `FileOpErrorKind`.
+Payload bytes are a `Base64Data` string, and a checksum is a
+`FileSha256`, 64 lowercase hexadecimal characters. Every boolean option or result
+flag, such as `recursive`, `truncated`, or `existed`, is a two-variant enum that still
+serializes as a JSON boolean and keeps the same default when omitted. These types
+describe the messages only; they do not read, write, search, or watch files, and the
+size limits on `FileOp` are constants a worker enforces.
+
+`NetworkOptions` gathers the optional egress proxy settings as public fields with everything off by default.
+Its on/off flags are two-variant enums such as `LoopbackNames`, serialized as JSON booleans. `DenyReason`,
+`TunnelCap`, `UnlistedDestinations`, `DeniedDomainReasons` (an object keyed by deny list entry, dropping keys that
+are no entry), `MitmUnixSocket`, `UpstreamCaCertificates`, and `ResponseHeaderStrip` carry a JSON shape. The remaining
+configuration types, among them `ParentProxy`, `ParentProxyUrl`, `NoProxy`, `CaFiles`, `TlsExclusions`,
+`ExternalProxy`, and `RequestBodyCap`, are parsed on construction and have no JSON form. `ParentProxyUrl` keeps
+URL userinfo as a `Basic` authorization value that `Debug` prints as `[REDACTED]`, and it has no `Display`. These
+types do not match a host, resolve a proxy, or read the environment.
 
 `OperationKind` uses the JSON strings `create`, `restore`, `fork`, `snapshot`,
 `pause`, `resume`, `suspend`, `wake`, `stop`, `delete`, and `rollback`. A kind's
@@ -269,6 +415,38 @@ The `running` self-transition permits takeover of a stale claim, while returning
 to `queued` permits retry after a transient failure. Terminal states are immutable,
 including self-transitions.
 
+`SecretBinding` describes one credential the broker holds and the sandbox must never see in the clear: its
+name, its target (an environment variable or a file), whether it is masked or denied, an optional extract rule,
+the hosts it may be injected at, and an optional path, method, and port scope. The binding never holds the
+credential value. It accepts only a coherent set of fields: a `deny` binding takes no extract rule, response header
+stripping, or request scope, an environment variable target takes only a regex or jwt rule, and a no-match policy
+needs an extract rule. `SecretBindings` holds at most 64 bindings with distinct names and targets, and
+`AwsCredentialPairs` links masked bindings into an AWS credential. `ExtractPattern` accepts only an ECMAScript
+regular expression with at least one capture group. Construction and deserialization enforce every rule, and the
+JSON shape omits each defaulted field. Rules that need the sandbox spec, such as environment name collisions and
+inject hosts that the network policy denies, are not checked here.
+
+`SandboxSpec` is the wire description of one sandbox: its image, workspace, environment, CPU and memory limits, network policy, mounts, drives, exposed ports, secret bindings, idle policy, and retention toggles. Construction and deserialization enforce the rules that span fields: environment size and key limits, a single idle setting, no unbounded lease without an idle release, snapshot output only while snapshots are retained, distinct mount paths and exposed ports, at most four drives, and, for each secret binding, no environment collision, a user defined network policy, and inject hosts that an allowed domain covers and no denied domain fully covers. An omitted port on a version 2 binding means port 443. The `Debug` output shows environment names and redacts their values. Rules that need tenant policy or runtime state, such as quotas, image and snapshot existence, drive ownership, and provider capabilities, are not checked here.
+
+`SandboxEntityId` is the 26 character Crockford base32 ULID of a persistent sandbox entity. It accepts either case, stores the uppercase form, and rejects the letters `I`, `L`, `O`, and `U`. `SandboxEntityRecord` is the durable record of an entity and `SandboxEntityRow` is the client-readable view without the spec template. `EntityState` serializes as a lowercase string for states with no payload and as a one-key object for states that carry a lease or a failure reason. `GetEntityRequest`, `ListEntitiesRequest`, and `DeleteEntityRequest` name an entity by `EntityRef`, and each response is tagged by `outcome`. `EntityLifecycleEvent` is the entity event stream payload, tagged by `event`. `LeaseGranted` and `LeaseResponse` carry the broker's reply to a lease request, with `created` kept as a JSON boolean, and `NetworkPolicyUpdateRequest` replaces the egress policy of a running lease. Entity transition rules are not part of this crate.
+
+`LeaseRequest` is the tenant's request for a lease: tenant, provider preference, `SandboxSpec`, `ttl_seconds`, a `LeaseRequestKey`, and optional isolation tier, host imports, capability requirements, tags, `LeaseName`, opaque `native` provider JSON, `region`, `fallback_regions`, and `operation_id`. `prewarm` and `persistent` stay JSON booleans and are always written; an omitted `prewarm` reads as regular and an omitted `persistent` reads as persistent. `ProviderDispatchPayload` wraps a request with its lease id, correlation id, resolved drives, and dispatch target. `LeaseRecord` is the broker's durable lease record, where `sandbox_id` stays plain text because records written before the field existed hold an empty string.
+
+`OperationRequest` is tagged by `kind` (`pause`, `resume`, `suspend`, `wake`, `delete`, `rollback`, `create`), `OperationResult` by `result`, `CreateQuotaStep` by `step`, and `GetOperationResponse` and `CancelOperationResponse` by `outcome`. `OperationRecord` carries the request, state, claim, allocation, compensation, result, and error of one durable operation. `OperationCapabilities.supports_create_cancellation` and `CancelOperationRequest.compensate_created` are JSON booleans, and an omitted `compensate_created` reads as false. Transition rules and request classification are not part of this crate.
+
+`ProviderLease` is a worker's grant of a dispatch, and `ProviderDispatchReply` is untagged, told apart by `sandbox_id`, `provider_error`, `decode_error`, or `native_error`. `SnapshotReceipt` reports a snapshot export and `SnapshotExportOutcome` is tagged by `outcome` (`ok`, `native`, `err`). `DispatchAuth` is the envelope the broker adds to a dispatch, carrying the key id, operation, tenant, lease, optional worker, attempt, nonce, and epoch, an expiry in seconds, and the lowercase hex SHA-256 of the body. It does not sign or verify anything. `LifecycleEvent` is tagged by `status` and carries `SandboxPhase` values for phase progress.
+
 This package defines values and allowed transitions. It does not execute
 operations, persist state, authorize transitions, enforce claim ownership, or
 provide worker, provider, transport, or lease-generation behavior.
+
+`TerminalId` serializes as a JSON string of 1 to 64 ASCII letters, digits, `-`, or `_`, and `TerminalDimension` serializes as a JSON number from 1 to 1000. Both are enforced by construction and deserialization. `TerminalRequest` carries `lease_id` and `terminal_id` with a flattened `TerminalOp` tagged by `op` (`open`, `input`, `resize`, `close`). `TerminalResponse` is tagged by `outcome` (`opened`, `done`, `failed`, `unsupported`, `denied`) and wraps `TerminalError`, tagged by `kind`, or `LeaseError`. `TerminalOutput` frames are tagged by `type` (`data`, `exit`, `resync`). `TerminalInput` wraps `Base64Data` and caps the decoded write at 65536 bytes, refusing longer encoded text before decoding. `TerminalArgument` rejects NUL, and `open` carries a list of them as `cmd`. Output frames carry `Base64Data`. The contract does not buffer output or open terminals.
+
+`SubstrateSizeClass` pairs a non-empty label with non-zero memory in MiB, and
+serializes as `{"label", "memory_mib"}`. A label cannot contain `,` or `=` or
+carry surrounding whitespace, so every ladder renders to text that parses back
+to the same ladder. `SubstrateSizeClasses` is a non-empty
+ladder sorted by memory with no two classes sharing a size; it serializes as an
+array and parses from `small=2048,medium=8192,large=32768`. Construction,
+parsing, and deserialization enforce both rules and fail with
+`SubstrateSizeClassError`. The types do not select a class or schedule work.

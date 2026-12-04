@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+#MISE description="Fail if a harness Criterion median exceeds experiments/harness-benchmarks/thresholds.tsv"
+"""Fail when a Criterion median exceeds experiments/harness-benchmarks/thresholds.tsv.
+
+The ceiling is a maximum, not an exact match. Machine noise under the ceiling
+passes. A median above it fails. The check uses the standard library
+so it does not need jq.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def main() -> int:
+    root = Path(os.environ["MISE_PROJECT_ROOT"])
+    workspace = root / "rsworkspace"
+    manifest = root / "experiments" / "harness-benchmarks" / "thresholds.tsv"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", workspace / "target"))
+    if not target.is_absolute():
+        target = workspace / target
+    criterion = target / "criterion"
+
+    failures = 0
+    checked = 0
+    for raw in manifest.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        relative_path, _reference_ns, maximum_ns, contract = raw.split("\t", 3)
+        estimate = criterion / relative_path / "new" / "estimates.json"
+        if not estimate.is_file():
+            print(f"FAIL missing Criterion estimate: {relative_path}", file=sys.stderr)
+            failures += 1
+            continue
+        median_ns = json.loads(estimate.read_text())["median"]["point_estimate"]
+        maximum = float(maximum_ns)
+        checked += 1
+        if median_ns <= maximum:
+            print(
+                f"PASS {relative_path:<78} median={median_ns:12.3f} ns max={maximum:12.3f} ns"
+            )
+        else:
+            print(
+                f"FAIL {relative_path:<78} median={median_ns:12.3f} ns "
+                f"max={maximum:12.3f} ns ({contract})",
+                file=sys.stderr,
+            )
+            failures += 1
+
+    if failures:
+        print(f"{failures} benchmark regression gate(s) failed", file=sys.stderr)
+        return 1
+    print(f"{checked} benchmark regression gates passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,37 @@
+package trogonstack:trogonai-hook@0.2.0;
+
+/// Report to the terminal multiplexer this agent runs in, such as Herdr.
+///
+/// The host binds the channel before the hook runs: it chooses the socket from
+/// its own environment and the pane the agent was started in, and the guest
+/// never sees either a path or a socket. The guest owns the multiplexer's
+/// request format; the host only carries lines to the one peer it was given.
+///
+/// WASI does not cover this. `wasi:sockets` is out of scope for trogonai components,
+/// and would grant reach to any address rather than to the one pane this agent
+/// belongs to.
+interface multiplexer {
+  enum send-error {
+    /// No multiplexer is bound to this run: none was found, the person opted
+    /// out, or the host cannot reach local sockets.
+    unavailable,
+    /// The multiplexer was bound but nothing was listening when the line was
+    /// sent.
+    not-connected,
+    /// The line was empty, longer than 16 KiB, or held a newline or another
+    /// control character. Nothing was sent.
+    invalid-line,
+    /// The channel broke while the line was written or answered.
+    failed,
+  }
+
+  /// The pane this agent runs in, as the multiplexer names it, or none when no
+  /// multiplexer is bound to this run.
+  pane: func() -> option<string>;
+
+  /// Writes one request line to the bound multiplexer and waits briefly for
+  /// its one-line answer, which is discarded. Waiting is what keeps two lines
+  /// sent in quick succession in order. A peer that does not answer within the
+  /// host's budget is not a failure.
+  send: async func(line: string) -> result<_, send-error>;
+}

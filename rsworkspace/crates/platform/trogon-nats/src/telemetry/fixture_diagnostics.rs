@@ -201,7 +201,7 @@ impl FixtureDiagnostics {
             .as_deref()
             .map(|name| name.strip_prefix('/').unwrap_or(name))
             == Some(self.name.as_str())
-            && inspected.config.as_ref().and_then(|config| config.image.as_deref()) == Some(self.image)
+            && self.is_requested_image(inspected.config.as_ref().and_then(|config| config.image.as_deref()))
             && inspected
                 .config
                 .as_ref()
@@ -257,6 +257,11 @@ impl FixtureDiagnostics {
                 outcome: CollectionOutcome::Unavailable,
             }),
         }
+    }
+
+    /// Docker reports the image as requested; Podman reports its fully qualified Docker Hub name.
+    fn is_requested_image(&self, image: Option<&str>) -> bool {
+        image.map(|image| image.strip_prefix("docker.io/library/").unwrap_or(image)) == Some(self.image)
     }
 
     async fn logs(&self, docker: &Docker, id: &str) {

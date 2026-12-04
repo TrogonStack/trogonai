@@ -72,7 +72,14 @@ exports_files([
     "patches/rules_rust-native-coverage-filter.patch",
     "compiler_failures.py",
     "compiler_failures_test.py",
+    "harness_component_test.py",
 ])
+
+py_binary(
+    name = "harness_provenance",
+    srcs = ["harness_provenance.py"],
+    visibility = ["//visibility:public"],
+)
 
 py_binary(
     name = "compiler_failures",

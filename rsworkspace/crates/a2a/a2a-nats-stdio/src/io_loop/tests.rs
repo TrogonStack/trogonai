@@ -43,6 +43,16 @@ impl RequestClient for PendingRequests {
         self.started.send(()).expect("request observer remains alive");
         std::future::pending().await
     }
+
+    async fn request_with_headers_and_timeout<S: async_nats::subject::ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: async_nats::HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<async_nats::Message, Self::RequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
+    }
 }
 
 fn task_response(task_id: &str) -> (async_nats::HeaderMap, Bytes) {

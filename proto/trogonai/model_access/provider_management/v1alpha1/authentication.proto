@@ -1,0 +1,104 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
+import "trogonai/model_access/provider_management/v1alpha1/federation.proto";
+import "trogonai/secrets/v1alpha1/secret_ref.proto";
+
+enum ProviderCredentialPlacement {
+  PROVIDER_CREDENTIAL_PLACEMENT_UNSPECIFIED = 0;
+  PROVIDER_CREDENTIAL_PLACEMENT_HEADER = 1;
+}
+
+enum ProviderCredentialPresentationKind {
+  PROVIDER_CREDENTIAL_PRESENTATION_KIND_UNSPECIFIED = 0;
+  PROVIDER_CREDENTIAL_PRESENTATION_KIND_BEARER_TOKEN = 1;
+  PROVIDER_CREDENTIAL_PRESENTATION_KIND_API_KEY_HEADER = 2;
+}
+
+message BearerCredentialPresentation {}
+
+// Header syntax describes desired presentation, not authority to inject a
+// credential. The selected driver must explicitly support its exact semantics.
+message ApiKeyHeaderPresentation {
+  string name = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+      pattern: "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+    }
+  ];
+  ProviderCredentialPlacement placement = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      in: [1]
+    }
+  ];
+  string prefix = 3 [(buf.validate.field).string = {
+    max_len: 2048
+    pattern: "^[^\\x00-\\x08\\x0a-\\x1f\\x7f]*$"
+  }];
+}
+
+message CredentialPresentation {
+  oneof presentation {
+    option (buf.validate.oneof).required = true;
+    BearerCredentialPresentation bearer_token = 1;
+    ApiKeyHeaderPresentation api_key_header = 2;
+  }
+}
+
+// Provider-specific subscription authentication forwards the client's own
+// subscription credential. The client owns sign-in and refresh.
+message SubscriptionAuthentication {
+  CredentialPresentation presentation = 1;
+}
+
+message PassthroughAuthentication {
+  CredentialPresentation presentation = 1;
+}
+
+// Draft absence represents a key that has not been configured. Admission must
+// require a resolvable reference; no key material or backend locator belongs here.
+message StoredProviderCredential {
+  trogonai.secrets.v1alpha1.SecretRef secret_ref = 1;
+  CredentialPresentation presentation = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message NoProviderAuthentication {}
+
+// The reference pins connection configuration, not permission to use it.
+// Draft absence is representable; admission must resolve authorization and
+// credential custody without placing token material in this specification.
+message ManagedOAuth2Authentication {
+  trogonai.connections.types.v1alpha1.ConnectionRef connection_ref = 1;
+  CredentialPresentation presentation = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum ProviderAuthenticationKind {
+  PROVIDER_AUTHENTICATION_KIND_UNSPECIFIED = 0;
+  PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION = 1;
+  PROVIDER_AUTHENTICATION_KIND_PASSTHROUGH = 2;
+  PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL = 3;
+  PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION = 4;
+  PROVIDER_AUTHENTICATION_KIND_FEDERATION = 5;
+  PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2 = 6;
+}
+
+// Authoring vocabulary does not widen the existing managed-binding admission
+// contract. Unsupported methods remain explicit rather than becoming fallbacks.
+message ProviderAuthenticationSpecification {
+  oneof method {
+    option (buf.validate.oneof).required = true;
+    SubscriptionAuthentication subscription = 1;
+    PassthroughAuthentication passthrough = 2;
+    StoredProviderCredential stored_credential = 3;
+    NoProviderAuthentication no_authentication = 4;
+    ProviderFederationConfiguration federation = 5;
+    ManagedOAuth2Authentication managed_oauth2 = 6;
+  }
+}

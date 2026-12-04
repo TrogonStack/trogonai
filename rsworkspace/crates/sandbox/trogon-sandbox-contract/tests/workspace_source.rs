@@ -97,24 +97,21 @@ fn host_mounts_read_readonly_as_their_access() -> TestResult {
         json!({ "host_mount": { "path": "/srv/workspaces/acme", "readonly": true } }),
     )?;
 
-    let defaulted: WorkspaceSource = serde_json::from_value(json!({ "host_mount": { "path": "/srv/ws" } }))?;
+    assert!(serde_json::from_value::<WorkspaceSource>(json!({ "host_mount": { "path": "/srv/ws" } })).is_err());
+    let explicit: WorkspaceSource =
+        serde_json::from_value(json!({ "host_mount": { "path": "/srv/ws", "readonly": false } }))?;
     assert_eq!(
-        defaulted,
+        explicit,
         WorkspaceSource::HostMount {
             path: "/srv/ws".to_owned(),
             access: HostMountAccess::ReadWrite,
         }
-    );
-    assert_eq!(
-        serde_json::to_value(&defaulted)?,
-        json!({ "host_mount": { "path": "/srv/ws", "readonly": false } })
     );
     Ok(())
 }
 
 #[test]
 fn host_mount_access_maps_to_the_readonly_flag() {
-    assert_eq!(HostMountAccess::default(), HostMountAccess::ReadWrite);
     assert!(HostMountAccess::ReadOnly.is_read_only());
     assert!(!HostMountAccess::ReadWrite.is_read_only());
     assert_eq!(HostMountAccess::from(true), HostMountAccess::ReadOnly);

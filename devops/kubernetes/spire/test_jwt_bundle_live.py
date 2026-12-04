@@ -30,7 +30,7 @@ from render import IMAGES, VERSION
 SERVER_IMAGE = "ghcr.io/spiffe/spire-server:" + VERSION + "@" + IMAGES["server"].split("@")[1]
 AGENT_IMAGE = "ghcr.io/spiffe/spire-agent:" + VERSION + "@" + IMAGES["agent"].split("@")[1]
 HOLDER_IMAGE = "busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
-RUST_IMAGE = "rust:1.96.0-bookworm@sha256:5e2214abe154fe26e39f64488952e5c991eeed1d6d6da7cc8381ae83927f0cfc"
+RUST_IMAGE = "rust:1.100.1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86"
 SERVER_BINARY = "/opt/spire/bin/spire-server"
 AGENT_BINARY = "/opt/spire/bin/spire-agent"
 TRUST_DOMAIN = "jwt-live.example.org"
@@ -120,7 +120,7 @@ class LiveJwtBundleTests(unittest.TestCase):
         build = subprocess.run(
             ["docker", "run", "--rm", "-v", f"{REPOSITORY}:/src:ro", "-v", f"{TARGET_VOLUME}:/target",
              "-v", f"{REGISTRY_VOLUME}:/usr/local/cargo/registry", "-w", "/src/rsworkspace",
-             "-e", "CARGO_TARGET_DIR=/target", "-e", "CARGO_INCREMENTAL=0", "-e", "RUSTUP_TOOLCHAIN=1.96.0",
+             "-e", "CARGO_TARGET_DIR=/target", "-e", "CARGO_INCREMENTAL=0", "-e", "RUSTUP_TOOLCHAIN=1.100.1",
              RUST_IMAGE, "cargo", "test", "-p", "trogon-workload-identity", "--all-features", "--locked",
              "--test", "live_spire_agent", "--no-run", "--message-format", "json"],
             capture_output=True, text=True, timeout=3000)

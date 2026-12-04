@@ -1,0 +1,76 @@
+[package]
+name = "trogonai-harness-host-native"
+description = "The operating system, wired into the trogonai host traits."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures-channel = { workspace = true }
+futures-core = { workspace = true }
+futures-executor = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
+http = { workspace = true }
+http-body-util = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+trogon-std = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-lsp = { workspace = true }
+trogonai-harness-telemetry = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+ureq = { workspace = true }
+url = { workspace = true }
+# Code mode: the engine that runs model-written programs, pinned with the
+# Wasm host so the two never disagree about what a component is.
+wasmtime = { workspace = true, features = [
+  "anyhow",
+  "async",
+  "component-model",
+  "component-model-async",
+  "cranelift",
+  "parallel-compilation",
+  "runtime",
+  "std",
+] }
+wasmtime-wasi = { workspace = true, features = ["p2", "p3"] }
+# The OTLP exporter component posts through `wasi:http`; nothing else here
+# serves it.
+wasmtime-wasi-http = { workspace = true, features = ["default-send-request", "p3"] }
+# DER copies of the same Mozilla roots ureq bundles, so extra roots can be
+# trusted alongside them rather than in their place.
+webpki-root-certs = { workspace = true }
+# Reads basicConstraints, which a rustls root store does not check, so a
+# server certificate cannot be admitted as a trust anchor.
+x509-parser = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+nix = { workspace = true, features = ["process", "socket"] }
+rustix = { workspace = true, features = ["event", "pipe", "process", "pty", "termios"] }
+signal-hook = { workspace = true, features = ["iterator"] }
+
+[dev-dependencies]
+rcgen = { workspace = true }
+rustls = { workspace = true, features = ["ring", "tls12"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "time", "io-util"] }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory", "test-support"] }
+# The second code-mode engine, held to the same claims as the QuickJS component.
+trogonai-harness-script-djs = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Run the harness layout benchmark that bench-check gates"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace"
+
+# `--bench` keeps `cargo bench` off the library tests. They are not part of
+# the gate, and the release profile makes compiling them expensive.
+cargo bench --locked -p trogonai-harness-tui --bench layout

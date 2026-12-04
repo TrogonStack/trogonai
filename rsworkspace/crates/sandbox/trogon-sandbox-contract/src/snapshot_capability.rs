@@ -5,6 +5,10 @@ use crate::{ArtifactType, CapabilitySupport};
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotCapability {
     pub can_snapshot: CapabilitySupport,
+    #[serde(default)]
+    pub can_checkpoint: CapabilitySupport,
+    #[serde(default)]
+    pub can_reset: CapabilitySupport,
     pub can_checkpoint_running: CapabilitySupport,
     pub can_restore: CapabilitySupport,
     pub supported_artifact_types: Vec<ArtifactType>,

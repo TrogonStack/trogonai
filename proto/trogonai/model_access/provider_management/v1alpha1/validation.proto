@@ -1,0 +1,196 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "trogonai/agents/agents/v1alpha1/digest.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/identity.proto";
+import "trogonai/model_access/provider_management/v1alpha1/authentication.proto";
+import "trogonai/model_access/provider_management/v1alpha1/configuration.proto";
+import "trogonai/model_access/provider_management/v1alpha1/federation.proto";
+import "trogonai/model_access/provider_management/v1alpha1/formats.proto";
+
+enum ProviderProbeStatus {
+  PROVIDER_PROBE_STATUS_UNSPECIFIED = 0;
+  PROVIDER_PROBE_STATUS_NOT_RUN = 1;
+  PROVIDER_PROBE_STATUS_CHECKING = 2;
+  PROVIDER_PROBE_STATUS_SUCCEEDED = 3;
+  PROVIDER_PROBE_STATUS_FAILED = 4;
+  PROVIDER_PROBE_STATUS_UNSUPPORTED = 5;
+}
+
+enum ProviderProbePurpose {
+  PROVIDER_PROBE_PURPOSE_UNSPECIFIED = 0;
+  PROVIDER_PROBE_PURPOSE_CONNECTION = 1;
+  PROVIDER_PROBE_PURPOSE_MODEL_ACCESS = 2;
+  PROVIDER_PROBE_PURPOSE_FEDERATION = 3;
+  PROVIDER_PROBE_PURPOSE_DISCOVERY = 4;
+}
+
+enum ProviderProbeFailureKind {
+  PROVIDER_PROBE_FAILURE_KIND_UNSPECIFIED = 0;
+  PROVIDER_PROBE_FAILURE_KIND_INVALID_CONFIGURATION = 1;
+  PROVIDER_PROBE_FAILURE_KIND_CREDENTIAL_UNAVAILABLE = 2;
+  PROVIDER_PROBE_FAILURE_KIND_AUTHENTICATION_REJECTED = 3;
+  PROVIDER_PROBE_FAILURE_KIND_AUTHORIZATION_DENIED = 4;
+  PROVIDER_PROBE_FAILURE_KIND_ENDPOINT_UNAVAILABLE = 5;
+  PROVIDER_PROBE_FAILURE_KIND_DEADLINE = 6;
+  PROVIDER_PROBE_FAILURE_KIND_THROTTLED = 7;
+  PROVIDER_PROBE_FAILURE_KIND_MODEL_UNAVAILABLE = 8;
+  PROVIDER_PROBE_FAILURE_KIND_PROTOCOL_REJECTED = 9;
+  PROVIDER_PROBE_FAILURE_KIND_FEDERATION_REJECTED = 10;
+  PROVIDER_PROBE_FAILURE_KIND_INTEGRITY = 11;
+}
+
+message ProviderProbeFailure {
+  ProviderProbeFailureKind kind = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}
+
+// The authority resolves and authenticates this receipt against the exact
+// configuration, binding, connection and probe purpose. A copied ID is no proof.
+message ProviderProbeEvidenceRef {
+  string receipt_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+}
+
+// Status is an observation, not an activation receipt or future access grant.
+// Only an independently resolved authority_evidence_ref can establish verified
+// evidence. It never changes configuration identity or admits a managed route.
+message ProviderProbeObservation {
+  option (buf.validate.message).cel = {
+    id: "provider_probe.failure_status"
+    message: "a failure detail is present exactly for failed probes"
+    expression: "(this.status == 4) == has(this.failure)"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_probe.binding_connection"
+    message: "a binding-targeted probe identifies its connection"
+    expression: "!has(this.binding_id) || has(this.connection_id)"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_probe.binding_digest"
+    message: "binding identity and exact binding configuration digest are supplied together"
+    expression: "has(this.binding_id) == has(this.binding_configuration_digest)"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_probe.evidence_completed"
+    message: "not-run and checking observations cannot claim completed evidence"
+    expression: "!has(this.authority_evidence_ref) || this.status in [3, 4, 5]"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_probe.unsupported_features"
+    message: "unsupported feature details belong only to unsupported probes"
+    expression: "this.unsupported_features.size() == 0 || this.status == 5"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_probe.unique_features"
+    message: "unsupported feature identities must be unique"
+    expression: "this.unsupported_features.map(f, f.value).unique()"
+  };
+
+  ProviderProbeStatus status = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  trogonai.agents.agents.v1alpha1.Digest configuration_digest = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionId connection_id = 3;
+  trogonai.model_access.provider_connections.v1alpha1.CredentialBindingId binding_id = 4;
+  trogonai.model_access.provider_connections.v1alpha1.ProviderModelIdentifier model = 5;
+  ProviderApiFormat api_format = 6 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  google.protobuf.Timestamp observed_at = 7 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).timestamp.gt = {seconds: 0}
+  ];
+  ProviderProbeFailure failure = 8;
+  ProviderProbeEvidenceRef authority_evidence_ref = 9;
+  repeated ProviderConfigurationFeatureId unsupported_features = 10 [(buf.validate.field).repeated.max_items = 128];
+  ProviderProbePurpose purpose = 11 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  trogonai.agents.agents.v1alpha1.Digest binding_configuration_digest = 12;
+}
+
+// Advertised interpretation support is distinct from successful upstream use.
+// A reader must support the artifact version and every required feature before
+// decoding it; these claims alone never establish a qualified execution driver.
+message ProviderManagementSupport {
+  option (buf.validate.message).cel = {
+    id: "provider_support.features_unique"
+    message: "supported feature identities must be unique"
+    expression: "this.supported_features.map(f, f.value).unique()"
+  };
+  repeated string specification_versions = 1 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 32
+    unique: true
+    items: {
+      string: {
+        min_len: 1
+        max_len: 128
+      }
+    }
+  }];
+  repeated ProviderConfigurationFeatureId supported_features = 2 [(buf.validate.field).repeated.max_items = 128];
+  repeated ProviderApiFormat api_formats = 3 [(buf.validate.field).repeated = {
+    max_items: 128
+    unique: true
+    items: {
+      enum: {
+        defined_only: true
+        not_in: [0]
+      }
+    }
+  }];
+  repeated ProviderAuthenticationKind authentication_methods = 4 [(buf.validate.field).repeated = {
+    max_items: 32
+    unique: true
+    items: {
+      enum: {
+        defined_only: true
+        not_in: [0]
+      }
+    }
+  }];
+  repeated ProviderCredentialPresentationKind credential_presentations = 5 [(buf.validate.field).repeated = {
+    max_items: 32
+    unique: true
+    items: {
+      enum: {
+        defined_only: true
+        not_in: [0]
+      }
+    }
+  }];
+  repeated ProviderFederationTargetKind federation_targets = 6 [(buf.validate.field).repeated = {
+    max_items: 32
+    unique: true
+    items: {
+      enum: {
+        defined_only: true
+        not_in: [0]
+      }
+    }
+  }];
+}

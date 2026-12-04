@@ -7,13 +7,20 @@ on:
       - edited
       - synchronize
 
+concurrency:
+  group: pr-title-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   pull-requests: read
 
 jobs:
   lint-pr-title:
     name: Validate PR Title
-    runs-on: ubuntu-latest
+    # Trusted runs go straight to the sunny-go self-hosted runners and wait for
+    # a slot there instead of in the organization's hosted queue, the
+    # bottleneck on the Free plan. The check is one JavaScript action. Fork pull requests stay hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     steps:
       - uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
         env:

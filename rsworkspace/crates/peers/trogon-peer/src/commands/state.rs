@@ -1,123 +1,52 @@
 use buffa::MessageField;
-use buffa_types::google::protobuf::Timestamp;
-use chrono::{DateTime, Utc};
-use trogonai_proto::convert::{TimestampConversionError, datetime_from_timestamp};
-use trogonai_proto::peers::{PeerEventCase, state_v1alpha1, v1alpha1 as proto};
+use trogon_decider::Evolve;
+use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
 
-use super::constants::ATTACHMENT_LEASE;
-use super::domain::{
-    CallerId, CollaborationRef, ConnectorId, EnrollmentIdentity, InstallationId, NativeSessionId, PeerDisplayName,
-    PeerValueError, TenantId, TrustedPeerOwner,
+pub use super::evolve_error::EvolveError;
+pub use super::peer_state::PeerState;
+pub(super) use super::state_values::{
+    parse_enrollment, read_time, required, timestamp_seconds_supported, validate_attachment,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum EvolveError {
-    #[error("peer event has no event case")]
-    MissingEvent,
-    #[error("peer event case is not supported by the enrollment fold")]
-    UnsupportedEvent,
-    #[error("peer enrollment already exists")]
-    AlreadyEnrolled,
-    #[error("peer attachment already exists")]
-    AlreadyAttached,
-    #[error("peer enrollment is missing")]
-    MissingEnrollment,
-    #[error("peer field '{field}' is missing")]
-    MissingField { field: &'static str },
-    #[error("peer field '{field}' is invalid: {source}")]
-    InvalidValue {
-        field: &'static str,
-        #[source]
-        source: PeerValueError,
-    },
-    #[error("peer timestamp '{field}' is invalid: {source}")]
-    InvalidTimestamp {
-        field: &'static str,
-        #[source]
-        source: TimestampConversionError,
-    },
-    #[error("peer timestamp '{field}' is outside the protobuf range")]
-    TimestampRange { field: &'static str },
-    #[error("peer identity does not match its enrollment tuple")]
-    IdentityMismatch,
-    #[error("peer attachment generation, status, or lease is invalid")]
-    InvalidAttachment,
-    #[error("peer heartbeat observation is invalid")]
-    InvalidObservation,
-    #[error("peer observation value is invalid: {0}")]
-    InvalidObservationValue(#[source] super::domain::PeerObservationError),
-}
-
-#[repr(transparent)]
-#[derive(Debug, Clone, PartialEq)]
-pub struct PeerState(state_v1alpha1::PeerState);
-
-impl Default for PeerState {
-    fn default() -> Self {
-        Self(state_v1alpha1::PeerState {
-            next_intake_ordinal: Some(1),
-            ..Default::default()
-        })
-    }
-}
-
-impl trogon_decider::Evolve<proto::PeerEvent> for PeerState {
+impl Evolve<proto::PeerEvent> for PeerState {
     type Error = EvolveError;
 
     fn evolve(self, event: &proto::PeerEvent) -> Result<Self, Self::Error> {
-        evolve(self, event)
+        transition(self, event).map(|transition| transition.state)
     }
-}
-
-impl std::ops::Deref for PeerState {
-    type Target = state_v1alpha1::PeerState;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for PeerState {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl From<state_v1alpha1::PeerState> for PeerState {
-    fn from(value: state_v1alpha1::PeerState) -> Self {
-        Self(value)
-    }
-}
-
-impl From<PeerState> for state_v1alpha1::PeerState {
-    fn from(value: PeerState) -> Self {
-        value.0
-    }
-}
-
-impl AsRef<state_v1alpha1::PeerState> for PeerState {
-    fn as_ref(&self) -> &state_v1alpha1::PeerState {
-        &self.0
-    }
-}
-
-impl trogon_decider::StateSnapshot for PeerState {
-    type Payload = state_v1alpha1::PeerState;
 }
 
 pub fn initial_state() -> PeerState {
     PeerState::default()
 }
 
-pub fn evolve(mut state: PeerState, event: &proto::PeerEvent) -> Result<PeerState, EvolveError> {
+pub fn evolve(state: PeerState, event: &proto::PeerEvent) -> Result<PeerState, EvolveError> {
+    transition(state, event).map(|transition| transition.state)
+}
+
+pub(super) struct Transition {
+    pub(super) state: PeerState,
+    pub(super) update: Option<ProjectionUpdate>,
+}
+
+pub(super) enum ProjectionUpdate {
+    Enrolled(super::EnrollmentFacts),
+    Accepted(Box<super::accepted_outbox::AcceptedOutbox>),
+    Intaken(Box<super::IntakenMessage>),
+    InboxReplacements(Vec<super::inbox_replacement::InboxReplacement>),
+}
+
+pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Result<Transition, EvolveError> {
+    let mut update = None;
     match event.event.as_ref().ok_or(EvolveError::MissingEvent)? {
         PeerEventCase::PeerEnrolled(event) => {
             if state.enrollment.is_set() {
                 return Err(EvolveError::AlreadyEnrolled);
             }
             let enrollment = event.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
-            parse_enrollment(enrollment)?;
+            let facts = super::state_values::parse_enrollment_facts(enrollment)?;
             state.enrollment = MessageField::some(enrollment.clone());
+            update = Some(ProjectionUpdate::Enrolled(facts));
         }
         PeerEventCase::PeerAttached(event) => {
             let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
@@ -228,102 +157,28 @@ pub fn evolve(mut state: PeerState, event: &proto::PeerEvent) -> Result<PeerStat
                 expires_at: event.detached_at.clone(),
             });
         }
-        _ => return Err(EvolveError::UnsupportedEvent),
-    }
-    Ok(state)
-}
-
-pub(super) fn parse_enrollment(enrollment: &proto::PeerEnrollment) -> Result<EnrollmentIdentity, EvolveError> {
-    let tenant = TenantId::new(required(&enrollment.tenant_id, "enrollment.tenant_id")?).map_err(|source| {
-        EvolveError::InvalidValue {
-            field: "enrollment.tenant_id",
-            source,
+        PeerEventCase::PeerMessageAccepted(event) => {
+            update = Some(ProjectionUpdate::Accepted(Box::new(
+                super::message_rules::fold_accepted(&mut state, event)?,
+            )));
         }
-    })?;
-    let caller = CallerId::new(required(&enrollment.caller_id, "enrollment.caller_id")?).map_err(|source| {
-        EvolveError::InvalidValue {
-            field: "enrollment.caller_id",
-            source,
+        PeerEventCase::PeerMessageIntakeRecorded(event) => {
+            update = Some(ProjectionUpdate::Intaken(Box::new(super::message_rules::fold_intake(
+                &mut state, event,
+            )?)));
         }
-    })?;
-    let installation = InstallationId::new(required(&enrollment.installation_id, "enrollment.installation_id")?)
-        .map_err(|source| EvolveError::InvalidValue {
-            field: "enrollment.installation_id",
-            source,
-        })?;
-    let native_session = NativeSessionId::new(required(&enrollment.native_session_id, "enrollment.native_session_id")?)
-        .map_err(|source| EvolveError::InvalidValue {
-            field: "enrollment.native_session_id",
-            source,
-        })?;
-    let identity = EnrollmentIdentity::new(TrustedPeerOwner::new(tenant, caller), installation, native_session);
-    if required(&enrollment.peer_id, "enrollment.peer_id")? != identity.peer_id().as_str() {
-        return Err(EvolveError::IdentityMismatch);
-    }
-    CollaborationRef::new(required(&enrollment.collaboration_ref, "enrollment.collaboration_ref")?).map_err(
-        |source| EvolveError::InvalidValue {
-            field: "enrollment.collaboration_ref",
-            source,
-        },
-    )?;
-    PeerDisplayName::new(required(&enrollment.display_name, "enrollment.display_name")?).map_err(|source| {
-        EvolveError::InvalidValue {
-            field: "enrollment.display_name",
-            source,
+        PeerEventCase::PeerMessageDisposed(event) => {
+            update = Some(ProjectionUpdate::InboxReplacements(
+                super::message_rules::fold_disposed(&mut state, event)?,
+            ));
         }
-    })?;
-    read_time(enrollment.enrolled_at.as_option(), "enrollment.enrolled_at")?;
-    Ok(identity)
-}
-
-pub(super) fn required<'a>(value: &'a Option<String>, field: &'static str) -> Result<&'a str, EvolveError> {
-    value.as_deref().ok_or(EvolveError::MissingField { field })
-}
-
-pub(super) fn timestamp_seconds_supported(seconds: i64) -> bool {
-    (-62_135_596_800..=253_402_300_799).contains(&seconds)
-}
-
-pub(super) fn read_time(value: Option<&Timestamp>, field: &'static str) -> Result<DateTime<Utc>, EvolveError> {
-    let value = value.ok_or(EvolveError::MissingField { field })?;
-    if !timestamp_seconds_supported(value.seconds) || !(0..1_000_000_000).contains(&value.nanos) {
-        return Err(EvolveError::TimestampRange { field });
-    }
-    datetime_from_timestamp(value).map_err(|source| EvolveError::InvalidTimestamp { field, source })
-}
-
-pub(super) fn validate_attachment(
-    enrollment: &proto::PeerEnrollment,
-    attachment: &proto::PeerAttachment,
-) -> Result<(), EvolveError> {
-    let reference = attachment.attachment_ref.as_option().ok_or(EvolveError::MissingField {
-        field: "attachment.ref",
-    })?;
-    if required(&reference.peer_id, "attachment.peer_id")? != required(&enrollment.peer_id, "enrollment.peer_id")? {
-        return Err(EvolveError::IdentityMismatch);
-    }
-    ConnectorId::new(required(&reference.connector_id, "attachment.connector_id")?).map_err(|source| {
-        EvolveError::InvalidValue {
-            field: "attachment.connector_id",
-            source,
+        PeerEventCase::PeerBatchPrepared(event) => {
+            update = Some(ProjectionUpdate::InboxReplacements(
+                super::message_rules::fold_prepared(&mut state, event)?,
+            ));
         }
-    })?;
-    if reference.generation.unwrap_or(0) == 0 {
-        return Err(EvolveError::InvalidAttachment);
+        PeerEventCase::PeerBatchAcknowledged(event) => super::message_rules::fold_acknowledged(&mut state, event)?,
+        PeerEventCase::PeerMessageSettled(event) => super::message_rules::fold_settled(&mut state, event)?,
     }
-    let observed = read_time(attachment.observed_at.as_option(), "attachment.observed_at")?;
-    let expires = read_time(attachment.expires_at.as_option(), "attachment.expires_at")?;
-    let enrolled = read_time(enrollment.enrolled_at.as_option(), "enrollment.enrolled_at")?;
-    if observed < enrolled {
-        return Err(EvolveError::InvalidAttachment);
-    }
-    match attachment.status.and_then(|status| status.as_known()) {
-        Some(proto::AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
-            if expires.signed_duration_since(observed) == ATTACHMENT_LEASE =>
-        {
-            Ok(())
-        }
-        Some(proto::AttachmentStatus::ATTACHMENT_STATUS_DETACHED) if expires == observed => Ok(()),
-        _ => Err(EvolveError::InvalidAttachment),
-    }
+    Ok(Transition { state, update })
 }

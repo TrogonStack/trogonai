@@ -1,0 +1,133 @@
+//! Tool output prepared for the model.
+
+use trogonai_harness_text::ModelText;
+use trogonai_harness_types::{ToolName, ToolResultMemory};
+
+use crate::limits::OutputLimit;
+
+/// A tool result cleared for the model, with whether the cap dropped anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedModelOutput {
+    /// What the model receives.
+    pub text: String,
+    /// Whether the cap dropped anything.
+    pub truncated: bool,
+}
+
+impl PreparedModelOutput {
+    /// The text the model receives.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+/// Sanitizes without applying a cap.
+#[must_use]
+pub fn prepare_sanitized_output(raw: &str) -> String {
+    ModelText::sanitized(raw).into_string()
+}
+
+/// Prepares one tool's result and reports whether the cap dropped anything.
+#[must_use]
+pub fn prepare_with_truncation(tool: &ToolName, raw: &str, limit: OutputLimit) -> PreparedModelOutput {
+    let sanitized = ModelText::sanitized(raw).into_string();
+    let capped = limit.apply_for(tool, sanitized);
+    PreparedModelOutput {
+        truncated: capped.was_truncated(),
+        text: capped.text,
+    }
+}
+
+/// A tool result cleared for the model.
+///
+/// A result is sanitized, then capped. Masking secret-shaped text was removed
+/// upstream between pin `4f9b152f` and `8f2271f8`: the model envelope carries
+/// verbatim assignments and truncation notices name byte counts only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelOutput {
+    text: String,
+    raw_bytes: usize,
+    dropped_bytes: usize,
+    was_replaced: bool,
+}
+
+impl ModelOutput {
+    /// Prepares one tool's result.
+    #[must_use]
+    pub fn prepare(tool: &ToolName, raw: &str, limit: OutputLimit) -> Self {
+        Self::from_sanitized(tool, ModelText::sanitized(raw), raw.len(), limit)
+    }
+
+    /// Prepares a result that is not known to be text.
+    ///
+    /// A tool that read a binary returns bytes no provider will accept, and the
+    /// substitution says so rather than failing the call.
+    #[must_use]
+    pub fn prepare_bytes(tool: &ToolName, raw: &[u8], limit: OutputLimit) -> Self {
+        Self::from_sanitized(tool, ModelText::from_bytes(raw), raw.len(), limit)
+    }
+
+    fn from_sanitized(tool: &ToolName, sanitized: ModelText<'_>, raw_bytes: usize, limit: OutputLimit) -> Self {
+        let was_replaced = sanitized.was_replaced();
+        let capped = limit.apply_for(tool, sanitized.into_string());
+        Self {
+            text: capped.text,
+            raw_bytes,
+            dropped_bytes: capped.dropped_bytes,
+            was_replaced,
+        }
+    }
+
+    /// What is worth remembering about this result once the text is clamped.
+    #[must_use]
+    pub fn memory(&self) -> ToolResultMemory {
+        ToolResultMemory::inline(self.raw_bytes, self.text.len(), self.was_truncated())
+    }
+
+    /// The text the model receives.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// The text the model receives, owned.
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.text
+    }
+
+    /// Size of the result before any of this ran.
+    #[must_use]
+    pub fn raw_bytes(&self) -> usize {
+        self.raw_bytes
+    }
+
+    /// Size of what the model receives.
+    #[must_use]
+    pub fn stored_bytes(&self) -> usize {
+        self.text.len()
+    }
+
+    /// Whether the cap dropped anything.
+    #[must_use]
+    pub fn was_truncated(&self) -> bool {
+        self.dropped_bytes > 0
+    }
+
+    /// Whether the result could not be sent as it was and was described instead.
+    #[must_use]
+    pub fn was_replaced(&self) -> bool {
+        self.was_replaced
+    }
+}
+
+/// Whether the model projection of `raw` is byte-identical to `raw`.
+#[must_use]
+pub fn model_projection_preserves_text(raw: &[u8]) -> bool {
+    let sanitized = ModelText::from_bytes(raw);
+    raw == sanitized.as_str().as_bytes()
+}
+
+#[cfg(test)]
+mod tests;

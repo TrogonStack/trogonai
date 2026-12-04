@@ -2,6 +2,143 @@
 
 lockfile_version = 3
 
+[[tools."aqua:cli/cli"]]
+version = "2.104.0"
+backend = "aqua:cli/cli"
+specifiers = ["2.104.0"]
+
+[tools."aqua:cli/cli"."platforms.linux-arm64"]
+checksum = "sha256:cb34cefc6f4e77b90731374a2b737516bb8f3033c6ca46aa949e5344f68069e3"
+url = "https://github.com/cli/cli/releases/download/v2.104.0/gh_2.104.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/740718938"
+provenance = "github-attestations"
+
+[tools."aqua:cli/cli"."platforms.linux-x64"]
+checksum = "sha256:98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e"
+url = "https://github.com/cli/cli/releases/download/v2.104.0/gh_2.104.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/740718892"
+provenance = "github-attestations"
+
+[tools."aqua:cli/cli"."platforms.macos-arm64"]
+checksum = "sha256:23b12706219b9892e44236f988444a24adcf29284e16b35e03ba5b863fb6eb8e"
+url = "https://github.com/cli/cli/releases/download/v2.104.0/gh_2.104.0_macOS_arm64.zip"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/740719079"
+provenance = "github-attestations"
+
+[tools."aqua:cli/cli"."platforms.macos-x64"]
+checksum = "sha256:a8c2a708dbae89dc7c05ba7b0beafc95bd8d09ab4a3505467b77d32ebf364dc6"
+url = "https://github.com/cli/cli/releases/download/v2.104.0/gh_2.104.0_macOS_amd64.zip"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/740719067"
+provenance = "github-attestations"
+
+[[tools."aqua:helm/helm"]]
+version = "3.18.6"
+backend = "aqua:helm/helm"
+specifiers = ["3.18.6"]
+
+[tools."aqua:helm/helm"."platforms.linux-arm64"]
+checksum = "sha256:5b8e00b6709caab466cbbb0bc29ee09059b8dc9417991dd04b497530e49b1737"
+url = "https://get.helm.sh/helm-v3.18.6-linux-arm64.tar.gz"
+
+[tools."aqua:helm/helm"."platforms.linux-x64"]
+checksum = "sha256:3f43c0aa57243852dd542493a0f54f1396c0bc8ec7296bbb2c01e802010819ce"
+url = "https://get.helm.sh/helm-v3.18.6-linux-amd64.tar.gz"
+
+[tools."aqua:helm/helm"."platforms.macos-arm64"]
+checksum = "sha256:48e30d236a1f334c6acb78501be5a851eaa2a267fefeb1131b6484eb2f9f30d7"
+url = "https://get.helm.sh/helm-v3.18.6-darwin-arm64.tar.gz"
+
+[tools."aqua:helm/helm"."platforms.macos-x64"]
+checksum = "sha256:80cad0470e38cf25731cdead7c32dfbeb887bc177bd6fa01e31b065722f8f06b"
+url = "https://get.helm.sh/helm-v3.18.6-darwin-amd64.tar.gz"
+
+[[tools."aqua:mikefarah/yq"]]
+version = "4.54.3"
+backend = "aqua:mikefarah/yq"
+specifiers = ["4.54.3"]
+
+[tools."aqua:mikefarah/yq"."platforms.linux-arm64"]
+checksum = "sha256:89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_arm64"
+url_api = "https://api.github.com/repos/mikefarah/yq/releases/assets/726219924"
+provenance = "cosign"
+
+[tools."aqua:mikefarah/yq"."platforms.linux-x64"]
+checksum = "sha256:129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_linux_amd64"
+url_api = "https://api.github.com/repos/mikefarah/yq/releases/assets/726219936"
+provenance = "cosign"
+
+[tools."aqua:mikefarah/yq"."platforms.macos-arm64"]
+checksum = "sha256:a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080786ec593"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_arm64"
+url_api = "https://api.github.com/repos/mikefarah/yq/releases/assets/726219940"
+provenance = "cosign"
+
+[tools."aqua:mikefarah/yq"."platforms.macos-x64"]
+checksum = "sha256:96d5105ffd693d6845c54fbd825b2d1bbdb8619e0a2ce6af95e5654e841e0984"
+url = "https://github.com/mikefarah/yq/releases/download/v4.54.3/yq_darwin_amd64"
+url_api = "https://api.github.com/repos/mikefarah/yq/releases/assets/726219934"
+provenance = "cosign"
+
+[[tools."aqua:oras-project/oras"]]
+version = "1.3.0"
+backend = "aqua:oras-project/oras"
+specifiers = ["1.3.0"]
+
+[tools."aqua:oras-project/oras"."platforms.linux-arm64"]
+checksum = "sha256:7649738b48fde10542bcc8b0e9b460ba83936c75fb5be01ee6d4443764a14352"
+checksum_source = "mise-versions"
+url = "https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/oras-project/oras/releases/assets/290827345"
+
+[tools."aqua:oras-project/oras"."platforms.linux-x64"]
+checksum = "sha256:6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64"
+checksum_source = "mise-versions"
+url = "https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/oras-project/oras/releases/assets/290827355"
+
+[tools."aqua:oras-project/oras"."platforms.macos-arm64"]
+checksum = "sha256:e10c6552c02d5a7c7eaf7170d3b6f7f094b675a98a1e0edf4d4478a909447245"
+checksum_source = "mise-versions"
+url = "https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/oras-project/oras/releases/assets/290827346"
+
+[tools."aqua:oras-project/oras"."platforms.macos-x64"]
+checksum = "sha256:82c33f7da8430ea7fa7e7bdf7721be0a0d0481e5ccb2472ea438490d5e8641a9"
+checksum_source = "mise-versions"
+url = "https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/oras-project/oras/releases/assets/290827354"
+
+[[tools."aqua:prometheus/prometheus"]]
+version = "3.15.1"
+backend = "aqua:prometheus/prometheus"
+specifiers = ["3.15.1"]
+
+[tools."aqua:prometheus/prometheus"."platforms.linux-arm64"]
+checksum = "sha256:ceb6d21493c37ca0b4513b147642797c68cf39a0f50a444d50e1e80c74f21b26"
+checksum_source = "mise-versions"
+url = "https://github.com/prometheus/prometheus/releases/download/v3.15.1/prometheus-3.15.1.linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/prometheus/prometheus/releases/assets/662697891"
+
+[tools."aqua:prometheus/prometheus"."platforms.linux-x64"]
+checksum = "sha256:6a726885328ad9efebbf36e876ce2fb6225468a71fd1e7ce3ba666d5f4d97a84"
+checksum_source = "mise-versions"
+url = "https://github.com/prometheus/prometheus/releases/download/v3.15.1/prometheus-3.15.1.linux-amd64.tar.gz"
+url_api = "https://api.github.com/repos/prometheus/prometheus/releases/assets/662697731"
+
+[tools."aqua:prometheus/prometheus"."platforms.macos-arm64"]
+checksum = "sha256:0d4d3d9837d27e4fcd0bd16d115b1b8d6732a4bf3e69107f1190d9ef653ae471"
+checksum_source = "mise-versions"
+url = "https://github.com/prometheus/prometheus/releases/download/v3.15.1/prometheus-3.15.1.darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/prometheus/prometheus/releases/assets/662695921"
+
+[tools."aqua:prometheus/prometheus"."platforms.macos-x64"]
+checksum = "sha256:c89fcb30045d8c394c9d93e96cbbee3aaf2448a48326b417e811eb4e528edf88"
+checksum_source = "mise-versions"
+url = "https://github.com/prometheus/prometheus/releases/download/v3.15.1/prometheus-3.15.1.darwin-amd64.tar.gz"
+url_api = "https://api.github.com/repos/prometheus/prometheus/releases/assets/662695728"
+
 [[tools.bazel]]
 version = "9.3.2"
 backend = "aqua:bazelbuild/bazel"
@@ -75,6 +212,11 @@ version = "6.0.1"
 backend = "cargo:cargo-dylint"
 specifiers = ["6.0.1"]
 
+[[tools."cargo:cargo-fuzz"]]
+version = "0.13.2"
+backend = "cargo:cargo-fuzz"
+specifiers = ["0.13.2"]
+
 [[tools."cargo:dylint-link"]]
 version = "6.0.1"
 backend = "cargo:dylint-link"
@@ -90,10 +232,163 @@ version = "0.9.2"
 backend = "cargo:protoc-gen-buffa-packaging"
 specifiers = ["0.9.2"]
 
-[[tools."cargo:wasm-tools"]]
-version = "1.250.0"
-backend = "cargo:wasm-tools"
-specifiers = ["1.250.0"]
+[[tools."cargo:protoc-gen-prost"]]
+version = "0.5.0"
+backend = "cargo:protoc-gen-prost"
+specifiers = ["0.5.0"]
+
+[[tools."cargo:protoc-gen-tonic"]]
+version = "0.5.0"
+backend = "cargo:protoc-gen-tonic"
+specifiers = ["0.5.0"]
+
+[[tools."github:WebAssembly/wasi-sdk"]]
+version = "30"
+backend = "github:WebAssembly/wasi-sdk"
+specifiers = ["30"]
+
+[tools."github:WebAssembly/wasi-sdk".options]
+version_prefix = "wasi-sdk-"
+
+[tools."github:WebAssembly/wasi-sdk"."platforms.linux-arm64"]
+checksum = "sha256:6f2977942308d91b0123978da3c6a0d6fce780994b3b020008c617e26764ea40"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-arm64-linux.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659789"
+
+[tools."github:WebAssembly/wasi-sdk"."platforms.linux-x64"]
+checksum = "sha256:0507679dff16814b74516cd969a9b16d2ced1347388024bc7966264648c78bfb"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-linux.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659806"
+
+[tools."github:WebAssembly/wasi-sdk"."platforms.macos-arm64"]
+checksum = "sha256:2c2ed99296857e60fd14c3f40fe226231f296409502491094704089c31a16740"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-arm64-macos.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659781"
+
+[tools."github:WebAssembly/wasi-sdk"."platforms.macos-x64"]
+checksum = "sha256:1594a0791309781bf0d0224431c3556ec4a2326b205687b659f6550d08d8b13e"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-macos.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659810"
+
+[[tools."github:bytecodealliance/wasm-tools"]]
+version = "1.261.0"
+backend = "github:bytecodealliance/wasm-tools"
+specifiers = ["1.261.0"]
+
+[tools."github:bytecodealliance/wasm-tools"."platforms.linux-arm64"]
+checksum = "sha256:6f19389a69e21c7dbd2a4e7ae72f807dc999988b48782c706c4102bad3e44487"
+url = "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.261.0/wasm-tools-1.261.0-aarch64-linux.tar.gz"
+url_api = "https://api.github.com/repos/bytecodealliance/wasm-tools/releases/assets/605825186"
+provenance = "github-attestations"
+
+[tools."github:bytecodealliance/wasm-tools"."platforms.linux-x64"]
+checksum = "sha256:ad62b2176037e93e1348cb65d6212d128ca9f097b63d155569f25215818ff7b1"
+url = "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.261.0/wasm-tools-1.261.0-x86_64-linux.tar.gz"
+url_api = "https://api.github.com/repos/bytecodealliance/wasm-tools/releases/assets/605825282"
+provenance = "github-attestations"
+
+[tools."github:bytecodealliance/wasm-tools"."platforms.macos-arm64"]
+checksum = "sha256:94c4fc9baeada6e793f0d4adeca537633b5d93e9dc6bf718be2f478f4afe0296"
+url = "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.261.0/wasm-tools-1.261.0-aarch64-macos.tar.gz"
+url_api = "https://api.github.com/repos/bytecodealliance/wasm-tools/releases/assets/605825198"
+provenance = "github-attestations"
+
+[tools."github:bytecodealliance/wasm-tools"."platforms.macos-x64"]
+checksum = "sha256:354a84ffeede30ba11f29bc72de76875a977cf43bf1c5bdc3e91e2313e8a854b"
+url = "https://github.com/bytecodealliance/wasm-tools/releases/download/v1.261.0/wasm-tools-1.261.0-x86_64-macos.tar.gz"
+url_api = "https://api.github.com/repos/bytecodealliance/wasm-tools/releases/assets/605825283"
+provenance = "github-attestations"
+
+[[tools."github:crate-ci/typos"]]
+version = "1.52.2"
+backend = "github:crate-ci/typos"
+specifiers = ["1.52.2"]
+
+[tools."github:crate-ci/typos"."platforms.linux-arm64"]
+checksum = "sha256:f2f54b567f5f4688f000f1bf85c585ee22cce3b55befc9418bcdd4c5adc16595"
+url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733786825"
+provenance = "github-attestations"
+
+[tools."github:crate-ci/typos"."platforms.linux-x64"]
+checksum = "sha256:3b13d1291281d39d01822e54035636487a7a0f228e70097899b1e33aeb0e7e93"
+url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733787189"
+provenance = "github-attestations"
+
+[tools."github:crate-ci/typos"."platforms.macos-arm64"]
+checksum = "sha256:b8e7b8b81f28cc808fd763b6d935536e15ba1ef72613bbb6d628b58a891da7ef"
+url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733789873"
+provenance = "github-attestations"
+
+[tools."github:crate-ci/typos"."platforms.macos-x64"]
+checksum = "sha256:2c1e5cd3be644005d27543d7d83a32dbba36eb285bc12678818709938a63a988"
+url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733789561"
+provenance = "github-attestations"
+
+[[tools."github:mattzcarey/everystate"]]
+version = "0.4.2"
+backend = "github:mattzcarey/everystate"
+specifiers = ["0.4.2"]
+
+[tools."github:mattzcarey/everystate"."platforms.linux-arm64"]
+checksum = "sha256:f8b6caf3cf54a403d28b736fadc0c37669d2d464cdce6c264700e53ce0c823ca"
+checksum_source = "mise-versions"
+url = "https://github.com/mattzcarey/everystate/releases/download/v0.4.2/everystate-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/mattzcarey/everystate/releases/assets/808679216"
+
+[tools."github:mattzcarey/everystate"."platforms.linux-x64"]
+checksum = "sha256:3235228424c786aff28896a7c96f3ffb3656394f67a0a0b563d59b0a5a0570a5"
+checksum_source = "mise-versions"
+url = "https://github.com/mattzcarey/everystate/releases/download/v0.4.2/everystate-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/mattzcarey/everystate/releases/assets/808679213"
+
+[tools."github:mattzcarey/everystate"."platforms.macos-arm64"]
+checksum = "sha256:9e8be01eb94b926ee52e30db17c38bf9af74148e1fabb8dc97913e8500277937"
+checksum_source = "mise-versions"
+url = "https://github.com/mattzcarey/everystate/releases/download/v0.4.2/everystate-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/mattzcarey/everystate/releases/assets/808679217"
+
+[tools."github:mattzcarey/everystate"."platforms.macos-x64"]
+checksum = "sha256:e8737148b168b3a632cc63c4f12019c91d4413beab9110fdeeb4b3b49d19ed9f"
+checksum_source = "mise-versions"
+url = "https://github.com/mattzcarey/everystate/releases/download/v0.4.2/everystate-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/mattzcarey/everystate/releases/assets/808679215"
+
+[[tools."github:nats-io/nats-server"]]
+version = "2.14.10"
+backend = "github:nats-io/nats-server"
+specifiers = ["2.14.10"]
+
+[tools."github:nats-io/nats-server"."platforms.linux-arm64"]
+checksum = "sha256:d86b596f7fb232e3ba297b5fb9d342d72af1e51feb37d9f777e54f3e02906451"
+checksum_source = "mise-versions"
+url = "https://github.com/nats-io/nats-server/releases/download/v2.14.10/nats-server-v2.14.10-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/nats-io/nats-server/releases/assets/735434687"
+
+[tools."github:nats-io/nats-server"."platforms.linux-x64"]
+checksum = "sha256:464f118a8aecf293e405514c1ab2c197a5d9209e58e36a5d05ad9577e5ee9b99"
+checksum_source = "mise-versions"
+url = "https://github.com/nats-io/nats-server/releases/download/v2.14.10/nats-server-v2.14.10-linux-amd64.tar.gz"
+url_api = "https://api.github.com/repos/nats-io/nats-server/releases/assets/735434583"
+
+[tools."github:nats-io/nats-server"."platforms.macos-arm64"]
+checksum = "sha256:b0d66c4461596cc4f09fb2a289eed19ecab6374130a108b586f46ea1a61615e8"
+checksum_source = "mise-versions"
+url = "https://github.com/nats-io/nats-server/releases/download/v2.14.10/nats-server-v2.14.10-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/nats-io/nats-server/releases/assets/735434617"
+
+[tools."github:nats-io/nats-server"."platforms.macos-x64"]
+checksum = "sha256:6f8112b3f739b351798eda9e21d242b59598bca1292685d1c8bcc5f75f2389c9"
+checksum_source = "mise-versions"
+url = "https://github.com/nats-io/nats-server/releases/download/v2.14.10/nats-server-v2.14.10-darwin-amd64.tar.gz"
+url_api = "https://api.github.com/repos/nats-io/nats-server/releases/assets/735434679"
 
 [[tools."github:open-telemetry/weaver"]]
 version = "0.24.2"
@@ -249,6 +544,7 @@ url = "https://nodejs.org/dist/v26.3.0/node-v26.3.0-darwin-x64.tar.gz"
 version = "11.5.1"
 backend = "aqua:pnpm/pnpm"
 specifiers = ["11.5.1"]
+unsupported_platforms = ["macos-x64"]
 
 [tools.pnpm."platforms.linux-arm64"]
 checksum = "sha256:6f1e9d36d12a84aafddbbd024f9e98104aa701c888f05f7df5f4149e2fe87479"
@@ -294,14 +590,14 @@ url = "https://github.com/astral-sh/python-build-standalone/releases/download/20
 provenance = "github-attestations"
 
 [[tools.rust]]
-version = "1.96.0"
+version = "1.100.1"
 backend = "core:rust"
-specifiers = ["1.96.0"]
+specifiers = ["1.100.1"]
 
 [tools.rust.options]
 components = "clippy,llvm-tools-preview,rustfmt"
 profile = "minimal"
-targets = "wasm32-unknown-unknown"
+targets = "wasm32-unknown-unknown,wasm32-wasip2"
 
 [[tools.uv]]
 version = "0.11.18"

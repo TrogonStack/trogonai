@@ -1,0 +1,101 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+//! Typed clients and service contract for Board.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        constant_outside_constants_module,
+        reason = "connectrpc-build emits RPC method specifications beside their generated bindings"
+    )
+)]
+mod generated;
+pub mod tasks;
+
+pub use generated::board;
+
+use anyhow::{Context, Result, bail, ensure};
+use connectrpc::client::{ClientConfig, HttpClient};
+use connectrpc::{Protocol, rustls};
+use http::{HeaderMap, HeaderValue, Uri, header};
+use std::sync::Arc;
+
+pub type BoardClient = board::v1::BoardServiceClient<HttpClient>;
+
+/// Connect with the host trust store. The server verifies the bearer and any requested profile.
+pub fn connect(endpoint: &str, protocol: Protocol, token: Option<&str>, profile: Option<&str>) -> Result<BoardClient> {
+    let uri = endpoint.parse::<Uri>().context("invalid Board endpoint")?;
+    ensure!(uri.authority().is_some(), "Board endpoint needs a host");
+    if token.is_some() && uri.scheme_str() == Some("http") {
+        let host = uri
+            .host()
+            .unwrap_or_default()
+            .trim_start_matches('[')
+            .trim_end_matches(']');
+        let loopback = host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback());
+        ensure!(loopback, "remote bearer authentication requires HTTPS");
+    }
+    let transport = match uri.scheme_str() {
+        Some("https") => {
+            let mut roots = rustls::RootCertStore::empty();
+            for certificate in rustls_native_certs::load_native_certs().certs {
+                roots.add(certificate)?;
+            }
+            ensure!(!roots.is_empty(), "host certificate store is empty");
+            let tls = rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            HttpClient::with_tls(Arc::new(tls))
+        }
+        Some("http") if protocol == Protocol::Grpc => HttpClient::plaintext_http2_only(),
+        Some("http") => HttpClient::plaintext(),
+        _ => bail!("Board endpoint needs an HTTP or HTTPS scheme"),
+    };
+    let mut headers = HeaderMap::new();
+    if let Some(token) = token {
+        ensure!(!token.is_empty(), "empty Board token");
+        let mut value =
+            HeaderValue::from_str(&format!("Bearer {token}")).context("invalid Board authorization metadata")?;
+        value.set_sensitive(true);
+        headers.insert(header::AUTHORIZATION, value);
+    }
+    if let Some(profile) = profile {
+        headers.insert(
+            "board-profile",
+            HeaderValue::from_str(profile).context("invalid profile metadata")?,
+        );
+    }
+    let config = ClientConfig::new(uri)
+        .with_protocol(protocol)
+        .with_default_headers(headers);
+    Ok(BoardClient::new(transport, config))
+}
+
+/// Exchange the parent credential for a profile-scoped client with an explicit permission cap.
+pub async fn as_handle(
+    parent: &BoardClient,
+    board_id: &str,
+    profile: &str,
+    can: &[board::v1::Permission],
+    ttl_seconds: u32,
+) -> Result<BoardClient> {
+    let request = board::v1::NarrowHandleRequest {
+        board_id: board_id.into(),
+        profile: profile.into(),
+        can: can.iter().copied().map(Into::into).collect(),
+        ttl_seconds,
+        ..Default::default()
+    };
+    let credential = parent.narrow_handle(request).await?.into_owned();
+    ensure!(
+        !credential.access_token.is_empty(),
+        "gateway returned an empty delegated credential"
+    );
+    connect(
+        &parent.config().base_uri().to_string(),
+        parent.config().protocol(),
+        Some(&credential.access_token),
+        None,
+    )
+}

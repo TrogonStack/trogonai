@@ -1,0 +1,16 @@
+package trogonstack:trogonai-contract@0.1.0;
+
+/// Guest export: decide whether a contract the model proposed may hold the run.
+interface approver {
+  use types.{contract};
+
+  variant decision {
+    /// The draft may hold the run.
+    approve,
+    /// The draft may not; the reason is shown to the model.
+    deny(string),
+  }
+
+  /// Reviews one draft. A trap, a timeout or a cancelled call is a refusal.
+  review: async func(draft: contract) -> decision;
+}

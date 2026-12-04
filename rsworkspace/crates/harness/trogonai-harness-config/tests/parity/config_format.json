@@ -1,0 +1,270 @@
+{
+  "unit": "config_format",
+  "generator": "cargo xtask parity-fixtures config_format; regenerate conformance fixtures rather than editing them by hand",
+  "source_commit": "d6c7b89d7fdea00c56a94fba62c228421ae067ff",
+  "source_toolchain_version": "0.16.0",
+  "cases": [
+    {
+      "function": "parsePermissionMode",
+      "input": "ask",
+      "output": "ask"
+    },
+    {
+      "function": "parsePermissionMode",
+      "input": "ASK",
+      "output": "ask"
+    },
+    {
+      "function": "parsePermissionMode",
+      "input": "auto",
+      "output": "auto"
+    },
+    {
+      "function": "parsePermissionMode",
+      "input": "yolo",
+      "output": "yolo"
+    },
+    {
+      "function": "parsePermissionMode",
+      "input": "full-access",
+      "output": "yolo"
+    },
+    {
+      "function": "parsePermissionMode",
+      "input": "full access",
+      "output": "yolo"
+    },
+    {
+      "function": "parsePermissionMode",
+      "input": "FULL ACCESS",
+      "output": "yolo"
+    },
+    {
+      "function": "parsePermissionMode",
+      "input": "nope",
+      "output_null": true
+    },
+    {
+      "function": "parsePermissionMode",
+      "input": "",
+      "output_null": true
+    },
+    {
+      "function": "parsePermissionAction",
+      "input": "allow",
+      "output": "allow"
+    },
+    {
+      "function": "parsePermissionAction",
+      "input": "ASK",
+      "output": "ask"
+    },
+    {
+      "function": "parsePermissionAction",
+      "input": "deny",
+      "output": "deny"
+    },
+    {
+      "function": "parsePermissionAction",
+      "input": "permit",
+      "output_null": true
+    },
+    {
+      "function": "parsePermissionAction",
+      "input": "",
+      "output_null": true
+    },
+    {
+      "function": "parseOverride",
+      "input": "skill_description_bytes=1024",
+      "output": "skill_description_bytes",
+      "output_bool": false,
+      "output_count": 1024
+    },
+    {
+      "function": "parseOverride",
+      "input": "skill_description_bytes=off",
+      "output": "skill_description_bytes",
+      "output_bool": true
+    },
+    {
+      "function": "parseOverride",
+      "input": "skill_description_bytes=OFF",
+      "output": "skill_description_bytes",
+      "output_bool": true
+    },
+    {
+      "function": "parseOverride",
+      "input": " skill_catalog_bytes = 16 ",
+      "output": "skill_catalog_bytes",
+      "output_bool": false,
+      "output_count": 16
+    },
+    {
+      "function": "parseOverride",
+      "input": "image_adapter_output_bytes=0",
+      "output": "image_adapter_output_bytes",
+      "output_bool": false,
+      "output_count": 0
+    },
+    {
+      "function": "parseOverride",
+      "input": "not_a_limit=1",
+      "error_name": "UnknownContextLimit"
+    },
+    {
+      "function": "parseOverride",
+      "input": "skill_description_bytes",
+      "error_name": "InvalidContextLimitOverride"
+    },
+    {
+      "function": "parseOverride",
+      "input": "skill_description_bytes=",
+      "error_name": "InvalidContextLimitOverride"
+    },
+    {
+      "function": "parseOverride",
+      "input": "=10",
+      "error_name": "InvalidContextLimitOverride"
+    },
+    {
+      "function": "parseOverride",
+      "input": "",
+      "error_name": "InvalidContextLimitOverride"
+    },
+    {
+      "function": "parseProviderId",
+      "input": "gateway",
+      "output": "gateway"
+    },
+    {
+      "function": "parseProviderId",
+      "input": "GATEWAY",
+      "output": "gateway"
+    },
+    {
+      "function": "parseProviderId",
+      "input": "codex",
+      "output": "codex"
+    },
+    {
+      "function": "parseProviderId",
+      "input": "grok",
+      "output": "grok"
+    },
+    {
+      "function": "parseProviderId",
+      "input": "local",
+      "output": "local"
+    },
+    {
+      "function": "parseProviderId",
+      "input": "Local",
+      "output": "Local"
+    },
+    {
+      "function": "parseProviderId",
+      "input": "",
+      "output_null": true
+    },
+    {
+      "function": "parseProviderId",
+      "input": "has space",
+      "output_null": true
+    },
+    {
+      "function": "parseProviderId",
+      "input": "gateway ",
+      "output_null": true
+    },
+    {
+      "function": "parseMaxAgentSteps",
+      "input": "0",
+      "output_count": 0
+    },
+    {
+      "function": "parseMaxAgentSteps",
+      "input": "50",
+      "output_count": 50
+    },
+    {
+      "function": "parseMaxAgentSteps",
+      "input": " 12 ",
+      "output_count": 12
+    },
+    {
+      "function": "parseMaxAgentSteps",
+      "input": "",
+      "output_null": true
+    },
+    {
+      "function": "parseMaxAgentSteps",
+      "input": "no",
+      "output_null": true
+    },
+    {
+      "function": "parseMaxAgentSteps",
+      "input": "-1",
+      "output_null": true
+    },
+    {
+      "function": "parseProviders",
+      "input": "{\"local\":{\"protocol\":\"openai-chat-completions\",\"base_url\":\"http://127.0.0.1:11434/v1\",\"auth\":{\"type\":\"none\"}}}",
+      "providers": [
+        {
+          "id": "local",
+          "base_url": "http://127.0.0.1:11434/v1",
+          "auth": "none"
+        }
+      ]
+    },
+    {
+      "function": "parseProviders",
+      "input": "{\"router\":{\"protocol\":\"openai-chat-completions\",\"base_url\":\"https://openrouter.ai/api/v1\",\"auth\":{\"type\":\"bearer\",\"env\":\"OPENROUTER_API_KEY\"}}}",
+      "providers": [
+        {
+          "id": "router",
+          "base_url": "https://openrouter.ai/api/v1",
+          "auth": "bearer",
+          "env": "OPENROUTER_API_KEY"
+        }
+      ]
+    },
+    {
+      "function": "parseProviders",
+      "input": "{\"local\":{\"protocol\":\"openai-chat-completions\",\"base_url\":\"http://127.0.0.1:11434/v1/\",\"auth\":{\"type\":\"none\"}}}",
+      "providers": [
+        {
+          "id": "local",
+          "base_url": "http://127.0.0.1:11434/v1",
+          "auth": "none"
+        }
+      ]
+    },
+    {
+      "function": "parseProviders",
+      "input": "{\"remote\":{\"protocol\":\"openai-chat-completions\",\"base_url\":\"http://example.com/v1\",\"auth\":{\"type\":\"none\"}}}",
+      "error_name": "InsecureBaseUrl"
+    },
+    {
+      "function": "parseProviders",
+      "input": "{\"gateway\":{\"protocol\":\"openai-chat-completions\",\"base_url\":\"http://127.0.0.1:1/v1\",\"auth\":{\"type\":\"none\"}}}",
+      "error_name": "ReservedProviderId"
+    },
+    {
+      "function": "parseProviders",
+      "input": "[]",
+      "error_name": "InvalidObject"
+    },
+    {
+      "function": "parseProviders",
+      "input": "not json",
+      "error_name": "InvalidJson"
+    },
+    {
+      "function": "parseProviders",
+      "input": "{\"local\":{\"base_url\":\"http://127.0.0.1:11434/v1\",\"auth\":{\"type\":\"none\"}}}",
+      "error_name": "MissingField"
+    }
+  ]
+}

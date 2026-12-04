@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#MISE description="Copy a crashing input into the harness fuzz crate's seeds/<target>/<name> and replay it"
+#USAGE arg "<target>" help="Fuzz target name, as in fuzz_targets/<target>.rs"
+#USAGE arg "<crash>" help="Path to the crash file from artifacts/<target>/, relative to the repository root, or a downloaded artifact"
+#USAGE arg "<name>" help="Short descriptive name for the bug, for example split-utf8-on-can"
+set -euo pipefail
+
+target="${usage_target:?}"
+crash="${usage_crash:?}"
+name="${usage_name:?}"
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+fuzz="rsworkspace/fuzz/trogonai-harness-fuzz"
+
+if [ ! -f "${fuzz}/fuzz_targets/${target}.rs" ]; then
+  echo "unknown fuzz target ${target}: ${fuzz}/fuzz_targets/${target}.rs does not exist" >&2
+  exit 1
+fi
+if [ ! -f "${crash}" ]; then
+  echo "crash file ${crash} does not exist" >&2
+  exit 1
+fi
+if ! [[ "${name}" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+  echo "name ${name} must be lowercase letters, digits, dots, dashes, or underscores" >&2
+  exit 1
+fi
+
+seed="${fuzz}/seeds/${target}/${name}"
+if [ -e "${seed}" ]; then
+  echo "${seed} already exists, pick another name" >&2
+  exit 1
+fi
+
+mkdir -p "${fuzz}/seeds/${target}"
+cp "${crash}" "${seed}"
+echo "Added ${seed}"
+
+export RUSTFLAGS="--cap-lints warn"
+
+test_filter="${target}::tests::seeds_pass_every_property"
+cargo test --locked --manifest-path "${fuzz}/Cargo.toml" --no-run
+
+if cargo test --locked --manifest-path "${fuzz}/Cargo.toml" "${test_filter}"; then
+  echo "Does not reproduce: ${test_filter} passes with ${seed}. The bug may already be fixed, or keep the seed as a regression test."
+else
+  echo "Reproduces: ${test_filter} fails with ${seed}. Fix the bug, then rerun the test to see it pass."
+fi

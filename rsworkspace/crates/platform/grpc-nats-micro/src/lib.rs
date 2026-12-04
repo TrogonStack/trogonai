@@ -32,7 +32,7 @@ pub mod status_codec;
 pub mod subject_prefix;
 pub mod subject_prefix_input;
 
-pub use binding::{EndpointBinding, ServiceBinding};
+pub use binding::{EndpointBinding, ServiceBinding, ServiceDescriptor};
 pub use content_type::ContentType;
 pub use content_type_input::ContentTypeInput;
 pub use discovery_metadata::{DiscoveryMetadata, DiscoveryMetadataError};
@@ -40,7 +40,10 @@ pub use discovery_metadata_input::DiscoveryMetadataInput;
 pub use endpoint_subject::{EndpointSubject, EndpointSubjectError};
 pub use method_name::{MethodName, MethodNameError};
 pub use method_name_input::MethodNameInput;
-pub use server::{EndpointHandler, ServeError, answer, serve};
+pub use server::{
+    AdmittedEndpoint, EndpointHandler, NamedAdmittedEndpoint, ServeError, answer, serve, serve_admitted,
+    serve_named_admitted,
+};
 pub use service_error_code::{ServiceErrorCode, ServiceErrorCodeError};
 pub use service_error_code_input::ServiceErrorCodeInput;
 pub use service_fault::ServiceFault;
@@ -51,3 +54,12 @@ pub use service_version_input::ServiceVersionInput;
 pub use status_codec::{EncodedReply, Outcome, ReplyError, ServiceError};
 pub use subject_prefix::{SubjectPrefix, SubjectPrefixError};
 pub use subject_prefix_input::SubjectPrefixInput;
+
+pub mod endpoint_admission;
+pub mod request_metadata;
+pub mod server_subject_pattern;
+pub use endpoint_admission::EndpointAdmission;
+pub use request_metadata::RequestMetadata;
+pub use server_subject_pattern::{ServerSubjectPattern, ServerSubjectPatternError};
+
+pub mod endpoint_handler;

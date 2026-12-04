@@ -91,7 +91,7 @@ where
 
     let msg = timeout(
         op_timeout,
-        nats.request_with_headers(subject.to_string(), headers, encoded.body),
+        nats.request_with_headers_and_timeout(subject.to_string(), headers, encoded.body, op_timeout),
     )
     .await
     .map_err(|_| ClientError::Timeout {

@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -137,6 +138,7 @@ def load_fixtures(suite_path):
                         "payload": case["message"],
                         "invalid": not case["valid"],
                         "violations": case.get("violations", []),
+                        "expectedViolations": case.get("expectedViolations", []),
                     }
                 )
             continue
@@ -148,12 +150,36 @@ def load_fixtures(suite_path):
             fixture["payload"] = patched_payload(
                 template["payload"], fixture.get("patch", [])
             )
-            fixture["invalid"] = bool(fixture.get("violations"))
+            fixture["invalid"] = bool(fixture.get("violations") or fixture.get("expectedViolations"))
             fixtures.append(fixture)
     names = [fixture["name"] for fixture in fixtures]
     if len(set(names)) != len(names):
         fail(f"Fixture names in {suite_path.name} must be unique.")
     return fixtures
+
+
+def violation_matches(expected, actual):
+    if expected.get("ruleId") != actual["ruleId"] or not expected.get("ruleId"):
+        return False
+    expected_path = expected.get("fieldPath")
+    actual_path = actual["fieldPath"]
+    if not isinstance(expected_path, list) or len(expected_path) != len(actual_path):
+        return False
+    return all(
+        isinstance(selector, dict)
+        and bool(selector)
+        and all(key in element and element[key] == value for key, value in selector.items())
+        for selector, element in zip(expected_path, actual_path)
+    )
+
+
+def validation_report_module():
+    spec = importlib.util.spec_from_file_location(
+        "proto_validation_report", Path(__file__).with_name("validation_report.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def main():
@@ -209,7 +235,7 @@ def main():
             [
                 buf,
                 "build",
-                str(root),
+                str(root / "proto"),
                 "--as-file-descriptor-set",
                 "--exclude-source-info",
                 "-o",
@@ -220,11 +246,11 @@ def main():
             fail(build.stderr)
         messages = descriptor_messages(json.loads(image.read_text()))
 
-        def check(fixture):
+        def parse_fixture(fixture):
             label = f"{fixture['suite']}/{fixture['name']}"
             unknown = unknown_fields(fixture["payload"], fixture["type"], messages)
             if unknown:
-                return None, [f"{label}: unknown fixture fields: {', '.join(unknown)}"]
+                return None, f"{label}: unknown fixture fields: {', '.join(unknown)}"
             command = [
                 buf,
                 "convert",
@@ -235,33 +261,61 @@ def main():
                 "--to=-#format=json",
             ]
             payload = json.dumps(fixture["payload"])
-            validated = run([*command, "--validate"], payload)
-            # Successful validation also proves parsing; retain the parse-only
-            # diagnostic when validation fails for a malformed fixture.
-            if validated.returncode:
-                parsed = run(command, payload)
-                if parsed.returncode:
-                    return None, [f"{label}: fixture cannot parse: {parsed.stderr}"]
+            parsed = run(command, payload)
+            if parsed.returncode:
+                return None, f"{label}: fixture cannot parse: {parsed.stderr}"
+            return (fixture, command, payload), None
+
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+            parsed = list(pool.map(parse_fixture, fixtures))
+        pending = []
+        for item, failure in parsed:
+            if failure:
+                failures.append(failure)
+            else:
+                pending.append(item)
+
+        reporter = validation_report_module()
+        try:
+            binary_image = reporter.binary_descriptor(buf, image, Path(directory) / "contracts.binpb")
+            reports = reporter.validate_cases(
+                binary_image,
+                [{"type": fixture["type"], "payload": fixture["payload"]} for fixture, _, _ in pending],
+                root=root,
+            )
+        except reporter.ValidationReportError as error:
+            fail(str(error))
+
+        def check(item_and_report):
+            (fixture, command, payload), report = item_and_report
+            label = f"{fixture['suite']}/{fixture['name']}"
+            if report["kind"] in ("parse_error", "runtime_error"):
+                details = {key: report[key] for key in ("stage", "code", "message") if key in report}
+                return None, [f"{label}: structured validation {report['kind']}: {json.dumps(details)}"]
             if not fixture["invalid"]:
-                if validated.returncode:
-                    return "valid", [f"{label}: valid payload rejected: {validated.stderr}"]
+                if report["kind"] == "invalid":
+                    return "valid", [f"{label}: valid payload rejected: {json.dumps(report['violations'])}"]
                 return "valid", []
-            if not validated.returncode:
+            if report["kind"] == "valid":
                 return "invalid", [f"{label}: invalid payload accepted"]
-            if not any(
-                category in validated.stderr
-                for category in ("validation error:", "validation errors:")
-            ):
-                return "invalid", [f"{label}: validation did not run: {validated.stderr}"]
-            return "invalid", [
-                f"{label}: expected {violation!r}: {validated.stderr}"
-                for violation in fixture.get("violations", [])
-                if violation not in validated.stderr
+            problems = [
+                f"{label}: expected violation {expected!r}: {json.dumps(report['violations'])}"
+                for expected in fixture.get("expectedViolations", [])
+                if not any(violation_matches(expected, actual) for actual in report["violations"])
             ]
+            # Legacy display checks stay independent of the structured semantic result.
+            if fixture.get("violations"):
+                displayed = run([*command, "--validate"], payload)
+                problems.extend(
+                    f"{label}: expected {violation!r}: {displayed.stderr}"
+                    for violation in fixture["violations"]
+                    if violation not in displayed.stderr
+                )
+            return "invalid", problems
 
         # Buf runs in separate processes; map keeps the report in fixture order.
         with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
-            for kind, problems in pool.map(check, fixtures):
+            for kind, problems in pool.map(check, zip(pending, reports)):
                 if kind == "valid":
                     valid += 1
                 elif kind == "invalid":
