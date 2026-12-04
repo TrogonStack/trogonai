@@ -124,7 +124,9 @@ impl BrokerCore {
             fallback_regions: Vec::new(),
         };
 
-        self.handle_lease_request(new_req).await
+        // The client repeats a fork with the same key, so it can be answered
+        // before a slow launch ends.
+        self.handle_repeatable_lease_request(new_req).await
     }
 
     /// Replaces the `network_policy` of an already-running lease in place. The

@@ -22,16 +22,35 @@ struct InitialLeaseQuota {
 }
 
 impl BrokerCore {
-    #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %request_key_for_log(&req), correlation_id))]
+    /// Answers a lease request once it is granted or denied, however long the
+    /// launch takes. For callers inside the broker, such as the prewarm
+    /// controller, that do not repeat a request.
     pub async fn handle_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
+        self.lease_request(req, false).await
+    }
+
+    /// Answers a lease request, or `LeaseLaunching` once a launch outlasts
+    /// `lease_acquire_wait`; the launch carries on. For callers that repeat the
+    /// request with the same key until it is granted, as the client does.
+    pub async fn handle_repeatable_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
+        self.lease_request(req, true).await
+    }
+
+    #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %request_key_for_log(&req), correlation_id))]
+    async fn lease_request(&self, req: LeaseRequest, bounded: bool) -> LeaseResponse {
         if req.operation_id.is_some() && self.operations.is_none() {
             return LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "durable operations are not enabled; the requested operation cannot fall back to an untracked create".into() });
         }
         if req.operation_id.is_some() && self.operations.is_some() {
-            let response = self.create_operation(req).await;
+            let response = self.create_operation(req, bounded).await;
             return self.with_provider_capabilities(response).await;
         }
-        let Some(core) = self.self_handle.get().and_then(std::sync::Weak::upgrade) else {
+        let Some(core) = self
+            .self_handle
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .filter(|_| bounded)
+        else {
             return self.lease_request_settled(req, CreateCtx::default()).await;
         };
         // The request runs as its own task so a slow launch can finish after

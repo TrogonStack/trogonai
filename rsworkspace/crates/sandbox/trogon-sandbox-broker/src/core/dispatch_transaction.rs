@@ -154,7 +154,9 @@ impl BrokerCore {
                 capabilities: Vec::new(),
             });
         }
-        if record.status == LeaseStatus::Pending {
+        // Only a journaled dispatch is re-sent until it settles; one that never
+        // got that far waits for its deadline, so it is not "launching".
+        if record.status == LeaseStatus::Pending && dispatch_journaled(&record) {
             return launching(record.lease_id);
         }
         LeaseResponse::Denied(LeaseError::Backend {

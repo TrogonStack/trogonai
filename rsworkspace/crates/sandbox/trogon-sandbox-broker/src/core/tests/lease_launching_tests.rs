@@ -64,7 +64,7 @@ async fn a_slow_launch_answers_still_launching_and_a_repeat_gets_the_grant() -> 
     let LeaseResponse::Denied(LeaseError::LeaseLaunching {
         lease_id,
         retry_after_ms,
-    }) = core.handle_lease_request(request.clone()).await
+    }) = core.handle_repeatable_lease_request(request.clone()).await
     else {
         return Err("a launch slower than the acquire wait answers still launching".into());
     };
@@ -74,7 +74,7 @@ async fn a_slow_launch_answers_still_launching_and_a_repeat_gets_the_grant() -> 
     );
     assert!(retry_after_ms > 0);
 
-    let repeat = core.handle_lease_request(request.clone()).await;
+    let repeat = core.handle_repeatable_lease_request(request.clone()).await;
     assert!(
         matches!(&repeat, LeaseResponse::Denied(LeaseError::LeaseLaunching { lease_id: again, .. }) if *again == lease_id),
         "a repeat while the launch runs finds the same attempt: {repeat:?}"
@@ -82,7 +82,7 @@ async fn a_slow_launch_answers_still_launching_and_a_repeat_gets_the_grant() -> 
 
     gate.add_permits(1);
     settle_to_running(&core, &lease_id).await?;
-    let LeaseResponse::Granted(granted) = core.handle_lease_request(request).await else {
+    let LeaseResponse::Granted(granted) = core.handle_repeatable_lease_request(request).await else {
         return Err("a repeat after the launch gets the grant".into());
     };
     assert_eq!(granted.lease_id, lease_id);
@@ -94,7 +94,9 @@ async fn a_slow_launch_answers_still_launching_and_a_repeat_gets_the_grant() -> 
 async fn a_launch_inside_the_acquire_wait_is_granted_directly() -> TestResult {
     let (core, gate) = bounded_core(Duration::from_secs(10))?;
     gate.add_permits(1);
-    let response = core.handle_lease_request(make_request(vec![ProviderKind::Fly])?).await;
+    let response = core
+        .handle_repeatable_lease_request(make_request(vec![ProviderKind::Fly])?)
+        .await;
     assert!(
         matches!(&response, LeaseResponse::Granted(granted) if granted.created.is_created()),
         "{response:?}"
@@ -106,7 +108,7 @@ async fn a_launch_inside_the_acquire_wait_is_granted_directly() -> TestResult {
 async fn an_untargeted_launch_is_waited_for_since_a_repeat_could_not_find_it() -> TestResult {
     let (core, gate) = bounded_core(Duration::from_millis(20))?;
     let (response, ()) = tokio::join!(
-        core.handle_lease_request(make_request(vec![ProviderKind::Mock])?),
+        core.handle_repeatable_lease_request(make_request(vec![ProviderKind::Mock])?),
         async {
             tokio::time::sleep(Duration::from_millis(200)).await;
             gate.add_permits(1);
@@ -123,23 +125,73 @@ async fn a_slow_durable_create_answers_still_launching_and_its_repeat_replays_th
     // a repeat finds.
     let request = create_with(ProviderKind::Mock, "slow-create")?;
     let LeaseResponse::Denied(LeaseError::LeaseLaunching { lease_id, .. }) =
-        core.handle_lease_request(request.clone()).await
+        core.handle_repeatable_lease_request(request.clone()).await
     else {
         return Err("a durable create slower than the acquire wait answers still launching".into());
     };
     gate.add_permits(1);
-    let mut repeat = core.handle_lease_request(request.clone()).await;
+    let mut repeat = core.handle_repeatable_lease_request(request.clone()).await;
     for _ in 0..200 {
         if !matches!(repeat, LeaseResponse::Denied(LeaseError::LeaseLaunching { .. })) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
-        repeat = core.handle_lease_request(request.clone()).await;
+        repeat = core.handle_repeatable_lease_request(request.clone()).await;
     }
     let LeaseResponse::Granted(granted) = repeat else {
         return Err(format!("the repeat replays the grant: {repeat:?}").into());
     };
     assert_eq!(granted.lease_id, lease_id);
     assert_eq!(granted.created, LeaseCreation::Existing);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_caller_inside_the_broker_waits_for_a_slow_launch() -> TestResult {
+    // The prewarm controller does not repeat a request, so it must get the
+    // grant, not "still launching".
+    let (core, gate) = bounded_core(Duration::from_millis(20))?;
+    let (response, ()) = tokio::join!(
+        core.handle_lease_request(make_request(vec![ProviderKind::Fly])?),
+        async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            gate.add_permits(1);
+        }
+    );
+    assert!(
+        matches!(&response, LeaseResponse::Granted(granted) if granted.created.is_created()),
+        "{response:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pending_attempt_with_no_journaled_dispatch_is_not_launching() -> TestResult {
+    let (core, _gate) = bounded_core(Duration::from_millis(50))?;
+    let request = make_request(vec![ProviderKind::Fly])?;
+    let LeaseResponse::Denied(LeaseError::LeaseLaunching { lease_id, .. }) =
+        core.handle_repeatable_lease_request(request.clone()).await
+    else {
+        return Err("a slow launch answers still launching".into());
+    };
+    // As if the broker stopped before journaling the dispatch: nothing will
+    // re-send it, so a repeat must not be told to keep waiting.
+    let journaled = core
+        .idempotency
+        .get_attempt(&request.tenant, &request.idempotency_key)
+        .await?
+        .ok_or("attempt missing")?;
+    let mut unsent = journaled.clone();
+    if let Some(attempt) = unsent.dispatch_attempt.as_mut() {
+        attempt.pending_dispatch = None;
+    }
+    core.idempotency
+        .replace_attempt(&request.tenant, &request.idempotency_key, &journaled, &unsent)
+        .await?;
+    let repeat = core.handle_repeatable_lease_request(request).await;
+    assert!(
+        !matches!(repeat, LeaseResponse::Denied(LeaseError::LeaseLaunching { .. })),
+        "lease {lease_id}: {repeat:?}"
+    );
     Ok(())
 }

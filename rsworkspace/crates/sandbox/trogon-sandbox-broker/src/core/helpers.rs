@@ -31,6 +31,15 @@ pub(super) fn joined(finished: Result<LeaseResponse, tokio::task::JoinError>) ->
     })
 }
 
+/// Whether `record`'s dispatch is journaled, so the reconciler re-sends it
+/// until it settles.
+pub(super) fn dispatch_journaled(record: &LeaseRecord) -> bool {
+    record
+        .dispatch_attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.pending_dispatch.is_some())
+}
+
 /// The answer for a lease whose sandbox is still launching: the caller asks
 /// again with the same key after the usual delay.
 pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {

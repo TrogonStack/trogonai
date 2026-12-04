@@ -17,7 +17,7 @@ async fn remember_grant(context: &RouteContext, tenant: TenantId, response: &Lea
 
 pub(crate) async fn lease(context: Arc<RouteContext>, request: LeaseRequest) -> LeaseResponse {
     let tenant = request.tenant.clone();
-    let response = context.broker.handle_lease_request(request).await;
+    let response = context.broker.handle_repeatable_lease_request(request).await;
     remember_grant(&context, tenant, &response).await;
     response
 }

@@ -182,7 +182,7 @@ impl BrokerCore {
 
     /// Records a create as an operation, drives it, and answers with its
     /// outcome. The same operation id again replays the first grant.
-    pub(super) async fn create_operation(&self, mut req: LeaseRequest) -> LeaseResponse {
+    pub(super) async fn create_operation(&self, mut req: LeaseRequest, bounded: bool) -> LeaseResponse {
         let (Some(operations), Some(operation_id)) = (self.operations.clone(), req.operation_id.take()) else {
             return LeaseResponse::Denied(backend("durable operations are not enabled"));
         };
@@ -216,7 +216,12 @@ impl BrokerCore {
             Ok(Begun::Created(_)) => false,
             Ok(Begun::Existing(_)) => true,
         };
-        let outcome = match self.self_handle.get().and_then(std::sync::Weak::upgrade) {
+        let outcome = match self
+            .self_handle
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .filter(|_| bounded)
+        {
             // A repeat with the same operation id rejoins the operation, so the
             // caller is answered after the acquire wait while it runs on.
             Some(core) => {

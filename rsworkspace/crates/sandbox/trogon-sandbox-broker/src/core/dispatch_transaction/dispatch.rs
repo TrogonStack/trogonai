@@ -167,7 +167,9 @@ impl BrokerCore {
         };
         let record = self.journal_pending_dispatch(record, &key, &payload).await;
         drop(_admission);
-        if let Some(journaled) = journaled {
+        if let Some(journaled) = journaled
+            && dispatch_journaled(&record)
+        {
             let _ = journaled.send(lease_id.clone());
         }
         let redrive_payload = payload.clone();
