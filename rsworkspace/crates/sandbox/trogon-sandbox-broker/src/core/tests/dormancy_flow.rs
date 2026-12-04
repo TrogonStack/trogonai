@@ -95,10 +95,6 @@ fn wake_req(tenant: &TenantId, lease_id: &LeaseId) -> WakeLeaseRequest {
     }
 }
 
-async fn stored(core: &BrokerCore, lease_id: &LeaseId) -> Result<LeaseRecord, Box<dyn Error>> {
-    Ok(core.active_leases.get(lease_id).await?.ok_or("lease record missing")?)
-}
-
 #[tokio::test]
 async fn suspend_then_wake_round_trips_at_each_level() -> TestResult {
     for (capability, level) in [
@@ -482,16 +478,6 @@ fn read_req(lease_id: &LeaseId) -> ReadFileRequest {
         path: "/etc/hostname".into(),
         as_user: None,
     }
-}
-
-async fn settle_to_running(core: &BrokerCore, lease_id: &LeaseId) -> TestResult {
-    for _ in 0..200 {
-        if stored(core, lease_id).await?.status == LeaseStatus::Running {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    Err(format!("the wake did not finish: {:?}", stored(core, lease_id).await?.status).into())
 }
 
 async fn assert_wake_on_access(core: BrokerCore, bus: Arc<DormancyBus>) -> TestResult {

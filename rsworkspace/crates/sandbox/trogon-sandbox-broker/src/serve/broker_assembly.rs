@@ -84,5 +84,6 @@ fn config(cli: &Cli) -> BrokerConfig {
         default_prewarm_cpu_cap: cli.default_prewarm_cpu_cap,
         snapshot_registry: cli.snapshot_registry.clone(),
         provider_dispatch_timeout: Duration::from_secs(cli.provider_dispatch_timeout_secs),
+        lease_acquire_wait: Duration::from_secs(cli.lease_acquire_wait_secs),
     }
 }

@@ -158,6 +158,7 @@ impl Harness {
                 default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
                 snapshot_registry: "registry.example.test".into(),
                 provider_dispatch_timeout: WAIT,
+                lease_acquire_wait: WAIT,
             },
             BrokerMetrics::new()?,
         )
