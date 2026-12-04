@@ -64,7 +64,10 @@ impl BrokerCore {
                     reason: "fork key is already bound to a host workspace".into(),
                 });
             }
-            Ok(Some(attempt)) => return self.attempt_response(attempt).await,
+            Ok(Some(attempt)) => {
+                let response = self.attempt_response(attempt).await;
+                return self.with_provider_capabilities(response).await;
+            }
             Ok(None) => (),
             Err(error) => {
                 return LeaseResponse::Denied(LeaseError::Backend {

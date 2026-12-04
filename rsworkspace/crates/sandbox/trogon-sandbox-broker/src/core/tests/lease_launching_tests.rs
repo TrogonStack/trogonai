@@ -231,3 +231,29 @@ async fn a_repeat_during_a_named_launch_keeps_the_name_and_snapshot_pin() -> Tes
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_repeat_during_a_launch_never_writes_its_pending_record_over_the_index() -> TestResult {
+    let (core, _gate) = bounded_core(Duration::from_millis(50))?;
+    let request = make_request(vec![ProviderKind::Fly])?;
+    let LeaseResponse::Denied(LeaseError::LeaseLaunching { lease_id, .. }) =
+        core.handle_repeatable_lease_request(request.clone()).await
+    else {
+        return Err("a slow launch answers still launching".into());
+    };
+    // As if the launch stored Running in the index between the repeat reading
+    // the journal and answering: the repeat must not put Pending back.
+    let mut running = core.active_leases.get(&lease_id).await?.ok_or("index record missing")?;
+    running.status = LeaseStatus::Running;
+    running.sandbox_id = "sandbox-launched".into();
+    core.active_leases.put(&running).await?;
+    let repeat = core.handle_repeatable_lease_request(request).await;
+    assert!(
+        matches!(repeat, LeaseResponse::Denied(LeaseError::LeaseLaunching { .. })),
+        "{repeat:?}"
+    );
+    let stored = core.active_leases.get(&lease_id).await?.ok_or("index record missing")?;
+    assert_eq!(stored.status, LeaseStatus::Running);
+    assert_eq!(stored.sandbox_id, "sandbox-launched");
+    Ok(())
+}

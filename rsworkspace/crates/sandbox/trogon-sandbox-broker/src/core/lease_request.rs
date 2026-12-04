@@ -94,7 +94,7 @@ impl BrokerCore {
         self.with_provider_capabilities(response).await
     }
 
-    async fn with_provider_capabilities(&self, response: LeaseResponse) -> LeaseResponse {
+    pub(super) async fn with_provider_capabilities(&self, response: LeaseResponse) -> LeaseResponse {
         match response {
             LeaseResponse::Granted(mut granted) => {
                 granted.capabilities.clear();

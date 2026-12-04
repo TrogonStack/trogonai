@@ -136,6 +136,13 @@ impl BrokerCore {
     }
 
     pub(super) async fn attempt_response(&self, record: LeaseRecord) -> LeaseResponse {
+        // Only a journaled dispatch is re-sent until it settles; one that never
+        // got that far waits for its deadline, so it is not "launching". The
+        // launch keeps the index itself, so a repeat writes nothing: a stale
+        // Pending put could land after the launch stored Running.
+        if record.status == LeaseStatus::Pending && dispatch_journaled(&record) {
+            return launching(record.lease_id);
+        }
         if let Err(error) = self.active_leases.put(&record).await {
             return LeaseResponse::Denied(LeaseError::Backend {
                 message: format!("dispatch journal index recovery failed: {error}"),
@@ -153,11 +160,6 @@ impl BrokerCore {
                 created: LeaseCreation::Existing,
                 capabilities: Vec::new(),
             });
-        }
-        // Only a journaled dispatch is re-sent until it settles; one that never
-        // got that far waits for its deadline, so it is not "launching".
-        if record.status == LeaseStatus::Pending && dispatch_journaled(&record) {
-            return launching(record.lease_id);
         }
         LeaseResponse::Denied(LeaseError::Backend {
             message: format!(
