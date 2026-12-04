@@ -1078,8 +1078,10 @@ pub trait ToolActionDescriber {
 /// The two special words are variants here and the comparison is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeniedStatusLabel {
-    /// Somebody stopped it.
+    /// Somebody stopped it before it ran.
     Cancelled,
+    /// It was stopped after it was dispatched, so it may have run.
+    Unknown,
     /// It ran and failed.
     Failed,
     /// A permission decision stopped it, under the reason given.
@@ -1092,6 +1094,7 @@ impl DeniedStatusLabel {
     pub fn text(&self) -> &str {
         match self {
             Self::Cancelled => "Cancelled",
+            Self::Unknown => "May have executed",
             Self::Failed => "Failed",
             Self::Denied(reason) => reason,
         }
@@ -1102,6 +1105,7 @@ impl DeniedStatusLabel {
     pub const fn outcome_kind(&self) -> ToolOutcomeKind {
         match self {
             Self::Cancelled => ToolOutcomeKind::Cancelled,
+            Self::Unknown => ToolOutcomeKind::Unknown,
             Self::Failed => ToolOutcomeKind::Failed,
             Self::Denied(_) => ToolOutcomeKind::Denied,
         }

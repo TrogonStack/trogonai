@@ -3,8 +3,8 @@ use crate::bindings::trogonstack::trogonai_invocation::invocation_context::{Invo
 #[cfg(any(tool_write, tool_create_folder, tool_delete_file, tool_rename_file, tool_copy_file))]
 use crate::bindings::trogonstack::trogonai_tool::types::WorkspaceRevision;
 use crate::bindings::trogonstack::trogonai_tool::types::{
-    ApprovalPolicy, CallError, CallRequest, Definition, LabelArgKind, Outcome, Presentation, WorkspaceError,
-    WorkspacePath,
+    ApprovalPolicy, CallError, CallRequest, Definition, HostConcurrency, HostEffect, HostExecutionPolicy,
+    HostReplayPolicy, LabelArgKind, Outcome, Presentation, WorkspaceError, WorkspacePath,
 };
 #[cfg(tool_rename_file)]
 use crate::bindings::trogonstack::trogonai_tool::workspace_mutate::MoveChange;
@@ -41,7 +41,14 @@ impl Guest for Component {
             available: true,
             provider_executed: false,
             runs_in_parallel: false,
-            execution_policy: None,
+            execution_policy: Some(HostExecutionPolicy {
+                effect: HostEffect::Write,
+                concurrency: HostConcurrency::Serial,
+                // A change may have landed before its result was recorded, and
+                // an edit whose new text contains its old text applies again,
+                // so a session that cannot account for a call must not repeat it.
+                replay: HostReplayPolicy::Never,
+            }),
             advertised: false,
             guidance: None,
             presentation: Presentation {

@@ -23,5 +23,12 @@ pub const INTERNAL_ERROR: i64 = -32603;
 /// `initialize` offered a protocol revision below every one the agent
 /// can settle on.
 pub const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
+/// A request's durable write was refused, or the session's journal must be
+/// reopened before it accepts more work.
+pub const REOPEN_REQUIRED: i64 = -32021;
+/// A request's durable write may have been stored, but the store could not
+/// confirm it. Sending the request again may repeat it; reopen the session
+/// to learn whether it was kept.
+pub const OUTCOME_UNKNOWN: i64 = -32023;
 /// A request was cancelled before it was carried out.
 pub const REQUEST_CANCELLED: i64 = -32800;

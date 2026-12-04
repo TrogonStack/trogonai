@@ -88,7 +88,7 @@ impl ReadToolResultTool {
                         ("handle", Property::string("The handle the preview gave.")),
                         ("start_byte", Property::integer("1-based byte offset; defaults to 1.")),
                         ("byte_count", Property::integer("Bytes to read; bounded.")),
-                        ("query", Property::string("Literal line query; ignores the range.")),
+                        ("query", Property::string("Literal line query; ignores the range. Each match shows the start_byte to read on from.")),
                     ],
                     vec!["handle"],
                 )

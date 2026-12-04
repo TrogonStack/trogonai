@@ -1,0 +1,10 @@
+pub(super) const STREAM: &str = "BOARD_SCOPED_SCHEMAS";
+pub(super) const SUBJECT_PREFIX: &str = "board.v1.scoped_schemas";
+pub(super) const MAX_SCHEMAS: usize = 500;
+pub(super) const MAX_NAME: usize = 80;
+pub(super) const MAX_VERSION: u32 = 99_999;
+pub(super) const MAX_DESCRIPTION: usize = 2_000;
+pub(super) const GIT_COMMIT: &str = "git-commit";
+pub(super) const VERCEL_DEPLOYMENT: &str = "vercel-deployment";
+pub(super) const COMMIT_SHA_PATTERN: &str = "^(?:[0-9a-f]{40}|[0-9a-f]{64})$";
+pub(super) const DEPLOYMENT_URL_PATTERN: &str = "^https://";

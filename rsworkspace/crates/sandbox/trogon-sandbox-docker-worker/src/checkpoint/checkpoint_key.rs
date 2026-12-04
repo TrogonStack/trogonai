@@ -1,8 +1,7 @@
 //! A checkpoint encryption key and how it is loaded from a key file.
 use std::path::Path;
 
-use aes_gcm::Aes256Gcm;
-use aes_gcm::aead::KeyInit;
+use aws_lc_rs::aead::{AES_256_GCM, LessSafeKey, UnboundKey};
 use hkdf::Hkdf;
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
@@ -45,11 +44,18 @@ impl CheckpointKey {
         &self.id
     }
 
-    pub(super) fn cipher(&self, salt: &[u8]) -> Aes256Gcm {
+    /// The AES-256-GCM key for the archive sealed with `salt`.
+    ///
+    /// AWS-LC rather than a pure-Rust cipher: an unoptimised build of a
+    /// generic AES-GCM took seconds per tens of megabytes, where AWS-LC's
+    /// assembly is as fast in a debug build as in a release one.
+    pub(super) fn cipher(&self, salt: &[u8]) -> LessSafeKey {
         let mut archive_key = Zeroizing::new([0u8; KEY_LEN]);
         Hkdf::<Sha256>::new(Some(salt), self.key.as_slice())
             .expand(KEY_DERIVATION_INFO, archive_key.as_mut_slice())
             .unwrap_or_else(|_| unreachable!("HKDF-SHA256 always yields {KEY_LEN} bytes"));
-        Aes256Gcm::new(&(*archive_key).into())
+        let key = UnboundKey::new(&AES_256_GCM, archive_key.as_slice())
+            .unwrap_or_else(|_| unreachable!("AES-256-GCM takes a {KEY_LEN}-byte key"));
+        LessSafeKey::new(key)
     }
 }

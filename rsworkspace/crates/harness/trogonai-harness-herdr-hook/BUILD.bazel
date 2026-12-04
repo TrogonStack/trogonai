@@ -1,5 +1,6 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
+    guest_components = {"trogonai-herdr-hook": {"allow_imports": "^\\s*import trogonstack:trogonai-hook/(types|multiplexer)@0[.]2[.]0;$"}},
     compile_data = ["//rsworkspace:wit"],
 )

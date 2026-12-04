@@ -203,6 +203,7 @@ fn production_attempt_preserves_canonical_tool_image_bytes_for_recovery() {
         turn_context: TraceContext::new(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     })
     .unwrap();
     let source = tool_images(ToolStatus::Success);

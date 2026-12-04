@@ -6,7 +6,7 @@ use crate::host_kind::{HostClassification, HostKind};
 use std::net::IpAddr;
 
 use ipnet::IpNet;
-use trogon_sandbox_contract::{AllowRange, DomainRule, DomainRuleAction, IpRange, NetworkPolicy};
+use trogon_sandbox_contract::{AllowRange, DomainRule, DomainRuleAction, EgressAllowance, IpRange, NetworkPolicy};
 use trogon_sandbox_contract::{DeniedDomain, DomainPattern, Host, Port};
 use trogon_sandbox_protocol::{denied_domain_matches, exact_denied_domain, exact_pattern, pattern_matches};
 
@@ -25,12 +25,13 @@ impl Decision {
     }
 }
 
-/// What a policy says about a destination. `Unlisted` means no rule allows
+/// What a policy says about a destination. `Allow` carries the matched
+/// domain rule's action and what let the destination through. `Unlisted` means no rule allows
 /// it and none denies it: the default deny applies unless a decider rules on
 /// it. `Deny` is final, whoever is asking.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum Ruling {
-    Allow(Option<DomainRuleAction>),
+    Allow(Option<DomainRuleAction>, Box<EgressAllowance>),
     Deny,
     Unlisted,
 }
@@ -38,7 +39,7 @@ pub enum Ruling {
 impl Ruling {
     fn default_deny(self) -> (Decision, Option<DomainRuleAction>) {
         match self {
-            Ruling::Allow(action) => (Decision::Allow, action),
+            Ruling::Allow(action, _) => (Decision::Allow, action),
             Ruling::Deny | Ruling::Unlisted => (Decision::Deny, None),
         }
     }
@@ -70,7 +71,7 @@ pub fn decide_with_action(
 /// tell a destination the policy forbids from one it simply does not list.
 pub fn rule(policy: &NetworkPolicy, sni: Option<&str>, dest_ip: IpAddr, dest_port: u16) -> Ruling {
     match policy {
-        NetworkPolicy::AllowAll => Ruling::Allow(None),
+        NetworkPolicy::AllowAll => Ruling::Allow(None, Box::new(EgressAllowance::AllowAll)),
         NetworkPolicy::DenyAll => Ruling::Deny,
         NetworkPolicy::UserDefined {
             rules,
@@ -98,7 +99,7 @@ pub fn rule(policy: &NetworkPolicy, sni: Option<&str>, dest_ip: IpAddr, dest_por
 /// deny ranges and allow ranges apply. An IP literal is decided in full here.
 pub fn decide_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Decision {
     match rule_host(policy, host, port) {
-        Ruling::Allow(_) => Decision::Allow,
+        Ruling::Allow(..) => Decision::Allow,
         Ruling::Deny => Decision::Deny,
         Ruling::Unlisted => match host.kind() {
             HostKind::Domain(_) if allows_by_address(policy, port) => Decision::Allow,
@@ -111,7 +112,7 @@ pub fn decide_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Decision {
 /// leniency for names: a name no rule lists is `Unlisted`.
 pub fn rule_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Ruling {
     match policy {
-        NetworkPolicy::AllowAll => Ruling::Allow(None),
+        NetworkPolicy::AllowAll => Ruling::Allow(None, Box::new(EgressAllowance::AllowAll)),
         NetworkPolicy::DenyAll => Ruling::Deny,
         NetworkPolicy::UserDefined {
             rules,
@@ -128,7 +129,7 @@ pub fn rule_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Ruling {
                 {
                     Ruling::Deny
                 } else if let Some(rule) = rules.iter().find(|rule| domain_matches(&rule.domain, host, port)) {
-                    Ruling::Allow(Some(rule.action.clone()))
+                    allowed_by_rule(rule)
                 } else {
                     Ruling::Unlisted
                 }
@@ -249,17 +250,25 @@ fn decide_user_defined(
     }
 
     if let Some(rule) = first_matching_rule(rules, sni_host.as_ref(), &dest_host, dest_port) {
-        return Ruling::Allow(Some(rule.action.clone()));
+        return allowed_by_rule(rule);
     }
 
-    if allow_ranges
+    match allow_ranges
         .iter()
-        .any(|range| range.allows_port(dest_port) && ip_range_contains(range.cidr(), dest_ip))
+        .find(|range| range.allows_port(dest_port) && ip_range_contains(range.cidr(), dest_ip))
     {
-        return Ruling::Allow(None);
+        Some(range) => Ruling::Allow(None, Box::new(EgressAllowance::AllowRange { range: range.clone() })),
+        None => Ruling::Unlisted,
     }
+}
 
-    Ruling::Unlisted
+fn allowed_by_rule(rule: &DomainRule) -> Ruling {
+    Ruling::Allow(
+        Some(rule.action.clone()),
+        Box::new(EgressAllowance::DomainRule {
+            domain: rule.domain.clone(),
+        }),
+    )
 }
 
 fn first_matching_rule<'a>(
@@ -335,5 +344,7 @@ pub fn domain_matches(pattern: &DomainPattern, host: &Host, port: u16) -> bool {
     pattern_matches(pattern, host, port)
 }
 
+#[cfg(test)]
+mod amended_tests;
 #[cfg(test)]
 mod tests;

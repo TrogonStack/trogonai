@@ -29,6 +29,9 @@ pub enum RequestDecideResponse {
     NeedBody {
         max: u64,
     },
+    /// Hold the request and wait for the verdict the decider sends later under the question's
+    /// [`HoldTicket`](crate::HoldTicket).
+    Hold {},
 }
 
 impl fmt::Debug for RequestDecideResponse {
@@ -51,6 +54,7 @@ impl fmt::Debug for RequestDecideResponse {
                 .field("reason", reason)
                 .finish(),
             Self::NeedBody { max } => formatter.debug_struct("NeedBody").field("max", max).finish(),
+            Self::Hold {} => formatter.write_str("Hold"),
         }
     }
 }

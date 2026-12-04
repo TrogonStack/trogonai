@@ -89,7 +89,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python cargo:cargo-deny cargo:wasm-tools github:open-telemetry/weaver github:crate-ci/typos
+          install-args: rust python cargo:cargo-deny github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:crate-ci/typos
 
       - name: Spell check
         run: mise run --skip-tools github:workflows:ci-harness:typos

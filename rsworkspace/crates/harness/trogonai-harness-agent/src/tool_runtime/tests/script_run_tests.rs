@@ -72,7 +72,11 @@ fn scripting(actions: Vec<ScriptedAction>) -> Fixtures {
 }
 
 fn call_mcp(name: &str) -> ScriptedAction {
-    ScriptedAction::Call(ToolRequest::new(name, "{}"))
+    call_mcp_with(name, "{}")
+}
+
+fn call_mcp_with(name: &str, arguments: &str) -> ScriptedAction {
+    ScriptedAction::Call(ToolRequest::new(name, arguments))
 }
 
 fn run_script(fixtures: &Fixtures) -> ToolExecutionResult {
@@ -136,7 +140,7 @@ fn an_inner_call_needing_approval_is_judged_by_the_turns_gate_and_refused() {
         vec![call_mcp("mcp__docs__list"), ScriptedAction::ReturnAnswers],
     );
     let result = run_script(&fixtures);
-    assert_eq!(result.status, ToolExecutionStatus::Success);
+    assert_eq!(result.status, ToolExecutionStatus::Failure, "its only call was refused");
     assert!(
         result
             .model_output
@@ -369,7 +373,7 @@ fn a_rerun_whose_program_asks_something_else_goes_live_from_there() {
 
     let (fixtures, counting) = counted(vec![
         call_mcp("mcp__docs__list"),
-        ScriptedAction::Call(ToolRequest::new("mcp__docs__list", r#"{"page":2}"#)),
+        call_mcp_with("mcp__docs__list", r#"{"page":2}"#),
         ScriptedAction::ReturnAnswers,
     ]);
     let again = run_recorded(&fixtures, &recorder);
@@ -423,6 +427,104 @@ fn a_script_over_its_call_budget_is_stopped() {
         "{}",
         result.model_output
     );
+}
+
+#[test]
+fn a_script_repeating_a_call_its_arguments_were_refused_for_is_stopped() {
+    let mut actions: Vec<ScriptedAction> = (0..=crate::constants::REFUSED_SHAPE_LIMIT)
+        .map(|index| call_mcp_with("mcp__docs__list", &format!(r#"{{"page":"{index}"}}"#)))
+        .collect();
+    actions.push(ScriptedAction::ReturnAnswers);
+    let mut fixtures = scripting(actions);
+    fixtures.admission = Some(Admitting(Ok(ValidationResult::Invalid(
+        "page must be a number".to_owned(),
+    ))));
+
+    let result = run_script(&fixtures);
+
+    assert_eq!(result.status, ToolExecutionStatus::Failure);
+    assert!(
+        result.model_output.starts_with(
+            "the script called mcp__docs__list with arguments shaped like ones it was refused for 2 times"
+        ),
+        "{}",
+        result.model_output
+    );
+    assert!(
+        result
+            .model_output
+            .ends_with("[mcp_run_script made 2 calls: mcp__docs__list refused, mcp__docs__list refused]"),
+        "{}",
+        result.model_output
+    );
+}
+
+#[test]
+fn refusals_are_counted_per_argument_shape() {
+    let actions = vec![
+        call_mcp_with("mcp__docs__list", r#"{"page":"1"}"#),
+        call_mcp_with("mcp__docs__list", r#"{"page":"2"}"#),
+        call_mcp_with("mcp__docs__list", r#"{"page":1}"#),
+        call_mcp_with("mcp__docs__list", r#"{"page":2}"#),
+        ScriptedAction::ReturnAnswers,
+    ];
+    let mut fixtures = scripting(actions);
+    fixtures.admission = Some(Admitting(Ok(ValidationResult::Invalid(
+        "page must be positive".to_owned(),
+    ))));
+
+    let result = run_script(&fixtures);
+
+    assert!(!result.model_output.contains("was stopped"), "{}", result.model_output);
+    assert!(
+        result.model_output.contains("[mcp_run_script made 4 calls"),
+        "{}",
+        result.model_output
+    );
+}
+
+#[test]
+fn calls_that_fail_when_they_run_are_not_counted_as_refused_arguments() {
+    let mut actions: Vec<ScriptedAction> = (0..4)
+        .map(|index| call_mcp_with("mcp__docs__list", &format!(r#"{{"page":{index}}}"#)))
+        .collect();
+    actions.push(ScriptedAction::ReturnAnswers);
+    let fixtures = scripting(actions).reaching(Ok(Some(CallResult {
+        model_output: "no such page".to_owned(),
+        status: trogonai_harness_mcp::call_result::CallStatus::ToolFailure,
+        ..CallResult::default()
+    })));
+
+    let result = run_script(&fixtures);
+
+    assert!(!result.model_output.contains("was stopped"), "{}", result.model_output);
+    assert!(
+        result.model_output.contains("[mcp_run_script made 4 calls"),
+        "{}",
+        result.model_output
+    );
+}
+
+#[test]
+fn a_script_none_of_whose_calls_ran_fails() {
+    let fixtures = scripting(vec![call_mcp("probe"), ScriptedAction::ReturnAnswers]);
+
+    let result = run_script(&fixtures);
+
+    assert_eq!(result.status, ToolExecutionStatus::Failure, "{}", result.model_output);
+}
+
+#[test]
+fn a_script_with_one_call_that_ran_succeeds_past_its_refusals() {
+    let fixtures = scripting(vec![
+        call_mcp("probe"),
+        call_mcp("mcp__docs__list"),
+        ScriptedAction::ReturnAnswers,
+    ]);
+
+    let result = run_script(&fixtures);
+
+    assert_eq!(result.status, ToolExecutionStatus::Success, "{}", result.model_output);
 }
 
 #[test]

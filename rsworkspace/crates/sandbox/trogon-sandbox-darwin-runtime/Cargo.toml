@@ -2,6 +2,7 @@
 name = "trogon-sandbox-darwin-runtime"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 description = "Supervised Darwin sandbox guests and authenticated lease control"
 
@@ -18,7 +19,7 @@ rcgen.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-aws-lc-rs = "=1.18.1"
+aws-lc-rs = { workspace = true }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs","io-util","process","time"] }
 tokio-util = { workspace = true, features = ["io"] }

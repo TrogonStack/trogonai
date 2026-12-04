@@ -334,13 +334,16 @@ their own MCP runtime.
 | `dedupePointer` | Optional JSON pointer to an identity for de-duplication. |
 
 A session takes up to eight hooks; hooks sharing a point run in order.
+`promptHooks.wakeEveryMs`, 250 to 3600000 and absent by default, has the
+host run the `wake` hooks by itself that often while the session is idle; it
+needs at least one hook at the `wake` point.
 
 | Point | Called |
 | --- | --- |
 | `turn_start` | Before a turn's first model call. |
 | `tool_result` | Before every later model call of the turn: after tool results, or after a continuation. |
 | `stop` | After the model's final answer, before the turn closes. Context found here continues the turn, at most once per turn. |
-| `wake` | When the client sends `_libtrogonai/wake`. |
+| `wake` | When the client sends `_libtrogonai/wake`, and every `wakeEveryMs` while the session is idle. |
 
 The result document is the tool result's `structuredContent`, or else its
 text content parsed as JSON. With `contextPointer`, the context is the value at
@@ -372,6 +375,18 @@ ACP lets only the client start a turn, so the answer says whether to:
 turn is under way and its own boundaries pull new context, so a client that
 still sees work waiting asks again when the turn ends. A session without a
 `wake` hook is refused with invalid request.
+
+With `wakeEveryMs`, the host notices arrivals itself. Each idle round runs
+the `wake` hooks and holds what they find, exactly as a wake does, and when
+a hook returned context it had not delivered before, the host sends the
+client one `_libtrogonai/context_pending` notification with the
+`sessionId`. The client answers it with a `session/prompt`, which delivers
+the held context. The same context returned again, an empty result and a
+failed call send nothing, so one arrival is one notification, and a hook
+whose results carry only deliveries never wakes the session for anything
+else. A request that arrives while a round runs waits for it, at most the
+hooks' `timeoutMs`. No round runs while a turn does; its own boundaries pull
+context.
 
 ### Task contracts
 

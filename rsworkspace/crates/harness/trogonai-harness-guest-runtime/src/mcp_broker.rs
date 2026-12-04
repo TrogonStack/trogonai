@@ -482,6 +482,10 @@ impl DynamicToolCatalog for WitMcpBroker {
         })
     }
 
+    async fn nearest(&self, name: &str, access: Access<'_>) -> Vec<String> {
+        trogonai_harness_mcp::runtime::nearest_tools(self, name, access).await
+    }
+
     async fn schema_for(
         &self,
         name: &str,

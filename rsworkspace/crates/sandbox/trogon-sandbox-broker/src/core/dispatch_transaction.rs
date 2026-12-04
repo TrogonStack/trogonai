@@ -33,6 +33,10 @@ pub(super) struct TargetedAdmission {
     /// Set when a durable operation drives this create: the payload is stored
     /// on it before the send so a re-drive can resend it.
     pub operation: Option<super::create_operation::OperationHandle>,
+    /// The pick of `target`'s worker, settled once the dispatch reached it.
+    pub reservation: Option<crate::worker_registry::WorkerReservation>,
+    /// Told the lease id once the attempt is journaled.
+    pub journaled: Option<tokio::sync::oneshot::Sender<LeaseId>>,
 }
 
 mod cancel;
@@ -62,9 +66,10 @@ impl BrokerCore {
             cpu: self.config.default_cpu_cap,
             wall: self.config.default_wall_cap,
             active: self.config.default_active_lease_cap,
+            prewarm_count: self.config.default_prewarm_count_cap,
+            prewarm_cpu: self.config.default_prewarm_cpu_cap,
+            snapshot: self.config.default_snapshot_caps,
             max_lease_lifetime_seconds: self.lifetime.max_lease_lifetime_seconds,
-            // Prewarm caps have no configuration yet.
-            ..QuotaLimits::built_in()
         }
     }
 
@@ -131,6 +136,13 @@ impl BrokerCore {
     }
 
     pub(super) async fn attempt_response(&self, record: LeaseRecord) -> LeaseResponse {
+        // Only a journaled dispatch is re-sent until it settles; one that never
+        // got that far waits for its deadline, so it is not "launching". The
+        // launch keeps the index itself, so a repeat writes nothing: a stale
+        // Pending put could land after the launch stored Running.
+        if record.status == LeaseStatus::Pending && dispatch_journaled(&record) {
+            return launching(record.lease_id);
+        }
         if let Err(error) = self.active_leases.put(&record).await {
             return LeaseResponse::Denied(LeaseError::Backend {
                 message: format!("dispatch journal index recovery failed: {error}"),

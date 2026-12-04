@@ -7,7 +7,7 @@ use trogonai_harness_types::contract::{
 use super::*;
 use crate::contract_gate::ActiveContract;
 
-fn held_to(attempts: u8, checker: Arc<ScriptedContractChecker>) -> RuntimeConfig {
+pub(super) fn held_to(attempts: u8, checker: Arc<ScriptedContractChecker>) -> RuntimeConfig {
     let contract = TaskContract::from_json(&format!(
         r#"{{"id": "fix", "goal": "make the tests pass", "max_attempts": {attempts},
                     "checks": [{{"id": "tests", "run": ["cargo", "test"]}}]}}"#
@@ -32,7 +32,7 @@ fn failing() -> ContractVerdict {
     }
 }
 
-fn passing() -> ContractVerdict {
+pub(super) fn passing() -> ContractVerdict {
     ContractVerdict::Met {
         passed: vec![CheckId::new("tests").unwrap()],
     }

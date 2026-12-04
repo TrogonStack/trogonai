@@ -33,6 +33,12 @@ pub const SETTINGS: &[SettingDescriptor] = &[
         kind: SettingValueKind::Boolean,
     },
     SettingDescriptor {
+        key: "project_notes",
+        legacy: None,
+        project: true,
+        kind: SettingValueKind::Boolean,
+    },
+    SettingDescriptor {
         key: "max_tool_result_bytes",
         legacy: None,
         project: true,

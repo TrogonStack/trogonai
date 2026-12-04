@@ -94,7 +94,12 @@ fn configured_cel_rules_control_ingress_and_broken_reloads_deny() {
     assert_eq!(evaluate(), Tier2Decision::Allow);
     std::fs::write(&rule, "false").unwrap();
     let deny_mtime = original_mtime + std::time::Duration::from_secs(5);
-    filetime::set_file_mtime(&rule, filetime::FileTime::from_system_time(deny_mtime)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&rule)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(deny_mtime))
+        .unwrap();
     assert_eq!(
         evaluate(),
         Tier2Decision::Deny {
@@ -103,7 +108,12 @@ fn configured_cel_rules_control_ingress_and_broken_reloads_deny() {
     );
     std::fs::write(&rule, "(broken").unwrap();
     let broken_mtime = original_mtime + std::time::Duration::from_secs(10);
-    filetime::set_file_mtime(&rule, filetime::FileTime::from_system_time(broken_mtime)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&rule)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(broken_mtime))
+        .unwrap();
     assert_eq!(
         evaluate(),
         Tier2Decision::Deny {

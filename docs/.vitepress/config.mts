@@ -3,6 +3,7 @@ import { defineConfig } from "vitepress";
 import {
   readAdrRecords,
   readGlossaryRecords,
+  linkRepositoryFiles,
   readProductAreaRecords,
   toAdrSidebarItem,
   toGlossarySidebarGroups,
@@ -28,6 +29,9 @@ export default async () => {
     cleanUrls: true,
     lastUpdated: true,
     ignoreDeadLinks: false,
+    markdown: {
+      config: (md) => linkRepositoryFiles(md, rootDir, "main"),
+    },
     head: [["link", { rel: "icon", href: `${base}brand/logo@500x500.png` }]],
     themeConfig: {
       logo: "/brand/logo@500x500.png",
@@ -36,6 +40,7 @@ export default async () => {
       },
       nav: [
         { text: "Product", activeMatch: "^/product/", items: productItems },
+        { text: "Stack", link: "/stack" },
         { text: "Releases", link: "/releases/" },
         {
           text: "Docs",
@@ -93,6 +98,17 @@ export default async () => {
                   { text: "Sandbox Client", link: "/architecture/sandbox-foundation" },
                 ],
               },
+            ],
+          },
+          {
+            text: "Board",
+            collapsed: true,
+            items: [
+              { text: "Product Overview", link: "/product/board" },
+              { text: "Architecture", link: "/architecture/board" },
+              { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
+              { text: "Package and Verify Board", link: "/how-to/board/package-and-verify" },
+              { text: "Protocol Compatibility", link: "/how-to/board/protocol-compatibility" },
             ],
           },
           {

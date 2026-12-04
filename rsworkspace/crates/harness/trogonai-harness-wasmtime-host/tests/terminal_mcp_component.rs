@@ -435,7 +435,14 @@ async fn code_mode_journey(sandbox: Arc<dyn ScriptSandbox>, approve: bool) -> an
         .expect("recorded result")
         .clone()
         .expect("the model is told how its program ended");
-    assert_eq!(result.0, ToolStatus::Success, "{result:?}");
+    // A program whose only call the person denied did nothing it was for, so it
+    // ends as a failure the turn can count.
+    let status = if approve {
+        ToolStatus::Success
+    } else {
+        ToolStatus::Error
+    };
+    assert_eq!(result.0, status, "{result:?}");
     if approve {
         assert!(result.1.contains("docs result"), "{result:?}");
         assert!(

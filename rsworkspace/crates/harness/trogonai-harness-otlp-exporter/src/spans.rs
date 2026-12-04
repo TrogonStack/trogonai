@@ -57,7 +57,7 @@ pub struct Span {
     pub status: StatusCode,
 }
 
-fn scope_attributes(scope: &Scope, attributes: &mut Vec<Attribute>) {
+pub(crate) fn scope_attributes(scope: &Scope, attributes: &mut Vec<Attribute>) {
     if let Some(session) = &scope.session {
         attributes.push(Attribute::str(names::GEN_AI_CONVERSATION_ID, session.clone()));
     }
@@ -198,6 +198,20 @@ pub fn tool_call(call: &ToolCall) -> Span {
         Attribute::str(names::GEN_AI_TOOL_CALL_ID, call.call_id.clone()),
         Attribute::str(names::GEN_AI_TOOL_TYPE, call.kind.as_str()),
     ];
+    let mut name = format!("{} {}", names::GEN_AI_OPERATION_NAME_EXECUTE_TOOL, call.tool);
+    if let Some(skill) = &call.skill {
+        // Named for the skill as the conventions' `load_skill` refinement
+        // asks, and for a resource read also for the resource, as
+        // `read_skill_resource` asks: never for the skill alone.
+        attributes.push(Attribute::str(names::GEN_AI_SKILL_NAME, skill.name.clone()));
+        name = match &skill.resource {
+            Some(resource) => {
+                attributes.push(Attribute::str(names::GEN_AI_SKILL_RESOURCE_NAME, resource.clone()));
+                format!("{name} {} {resource}", skill.name)
+            }
+            None => format!("{name} {}", skill.name),
+        };
+    }
     let error = call.outcome.error_type();
     if let Some(error) = error {
         attributes.push(Attribute::str(names::ERROR_TYPE, error));
@@ -206,7 +220,7 @@ pub fn tool_call(call: &ToolCall) -> Span {
     Span {
         position: call.span,
         trace_state: None,
-        name: format!("{} {}", names::GEN_AI_OPERATION_NAME_EXECUTE_TOOL, call.tool),
+        name,
         kind: SpanKind::Internal,
         start: call.started_at,
         end: call.started_at.saturating_add(call.duration),

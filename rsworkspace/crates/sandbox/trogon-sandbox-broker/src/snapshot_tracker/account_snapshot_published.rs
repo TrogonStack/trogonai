@@ -1,15 +1,16 @@
 use tracing::warn;
 use trogon_sandbox_contract::{SnapshotAccountingRefusal, SnapshotAccountingResponse, SnapshotPublished};
 
-use crate::quota::QuotaStore;
+use crate::quota::{QuotaStore, SnapshotCaps};
 use crate::snapshot_live::LiveSnapshotStore;
 
 pub async fn account_snapshot_published(
     live_store: &dyn LiveSnapshotStore,
     quota: &dyn QuotaStore,
     event: &SnapshotPublished,
+    caps: SnapshotCaps,
 ) -> SnapshotAccountingResponse {
-    let confirmed = match quota.confirm_snapshot_publication(event).await {
+    let confirmed = match quota.confirm_snapshot_publication(event, caps).await {
         Ok(confirmed) => confirmed,
         Err(reason) => return SnapshotAccountingResponse::Refused { reason },
     };

@@ -80,11 +80,11 @@ managed OAuth; no service may activate it based only on these authoring types.
 
 ## Configuration coverage
 
-Fixture names below identify cases in
-[`tests/proto/provider_management/fixtures`](../../tests/proto/provider_management/fixtures).
-They use synthetic identities and reserved example domains. Provider-native
-model identifiers retain their observed spelling, including aliases, namespaces,
-case and revision punctuation.
+Fixture names below identify cases in the
+`tests/proto/provider_management/fixtures` directory. They use synthetic
+identities and reserved example domains. Provider-native model identifiers
+retain their observed spelling, including aliases, namespaces, case and
+revision punctuation.
 
 | Configuration data | Message and field | Representative fixture evidence |
 | --- | --- | --- |

@@ -1,0 +1,170 @@
+use super::*;
+
+fn apply(task: &mut Task, command: TaskCommand, actor: &str, now: u64) -> Vec<TaskEvent> {
+    let events = task.decide(&command, actor, now).unwrap();
+    for event in &events {
+        task.apply(event);
+    }
+    events
+}
+
+#[test]
+fn holder_loses_lease_at_its_deadline() {
+    let lease = Lease {
+        holder: "worker".into(),
+        epoch: 1,
+        expires_at_ms: 20,
+    };
+    assert!(lease.held_by("worker", 1, 19));
+    assert!(!lease.held_by("worker", 1, 20));
+}
+
+#[test]
+fn expiry_and_renewal_are_fenced_by_attempt_and_deadline() {
+    let mut task = Task::create(BTreeSet::new());
+    apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 100);
+    assert_eq!(
+        task.decide(&TaskCommand::Claim { lease_ms: 10 }, "bea", 101),
+        Err(TaskError::InvalidState)
+    );
+    assert_eq!(
+        task.decide(&TaskCommand::Complete { epoch: 1 }, "bea", 101),
+        Err(TaskError::StaleLease)
+    );
+    apply(&mut task, TaskCommand::Renew { epoch: 1, lease_ms: 20 }, "ada", 105);
+    assert!(apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 110).is_empty());
+    assert_eq!(
+        task.decide(&TaskCommand::Complete { epoch: 1 }, "ada", 125),
+        Err(TaskError::StaleLease)
+    );
+    assert_eq!(
+        apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 125),
+        vec![TaskEvent::Expired, TaskEvent::Ready]
+    );
+    assert_eq!(
+        task.decide(
+            &TaskCommand::Block {
+                epoch: Some(1),
+                reason: "late".into()
+            },
+            "ada",
+            126
+        ),
+        Err(TaskError::StaleLease)
+    );
+    apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 130);
+    assert_eq!(task.attempts(), 2);
+    assert!(apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 140).is_empty());
+    assert_eq!(
+        task.decide(&TaskCommand::Release { epoch: 1 }, "ada", 131),
+        Err(TaskError::StaleLease)
+    );
+}
+
+#[test]
+fn failed_work_only_becomes_ready_after_explicit_reopen() {
+    let mut task = Task::create(BTreeSet::new());
+    apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 0);
+    apply(
+        &mut task,
+        TaskCommand::Fail {
+            epoch: 1,
+            reason: "compilation failed".into(),
+        },
+        "ada",
+        1,
+    );
+    assert!(apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 30).is_empty());
+    assert_eq!(task.status().as_str(), "failed");
+    assert_eq!(
+        task.decide(&TaskCommand::Claim { lease_ms: 10 }, "ada", 31),
+        Err(TaskError::InvalidState)
+    );
+    assert_eq!(
+        apply(&mut task, TaskCommand::Reopen, "ada", 32),
+        vec![TaskEvent::Reopened, TaskEvent::Ready]
+    );
+}
+
+#[test]
+fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
+    let mut task = Task::create(BTreeSet::from(["work".into()]));
+    assert_eq!(task.status(), &TaskStatus::Created);
+    apply(
+        &mut task,
+        TaskCommand::Block {
+            epoch: None,
+            reason: "holiday".into(),
+        },
+        "ada",
+        1,
+    );
+    let completed = TaskCommand::DependencyChanged {
+        dependency: "work".into(),
+        completed: true,
+    };
+    assert_eq!(apply(&mut task, completed.clone(), "reactor", 2).len(), 1);
+    assert!(apply(&mut task, completed, "reactor", 3).is_empty());
+    assert_eq!(task.status().as_str(), "blocked");
+    assert_eq!(
+        apply(&mut task, TaskCommand::Unblock, "ada", 4),
+        vec![TaskEvent::Unblocked, TaskEvent::Ready]
+    );
+    apply(
+        &mut task,
+        TaskCommand::DependencyChanged {
+            dependency: "work".into(),
+            completed: false,
+        },
+        "reactor",
+        5,
+    );
+    assert_eq!(task.status(), &TaskStatus::Created);
+}
+
+#[test]
+fn graph_rejects_unknown_and_transitively_circular_dependencies() {
+    let graph = BTreeMap::from([
+        ("a".into(), BTreeSet::from(["b".into()])),
+        ("b".into(), BTreeSet::from(["c".into()])),
+        ("c".into(), BTreeSet::new()),
+    ]);
+    assert!(validate_dependencies("d", &BTreeSet::from(["a".into()]), &graph).is_ok());
+    assert_eq!(
+        validate_dependencies("c", &BTreeSet::from(["a".into()]), &graph),
+        Err(TaskError::InvalidDependencies)
+    );
+    assert_eq!(
+        validate_dependencies("d", &BTreeSet::from(["unknown".into()]), &graph),
+        Err(TaskError::InvalidDependencies)
+    );
+}
+
+#[test]
+fn claim_candidates_prefer_assignments_preserve_age_and_limit_scan() {
+    let unassigned = Task::create(BTreeSet::new());
+    let mut assigned = unassigned.clone();
+    apply(
+        &mut assigned,
+        TaskCommand::Assign {
+            assignee: Some("ada".into()),
+        },
+        "ada",
+        0,
+    );
+    let matching = BTreeMap::from([("team".into(), "a".into())]);
+    let missing = BTreeMap::new();
+    let items = [
+        ("old", &unassigned, &matching),
+        ("skip", &assigned, &missing),
+        ("mine", &assigned, &matching),
+        ("new", &unassigned, &matching),
+        ("beyond-limit", &assigned, &matching),
+    ]
+    .map(|(thread_id, task, labels)| ReadyCandidate {
+        thread_id,
+        task,
+        labels,
+    });
+    assert_eq!(claim_candidates(items, "ada", &matching, 4), vec!["mine", "old", "new"]);
+}

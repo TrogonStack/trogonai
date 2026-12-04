@@ -5,7 +5,7 @@
 mod support;
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use trogon_sandbox_contract::{
@@ -18,7 +18,6 @@ use trogon_sandbox_subprocess_worker::isolation::{BubblewrapBackend, IsolationBa
 use trogon_sandbox_subprocess_worker::lease_proxy::LeaseProxy;
 use trogon_sandbox_subprocess_worker::proxy_env::CaCertificate;
 use trogon_sandbox_subprocess_worker::{EgressPolicy, LaunchSpec};
-use trogon_std::env::{ReadEnv, SystemEnv};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -40,28 +39,6 @@ with open("/workspace/env.txt", "w") as f:
 
 fn tools_available() -> bool {
     which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
-}
-
-fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {
-    if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
-        return Ok(PathBuf::from(path));
-    }
-    let exe = std::env::current_exe()?;
-    let profile_dir = exe.parent().and_then(Path::parent).ok_or("target profile directory")?;
-    let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
-    if !candidate.exists() {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "-p",
-                "trogon-sandbox-egress-proxy",
-                "--bin",
-                "trogon-sandbox-egress-proxyd",
-            ])
-            .status()?;
-        assert!(status.success(), "building trogon-sandbox-egress-proxyd failed");
-    }
-    Ok(candidate)
 }
 
 fn allow_loopback_policy() -> Result<NetworkPolicy, Box<dyn Error>> {
@@ -107,7 +84,7 @@ async fn the_payload_sees_the_proxy_environment_and_the_ca_read_only() -> TestRe
         return Ok(());
     }
     let ws = tempfile::tempdir()?;
-    let proxy = LeaseProxy::spawn(&proxy_binary()?, &intercepting_policy()?).await?;
+    let proxy = LeaseProxy::spawn(&support::proxy_binary()?, &intercepting_policy()?).await?;
     let environment = proxy.environment();
     let ca_bind = environment.ca_bind().ok_or("an intercepting lease has a CA")?;
     let host_ca = std::fs::read_to_string(&ca_bind.host_path)?;
@@ -122,7 +99,7 @@ async fn the_payload_sees_the_proxy_environment_and_the_ca_read_only() -> TestRe
         workspace_readonly: false,
         egress_policy: EgressPolicy::Relay(RelayEgress {
             proxy_socket: proxy.socket().to_path_buf(),
-            relay_binary: PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
+            relay_binary: support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
         }),
         extra_binds: vec![ca_bind],
         user: None,
@@ -160,7 +137,7 @@ async fn the_payload_sees_the_proxy_environment_and_the_ca_read_only() -> TestRe
 
 #[tokio::test]
 async fn a_lease_without_interception_has_no_ca() -> TestResult {
-    let proxy = LeaseProxy::spawn(&proxy_binary()?, &allow_loopback_policy()?).await?;
+    let proxy = LeaseProxy::spawn(&support::proxy_binary()?, &allow_loopback_policy()?).await?;
     assert!(proxy.environment().ca_bind().is_none());
     Ok(())
 }

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use trogon_sandbox_protocol::terminal_receipt::{TerminalQuery, TerminalReason, TerminalReceipt, TerminalTrust};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 #[path = "support/public_stack.rs"]

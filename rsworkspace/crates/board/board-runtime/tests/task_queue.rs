@@ -1,0 +1,463 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "../src/test_support.rs"]
+mod common;
+
+use async_nats::jetstream::stream;
+use board_domain::board::{AccessContext, Permission, Principal};
+use board_runtime::{
+    access::Caller,
+    tasks::{PlanNeed, PlanTask},
+};
+use futures_util::TryStreamExt;
+
+use board_domain::{
+    board::{BoardAction, BoardCommand},
+    task::TaskCommand,
+    thread::{Content, Labels, ThreadAction, ThreadCommand},
+};
+use board_runtime::{
+    Store,
+    tasks::{ClaimNext, TaskQueue},
+};
+use std::collections::BTreeSet;
+
+const BOARD: &str = "brd-01jd0000000000000000000000";
+const WORK: &str = "thr-01jd0000000000000000000001";
+const REVIEW: &str = "thr-01jd0000000000000000000002";
+
+#[tokio::test]
+async fn dependencies_wake_a_review_and_claim_redelivery_does_not_consume_it() {
+    let server = common::Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "Test".into() },
+        })
+        .await
+        .unwrap();
+    for (thread, needs) in [(WORK, BTreeSet::new()), (REVIEW, BTreeSet::from([WORK.into()]))] {
+        store
+            .thread(
+                BOARD,
+                &ThreadCommand {
+                    actor_profile: None,
+                    actor_is_workload: false,
+                    can_write_locked: false,
+                    actor: "planner".into(),
+                    thread_id: thread.into(),
+                    idempotency_key: None,
+                    action: ThreadAction::CreateTask {
+                        assignee: None,
+                        channel: "dev".into(),
+                        content: Content::default(),
+                        labels: Labels::new(),
+                        needs,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let mut claim = ClaimNext {
+        actor: "ada".into(),
+        channel: "dev".into(),
+        labels: Labels::new(),
+        lease_ms: 60_000,
+        wait_ms: 0,
+        idempotency_key: "work".into(),
+    };
+    assert_eq!(queue.claim_next(BOARD, &claim).await.unwrap().unwrap().0, WORK);
+    store
+        .thread(
+            BOARD,
+            &ThreadCommand {
+                actor_profile: None,
+                actor_is_workload: false,
+                can_write_locked: false,
+                actor: "ada".into(),
+                thread_id: WORK.into(),
+                idempotency_key: None,
+                action: ThreadAction::Task {
+                    command: TaskCommand::Complete { epoch: 1 },
+                    now_ms: crate_time(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    queue.tick(BOARD).await.unwrap();
+    assert_eq!(queue.claim_next(BOARD, &claim).await.unwrap().unwrap().0, WORK);
+    let original = queue.claim_next(BOARD, &claim).await.unwrap().unwrap().1;
+    assert_eq!(original.task.unwrap().status().as_str(), "claimed");
+    claim.idempotency_key = "review".into();
+    assert_eq!(queue.claim_next(BOARD, &claim).await.unwrap().unwrap().0, REVIEW);
+}
+
+fn crate_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+#[tokio::test]
+async fn large_labels_and_long_channel_names_span_ready_pages_without_an_oversized_kv_value() {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    js.create_stream(stream::Config {
+        name: "BOARD_EVENTS".into(),
+        subjects: vec!["board.v1.events.>".into()],
+        allow_atomic_publish: true,
+        first_sequence: Some(249),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let store = Store::open(js.clone()).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "Pages".into() },
+        })
+        .await
+        .unwrap();
+    let channel = "engineering".repeat(500);
+    let large = "v".repeat(100_000);
+    let mut ids = Vec::new();
+    for i in 0..12 {
+        let id = format!("thr-01jd{:022}", i);
+        let mut cmd = create(&id);
+        if let ThreadAction::CreateTask {
+            channel: path, labels, ..
+        } = &mut cmd.action
+        {
+            path.clone_from(&channel);
+            labels.insert("context".into(), large.clone());
+            labels.insert("queue".into(), if i >= 8 { "later" } else { "earlier" }.into());
+        }
+        store.thread(BOARD, &cmd).await.unwrap();
+        ids.push(id);
+    }
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let mut req = ClaimNext {
+        actor: "worker".into(),
+        channel,
+        labels: Labels::new(),
+        lease_ms: 60_000,
+        wait_ms: 0,
+        idempotency_key: "first".into(),
+    };
+    assert_eq!(queue.claim_next(BOARD, &req).await.unwrap().unwrap().0, ids[0]);
+    req.idempotency_key = "page-two".into();
+    req.labels.insert("queue".into(), "later".into());
+    assert_eq!(queue.claim_next(BOARD, &req).await.unwrap().unwrap().0, ids[8]);
+    let ready = js.get_key_value("board-ready-tasks").await.unwrap();
+    let mut keys = ready.keys().await.unwrap();
+    let mut page_count = 0;
+    while let Some(key) = keys.try_next().await.unwrap() {
+        assert!(key.len() < 200, "keys remain independent of the channel length");
+        if key.starts_with("v2.ready.") {
+            page_count += 1;
+            assert!(
+                ready.get(key).await.unwrap().unwrap().len() < 16 * 1024,
+                "index pages contain only bounded references"
+            );
+        }
+    }
+    assert!(page_count > 8, "sequence numbers crossed a radix page boundary");
+}
+
+#[tokio::test]
+async fn forward_plan_references_resume_in_original_input_order_and_preflight_invalid_rows() {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await.unwrap();
+    let caller = Caller {
+        profile_details: None,
+        credential_until: None,
+        can_create_board: true,
+        profile: None,
+        access: AccessContext {
+            github: None,
+            principal: Principal::Person("planner".to_owned().try_into().unwrap()),
+            groups: Default::default(),
+            role_cap: [
+                Permission::Read,
+                Permission::Post,
+                Permission::Manage,
+                Permission::Label,
+            ]
+            .into(),
+            delegated_cap: None,
+        },
+    };
+    store
+        .mutate_board(BOARD, &caller, BoardAction::Create { name: "Plans".into() })
+        .await
+        .unwrap();
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let review = PlanTask {
+        key: Some("review".into()),
+        text: "review work".into(),
+        labels: Labels::new(),
+        needs: vec![PlanNeed::Key("work".into())],
+        assignee: Some("reviewer".into()),
+    };
+    let work = PlanTask {
+        key: Some("work".into()),
+        text: "write".into(),
+        labels: Labels::new(),
+        needs: vec![],
+        assignee: None,
+    };
+    let rows = vec![review.clone(), work.clone()];
+    let ids = queue
+        .create_plan(BOARD, &caller, "dev", "p1", rows.clone())
+        .await
+        .unwrap();
+    let review_state = store.thread_state(BOARD, &ids[0]).await.unwrap();
+    let duplicate = ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        thread_id: ids[0].clone(),
+        actor: caller.actor(),
+        idempotency_key: Some(format!("board.plan.{}", ids[0])),
+        action: ThreadAction::CreateTask {
+            channel: "dev".into(),
+            content: Content {
+                markdown: review.text.clone(),
+                ..Default::default()
+            },
+            labels: review.labels.clone(),
+            needs: [ids[1].clone()].into(),
+            assignee: review.assignee.clone(),
+        },
+    };
+    assert!(matches!(
+        review_state.decide(&duplicate),
+        Err(board_domain::thread::ThreadError::AlreadyApplied { .. })
+    ));
+    assert!(
+        store
+            .write_message(BOARD, &caller, &ids[0], duplicate.idempotency_key, duplicate.action)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("reserved idempotency key")
+    );
+    let review_state = review_state.task.unwrap();
+    assert_eq!(review_state.assignee(), Some("reviewer"));
+    assert!(review_state.needs().contains(&ids[1]));
+    assert_eq!(
+        store
+            .thread_state(BOARD, &ids[1])
+            .await
+            .unwrap()
+            .task
+            .unwrap()
+            .status()
+            .as_str(),
+        "ready"
+    );
+    let before = js
+        .get_stream("BOARD_EVENTS")
+        .await
+        .unwrap()
+        .info()
+        .await
+        .unwrap()
+        .state
+        .messages;
+    assert_eq!(queue.create_plan(BOARD, &caller, "dev", "p1", rows).await.unwrap(), ids);
+    let mut invalid = review;
+    invalid.labels.insert("board.reserved".into(), "no".into());
+    assert!(
+        queue
+            .create_plan(BOARD, &caller, "dev", "p2", vec![work, invalid])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        js.get_stream("BOARD_EVENTS")
+            .await
+            .unwrap()
+            .info()
+            .await
+            .unwrap()
+            .state
+            .messages,
+        before
+    );
+}
+
+fn create(id: &str) -> ThreadCommand {
+    ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        actor: "planner".into(),
+        thread_id: id.into(),
+        idempotency_key: Some(id.into()),
+        action: ThreadAction::CreateTask {
+            assignee: None,
+            channel: "dev".into(),
+            content: Content::default(),
+            labels: Labels::new(),
+            needs: Default::default(),
+        },
+    }
+}
+
+fn set_needs(id: &str, need: &str) -> ThreadCommand {
+    ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        actor: "planner".into(),
+        thread_id: id.into(),
+        idempotency_key: Some(format!("{id}.{need}")),
+        action: ThreadAction::Task {
+            now_ms: 0,
+            command: TaskCommand::SetNeeds {
+                needs: BTreeSet::from([need.into()]),
+                completed: Default::default(),
+            },
+        },
+    }
+}
+
+#[tokio::test]
+async fn concurrent_dependency_commands_cannot_create_a_cycle() {
+    let server = common::Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "Graph".into() },
+        })
+        .await
+        .unwrap();
+    store.thread(BOARD, &create(WORK)).await.unwrap();
+    store.thread(BOARD, &create(REVIEW)).await.unwrap();
+    let a = set_needs(WORK, REVIEW);
+    let b = set_needs(REVIEW, WORK);
+    let (first, second) = tokio::join!(store.thread(BOARD, &a), store.thread(BOARD, &b));
+    assert_ne!(first.is_ok(), second.is_ok());
+    let work = store.thread_state(BOARD, WORK).await.unwrap().task.unwrap();
+    let review = store.thread_state(BOARD, REVIEW).await.unwrap().task.unwrap();
+    assert_ne!(work.needs().contains(REVIEW), review.needs().contains(WORK));
+}
+
+#[tokio::test]
+async fn next_graph_writer_recovers_an_interrupted_accepted_intent() {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create {
+                name: "Recovery".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let first = store.thread(BOARD, &create(WORK)).await.unwrap();
+    store.thread(BOARD, &create(REVIEW)).await.unwrap();
+    let graph = js.get_key_value("board-task-needs").await.unwrap();
+    graph
+        .put(
+            format!("graph.{BOARD}"),
+            serde_json::to_vec(&serde_json::json!({
+                "command":set_needs(WORK,REVIEW),"expected":first.stream_position.as_u64()
+            }))
+            .unwrap()
+            .into(),
+        )
+        .await
+        .unwrap();
+    assert!(store.thread(BOARD, &set_needs(REVIEW, WORK)).await.is_err());
+    assert!(
+        store
+            .thread_state(BOARD, WORK)
+            .await
+            .unwrap()
+            .task
+            .unwrap()
+            .needs()
+            .contains(REVIEW)
+    );
+    let queue = TaskQueue::open(&store).await.unwrap();
+    assert!(
+        queue
+            .validate_needs(BOARD, REVIEW, &BTreeSet::from([WORK.into()]))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn expired_lease_becomes_claimable_without_a_message_from_the_old_worker() {
+    let server = common::Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "Leases".into() },
+        })
+        .await
+        .unwrap();
+    store
+        .thread(
+            BOARD,
+            &ThreadCommand {
+                actor_profile: None,
+                actor_is_workload: false,
+                can_write_locked: false,
+                actor: "planner".into(),
+                thread_id: WORK.into(),
+                idempotency_key: None,
+                action: ThreadAction::CreateTask {
+                    assignee: None,
+                    channel: "dev".into(),
+                    content: Content::default(),
+                    labels: Labels::new(),
+                    needs: Default::default(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .thread(
+            BOARD,
+            &ThreadCommand {
+                actor_profile: None,
+                actor_is_workload: false,
+                can_write_locked: false,
+                actor: "old".into(),
+                thread_id: WORK.into(),
+                idempotency_key: None,
+                action: ThreadAction::Task {
+                    command: TaskCommand::Claim { lease_ms: 100 },
+                    now_ms: 1,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let req = ClaimNext {
+        actor: "new".into(),
+        channel: "dev".into(),
+        labels: Labels::new(),
+        lease_ms: 60_000,
+        wait_ms: 0,
+        idempotency_key: "new".into(),
+    };
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let (_, state) = queue.claim_next(BOARD, &req).await.unwrap().unwrap();
+    assert_eq!(state.task.unwrap().attempts(), 2);
+}

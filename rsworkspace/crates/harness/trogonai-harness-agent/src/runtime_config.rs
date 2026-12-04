@@ -251,6 +251,10 @@ pub struct RuntimeConfig {
     /// Whether a final answer that ends tool work goes back to the model for a
     /// check against the request, for a run nobody is watching.
     pub finish_review: bool,
+    /// The notes the agent keeps for later sessions, when it keeps any: each
+    /// turn is shown them and asked to update them before a turn that changed
+    /// files ends.
+    pub project_notes: Option<crate::project_notes::ProjectNotes>,
     /// The project, when the run has one.
     pub workspace_root: Option<WorkspaceRoot>,
     /// The directories this run may reach, when the run is scoped.
@@ -263,6 +267,8 @@ pub struct RuntimeConfig {
     pub subagent: Option<NonZeroU64>,
     /// The byte ceilings in force for gathered context.
     pub context_limits: ContextLimits,
+    /// When the run stops, for a run with a time limit the model is told about.
+    pub run_clock: Option<crate::run_clock::RunClock>,
     /// The task contract this run is held to, read on every step so a contract
     /// activated or tightened mid-turn governs the rest of it.
     pub contract: crate::contract_gate::ContractSlot,
@@ -283,12 +289,14 @@ impl RuntimeConfig {
             recovery_pause: None,
             review_enabled: false,
             finish_review: false,
+            project_notes: None,
             workspace_root: None,
             access_scope: None,
             authority: RootAuthority::root(),
             tool_result_dir: None,
             subagent: None,
             context_limits: ContextLimits::default(),
+            run_clock: None,
             contract: crate::contract_gate::ContractSlot::default(),
         }
     }

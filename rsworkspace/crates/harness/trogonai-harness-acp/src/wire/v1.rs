@@ -325,9 +325,10 @@ pub fn initialize_response(app_version: &str, image_prompts: bool, methods: Sess
 /// The answer to a prompt: why it stopped, and whichever usage halves the
 /// provider reported when it reported any.
 ///
-/// The counts ride in `_meta.trogonai.usage`. ACP v1 has no usage member on
-/// this reply, forbids adding one at its root, and its draft of one is not
-/// settled enough to build on.
+/// The counts ride in ACP's draft `usage` member when the provider reported
+/// both halves it requires, which is what clients such as Zed and T3 Code
+/// read, and always in `_meta.trogonai.usage`, which also keeps a partial
+/// report the draft member cannot hold.
 #[must_use]
 pub(crate) fn prompt_response(reason: StopReason, usage: Option<ProviderUsage>) -> String {
     let reason = quoted(stop_reason_wire_name(reason));
@@ -335,31 +336,64 @@ pub(crate) fn prompt_response(reason: StopReason, usage: Option<ProviderUsage>) 
         return format!("{{\"stopReason\":{reason}}}");
     };
     format!(
-        "{{\"stopReason\":{reason},\"_meta\":{{\"trogonai\":{{\"usage\":{}}}}}}}",
+        "{{\"stopReason\":{reason}{},\"_meta\":{{\"trogonai\":{{\"usage\":{}}}}}}}",
+        spec_usage_member(usage),
         usage_value(usage)
     )
+}
+
+/// The `,"usage":{...}` member ACP's draft (`unstable_end_turn_token_usage`)
+/// puts on a turn's end in every revision, or nothing when the provider left
+/// out the input or output count the draft requires: a missing count is not a
+/// zero.
+///
+/// The draft's total is the sum of its token types, so its `inputTokens` is
+/// the uncached prompt alone, beside the cache counts, as the reference ACP
+/// agents send it. The runtime's input count holds the whole prompt, cached
+/// or not, so the cache counts come off it here and the total is the
+/// runtime's input plus output. Thought tokens stay a part of the output, as
+/// the runtime and those agents both count them.
+pub(super) fn spec_usage_member(usage: ProviderUsage) -> String {
+    let (Some(input), Some(output)) = (usage.input_tokens, usage.output_tokens) else {
+        return String::new();
+    };
+    let uncached = input
+        .saturating_sub(usage.cache_read_tokens.unwrap_or(0))
+        .saturating_sub(usage.cache_write_tokens.unwrap_or(0));
+    let counts = counts_object(&[
+        ("totalTokens", Some(input.saturating_add(output))),
+        ("inputTokens", Some(uncached)),
+        ("outputTokens", Some(output)),
+        ("thoughtTokens", usage.reasoning_tokens),
+        ("cachedReadTokens", usage.cache_read_tokens),
+        ("cachedWriteTokens", usage.cache_write_tokens),
+    ]);
+    format!(",\"usage\":{counts}")
 }
 
 /// Whichever usage halves the provider reported, as the JSON object every
 /// revision carries under its own `_meta` key. A half it did not report is
 /// left out rather than written as zero.
 pub(super) fn usage_value(usage: ProviderUsage) -> String {
-    let mut out = String::from("{");
-    let mut first = true;
-    for (name, value) in [
+    counts_object(&[
         ("inputTokens", usage.input_tokens),
         ("outputTokens", usage.output_tokens),
         ("cacheReadTokens", usage.cache_read_tokens),
         ("cacheWriteTokens", usage.cache_write_tokens),
         ("reasoningTokens", usage.reasoning_tokens),
-    ] {
+    ])
+}
+
+/// A JSON object of the named counts that are present, in order.
+fn counts_object(counts: &[(&str, Option<u64>)]) -> String {
+    let mut out = String::from("{");
+    for &(name, value) in counts {
         let Some(value) = value else {
             continue;
         };
-        if !first {
+        if out.len() > 1 {
             out.push(',');
         }
-        first = false;
         out.push_str(&quoted(name));
         let _ = write!(out, ":{value}");
     }

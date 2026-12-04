@@ -35,7 +35,10 @@ mod constants;
 pub use constants::{
     FULL_READ_CHUNK_BYTES, LARGE_RESULT_THRESHOLD_BYTES, MAX_RESULT_FRAME_BYTES, PREVIEW_BYTES, STORED_TEXT_MAX_BYTES,
 };
-use constants::{RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL, WRITE_CANNOT_FAIL};
+use constants::{
+    READ_INLINE_THRESHOLD_BYTES, READ_TOOL, RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL,
+    WRITE_CANNOT_FAIL,
+};
 
 /// Text that could not name a stored result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -119,6 +122,9 @@ pub enum PreparedResult {
 /// `store_available` is whether there is anywhere to put a large result. With
 /// nowhere to put one, even a large result is capped and kept, because a
 /// truncated result the model can read beats a handle nothing can resolve.
+///
+/// A file the model asked to read stays inline up to a higher threshold than
+/// other results; see [`READ_INLINE_THRESHOLD_BYTES`].
 #[must_use]
 pub fn prepare(
     store_available: bool,
@@ -129,7 +135,7 @@ pub fn prepare(
     inline_cap: usize,
 ) -> PreparedResult {
     if store_available {
-        if output_bytes > LARGE_RESULT_THRESHOLD_BYTES || durable_output.len() > inline_cap {
+        if output_bytes > inline_threshold(tool_name) || durable_output.len() > inline_cap {
             return stored_result(tool_call_id, tool_name, output_bytes, durable_output, inline_cap);
         }
         return externally_backed_inline_result(tool_call_id, tool_name, output_bytes, durable_output);
@@ -139,6 +145,15 @@ pub fn prepare(
     PreparedResult::Inline {
         memory: ToolResultMemory::inline(output_bytes, durable_output.len(), truncated),
         model_output,
+    }
+}
+
+/// Above how many bytes this tool's result is filed out of line.
+fn inline_threshold(tool_name: &str) -> usize {
+    if tool_name == READ_TOOL {
+        READ_INLINE_THRESHOLD_BYTES
+    } else {
+        LARGE_RESULT_THRESHOLD_BYTES
     }
 }
 
@@ -548,7 +563,8 @@ pub async fn read_for_replay(
     Ok(text)
 }
 
-/// Every line of a stored result that carries `query`, numbered.
+/// Every line of a stored result that carries `query`, numbered and with the
+/// `start_byte` a read of the text from that line on would take.
 ///
 /// The query is literal text, not a pattern, and the answer stops at fifty
 /// lines or at the byte ceiling, including framing and continuation details.
@@ -583,24 +599,24 @@ pub async fn search_by_query(
     let mut line_start = 0usize;
     let mut continuation = None;
     for (index, line) in text.split('\n').enumerate() {
-        let start = line_start;
+        let start_byte = line_start + 1;
         line_start += line.len() + 1;
         if !line.contains(trimmed) {
             continue;
         }
         if matches >= SEARCH_MATCH_LIMIT {
-            continuation = Some(start + 1);
+            continuation = Some(start_byte);
             break;
         }
         matches += 1;
-        let label = format!("{}|", index + 1);
+        let label = format!("{}|start_byte={start_byte}|", index + 1);
         let room = content_limit.saturating_sub(out.len());
         if label.len() + line.len() + 1 > room {
             let end = backward_boundary(line, room.saturating_sub(label.len() + 1));
             if end > 0 {
                 writeln!(out, "{label}{}", &line[..end]).expect(WRITE_CANNOT_FAIL);
             }
-            continuation = Some(start + end + 1);
+            continuation = Some(start_byte + end);
             break;
         }
         writeln!(out, "{label}{line}").expect(WRITE_CANNOT_FAIL);

@@ -315,7 +315,7 @@ pub fn become_shepherd_and_hand_off() -> Box<dyn ForegroundChild> {
     let command = if let Ok(args) = std::env::var(super::terminal_acceptance::ARGS_ENV) {
         super::terminal_acceptance::isolated_command(&args)
     } else {
-        Command::new(super::terminal_acceptance::AGENT_BINARY).arg("tui")
+        Command::new(super::terminal_acceptance::agent_binary()).arg("tui")
     };
     let outcome = run_launcher_tail(TerminalSize::new(24, 80), command);
     let child = match outcome {

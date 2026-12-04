@@ -780,12 +780,16 @@ pub async fn run_with_permission_dispatch(
         recovery_pause: None,
         review_enabled: false,
         finish_review: false,
+        project_notes: None,
         workspace_root: context.config().workspace_root.clone(),
         access_scope: context.config().access_scope.clone(),
         authority,
         tool_result_dir: None,
         subagent: Some(subagent_ordinal),
         context_limits: context.config().context_limits,
+        // A child is not handed the run's time limit: the turn that delegated
+        // to it is the one told when to stop.
+        run_clock: None,
         // A child is held to a contract only when one is handed to it, which
         // the subagent request cannot do yet.
         contract: crate::contract_gate::ContractSlot::default(),

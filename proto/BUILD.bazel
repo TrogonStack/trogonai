@@ -36,6 +36,30 @@ genrule(
     visibility = ["//rsworkspace/wasm-components/trogon-schedules-decider:__pkg__"],
 )
 
+genrule(
+    name = "board_descriptor_set",
+    srcs = [
+        "board/v1/board.proto",
+        ":buf.lock",
+        ":buf.yaml",
+        ":buf_cache",
+    ],
+    outs = ["board.binpb"],
+    cmd = "work=$$(mktemp -d) && trap 'rm -rf \"$$work\"' EXIT && " +
+          "TEST_TMPDIR=$$work $(execpath buf_test.sh) $(execpath //.config/bazel:buf) " +
+          "$(execpath :buf_cache) board-descriptor $$PWD/$@ -- " +
+          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpath board/v1/board.proto)",
+    tools = [
+        "buf_test.sh",
+        "//.config/bazel:buf",
+    ],
+    visibility = [
+        "//rsworkspace/crates/board/board-client:__pkg__",
+        "//rsworkspace/crates/board/board-mcp:__pkg__",
+        "//rsworkspace/crates/board/board-server:__pkg__",
+    ],
+)
+
 # The registry modules pinned in buf.lock. Fetching them is the only step that
 # needs the network; the tests below run offline from this archive.
 genrule(
@@ -122,8 +146,8 @@ sh_test(
     ],
     data = _WORKSPACE + [
         ":buf_cache",
-        "//.config/buf:buf.gen.yaml",
         "//.config/bazel:buf",
+        "//.config/buf:buf.gen.yaml",
         "//%s:Cargo.toml" % _TROGONAI_PROTO,
         "//%s:generated" % _TROGONAI_PROTO,
         "//rsworkspace:rustfmt.toml",
@@ -160,8 +184,8 @@ sh_test(
     ],
     data = _WORKSPACE + [
         ":buf_cache",
-        "//.config/buf:buf.session.gen.yaml",
         "//.config/bazel:buf",
+        "//.config/buf:buf.session.gen.yaml",
         "//%s:Cargo.toml" % _TROGONAI_PROTO,
         "//%s:session_generated" % _TROGONAI_PROTO,
         "//rsworkspace:rustfmt.toml",

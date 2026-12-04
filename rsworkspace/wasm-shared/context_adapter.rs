@@ -8,6 +8,9 @@ use trogonai_harness_agent::context_contract::{
     ContextDelivery, ContextDeliveryError, ContextOmissionInput, ContextProvider, ContextTurnId, InitialContextInput,
     Interactivity, LaterContextInput, OmissionReason, ProviderContext, StaticContextInput, TransientContextInput,
 };
+use trogonai_harness_agent::context_rule_report::{
+    ContextRuleAction, ContextRuleOmission, ContextRuleReport, ContextRuleScope,
+};
 use trogonai_harness_agent::runtime_context::{
     STALE_SHELL_HANDLES_CONTEXT, append_focused_verification_context, append_workspace_access_context,
     permission_mode_context,
@@ -105,7 +108,11 @@ impl WitContextProvider {
         };
         if !source_stamps.is_empty()
             && source_stamps.iter().all(|stamp| delivered_revisions.contains(stamp))
-            && batch.omissions.is_empty()
+            // Total-limit drops are recorded for telemetry only.
+            && batch
+                .omissions
+                .iter()
+                .all(|omission| omission.reason == wit::OmissionReason::TotalLimit)
         {
             batch.model_context = None;
             batch.included.clear();
@@ -127,6 +134,7 @@ impl WitContextProvider {
                 acknowledged: false,
             },
         );
+        let rule_reports = rule_reports(&batch, delivered_revisions);
         ProviderContext {
             unavailable_sources,
             source_stamps,
@@ -139,8 +147,66 @@ impl WitContextProvider {
                 .collect(),
             notices: batch.notices,
             delivery: Some(ContextDelivery::new(turn, sequence)),
+            rule_reports,
         }
     }
+}
+
+/// What became of each instruction file in `batch`, named by the host's safe
+/// label, never a native path. A file the turn was already shown at this
+/// revision is not reported again.
+fn rule_reports(
+    batch: &wit::InstructionBatch,
+    delivered_revisions: &[trogonai_harness_types::context_note::ContextSourceStamp],
+) -> Vec<ContextRuleReport> {
+    let mut reports: Vec<ContextRuleReport> = batch
+        .included
+        .iter()
+        .filter(|included| {
+            !delivered_revisions.iter().any(|stamp| {
+                stamp.source == included.source.id
+                    && stamp.revision.as_bytes()[..] == included.content_revision.value[..]
+            })
+        })
+        .map(|included| {
+            let bytes = included.included_bytes;
+            let revision = trogonai_harness_types::hex::encode(&included.content_revision.value);
+            let observed_bytes = batch
+                .truncations
+                .iter()
+                .find(|cut| cut.source.id == included.source.id)
+                .map(|cut| cut.observed_bytes);
+            let action = ContextRuleAction::shown(bytes, revision, observed_bytes);
+            ContextRuleReport {
+                source: included.source.id.clone(),
+                path: included.source.label.clone(),
+                scope: Some(match included.scope {
+                    wit::InstructionScope::Global => ContextRuleScope::Global,
+                    wit::InstructionScope::Ancestor(_) => ContextRuleScope::Ancestor,
+                    wit::InstructionScope::Workspace => ContextRuleScope::Workspace,
+                    wit::InstructionScope::Subtree(_) => ContextRuleScope::Subtree,
+                }),
+                action,
+            }
+        })
+        .collect();
+    reports.extend(batch.omissions.iter().map(|omission| ContextRuleReport {
+        source: omission.source.id.clone(),
+        path: omission.source.label.clone(),
+        scope: None,
+        action: ContextRuleAction::Omitted(match omission.reason {
+            wit::OmissionReason::HomeUnavailable => ContextRuleOmission::HomeUnavailable,
+            wit::OmissionReason::WorkspaceOutsideHome => ContextRuleOmission::HomeOutsideWorkspace,
+            wit::OmissionReason::UnsafeTarget => ContextRuleOmission::UnsafeTarget,
+            wit::OmissionReason::Unreadable => ContextRuleOmission::Unreadable,
+            wit::OmissionReason::Oversized => ContextRuleOmission::Oversized,
+            wit::OmissionReason::NonRegular => ContextRuleOmission::NonRegular,
+            wit::OmissionReason::Symlink => ContextRuleOmission::Symlink,
+            wit::OmissionReason::SelectionCap => ContextRuleOmission::SelectionCap,
+            wit::OmissionReason::TotalLimit => ContextRuleOmission::TotalLimit,
+        }),
+    }));
+    reports
 }
 
 #[async_trait]
@@ -400,3 +466,7 @@ fn unavailable_turn_fragment(workspace_root: &Path, clock: &dyn Clock) -> String
         trogonai_harness_agent::turn_context::today_utc(clock),
     )
 }
+
+#[cfg(test)]
+#[path = "context_adapter_tests.rs"]
+mod tests;

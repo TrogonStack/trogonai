@@ -75,7 +75,8 @@ use crate::snapshot_location::{SnapshotManifestProbe, locate_snapshot_repository
 use crate::snapshot_tag::{SnapshotTagStore, SnapshotTagStoreError};
 use crate::usage_store::{InMemoryLeaseUsageStore, LeaseUsageStore, UsageEntry};
 use crate::worker_registry::{
-    ProviderSelection, ProviderSelectionError, WorkerRegistry, WorkerSelectionConstraints, select_provider_in_regions,
+    ProviderSelection, ProviderSelectionError, WorkerRegistry, WorkerReservation, WorkerReservations,
+    WorkerSelectionConstraints, select_provider_in_regions,
 };
 use trogon_sandbox_contract::WorkspaceSource;
 use trogon_sandbox_oci::ImageReadiness;
@@ -96,7 +97,7 @@ mod in_memory_snapshot_kv_reader;
 mod in_memory_snapshot_tag_history_reader;
 mod jetstream_snapshot_tag_history_reader;
 mod lifetime_policy;
-mod lock;
+pub(crate) mod lock;
 mod nats_kv_snapshot_kv_reader;
 mod noop_snapshot_kv_reader;
 mod noop_snapshot_tag_history_reader;
@@ -136,10 +137,10 @@ use self::constants::{
     PURGE_TAG_DELETE_BACKOFF, SANDBOX_READY_POLL_INTERVAL, SNAPSHOT_TAG_MUTATION_MAX_RETRIES,
 };
 use self::helpers::{
-    announcement, backend, build_dispatch_payload, decode_dispatch_reply, elapsed_at_least, freeze_settle_backoff,
-    is_no_responders, is_request_timeout, launch_lost, lease_summary, lost_launch_reply, native_for_provider,
-    region_order, retired_launch_reply, run_command_dispatch_timeout, substrate_unsupported_spec_reason,
-    unkept_launch_reply, validate_regions, validate_spec,
+    announcement, backend, build_dispatch_payload, decode_dispatch_reply, dispatch_journaled, elapsed_at_least,
+    freeze_settle_backoff, is_no_responders, is_request_timeout, joined, launch_lost, launching, lease_summary,
+    lost_launch_reply, native_for_provider, region_order, retired_launch_reply, run_command_dispatch_timeout,
+    substrate_unsupported_spec_reason, unkept_launch_reply, validate_regions, validate_spec,
 };
 
 /// Claim identity to its first sighting and the scan cycle that last saw it.
@@ -243,6 +244,8 @@ pub struct BrokerCore {
     hardening_override_policy: crate::hardening_override_policy::HardeningOverridePolicy,
     tenant_limits: Arc<dyn TenantLimits>,
     worker_registry: Arc<dyn WorkerRegistry>,
+    /// Workers this broker picked that their heartbeats may not count yet.
+    worker_reservations: WorkerReservations,
     snapshot_pins: Arc<dyn SnapshotPinStore>,
     tag_store: Arc<dyn SnapshotTagStore>,
     resolved_digests: Arc<dyn ResolvedDigestStore>,
@@ -347,6 +350,7 @@ impl BrokerCore {
             host_import_policy,
             tenant_limits,
             worker_registry,
+            worker_reservations: WorkerReservations::new(config.provider_dispatch_timeout),
             snapshot_pins,
             tag_store,
             resolved_digests,

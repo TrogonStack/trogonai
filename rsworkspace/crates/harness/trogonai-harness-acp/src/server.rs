@@ -88,7 +88,8 @@ use crate::wire::v1::requests::{
     SetConfigOptionRequest, SetModeRequest, cancelled_request_id, config_option_id, parse_set_mode, session_id,
 };
 use crate::wire::{
-    self, AcpMethod, InitializeRefusal, ProtocolVersion, SessionMethods, initialize_response, parse_initialize_request,
+    self, AcpMethod, CONTEXT_PENDING_METHOD, InitializeRefusal, ProtocolVersion, SessionMethods, initialize_response,
+    parse_initialize_request,
 };
 
 /// How a request's `sessionId` relates to the connection's active session.
@@ -653,22 +654,69 @@ pub(crate) async fn handle_prompt_hook_wake<Transport>(
     };
     let outcome = if state.active_prompt.is_some() {
         crate::prompt_hook_runner::WakeOutcome::Running
-    } else if let Some(handles) = state.prompt_handles() {
-        let policy = crate::prompt::context::CapturedTurnPolicy::from_settings(&active.settings());
-        let context = crate::prompt::context::AcpContext::new(handles, policy);
-        crate::prompt_hook_runner::wake(&crate::prompt_hook_runner::HookRun {
-            hooks,
-            caller: &context,
-            timer: state.host.timer.as_ref(),
-            clock: state.host.clock.as_ref(),
-            tracer: state.host.tracer.as_ref(),
-            session_id: active.session_id.as_str(),
-        })
-        .await
+    } else if let Some(caller) = wake_caller(state, active) {
+        crate::prompt_hook_runner::wake(&wake_run(state, active, hooks, &caller)).await
     } else {
         crate::prompt_hook_runner::WakeOutcome::Empty
     };
     write_response(state, msg, &responses::outcome(outcome.name()))
+}
+
+/// Who carries an idle session's wake hook calls to its MCP servers; `None`
+/// when the session has no prompt handles to call them with.
+fn wake_caller<Transport>(
+    state: &ServerState<Transport>,
+    active: &crate::active_session::ActiveSessionState,
+) -> Option<crate::prompt::context::AcpContext<Transport>> {
+    let handles = state.prompt_handles()?;
+    let policy = crate::prompt::context::CapturedTurnPolicy::from_settings(&active.settings());
+    Some(crate::prompt::context::AcpContext::new(handles, policy))
+}
+
+/// One round of an idle session's wake hooks.
+fn wake_run<'run, Transport>(
+    state: &'run ServerState<Transport>,
+    active: &'run crate::active_session::ActiveSessionState,
+    hooks: Rc<crate::prompt_hooks::PromptHooks>,
+    caller: &'run crate::prompt::context::AcpContext<Transport>,
+) -> crate::prompt_hook_runner::HookRun<'run> {
+    crate::prompt_hook_runner::HookRun {
+        hooks,
+        caller,
+        timer: state.host.timer.as_ref(),
+        clock: state.host.clock.as_ref(),
+        tracer: state.host.tracer.as_ref(),
+        session_id: active.session_id.as_str(),
+    }
+}
+
+/// The idle session's hooks and how often to run their `wake` hooks, when
+/// it asked the host to with `wakeEveryMs`.
+fn idle_wake_hooks<Transport>(
+    state: &ServerState<Transport>,
+) -> Option<(Rc<crate::prompt_hooks::PromptHooks>, std::time::Duration)> {
+    let hooks = state.active_session.as_ref()?.prompt_hooks.borrow().clone()?;
+    let every = hooks.config().wake_every?;
+    Some((hooks, every))
+}
+
+/// Runs the idle session's `wake` hooks and, when they found something new,
+/// tells the client with one `_libtrogonai/context_pending` notification:
+/// ACP lets only the client start the turn that delivers it.
+async fn idle_wake<Transport>(state: &ServerState<Transport>, hooks: Rc<crate::prompt_hooks::PromptHooks>) {
+    let Some(active) = state.active_session.as_ref() else {
+        return;
+    };
+    let Some(caller) = wake_caller(state, active) else {
+        return;
+    };
+    if !crate::prompt_hook_runner::hold_wake_context(&wake_run(state, active, hooks, &caller)).await {
+        return;
+    }
+    let params = responses::context_pending(active.session_id.as_str());
+    if let Err(error) = state.writer.lock().write_notification(CONTEXT_PENDING_METHOD, &params) {
+        trace_log!(state.host.tracer, "acp", "context_pending not delivered: {error}");
+    }
 }
 
 /// Accepts idempotent textual guidance for the active libtrogonai turn.
@@ -733,12 +781,22 @@ pub(crate) async fn handle_kernel_steer<Transport>(
         };
         if let Err(error) = active.journal.accept(input).await {
             active.cancel_token.cancel();
-            return write_error(state, msg, -32021, format!("portable journal: {error}"));
+            return write_error(
+                state,
+                msg,
+                journal_error_code(&error),
+                format!("portable journal: {error}"),
+            );
         }
     } else if active.steering.would_queue(&message_id)
         && let Err(error) = crate::prompt::recovery_checkpoint::keep_steer(active, &state.host, text).await
     {
-        return write_error(state, msg, -32021, format!("steer not saved: {error}"));
+        return write_error(
+            state,
+            msg,
+            error_code::REOPEN_REQUIRED,
+            format!("steer not saved: {error}"),
+        );
     }
     match active.steering.admit(operation_id, message_id, text.to_owned()) {
         SteerAdmission::Queued { index } => write_response(state, msg, &responses::queued(index)),
@@ -1238,6 +1296,8 @@ pub struct Connection {
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
     /// Whether a child may ask for a git worktree of its own.
     pub subagent_worktrees: bool,
+    /// Whether the agent keeps notes for its later sessions in the project.
+    pub project_notes: bool,
     /// How much of a tool's result the model is shown.
     pub max_tool_result_bytes: OutputLimit,
     /// How much context the model is given.
@@ -1335,6 +1395,7 @@ impl Connection {
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
+            project_notes: false,
             max_tool_result_bytes: OutputLimit::DEFAULT,
             context_limits: Limits::default(),
             fast_mode: false,
@@ -1700,7 +1761,14 @@ impl<Transport> ServerState<Transport> {
     /// hold the server open once its client has gone. A TTY run's owning
     /// process ends once the process this connection runs in exits, the same
     /// way `trogonai-agent ask` and the TUI end theirs.
+    ///
+    /// The turn is cancelled first: its client is gone, so nothing is left to
+    /// wait for its answer, and a tool still running is given the cancel
+    /// deadline to stop rather than as long as it likes.
     pub async fn shutdown(mut self) {
+        if let Some(session) = &self.active_session {
+            session.cancel_token.cancel();
+        }
         let executions = Arc::clone(&self.host.managed_executions);
         let ((), _) = futures_util::future::join(executions.shutdown(), self.reap_active_prompt()).await;
         if let Err(error) = self.close_active_session().await {
@@ -1763,7 +1831,8 @@ impl<Transport> ServerState<Transport> {
     }
 
     /// Replaces the session's durable state with what the session runtime
-    /// now holds, when a failed tail left the log owing a replacement.
+    /// now holds, when a failed tail left the log owing a replacement, and
+    /// otherwise brings the session listing up to the session.
     ///
     /// The web core's session has no writable log, so it returns at the same
     /// check.
@@ -1779,31 +1848,44 @@ impl<Transport> ServerState<Transport> {
         let Some(writable) = log.as_mut() else {
             return Ok(());
         };
-        if !writable.needs_final_state_replacement() {
-            return Ok(());
-        }
-        let mut current = writable.state().clone();
-        {
-            let runtime = active.runtime.borrow();
-            current.history = DurableHistory::restored(runtime.snapshot_history(), runtime.context_history_start())
-                .ok_or(FlushError::InvalidHistory)?;
-            current.permission_state = runtime.permissions().clone();
-            current.conversation_language = runtime.conversation_language().clone();
-        }
-        current.updated_at = UnixMillis::from_system_time(self.host.clock.now()).unwrap_or(current.updated_at);
+        let flushed = if writable.needs_final_state_replacement() {
+            let mut current = writable.state().clone();
+            let restored = {
+                let runtime = active.runtime.borrow();
+                current.permission_state = runtime.permissions().clone();
+                current.conversation_language = runtime.conversation_language().clone();
+                DurableHistory::restored(runtime.snapshot_history(), runtime.context_history_start())
+            };
+            match restored {
+                Some(history) => {
+                    current.history = history;
+                    current.updated_at =
+                        UnixMillis::from_system_time(self.host.clock.now()).unwrap_or(current.updated_at);
+                    writable
+                        .commit_state_replacement(
+                            current,
+                            ReplacementReason::Compaction,
+                            FailedTailDisposition::RetryExpectedTail,
+                            &self.host.log_options,
+                            &self.host.session_host(),
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(FlushError::from)
+                }
+                None => Err(FlushError::InvalidHistory),
+            }
+        } else {
+            Ok(())
+        };
+        // A landed replacement already carried the listing; after a refused one
+        // the bookkeeping commits it left behind are still in the log.
         writable
-            .commit_state_replacement(
-                current,
-                ReplacementReason::Compaction,
-                FailedTailDisposition::RetryExpectedTail,
-                &self.host.log_options,
-                &self.host.session_host(),
-            )
-            .await?;
-        Ok(())
+            .publish_listing_if_behind(&self.host.log_options, &self.host.session_host())
+            .await;
+        flushed
     }
 }
-
 /// This binary's operating system, as the permission planner names it.
 #[must_use]
 pub fn current_target_os() -> TargetOs {
@@ -2186,6 +2268,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         connection.subagent_step_limit = startup.subagent_step_limit;
         connection.running_subagent_limit = startup.running_subagent_limit;
         connection.subagent_worktrees = startup.subagent_worktrees;
+        connection.project_notes = startup.project_notes;
         connection.max_tool_result_bytes = startup.max_tool_result_bytes;
         connection.context_limits = startup.context_limits;
         connection
@@ -3076,7 +3159,12 @@ pub(crate) async fn start_prompt<Transport: 'static>(
             if let Some(operation) = &operation {
                 handles.session.execution_policy.release(&operation.id).await;
             }
-            return write_error(state, msg, -32021, format!("portable journal: {error}"));
+            return write_error(
+                state,
+                msg,
+                journal_error_code(&error),
+                format!("portable journal: {error}"),
+            );
         }
     }
     handles.session.cancel_flag.store(false, Ordering::SeqCst);
@@ -3142,10 +3230,21 @@ pub(crate) async fn start_prompt<Transport: 'static>(
     Ok(())
 }
 
+/// The code for a journal write that failed: a write the store may have kept
+/// is told apart from one it refused, because only a refused one is safe to
+/// send again.
+const fn journal_error_code(error: &trogonai_harness_agent::portable_journal::JournalError) -> i64 {
+    if error.outcome_unknown() {
+        error_code::OUTCOME_UNKNOWN
+    } else {
+        error_code::REOPEN_REQUIRED
+    }
+}
+
 const fn execution_policy_error_code(disposition: ExecutionPolicyDisposition) -> i64 {
     match disposition {
         ExecutionPolicyDisposition::Retry => -32020,
-        ExecutionPolicyDisposition::Reopen => -32021,
+        ExecutionPolicyDisposition::Reopen => error_code::REOPEN_REQUIRED,
         ExecutionPolicyDisposition::Fatal => error_code::INTERNAL_ERROR,
     }
 }
@@ -3484,7 +3583,16 @@ impl<Transport> ServerState<Transport> {
             let mut reading = Box::pin(reader.read_line_async());
             let line = loop {
                 let Some(prompt) = self.active_prompt.as_mut() else {
-                    break reading.await;
+                    let Some((hooks, every)) = idle_wake_hooks(self) else {
+                        break reading.await;
+                    };
+                    match futures_util::future::select(reading.as_mut(), self.host.timer.sleep(every)).await {
+                        futures_util::future::Either::Left((line, _)) => break line,
+                        futures_util::future::Either::Right(((), _)) => {
+                            idle_wake(self, hooks).await;
+                            continue;
+                        }
+                    }
                 };
                 match futures_util::future::select(prompt.future.as_mut(), reading.as_mut()).await {
                     futures_util::future::Either::Right((line, _)) => break line,

@@ -15,14 +15,14 @@ use trogonai_harness_tooling::{
 };
 use trogonai_harness_workspace::{PathResolver, WorkspaceRoot};
 
-struct Scripted {
+pub(super) struct Scripted {
     steps: Mutex<VecDeque<Vec<StreamEvent>>>,
-    requests: Mutex<Vec<ProviderRequest>>,
+    pub(super) requests: Mutex<Vec<ProviderRequest>>,
     cancel: Option<trogonai_harness_host::CancelToken>,
 }
 
 impl Scripted {
-    fn new(steps: Vec<Vec<StreamEvent>>) -> Arc<Self> {
+    pub(super) fn new(steps: Vec<Vec<StreamEvent>>) -> Arc<Self> {
         Arc::new(Self {
             steps: Mutex::new(steps.into()),
             requests: Mutex::default(),
@@ -47,7 +47,7 @@ impl StreamProvider for Scripted {
     }
 }
 
-fn stopped(content: Option<&str>) -> StreamEvent {
+pub(super) fn stopped(content: Option<&str>) -> StreamEvent {
     StreamEvent::Finished(Box::new(answering(content, FinishReason::Stop)))
 }
 
@@ -383,7 +383,7 @@ fn an_unfinished_stream_keeps_its_recovery_outcome() {
     assert!(!rig.traced().contains("outcome_kind=empty_response"));
 }
 
-struct RegisteredExecutor<'a>(crate::tool_runtime::ToolMachine<'a>);
+pub(super) struct RegisteredExecutor<'a>(pub(super) crate::tool_runtime::ToolMachine<'a>);
 
 #[async_trait(?Send)]
 impl crate::runtime_deps::ToolExecutor for RegisteredExecutor<'_> {

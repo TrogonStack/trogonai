@@ -174,7 +174,15 @@ async fn a_denied_request_is_answered_and_the_tunnel_stays_open() -> Result<(), 
     let (mut client, proxy_client) = duplex(64 * 1024);
     let (proxy_up, _up) = duplex(1024);
     let filter: Arc<dyn RequestFilter> = Arc::new(DenyEveryRequest);
-    let checks = RequestChecks::assembled(&NetworkPolicy::AllowAll, Some(&filter), None, false, None, None);
+    let checks = RequestChecks::assembled(
+        &NetworkPolicy::AllowAll,
+        &Arc::default(),
+        Some(&filter),
+        None,
+        false,
+        None,
+        None,
+    );
     let guard = guard().with_request_checks(checks);
     let script = async {
         client.write_all(&get("/other", "")).await?;
@@ -479,7 +487,15 @@ async fn a_mutator_that_breaks_the_headers_gets_the_request_refused() -> Result<
     let mutator: Arc<dyn HeaderMutator> = Arc::new(|headers: &mut Vec<(String, String)>, _host: &Host| {
         headers.push(("not a header".to_string(), "x".to_string()));
     });
-    let checks = RequestChecks::assembled(&NetworkPolicy::AllowAll, None, None, false, Some(&mutator), None);
+    let checks = RequestChecks::assembled(
+        &NetworkPolicy::AllowAll,
+        &Arc::default(),
+        None,
+        None,
+        false,
+        Some(&mutator),
+        None,
+    );
     let guard = guard().with_request_checks(checks);
     let script = async {
         client.write_all(&get("/other", "")).await?;
@@ -597,6 +613,7 @@ async fn a_client_that_does_not_start_with_a_handshake_record_is_refused() -> Re
         None,
         None,
         Some(&options),
+        None,
     )
     .await;
     assert!(matches!(outcome, Err(TlsInterceptError::ClientHandshake(_))));
@@ -619,6 +636,7 @@ async fn a_target_that_is_not_a_server_name_is_refused() -> Result<(), TestError
         None,
         None,
         patient_deadlines(),
+        None,
         None,
         None,
         None,

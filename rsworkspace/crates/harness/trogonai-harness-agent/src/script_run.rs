@@ -20,6 +20,7 @@
 //! output ceiling cuts the whole text from the end, so what the program
 //! printed and the line of calls always reach the model.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::future::Future;
@@ -37,9 +38,7 @@ use trogonai_harness_host::{
     Deferred, Host, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest, ScriptStep, SearchDetail, ToolAnswer,
     ToolRequest,
 };
-use trogonai_harness_mcp::runtime::{
-    Access, DirectorySearch, DirectoryTool, DynamicToolAdmission, DynamicToolDirectory,
-};
+use trogonai_harness_mcp::runtime::{Access, DirectorySearch, DirectoryTool, DynamicToolAdmission};
 use trogonai_harness_text::prefix_by_bytes;
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::mcp_registry::DynamicMcpTool;
@@ -50,12 +49,13 @@ use trogonai_harness_types::{ToolCall, ToolCallId, ToolName};
 use crate::portable_journal::{RecordedAnswer, RecordedStep, ScriptAnswer, ScriptRecord, ScriptStart};
 
 use crate::runtime_deps::ToolCallValidation;
+use crate::script_refusal::ScriptRefusal;
 use crate::step_run::CallChange;
+use crate::tool_admission::same_top_level_argument_shape;
 use crate::tool_runtime::{ToolMachine, dispatch_dynamic, validate_tool_call_with_access};
 
 use crate::constants::{
-    CALLS_ALREADY_RAN, LONGEST_GUESS_BYTES, LSP, NEAREST_TOOLS, NO_DISCOVERY, NO_MCP_RUNTIME, RETURNED_NOTHING,
-    SCHEMA_HINT_BYTES,
+    CALLS_ALREADY_RAN, LSP, NO_DISCOVERY, NO_MCP_RUNTIME, REFUSED_SHAPE_LIMIT, RETURNED_NOTHING, SCHEMA_HINT_BYTES,
 };
 pub use crate::constants::{DEFAULT_CALL_BUDGET, DEFAULT_LOOKUP_BUDGET};
 
@@ -68,8 +68,31 @@ struct Finished {
     deferred: Deferred,
     ordinal: u32,
     request: ContentHash,
-    name: String,
+    call: ToolRequest,
+    answer: InnerAnswer,
+}
+
+/// What one of the program's calls came back with, and whether it was refused for its
+/// arguments rather than for what running it found.
+struct InnerAnswer {
     answer: ToolAnswer,
+    invalid: bool,
+}
+
+impl InnerAnswer {
+    /// A refusal for what the call asked, which sending it again unchanged cannot fix.
+    const fn invalid(reason: String) -> Self {
+        Self {
+            answer: ToolAnswer::Refused(reason),
+            invalid: true,
+        }
+    }
+}
+
+impl From<ToolAnswer> for InnerAnswer {
+    fn from(answer: ToolAnswer) -> Self {
+        Self { answer, invalid: false }
+    }
 }
 
 /// A deferred call whose answer the record holds, kept until it is that
@@ -243,6 +266,8 @@ pub struct ScriptRunTool<'m, 'a> {
     /// Held while the turn's approver judges one of the program's calls.
     /// Calls run side by side, but a person is asked one question at a time.
     approving: Mutex<()>,
+    /// The program's calls refused for what they asked, for the turn to count.
+    refusals: RefCell<Vec<ScriptRefusal>>,
 }
 
 impl<'m, 'a> ScriptRunTool<'m, 'a> {
@@ -254,7 +279,26 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             machine,
             access,
             approving: Mutex::new(()),
+            refusals: RefCell::new(Vec::new()),
         }
+    }
+
+    /// The program's calls refused for what they asked, for the turn to count
+    /// across programs.
+    #[must_use]
+    pub fn into_refusals(self) -> Vec<ScriptRefusal> {
+        self.refusals.into_inner()
+    }
+
+    /// Keeps the calls `ledger` saw refused for what they asked; the turn
+    /// counts a repeat within one batch once.
+    fn keep_refusals(&self, ledger: &Ledger) {
+        self.refusals.borrow_mut().extend(
+            ledger
+                .refused
+                .iter()
+                .map(|call| ScriptRefusal::new(call.name(), call.arguments_json())),
+        );
     }
 
     /// Whether the machine can admit and run the calls a program asks for.
@@ -320,11 +364,20 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                     // Calls the program stopped waiting for are dropped here,
                     // which cancels whatever of them was still running.
                     ledger.abandoned = running.len() + held.len();
+                    self.keep_refusals(&ledger);
                     let ceiling = self.machine.dispatcher.limit().max_bytes;
-                    return Ok(ToolOutcome::text(ledger.around(&result, &console, ceiling)));
+                    let outcome = ToolOutcome::text(ledger.around(&result, &console, ceiling));
+                    // A program none of whose calls ran did not do what it was for, whatever
+                    // it returned, and the turn counts it as the failure it is.
+                    return Ok(if ledger.all_refused() {
+                        outcome.as_error()
+                    } else {
+                        outcome
+                    });
                 }
                 ScriptStep::Stopped { stop, console } => {
                     ledger.abandoned = running.len() + held.len();
+                    self.keep_refusals(&ledger);
                     let ceiling = self.machine.dispatcher.limit().max_bytes;
                     return Ok(ToolOutcome::text(ledger.around(&stop.to_string(), &console, ceiling)).as_error());
                 }
@@ -355,9 +408,9 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                         )
                         .as_error());
                     };
-                    ledger.record(&done.name, &done.answer);
-                    record(recorder, context, done.ordinal, done.request, &done.answer).await;
-                    waiting.answer(done.deferred, done.answer).await
+                    ledger.record_live(&done.call, &done.answer);
+                    record(recorder, context, done.ordinal, done.request, &done.answer.answer).await;
+                    waiting.answer(done.deferred, done.answer.answer).await
                 }
                 ScriptStep::Paused(pending) => {
                     if context.cancel.is_cancelled() {
@@ -375,13 +428,17 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                     }
                     match pending.request() {
                         ScriptRequest::CallTool(request) => {
-                            if asked >= DEFAULT_CALL_BUDGET {
+                            let stop = (asked >= DEFAULT_CALL_BUDGET)
+                                .then(|| {
+                                    format!(
+                                        "the script made more than {DEFAULT_CALL_BUDGET} tool calls and was stopped"
+                                    )
+                                })
+                                .or_else(|| ledger.refused_shape_stop(request));
+                            if let Some(message) = stop {
                                 // Dropping the pending call abandons the program.
                                 drop(pending);
                                 ledger.abandoned = running.len() + held.len();
-                                let message = format!(
-                                    "the script made more than {DEFAULT_CALL_BUDGET} tool calls and was stopped"
-                                );
                                 return Ok(ToolOutcome::text(ledger.after(&message)).as_error());
                             }
                             asked += 1;
@@ -420,9 +477,9 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                                     }
                                     self.starting(context, ordinal, request.name()).await;
                                     let answer = self.inner_call(&request, context, call_ordinal).await;
-                                    ledger.record(request.name(), &answer);
-                                    record(recorder, context, ordinal, digest, &answer).await;
-                                    step = pending.answer(answer).await;
+                                    ledger.record_live(&request, &answer);
+                                    record(recorder, context, ordinal, digest, &answer.answer).await;
+                                    step = pending.answer(answer.answer).await;
                                     continue;
                                 }
                             }
@@ -476,7 +533,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                 deferred: call.deferred,
                 ordinal,
                 request: call.digest,
-                name: call.request.name().to_owned(),
+                call: call.request,
                 answer,
             }
         })
@@ -554,7 +611,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         let Some(directory) = self.machine.directory else {
             return format!("{reason} Use an exact name: this host has no search to find one with.");
         };
-        let nearest = self.nearest_tools(directory, name).await;
+        let nearest = trogonai_harness_mcp::runtime::nearest_tools(directory, name, self.access).await;
         if nearest.is_empty() {
             return format!("{reason} Find tools with mcp.search(words).");
         }
@@ -564,40 +621,15 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         )
     }
 
-    /// The reachable tools `name` most resembles, best first.
-    ///
-    /// A guess is usually the right words joined the wrong way, so it is
-    /// searched for as words. The directory answers within the turn's access,
-    /// so this names nothing a search from the program would not.
-    async fn nearest_tools(&self, directory: &dyn DynamicToolDirectory, name: &str) -> Vec<String> {
-        // Every tool's name starts with `mcp`, so that word tells none apart.
-        // A query with no words, or too long to prepare, matches everything.
-        let words = name
-            .strip_prefix("mcp")
-            .unwrap_or(name)
-            .trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
-        if words.is_empty() || words.len() > LONGEST_GUESS_BYTES {
-            return Vec::new();
-        }
-        let search = DirectorySearch {
-            text: words,
-            server: None,
-            limit: NEAREST_TOOLS,
-            detail: SearchDetail::Name,
-        };
-        let found = directory.search(search, self.access).await.unwrap_or_default();
-        found.into_iter().map(|tool| tool.name).collect()
-    }
-
     /// Admits and runs one call the program asked for.
-    async fn inner_call(&self, request: &ToolRequest, context: &ToolContext, ordinal: usize) -> ToolAnswer {
+    async fn inner_call(&self, request: &ToolRequest, context: &ToolContext, ordinal: usize) -> InnerAnswer {
         let name = request.name();
         let Ok(tool_name) = ToolName::new(name.to_owned()) else {
-            return ToolAnswer::Refused(self.unknown_tool(name).await);
+            return InnerAnswer::invalid(self.unknown_tool(name).await);
         };
         if let Some(tool) = self.machine.dispatcher.registry().get(&tool_name) {
             if !script_callable(tool.as_ref()) {
-                return ToolAnswer::Refused(format!(
+                return InnerAnswer::invalid(format!(
                     "{name} is a built-in tool a script cannot call; a script can call MCP tools and lsp."
                 ));
             }
@@ -606,24 +638,25 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         if name == LSP {
             return ToolAnswer::Refused(
                 "this session has no language servers configured, so lsp cannot be called.".to_owned(),
-            );
+            )
+            .into();
         }
         let Some(caller) = self.machine.dynamic_tools else {
-            return ToolAnswer::Refused(NO_MCP_RUNTIME.to_owned());
+            return ToolAnswer::Refused(NO_MCP_RUNTIME.to_owned()).into();
         };
         let Ok(call_id) = ToolCallId::new(format!("{}:script:{ordinal}", context.call_id)) else {
-            return ToolAnswer::Refused("the call could not be given an id.".to_owned());
+            return ToolAnswer::Refused("the call could not be given an id.".to_owned()).into();
         };
         let call = ToolCall::local(call_id.clone(), tool_name, request.arguments_json().to_owned());
         match validate_tool_call_with_access(self.machine, &[], &call, self.access).await {
             Ok(ToolCallValidation::Valid) => {}
             Ok(ToolCallValidation::Failure(reason)) => {
-                return ToolAnswer::Refused(self.with_schema_hint(name, reason).await);
+                return InnerAnswer::invalid(self.with_schema_hint(name, reason).await);
             }
             Ok(ToolCallValidation::NotRegistered) => {
-                return ToolAnswer::Refused(self.unknown_tool(name).await);
+                return InnerAnswer::invalid(self.unknown_tool(name).await);
             }
-            Err(error) => return ToolAnswer::Refused(error.reason),
+            Err(error) => return ToolAnswer::Refused(error.reason).into(),
         }
         let inner_context = context.for_call(call_id);
         // The turn's approver judges the program's call as it would the
@@ -634,7 +667,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             Some(approver) => {
                 let _one_question_at_a_time = self.approving.lock().await;
                 match approve(approver, &call, self.machine.admission, self.access).await {
-                    Err(refusal) => return refusal,
+                    Err(refusal) => return refusal.into(),
                     Ok(answered) => answered,
                 }
             }
@@ -643,12 +676,12 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         let dispatcher = approved.as_ref().unwrap_or(self.machine.dispatcher);
         let tool = DynamicMcpTool::new(call.name.clone(), Arc::clone(caller));
         let Some(outcome) = dispatch_dynamic(dispatcher, &call, &inner_context, tool, self.access, None).await else {
-            return ToolAnswer::Refused(format!("{name} could not be dispatched."));
+            return ToolAnswer::Refused(format!("{name} could not be dispatched.")).into();
         };
         if outcome.is_success() {
-            ToolAnswer::Value(as_json(&outcome.content))
+            ToolAnswer::Value(as_json(&outcome.content)).into()
         } else {
-            ToolAnswer::Refused(outcome.content)
+            ToolAnswer::Refused(outcome.content).into()
         }
     }
 }
@@ -664,19 +697,19 @@ impl ScriptRunTool<'_, '_> {
         request: &ToolRequest,
         context: &ToolContext,
         ordinal: usize,
-    ) -> ToolAnswer {
+    ) -> InnerAnswer {
         let name = request.name();
         let Ok(call_id) = ToolCallId::new(format!("{}:script:{ordinal}", context.call_id)) else {
-            return ToolAnswer::Refused("the call could not be given an id.".to_owned());
+            return ToolAnswer::Refused("the call could not be given an id.".to_owned()).into();
         };
         let call = ToolCall::local(call_id.clone(), tool_name, request.arguments_json().to_owned());
         match validate_tool_call_with_access(self.machine, &[], &call, self.access).await {
             Ok(ToolCallValidation::Valid) => {}
-            Ok(ToolCallValidation::Failure(reason)) => return ToolAnswer::Refused(reason),
+            Ok(ToolCallValidation::Failure(reason)) => return InnerAnswer::invalid(reason),
             Ok(ToolCallValidation::NotRegistered) => {
-                return ToolAnswer::Refused(format!("{name} is not available in this session."));
+                return InnerAnswer::invalid(format!("{name} is not available in this session."));
             }
-            Err(error) => return ToolAnswer::Refused(error.reason),
+            Err(error) => return ToolAnswer::Refused(error.reason).into(),
         }
         let inner_context = context.for_call(call_id);
         let answered = match self.machine.approver {
@@ -684,7 +717,7 @@ impl ScriptRunTool<'_, '_> {
             Some(approver) => {
                 let _one_question_at_a_time = self.approving.lock().await;
                 match approve(approver, &call, self.machine.admission, self.access).await {
-                    Err(refusal) => return refusal,
+                    Err(refusal) => return refusal.into(),
                     Ok(answered) => answered,
                 }
             }
@@ -693,9 +726,9 @@ impl ScriptRunTool<'_, '_> {
         let dispatcher = approved.as_ref().unwrap_or(self.machine.dispatcher);
         let outcome = dispatcher.dispatch(&call, &inner_context).await;
         if outcome.is_success() {
-            ToolAnswer::Value(as_json(&outcome.content))
+            ToolAnswer::Value(as_json(&outcome.content)).into()
         } else {
-            ToolAnswer::Refused(outcome.content)
+            ToolAnswer::Refused(outcome.content).into()
         }
     }
 }
@@ -867,6 +900,8 @@ struct Ledger {
     replayed_calls: usize,
     /// Lookups answered from the journal on a rerun.
     replayed_lookups: usize,
+    /// The calls refused for what they asked rather than for what running them found.
+    refused: Vec<ToolRequest>,
 }
 
 impl Ledger {
@@ -879,6 +914,46 @@ impl Ledger {
     fn record(&mut self, name: &str, answer: &ToolAnswer) {
         self.calls
             .push((name.to_owned(), matches!(answer, ToolAnswer::Value(_))));
+    }
+
+    /// Whether the program made calls and every one of them was refused.
+    fn all_refused(&self) -> bool {
+        !self.calls.is_empty() && self.calls.iter().all(|(_, ran)| !ran)
+    }
+
+    /// A call answered live, remembered by its arguments when they were what it was refused for.
+    fn record_live(&mut self, call: &ToolRequest, answer: &InnerAnswer) {
+        self.record(call.name(), &answer.answer);
+        if answer.invalid {
+            self.refused.push(call.clone());
+        }
+    }
+
+    /// Why `call` stops the program, when calls to its tool with arguments of its shape have
+    /// been refused [`REFUSED_SHAPE_LIMIT`] times already.
+    ///
+    /// The shape rather than the arguments, because a program looping over an invalid call
+    /// changes the values and keeps what was wrong with them: the same reason the turn
+    /// compares a dynamic MCP call the model repeats by shape.
+    ///
+    /// A refusal counts once its answer is in, so calls a program starts together are all
+    /// sent before any of them can stop it; the call budget bounds those.
+    fn refused_shape_stop(&self, call: &ToolRequest) -> Option<String> {
+        let refusals = self
+            .refused
+            .iter()
+            .filter(|refused| {
+                refused.name() == call.name()
+                    && same_top_level_argument_shape(refused.arguments_json(), call.arguments_json())
+            })
+            .count();
+        (refusals >= REFUSED_SHAPE_LIMIT).then(|| {
+            format!(
+                "the script called {} with arguments shaped like ones it was refused for {refusals} times \
+                 and was stopped; fix what the refusals named before calling it again",
+                call.name()
+            )
+        })
     }
 
     /// `body`, then a line naming every call and whether it ran, and how many

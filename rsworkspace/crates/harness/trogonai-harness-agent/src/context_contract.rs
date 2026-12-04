@@ -344,6 +344,8 @@ pub struct ProviderContext {
     pub notices: Vec<String>,
     /// Host-owned selection authority waiting for model-visible delivery.
     pub delivery: Option<ContextDelivery>,
+    /// What became of each instruction file, for telemetry.
+    pub rule_reports: Vec<crate::context_rule_report::ContextRuleReport>,
 }
 
 impl ProviderContext {
@@ -372,6 +374,8 @@ pub struct GatheredContextSnapshot {
     pub notices: Vec<String>,
     /// Host-owned selection authority waiting for the stable prefix.
     pub delivery: Option<ContextDelivery>,
+    /// What became of each instruction file, for telemetry.
+    pub rule_reports: Vec<crate::context_rule_report::ContextRuleReport>,
 }
 
 /// Opaque authority for acknowledging one provider selection exactly once.
@@ -715,6 +719,7 @@ impl Registry {
             evaluated_endpoints: gathered.evaluated_endpoints,
             notices: gathered.notices,
             delivery: gathered.delivery,
+            rule_reports: gathered.rule_reports,
         }
     }
 

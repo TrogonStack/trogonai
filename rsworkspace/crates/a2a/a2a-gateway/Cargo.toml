@@ -61,7 +61,6 @@ opentelemetry_sdk = { workspace = true, features = ["testing"] }
 buffa = { workspace = true }
 nkeys = { workspace = true }
 serde_json = { workspace = true }
-filetime = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["net", "test-util"] }

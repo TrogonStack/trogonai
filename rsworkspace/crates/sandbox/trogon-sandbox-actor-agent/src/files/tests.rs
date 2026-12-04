@@ -279,6 +279,18 @@ async fn as_user_reading_a_missing_file_is_not_found() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+#[test]
+fn missing_file_is_recognised_in_bash_and_dash_wording() {
+    assert!(is_missing_file("/bin/bash: line 1: /tmp/x: No such file or directory"));
+    assert!(is_missing_file("/bin/sh: 1: cannot open /tmp/x: No such file"));
+}
+
+#[test]
+fn other_shell_failures_are_not_a_missing_file() {
+    assert!(!is_missing_file("/bin/sh: 1: cannot open /tmp/x: Permission denied"));
+    assert!(!is_missing_file("/bin/sh: 1: cannot open /tmp/x: Is a directory"));
+}
+
 #[tokio::test]
 async fn as_user_reading_a_directory_is_denied() -> Result<(), Box<dyn Error>> {
     let user = current_user()?;

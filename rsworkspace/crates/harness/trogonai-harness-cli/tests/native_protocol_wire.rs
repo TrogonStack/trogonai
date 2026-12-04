@@ -1475,9 +1475,18 @@ fn actual_native_acp_approves_correlated_mcp_echo_over_stdio_http_sse_and_reload
         let request_id = calls[0]["id"]
             .as_u64()
             .expect("the MCP request has a numeric correlation id");
-        let mut parameters = json!({"name":"echo_0","arguments":{}});
+        // Each call carries its own idempotency key, so the server can answer
+        // a repeat with its first result.
+        let key = calls[0]["params"]["_meta"]["live.trogon/idempotencyKey"]
+            .as_str()
+            .expect("the MCP call names its idempotency key");
+        assert!(
+            key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{key}"
+        );
+        let mut parameters = json!({"name":"echo_0","arguments":{},"_meta":{"live.trogon/idempotencyKey":key}});
         if !matches!(transport, Transport::Sse) {
-            parameters["_meta"] = json!({"progressToken":request_id});
+            parameters["_meta"]["progressToken"] = json!(request_id);
         }
         assert_eq!(calls[0]["params"], parameters);
         let all_requests = model.requests.lock().unwrap();
@@ -2663,8 +2672,10 @@ fn a_selected_read_component_reads_no_home_when_home_is_absent() {
         reason = "this test crate has no injected `Environment`; it reads the real process environment to locate its scratch directory, pass the search path to the spawned binary, or receive a variable its parent set for a child re-execution, and the read is not rerouted"
     )
 )]
-fn selected_profile_acp_title_policy_respects_settings_and_run_overrides() {
-    for (saved, run, expected) in [(true, Some(false), 0), (false, None, 0), (false, Some(true), 1)] {
+fn selected_profile_acp_spends_no_title_call_on_a_configured_provider_whatever_the_title_settings() {
+    // A configured provider has no title model, so even a run that turns
+    // session titles on keeps the title taken from the first prompt.
+    for (saved, run) in [(true, None), (false, Some(true))] {
         let model = Provider::with_titles_apart(vec![Reply::Text("Controlled title policy response")]);
         let fixture = FixtureProfile::new("acp-title-policy", Some(model.url()), false);
         let mut settings: Value =
@@ -2706,12 +2717,9 @@ fn selected_profile_acp_title_policy_respects_settings_and_run_overrides() {
         ));
         successful_acp_response(&mut peer, 3, "title-policy prompt");
         let requests = model.requests();
-        assert_eq!(requests.iter().filter(|request| request["tools"].is_array()).count(), 1);
-        assert_eq!(
-            requests.iter().filter(|request| !request["tools"].is_array()).count(),
-            expected,
-            "saved={saved} run={run:?}"
-        );
+        // Only the turn, which offers tools; a title request offers none.
+        assert_eq!(requests.len(), 1, "saved={saved} run={run:?}");
+        assert!(requests[0]["tools"].is_array(), "saved={saved} run={run:?}");
         peer.exit_after_eof();
     }
 }

@@ -1,0 +1,107 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
+
+use super::*;
+
+/// A tool that never returns, even once it is cancelled.
+struct Deaf {
+    spec: ToolSpec,
+    dropped: Arc<AtomicBool>,
+}
+
+struct DropFlag(Arc<AtomicBool>);
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+#[async_trait(?Send)]
+impl Tool for Deaf {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    async fn call(&self, _arguments: serde_json::Value, _context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        let _held = DropFlag(Arc::clone(&self.dropped));
+        std::future::pending().await
+    }
+}
+
+/// A timer that fires only once the test opens it.
+#[derive(Default)]
+struct Gate {
+    open: AtomicBool,
+}
+
+#[async_trait]
+impl trogonai_harness_host::Timer for Gate {
+    async fn sleep(&self, _duration: Duration) {
+        std::future::poll_fn(|_| {
+            if self.open.load(Ordering::SeqCst) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+}
+
+#[test]
+fn an_mcp_call_that_ignores_cancellation_is_abandoned_at_the_cancel_deadline() {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let name = ToolName::new("deaf").expect("tool name");
+    let registry = Registry::new()
+        .with(Arc::new(Deaf {
+            spec: ToolSpec {
+                name: name.clone(),
+                description: String::new(),
+                input_schema: serde_json::json!({}),
+                permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+                risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+            },
+            dropped: Arc::clone(&dropped),
+        }))
+        .expect("registered tool");
+    let gate = Arc::new(Gate::default());
+    let dispatcher = mcp_dispatcher(registry, Arc::new(trogonai_harness_contracts::AllowAll), gate.clone());
+    let context = ToolContext {
+        host: memory_host(MemoryFileSystem::new()),
+        session_id: trogonai_harness_types::SessionId::new("deadline-session").expect("session"),
+        call_id: ToolCallId::new("deadline-call").expect("call"),
+        mode: PermissionMode::Ask,
+        workspace_roots: Vec::new(),
+        home: None,
+        tool_result_store: None,
+        cancel: CancelToken::new(),
+        trace_parent: None,
+    };
+    let call = ToolCall::local(context.call_id.clone(), name, "{}".to_owned());
+    let mut dispatch = Box::pin(dispatcher.dispatch(&call, &context));
+    let mut task = Context::from_waker(Waker::noop());
+    assert!(dispatch.as_mut().poll(&mut task).is_pending());
+
+    context.cancel.cancel();
+    assert!(
+        dispatch.as_mut().poll(&mut task).is_pending(),
+        "a started call is given the deadline to answer"
+    );
+    assert!(!dropped.load(Ordering::SeqCst));
+
+    gate.open.store(true, Ordering::SeqCst);
+    let Poll::Ready(result) = dispatch.as_mut().poll(&mut task) else {
+        panic!("the call must be abandoned once the deadline passes");
+    };
+    assert_eq!(result.status, trogonai_harness_types::ToolStatus::Cancelled);
+    assert!(
+        result.content.contains("may already have taken effect"),
+        "{}",
+        result.content
+    );
+    assert!(dropped.load(Ordering::SeqCst), "the abandoned call is dropped");
+}

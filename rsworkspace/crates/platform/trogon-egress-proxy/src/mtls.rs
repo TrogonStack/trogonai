@@ -111,7 +111,7 @@ pub fn server_config(
     anchors_path: &Path,
     trust_domain: TrustDomain,
 ) -> Result<ServerConfig, TlsError> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let provider = Arc::new(trogon_std::post_quantum_preferred_provider());
     let mut roots = RootCertStore::empty();
     for anchor in anchors {
         verify_anchor_trust_domain(&anchor, anchors_path, &trust_domain)?;

@@ -60,6 +60,9 @@ PY
 # 2. TLS policy: mirrors CI 'Enforce TLS policy (ADR#0015)'.
 step "deny-bans" cargo deny check bans
 
+# Workspace pins: mirrors CI 'Validate Bazel packages and workflows'.
+step "workspace-pins" mise run --skip-tools rust:workspace-pins
+
 # 3. Formatting: mirrors CI 'Check formatting'.
 step "fmt-check" cargo fmt --all -- --check
 

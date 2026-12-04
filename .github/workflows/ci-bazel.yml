@@ -31,13 +31,16 @@ jobs:
   # one. Fork pull requests stay hosted, because their code must not run on
   # a runner that holds the private cache.
   #
+  # Each slot keeps its own extracted Bazel repositories, so verify's crate
+  # actions never read files another slot's user extracted.
+  #
   # Self-hosted needs all three: a trusted run, a first attempt, and the
   # SELF_HOSTED_RUNNERS repository variable not set to off. A rerun, including
   # the one watch-self-hosted-queue starts, lands on hosted runners, and
   # setting the variable to off sends every job there at once.
   verify:
     if: *full-bazel
-    runs-on: &trusted-runner ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,7 +54,7 @@ jobs:
           # enough on hosted runners to fail the install without retries.
           CARGO_NET_RETRY: '10'
         with:
-          install_args: bazel buf go kubeconform node rust cargo:wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
+          install_args: bazel buf go kubeconform node rust github:nats-io/nats-server github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Free runner disk
@@ -153,8 +156,17 @@ jobs:
   # another run, or for up to 24 hours if every self-hosted runner goes
   # offline. Past the limit this cancels the run and has ci-requeue.yml run it
   # again. The requeued run is attempt 2, so verify falls back to hosted.
+  #
+  # Pushes to main never fall back. A full verify on a hosted runner has no
+  # remote cache and fills the runner's disk before it finishes: main run
+  # 47235082111 waited past the limit for a slot, was requeued to hosted, and
+  # its tests and lint both failed with "No space left on device" after an
+  # hour and a half. A main run that waits for a self-hosted slot finishes and
+  # fills the cache; one that falls back only spends hosted minutes on a
+  # failure. The runner slots are monitored, and setting SELF_HOSTED_RUNNERS
+  # to off is still the way to send everything hosted.
   watch-self-hosted-queue:
-    if: ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' }}
+    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -332,10 +344,14 @@ jobs:
     needs: [verify, coverage, fork-coverage, cargo, dylint, sandbox-conformance, sandbox-windows, sandbox-ratchets]
     if: ${{ always() }}
     # On a run without ci:full this loads every Bazel package and runs
-    # actionlint, and on a full run it only reads the other jobs' results.
-    # Either way it is the required check, so it waits for a self-hosted slot
-    # rather than for the hosted queue.
-    runs-on: *trusted-runner
+    # actionlint, so it waits for a self-hosted slot rather than for the
+    # hosted queue. On a full run it only reads the other jobs' results and
+    # runs hosted: watch-self-hosted-queue cancels a run whose verify waited
+    # too long for a self-hosted slot, and ci-requeue.yml can only rerun it
+    # once it has finished. A result job waiting for one of those same busy
+    # slots kept the cancelled run open past the requeue's timeout, so the
+    # rerun never started.
+    runs-on: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

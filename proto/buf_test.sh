@@ -56,6 +56,10 @@ build)
   cd "$ws"
   exec "$buf" build proto
   ;;
+board-descriptor)
+  cd "$ws"
+  exec "$buf" build proto -o "${check_args[0]}" --as-file-descriptor-set --path proto/board/v1/board.proto
+  ;;
 schedules-descriptor)
   cd "$ws"
   exec "$buf" build proto -o "${check_args[0]}" --as-file-descriptor-set --path proto/trogonai/scheduler/schedules

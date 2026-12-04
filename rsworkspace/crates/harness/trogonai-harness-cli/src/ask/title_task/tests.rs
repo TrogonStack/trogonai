@@ -42,21 +42,3 @@ fn spawned_ask_title_task_owns_the_session_and_generated_title() {
         Some("Generated title")
     );
 }
-
-#[test]
-fn each_route_is_titled_with_a_model_its_own_provider_serves() {
-    let configured = ProviderId::parse("staging-gateway").expect("a configured id");
-    assert!(matches!(configured, ProviderId::Configured(_)));
-    for (provider, expected) in [
-        (ProviderId::Gateway, trogonai_harness_gateway::TITLE_MODEL),
-        (ProviderId::Codex, trogonai_harness_gateway::CODEX_TITLE_MODEL),
-        (ProviderId::Grok, trogonai_harness_gateway::GROK_TITLE_MODEL),
-        (configured, "session/model"),
-    ] {
-        assert_eq!(
-            title_model(provider, "session/model").map(|model| model.as_str().to_owned()),
-            Some(expected.to_owned()),
-            "{provider:?}"
-        );
-    }
-}

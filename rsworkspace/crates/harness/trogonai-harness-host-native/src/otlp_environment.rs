@@ -13,11 +13,13 @@
 //! With the switch on, the OpenTelemetry exporter variables apply as the
 //! specification defines them:
 //!
-//! - `OTEL_EXPORTER_OTLP_ENDPOINT`, a base URL to which `/v1/traces` and
-//!   `/v1/metrics` are appended, or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and
-//!   `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, used exactly as given.
-//! - `OTEL_TRACES_EXPORTER` and `OTEL_METRICS_EXPORTER`: `none` turns a
-//!   signal off.
+//! - `OTEL_EXPORTER_OTLP_ENDPOINT`, a base URL to which `/v1/traces`,
+//!   `/v1/metrics` and `/v1/logs` are appended, or
+//!   `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT`, used exactly as
+//!   given. Logs carry events, such as which instruction files a turn ran
+//!   under, as log records with an `event_name`.
+//! - `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER`:
+//!   `none` turns a signal off.
 //! - `OTEL_EXPORTER_OTLP_PROTOCOL`: only `http/protobuf`, the default.
 //! - `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TIMEOUT`,
 //!   `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SDK_DISABLED`.
@@ -44,7 +46,7 @@ pub enum SelectionError {
     /// A signal asks for an OTLP protocol other than `http/protobuf`.
     #[error("OTLP protocol `{protocol}` for {signal} is not supported; only `{PROTOCOL}` is")]
     UnsupportedProtocol {
-        /// `traces` or `metrics`.
+        /// `traces`, `metrics` or `logs`.
         signal: &'static str,
         /// The protocol asked for.
         protocol: String,
@@ -193,20 +195,25 @@ fn exporter_config(
         if !exporter.split(',').any(|one| one.trim().eq_ignore_ascii_case("otlp")) {
             return Ok(None);
         }
+        let Some(endpoint) = var(&format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT")).or_else(|| {
+            base.as_ref()
+                .map(|base| format!("{}/{path}", base.trim_end_matches('/')))
+        }) else {
+            // A signal with nowhere to go is off, whatever protocol is named.
+            return Ok(None);
+        };
         let protocol = var(&format!("OTEL_EXPORTER_OTLP_{upper}_PROTOCOL")).or_else(|| generic_protocol.clone());
         if let Some(protocol) = protocol
             && protocol != PROTOCOL
         {
             return Err(SelectionError::UnsupportedProtocol { signal: name, protocol });
         }
-        Ok(var(&format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT")).or_else(|| {
-            base.as_ref()
-                .map(|base| format!("{}/{path}", base.trim_end_matches('/')))
-        }))
+        Ok(Some(endpoint))
     };
     let traces_endpoint = signal("traces", "v1/traces")?;
     let metrics_endpoint = signal("metrics", "v1/metrics")?;
-    if traces_endpoint.is_none() && metrics_endpoint.is_none() {
+    let logs_endpoint = signal("logs", "v1/logs")?;
+    if traces_endpoint.is_none() && metrics_endpoint.is_none() && logs_endpoint.is_none() {
         return Ok(None);
     }
     let timeout = match var("OTEL_EXPORTER_OTLP_TIMEOUT") {
@@ -247,6 +254,7 @@ fn exporter_config(
     Ok(Some(ExporterConfig {
         traces_endpoint,
         metrics_endpoint,
+        logs_endpoint,
         headers,
         timeout,
         resource,

@@ -34,6 +34,7 @@ use trogonai_harness_types::persisted_result::PersistedToolStatus;
 use trogonai_harness_types::{Disposition, IdentityField, ProviderCompletion, ProviderResultFault, ToolAdmission};
 
 use crate::finalization::PromptOutcome;
+use crate::script_refusal::ScriptRefusal;
 use sha2::{Digest, Sha256};
 use trogonai_harness_workspace::ResolveError;
 
@@ -44,8 +45,8 @@ use crate::tool_contracts::{ToolExecutionResult, ToolExecutionStatus};
 
 pub(crate) use crate::constants::SANDBOX_PERMISSION;
 use crate::constants::{
-    BASH_PERMISSION, MAX_CONSECUTIVE_MALFORMED_ARGUMENT_BATCHES, PERMISSION_TRACE_SCOPE, REPEATED_DYNAMIC_MCP_FAILURE,
-    VISION_TOOL_NAME,
+    BASH_PERMISSION, MAX_CONSECUTIVE_MALFORMED_ARGUMENT_BATCHES, PERMISSION_TRACE_SCOPE, REFUSED_SHAPE_LIMIT,
+    REPEATED_DYNAMIC_MCP_FAILURE, VISION_TOOL_NAME,
 };
 
 /// What one rejected terminal call is remembered as.
@@ -77,12 +78,27 @@ impl DigestDecision {
     }
 }
 
+/// What the model repeated after being told it was wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatedValidation {
+    /// A `terminal` call drew the same correction as in the batch before.
+    TerminalCorrection,
+    /// A code-mode program made a call refused for what it asked, shaped like
+    /// one refused in the batch before.
+    ScriptCall,
+}
+
 /// Whether the model is fixing its terminal calls or repeating the same mistake.
 ///
 /// A model that gets the shape of a `terminal` call wrong is told exactly which
 /// fields were wrong, and it usually corrects them. One that produces the same
 /// correction two batches running is not correcting anything, and left alone it
 /// will spend the whole turn saying it again.
+///
+/// A call a code-mode program makes is held to the same rule: the program's
+/// calls never reach the transcript as calls of their own, so a model that
+/// keeps writing a program around the same invalid call would otherwise never
+/// be stopped.
 ///
 /// Two batches rather than one because a batch runs several calls at once: the
 /// same mistake made twice in parallel is one mistake the model has not been
@@ -94,8 +110,8 @@ pub struct TerminalValidationRetryState {
     previous: Vec<CorrectionDigest>,
     /// The corrections this batch has produced.
     current: Vec<CorrectionDigest>,
-    /// Whether something in this batch repeated the batch before.
-    stop_after_batch: bool,
+    /// The first thing in this batch that repeated the batch before.
+    repeated: Option<RepeatedValidation>,
 }
 
 impl TerminalValidationRetryState {
@@ -105,14 +121,14 @@ impl TerminalValidationRetryState {
         Self {
             previous: Vec::new(),
             current: Vec::new(),
-            stop_after_batch: false,
+            repeated: None,
         }
     }
 
     /// Starts a batch, keeping what the batch before produced.
     pub fn begin_batch(&mut self) {
         self.current.clear();
-        self.stop_after_batch = false;
+        self.repeated = None;
     }
 
     /// Records what one finished call said, when it said a correction.
@@ -125,24 +141,39 @@ impl TerminalValidationRetryState {
         }
 
         let digest: CorrectionDigest = Sha256::digest(model_output.as_bytes()).into();
+        self.remember(digest, RepeatedValidation::TerminalCorrection);
+    }
+
+    /// Records a call a code-mode program made that its tool refused for its
+    /// arguments.
+    pub fn observe_script_refusal(&mut self, refusal: &ScriptRefusal) {
+        self.remember(refusal.digest(), RepeatedValidation::ScriptCall);
+    }
+
+    /// Records one mistake this batch made, noting when it repeats the batch
+    /// before.
+    fn remember(&mut self, digest: CorrectionDigest, kind: RepeatedValidation) {
         let decision = DigestDecision::of(&self.previous, &self.current, digest);
         if decision.append_current {
             self.current.push(digest);
         }
-        self.stop_after_batch = self.stop_after_batch || decision.repeated;
+        if decision.repeated {
+            self.repeated.get_or_insert(kind);
+        }
     }
 
-    /// Whether the turn should stop, and rolls this batch into the last one.
+    /// What this batch repeated, when the turn should stop on it, and rolls
+    /// this batch into the last one otherwise.
     ///
     /// A turn that stops leaves the state as it is, because there is no batch
     /// after it to compare against.
-    pub fn finish_batch(&mut self) -> bool {
-        if self.stop_after_batch {
-            return true;
+    pub fn finish_batch(&mut self) -> Option<RepeatedValidation> {
+        if let Some(repeated) = self.repeated {
+            return Some(repeated);
         }
         std::mem::swap(&mut self.previous, &mut self.current);
         self.current.clear();
-        false
+        None
     }
 }
 
@@ -699,7 +730,7 @@ fn has_two_equivalent_dynamic_mcp_failures(messages: &[Message], current_call: &
         }
         if target_completed {
             matching_failures += matching_in_batch;
-            if matching_failures >= 2 {
+            if matching_failures >= REFUSED_SHAPE_LIMIT {
                 return true;
             }
         } else if completed_calls > 0 {
@@ -743,30 +774,48 @@ fn completed_result_status(messages: &[Message], call: &ToolCall) -> Option<Pers
 /// Only the top level, and only the shape: a model that changes a placeholder
 /// string to another placeholder string has changed nothing about why the call
 /// failed, while one that adds a field or changes a field's type has.
-fn same_top_level_argument_shape(left_json: &str, right_json: &str) -> bool {
-    let (Some(left), Some(right)) = (parse_argument_value(left_json), parse_argument_value(right_json)) else {
-        return parse_argument_value(left_json).is_none() && parse_argument_value(right_json).is_none();
-    };
-    if !same_json_kind(&left, &right) {
-        return false;
+pub(crate) fn same_top_level_argument_shape(left_json: &str, right_json: &str) -> bool {
+    top_level_argument_shape(left_json) == top_level_argument_shape(right_json)
+}
+
+/// The shape of a call's arguments at the top level, which two calls share
+/// when [`same_top_level_argument_shape`] says they do.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ArgumentShape {
+    /// The arguments were never JSON.
+    Unreadable,
+    /// A JSON value other than an object, by its kind.
+    Value(&'static str),
+    /// An object, as each field's name and the kind of JSON it holds, in name order.
+    Object(Vec<(String, &'static str)>),
+}
+
+/// The top-level shape of `arguments_json`.
+pub(crate) fn top_level_argument_shape(arguments_json: &str) -> ArgumentShape {
+    match serde_json::from_str::<serde_json::Value>(arguments_json) {
+        Err(_) => ArgumentShape::Unreadable,
+        Ok(serde_json::Value::Object(fields)) => {
+            let mut named: Vec<(String, &'static str)> = fields
+                .iter()
+                .map(|(name, value)| (name.clone(), json_kind(value)))
+                .collect();
+            named.sort_unstable();
+            ArgumentShape::Object(named)
+        }
+        Ok(value) => ArgumentShape::Value(json_kind(&value)),
     }
-    let (serde_json::Value::Object(left_fields), serde_json::Value::Object(right_fields)) = (&left, &right) else {
-        return true;
-    };
-    left_fields.len() == right_fields.len()
-        && left_fields
-            .iter()
-            .all(|(key, value)| right_fields.get(key).is_some_and(|other| same_json_kind(value, other)))
 }
 
-/// Whether two values are the same kind of JSON, whatever they hold.
-fn same_json_kind(left: &serde_json::Value, right: &serde_json::Value) -> bool {
-    std::mem::discriminant(left) == std::mem::discriminant(right)
-}
-
-/// The arguments as JSON, or nothing when they were never JSON.
-fn parse_argument_value(bytes: &str) -> Option<serde_json::Value> {
-    serde_json::from_str(bytes).ok()
+/// The kind of JSON `value` is, whatever it holds.
+const fn json_kind(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "bool",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    }
 }
 
 /// Where a call's target lies, as a permission trace names it.

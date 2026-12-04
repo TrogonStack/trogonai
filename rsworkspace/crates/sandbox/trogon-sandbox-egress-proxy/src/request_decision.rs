@@ -7,6 +7,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use trogon_sandbox_contract::{CallLimit, EgressViolationReason};
+
 use crate::framed_head::{AnsweredRequest, FramedAnswer};
 pub use crate::header_syntax::fold_header_name;
 use crate::header_syntax::{is_header_value, is_token};
@@ -212,11 +214,23 @@ impl DenyMark {
 
 /// How a deny is answered: a status from 400 to 599 (anything else answers
 /// 403), a reason that becomes the body, and a mark.
-#[derive(Debug, Clone, Default, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub struct RequestDenial {
     reason: Option<String>,
     status: Option<u16>,
     mark: Option<DenyMark>,
+    violation: EgressViolationReason,
+}
+
+impl Default for RequestDenial {
+    fn default() -> Self {
+        Self {
+            reason: None,
+            status: None,
+            mark: None,
+            violation: EgressViolationReason::RequestDenied,
+        }
+    }
 }
 
 impl RequestDenial {
@@ -232,7 +246,29 @@ impl RequestDenial {
             ),
             status: None,
             mark: DenyMark::parse("plaintext_header_set").ok(),
+            violation: EgressViolationReason::RequestDenied,
         }
+    }
+
+    /// The answer to a request over a capped rule's call limit: `429`, a
+    /// reason naming the limit, and a violation of its own.
+    pub(crate) fn call_limit_reached(limit: CallLimit) -> Self {
+        Self {
+            violation: EgressViolationReason::CallLimitReached,
+            ..Self::new()
+                .reason(format!(
+                    "the request rule's call limit of {} requests in {} seconds is spent for this window; nothing was forwarded",
+                    limit.maximum(),
+                    limit.window_seconds()
+                ))
+                .status(429)
+                .marked("call_limit_reached")
+        }
+    }
+
+    /// The reason the violation for this denial carries.
+    pub(crate) fn violation_reason(&self) -> EgressViolationReason {
+        self.violation
     }
 
     pub fn reason(mut self, reason: impl Into<String>) -> Self {
