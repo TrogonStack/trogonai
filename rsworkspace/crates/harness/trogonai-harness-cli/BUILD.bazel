@@ -73,6 +73,7 @@ workspace_crate(
         # cargo after building the components.
         "acp_host_tools": {"tags": ["manual"]},
         "anthropic_messages_wire": {"tags": ["manual"]},
+        "ask_agent_trace": {"tags": ["manual"]},
         "ask_exit_codes": {"tags": ["manual"]},
         "ask_loaded_files": {"tags": ["manual"]},
         "ask_native_images": {"tags": ["manual"]},
@@ -80,6 +81,7 @@ workspace_crate(
         "configured_session_header": {"tags": ["manual"]},
         "crash_resume_kill9": {"tags": ["manual"]},
         "headless_build": {"tags": ["manual"]},
+        "interrupted_tool_acp": {"tags": ["manual"]},
         "mcp_stale_tool_identity": {"tags": ["manual"]},
         "model_discovery_details": {"tags": ["manual"]},
         "native_ask_cache_usage": {"tags": ["manual"]},
