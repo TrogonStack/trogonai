@@ -174,3 +174,38 @@ fn a_turn_already_carrying_the_guidance_is_not_given_a_second_copy() {
     append_turn_guidance("leave the tests alone", &mut suffix);
     assert_eq!(suffix.len(), 1);
 }
+
+fn rename_catalog() -> String {
+    let skill = trogonai_harness_skills::skill::Skill::new(
+        trogonai_harness_skills::skill::SkillName::new("rename-helper").expect("test name is usable"),
+        "Rename a file and update its imports.".to_owned(),
+        std::path::PathBuf::from("/skills/rename-helper"),
+        trogonai_harness_skills::SkillSource::WorkspaceShared,
+    );
+    trogonai_harness_skills::build_prompt_section(&[skill], &trogonai_harness_config::context_limits::Limits::default())
+        .text
+}
+
+#[test]
+fn a_request_matching_an_installed_skill_is_reminded_of_it() {
+    let mut config = a_config();
+    config.preamble.skills_section = rename_catalog();
+    let opening = open(&Catalog::new(), &Surface("the machine"), &config, &a_job()).expect("a turn nobody stopped");
+    let notes = guidance_notes(&opening);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("- rename-helper: Rename a file"), "{notes:?}");
+}
+
+#[test]
+fn a_turn_that_names_its_skill_is_not_reminded_of_others() {
+    let mut config = a_config();
+    config.preamble.skills_section = rename_catalog();
+    config.preamble.explicit_skills_section = "the rename-helper instructions".to_owned();
+    let mut job = a_job();
+    job.skill_bindings.push(crate::prompt_queue::SkillBinding::new(
+        trogonai_harness_skills::skill::SkillName::new("rename-helper").expect("test name is usable"),
+        "/skills/rename-helper",
+    ));
+    let opening = open(&Catalog::new(), &Surface("the machine"), &config, &job).expect("a turn nobody stopped");
+    assert!(guidance_notes(&opening).is_empty());
+}
