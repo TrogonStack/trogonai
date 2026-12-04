@@ -51,10 +51,7 @@ jobs:
     # A full run takes 80 to 95 minutes on a self-hosted runner. Without a
     # limit, one that hangs holds its runner slot for six hours.
     timeout-minutes: 240
-    # A push to main declares the bazel-writer environment, whose secrets name
-    # the federated identity, and id-token lets it join the tailnet as a cache
-    # writer. Every other run declares none, so a pull request neither deploys
-    # nor waits on the environment's main-only policy.
+    # Only a push to main declares the bazel-writer environment.
     environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'bazel-writer' || '' }}
     permissions:
       contents: read
@@ -79,10 +76,7 @@ jobs:
         if: ${{ runner.environment == 'github-hosted' }}
         run: mise run --skip-tools github:workflows:ci-bazel:free-disk
 
-      # Pushes to main write to the sunny-go cache as tag:bazel-writer, through
-      # a Tailscale federated identity that trusts this job's OIDC token. While
-      # the environment's secrets are unset, or when joining fails, this only
-      # warns and the password below stays the way main writes.
+      # Warns and moves on when the secrets are unset or joining fails.
       - name: Join tailnet as cache writer
         id: tailnet-writer
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.environment == 'self-hosted' }}
@@ -90,11 +84,11 @@ jobs:
         env:
           TS_BAZEL_WRITER_CLIENT_ID: ${{ secrets.TS_BAZEL_WRITER_CLIENT_ID }}
           TS_BAZEL_WRITER_AUDIENCE: ${{ secrets.TS_BAZEL_WRITER_AUDIENCE }}
+          TS_BAZEL_WRITER_ENDPOINT: ${{ secrets.TS_BAZEL_WRITER_ENDPOINT }}
 
       # Self-hosted sunny-go runners have a bazel-remote cache on their private
       # network, so they skip the GitHub Actions Bazel caches below. Pushes to
-      # main are the only runs that write, through the tailnet when the step
-      # above joined it and with the password otherwise.
+      # main write, through the tailnet when the step above joined it.
       - name: Configure Bazel cache
         id: cache-config
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config
@@ -354,11 +348,8 @@ jobs:
   cargo:
     if: &full-pr ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
     uses: ./.github/workflows/ci-cargo.yml
-    # This call runs only on pull requests, but ci-cargo.yml's release binary
-    # job asks for id-token for its own pushes to main, and a called workflow
-    # cannot ask for a permission its caller withholds. The tailnet writer
-    # step is skipped on pull requests, and no federated identity trusts a pull
-    # request's token, so granting it here lets no pull request write.
+    # ci-cargo.yml's release binary job needs id-token, which a called
+    # workflow cannot get unless its caller grants it.
     permissions:
       actions: write
       contents: read

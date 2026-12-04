@@ -1,21 +1,15 @@
-"""The unix socket Bazel writes to the sunny-go cache through.
+"""A unix socket that carries Bazel's remote cache traffic over the tailnet.
 
 Usage:
   tailnet_writer_bridge.py serve LISTEN_SOCK TAILSCALE TAILSCALED_SOCK HOST PORT
   tailnet_writer_bridge.py probe LISTEN_SOCK HOST PORT
 
-Slot users have no root, so the job's tailscaled runs in userspace and gives
-Bazel no interface to dial the cache box on. Bazel's --remote_proxy takes a
-unix socket and speaks TLS through it to the --remote_cache authority, so
-`serve` listens there and hands each connection to its own `tailscale nc` as
-stdin and stdout. No bytes pass through Python.
+`serve` listens on LISTEN_SOCK, the socket for Bazel's --remote_proxy, and
+hands each connection to its own `tailscale nc` as stdin and stdout.
 
-`probe` makes the call Bazel makes first, Capabilities/GetCapabilities, through
-the bridge and requires HTTP 200 with grpc-status 0. The gate answers 403 when
-the device lacks the writer capability, which a TLS handshake alone would not
-show, so a broken grant is found before Bazel is pointed at the path. The
-runners' Python has no HTTP/2 library, so the probe speaks the little of
-HTTP/2 and HPACK one unary call needs.
+`probe` makes the first call Bazel makes, through the socket, and requires
+HTTP 200 with grpc-status 0. It speaks the little of HTTP/2 and HPACK that one
+unary call needs, because the runners' Python has no HTTP/2 library.
 """
 
 import contextlib
@@ -26,7 +20,7 @@ import struct
 import subprocess
 import sys
 
-GET_CAPABILITIES = "/build.bazel.remote.execution.v2.Capabilities/GetCapabilities"
+PROBE_PATH = "/build.bazel.remote.execution.v2.Capabilities/GetCapabilities"
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 STREAM = 1
 MAX_FRAME = 1 << 20
@@ -276,13 +270,13 @@ def frame(kind, flags, stream, payload=b""):
     )
 
 
-def get_capabilities_request(authority):
-    """The client preface and a unary GetCapabilities call with an empty request."""
+def probe_request(authority):
+    """The client preface and a unary call with an empty request."""
     block = b"".join(
         [
             b"\x83",  # :method POST
             b"\x87",  # :scheme https
-            encode_integer(4, 4) + encode_string(GET_CAPABILITIES),  # :path
+            encode_integer(4, 4) + encode_string(PROBE_PATH),  # :path
             encode_integer(1, 4) + encode_string(authority),  # :authority
             encode_integer(31, 4) + encode_string("application/grpc"),  # content-type
             encode_literal("te", "trailers"),
@@ -332,12 +326,12 @@ def strip_padding(flags, payload):
 
 
 def call(conn, authority):
-    """Run GetCapabilities over CONN and return the response's header fields.
+    """Run the probe call over CONN and return the response's header fields.
 
     The fields of every header block on the stream, including the trailers,
     come back in order. The server's SETTINGS and PINGs are acknowledged.
     """
-    conn.sendall(get_capabilities_request(authority))
+    conn.sendall(probe_request(authority))
     decoder = HpackDecoder()
     fields = []
     block = None
@@ -396,7 +390,7 @@ def verdict(fields):
     if status != "200":
         reason = f"the cache answered HTTP {status}"
         if status == "403":
-            reason += ", so the gate did not see the writer capability on this device"
+            reason += ", the cache refused the connection"
         return reason
     if grpc_status is None:
         return "the cache answered without a grpc-status"
@@ -439,13 +433,11 @@ def probe(listen, host, port):
                     )
                 fields = call(tls, f"{host}:{port}")
     except (OSError, ProtocolError) as error:
-        sys.exit(f"GetCapabilities on {host}:{port} through the bridge failed: {error}")
+        sys.exit(f"Probe of {host}:{port} through the bridge failed: {error}")
     reason = verdict(fields)
     if reason:
-        sys.exit(
-            f"GetCapabilities on {host}:{port} through the bridge failed: {reason}"
-        )
-    print(f"GetCapabilities on {host}:{port} through the bridge succeeded.")
+        sys.exit(f"Probe of {host}:{port} through the bridge failed: {reason}")
+    print(f"Probe of {host}:{port} through the bridge succeeded.")
 
 
 def main(argv):

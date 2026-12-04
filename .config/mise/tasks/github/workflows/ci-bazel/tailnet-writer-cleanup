@@ -2,10 +2,7 @@
 #MISE description="Leave the tailnet and stop the cache writer's tailscaled and bridge"
 set -euo pipefail
 
-# Runs even when the job fails or is cancelled, so every step that can fail
-# is guarded and the script never fails itself.
-# Logging out removes the ephemeral device at once instead of when it goes
-# offline.
+# Runs even when the job fails or is cancelled, so it never fails itself.
 dir="${RUNNER_TEMP:?}/tailnet-writer"
 [[ -d $dir ]] || exit 0
 

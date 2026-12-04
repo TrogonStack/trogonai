@@ -1,33 +1,22 @@
 #!/usr/bin/env bash
-#MISE description="Join the tailnet as tag:bazel-writer so cache-config can write to the sunny-go cache"
+#MISE description="Join the tailnet so cache-config can write to the sunny-go cache"
 set -euo pipefail
 
-# The sunny-go cache accepts writes on its tailnet port only from devices
-# tagged tag:bazel-writer. This joins the job to the tailnet with that tag
-# through a Tailscale federated identity, which trusts GitHub's OIDC token
-# for pushes to main, so the job holds no long-lived credential.
+# Joins the job to the tailnet through a Tailscale federated identity and
+# starts a unix socket bridge (.config/mise/lib/tailnet_writer_bridge.py) to the
+# cache. cache-config uses it when TAILNET_WRITER_SOCK is set.
 #
-# Slot users have no root, so tailscaled runs in userspace with its state in
-# memory, and Bazel reaches the cache through a unix socket bridge
-# (.config/mise/lib/tailnet_writer_bridge.py). cache-config writes through it
-# when TAILNET_WRITER_SOCK is set.
+# Every failure is a warning and leaves no bridge, so cache-config falls back to
+# the password, or to reading only.
 #
-# Every failure is a warning and leaves no writer, so cache-config falls back
-# to the password, or to reading only. That includes the federated identity
-# not being configured yet.
-#
-# TS_BAZEL_WRITER_CLIENT_ID and TS_BAZEL_WRITER_AUDIENCE come from the
-# federated identity, as secrets of the bazel-writer environment. tailscale up
-# asks GitHub for the OIDC token itself, which needs `id-token: write` on the
-# job and Tailscale 1.94 or later.
+# Needs TS_BAZEL_WRITER_CLIENT_ID, TS_BAZEL_WRITER_AUDIENCE and
+# TS_BAZEL_WRITER_ENDPOINT (host:port), `id-token: write` on the job and
+# Tailscale 1.94 or later.
 ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
-host="sunny-go-cache.tail99071.ts.net"
-port=9443
 dir="${RUNNER_TEMP:?}/tailnet-writer"
 output="${GITHUB_OUTPUT:-/dev/null}"
 
-# The version the sunny-go runner image installs, downloaded only when the
-# runner lacks one that knows --audience.
+# Downloaded only when the runner lacks Tailscale 1.94 or later.
 tailscale_version="1.106.3"
 tailscale_sha256="ac5448a454988d2463aca4676ba90a930d4c810169c1fd691c20c046692435e2"
 
@@ -49,7 +38,12 @@ trap 'give_up "line $LINENO failed"' ERR
 
 client_id="${TS_BAZEL_WRITER_CLIENT_ID:-}"
 audience="${TS_BAZEL_WRITER_AUDIENCE:-}"
-[[ -n $client_id && -n $audience ]] || give_up "the bazel-writer environment's client ID or audience secret is empty."
+endpoint="${TS_BAZEL_WRITER_ENDPOINT:-}"
+[[ -n $client_id && -n $audience ]] || give_up "the client ID or audience is empty."
+[[ -n $endpoint ]] || give_up "the endpoint is empty."
+[[ $endpoint =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]] || give_up "the endpoint is not host:port."
+host="${endpoint%:*}"
+port="${endpoint##*:}"
 [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] ||
   give_up "GitHub offers no OIDC token; the job needs id-token: write."
 
@@ -85,8 +79,6 @@ for _ in $(seq 60); do
 done
 [[ -S $sock ]] || give_up "tailscaled did not open its socket within 30 seconds."
 
-# Run IDs keep each job's device apart in the admin console; ephemeral devices
-# are removed once they log out or go offline.
 hostname="$(printf 'bazel-writer-%s-%s-%s' "${GITHUB_RUN_ID:-local}" "${GITHUB_RUN_ATTEMPT:-1}" "${GITHUB_JOB:-job}" |
   tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | cut -c 1-63 | sed 's/-*$//')"
 "$ts" --socket="$sock" up \
@@ -98,8 +90,7 @@ hostname="$(printf 'bazel-writer-%s-%s-%s' "${GITHUB_RUN_ID:-local}" "${GITHUB_R
   --timeout=90s ||
   give_up "tailscale up failed."
 
-# Whether the path is direct or relayed through DERP shows how fast uploads
-# can be; a failed ping alone is not fatal, the probe below decides.
+# Shows whether the path is direct or relayed; the probe below decides.
 "$ts" --socket="$sock" ping --c=5 --timeout=5s "$host" || true
 
 python3 "$ROOT/.config/mise/lib/tailnet_writer_bridge.py" serve "$bridge" "$ts" "$sock" "$host" "$port" \
@@ -112,13 +103,11 @@ for _ in $(seq 20); do
 done
 [[ -S $bridge ]] || give_up "the bridge did not open its socket within 10 seconds."
 python3 "$ROOT/.config/mise/lib/tailnet_writer_bridge.py" probe "$bridge" "$host" "$port" ||
-  give_up "no working gRPC call to $host:$port through the tailnet."
+  give_up "no working gRPC call to the cache through the tailnet."
 
-# This script is the one place that names the cache's tailnet address;
-# cache-config takes both from here.
 {
   echo "TAILNET_WRITER_SOCK=$bridge"
   echo "TAILNET_WRITER_ENDPOINT=grpcs://$host:$port"
 } >>"${GITHUB_ENV:-/dev/null}"
 echo "tailnet-writer=true" >>"$output"
-echo "Joined the tailnet as $hostname with tag:bazel-writer."
+echo "Joined the tailnet as $hostname."

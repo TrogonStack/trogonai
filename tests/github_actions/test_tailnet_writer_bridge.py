@@ -1,4 +1,4 @@
-"""Run the tailnet writer probe's GetCapabilities call against scripted servers."""
+"""Run the tailnet writer probe against scripted servers."""
 
 import importlib.util
 import socket
@@ -15,8 +15,7 @@ SPEC = importlib.util.spec_from_file_location("tailnet_writer_bridge", SCRIPT)
 bridge = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bridge)
 
-AUTHORITY = "cache.example.ts.net:9443"
-# The call ignores flow control frames; the response is far below any window.
+AUTHORITY = "cache.example.ts.net:8443"
 WINDOW_UPDATE = 8
 
 
@@ -54,7 +53,7 @@ OK_HEADERS = headers(
     b"\x88" + bridge.encode_integer(31, 4) + bridge.encode_string("application/grpc")
 )
 SERVER_SETTINGS = bridge.frame(bridge.SETTINGS, 0, 0, struct.pack(">HI", 3, 100))
-CAPABILITIES = bridge.frame(
+BODY = bridge.frame(
     bridge.DATA, 0, bridge.STREAM, b"\x00" + struct.pack(">I", 2) + b"\x0a\x00"
 )
 
@@ -74,7 +73,7 @@ class ScriptedServer:
 
     def run(self):
         with self.server:
-            expected = len(bridge.get_capabilities_request(AUTHORITY))
+            expected = len(bridge.probe_request(AUTHORITY))
             while len(self.request) < expected:
                 self.request += self.server.recv(expected - len(self.request))
             self.server.sendall(self.response)
@@ -138,8 +137,8 @@ class HpackTests(unittest.TestCase):
                 (value, len(bridge.encode_integer(value, 4))),
             )
 
-    def test_request_is_a_unary_get_capabilities_call(self):
-        request = bridge.get_capabilities_request(AUTHORITY)
+    def test_request_is_a_unary_call(self):
+        request = bridge.probe_request(AUTHORITY)
         self.assertTrue(request.startswith(bridge.PREFACE))
         client, server = socket.socketpair()
         with client, server:
@@ -180,13 +179,13 @@ class HpackTests(unittest.TestCase):
 
 class CallTests(unittest.TestCase):
     def test_success_with_trailers(self):
-        fields = run(SERVER_SETTINGS + OK_HEADERS + CAPABILITIES + grpc_status(0))
+        fields = run(SERVER_SETTINGS + OK_HEADERS + BODY + grpc_status(0))
         self.assertIsNone(bridge.verdict(fields))
 
     def test_acknowledges_settings_and_pings(self):
         ping = bridge.frame(bridge.PING, 0, 0, b"12345678")
         server = ScriptedServer(
-            SERVER_SETTINGS + ping + OK_HEADERS + CAPABILITIES + grpc_status(0)
+            SERVER_SETTINGS + ping + OK_HEADERS + BODY + grpc_status(0)
         )
         server.call()
         replies = [(kind, flags, payload) for kind, flags, _, payload in server.replies]
@@ -202,7 +201,7 @@ class CallTests(unittest.TestCase):
                 bridge.CONTINUATION, bridge.END_HEADERS, bridge.STREAM, block[4:]
             )
             + bridge.frame(WINDOW_UPDATE, 0, 0, struct.pack(">I", 1024))
-            + CAPABILITIES
+            + BODY
             + headers(
                 indexed_literal("grpc-status", "0")
                 + indexed_literal("grpc-message", ""),
@@ -213,7 +212,7 @@ class CallTests(unittest.TestCase):
         self.assertEqual(fields.count(("content-type", "application/grpc")), 2)
         self.assertIsNone(bridge.verdict(fields))
 
-    def test_gate_403_fails(self):
+    def test_http_403_fails(self):
         block = (
             b"\x48"
             + bridge.encode_string("403")
@@ -225,7 +224,7 @@ class CallTests(unittest.TestCase):
         fields = run(SERVER_SETTINGS + headers(block) + body)
         reason = bridge.verdict(fields)
         self.assertIn("HTTP 403", reason)
-        self.assertIn("writer capability", reason)
+        self.assertIn("the cache refused the connection", reason)
 
     def test_grpc_error_in_trailers_fails(self):
         trailers = bridge.encode_literal("grpc-status", "16") + bridge.encode_literal(
@@ -233,7 +232,7 @@ class CallTests(unittest.TestCase):
         )
         fields = run(
             OK_HEADERS
-            + CAPABILITIES
+            + BODY
             + headers(trailers, bridge.END_HEADERS | bridge.END_STREAM)
         )
         self.assertEqual(
@@ -266,7 +265,7 @@ class CallTests(unittest.TestCase):
 
     def test_closed_connection_fails(self):
         with self.assertRaisesRegex(bridge.ProtocolError, "connection closed"):
-            run(OK_HEADERS + CAPABILITIES)
+            run(OK_HEADERS + BODY)
 
 
 class VerdictTests(unittest.TestCase):
@@ -293,7 +292,7 @@ class CommandLineTests(unittest.TestCase):
                 "probe",
                 "/nonexistent/bridge.sock",
                 "cache.example.ts.net",
-                "9443",
+                "8443",
             ],
             capture_output=True,
             text=True,
@@ -301,7 +300,7 @@ class CommandLineTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
-            "GetCapabilities on cache.example.ts.net:9443 through the bridge failed",
+            "Probe of cache.example.ts.net:8443 through the bridge failed",
             result.stderr,
         )
 
