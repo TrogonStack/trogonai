@@ -53,9 +53,18 @@ fifth task, gross margin with shipping counted as cost, passed 3/3 without the
 skill, so it was dropped and is excluded above. Wall-clock times are not
 reported: the inference host's speed varied threefold between suites.
 
+### A second model
+
+On `inkling-2-mini` (same suite, 4 attempts per task), every arm loaded the
+skill in every run and passed 16/16: trogonai-agent with and without the
+note, opencode and pi. Median input tokens were 43,221 without the note and
+35,920 with it, against 61,329 for opencode and 17,518 for pi. That model
+reaches for skills on its own, so the selection loss above depends on the
+model, and the note did not cost it anything here.
+
 ## Caveats
 
-- One model, one skill, 8 attempts per cell.
+- One skill. Two models, with 8 attempts per cell on qwen and 4 on inkling.
 - The six companion skills are unrelated to finance. A catalog with close
   neighbours would test the matching note harder.
 - opencode and pi, run without the skill, sometimes read other concurrent runs'
