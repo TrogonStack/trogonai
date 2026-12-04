@@ -92,7 +92,8 @@ jobs:
         with:
           prefix-key: v1-dylint
           workspaces: rsworkspace -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       # The tests read only the lint library, its toolchain and the setup, and
       # every change to those selects the whole workspace.
