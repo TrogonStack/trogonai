@@ -1,0 +1,71 @@
+# Do agents load a skill nobody names?
+
+A skill helps only if the agent opens it. These suites measure how often an
+agent loads an installed skill when the prompt does not name it, and whether a
+per-turn reminder changes that. Each task depends on a rule that exists only in
+the `larkspur-finance` skill: a 25-cent invoice tolerance, a fiscal year that
+starts in February, a 7.5% commission rounded up per line, and net terms counted
+from the end of the invoice month. Without the skill, the common-sense answer is
+wrong.
+
+All runs used `qwen3.6-35b-a3b` through the same gateway, 8 attempts per task,
+with trogonai-agent, opencode and pi on identical suites. A run counts as
+"loaded" when a sentence from the skill body appears in its transcript.
+[Per-run records](results.jsonl)
+
+## Experiment 1: is the skill used when it is offered?
+
+`larkspur-finance-native` stages the skill and six unrelated skills in
+`.agents/skills`, which all three agents scan. Three tasks, no skill name in the
+prompt.
+
+| Arm | trogonai-agent | opencode | pi |
+| --- | ---: | ---: | ---: |
+| Skill not installed | 0/24 | 0/20 | 0/17 |
+| Skill named in the prompt | 24/24 | 23/24 | 22/24 |
+| Skill installed, not named | 17/24 | 18/24 | 14/24 |
+
+Every loss with the skill installed was a run that never loaded it. Loading
+depended on the task, not the agent. When the prompt lacked a number the model
+needed (the commission rate), every agent loaded the skill 8 times in 8. When
+the model believed it knew the term ("Q1 of fiscal 2026"), the skill was loaded
+2, 3 and 1 times in 8.
+
+## Experiment 2: does a per-turn reminder help?
+
+Same staging, four tasks (adds overdue invoices). The trogonai-agent arms differ
+only in a note attached to the user turn. The note either lists every installed
+skill or lists only those whose description shares a word with the request.
+Both end with the same instruction: load a matching skill even when the answer
+seems known.
+
+| Arm | Passed | Loaded | Median input tokens |
+| --- | ---: | ---: | ---: |
+| trogonai-agent, skill not installed | 0/12 | 0 | 41,741 |
+| trogonai-agent, catalog in system prompt only | 13/32 | 13 | 45,073 |
+| trogonai-agent, note listing every skill | 32/32 | 32 | 50,453 |
+| trogonai-agent, note listing matching skills | 32/32 | 32 | 49,871 |
+| opencode | 21/32 | 22 | 36,598 |
+| pi | 18/32 | 18 | 14,508 |
+
+The fiscal task went from 1/8 to 8/8 and the overdue task from 0/8 to 8/8. A
+fifth task, gross margin with shipping counted as cost, passed 3/3 without the
+skill, so it was dropped and is excluded above. Wall-clock times are not
+reported: the inference host's speed varied threefold between suites.
+
+## Caveats
+
+- One model, one skill, 8 attempts per cell.
+- The six companion skills are unrelated to finance. A catalog with close
+  neighbours would test the matching note harder.
+- opencode and pi, run without the skill, sometimes read other concurrent runs'
+  answer files from sibling temporary directories. Those runs (13 in
+  experiment 1, 1 in experiment 2) are excluded and flagged in the records.
+
+## Run it
+
+The suites use the `trg ai skills eval run` format. The native suite stages its
+skills through a scaffold, so pass `--allow-scaffold --scenario without_skill`
+and select arms with `--tag with` or `--tag without`. pi ignores project skills
+in print mode unless the project is trusted, so put a wrapper named `pi` that
+runs `pi --approve "$@"` first on `PATH`.

@@ -18,7 +18,7 @@ use crate::skill::Skill;
 
 mod constants;
 pub(crate) use constants::CATALOG_NOTICE_NAME_COUNT;
-use constants::{FOOTER, HEADER};
+use constants::{DESCRIPTION_CLOSE, ENTRY_CLOSE, ENTRY_OPEN, FOOTER, HEADER, LIMIT_MARKER_OPEN, NAME_CLOSE};
 
 /// The section, plus whatever the person has to be told about it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -131,6 +131,29 @@ pub fn build_prompt_section(skills: &[Skill], limits: &Limits) -> PromptSection 
     }
 }
 
+/// A skill as a rendered section shows it, still in its encoded form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShownSkill<'a> {
+    pub(crate) name: &'a str,
+    /// The description the model reads, without any cut marker.
+    pub(crate) description: &'a str,
+}
+
+/// The skills a section built by [`build_prompt_section`] shows, in order.
+///
+/// Read back from the text rather than carried beside it, so a caller holding
+/// only the section can offer exactly the skills the model was shown.
+pub(crate) fn shown_skills(section: &str) -> impl Iterator<Item = ShownSkill<'_>> {
+    section.split(ENTRY_OPEN).skip(1).filter_map(|entry| {
+        let (name, rest) = entry.split_once(NAME_CLOSE)?;
+        let (description, _) = rest.split_once(DESCRIPTION_CLOSE)?;
+        let description = description
+            .split_once(LIMIT_MARKER_OPEN)
+            .map_or(description, |(kept, _)| kept);
+        Some(ShownSkill { name, description })
+    })
+}
+
 fn container_bytes(retained_entry_bytes: usize, marker_bytes: usize) -> usize {
     HEADER.len() + retained_entry_bytes + marker_bytes + FOOTER.len()
 }
@@ -147,22 +170,22 @@ impl Entry {
         let description = BoundedScalar::encode(skill.description(), effective);
 
         let mut text = String::new();
-        text.push_str("  <skill>\n    <name>");
+        text.push_str(ENTRY_OPEN);
         write!(text, "{}", ModelScalar::encode(skill.name().as_str())).expect(WRITE_CANNOT_FAIL);
-        text.push_str("</name>\n    <description>");
+        text.push_str(NAME_CLOSE);
         text.push_str(&description.text);
         if description.was_cut() {
             write!(
                 text,
-                "<context_limit name=\"skill_description_bytes\" action=\"truncated\" observed_bytes=\"{}\" effective_bytes=\"{effective}\" source=\"{}\" override=\"--context-limit skill_description_bytes=BYTES|off\" />",
+                "{LIMIT_MARKER_OPEN} name=\"skill_description_bytes\" action=\"truncated\" observed_bytes=\"{}\" effective_bytes=\"{effective}\" source=\"{}\" override=\"--context-limit skill_description_bytes=BYTES|off\" />",
                 description.observed_bytes,
                 description_limit.source.label(),
             )
             .expect(WRITE_CANNOT_FAIL);
         }
-        text.push_str("</description>\n    <location>");
+        text.push_str(DESCRIPTION_CLOSE);
         write!(text, "{}", ModelScalar::encode(&skill.path().to_string_lossy())).expect(WRITE_CANNOT_FAIL);
-        text.push_str("</location>\n  </skill>\n");
+        text.push_str(ENTRY_CLOSE);
 
         Self {
             text,

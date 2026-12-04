@@ -30,6 +30,7 @@ pub mod runtime;
 pub mod skill;
 pub mod skill_prompt;
 pub mod summary;
+pub mod turn_hint;
 
 pub use authority::{
     SYMLINK_AUTHORITIES_VAR, SharedSymlinkAuthorities, SymlinkAuthorities, canonical_path_has_read_authority,
@@ -95,6 +96,7 @@ pub use skill_prompt::{
     SkillPromptLocations, SkillPromptSection, build_skill_prompt, build_skills_system_prompt_section_with_limits,
 };
 pub use summary::{SkillSummaryStyles, list_skills_summary, list_skills_summary_styled};
+pub use turn_hint::turn_hint;
 
 mod constants;
 pub(crate) use constants::WRITE_CANNOT_FAIL;

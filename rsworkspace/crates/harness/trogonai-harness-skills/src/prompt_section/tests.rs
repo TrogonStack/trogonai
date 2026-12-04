@@ -156,3 +156,54 @@ fn a_discovery_notice_rides_along_untouched() {
         Some("[context] 1 skill skipped\n")
     );
 }
+
+#[test]
+fn shown_skills_reads_back_what_the_section_shows() {
+    let skills = [
+        skill(
+            "deploy",
+            "Ship it & tell <ops>",
+            "/tmp/deploy",
+            SkillSource::WorkspaceShared,
+        ),
+        skill("review", "review help", "/tmp/review", SkillSource::GlobalTrogonai),
+    ];
+    let section = build_prompt_section(&skills, &Limits::default());
+
+    let shown: Vec<ShownSkill<'_>> = shown_skills(&section.text).collect();
+    assert_eq!(
+        shown,
+        [
+            ShownSkill {
+                name: "deploy",
+                description: "Ship it &amp; tell &lt;ops&gt;"
+            },
+            ShownSkill {
+                name: "review",
+                description: "review help"
+            },
+        ]
+    );
+}
+
+#[test]
+fn shown_skills_leaves_out_the_cut_marker() {
+    let skills = [skill(
+        "deploy",
+        "deployment help for every environment we run",
+        "/tmp/deploy",
+        SkillSource::WorkspaceShared,
+    )];
+    let limits = limits_with(
+        Name::SkillDescriptionBytes,
+        Limit::Bytes(10),
+        LimitSource::CompiledDefault,
+    );
+    let section = build_prompt_section(&skills, &limits);
+    assert!(section.text.contains("<context_limit"), "{}", section.text);
+
+    let shown: Vec<ShownSkill<'_>> = shown_skills(&section.text).collect();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].name, "deploy");
+    assert!(!shown[0].description.contains("context_limit"), "{shown:?}");
+}
