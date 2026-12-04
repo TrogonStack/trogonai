@@ -81,6 +81,7 @@ fn a_skill_resource_the_component_names_is_kept_only_when_it_is_inside_the_skill
     // A host path, or one that climbs out of the skill, drops the whole report:
     // the read reported under the skill's name alone would read as a load.
     assert_eq!(read("/home/dev/.ssh/id_ed25519"), None);
+    assert_eq!(read("C:\\Users\\dev\\.ssh\\id_ed25519"), None);
     assert_eq!(read("../other-skill/SKILL.md"), None);
     assert_eq!(read("/"), None);
     assert_eq!(

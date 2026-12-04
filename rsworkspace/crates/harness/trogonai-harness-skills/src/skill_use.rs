@@ -22,12 +22,29 @@ pub fn skill_use(name: &str, resource: Option<&str>) -> Option<SkillUse> {
         .map(|resource| resource_path_or_main(Some(resource)))
         .filter(|resource| !resource_is_skill_file(resource))
     {
+        Some(resource) if names_a_host_path(resource) => None,
         Some(resource) => Some(SkillUse::reading(
             name.as_str(),
             skill_resource_segments(resource).ok()?.join("/"),
         )),
         None => Some(SkillUse::loaded(name.as_str())),
     }
+}
+
+/// Whether `resource` reads as a path rooted anywhere but the skill, on any
+/// system: `/` or `\` first, or a drive such as `C:` as its first segment.
+///
+/// A read joins every segment under the skill's directory, so such a path
+/// still reads a file inside the skill. Telemetry is another matter: the same
+/// text sent as a resource name would name a place on someone's machine, and
+/// `Path::is_absolute` on one system does not recognize another system's roots.
+fn names_a_host_path(resource: &str) -> bool {
+    let trimmed = resource.trim_start();
+    trimmed.starts_with(['/', '\\'])
+        || trimmed
+            .split(['/', '\\'])
+            .next()
+            .is_some_and(|first| first.contains(':'))
 }
 
 #[cfg(test)]

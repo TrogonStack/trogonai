@@ -37,3 +37,23 @@ fn a_name_or_resource_no_skill_could_have_names_nothing() {
     assert_eq!(skill_use("deploy", Some("../other/SKILL.md")), None);
     assert_eq!(skill_use("deploy", Some("/")), None);
 }
+
+#[test]
+fn a_resource_rooted_on_any_system_names_nothing() {
+    // Each of these would read a file inside the skill, but sent as a name
+    // they would say where someone keeps their files.
+    for resource in [
+        "C:\\Users\\dev\\notes.md",
+        "c:/Users/dev/notes.md",
+        "\\Windows\\System32\\drivers\\etc\\hosts",
+        "\\\\server\\share\\notes.md",
+        " /home/dev/notes.md",
+    ] {
+        assert_eq!(skill_use("deploy", Some(resource)), None, "{resource}");
+    }
+    assert_eq!(
+        skill_use("deploy", Some("docs/time-10:30.md")),
+        Some(SkillUse::reading("deploy", "docs/time-10:30.md")),
+        "a colon past the first segment is part of a file name"
+    );
+}
