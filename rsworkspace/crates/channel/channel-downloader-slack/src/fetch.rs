@@ -10,8 +10,7 @@ use reqwest::redirect::Policy;
 use reqwest::{StatusCode, Url};
 use url::Origin;
 
-/// How many redirects within Slack's file host a fetch follows.
-const MAX_REDIRECTS: usize = 5;
+use crate::constants::MAX_REDIRECTS;
 
 /// Why Slack could not hand a file over. Never names the URL, which names the
 /// file and the workspace, and never the token.
