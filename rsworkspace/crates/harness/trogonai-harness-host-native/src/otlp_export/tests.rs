@@ -43,3 +43,13 @@ fn plain_http_is_supported_only_when_a_configured_endpoint_uses_it() {
     assert!(!secure_only.is_supported_scheme(&http::uri::Scheme::HTTP));
     assert!(CollectorGrant::for_endpoints(["https://user:secret@collector.example/"]).is_err());
 }
+
+#[test]
+fn an_https_client_can_be_built_once_the_exporter_installs_a_provider() {
+    // Both rustls providers are compiled into this binary, as into the agent,
+    // so without a process default this builder panics.
+    install_tls_provider();
+
+    let _config = rustls::ClientConfig::builder();
+    assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+}
