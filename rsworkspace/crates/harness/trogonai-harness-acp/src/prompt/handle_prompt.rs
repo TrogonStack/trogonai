@@ -163,9 +163,6 @@ impl<Transport> SharedTurn<Transport> {
 /// the context used: those tokens never entered the conversation.
 impl<Transport> InnerToolUsageSink for SharedTurn<Transport> {
     fn record(&self, _tool_name: &ToolName, usage: &ToolUsage) {
-        // The turn's totals were zeroed when it began, so this spend adds to
-        // them rather than being replaced by the next provider report.
-        self.usage_reported.set(true);
         let turn = self.turn.borrow();
         turn.handles()
             .session
@@ -201,7 +198,10 @@ impl<Transport> UsageTally for SharedTurn<Transport> {
             let session = &handles.handles().session;
             let mut total = session.kernel_turn_usage.borrow_mut();
             if first_report {
-                *total = provider_usage;
+                // The totals were zeroed when the turn began, so all they can
+                // hold yet is a tool's own spend, which has no reasoning count:
+                // add to it, keeping the provider's reasoning as reported.
+                total.observe(provider_usage);
             } else {
                 let mut reasoning = total.reasoning_tokens;
                 accumulate_usage(&mut reasoning, provider_usage.reasoning_tokens, false);

@@ -358,9 +358,17 @@ fn a_tool_s_spend_before_the_first_model_report_is_kept() {
             input: Some(10),
             output: Some(25),
         },
-        None,
+        Some(9),
+    ));
+    block_on(turn.report_reasoning_usage(
+        ReportedUsage {
+            input: Some(2),
+            output: Some(4),
+        },
+        Some(1),
     ));
 
     let usage = *turn.turn.borrow().handles().session.kernel_turn_usage.borrow();
-    assert_eq!((usage.input_tokens, usage.output_tokens), (Some(17), Some(28)));
+    assert_eq!((usage.input_tokens, usage.output_tokens), (Some(19), Some(32)));
+    assert_eq!(usage.reasoning_tokens, Some(10));
 }
