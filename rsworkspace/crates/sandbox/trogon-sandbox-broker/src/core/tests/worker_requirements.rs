@@ -4,6 +4,7 @@ use trogon_sandbox_contract::{
     IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, SecretBinding, SecretBindingParts,
     SecretBindings, SecretMode, WorkerId,
 };
+use trogon_sandbox_protocol::{Classified, ErrorKind};
 
 use super::*;
 
@@ -228,7 +229,6 @@ async fn required_capabilities_unsatisfied_returns_typed_error() -> TestResult {
     let LeaseResponse::Denied(error) = decoded else {
         return Err(std::io::Error::other("expected a capability refusal").into());
     };
-    use trogon_sandbox_protocol::{Classified, ErrorKind};
     assert_eq!(error.kind(), "no_worker_satisfies_capabilities");
     assert!(!error.class().retryable);
     assert!(!error.class().outcome_unknown);
