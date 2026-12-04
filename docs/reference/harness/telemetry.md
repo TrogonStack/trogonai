@@ -101,7 +101,12 @@ Spans, one trace per turn:
 - `chat {model}`: each model request, retries included, with provider, usage
   the provider reported, finish reason or error type, and a
   `trogonai.first_output` event.
-- `execute_tool {tool}`: each tool call, including calls policy refused.
+- `execute_tool {tool}`: each tool call, including calls policy refused. A
+  `skill` call that loaded a skill is named `execute_tool skill {skill}` and
+  carries the skill's catalog name as `gen_ai.skill.name`, as the
+  conventions' skill-load refinement asks. It carries no
+  `gen_ai.skill.source.uri`: a local skill's source is a path on the user's
+  machine. A read of one of a skill's resources carries neither yet.
 
 Events, as log records with an `event_name` and the trace and span ids of the
 turn they happened in. OpenTelemetry is retiring the span-event API in favour

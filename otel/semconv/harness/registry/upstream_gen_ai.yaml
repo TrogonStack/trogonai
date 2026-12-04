@@ -97,6 +97,16 @@ groups:
         stability: development
         brief: The model's identity for a tool call.
         examples: ["call_1"]
+      - id: gen_ai.skill.name
+        type: string
+        stability: development
+        brief: The name of the [Agent Skill](https://agentskills.io/specification#skill-md-format).
+        note: >
+          Written on the `execute_tool` span of a `skill` call that loaded a
+          skill, as the `gen_ai.execute_tool.load_skill` refinement asks. The
+          harness writes no `gen_ai.skill.source.uri`: a local skill's source
+          is a path on the user's machine.
+        examples: ["code-review", "pdf-processing"]
       - id: gen_ai.tool.type
         type:
           members:

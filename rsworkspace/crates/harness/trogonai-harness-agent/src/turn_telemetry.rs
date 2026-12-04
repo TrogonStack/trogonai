@@ -335,7 +335,16 @@ impl TurnTelemetry {
     /// starting and ending now. Only the first ending of a call counts: a
     /// refused call can pass more than one refusal on its way out, and it is
     /// still one call.
-    pub(crate) fn tool_finished(&self, call: &ToolCall, outcome: ToolOutcome, context: TraceContext) {
+    ///
+    /// `skill` is the catalog name of the Agent Skill the call loaded, for a
+    /// call that loaded one.
+    pub(crate) fn tool_finished(
+        &self,
+        call: &ToolCall,
+        outcome: ToolOutcome,
+        skill: Option<&str>,
+        context: TraceContext,
+    ) {
         let now = self.clock.now();
         let open = {
             let mut reported = held(&self.reported);
@@ -358,6 +367,7 @@ impl TurnTelemetry {
             call_id: call.id.clone(),
             kind: tool_kind(call),
             outcome,
+            skill: skill.map(str::to_owned),
         }));
     }
 
@@ -512,7 +522,7 @@ impl<'a> ModelCallTelemetry<'a> {
 /// Reports a tool call refused before it ran, when the turn reports anything.
 pub(crate) fn record_refused_call(telemetry: Option<&TurnTelemetry>, call: &ToolCall, context: TraceContext) {
     if let Some(telemetry) = telemetry {
-        telemetry.tool_finished(call, ToolOutcome::Rejected, context);
+        telemetry.tool_finished(call, ToolOutcome::Rejected, None, context);
     }
 }
 

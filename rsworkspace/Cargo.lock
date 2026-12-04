@@ -15706,6 +15706,7 @@ dependencies = [
  "trogonai-harness-permissions",
  "trogonai-harness-script-djs",
  "trogonai-harness-session",
+ "trogonai-harness-skills",
  "trogonai-harness-subagent",
  "trogonai-harness-telemetry",
  "trogonai-harness-terminal",
