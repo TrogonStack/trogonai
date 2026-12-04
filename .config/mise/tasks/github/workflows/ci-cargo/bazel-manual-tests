@@ -92,7 +92,9 @@ def skipped_unit_tests(text):
 
 
 def cargo_test(*arguments, live_stack=False):
-    command = ["cargo", "test", *arguments]
+    # PTY-backed manual suites are timing-sensitive; parallel test binaries
+    # contend for the terminal and make sentinel/pid waits flaky.
+    command = ["cargo", "test", *arguments, "--", "--test-threads=1"]
     print("+ " + " ".join(command), flush=True)
     completed = subprocess.run(command, cwd=WORKSPACE, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     sys.stdout.write(completed.stdout)
