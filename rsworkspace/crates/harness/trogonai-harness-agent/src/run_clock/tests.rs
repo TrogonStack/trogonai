@@ -12,7 +12,7 @@ fn minute(count: u64) -> Duration {
 fn early_in_the_run_the_model_is_told_how_long_it_has() {
     let said = RunClock::new(Duration::ZERO, HOUR).guidance(Duration::ZERO);
     assert!(said.contains("in about 60 minutes"), "{said}");
-    assert!(!said.contains("Do not start new changes"), "{said}");
+    assert!(!said.contains("start no new changes"), "{said}");
 }
 
 #[test]
@@ -22,7 +22,7 @@ fn in_the_last_quarter_it_is_told_to_stop_starting_changes() {
     let said = clock.guidance(minute(46));
     assert_eq!(clock.phase(minute(46)), RunPhase::WindingDown);
     assert!(said.contains("Time left in this run: about 14 minutes."), "{said}");
-    assert!(said.contains("Do not start new changes"), "{said}");
+    assert!(said.contains("so start no new changes"), "{said}");
 }
 
 #[test]
@@ -73,18 +73,21 @@ fn after_the_wind_down_is_announced_each_step_gets_a_short_reminder() {
     let mut told = Some(RunPhase::Halfway);
     let first = clock.step_guidance(&mut told, minute(46)).expect("the announcement");
     let later = clock.step_guidance(&mut told, minute(52)).expect("a reminder");
-    assert!(first.contains("undo that change"), "{first}");
+    assert!(first.contains("The file-editing tools are now off"), "{first}");
     assert_eq!(
         later,
-        "Time left in this run: about 8 minutes. No new changes: run the full test suite and leave it passing."
+        "Time left in this run: about 8 minutes. File edits are off: run the full test suite and leave it passing."
     );
 }
 
 #[test]
 fn the_wind_down_asks_for_the_full_test_suite_and_an_undo_of_what_broke_it() {
     let said = RunClock::new(Duration::ZERO, HOUR).guidance(minute(50));
-    assert!(said.contains("Run the project's full test suite"), "{said}");
-    assert!(said.contains("undo that change"), "{said}");
+    assert!(
+        said.contains("Run the project's full test suite with the shell"),
+        "{said}"
+    );
+    assert!(said.contains("put that file back with the shell"), "{said}");
 }
 
 #[test]

@@ -473,6 +473,9 @@ struct StepAdvertisedDynamic<'a> {
     /// `advertised_dynamic` is read for admission, so a test of it needs
     /// this on.
     context_enabled: bool,
+    /// Whether the step comes in a timed run's wind-down, which refuses the
+    /// file-editing tools.
+    withholds_edits: bool,
 }
 
 impl StepAdvertisedDynamic<'_> {
@@ -482,6 +485,7 @@ impl StepAdvertisedDynamic<'_> {
             names: &[],
             tool_names: &[],
             context_enabled: false,
+            withholds_edits: false,
         }
     }
 }
@@ -591,6 +595,7 @@ fn dispatch_under(
                 permission_mode: mode,
                 context_enabled: advertised.context_enabled,
                 review_root: crate::review_turn::tests::ROOT,
+                withholds_edits: advertised.withholds_edits,
             },
             StepDispatchState {
                 statuses: &mut statuses,
@@ -901,6 +906,44 @@ fn a_stop_during_a_subagent_group_ends_each_row_once_and_none_early() {
 }
 
 #[test]
+fn a_run_winding_down_refuses_a_file_edit_without_asking_anyone_and_runs_the_rest() {
+    let sink = Rows::default();
+    let heard = Heard::default();
+    let shown = Surfaces::default();
+    let permission = Refuses::default();
+    let runner = Ran::default();
+    let calls = [call("edit-call", "edit_file"), call("read-call", "peek_file")];
+    let watched = Watched {
+        rows: &sink,
+        heard: &heard,
+        shown: &shown,
+        cancel: &CancelToken::new(),
+    };
+
+    let (dispatched, _) = dispatch_under(
+        None,
+        &watched,
+        &permission,
+        &runner,
+        PermissionMode::Ask,
+        &calls,
+        StepAdvertisedDynamic {
+            withholds_edits: true,
+            ..StepAdvertisedDynamic::none()
+        },
+    )
+    .expect("a refused edit is something the model reads, not an error the turn ends on");
+
+    assert!(matches!(dispatched, StepDispatch::Ran));
+    assert_eq!(
+        permission.asked(),
+        vec!["read-call".to_owned()],
+        "the edit is refused before anybody is asked about it"
+    );
+    assert!(runner.ran().iter().all(|id| id != "edit-call"));
+}
+
+#[test]
 fn a_call_a_person_refuses_is_written_down_and_the_step_goes_on() {
     let sink = Rows::default();
     let heard = Heard::default();
@@ -1025,6 +1068,7 @@ fn a_dynamic_tool_selected_in_step_one_is_advertised_in_step_twos_preparation_an
             names: &["spy_search".to_owned()],
             tool_names: std::slice::from_ref(&spy_search),
             context_enabled: true,
+            ..StepAdvertisedDynamic::none()
         },
     )
     .expect("a step nothing refused");
@@ -1069,6 +1113,7 @@ fn a_dynamic_tool_selected_in_step_one_is_advertised_in_step_twos_preparation_an
             names: &names,
             tool_names: &tool_names,
             context_enabled: true,
+            ..StepAdvertisedDynamic::none()
         },
     )
     .expect("a step nothing refused");

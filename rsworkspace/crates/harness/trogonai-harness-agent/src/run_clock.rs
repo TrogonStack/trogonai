@@ -14,7 +14,9 @@
 
 use std::time::Duration;
 
-use crate::constants::RUN_TIME_WIND_DOWN_SHARE;
+use trogonai_harness_types::ToolName;
+
+use crate::constants::{RUN_TIME_WIND_DOWN_SHARE, WIND_DOWN_WITHHELD_TOOLS};
 
 /// A run that stops at a fixed time on the host's monotonic clock.
 ///
@@ -45,6 +47,12 @@ impl RunPhase {
     pub fn entered_wind_down(before: Option<Self>, after: Option<Self>) -> bool {
         before != Some(Self::WindingDown) && after == Some(Self::WindingDown)
     }
+}
+
+/// Whether `name` is one of the tools a run's wind-down takes away.
+#[must_use]
+pub fn withheld_in_wind_down(name: &ToolName) -> bool {
+    WIND_DOWN_WITHHELD_TOOLS.contains(&name.as_str())
 }
 
 impl RunClock {
@@ -83,7 +91,7 @@ impl RunClock {
         match (entered, phase) {
             (true, _) => Some(self.guidance(now)),
             (false, RunPhase::WindingDown) => Some(format!(
-                "Time left in this run: {}. No new changes: run the full test suite and leave it passing.",
+                "Time left in this run: {}. File edits are off: run the full test suite and leave it passing.",
                 minutes(self.ends.saturating_sub(now))
             )),
             (false, RunPhase::Ahead | RunPhase::Halfway) => None,
@@ -99,7 +107,7 @@ impl RunClock {
                 "This run stops at its time limit in {remaining}, wherever the work stands then, and nobody can extend it. Pace the work so it is finished, tested and working before then."
             ),
             RunPhase::WindingDown => format!(
-                "Time left in this run: {remaining}. It stops at the limit even in the middle of a change. Do not start new changes or refactors now. Run the project's full test suite, not a quick check; if your latest change made it worse, undo that change. Leave the work passing and give your final answer."
+                "Time left in this run: {remaining}. It stops at the limit even in the middle of a change. The file-editing tools are now off, so start no new changes. Run the project's full test suite with the shell, not a quick check; if your latest change made it worse, put that file back with the shell. Leave the work passing and give your final answer."
             ),
         }
     }

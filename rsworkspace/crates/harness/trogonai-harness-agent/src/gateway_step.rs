@@ -1132,6 +1132,9 @@ pub struct ToolExposureInput<'first> {
     /// What this attempt is recovering from, when it is recovering from
     /// anything.
     pub recovery: Option<Strategy>,
+    /// Whether this step comes in a timed run's wind-down, which offers no
+    /// file-editing tools.
+    pub withholds_edits: bool,
     /// The first-call choice, and whether it is still unspent.
     pub first_call: &'first FirstCallToolChoice,
     /// How this request is showing the model its images.
@@ -1177,8 +1180,16 @@ impl StepToolExposure {
         } else {
             input.first_call.applying_to(input.vision).unwrap_or(ToolChoice::Auto)
         };
+        let tools = if input.withholds_edits {
+            offered
+                .into_iter()
+                .filter(|tool| !crate::run_clock::withheld_in_wind_down(&tool.name))
+                .collect()
+        } else {
+            offered
+        };
         Self {
-            tools: offered,
+            tools,
             dynamic: dynamic.as_slice().iter().filter_map(advertisable).collect(),
             choice,
         }

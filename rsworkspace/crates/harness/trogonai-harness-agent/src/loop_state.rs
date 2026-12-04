@@ -911,6 +911,15 @@ impl LastWord {
 }
 
 impl TurnLoopState {
+    /// Whether this turn's steps come in a timed run's wind-down, which offers
+    /// and runs no file-editing tools.
+    #[must_use]
+    pub fn withholds_edits(&self) -> bool {
+        self.run_time_told == Some(crate::run_clock::RunPhase::WindingDown)
+    }
+}
+
+impl TurnLoopState {
     /// Opens step `step`, counting from zero, and says what it was opened with.
     ///
     /// A step that opens after recovery has been exhausted is the model's last

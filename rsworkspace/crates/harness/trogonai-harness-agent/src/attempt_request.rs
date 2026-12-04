@@ -148,6 +148,7 @@ impl AttemptRequest {
             &state.selected_dynamic_tools,
             ToolExposureInput {
                 withholds_tools: opening.withholds_tools(),
+                withholds_edits: state.withholds_edits(),
                 recovery: state.recovery.strategy,
                 first_call: &state.first_call_tool_choice,
                 vision: projected.mode(),

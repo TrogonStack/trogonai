@@ -187,6 +187,9 @@ pub struct StepDispatchSeams<'a, 'turn> {
     pub context_enabled: bool,
     /// What an automatic reviewer weighs this turn's calls against.
     pub review_root: crate::review_turn::ReviewRoot<'a>,
+    /// Whether the step comes in a timed run's wind-down, which refuses calls
+    /// to the file-editing tools it no longer offers.
+    pub withholds_edits: bool,
 }
 
 /// Everything running one step's calls may change.
@@ -696,6 +699,16 @@ async fn dispatch_one_call(
     let mut start = AuthoritativeStart::Withheld;
     if cancel.is_cancelled() {
         return stopped_serial_call(seams, state, start, call);
+    }
+    if seams.withholds_edits && crate::run_clock::withheld_in_wind_down(&call.name) {
+        settle_rejected_call(
+            state.rejecting(seams, start),
+            call,
+            crate::constants::WIND_DOWN_EDIT_REFUSAL,
+            SequentialRejection::AvailabilityFailure,
+        )
+        .await?;
+        return Ok(SerialCall::Next);
     }
 
     if let Some(preparer) = seams.tools.skill_preparer {

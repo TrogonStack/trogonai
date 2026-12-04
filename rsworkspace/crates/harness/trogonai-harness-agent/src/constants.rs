@@ -472,6 +472,21 @@ pub(crate) const FINISH_REVIEW_GUIDANCE: &str = "Before this run ends, check you
 /// model is told to stop starting changes and leave its work passing.
 pub(crate) const RUN_TIME_WIND_DOWN_SHARE: u32 = 4;
 
+/// The tools a timed run's wind-down takes away: the ones that change files.
+/// The shell stays, so the model can still run its checks and put back a file
+/// it broke.
+pub(crate) const WIND_DOWN_WITHHELD_TOOLS: [&str; 6] = [
+    "write_file",
+    "edit_file",
+    "create_folder",
+    "delete_file",
+    "rename_file",
+    "copy_file",
+];
+
+/// What a call to one of those tools is answered with during the wind-down.
+pub(crate) const WIND_DOWN_EDIT_REFUSAL: &str = "File-editing tools are off for the rest of this run: its time is nearly up. Use the shell to run the full test suite, or to put back a file your latest change broke, then give your final answer.";
+
 pub(crate) const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 pub(crate) const FAILED_CATALOG_RETRY_WAIT: Duration = Duration::from_secs(2);

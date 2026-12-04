@@ -776,6 +776,7 @@ fn an_exposure(
         &a_resolved_dynamic_tool(),
         ToolExposureInput {
             withholds_tools,
+            withholds_edits: false,
             recovery,
             first_call,
             vision,
@@ -819,6 +820,7 @@ fn a_selection_whose_schema_names_no_tool_is_not_advertised() {
         &selected,
         ToolExposureInput {
             withholds_tools: false,
+            withholds_edits: false,
             recovery: None,
             first_call: &first_call,
             vision: VisionMode::Optional,
@@ -826,6 +828,37 @@ fn a_selection_whose_schema_names_no_tool_is_not_advertised() {
     );
 
     assert!(exposure.dynamic().is_empty());
+}
+
+#[test]
+fn a_run_winding_down_is_shown_every_tool_but_the_ones_that_change_files() {
+    let first_call = FirstCallToolChoice::configured(ToolChoice::Auto);
+    let offered = [
+        "shell",
+        "read_file",
+        "edit_file",
+        "write_file",
+        "copy_file",
+        "grep_files",
+    ]
+    .map(an_offered_tool)
+    .to_vec();
+    let exposure = StepToolExposure::decide(
+        offered,
+        &a_resolved_dynamic_tool(),
+        ToolExposureInput {
+            withholds_tools: false,
+            withholds_edits: true,
+            recovery: None,
+            first_call: &first_call,
+            vision: VisionMode::Optional,
+        },
+    );
+
+    let shown: Vec<&str> = exposure.tools().iter().map(|tool| tool.name.as_str()).collect();
+    assert_eq!(shown, ["shell", "read_file", "grep_files"]);
+    assert_eq!(exposure.dynamic().len(), 1, "dynamic tools are not file edits");
+    assert_eq!(exposure.choice(), &ToolChoice::Auto);
 }
 
 #[test]

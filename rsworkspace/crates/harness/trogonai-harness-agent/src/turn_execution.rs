@@ -1568,6 +1568,7 @@ async fn run_step_loop(
                                 .as_ref()
                                 .map_or(ReviewCalls::unrecorded(), |journal| ReviewCalls::recorded_in(journal)),
                         },
+                        withholds_edits: state.withholds_edits(),
                     },
                     StepDispatchState {
                         statuses: stream.provisional_statuses_mut(),
