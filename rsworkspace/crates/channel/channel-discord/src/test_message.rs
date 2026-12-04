@@ -2,10 +2,7 @@
 
 use twilight_model::channel::Message;
 
-pub const BOT: u64 = 900;
-pub const USER: u64 = 42;
-pub const DM_CHANNEL: u64 = 7001;
-pub const GUILD_CHANNEL: u64 = 8001;
+use crate::constants::{BOT, DM_CHANNEL, GUILD_CHANNEL, USER};
 
 /// Who wrote a test message, and where.
 pub struct Shape {
