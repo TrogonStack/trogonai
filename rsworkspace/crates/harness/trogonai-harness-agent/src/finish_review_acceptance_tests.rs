@@ -186,3 +186,22 @@ fn a_run_held_to_a_contract_leaves_the_answer_to_the_contract() {
     assert_eq!(checker.evaluations(), 1);
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }
+
+#[test]
+fn a_run_told_to_wind_down_ends_on_its_answer_without_a_review() {
+    let mut config = reviewing();
+    // A run with no time left is winding down from its first step.
+    config.run_clock = Some(crate::run_clock::RunClock::new(
+        std::time::Duration::ZERO,
+        std::time::Duration::ZERO,
+    ));
+    let (rig, requests) = run(&config, after_warm_up([changed(), done("all green")]));
+
+    assert_eq!(
+        requests.len(),
+        WARM_UP + 2,
+        "the wound-down answer ends the turn without a review"
+    );
+    assert!(requests.iter().all(|request| reviews(request) == 0));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}

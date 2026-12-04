@@ -949,9 +949,9 @@ async fn run_step_loop(
                     tracer: seams.tracer,
                     surface: seams.surface,
                     contract_guidance: config.contract.current().as_deref().map(crate::contract_gate::guidance),
-                    time_guidance: config.run_clock.and_then(|clock| {
-                        clock.guidance_on_change(&mut state.run_time_told, seams.clock.elapsed())
-                    }),
+                    time_guidance: config
+                        .run_clock
+                        .and_then(|clock| clock.guidance_on_change(&mut state.run_time_told, seams.clock.elapsed())),
                 },
                 state,
                 open.turn_id,
@@ -1827,8 +1827,12 @@ async fn run_step_loop(
                     recording: &recording,
                     text: seams.text,
                     contract: held_to.as_deref(),
-                    finish_review: (config.finish_review && opened.opening.last_word.is_none())
-                        .then_some(&mut state.finish_review),
+                    // Once the run is told to wind down, a review would only
+                    // start the changes that note just stopped.
+                    finish_review: (config.finish_review
+                        && opened.opening.last_word.is_none()
+                        && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown))
+                    .then_some(&mut state.finish_review),
                     project_notes: state
                         .project_notes
                         .as_mut()

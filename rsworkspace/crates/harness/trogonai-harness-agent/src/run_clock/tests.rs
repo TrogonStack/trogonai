@@ -35,9 +35,21 @@ fn the_time_left_is_counted_from_when_the_run_started() {
 #[test]
 fn the_last_minutes_are_said_the_way_a_person_says_them() {
     let clock = RunClock::new(Duration::ZERO, HOUR);
-    assert!(clock.guidance(minute(59) + Duration::from_secs(1)).contains("Time left in this run: about a minute."));
-    assert!(clock.guidance(HOUR).contains("Time left in this run: less than a minute."));
-    assert!(clock.guidance(HOUR * 2).contains("Time left in this run: less than a minute."));
+    assert!(
+        clock
+            .guidance(minute(59) + Duration::from_secs(1))
+            .contains("Time left in this run: about a minute.")
+    );
+    assert!(
+        clock
+            .guidance(HOUR)
+            .contains("Time left in this run: less than a minute.")
+    );
+    assert!(
+        clock
+            .guidance(HOUR * 2)
+            .contains("Time left in this run: less than a minute.")
+    );
 }
 
 #[test]
@@ -47,5 +59,9 @@ fn the_model_is_told_once_per_phase_not_on_every_step() {
     let notes: Vec<u64> = (0..=60)
         .filter(|&at| clock.guidance_on_change(&mut told, minute(at)).is_some())
         .collect();
-    assert_eq!(notes, vec![0, 30, 45], "a note at the start, halfway and the wind-down only");
+    assert_eq!(
+        notes,
+        vec![0, 30, 45],
+        "a note at the start, halfway and the wind-down only"
+    );
 }
