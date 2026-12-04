@@ -132,6 +132,9 @@ interface types {
     call-id: string,
     kind: tool-kind,
     outcome: tool-outcome,
+    /// The catalog name of the Agent Skill the call loaded, for a call that
+    /// loaded one. Never where it was read from: that is a host path.
+    skill: option<string>,
   }
 
   /// What a tool's own request was for.

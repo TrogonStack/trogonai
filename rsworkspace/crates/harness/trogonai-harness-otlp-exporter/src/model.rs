@@ -283,6 +283,8 @@ pub struct ToolCall {
     pub kind: ToolKind,
     /// How it ended.
     pub outcome: ToolOutcome,
+    /// The Agent Skill the call loaded, for a call that loaded one.
+    pub skill: Option<String>,
 }
 
 /// What a tool's own request was for.

@@ -198,6 +198,13 @@ pub fn tool_call(call: &ToolCall) -> Span {
         Attribute::str(names::GEN_AI_TOOL_CALL_ID, call.call_id.clone()),
         Attribute::str(names::GEN_AI_TOOL_TYPE, call.kind.as_str()),
     ];
+    let mut name = format!("{} {}", names::GEN_AI_OPERATION_NAME_EXECUTE_TOOL, call.tool);
+    if let Some(skill) = &call.skill {
+        // A call that loaded a skill is named for it too, as the conventions'
+        // `execute_tool` refinement for skill loads asks.
+        name = format!("{name} {skill}");
+        attributes.push(Attribute::str(names::GEN_AI_SKILL_NAME, skill.clone()));
+    }
     let error = call.outcome.error_type();
     if let Some(error) = error {
         attributes.push(Attribute::str(names::ERROR_TYPE, error));
@@ -206,7 +213,7 @@ pub fn tool_call(call: &ToolCall) -> Span {
     Span {
         position: call.span,
         trace_state: None,
-        name: format!("{} {}", names::GEN_AI_OPERATION_NAME_EXECUTE_TOOL, call.tool),
+        name,
         kind: SpanKind::Internal,
         start: call.started_at,
         end: call.started_at.saturating_add(call.duration),

@@ -153,6 +153,9 @@ pub const GEN_AI_RESPONSE_ID: &str = "gen_ai.response.id";
 /// The model that answered.
 pub const GEN_AI_RESPONSE_MODEL: &str = "gen_ai.response.model";
 
+/// The name of the [Agent Skill](https://agentskills.io/specification#skill-md-format).
+pub const GEN_AI_SKILL_NAME: &str = "gen_ai.skill.name";
+
 /// The modality a token count covers.
 pub const GEN_AI_TOKEN_MODALITY: &str = "gen_ai.token.modality";
 /// `gen_ai.token.modality`: Text tokens; the one modality the harness writes, since it does not see modalities.
