@@ -14,16 +14,25 @@ pub use network_policy_validation_error::NetworkPolicyValidationError;
 /// when the policy is deserialised, so they never reach this function. A rule
 /// or denied domain that can never decide a connection is refused too (see
 /// [`NetworkPolicy::first_shadowed_rule`]): its author meant it to do something.
-/// So is a policy with more than [`MAX_POLICY_ENTRIES`] rules or denied
-/// domains, which keeps that check, quadratic in the entries, cheap.
+/// So is a policy with more than [`MAX_POLICY_ENTRIES`] entries in any of its
+/// lists, which keeps that check, quadratic in the entries, cheap.
 pub fn validate_network_policy(policy: &NetworkPolicy) -> Result<(), NetworkPolicyValidationError> {
     let NetworkPolicy::UserDefined {
-        rules, denied_domains, ..
+        rules,
+        allow_ranges,
+        deny_ranges,
+        denied_domains,
+        ..
     } = policy
     else {
         return Ok(());
     };
-    for (list, count) in [("rules", rules.len()), ("denied_domains", denied_domains.len())] {
+    for (list, count) in [
+        ("rules", rules.len()),
+        ("allow_ranges", allow_ranges.len()),
+        ("deny_ranges", deny_ranges.len()),
+        ("denied_domains", denied_domains.len()),
+    ] {
         if count > MAX_POLICY_ENTRIES {
             return Err(NetworkPolicyValidationError::TooManyEntries {
                 list,

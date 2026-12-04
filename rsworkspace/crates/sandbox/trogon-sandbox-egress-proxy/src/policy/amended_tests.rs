@@ -22,7 +22,7 @@ fn policy() -> Result<NetworkPolicy, Box<dyn std::error::Error>> {
             rule("10.0.0.7")?,
         ],
         allow_ranges: vec![],
-        deny_ranges: vec![],
+        deny_ranges: vec![trogon_sandbox_contract::IpRange::new("192.168.0.0/16")?],
         denied_domains: vec![DeniedDomain::new("*.internal.example.com")?, DeniedDomain::new("*:22")?],
         opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Refuse,
         request_rules: vec![],
@@ -42,6 +42,7 @@ fn a_persisted_verdict_on_an_unlisted_destination_shadows_nothing() -> TestResul
         "db.internal.example.com",
         "10.0.0.7",
         "10.0.0.8",
+        "192.168.1.1",
     ];
     let mut asked = 0;
     for host in hosts {

@@ -75,7 +75,10 @@ out `admin`. Domain entries are named by their spelling, for example
 `"api.example.com" decides nothing: "*.example.com" already allows every
 destination it names`. The broker refuses a lease's network policy the same
 way. There `rules` are tried in order, so a rule is refused only when an
-earlier rule, or a denied domain, covers it.
+earlier rule, or a denied domain, covers it. Deny ranges are checked before
+anything else, so the broker also refuses an `allow_ranges` entry that lies
+inside a `deny_ranges` entry, and a rule for a single address one holds.
+Ranges are compared within one address family.
 
 ## Settings updates on a control descriptor
 

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{DeniedDomain, DomainPattern};
+use crate::{AllowRange, DeniedDomain, DomainPattern, IpRange};
 
 /// An entry of a [`NetworkPolicy`](crate::NetworkPolicy) that can never decide a connection, with the entry that
 /// decides everything it names instead. Positions count from zero within their list.
@@ -19,6 +19,20 @@ pub enum ShadowedRule {
         rule_domain: DomainPattern,
         denied: usize,
         denied_entry: DeniedDomain,
+    },
+    /// `rules[rule]` names a single address `deny_ranges[deny]` refuses.
+    DeniedAddress {
+        rule: usize,
+        rule_domain: DomainPattern,
+        deny: usize,
+        deny_range: IpRange,
+    },
+    /// `allow_ranges[range]` lies inside `deny_ranges[deny]`, which refuses every address it holds.
+    AllowRangeDenied {
+        range: usize,
+        allow_range: AllowRange,
+        deny: usize,
+        deny_range: IpRange,
     },
     /// `denied_domains[covered]` refuses only destinations `denied_domains[by]` refuses already.
     DeniedDomain {
@@ -49,6 +63,27 @@ impl fmt::Display for ShadowedRule {
             } => write!(
                 formatter,
                 "rules[{rule}] (\"{rule_domain}\") never applies: denied_domains[{denied}] (\"{denied_entry}\") refuses every destination it names"
+            ),
+            Self::DeniedAddress {
+                rule,
+                rule_domain,
+                deny,
+                deny_range,
+            } => write!(
+                formatter,
+                "rules[{rule}] (\"{rule_domain}\") never applies: deny_ranges[{deny}] (\"{}\") refuses its address",
+                deny_range.as_str()
+            ),
+            Self::AllowRangeDenied {
+                range,
+                allow_range,
+                deny,
+                deny_range,
+            } => write!(
+                formatter,
+                "allow_ranges[{range}] (\"{}\") never allows anything: it lies inside deny_ranges[{deny}] (\"{}\")",
+                allow_range.as_str(),
+                deny_range.as_str()
             ),
             Self::DeniedDomain {
                 covered,

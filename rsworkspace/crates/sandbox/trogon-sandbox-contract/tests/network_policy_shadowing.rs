@@ -1,5 +1,6 @@
 use trogon_sandbox_contract::{
-    DeniedDomain, DomainPattern, DomainRule, DomainRuleAction, NetworkPolicy, OpaqueTunnelPolicy, ShadowedRule,
+    AllowRange, DeniedDomain, DomainPattern, DomainRule, DomainRuleAction, IpRange, NetworkPolicy, OpaqueTunnelPolicy,
+    ShadowedRule,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -109,5 +110,73 @@ fn partly_covered_entries_still_decide() -> TestResult {
     )?;
     assert_eq!(fine.first_shadowed_rule(), None);
     assert_eq!(NetworkPolicy::AllowAll.first_shadowed_rule(), None);
+    Ok(())
+}
+
+fn ranged(rules: &[&str], allow: &[&str], deny: &[&str]) -> Result<NetworkPolicy, Box<dyn std::error::Error>> {
+    let mut ranged = policy(rules, &[])?;
+    if let NetworkPolicy::UserDefined {
+        allow_ranges,
+        deny_ranges,
+        ..
+    } = &mut ranged
+    {
+        *allow_ranges = allow.iter().copied().map(AllowRange::new).collect::<Result<_, _>>()?;
+        *deny_ranges = deny.iter().copied().map(IpRange::new).collect::<Result<_, _>>()?;
+    }
+    Ok(ranged)
+}
+
+#[test]
+fn an_allow_range_inside_a_deny_range_never_allows() -> TestResult {
+    let shadowed = ranged(&[], &["10.1.0.0/16", "192.168.0.0/16"], &["10.0.0.0/8"])?
+        .first_shadowed_rule()
+        .ok_or("expected a shadowed range")?;
+    assert!(matches!(
+        shadowed,
+        ShadowedRule::AllowRangeDenied { range: 0, deny: 0, .. }
+    ));
+    assert_eq!(
+        shadowed.to_string(),
+        "allow_ranges[0] (\"10.1.0.0/16\") never allows anything: it lies inside deny_ranges[0] (\"10.0.0.0/8\")"
+    );
+    let single = ranged(&[], &["10.0.0.5:443"], &["10.0.0.0/24"])?.first_shadowed_rule();
+    assert!(matches!(single, Some(ShadowedRule::AllowRangeDenied { .. })));
+    Ok(())
+}
+
+#[test]
+fn a_rule_for_an_address_a_deny_range_holds_never_applies() -> TestResult {
+    let shadowed = ranged(&["10.0.0.7:443"], &[], &["10.0.0.0/8"])?.first_shadowed_rule();
+    assert!(matches!(
+        shadowed,
+        Some(ShadowedRule::DeniedAddress { rule: 0, deny: 0, .. })
+    ));
+    let v6 = ranged(&["[2001:db8::1]"], &[], &["2001:db8::/32"])?.first_shadowed_rule();
+    assert!(matches!(v6, Some(ShadowedRule::DeniedAddress { .. })));
+    Ok(())
+}
+
+#[test]
+fn ranges_only_partly_denied_or_of_another_family_still_decide() -> TestResult {
+    let fine = ranged(
+        &["10.0.0.7", "api.example.com"],
+        &["10.0.0.0/8", "0.0.0.0/0", "2001:db8::/32", "::ffff:10.0.0.0/104"],
+        &["10.128.0.0/9", "172.16.0.0/12"],
+    )?;
+    assert_eq!(fine.first_shadowed_rule(), None);
+    Ok(())
+}
+
+#[test]
+fn an_ip_range_knows_what_it_holds() -> TestResult {
+    let range = IpRange::new("10.1.2.3/16")?;
+    assert!(range.contains("10.1.255.255".parse()?));
+    assert!(!range.contains("10.2.0.0".parse()?));
+    assert!(!range.contains("::ffff:10.1.0.1".parse()?));
+    assert!(IpRange::new("10.1.0.0/24")?.is_within(&range));
+    assert!(range.is_within(&IpRange::new("0.0.0.0/0")?));
+    assert!(!IpRange::new("10.0.0.0/8")?.is_within(&range));
+    assert!(IpRange::new("2001:db8::1/128")?.is_within(&IpRange::new("2001:db8::/32")?));
     Ok(())
 }
