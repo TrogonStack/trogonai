@@ -63,9 +63,10 @@ interface types {
     vision,
     title,
     permission-review,
-    /// A web search answered by a model of its own.
-    web-search,
     auxiliary,
+    /// A web search answered by a model of its own. Last, so the cases
+    /// before it keep their discriminants.
+    web-search,
   }
 
   /// A short closed list, because it becomes a metric label.

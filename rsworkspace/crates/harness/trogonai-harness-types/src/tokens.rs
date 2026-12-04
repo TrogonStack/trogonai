@@ -183,11 +183,14 @@ impl ToolUsage {
 
 impl From<ToolUsage> for ProviderUsage {
     /// A tool's own model spend, as a provider report: its two counts, and
-    /// nothing it never reported.
+    /// nothing it never reported. A zero count is left out, since a tool the
+    /// provider ran, such as its own web search, reports zeros for tokens it
+    /// never counted, and a zero would read as a count over a turn total
+    /// nobody reported.
     fn from(usage: ToolUsage) -> Self {
         Self {
-            input_tokens: Some(usage.input_tokens),
-            output_tokens: Some(usage.output_tokens),
+            input_tokens: (usage.input_tokens > 0).then_some(usage.input_tokens),
+            output_tokens: (usage.output_tokens > 0).then_some(usage.output_tokens),
             ..Self::default()
         }
     }
