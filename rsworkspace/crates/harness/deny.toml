@@ -35,7 +35,12 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
-exceptions = []
+# option-ext is MPL-2.0 and reaches the graph through dirs-sys, shellexpand
+# and rust-embed (hyperlight-host). Accept that one crate without opening the
+# policy to MPL-2.0 generally.
+exceptions = [
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+]
 
 [bans]
 # Two versions of one crate is a warning so a duplicate stays visible without
