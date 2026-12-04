@@ -589,7 +589,7 @@ fn a_prompt_outcome_publishes_reasoning_usage() {
     assert_eq!(
         sink.frames(),
         vec![
-            "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"stopReason\":\"end_turn\",\"_meta\":{\"trogonai\":{\"usage\":{\"inputTokens\":10,\"outputTokens\":25,\"reasoningTokens\":5}}}}}\n"
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"totalTokens\":35,\"inputTokens\":10,\"outputTokens\":25,\"thoughtTokens\":5},\"_meta\":{\"trogonai\":{\"usage\":{\"inputTokens\":10,\"outputTokens\":25,\"reasoningTokens\":5}}}}}\n"
         ]
     );
 }
