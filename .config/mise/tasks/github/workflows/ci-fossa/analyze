@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Upload the current dependency graph to FOSSA"
+#MISE dir="{{cwd}}"
 set -euo pipefail
 
 root="${MISE_PROJECT_ROOT:-${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}}"
