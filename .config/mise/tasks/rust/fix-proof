@@ -39,6 +39,16 @@ from pathlib import Path
 
 MARKER = "// fix-proof: "
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Panics that usually mean the test lost its setup, not that an assertion caught the behaviour.
+SETUP_PANIC = re.compile(r"called `(?:Option|Result)::unwrap\(\)` on|index out of bounds|attempt to \w+ with overflow")
+STOPPING = {"deferring": False, "pending": None}
+
+
+def on_stop(signum: int, _frame: object) -> None:
+    if STOPPING["deferring"]:
+        STOPPING["pending"] = signum
+    else:
+        sys.exit(128 + signum)
 PROVEN, NOT_PROVEN, USAGE, INCONCLUSIVE = 0, 1, 2, 3
 
 
@@ -142,7 +152,9 @@ def build(crate: str) -> Run:
 
 
 def test(crate: str, test_filter: str, timeout: float) -> Run:
-    return cargo(["test", "-p", crate, "--all-features", "--tests", "--", test_filter], timeout)
+    # --no-fail-fast keeps running later test binaries after one fails, so a
+    # test that did not run is told apart from one that was never reached.
+    return cargo(["test", "-p", crate, "--all-features", "--tests", "--no-fail-fast", "--", test_filter], timeout)
 
 
 def tests_with(output: str, outcome: str) -> list[str]:
@@ -163,7 +175,7 @@ def compile_errors(output: str) -> str:
 
 def failures(output: str) -> str:
     """The output libtest prints for each failing test: a panic, or the Err a test returned."""
-    sections = re.findall(r"^---- (.+?) stdout ----\n(.*?)(?=^---- |^failures:$|\Z)", output, re.MULTILINE | re.DOTALL)
+    sections = re.findall(r"^---- (.+?) stdout ----\n(.*?)(?=^---- .+? stdout ----$|^failures:$|\Z)", output, re.MULTILINE | re.DOTALL)
     kept = []
     for name, body in sections:
         lines = [line for line in body.rstrip().splitlines() if not line.startswith("note: run with `RUST_BACKTRACE")]
@@ -194,7 +206,7 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
     # Turn a hangup or terminate into SystemExit before the first cargo run, so
     # cargo's process group is killed and the files are restored.
     for stop in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(stop, lambda signum, _: sys.exit(128 + signum))
+        signal.signal(stop, on_stop)
     print(f"fix-proof: building {crate} with the fix")
     built = build(crate)
     if built.code != 0:
@@ -222,10 +234,15 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
             print(f"fix-proof: running tests matching '{test_filter}' without the fix")
             without_fix = test(crate, test_filter, timeout)
     finally:
+        # Hold a hangup or terminate until every file is back and checked.
+        STOPPING["deferring"] = True
         for path, original in originals.items():
             path.write_bytes(original)
         restored = all(path.read_bytes() == original for path, original in originals.items())
         print(f"fix-proof: restored {len(originals)} file(s)" if restored else "fix-proof: RESTORE FAILED")
+        STOPPING["deferring"] = False
+        if STOPPING["pending"] is not None:
+            sys.exit(128 + STOPPING["pending"])
     if not restored:
         return USAGE
 
@@ -246,8 +263,8 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
         return INCONCLUSIVE
     failed = tests_with(without_fix.output, "FAILED")
     still_passing = tests_with(without_fix.output, "ok")
-    missing = [name for name in passed if name not in still_passing]
-    if without_fix.code == 0 and missing:
+    missing = [name for name in passed if name not in still_passing and name not in failed]
+    if missing:
         report(
             "INCONCLUSIVE: some tests did not run without the fix",
             "These passed with the fix but did not run without it. Comment out the\n"
@@ -263,9 +280,17 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
             "The run aborted or crashed before a test could fail:\n\n" + without_fix.output[-2000:],
         )
         return INCONCLUSIVE
+    detail = failures(without_fix.output)
+    caution = ""
+    if SETUP_PANIC.search(detail):
+        caution = (
+            "\n\nCheck: a failure above is an unwrap, index or overflow panic. That often\n"
+            "means the test lost setup it needs, not that an assertion caught the\n"
+            "behaviour the fix changes. Quote it only if it is the behaviour itself."
+        )
     report(
         f"PROVEN: {len(failed)} of {len(passed)} test(s) fail without the fix",
-        "Failing without the fix:\n  " + "\n  ".join(failed) + "\n\n" + failures(without_fix.output),
+        "Failing without the fix:\n  " + "\n  ".join(failed) + "\n\n" + detail + caution,
     )
     return PROVEN
 
