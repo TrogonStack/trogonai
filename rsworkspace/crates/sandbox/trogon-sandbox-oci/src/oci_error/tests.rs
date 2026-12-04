@@ -41,7 +41,7 @@ fn distribution_errors_map_to_the_matching_variant() {
     assert!(matches!(OciError::from(server_error(403)), OciError::Unauthorized(_)));
     assert!(matches!(
         OciError::from(server_error(500)),
-        OciError::RegistryRejected(message) if message == "HTTP 500: boom"
+        OciError::Unavailable(message) if message == "HTTP 500: boom"
     ));
     assert!(matches!(
         OciError::from(OciDistributionError::IoError(std::io::Error::other("x"))),
@@ -65,8 +65,48 @@ async fn only_an_unreachable_registry_is_transient() -> Result<(), Box<dyn std::
         OciError::from(unreachable).is_transient(),
         "a refused connection is transient"
     );
-    assert!(!OciError::from(server_error(503)).is_transient());
     assert!(!OciError::from(OciDistributionError::GenericError(None)).is_transient());
     assert!(!OciError::RegistryRejected("manifest serialization failed".into()).is_transient());
+    Ok(())
+}
+
+#[test]
+fn a_registry_that_may_answer_later_is_unavailable_and_any_other_status_is_a_rejection() {
+    for code in [500, 502, 503, 504, 408, 429] {
+        let error = OciError::from(server_error(code));
+        assert!(
+            matches!(error, OciError::Unavailable(_)) && error.is_transient(),
+            "HTTP {code}: {error:?}"
+        );
+    }
+    for code in [400, 405, 409, 413, 422] {
+        let error = OciError::from(server_error(code));
+        assert!(
+            matches!(error, OciError::RegistryRejected(_)) && !error.is_transient(),
+            "HTTP {code}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_rate_limit_with_an_error_body_is_unavailable() -> Result<(), serde_json::Error> {
+    let envelope = |code: &str| -> Result<OciDistributionError, serde_json::Error> {
+        Ok(OciDistributionError::RegistryError {
+            envelope: serde_json::from_value::<OciEnvelope>(serde_json::json!({
+                "errors": [{"code": code, "message": "x"}]
+            }))?,
+            url: "https://registry.invalid/v2/".into(),
+        })
+    };
+    let limited = OciError::from(envelope("TOOMANYREQUESTS")?);
+    assert!(
+        matches!(limited, OciError::Unavailable(_)) && limited.is_transient(),
+        "{limited:?}"
+    );
+    let unknown = OciError::from(envelope("MANIFEST_UNKNOWN")?);
+    assert!(
+        matches!(unknown, OciError::NotFound(_)) && !unknown.is_transient(),
+        "{unknown:?}"
+    );
     Ok(())
 }

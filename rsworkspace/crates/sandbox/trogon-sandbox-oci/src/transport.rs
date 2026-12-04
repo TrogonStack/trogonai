@@ -222,10 +222,11 @@ impl BoundedRegistry {
         }
         let response = request.send().await.map_err(network)?;
         if !response.status().is_success() {
-            return Err(rejected(format!(
-                "authentication endpoint returned HTTP {}",
-                response.status().as_u16()
-            )));
+            let code = response.status().as_u16();
+            return Err(OciError::from_status(
+                code,
+                format!("authentication endpoint returned HTTP {code}"),
+            ));
         }
         let bytes = bounded_body(response, TOKEN_LIMIT, "authentication token").await?;
         let token: Token =
@@ -267,10 +268,8 @@ impl BoundedRegistry {
             ));
         }
         if !response.status().is_success() {
-            return Err(rejected(format!(
-                "registry returned HTTP {}",
-                response.status().as_u16()
-            )));
+            let code = response.status().as_u16();
+            return Err(OciError::from_status(code, format!("registry returned HTTP {code}")));
         }
         Ok(response)
     }
