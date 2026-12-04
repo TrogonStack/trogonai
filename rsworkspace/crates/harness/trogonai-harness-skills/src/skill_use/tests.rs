@@ -51,9 +51,11 @@ fn a_resource_rooted_on_any_system_names_nothing() {
     ] {
         assert_eq!(skill_use("deploy", Some(resource)), None, "{resource}");
     }
-    assert_eq!(
-        skill_use("deploy", Some("docs/time-10:30.md")),
-        Some(SkillUse::reading("deploy", "docs/time-10:30.md")),
-        "a colon past the first segment is part of a file name"
-    );
+    for resource in ["docs/time-10:30.md", "time-10:30.md", "10:30.md"] {
+        assert_eq!(
+            skill_use("deploy", Some(resource)),
+            Some(SkillUse::reading("deploy", resource)),
+            "only a letter and a colon at the start is a drive: {resource}"
+        );
+    }
 }

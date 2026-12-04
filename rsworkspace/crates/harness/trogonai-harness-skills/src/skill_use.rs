@@ -32,7 +32,7 @@ pub fn skill_use(name: &str, resource: Option<&str>) -> Option<SkillUse> {
 }
 
 /// Whether `resource` reads as a path rooted anywhere but the skill, on any
-/// system: `/` or `\` first, or a drive such as `C:` as its first segment.
+/// system: `/` or `\` first, or a drive letter and colon such as `C:`.
 ///
 /// A read joins every segment under the skill's directory, so such a path
 /// still reads a file inside the skill. Telemetry is another matter: the same
@@ -40,11 +40,9 @@ pub fn skill_use(name: &str, resource: Option<&str>) -> Option<SkillUse> {
 /// `Path::is_absolute` on one system does not recognize another system's roots.
 fn names_a_host_path(resource: &str) -> bool {
     let trimmed = resource.trim_start();
+    let bytes = trimmed.as_bytes();
     trimmed.starts_with(['/', '\\'])
-        || trimmed
-            .split(['/', '\\'])
-            .next()
-            .is_some_and(|first| first.contains(':'))
+        || (bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':'))
 }
 
 #[cfg(test)]
