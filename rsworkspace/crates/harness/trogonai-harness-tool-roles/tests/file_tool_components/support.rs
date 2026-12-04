@@ -97,6 +97,12 @@ impl Fixture {
 
     /// The registry serving `tool`, or `None` when the components are not built.
     pub fn registry(&self, tool: &str) -> Option<Registry> {
+        self.registry_of(&[tool])
+    }
+
+    /// One registry serving every tool in `tools`, or `None` when the
+    /// components are not built.
+    pub fn registry_of(&self, tools: &[&str]) -> Option<Registry> {
         let tree: Arc<dyn DirectoryTree> = match &self.hook {
             Some(hook) => Arc::new(ObservedTree {
                 tree: Arc::new(self.files.clone()),
@@ -107,7 +113,7 @@ impl Fixture {
         let mut registry = Registry::new();
         register_file_tools(
             &mut registry,
-            &[tool],
+            tools,
             Path::new(WORKSPACE),
             tree,
             Arc::new(self.files.clone()),
