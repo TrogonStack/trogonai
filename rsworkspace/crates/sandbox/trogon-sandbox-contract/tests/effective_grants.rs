@@ -45,6 +45,17 @@ fn a_lease_lists_what_it_can_reach_network_first() -> TestResult {
             "allowed_egress": [{ "host": "example.com", "port": 443 }],
         },
         "secret_bindings": [{
+            "name": "WITHHELD",
+            "target": { "env": "WITHHELD" },
+            "mode": "deny",
+            "inject_hosts": ["api.example.com"],
+            "source": {
+                "provider": "registry",
+                "pull_secret_id": "registry-pull",
+                "scope": { "kind": "registry_pull", "repository_glob": "*" },
+                "ttl_seconds": 60,
+            },
+        }, {
             "name": "API_TOKEN",
             "target": { "env": "API_TOKEN" },
             "mode": "mask",

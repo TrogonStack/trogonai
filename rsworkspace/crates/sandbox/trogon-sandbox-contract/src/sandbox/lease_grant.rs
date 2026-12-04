@@ -1,7 +1,8 @@
 use std::fmt;
 
 use crate::{
-    DomainPattern, DriveMountMode, DriveName, MountAccess, MountPath, NetworkGrant, Port, SandboxSpec, SecretName,
+    DomainPattern, DriveMountMode, DriveName, MountAccess, MountPath, NetworkGrant, Port, SandboxSpec, SecretMode,
+    SecretName,
 };
 
 /// Access a lease starts with that no runtime decision covers, or a protection weaker than the default: what an
@@ -18,7 +19,8 @@ pub enum LeaseGrant {
     WritableMount { path: MountPath },
     /// The tenant drive `drive` at `path`, writable.
     WritableDrive { drive: DriveName, path: MountPath },
-    /// The secret `name` is substituted into requests to `hosts`.
+    /// The secret `name` is substituted into requests to `hosts`. A binding in `deny` mode is never injected, so
+    /// it grants nothing.
     Secret {
         name: SecretName,
         hosts: Vec<DomainPattern>,
@@ -61,10 +63,16 @@ impl LeaseGrant {
                     path: drive.mount_path.clone(),
                 }),
         );
-        grants.extend(spec.secret_bindings().bindings().iter().map(|binding| Self::Secret {
-            name: binding.name().clone(),
-            hosts: binding.inject_hosts().hosts().to_vec(),
-        }));
+        grants.extend(
+            spec.secret_bindings()
+                .bindings()
+                .iter()
+                .filter(|binding| binding.mode() == SecretMode::Mask)
+                .map(|binding| Self::Secret {
+                    name: binding.name().clone(),
+                    hosts: binding.inject_hosts().hosts().to_vec(),
+                }),
+        );
         if let Some(wasi) = spec.wasi_capabilities() {
             grants.extend(wasi.preopens.iter().map(|preopen| Self::WasiPreopen {
                 guest_path: preopen.guest_path().to_string(),
