@@ -45,7 +45,7 @@ test('canary delegates only the resolved main SHA to the reusable publisher', ()
   assert.deepEqual(publish.with, {
     ref: '${{ needs.resolve.outputs.sha }}',
     image_tag: '${{ needs.resolve.outputs.sha }}',
-    image_tags: 'type=raw,value=canary\ntype=sha,format=long,prefix=\n',
+    image_tags: 'type=raw,value=canary\ntype=raw,value=${{ needs.resolve.outputs.sha }}\n',
     chart_version: '0.0.0-sha-${{ needs.resolve.outputs.sha }}',
     chart_image_tag: '${{ needs.resolve.outputs.sha }}',
     cache_scope: 'canary',
@@ -90,8 +90,9 @@ test('the reusable publisher checks out and builds only its input ref', () => {
   }
 
   const metadata = artifacts.jobs['build-and-push'].steps.find((step) => step.id === 'meta');
-  assert.equal(metadata.with.context, 'git');
   assert.equal(metadata.with.tags, '${{ inputs.image_tags }}');
+  assert.match(metadata.with.labels, /org\.opencontainers\.image\.revision=\$\{\{ inputs\.ref \}\}/);
+  assert.match(metadata.with.annotations, /org\.opencontainers\.image\.revision=\$\{\{ inputs\.ref \}\}/);
 
   for (const id of ['binary', 'build-and-push']) {
     const published = artifacts.jobs[id].steps.find((step) => step.id === 'published');

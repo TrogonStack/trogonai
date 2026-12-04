@@ -61,7 +61,7 @@ jobs:
       image_tag: ${{ needs.resolve.outputs.sha }}
       image_tags: |
         type=raw,value=canary
-        type=sha,format=long,prefix=
+        type=raw,value=${{ needs.resolve.outputs.sha }}
       chart_version: 0.0.0-sha-${{ needs.resolve.outputs.sha }}
       chart_image_tag: ${{ needs.resolve.outputs.sha }}
       cache_scope: canary

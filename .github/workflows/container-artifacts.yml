@@ -229,9 +229,12 @@ jobs:
           DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          context: git
           images: ${{ env.IMAGE }}
           tags: ${{ inputs.image_tags }}
+          labels: |
+            org.opencontainers.image.revision=${{ inputs.ref }}
+          annotations: |
+            org.opencontainers.image.revision=${{ inputs.ref }}
 
       - name: Download release binaries
         if: steps.published.outputs.published == 'false' && !matrix.tooling
