@@ -951,14 +951,20 @@ fn wait_for_provider_request(
     mut consume: impl FnMut(&[u8]),
 ) {
     let started = Instant::now();
+    // The last output read, so a stalled turn shows what the terminal was asking.
+    let mut recent = Vec::new();
     while provider.request_count() < number && started.elapsed() < CHILD_TIMEOUT {
-        consume(&read_master_for(&terminal.master, Duration::from_millis(20)));
+        let bytes = read_master_for(&terminal.master, Duration::from_millis(20));
+        recent.extend_from_slice(&bytes);
+        recent.drain(..recent.len().saturating_sub(8192));
+        consume(&bytes);
     }
     assert!(
         provider.request_count() >= number,
-        "provider request {number} was not admitted after {:?}: requests={} stderr={}",
+        "provider request {number} was not admitted after {:?}: requests={} screen={} stderr={}",
         started.elapsed(),
         provider.request_count(),
+        String::from_utf8_lossy(&recent),
         terminal.shepherd.stderr_buffer.lock().expect("stderr")
     );
 }
