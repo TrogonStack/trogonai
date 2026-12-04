@@ -1490,6 +1490,18 @@ impl<'ctx, T: HttpTransport + Clone + 'static> FullDetailRecordPublisher for Ask
     }
 }
 
+/// A tool's own model spend, such as a search worker's or an image
+/// describer's, counts toward the turn's token totals.
+impl<T: HttpTransport + Clone + 'static> trogonai_harness_agent::parallel_execution::InnerToolUsageSink
+    for AskContext<'_, T>
+{
+    fn record(&self, _tool_name: &trogonai_harness_types::ToolName, usage: &trogonai_harness_types::ToolUsage) {
+        let mut total = self.turn_usage.get();
+        total.observe((*usage).into());
+        self.turn_usage.set(total);
+    }
+}
+
 /// Records the tokens the latest generation spent.
 ///
 /// `AskContext` instead carries `total_input_tokens`/`total_output_tokens` as its own `Cell<u64>` fields, so this sets them unconditionally, whether or not a session is being saved; a report naming neither field leaves both cells alone, matching [`ReportedUsage`]'s own contract.
@@ -2130,7 +2142,7 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
         rejected: Some(ctx),
         failed: Some(ctx),
         full_detail: Some(ctx),
-        inner_usage: None,
+        inner_usage: Some(ctx),
         activity: None,
         preparation: OutputPreparation {
             store_available: false,

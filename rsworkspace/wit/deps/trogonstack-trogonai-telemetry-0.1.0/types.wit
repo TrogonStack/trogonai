@@ -64,6 +64,9 @@ interface types {
     title,
     permission-review,
     auxiliary,
+    /// A web search answered by a model of its own. Last, so the cases
+    /// before it keep their discriminants.
+    web-search,
   }
 
   /// A short closed list, because it becomes a metric label.
