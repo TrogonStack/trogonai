@@ -38,6 +38,15 @@ pub enum RunPhase {
     WindingDown,
 }
 
+impl RunPhase {
+    /// Whether a step moved the run from `before` into the wind-down, as
+    /// opposed to reminding a run already in it.
+    #[must_use]
+    pub fn entered_wind_down(before: Option<Self>, after: Option<Self>) -> bool {
+        before != Some(Self::WindingDown) && after == Some(Self::WindingDown)
+    }
+}
+
 impl RunClock {
     /// A run allowed `limit` from `started`, both on [`trogonai_harness_host::Clock::elapsed`].
     #[must_use]

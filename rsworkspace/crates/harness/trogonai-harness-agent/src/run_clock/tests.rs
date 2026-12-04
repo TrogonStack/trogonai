@@ -86,3 +86,20 @@ fn the_wind_down_asks_for_the_full_test_suite_and_an_undo_of_what_broke_it() {
     assert!(said.contains("Run the project's full test suite"), "{said}");
     assert!(said.contains("undo that change"), "{said}");
 }
+
+#[test]
+fn only_the_step_that_enters_the_wind_down_counts_as_entering_it() {
+    assert!(RunPhase::entered_wind_down(
+        Some(RunPhase::Halfway),
+        Some(RunPhase::WindingDown)
+    ));
+    assert!(RunPhase::entered_wind_down(None, Some(RunPhase::WindingDown)));
+    assert!(!RunPhase::entered_wind_down(
+        Some(RunPhase::WindingDown),
+        Some(RunPhase::WindingDown)
+    ));
+    assert!(!RunPhase::entered_wind_down(
+        Some(RunPhase::Ahead),
+        Some(RunPhase::Halfway)
+    ));
+}

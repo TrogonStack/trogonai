@@ -114,3 +114,22 @@ fn notes_not_written_yet_under_a_directory_linked_inside_the_workspace_are_missi
         .with_link("/w/.memory", "/w/kept");
     assert_eq!(block_on(notes_in(&files).read()), Kept::Missing);
 }
+
+#[test]
+fn a_run_winding_down_is_told_to_save_its_notes_before_the_limit_cuts_it_off() {
+    let note = super::winding_down("Time left in this run: about 14 minutes.".to_owned());
+    assert!(note.starts_with("Time left in this run: about 14 minutes. "), "{note}");
+    assert!(note.contains(&format!("Update {} now", super::NOTES_PATH)), "{note}");
+    assert!(note.contains("cut off at its limit"), "{note}");
+}
+
+#[test]
+fn only_notes_read_safely_may_be_asked_for_as_a_run_winds_down() {
+    let kept = workspace().with_file(notes_path(), "exit 3 on user errors");
+    assert!(block_on(NotesCheck::start(notes_in(&kept))).writable());
+    assert!(block_on(NotesCheck::start(notes_in(&workspace()))).writable());
+    let linked_out = workspace()
+        .with_file("/home/me/.aws/credentials", "secret")
+        .with_link(notes_path(), "/home/me/.aws/credentials");
+    assert!(!block_on(NotesCheck::start(notes_in(&linked_out))).writable());
+}
