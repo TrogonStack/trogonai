@@ -39,7 +39,13 @@ fn network(error: reqwest::Error) -> OciError {
             message.push_str(&format!(": {cause}"));
             source = cause.source();
         }
-        OciError::Unreachable(message)
+        // Only a request that never got a whole answer is unreachable; a client that could not be built, a redirect,
+        // or an undecodable answer fails the same way again.
+        if error.is_connect() || error.is_request() || error.is_body() {
+            OciError::Unreachable(message)
+        } else {
+            rejected(message)
+        }
     }
 }
 
