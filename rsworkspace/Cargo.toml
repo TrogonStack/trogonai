@@ -248,12 +248,12 @@ futures-core = { version = "=0.3.34", default-features = false, features = ["all
 futures-executor = "=0.3.34"
 futures-util = "=0.3.34"
 http-body-util = "=0.1.5"
-hyper = { version = "=1.12.0", default-features = false }
+hyper = { version = "=1.13.0", default-features = false }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["client", "client-legacy", "http1", "tokio"] }
 hyperlocal = { version = "=0.9.1", default-features = false, features = ["client"] }
 tokio = "=1.54.1"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
-tokio-stream = "=0.1.18"
+tokio-stream = "=0.1.19"
 tokio-util = "=0.7.20"
 tokio-vsock = { version = "=0.7.3", default-features = false, features = ["axum08"] }
 tokio-tungstenite = "=0.29.0"
@@ -300,7 +300,7 @@ heck = "=0.5.0"
 humantime = "=2.4.0"
 serde_yaml_ng = "=0.10.0"
 sfv = "=0.16.1"
-ulid = "=1.2.1"
+ulid = "=3.0.0"
 
 # Google Cloud Pub/Sub
 google-cloud-auth = { version = "=1.18.0", default-features = false }
@@ -318,7 +318,7 @@ thiserror = "=2.0.21"
 # SpiceDB / authzed gRPC (feature-gated SpiceDB-backed import gate)
 authzed = { package = "spicedb-grpc-tonic", version = "=1.0.0" }
 tonic = { version = "=0.14.9", default-features = false, features = ["transport", "codegen", "router"] }
-tonic-prost = "=0.14.5"
+tonic-prost = "=0.14.9"
 moka = { version = "=0.12.16", features = ["future"] }
 
 # Object storage
@@ -327,7 +327,7 @@ object_store = { version = "=0.14.2", default-features = false, features = ["aws
 # Misc
 criterion = { version = "=0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
 aes-gcm = "=0.11.1"
-aws-lc-rs = "=1.18.1"
+aws-lc-rs = "=1.19.0"
 fs2 = "=0.4.3"
 getrandom = "=0.4.3"
 goblin = { version = "=0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
@@ -363,12 +363,12 @@ reqwest = { version = "=0.12.28", default-features = false, features = ["json", 
 rrule = "=0.14.0"
 rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
 russh = { version = "=0.61.2", default-features = false, features = ["aws-lc-rs", "flate2"] }
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 which = "=8.0.6"
 landlock = "=0.4.8"
 seccompiler = "=0.5.0"
 wiremock = "=0.6.5"
-windows = { version = "=0.62.2", features = [
+windows = { version = "=0.101.0", features = [
   "Wdk_Foundation",
   "Wdk_Storage_FileSystem",
   "Win32_Foundation",
@@ -417,9 +417,9 @@ webpki-root-certs = "=1.0.12"
 deno_core = "=0.413.0"
 walkdir = "=2.5.1"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
-prost = "=0.14.3"
+prost = "=0.14.6"
 prost-reflect = "=0.14.7"
-prost-types = "=0.14.3"
+prost-types = "=0.14.6"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
 wasmtime-wasi = "=51.0.0"
@@ -435,7 +435,7 @@ hex = "=0.4.3"
 rand_core = { version = "=0.6.4", features = ["getrandom", "std"] }
 secrecy = "=0.10.3"
 sigstore = { version = "=0.15.0", default-features = false, features = ["cosign", "registry", "rustls-tls", "verify"] }
-zeroize = "=1.8.2"
+zeroize = "=1.9.2"
 hmac = "=0.13.0"
 hkdf = "=0.13.0"
 jsonwebtoken = { version = "=11.1.0", features = ["rust_crypto"] }
@@ -450,9 +450,9 @@ spiffe = { version = "=0.19.0", default-features = false }
 
 # Sandbox egress proxy
 aho-corasick = "=1.1.5"
-rcgen = { version = "=0.14.8", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
+rcgen = { version = "=0.14.10", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 rsa = { version = "=0.9.10", features = ["pem"] }
-rustls-native-certs = "=0.8.3"
+rustls-native-certs = "=0.8.5"
 sha1 = "=0.11.0"
 socket2 = { version = "=0.6.5", features = ["all"] }
 subtle = "=2.6.1"
