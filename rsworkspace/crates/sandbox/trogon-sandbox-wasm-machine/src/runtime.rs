@@ -1,7 +1,7 @@
 use sha2::{Digest as _, Sha256};
 use wasmtime::{Config, Engine, Module};
 
-use crate::{ColdBoot, Machine, MachineError, MachineLimits, SparseDisk, checkpoint};
+use crate::{MachineError, MachineLimits};
 
 pub struct Runtime {
     pub(crate) engine: Engine,
@@ -30,22 +30,5 @@ impl Runtime {
     pub fn with_metal(mut self) -> Self {
         self.metal = true;
         self
-    }
-
-    pub fn cold_boot(&self, disk: SparseDisk, boot: ColdBoot<'_>) -> Result<Machine, MachineError> {
-        let mut machine = Machine::instantiate(self, disk)?;
-        machine.boot(boot)?;
-        Ok(machine)
-    }
-
-    pub fn restore_boot_snapshot(&self, disk: SparseDisk, state: &[u8]) -> Result<Machine, MachineError> {
-        let mut machine = Machine::instantiate(self, disk)?;
-        machine.restore(state)?;
-        Ok(machine)
-    }
-
-    pub fn restore_checkpoint(&self, disk: SparseDisk, blob: &[u8]) -> Result<Machine, MachineError> {
-        let state = checkpoint::decode(blob, &self.digest, disk.digest())?;
-        self.restore_boot_snapshot(disk, state)
     }
 }

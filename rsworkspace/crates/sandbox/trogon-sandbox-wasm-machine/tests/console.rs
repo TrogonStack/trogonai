@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fs;
 use std::io::Write as _;
 use std::process::{Command, Output, Stdio};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use trogon_sandbox_wasm_machine::pack_raw_disk;
 
@@ -18,8 +19,8 @@ fn run(mut command: Command, bytes: &[u8]) -> Result<Output, Box<dyn Error>> {
 #[test]
 #[ignore = "requires the compiled ARM64 core, tiled GPU firmware and a native Metal device"]
 fn native_console_metal_tiled_dispatch_and_checkpoint() -> Result<(), Box<dyn Error>> {
-    let core = std::env::var("SANDBOX_ARM64_CORE")?;
-    let firmware = std::env::var("SANDBOX_ARM64_GPU_TILED_MATRIX_FIRMWARE")?;
+    let core = SystemEnv.var("SANDBOX_ARM64_CORE")?;
+    let firmware = SystemEnv.var("SANDBOX_ARM64_GPU_TILED_MATRIX_FIRMWARE")?;
     let temp = tempfile::tempdir()?;
     let raw = temp.path().join("disk.raw");
     let packed = temp.path().join("packed");
@@ -100,8 +101,8 @@ fn native_console_metal_tiled_dispatch_and_checkpoint() -> Result<(), Box<dyn Er
 #[ignore = "requires the compiled Rust ARM64 core and assembled console firmware"]
 fn native_console_cold_boot_and_checked_restore() -> Result<(), Box<dyn Error>> {
     let dir = tempfile::tempdir()?;
-    let core = std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?;
-    let firmware = std::env::var_os("SANDBOX_ARM64_FIRMWARE").ok_or("missing firmware")?;
+    let core = SystemEnv.var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?;
+    let firmware = SystemEnv.var_os("SANDBOX_ARM64_FIRMWARE").ok_or("missing firmware")?;
     let raw = dir.path().join("disk.img");
     let initrd = dir.path().join("initrd");
     let packed = dir.path().join("packed");

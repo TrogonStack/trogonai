@@ -1,4 +1,8 @@
 //! Operator-provided fixtures exercise the real core ABI without redistributing images.
+use sha2::{Digest as _, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -26,7 +30,7 @@ struct UartTrace {
 
 impl UartTrace {
     fn open() -> Result<Option<Self>, Box<dyn Error>> {
-        let Some(directory) = std::env::var_os("SANDBOX_UART_TRACE_DIR") else {
+        let Some(directory) = SystemEnv.var_os("SANDBOX_UART_TRACE_DIR") else {
             return Ok(None);
         };
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -39,7 +43,6 @@ impl UartTrace {
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
         let file = options.open(&path)?;
@@ -59,7 +62,7 @@ impl UartTrace {
 }
 
 fn retain_failure_checkpoint(machine: &mut Machine) {
-    let Some(directory) = std::env::var_os("SANDBOX_FAILURE_CHECKPOINT_DIR") else {
+    let Some(directory) = SystemEnv.var_os("SANDBOX_FAILURE_CHECKPOINT_DIR") else {
         return;
     };
     let save = || -> TestResult {
@@ -77,7 +80,6 @@ fn retain_failure_checkpoint(machine: &mut Machine) {
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
         let mut file = options.open(&path)?;
@@ -140,7 +142,6 @@ fn wait_for_uart(
 }
 
 fn fixture_runtime(module: &Path) -> Result<Runtime, Box<dyn Error>> {
-    use sha2::{Digest as _, Sha256};
     let module = read_limited(module, 64 << 20)?;
     eprintln!("Darwin fixture module sha256:{}", hex::encode(Sha256::digest(&module)));
     Ok(Runtime::compile(
@@ -153,12 +154,20 @@ fn fixture_runtime(module: &Path) -> Result<Runtime, Box<dyn Error>> {
 }
 
 fn saved_state_fixture() -> Result<(Runtime, SparseDisk, Machine), Box<dyn Error>> {
-    use sha2::{Digest as _, Sha256};
-
-    let dir = PathBuf::from(std::env::var_os("SANDBOX_WASM_FIXTURES").ok_or("missing fixture directory")?);
-    let core = PathBuf::from(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing SANDBOX_ARM64_CORE")?);
-    let path = std::env::var_os("SANDBOX_DIAGNOSTIC_CHECKPOINT").ok_or("missing diagnostic checkpoint")?;
-    let expected = hex::decode(std::env::var("SANDBOX_DIAGNOSTIC_CHECKPOINT_SHA256")?)?;
+    let dir = PathBuf::from(
+        SystemEnv
+            .var_os("SANDBOX_WASM_FIXTURES")
+            .ok_or("missing fixture directory")?,
+    );
+    let core = PathBuf::from(
+        SystemEnv
+            .var_os("SANDBOX_ARM64_CORE")
+            .ok_or("missing SANDBOX_ARM64_CORE")?,
+    );
+    let path = SystemEnv
+        .var_os("SANDBOX_DIAGNOSTIC_CHECKPOINT")
+        .ok_or("missing diagnostic checkpoint")?;
+    let expected = hex::decode(SystemEnv.var("SANDBOX_DIAGNOSTIC_CHECKPOINT_SHA256")?)?;
     let checkpoint = Zeroizing::new(read_limited(Path::new(&path), 512 << 20)?);
     if expected.len() != 32 || Sha256::digest(&*checkpoint)[..] != expected {
         return Err("diagnostic checkpoint SHA-256 mismatch".into());
@@ -206,7 +215,9 @@ fn first_party_wasmtime_saved_state_execution_diagnostic() -> TestResult {
 #[test]
 #[ignore = "requires an operator-pinned failure checkpoint; captures one fixed restored execution batch"]
 fn first_party_wasmtime_saved_state_single_batch_checkpoint() -> TestResult {
-    let directory = std::env::var_os("SANDBOX_SINGLE_BATCH_CHECKPOINT_DIR").ok_or("missing capture directory")?;
+    let directory = SystemEnv
+        .var_os("SANDBOX_SINGLE_BATCH_CHECKPOINT_DIR")
+        .ok_or("missing capture directory")?;
     let (_, _, mut guest) = saved_state_fixture()?;
     let batch = guest.step(NonZeroU32::new(300_000).ok_or("single-batch step budget")?)?;
     let location = guest.execution_location()?;
@@ -226,7 +237,6 @@ fn first_party_wasmtime_saved_state_single_batch_checkpoint() -> TestResult {
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
     let mut file = options.open(&path)?;
@@ -266,8 +276,16 @@ fn first_party_wasmtime_restored_state_shell_file_probe() -> TestResult {
 #[test]
 #[ignore = "requires operator-provided Darwin boot assets and the compiled first-party core"]
 fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
-    let dir = PathBuf::from(std::env::var_os("SANDBOX_WASM_FIXTURES").ok_or("missing fixture directory")?);
-    let core = PathBuf::from(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing SANDBOX_ARM64_CORE")?);
+    let dir = PathBuf::from(
+        SystemEnv
+            .var_os("SANDBOX_WASM_FIXTURES")
+            .ok_or("missing fixture directory")?,
+    );
+    let core = PathBuf::from(
+        SystemEnv
+            .var_os("SANDBOX_ARM64_CORE")
+            .ok_or("missing SANDBOX_ARM64_CORE")?,
+    );
     let runtime = fixture_runtime(&core)?;
     let disk = packed_disk::load(&dir.join("disk.json"))?;
     let mut guest = runtime.cold_boot(
@@ -300,16 +318,20 @@ fn first_party_wasmtime_cold_shell_persists_a_file() -> TestResult {
 #[test]
 #[ignore = "invoked by the Chromium Darwin checkpoint exchange"]
 fn exchange_darwin_checkpoint() -> TestResult {
-    let dir = PathBuf::from(std::env::var("SANDBOX_WASM_FIXTURES")?);
+    let dir = PathBuf::from(SystemEnv.var("SANDBOX_WASM_FIXTURES")?);
     let disk = packed_disk::load(&dir.join("disk.json"))?;
-    let cold_only = std::env::var_os("SANDBOX_FIRST_PARTY_COLD").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let cold_only = SystemEnv.var_os("SANDBOX_FIRST_PARTY_COLD").as_deref() == Some(std::ffi::OsStr::new("1"));
     let module = if cold_only {
-        PathBuf::from(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing SANDBOX_ARM64_CORE")?)
+        PathBuf::from(
+            SystemEnv
+                .var_os("SANDBOX_ARM64_CORE")
+                .ok_or("missing SANDBOX_ARM64_CORE")?,
+        )
     } else {
         dir.join("runtime.wasm")
     };
     let runtime = fixture_runtime(&module)?;
-    let input = PathBuf::from(std::env::var("SANDBOX_CHECKPOINT_IN")?);
+    let input = PathBuf::from(SystemEnv.var("SANDBOX_CHECKPOINT_IN")?);
     let mut guest = runtime.restore_checkpoint(disk, &read_limited(&input, 512 << 20)?)?;
     let (file, checksum) = if cold_only {
         ("/tmp/first-party-browser-state", "4134529375 20")
@@ -320,14 +342,14 @@ fn exchange_darwin_checkpoint() -> TestResult {
     await_receipt(&mut guest, &format!("\n{checksum} {file}\n"), |_| Ok(()))?;
     guest.write_console(format!("printf 'managed-update' >{file} && sync && cat {file} && echo\r").as_bytes())?;
     await_receipt(&mut guest, "\nmanaged-update\n", |_| Ok(()))?;
-    std::fs::write(std::env::var("SANDBOX_CHECKPOINT_OUT")?, guest.checkpoint()?)?;
+    std::fs::write(SystemEnv.var("SANDBOX_CHECKPOINT_OUT")?, guest.checkpoint()?)?;
     Ok(())
 }
 
 #[test]
 #[ignore = "requires SANDBOX_WASM_FIXTURES with a shell-ready ARM64 boot snapshot"]
 fn restored_guest_uses_one_time_bootstrap_and_reverse_stream() -> TestResult {
-    let dir = PathBuf::from(std::env::var("SANDBOX_WASM_FIXTURES")?);
+    let dir = PathBuf::from(SystemEnv.var("SANDBOX_WASM_FIXTURES")?);
     let disk = packed_disk::load(&dir.join("disk.json"))?;
     let runtime = fixture_runtime(&dir.join("runtime.wasm"))?;
     let mut machine = runtime.restore_boot_snapshot(disk, &read_limited(&dir.join("snapshot.kwsn"), 512 << 20)?)?;

@@ -2,15 +2,22 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use trogon_sandbox_wasm_machine::{Compression, MachineError, MachineLimits, Runtime, SparseDisk};
 
 #[test]
 #[ignore = "invoked by the Chromium checkpoint exchange fixture"]
 fn exchange_browser_checkpoint() -> Result<(), Box<dyn Error>> {
-    let module = std::fs::read(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing module")?)?;
-    let input = std::fs::read(std::env::var_os("SANDBOX_CHECKPOINT_IN").ok_or("missing browser checkpoint")?)?;
-    let output = std::env::var_os("SANDBOX_CHECKPOINT_OUT").ok_or("missing return path")?;
+    let module = std::fs::read(SystemEnv.var_os("SANDBOX_ARM64_CORE").ok_or("missing module")?)?;
+    let input = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_CHECKPOINT_IN")
+            .ok_or("missing browser checkpoint")?,
+    )?;
+    let output = SystemEnv
+        .var_os("SANDBOX_CHECKPOINT_OUT")
+        .ok_or("missing return path")?;
     let runtime = Runtime::compile(
         &module,
         MachineLimits {

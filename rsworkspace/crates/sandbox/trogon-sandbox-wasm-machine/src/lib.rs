@@ -5,11 +5,14 @@ mod disk_import;
 mod machine;
 mod machine_assets;
 pub mod packed_disk;
-pub use machine_assets::{ArtifactError, MachineAssets, read_limited};
+pub use machine_assets::MachineAssets;
+mod artifact_error;
+mod artifact_io;
+pub use artifact_error::ArtifactError;
+pub use artifact_io::read_limited;
 mod machine_error;
 mod machine_limits;
 mod machine_step;
-mod metal;
 mod runtime;
 mod sparse_disk;
 
@@ -25,3 +28,5 @@ pub use sparse_disk::SparseDisk;
 
 mod boot_observation;
 pub use boot_observation::BootObservation;
+
+mod telemetry;

@@ -12,9 +12,10 @@ use std::sync::{
 use crate::{Machine, MachineError};
 use device::Device;
 
-pub(crate) const SHARED_BYTES: usize = 64 << 20;
-const MAX_OBJECTS: usize = 8192;
-const MAX_LIBRARY: usize = 32 << 20;
+mod constants;
+
+pub(crate) use constants::SHARED_BYTES;
+use constants::{MAX_LIBRARY, MAX_OBJECTS};
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
@@ -228,9 +229,9 @@ impl Metal {
                 Ok((arg, extra)) => (0, arg, extra),
                 Err(Error::Machine(e)) => return Err(e),
                 Err(e) => {
-                    if std::env::var_os("SANDBOX_COMPUTE_DIAGNOSTICS").is_some() {
+                    if crate::telemetry::compute_diagnostics_enabled() {
                         let operation = r.u32(8).map_err(|_| MachineError::InvalidBuffer)?;
-                        eprintln!("sandbox compute request failure: id={id} operation={operation} error={e:?}");
+                        crate::telemetry::compute_request_failure(id, operation, &e);
                     }
                     let status = match e {
                         Error::Invalid | Error::Device(device::DeviceError::Invalid(_)) => -22,

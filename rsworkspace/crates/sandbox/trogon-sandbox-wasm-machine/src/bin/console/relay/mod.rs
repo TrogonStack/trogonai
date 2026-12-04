@@ -1,24 +1,15 @@
+mod constants;
+use constants::{
+    CLOSE, CONNECT, CONTINUE, DATA, DISCONNECTED, MAX_CREDIT, MAX_FRAME, MAX_STREAMS, OVERFLOW, REFUSED, STREAM_WINDOW,
+};
+
 #[cfg(test)]
-#[path = "relay/tests.rs"]
 mod tests;
-#[path = "relay/transport.rs"]
 mod transport;
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::str::FromStr;
 use trogon_sandbox_wasm_machine::{Machine, MachineError};
-
-const MAX_FRAME: usize = 65_536;
-const MAX_STREAMS: usize = 32;
-const STREAM_WINDOW: usize = 1 << 20;
-const MAX_CREDIT: u32 = 64;
-const CONNECT: u8 = 1;
-const DATA: u8 = 2;
-const CONTINUE: u8 = 3;
-const CLOSE: u8 = 4;
-const REFUSED: u8 = 0x48;
-const OVERFLOW: u8 = 0x49;
-const DISCONNECTED: u8 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum RelayError {

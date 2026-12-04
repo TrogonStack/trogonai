@@ -16,6 +16,13 @@ struct Args {
     chunk_bytes: u32,
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "This function writes the established CLI output rather than service telemetry."
+    )
+)]
 fn main() -> Result<(), DiskImportError> {
     let args = Args::parse();
     let digest = pack_raw_disk(&args.input, &args.output, args.chunk_bytes)?;

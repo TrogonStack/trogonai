@@ -1,4 +1,4 @@
-#[path = "support/wasm_fixture.rs"]
+#[path = "support/wasm_fixture/mod.rs"]
 mod wasm_fixture;
 use trogon_sandbox_protocol::terminal_receipt::{TerminalQuery, TerminalReason, TerminalReceipt, TerminalTrust};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
