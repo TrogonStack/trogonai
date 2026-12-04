@@ -120,3 +120,10 @@ fn restores_only_the_retained_disk_owned_by_the_matching_tenant_worker_and_manif
     reopened.restore(&owner, &worker, &fresh.reference, "boot-a", &destination)?;
     Ok(())
 }
+
+#[test]
+fn pending_publication_retains_its_original_typed_error_message() {
+    let error: anyhow::Error = PublicationPendingError.into();
+    assert_eq!(error.to_string(), "snapshot publication is awaiting receipt handoff");
+    assert!(error.downcast_ref::<PublicationPendingError>().is_some());
+}

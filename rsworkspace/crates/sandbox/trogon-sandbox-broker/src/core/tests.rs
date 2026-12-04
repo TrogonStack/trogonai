@@ -846,3 +846,7 @@ mod worker_requirements;
 mod worker_spread_tests;
 
 mod terminal_receipts_tests;
+
+mod guest_modes_tests;
+
+mod cpu_admission_tests;

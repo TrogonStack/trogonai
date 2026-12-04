@@ -14,6 +14,33 @@ fn request_key_for_log(req: &LeaseRequest) -> &str {
     }
 }
 
+fn strict_cpu_requirement(req: &LeaseRequest) -> Option<CapabilityRequirements> {
+    req.required_capabilities
+        .as_ref()
+        .filter(|requirements| requirements.needs_cpu_time_limit.is_required())
+        .cloned()
+}
+
+fn has_cpu_admission(record: &LeaseRecord) -> bool {
+    record.status == LeaseStatus::Running
+        && record.worker_id.is_some()
+        && record.epoch.is_some()
+        && record.deadline > SystemTime::now()
+        && !(record.provider == ProviderKind::DarwinVm
+            && record
+                .spec
+                .platform()
+                .guest
+                .is_some_and(|guest| guest.execution_mode == Some(trogon_sandbox_contract::GuestExecutionMode::Native)))
+        && record.dispatch_attempt.as_ref().is_some_and(|attempt| {
+            attempt.required_cpu_time_limit.is_required()
+                && attempt.epoch == record.epoch
+                && attempt.cleanup_reason.is_none()
+                && attempt.cleanup_started_at.is_none()
+                && !attempt.sandbox_lost
+        })
+}
+
 #[derive(Clone, Copy)]
 struct InitialLeaseQuota {
     reserved: bool,
@@ -41,12 +68,16 @@ impl BrokerCore {
     /// attempt journaled. `None` waits for the outcome.
     #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %request_key_for_log(&req), correlation_id))]
     pub(super) async fn lease_request(&self, req: LeaseRequest, until: Option<tokio::time::Instant>) -> LeaseResponse {
+        let tenant = req.tenant.clone();
+        let strict_cpu = strict_cpu_requirement(&req);
         if req.operation_id.is_some() && self.operations.is_none() {
             return LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "durable operations are not enabled; the requested operation cannot fall back to an untracked create".into() });
         }
         if req.operation_id.is_some() && self.operations.is_some() {
             let response = self.create_operation(req, until).await;
-            return self.with_provider_capabilities(response).await;
+            return self
+                .with_provider_capabilities_for(response, Some(&tenant), strict_cpu)
+                .await;
         }
         let (Some(until), Some(core)) = (until, self.self_handle.get().and_then(std::sync::Weak::upgrade)) else {
             return self.lease_request_settled(req, CreateCtx::default()).await;
@@ -76,6 +107,7 @@ impl BrokerCore {
     /// entity's start and, on a denial, the name it claimed.
     async fn lease_request_settled(&self, req: LeaseRequest, mut ctx: CreateCtx) -> LeaseResponse {
         let tenant = req.tenant.clone();
+        let strict_cpu = strict_cpu_requirement(&req);
         let response = self.lease_request_inner(req, &mut ctx).await;
         self.entity_finish_start(
             &tenant,
@@ -91,20 +123,33 @@ impl BrokerCore {
         {
             warn!(error = %e, tenant = %tenant, name = %name, lease_id = %lease_id, "failed to release named lease claim after denied request");
         }
-        self.with_provider_capabilities(response).await
+        self.with_provider_capabilities_for(response, Some(&tenant), strict_cpu)
+            .await
     }
 
     pub(super) async fn with_provider_capabilities(&self, response: LeaseResponse) -> LeaseResponse {
+        self.with_provider_capabilities_for(response, None, None).await
+    }
+
+    async fn with_provider_capabilities_for(
+        &self,
+        response: LeaseResponse,
+        tenant: Option<&TenantId>,
+        strict_cpu: Option<CapabilityRequirements>,
+    ) -> LeaseResponse {
         match response {
             LeaseResponse::Granted(mut granted) => {
                 granted.capabilities.clear();
+                let mut admitted_with_cpu_limit = false;
                 let selected = match self.active_leases.get(&granted.lease_id).await {
                     Ok(Some(record))
-                        if record.lease_id == granted.lease_id
+                        if tenant.is_none_or(|tenant| record.tenant == *tenant)
+                            && record.lease_id == granted.lease_id
                             && record.provider == granted.provider
                             && record.sandbox_id == granted.sandbox_id
                             && record.status == LeaseStatus::Running =>
                     {
+                        admitted_with_cpu_limit = has_cpu_admission(&record);
                         match record.worker_id.as_ref() {
                             Some(worker) => self
                                 .worker_registry
@@ -125,12 +170,19 @@ impl BrokerCore {
                             None => None,
                         }
                     }
+                    Err(_) if strict_cpu.is_some() => {
+                        return LeaseResponse::Denied(LeaseError::Backend {
+                            message: "could not verify current CPU admission; retry with the same idempotency key"
+                                .into(),
+                        });
+                    }
                     _ => None,
                 };
                 if let Some((record, profile)) = selected {
                     granted.capabilities = profile
                         .sdk_features()
                         .into_iter()
+                        .filter(|feature| *feature != trogon_sandbox_contract::SdkFeature::CpuTimeLimit)
                         .map(|feature| feature.as_str().to_owned())
                         .collect();
                     if (profile.isolation.supports_command_cancellation.is_supported()
@@ -141,6 +193,18 @@ impl BrokerCore {
                             feature != "command_cancellation" && feature != "command_launch_cancellation"
                         });
                     }
+                }
+                if let Some(requirements) = strict_cpu
+                    && !admitted_with_cpu_limit
+                {
+                    return LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                        requirements: Box::new(requirements),
+                    });
+                }
+                if admitted_with_cpu_limit {
+                    granted
+                        .capabilities
+                        .push(trogon_sandbox_contract::SdkFeature::CpuTimeLimit.as_str().to_owned());
                 }
                 if self.command_logs.is_some() {
                     granted.capabilities.push("read_logs".to_owned());

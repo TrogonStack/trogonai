@@ -44,6 +44,7 @@ async fn local_checkpoints_use_the_assigned_workers_capabilities_and_preserve_th
     record.worker_id = Some(WorkerId::new("owner")?);
     record.epoch = Some(LeaseEpoch::new(3)?);
     record.dispatch_attempt = Some(LeaseDispatchAttempt {
+        required_cpu_time_limit: Default::default(),
         id: DispatchAttemptId::new("attempt")?,
         epoch: record.epoch,
         idempotency_key: LeaseRequestKey::new("key")?,

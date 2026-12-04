@@ -61,6 +61,7 @@ fn unsupported_provider_kinds_and_json_shapes_are_rejected() {
 #[test]
 fn every_isolation_tier_preserves_its_json_spelling() -> Result<(), Box<dyn std::error::Error>> {
     let fixtures = [
+        (IsolationTier::EmulatedVm, "emulated_vm"),
         (IsolationTier::Container, "container"),
         (IsolationTier::Bwrap, "bwrap"),
         (IsolationTier::UserSpaceKernel, "user_space_kernel"),
@@ -79,6 +80,7 @@ fn every_isolation_tier_preserves_its_json_spelling() -> Result<(), Box<dyn std:
 #[test]
 fn provider_and_tier_mappings_are_bidirectional() {
     let expected = [
+        (IsolationTier::EmulatedVm, &[ProviderKind::DarwinVm][..]),
         (
             IsolationTier::Container,
             &[
@@ -118,7 +120,7 @@ fn provider_and_tier_mappings_are_bidirectional() {
         ),
         (
             IsolationTier::WasmMicroVm,
-            &[ProviderKind::V8Wasm, ProviderKind::Hyperlight][..],
+            &[ProviderKind::V8Wasm, ProviderKind::Hyperlight, ProviderKind::DarwinVm][..],
         ),
     ];
     for (tier, providers) in expected {
@@ -140,6 +142,7 @@ fn provider_and_tier_mappings_are_bidirectional() {
 fn wasmcloud_advertises_no_isolation_tier_for_placement() {
     assert!(ProviderKind::Wasmcloud.isolation_tiers().is_empty());
     for tier in [
+        IsolationTier::EmulatedVm,
         IsolationTier::Container,
         IsolationTier::Bwrap,
         IsolationTier::UserSpaceKernel,
@@ -167,4 +170,10 @@ fn unsupported_isolation_tiers_are_rejected() {
     ] {
         assert!(serde_json::from_str::<IsolationTier>(json).is_err(), "decoded {json}");
     }
+}
+
+#[test]
+fn software_emulation_has_no_hardware_isolation_floor() {
+    assert!(IsolationTier::EmulatedVm < IsolationTier::Container);
+    assert!(ProviderKind::Mock.supports_tier(IsolationTier::EmulatedVm));
 }

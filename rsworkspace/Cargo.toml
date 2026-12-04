@@ -82,10 +82,12 @@ trogon-sandbox-aca-worker = { path = "crates/sandbox/trogon-sandbox-aca-worker" 
 trogon-sandbox-actor-agent = { path = "crates/sandbox/trogon-sandbox-actor-agent", default-features = false }
 trogon-sandbox-admin = { path = "crates/sandbox/trogon-sandbox-admin" }
 trogon-sandbox-agent37-worker = { path = "crates/sandbox/trogon-sandbox-agent37-worker" }
+trogon-sandbox-arm64-core = { path = "crates/sandbox/trogon-sandbox-arm64-core" }
 trogon-sandbox-auth = { path = "crates/sandbox/trogon-sandbox-auth" }
 trogon-sandbox-broker = { path = "crates/sandbox/trogon-sandbox-broker" }
 trogon-sandbox-capability-matrix = { path = "crates/sandbox/trogon-sandbox-capability-matrix" }
 trogon-sandbox-client = { path = "crates/sandbox/trogon-sandbox-client" }
+trogon-sandbox-compute = { path = "crates/sandbox/trogon-sandbox-compute" }
 trogon-sandbox-conformance = { path = "crates/sandbox/trogon-sandbox-conformance" }
 trogon-sandbox-contract = { path = "crates/sandbox/trogon-sandbox-contract" }
 trogon-sandbox-cosign = { path = "crates/sandbox/trogon-sandbox-cosign" }
@@ -356,6 +358,8 @@ toml = "=1.2.0"
 # Off by default: each user names the features it needs, so a crate that
 # wants a lean runtime, such as a decider, can have one.
 wasmtime = { version = "=51.0.0", default-features = false }
+pollster = "=0.4.0"
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl", "naga-ir"] }
 http = "=1.5.0"
 regex = "=1.12.3"
 http-auth = { version = "=0.1.10", default-features = false }

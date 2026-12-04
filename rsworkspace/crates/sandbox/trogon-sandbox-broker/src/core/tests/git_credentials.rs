@@ -44,6 +44,7 @@ async fn git_credential_fixture(operation: GitCredentialOperation) -> Result<Git
     record.worker_id = Some(target.worker_id.clone());
     record.epoch = target.epoch;
     record.dispatch_attempt = Some(LeaseDispatchAttempt {
+        required_cpu_time_limit: Default::default(),
         id: target.attempt_id.clone(),
         epoch: target.epoch,
         idempotency_key: LeaseRequestKey::new("fixture-key")?,
