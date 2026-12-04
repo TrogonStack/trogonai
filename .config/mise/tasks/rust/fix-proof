@@ -265,7 +265,12 @@ def plan_undo(base: str, targets: list[Target]) -> list[Undo]:
         for hunk in hunks:
             match = HUNK.match(hunk[0])
             first, count = int(match.group(1)), int(match.group(2) or 1)
-            last = first + count - 1 if count else first + 1
+            if count:
+                last = first + count - 1
+            else:
+                # A pure deletion sits after line `first`; only that line (or
+                # line 1, for a deletion at the top) points at it.
+                first = last = max(first, 1)
             overlapping = {(start, end) for start, end in wanted if start <= last and first <= end}
             if overlapping:
                 picked.append(hunk)
