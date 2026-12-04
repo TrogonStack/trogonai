@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AllowRange, DeniedDomain, DomainRule, IpRange, OpaqueTunnelPolicy, PatternTarget, RequestRule};
+use crate::{
+    AllowRange, DeniedDomain, DomainRule, DomainRuleAction, IpRange, OpaqueTunnelPolicy, PatternTarget, RequestRule,
+};
 
+mod network_grant;
 mod shadowed_rule;
 
+pub use network_grant::NetworkGrant;
 pub use shadowed_rule::ShadowedRule;
 
 /// Egress firewall mode for a sandbox.
@@ -35,6 +39,35 @@ pub enum NetworkPolicy {
 }
 
 impl NetworkPolicy {
+    /// The egress this policy lets through with no per-connection decision: every destination under `AllowAll`,
+    /// otherwise each pass-through rule, each allow range and, when they are allowed, opaque tunnels. `DenyAll`
+    /// grants nothing.
+    pub fn grants(&self) -> Vec<NetworkGrant> {
+        let Self::UserDefined {
+            rules,
+            allow_ranges,
+            opaque_tunnels,
+            ..
+        } = self
+        else {
+            return match self {
+                Self::AllowAll => vec![NetworkGrant::Everything],
+                _ => Vec::new(),
+            };
+        };
+        let passing = rules
+            .iter()
+            .filter(|rule| matches!(rule.action, DomainRuleAction::PassThrough))
+            .map(|rule| NetworkGrant::PassThrough {
+                domain: rule.domain.clone(),
+            });
+        let ranges = allow_ranges
+            .iter()
+            .map(|range| NetworkGrant::AddressRange { range: range.clone() });
+        let tunnels = opaque_tunnels.is_allow().then_some(NetworkGrant::OpaqueTunnels);
+        passing.chain(ranges).chain(tunnels).collect()
+    }
+
     /// The first entry of a user-defined policy that can never decide a connection, if any.
     ///
     /// Denied domains are checked first, so a denial wins over every rule. Domain rules are tried in order and the

@@ -38,10 +38,13 @@ about while it runs, so it shows up nowhere else:
 - protections that are weaker than the default, such as every Unix socket or
   local port binding.
 
+The broker logs the same kind of list for each lease it creates; see the
+broker's README.
+
 ```
 [SandboxDebug] Grant: write: /work except /work/.git
 [SandboxDebug] Grant: read: every path except /Users/me/.ssh
-[SandboxDebug] Grant: network: api.example.com, not inspected
+[SandboxDebug] Grant: network: api.example.com passes through uninspected
 ```
 
 ## Unknown settings keys

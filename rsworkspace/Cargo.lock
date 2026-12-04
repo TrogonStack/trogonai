@@ -12569,6 +12569,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "trogon-nats",
  "trogon-sandbox-auth",
  "trogon-sandbox-contract",
