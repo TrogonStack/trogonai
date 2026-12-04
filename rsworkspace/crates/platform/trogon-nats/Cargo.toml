@@ -55,3 +55,10 @@ required-features = ["test-support"]
 name = "jetstream_network"
 path = "tests/jetstream_network.rs"
 required-features = ["test-support"]
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dependencies]
+testcontainers-modules = { workspace = true, optional = true, features = ["watchdog"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }
