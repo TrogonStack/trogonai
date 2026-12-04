@@ -26,6 +26,7 @@ fn credential_source_wire_numbers_survive_the_canonical_extraction() {
         (SourceKind::Zoom, 14),
         (SourceKind::Plaid, 15),
         (SourceKind::Webhook, 16),
+        (SourceKind::LiveKit, 17),
     ] {
         let identity = CredentialIdentity::derive(
             CredentialScope::source(CredentialOwnerId::new("project-a").unwrap(), source),

@@ -17,6 +17,7 @@ Images follow the
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-docker-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-docker-worker/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-egress-proxy` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-egress-proxy/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-hyperlight-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-hyperlight-worker/Dockerfile` |
+| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-instabox-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-instabox-worker/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-k8s-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-k8s-worker/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-kubevirt-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-kubevirt-worker/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-modal-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-modal-worker/Dockerfile` |
