@@ -12636,6 +12636,7 @@ dependencies = [
  "trogon-sandbox-firecracker-worker",
  "trogon-sandbox-fly-worker",
  "trogon-sandbox-hyperlight-worker",
+ "trogon-sandbox-instabox-worker",
  "trogon-sandbox-k8s-worker",
  "trogon-sandbox-kubevirt-worker",
  "trogon-sandbox-memory-worker",
@@ -13220,6 +13221,35 @@ dependencies = [
  "trogon-sandbox-protocol",
  "trogon-std",
  "uuid",
+]
+
+[[package]]
+name = "trogon-sandbox-instabox-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "async-trait",
+ "bytes",
+ "clap",
+ "futures",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-nats",
+ "trogon-sandbox-contract",
+ "trogon-sandbox-observability",
+ "trogon-sandbox-protocol",
+ "trogon-std",
+ "url",
+ "uuid",
+ "wiremock",
 ]
 
 [[package]]

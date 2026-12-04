@@ -141,6 +141,7 @@ export default async () => {
                   { text: "Firecracker Worker", link: "/how-to/sandbox/firecracker-worker" },
                   { text: "Daytona Worker", link: "/how-to/sandbox/daytona-worker" },
                   { text: "E2B Worker", link: "/how-to/sandbox/e2b-worker" },
+                  { text: "InstaBox Worker", link: "/how-to/sandbox/instabox-worker" },
                   { text: "Modal Worker", link: "/how-to/sandbox/modal-worker" },
                   { text: "SPACE Worker", link: "/how-to/sandbox/space-worker" },
                   { text: "V8 and Wasm Worker", link: "/how-to/sandbox/v8-wasm-worker" },

@@ -11,7 +11,7 @@ Workloads do not ask for a specific technology. They declare an `IsolationTier` 
 | `Container` | Plain container, no extra isolation. Trusted internal work only. | subprocess, local Docker, Daytona |
 | `Bwrap` | Subprocess confined by bubblewrap namespaces. | subprocess |
 | `UserSpaceKernel` | Syscalls intercepted by a user-space kernel. | gVisor (runsc) through the Kubernetes worker, Agent Substrate (`gvisor` class), Modal |
-| `MicroVm` | Lightweight VM per workload. | Kata Containers with Firecracker (`kata-fc`), Agent Substrate (`kata-fc` class), Azure Container Apps, the Firecracker worker, Fly, Proxmox, E2B, Vercel, Space |
+| `MicroVm` | Lightweight VM per workload. | Kata Containers with Firecracker (`kata-fc`), Agent Substrate (`kata-fc` class), Azure Container Apps, the Firecracker worker, Fly, Proxmox, E2B, Vercel, Space, InstaBox (Firecracker) |
 | `FullVm` | Full, long-lived VM per workload. | KubeVirt, Proxmox |
 | `WasmMicroVm` | WASM guest in a microVM with a very short cold start. | Hyperlight, V8 WASM |
 

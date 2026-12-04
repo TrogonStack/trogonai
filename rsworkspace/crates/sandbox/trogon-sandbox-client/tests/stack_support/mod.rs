@@ -35,6 +35,13 @@ pub fn env_or(name: &str, default: &str) -> String {
     var(name).unwrap_or_else(|_| default.to_string())
 }
 
+fn lease_persistence() -> LeasePersistence {
+    match var("SANDBOX_SMOKE_PERSISTENT").as_deref() {
+        Ok("0" | "false") => LeasePersistence::Ephemeral,
+        _ => LeasePersistence::Persistent,
+    }
+}
+
 /// The value of `name`, or an error naming it when it is unset, so a lane that cannot run fails instead of
 /// passing by skipping.
 pub fn required_env(name: &str) -> Result<String, String> {
@@ -117,7 +124,8 @@ pub fn spec_parts(
     })
 }
 
-/// A persistent lease of `spec` on `provider`, with a fresh idempotency key built from `label`.
+/// A lease of `spec` on `provider`, with a fresh idempotency key built from `label`. It is persistent unless
+/// `SANDBOX_SMOKE_PERSISTENT` is `false` or `0`, which providers that reject persistent leases need.
 pub fn lease_request(
     tenant: TenantId,
     provider: ProviderKind,
@@ -138,7 +146,7 @@ pub fn lease_request(
         prewarm: LeasePrewarm::Regular,
         tags: SandboxTags::default(),
         name: None,
-        persistent: LeasePersistence::Persistent,
+        persistent: lease_persistence(),
         native: None,
         region: None,
         fallback_regions: Vec::new(),
