@@ -278,6 +278,8 @@ fn settle_or_defer(transient: bool, reason: String) -> ExportError {
 
 fn security_error_to_export(failure: SecurityError) -> ExportError {
     match failure {
+        // The capture is bound, so the next delivery reruns the pipeline without exporting again.
+        failure if failure.is_transient() => ExportError::Deferred(failure.to_string()),
         SecurityError::Trivy(error) => ExportError::ScanRejected(error.to_string()),
         SecurityError::Extraction(error) => ExportError::ScanRejected(error.to_string()),
         other => ExportError::Permanent(other.to_string()),

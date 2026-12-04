@@ -64,5 +64,13 @@ impl From<OciDistributionError> for OciError {
     }
 }
 
+impl OciError {
+    /// Whether the registry could not be reached: the request failed to connect, was reset, or timed out, so the same
+    /// request can succeed later. A response the registry sent, a refusal, or a malformed artifact is not transient.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Self::Network(OciDistributionError::RequestError(_)))
+    }
+}
+
 #[cfg(test)]
 mod tests;
