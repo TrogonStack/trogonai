@@ -24,6 +24,10 @@ pub enum OciError {
     #[error("registry rejected request: {0}")]
     RegistryRejected(String),
 
+    /// The request did not get an answer from the registry: it failed to connect, was reset, or ran out of time.
+    #[error("registry unreachable: {0}")]
+    Unreachable(String),
+
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 
@@ -68,7 +72,10 @@ impl OciError {
     /// Whether the registry could not be reached: the request failed to connect, was reset, or timed out, so the same
     /// request can succeed later. A response the registry sent, a refusal, or a malformed artifact is not transient.
     pub fn is_transient(&self) -> bool {
-        matches!(self, Self::Network(OciDistributionError::RequestError(_)))
+        matches!(
+            self,
+            Self::Unreachable(_) | Self::Network(OciDistributionError::RequestError(_))
+        )
     }
 }
 

@@ -100,7 +100,7 @@ impl OciClient {
     ) -> Result<PulledArtifact, OciError> {
         tokio::time::timeout(limits.timeout, self.pull_artifact_bounded_inner(target, limits))
             .await
-            .map_err(|_| OciError::RegistryRejected("bounded OCI artifact pull timed out".into()))?
+            .map_err(|_| OciError::Unreachable("bounded OCI artifact pull timed out".into()))?
     }
 
     async fn pull_artifact_bounded_inner(
