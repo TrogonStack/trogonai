@@ -256,6 +256,7 @@ impl BrokerCore {
             mut dispatch_req,
             tag_resolved_digest,
             selection,
+            reservation,
         } = match self
             .select_lease_worker(
                 &req,
@@ -454,6 +455,7 @@ impl BrokerCore {
                     correlation_id,
                     deadline,
                     operation: ctx.operation.clone(),
+                    reservation,
                 })
                 .await;
         }

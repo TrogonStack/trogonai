@@ -4,6 +4,9 @@ pub(super) struct SelectedLease {
     pub(super) dispatch_req: LeaseRequest,
     pub(super) tag_resolved_digest: Option<Digest>,
     pub(super) selection: ProviderSelection,
+    /// Set when the selection names a worker: that worker counts this lease
+    /// until the dispatch settles the reservation or drops it.
+    pub(super) reservation: Option<WorkerReservation>,
 }
 
 impl BrokerCore {
@@ -178,6 +181,7 @@ impl BrokerCore {
                     worker.supports_lease_epoch.is_supported()
                         && worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
                 });
+        let mut reservation = None;
         let selection = if verify_capabilities
             || egress_gate.is_some()
             || !region_order.is_empty()
@@ -188,7 +192,8 @@ impl BrokerCore {
             || crate::worker_registry::requires_targeted_dispatch(preferred_provider)
             || targeted_e2b_available
         {
-            match select_provider_in_regions(
+            let pick = self.worker_reservations.begin_pick().await;
+            let selected = select_provider_in_regions(
                 self.worker_registry.as_ref(),
                 &provider_pref,
                 if verify_capabilities {
@@ -205,11 +210,23 @@ impl BrokerCore {
                     snapshot_input,
                     snapshot_output,
                     native_snapshot_input: native_snapshot_provider.is_some(),
+                    reserved: Some(pick.load()),
                 },
                 &region_order,
             )
-            .await
-            {
+            .await;
+            // Reserve, or let the next pick in, before any refund below awaits.
+            reservation = match &selected {
+                Ok((selection, _)) => selection
+                    .worker_id
+                    .clone()
+                    .map(|worker| pick.reserve(selection.provider, worker)),
+                Err(_) => {
+                    drop(pick);
+                    None
+                }
+            };
+            match selected {
                 Ok((selection, chosen_region)) => {
                     if chosen_region.is_some() {
                         dispatch_req.region = chosen_region;
@@ -271,6 +288,7 @@ impl BrokerCore {
             dispatch_req,
             tag_resolved_digest,
             selection,
+            reservation,
         })
     }
 }

@@ -33,6 +33,8 @@ pub(super) struct TargetedAdmission {
     /// Set when a durable operation drives this create: the payload is stored
     /// on it before the send so a re-drive can resend it.
     pub operation: Option<super::create_operation::OperationHandle>,
+    /// The pick of `target`'s worker, settled once the dispatch reached it.
+    pub reservation: Option<crate::worker_registry::WorkerReservation>,
 }
 
 mod cancel;

@@ -40,11 +40,16 @@ pub trait WorkerRegistry: Send + Sync {
 mod heartbeat_selection;
 mod in_memory_worker_registry;
 mod nats_worker_registry;
+mod pick_scope;
 mod prefers_targeted_dispatch;
 mod provider_selection;
 mod provider_selection_error;
 mod requires_targeted_dispatch;
+mod reservation_state;
+mod reserved_load;
 mod selection;
+mod worker_reservation;
+mod worker_reservations;
 mod worker_selection_constraints;
 
 pub use in_memory_worker_registry::InMemoryWorkerRegistry;
@@ -53,11 +58,16 @@ pub use prefers_targeted_dispatch::prefers_targeted_dispatch;
 pub use provider_selection::ProviderSelection;
 pub use provider_selection_error::ProviderSelectionError;
 pub use requires_targeted_dispatch::requires_targeted_dispatch;
+pub use reserved_load::ReservedLoad;
 pub use selection::{
     lacks_snapshot_persistence, select_provider, select_provider_for_native_volumes, select_provider_in_regions,
     select_provider_with_constraints,
 };
+pub use worker_reservation::WorkerReservation;
+pub use worker_reservations::WorkerReservations;
 pub use worker_selection_constraints::WorkerSelectionConstraints;
 
+#[cfg(test)]
+mod reservation_tests;
 #[cfg(test)]
 mod tests;
