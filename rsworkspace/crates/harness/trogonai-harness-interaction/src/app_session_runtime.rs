@@ -967,6 +967,7 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                 }
             }
         }
+        writable.publish_listing_if_behind(options, host).await;
         if settlement_error.is_none()
             && intent != ResumeHandoffIntent::None
             && let Err(error) = writable.validate_resume_boundary(options, host).await

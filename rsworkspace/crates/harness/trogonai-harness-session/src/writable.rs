@@ -165,6 +165,9 @@ pub struct WritableSession {
     child_capability: Option<SessionChildCapability>,
     freshly_started: bool,
     state_replacement_pending: bool,
+    /// Whether bookkeeping commits have moved the session past what the index
+    /// and the latest pointer last said about it.
+    listing_behind: bool,
     projection_status: ProjectionStatus,
     namespace_confirmation_required: bool,
     degraded_tail: Option<FailedTail>,
@@ -425,7 +428,10 @@ impl WritableSession {
             return true;
         };
         match lifecycle.publish(&self.state).await {
-            Ok(()) => true,
+            Ok(()) => {
+                self.listing_behind = false;
+                true
+            }
             Err(error) => {
                 let error = error.name();
                 trace_log!(tracer, TRACE_SCOPE, "event=latest_cache_publish_failed err={error}");
@@ -837,6 +843,7 @@ async fn create_native_session(
         child_capability: None,
         freshly_started: true,
         state_replacement_pending: false,
+        listing_behind: false,
         projection_status: ProjectionStatus::Current,
         namespace_confirmation_required: false,
         degraded_tail: None,
@@ -943,7 +950,6 @@ pub(crate) async fn write_manifest_projection(
         )
         .await
         .map_err(|_| SessionStartError::Failed)?;
-    sync_dir(dir.as_ref()).await.map_err(|_| SessionStartError::Failed)?;
 
     write_display_metadata(session, tracer).await;
     Ok(())
@@ -1249,6 +1255,7 @@ async fn open_writable_session(
         child_capability: None,
         freshly_started: false,
         state_replacement_pending: false,
+        listing_behind: false,
         projection_status: open_state.projection_status,
         namespace_confirmation_required: false,
         degraded_tail: None,
