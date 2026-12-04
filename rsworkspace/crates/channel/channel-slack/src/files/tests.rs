@@ -1,7 +1,6 @@
 use trogon_channel::{AttachmentKind, PlatformRef};
 
-use super::files_of;
-use crate::event::SlackEvent;
+use super::{FileWire, served};
 
 fn file(id: &str, mimetype: &str) -> serde_json::Value {
     serde_json::json!({
@@ -15,24 +14,18 @@ fn file(id: &str, mimetype: &str) -> serde_json::Value {
     })
 }
 
-fn event(files: Vec<serde_json::Value>) -> SlackEvent {
-    let body = serde_json::json!({
-        "type": "event_callback",
-        "event": {
-            "type": "message", "subtype": "file_share", "channel": "D0DM", "channel_type": "im",
-            "user": "U42", "ts": "1700000000.000100", "files": files,
-        },
-    });
-    SlackEvent::from_callback(&serde_json::to_vec(&body).expect("serialize"))
-        .expect("parses")
-        .expect("an event")
+fn listed(files: Vec<serde_json::Value>) -> Vec<FileWire> {
+    files
+        .into_iter()
+        .map(|file| serde_json::from_value(file).expect("a file object"))
+        .collect()
 }
 
 /// Every file is named by its id, the same in the bridge's announcement and
 /// the downloader's record, and keeps the URL that downloads it.
 #[test]
 fn each_file_is_named_by_its_id_and_kept_with_its_download_url() {
-    let files = files_of(&event(vec![file("F1", "image/png"), file("F2", "application/pdf")]));
+    let files = served(&listed(vec![file("F1", "image/png"), file("F2", "application/pdf")]));
     let names: Vec<_> = files.iter().map(|file| file.attachment.platform_ref.clone()).collect();
     assert_eq!(
         names,
@@ -51,7 +44,7 @@ fn each_file_is_named_by_its_id_and_kept_with_its_download_url() {
 fn kinds_follow_the_media_type_and_a_recorded_clip_is_voice() {
     let mut clip = file("F3", "audio/webm");
     clip["subtype"] = serde_json::json!("slack_audio");
-    let files = files_of(&event(vec![file("F1", "audio/mpeg"), file("F2", "video/mp4"), clip]));
+    let files = served(&listed(vec![file("F1", "audio/mpeg"), file("F2", "video/mp4"), clip]));
     let kinds: Vec<_> = files.iter().map(|file| file.attachment.kind).collect();
     assert_eq!(
         kinds,
@@ -75,7 +68,7 @@ fn files_slack_does_not_serve_are_left_out() {
         .as_object_mut()
         .expect("object")
         .remove("url_private_download");
-    let files = files_of(&event(vec![external, deleted, hidden_elsewhere, only_private]));
+    let files = served(&listed(vec![external, deleted, hidden_elsewhere, only_private]));
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].url, "https://files.slack.com/files-pri/T1-F4/file");
 }
@@ -85,12 +78,12 @@ fn files_slack_does_not_serve_are_left_out() {
 fn a_file_without_a_media_type_is_untyped() {
     let mut untyped = file("F1", "");
     untyped.as_object_mut().expect("object").remove("mimetype");
-    let files = files_of(&event(vec![untyped]));
+    let files = served(&listed(vec![untyped]));
     assert_eq!(files[0].attachment.mime.as_str(), "application/octet-stream");
 }
 
 #[test]
 fn the_url_is_kept_out_of_debug() {
-    let files = files_of(&event(vec![file("F1", "image/png")]));
+    let files = served(&listed(vec![file("F1", "image/png")]));
     assert!(!format!("{files:?}").contains("files.slack.com"));
 }
