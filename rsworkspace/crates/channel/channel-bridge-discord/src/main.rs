@@ -10,17 +10,15 @@
 //! binary is allowed to know about Discord and nothing else.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
-mod config;
 mod constants;
 mod outbound;
 mod parse;
-mod thread_parent;
 
 use {
     agent_client_protocol::v1::schema::Implementation,
     anyhow::Context as _,
     channel_acp_port::BridgeRuntime,
-    config::BridgeConfig,
+    channel_discord::{DiscordChannels, DiscordConfig},
     constants::INBOUND_DURABLE,
     outbound::DiscordOutbound,
     tracing::{error, info},
@@ -35,7 +33,7 @@ async fn main() -> anyhow::Result<()> {
     // The Discord HTTP client builds its rustls config as it is created,
     // before the NATS connection would install a provider.
     trogon_std::install_default_crypto_provider();
-    let config = BridgeConfig::from_env(&SystemEnv)?;
+    let config = DiscordConfig::from_env(&SystemEnv)?;
     let settings = &config.settings;
     trogon_telemetry::init_logger(ServiceName::ChannelBridgeDiscord, [], &SystemEnv, &SystemFs);
 
@@ -45,14 +43,9 @@ async fn main() -> anyhow::Result<()> {
     // which messages are its own. Asking Discord at boot, rather than taking
     // it as configuration, means the two can never disagree with the token.
     let http = std::sync::Arc::new(twilight_http::Client::new(settings.bot_token.as_str().to_string()));
-    let bot = http
-        .current_user()
+    let bot = channel_discord::identify_bot(&http)
         .await
-        .context("could not identify the bot; is DISCORD_BOT_TOKEN valid?")?
-        .model()
-        .await
-        .context("could not read the bot's own user")?
-        .id;
+        .context("could not identify the bot; is DISCORD_BOT_TOKEN valid?")?;
     info!(bot = %bot, "Identified Discord bot");
 
     let result = BridgeRuntime {
@@ -66,7 +59,7 @@ async fn main() -> anyhow::Result<()> {
             bot,
             &settings.account,
             &settings.command_triggers,
-            thread_parent::DiscordChannels::new(http.clone()),
+            DiscordChannels::new(http.clone()),
         ),
         outbound: DiscordOutbound::new(http),
     }

@@ -103,6 +103,17 @@ stream as the bridge, so a fetch begins at ingestion whether or not any agent
 ever asks for the file, and the freshness window for `getFile` is entered
 immediately rather than at some later moment of the agent's choosing.
 
+**Per platform, the handle and what redeems it can differ.** The handle names
+the file's record and is what the agent is given, so it must be a durable,
+short key; what the fetcher redeems need not be. For Telegram both are the
+`file_id`. For Discord the handle is the attachment id, a permanent snowflake,
+and the downloader fetches the signed CDN URL the same message carries. That
+URL expires (about a day) and opens the file for whoever holds it, so it is
+read only by the fetcher, never stored or logged, and a link that has expired
+before the downloader reached it is recorded `failed`. Property 3 above holds
+for Telegram's handles, not Discord's URLs, which is one more reason the
+downloader fetches at ingestion rather than on demand.
+
 ### 3. Readiness is a KV status record, not an object-store lookup
 
 An object store cannot answer "not yet." A `get` on a missing key returns

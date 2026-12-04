@@ -1,5 +1,6 @@
-use super::{DownloadError, Downloader, Handled};
+use super::{Downloader, Handled, Settled};
 use crate::fetch::{FetchError, FetchFile};
+use crate::media_message::{MediaFile, MediaMessage, ParseMedia};
 use async_nats::jetstream::consumer::{PullConsumer, pull};
 use channel_acp_port::{DeliveryLimit, GroupAdmission};
 use futures::StreamExt;
@@ -9,8 +10,8 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use trogon_channel::store::PrincipalRecord;
 use trogon_channel::{
-    ChannelAccount, ChannelStore, Endpoint, MediaKey, MediaOutcome, MediaRecord, MimeType, PlatformRef, PrincipalId,
-    SafeToken,
+    Attachment, AttachmentKind, ChannelAccount, ChannelStore, Endpoint, MediaKey, MediaOutcome, MediaRecord, MimeType,
+    PlatformRef, PlatformUserId, PrincipalId, SafeToken,
 };
 use trogon_nats::jetstream::{ClaimBucket, ClaimBucketBinding, ClaimResolver, MockObjectStore};
 use trogon_nats::test_support::JetStreamTestServer;
@@ -20,6 +21,8 @@ const UNLINKED_CHAT: i64 = 7;
 const GROUP: i64 = -100;
 const MAX_BYTES: u64 = 1_000;
 const RETRY_PAUSE: Duration = Duration::from_millis(50);
+/// A message the platform cannot read, as when a lookup it needs fails.
+const UNREADABLE: &[u8] = b"unreadable";
 
 #[derive(Debug, thiserror::Error)]
 #[error("scripted failure")]
@@ -64,7 +67,13 @@ impl Files {
 impl FetchFile for Files {
     type Error = ScriptedError;
 
-    async fn fetch(&self, handle: &PlatformRef, _max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
+    async fn fetch(&self, file: &MediaFile, _max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
+        assert_eq!(
+            file.source,
+            format!("https://files.test/{}", file.attachment.platform_ref),
+            "the fetch is handed the source the platform read"
+        );
+        let handle = &file.attachment.platform_ref;
         self.asked.set(self.asked.get() + 1);
         let answer = self.answers.borrow_mut().pop_front().expect("an unscripted fetch");
         match answer {
@@ -102,43 +111,81 @@ fn key(chat: i64, file_id: &str) -> MediaKey {
     MediaKey::of(&endpoint(chat), &PlatformRef::new(file_id).expect("valid handle"))
 }
 
-/// A message from `from` in `chat` carrying `content`, its text or its file.
-fn update(update_id: u64, chat: serde_json::Value, from: i64, field: &str, content: serde_json::Value) -> Vec<u8> {
-    let mut message = serde_json::json!({
-        "message_id": update_id,
-        "date": 1_700_000_000,
-        "chat": chat,
-        "from": { "id": from, "is_bot": false, "first_name": "Test" },
-    });
-    message[field] = content;
-    serde_json::to_vec(&serde_json::json!({ "update_id": update_id, "message": message })).expect("serialize update")
+/// A platform whose raw message is `{"chat", "from", "files": [{"ref", "size"}]}`:
+/// the downloader asks no more of a platform than which files a message
+/// carries and where.
+struct Media;
+
+impl ParseMedia for Media {
+    type Error = ScriptedError;
+
+    async fn media(&self, body: &[u8]) -> Result<Option<MediaMessage>, Self::Error> {
+        if body == UNREADABLE {
+            return Err(ScriptedError);
+        }
+        let raw: serde_json::Value = serde_json::from_slice(body).expect("a test message");
+        let files = raw["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|file| {
+                let handle = file["ref"].as_str().expect("a ref");
+                MediaFile {
+                    attachment: Attachment {
+                        kind: AttachmentKind::Document,
+                        mime: MimeType::new("application/pdf").expect("mime"),
+                        size: file["size"].as_u64(),
+                        platform_ref: PlatformRef::new(handle).expect("valid handle"),
+                    },
+                    source: format!("https://files.test/{handle}"),
+                }
+            })
+            .collect();
+        Ok(Some(MediaMessage {
+            chat: SafeToken::from(raw["chat"].as_i64().expect("a chat")),
+            sender: raw["from"].as_u64().map(PlatformUserId::from),
+            files,
+        }))
+    }
 }
 
-fn direct(chat: i64) -> serde_json::Value {
-    serde_json::json!({ "id": chat, "type": "private", "first_name": "Test" })
+/// A message from `from` in `chat` carrying `files`, each a handle and a size.
+fn message(chat: i64, from: i64, files: &[(&str, u32)]) -> Vec<u8> {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(handle, size)| serde_json::json!({ "ref": handle, "size": size }))
+        .collect();
+    serde_json::to_vec(&serde_json::json!({ "chat": chat, "from": from, "files": files })).expect("serialize")
 }
 
-fn file(file_id: &str, size: u32) -> serde_json::Value {
-    serde_json::json!({
-        "file_id": file_id,
-        "file_unique_id": format!("u-{file_id}"),
-        "file_size": size,
-        "mime_type": "application/pdf",
-    })
-}
-
-fn document(update_id: u64, chat: i64, file_id: &str, size: u32) -> Vec<u8> {
-    update(update_id, direct(chat), chat, "document", file(file_id, size))
+fn document(chat: i64, file_id: &str, size: u32) -> Vec<u8> {
+    message(chat, chat, &[(file_id, size)])
 }
 
 /// A file `from` sent in [`GROUP`], which no principal owns.
-fn group_document(update_id: u64, from: i64, file_id: &str) -> Vec<u8> {
-    let group = serde_json::json!({ "id": GROUP, "type": "group", "title": "Test" });
-    update(update_id, group, from, "document", file(file_id, 3))
+fn group_document(from: i64, file_id: &str) -> Vec<u8> {
+    message(GROUP, from, &[(file_id, 3)])
 }
 
-fn text(update_id: u64, chat: i64) -> Vec<u8> {
-    update(update_id, direct(chat), chat, "text", serde_json::json!("no file here"))
+fn text(chat: i64) -> Vec<u8> {
+    message(chat, chat, &[])
+}
+
+/// One file's outcome recorded now.
+fn recorded(record: MediaRecord) -> Handled {
+    Handled::Settled(vec![Settled::Recorded(record)])
+}
+
+fn already_recorded() -> Handled {
+    Handled::Settled(vec![Settled::AlreadyRecorded])
+}
+
+fn is_ready(handled: &Handled) -> bool {
+    matches!(handled, Handled::Settled(files) if matches!(files.as_slice(), [Settled::Recorded(MediaRecord::Ready { .. })]))
+}
+
+fn is_failed(handled: &Handled) -> bool {
+    matches!(handled, Handled::Settled(files) if matches!(files.as_slice(), [Settled::Recorded(MediaRecord::Failed { .. })]))
 }
 
 struct World {
@@ -162,8 +209,8 @@ async fn world_with(ack_wait: Duration) -> World {
     let js = server.jetstream().await;
     let stream = js
         .create_stream(async_nats::jetstream::stream::Config {
-            name: "TELEGRAM".to_string(),
-            subjects: vec!["telegram.>".to_string()],
+            name: "PLATFORM".to_string(),
+            subjects: vec!["platform.>".to_string()],
             ..Default::default()
         })
         .await
@@ -206,7 +253,7 @@ async fn world_with(ack_wait: Duration) -> World {
 impl World {
     async fn publish(&self, body: Vec<u8>) {
         self.js
-            .publish("telegram.update", body.into())
+            .publish("platform.message", body.into())
             .await
             .expect("publish")
             .await
@@ -239,11 +286,12 @@ impl World {
 }
 
 impl World {
-    fn downloader<'a>(&'a self, files: &'a Files) -> Downloader<'a, Files, MockObjectStore, MockObjectStore> {
+    fn downloader<'a>(&'a self, files: &'a Files) -> Downloader<'a, Media, Files, MockObjectStore, MockObjectStore> {
         Downloader {
             store: &self.store,
             claims: &self.claims,
             objects: &self.objects,
+            media: &Media,
             files,
             account: &self.account,
             group_admission: GroupAdmission::Manual,
@@ -264,8 +312,8 @@ async fn a_linked_chats_file_is_fetched_once_stored_and_recorded_ready() {
     let world = world().await;
     let files = Files::answering([Answer::Bytes(b"%PDF-1.7")]);
     let downloader = world.downloader(&files);
-    world.publish(document(1, LINKED_CHAT, "doc-1", 8)).await;
-    world.publish(document(1, LINKED_CHAT, "doc-1", 8)).await;
+    world.publish(document(LINKED_CHAT, "doc-1", 8)).await;
+    world.publish(document(LINKED_CHAT, "doc-1", 8)).await;
     let first = downloader.handle(&world.next().await).await.expect("handled");
     let again = downloader.handle(&world.next().await).await.expect("handled");
 
@@ -275,8 +323,8 @@ async fn a_linked_chats_file_is_fetched_once_stored_and_recorded_ready() {
         mime: MimeType::new("application/pdf").expect("mime"),
         size: 8,
     };
-    assert_eq!(first, Handled::Recorded(ready.clone()));
-    assert_eq!(again, Handled::AlreadyRecorded);
+    assert_eq!(first, recorded(ready.clone()));
+    assert_eq!(again, already_recorded());
     assert_eq!(files.asked.get(), 1, "a recorded file is not fetched again");
     assert_eq!(
         world.objects.stored_objects(),
@@ -300,8 +348,8 @@ async fn an_unlinked_chats_file_and_a_plain_message_are_acked_without_a_fetch() 
     let files = Files::default();
     let downloader = world.downloader(&files);
 
-    world.publish(document(1, UNLINKED_CHAT, "doc-1", 8)).await;
-    world.publish(text(2, LINKED_CHAT)).await;
+    world.publish(document(UNLINKED_CHAT, "doc-1", 8)).await;
+    world.publish(text(LINKED_CHAT)).await;
     assert_eq!(
         downloader.handle(&world.next().await).await.expect("handled"),
         Handled::Unlinked
@@ -331,7 +379,7 @@ async fn a_file_in_a_room_the_bridge_is_about_to_open_waits_for_the_link() {
     let mut downloader = world.downloader(&files);
     downloader.group_admission = GroupAdmission::LinkedSender;
 
-    world.publish(group_document(1, LINKED_CHAT, "doc-1")).await;
+    world.publish(group_document(LINKED_CHAT, "doc-1")).await;
     let first = downloader.handle(&world.next().await).await.expect("handled");
     assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
     assert_eq!(files.asked.get(), 0, "nothing is fetched before the room is linked");
@@ -343,10 +391,7 @@ async fn a_file_in_a_room_the_bridge_is_about_to_open_waits_for_the_link() {
         .await
         .expect("adopted");
     let second = downloader.handle(&world.next().await).await.expect("handled");
-    assert!(
-        matches!(second, Handled::Recorded(MediaRecord::Ready { .. })),
-        "{second:?}"
-    );
+    assert!(is_ready(&second), "{second:?}");
     assert!(world.settled().await);
 }
 
@@ -358,7 +403,7 @@ async fn a_file_in_a_room_that_is_never_opened_is_dropped_on_the_last_delivery()
     let mut downloader = world.downloader(&files);
     downloader.group_admission = GroupAdmission::LinkedSender;
 
-    world.publish(group_document(1, LINKED_CHAT, "doc-1")).await;
+    world.publish(group_document(LINKED_CHAT, "doc-1")).await;
     let first = downloader.handle(&world.next().await).await.expect("handled");
     let last = downloader.handle(&world.next().await).await.expect("handled");
     assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
@@ -375,10 +420,10 @@ async fn a_file_in_a_chat_the_bridge_will_not_open_is_dropped_at_once() {
     let files = Files::default();
     let mut downloader = world.downloader(&files);
 
-    world.publish(group_document(1, LINKED_CHAT, "doc-1")).await;
+    world.publish(group_document(LINKED_CHAT, "doc-1")).await;
     let room = downloader.handle(&world.next().await).await.expect("handled");
     downloader.group_admission = GroupAdmission::LinkedSender;
-    world.publish(document(2, UNLINKED_CHAT, "doc-2", 8)).await;
+    world.publish(document(UNLINKED_CHAT, "doc-2", 8)).await;
     let direct = downloader.handle(&world.next().await).await.expect("handled");
 
     assert_eq!(room, Handled::Unlinked);
@@ -387,24 +432,21 @@ async fn a_file_in_a_chat_the_bridge_will_not_open_is_dropped_at_once() {
     assert!(world.settled().await);
 }
 
-/// A file Telegram says is over the limit is failed without being fetched, and
-/// one Telegram refuses is failed at once: neither gets better with time.
+/// A file the platform says is over the limit is failed without being fetched, and
+/// one the platform refuses is failed at once: neither gets better with time.
 #[tokio::test]
 async fn an_oversized_or_refused_file_is_recorded_failed() {
     let world = world().await;
     let files = Files::answering([Answer::Refused]);
     let downloader = world.downloader(&files);
 
-    world.publish(document(1, LINKED_CHAT, "big", 1_001)).await;
-    world.publish(document(2, LINKED_CHAT, "gone", 8)).await;
+    world.publish(document(LINKED_CHAT, "big", 1_001)).await;
+    world.publish(document(LINKED_CHAT, "gone", 8)).await;
     let big = downloader.handle(&world.next().await).await.expect("handled");
     let gone = downloader.handle(&world.next().await).await.expect("handled");
 
-    assert!(matches!(big, Handled::Recorded(MediaRecord::Failed { .. })), "{big:?}");
-    assert!(
-        matches!(gone, Handled::Recorded(MediaRecord::Failed { .. })),
-        "{gone:?}"
-    );
+    assert!(is_failed(&big), "{big:?}");
+    assert!(is_failed(&gone), "{gone:?}");
     assert_eq!(files.asked.get(), 1, "only the file within the limit is asked for");
     let outcome = world
         .store
@@ -429,7 +471,7 @@ async fn a_transient_failure_is_retried_and_recorded_failed_on_the_last_delivery
     let files = Files::answering([Answer::Transient, Answer::Transient]);
     let downloader = world.downloader(&files);
 
-    world.publish(document(1, LINKED_CHAT, "flaky", 8)).await;
+    world.publish(document(LINKED_CHAT, "flaky", 8)).await;
     let first = downloader.handle(&world.next().await).await.expect("handled");
     assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
     assert!(
@@ -445,24 +487,23 @@ async fn a_transient_failure_is_retried_and_recorded_failed_on_the_last_delivery
     let given_up = MediaRecord::Failed {
         error: "the file could not be fetched this time: scripted failure, on the last of 2 tries".to_string(),
     };
-    assert_eq!(last, Handled::Recorded(given_up), "the cause is kept");
+    assert_eq!(last, recorded(given_up), "the cause is kept");
     assert_eq!(files.asked.get(), 2);
     assert!(world.settled().await);
 }
 
-/// A file that cannot be stored is not recorded ready, and the update is left
-/// for redelivery, which fetches and stores it.
+/// A file that cannot be stored is not recorded ready: the message comes back
+/// for it, and the redelivery fetches and stores it.
 #[tokio::test]
-async fn a_file_that_cannot_be_stored_is_left_for_redelivery() {
+async fn a_file_that_cannot_be_stored_is_tried_again() {
     let world = world().await;
     let files = Files::answering([Answer::Bytes(b"one"), Answer::Bytes(b"one")]);
     let downloader = world.downloader(&files);
     world.objects.fail_next_put();
 
-    world.publish(document(1, LINKED_CHAT, "doc-1", 3)).await;
-    let msg = world.next().await;
-    let first = downloader.handle(&msg).await;
-    assert!(matches!(first, Err(DownloadError::Object(_))), "{first:?}");
+    world.publish(document(LINKED_CHAT, "doc-1", 3)).await;
+    let first = downloader.handle(&world.next().await).await.expect("handled");
+    assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
     assert!(
         !world
             .store
@@ -471,15 +512,8 @@ async fn a_file_that_cannot_be_stored_is_left_for_redelivery() {
             .expect("read")
     );
 
-    // Unacked, it comes back once its ack wait passes; a nak skips the wait.
-    msg.ack_with(async_nats::jetstream::AckKind::Nak(None))
-        .await
-        .expect("nak");
     let second = downloader.handle(&world.next().await).await.expect("handled");
-    assert!(
-        matches!(second, Handled::Recorded(MediaRecord::Ready { .. })),
-        "{second:?}"
-    );
+    assert!(is_ready(&second), "{second:?}");
     assert!(world.settled().await);
 }
 
@@ -492,8 +526,8 @@ async fn updates_unsettled_past_the_ack_wait_are_not_redelivered() {
     let files = Files::answering([Answer::Slow(slow, b"one"), Answer::Slow(slow, b"two")]);
     let downloader = world.downloader(&files);
 
-    world.publish(document(1, LINKED_CHAT, "doc-1", 3)).await;
-    world.publish(document(2, LINKED_CHAT, "doc-2", 3)).await;
+    world.publish(document(LINKED_CHAT, "doc-1", 3)).await;
+    world.publish(document(LINKED_CHAT, "doc-2", 3)).await;
     let (first, second) = (world.next().await, world.next().await);
     // A pull outstanding throughout, which a redelivery would go to.
     let mut competing = world
@@ -510,10 +544,7 @@ async fn updates_unsettled_past_the_ack_wait_are_not_redelivered() {
 
     for handled in [first, second] {
         let handled = handled.expect("handled");
-        assert!(
-            matches!(handled, Handled::Recorded(MediaRecord::Ready { .. })),
-            "{handled:?}"
-        );
+        assert!(is_ready(&handled), "{handled:?}");
     }
     let info = world.consumer.clone().info().await.expect("info").clone();
     assert_eq!(info.delivered.consumer_sequence, 2, "each was delivered once");
@@ -534,12 +565,12 @@ async fn a_failure_does_not_replace_a_file_stored_meanwhile() {
     let files = Files::answering([Answer::Transient, Answer::OvertakenBy(Box::new(other), ready.clone())]);
     let downloader = world.downloader(&files);
 
-    world.publish(document(1, LINKED_CHAT, "doc-1", 3)).await;
+    world.publish(document(LINKED_CHAT, "doc-1", 3)).await;
     let first = downloader.handle(&world.next().await).await.expect("handled");
     assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
     let last = downloader.handle(&world.next().await).await.expect("handled");
 
-    assert_eq!(last, Handled::AlreadyRecorded);
+    assert_eq!(last, already_recorded());
     let read = world
         .store
         .media_reader()
@@ -559,7 +590,7 @@ async fn a_rate_limited_fetch_waits_as_long_as_it_was_told() {
     let files = Files::answering([Answer::RateLimited(wait), Answer::Bytes(b"one")]);
     let downloader = world.downloader(&files);
 
-    world.publish(document(1, LINKED_CHAT, "doc-1", 3)).await;
+    world.publish(document(LINKED_CHAT, "doc-1", 3)).await;
     let first = world.next().await;
     let handed_back = tokio::time::Instant::now();
     let first = downloader.handle(&first).await.expect("handled");
@@ -567,6 +598,62 @@ async fn a_rate_limited_fetch_waits_as_long_as_it_was_told() {
     let again = world.next().await;
     assert!(handed_back.elapsed() >= wait, "{:?}", handed_back.elapsed());
     let last = downloader.handle(&again).await.expect("handled");
-    assert!(matches!(last, Handled::Recorded(MediaRecord::Ready { .. })), "{last:?}");
+    assert!(is_ready(&last), "{last:?}");
+    assert!(world.settled().await);
+}
+
+/// A message's files are settled one by one. One that fails for now hands the
+/// message back once the others are tried; the redelivery finds those recorded
+/// and fetches only what is left.
+#[tokio::test]
+async fn a_message_with_several_files_retries_only_the_ones_not_yet_recorded() {
+    let world = world().await;
+    let files = Files::answering([Answer::Bytes(b"one"), Answer::Transient, Answer::Bytes(b"two")]);
+    let downloader = world.downloader(&files);
+
+    world
+        .publish(message(LINKED_CHAT, LINKED_CHAT, &[("doc-1", 3), ("doc-2", 3)]))
+        .await;
+    let first = downloader.handle(&world.next().await).await.expect("handled");
+    assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
+    assert!(
+        world
+            .store
+            .media_recorded(&key(LINKED_CHAT, "doc-1"))
+            .await
+            .expect("read"),
+        "the file that was fetched is recorded before the retry"
+    );
+
+    let second = downloader.handle(&world.next().await).await.expect("handled");
+    let Handled::Settled(outcomes) = &second else {
+        panic!("{second:?}");
+    };
+    assert!(
+        matches!(
+            outcomes.as_slice(),
+            [Settled::AlreadyRecorded, Settled::Recorded(MediaRecord::Ready { .. })]
+        ),
+        "{second:?}"
+    );
+    assert_eq!(files.asked.get(), 3, "the recorded file is not fetched again");
+    assert!(world.settled().await);
+}
+
+/// A message the platform cannot read this time is tried again like a failed
+/// fetch, and dropped on its last delivery: no file in it is known by name, so
+/// there is nothing to record.
+#[tokio::test]
+async fn a_message_the_platform_cannot_read_is_retried_then_dropped() {
+    let world = world().await;
+    let files = Files::default();
+    let downloader = world.downloader(&files);
+
+    world.publish(UNREADABLE.to_vec()).await;
+    let first = downloader.handle(&world.next().await).await.expect("handled");
+    let last = downloader.handle(&world.next().await).await.expect("handled");
+    assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
+    assert_eq!(last, Handled::Unreadable);
+    assert_eq!(files.asked.get(), 0);
     assert!(world.settled().await);
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use twilight_http::Client;
 use twilight_model::channel::ChannelType;
 
-use crate::outbound::DiscordHttpError;
+use crate::http::DiscordHttpError;
 use twilight_model::id::Id;
 use twilight_model::id::marker::ChannelMarker;
 
