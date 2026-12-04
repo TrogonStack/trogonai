@@ -57,7 +57,27 @@ jobs:
         with:
           persist-credentials: false
 
+      # A pull request can be opened before the secret exists, so it skips
+      # with a warning instead of failing. A push to main fails, because a
+      # missing token there would silently stop the baseline from updating.
+      - name: Check the FOSSA token
+        id: token
+        env:
+          FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$FOSSA_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            echo "::error::FOSSA_API_KEY is not set"
+            exit 1
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::FOSSA_API_KEY is not set; skipping the FOSSA scan."
+          fi
+
       - name: Install the FOSSA CLI
+        if: steps.token.outputs.present == 'true'
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/fossa.tar.gz"
@@ -68,6 +88,7 @@ jobs:
           echo "$RUNNER_TEMP/fossa-cli" >> "$GITHUB_PATH"
 
       - name: Upload the dependency graph
+        if: steps.token.outputs.present == 'true'
         working-directory: ${{ matrix.working-directory }}
         env:
           FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
@@ -87,7 +108,7 @@ jobs:
       # main then tests the whole project, and pull requests test only the
       # issues they introduce.
       - name: Test the license policy
-        if: vars.FOSSA_BASELINE_READY == 'true'
+        if: steps.token.outputs.present == 'true' && vars.FOSSA_BASELINE_READY == 'true'
         working-directory: ${{ matrix.working-directory }}
         env:
           FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
