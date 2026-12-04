@@ -271,6 +271,23 @@ async fn sweeper(
     Box<dyn std::error::Error>,
 > {
     let accounting = crate::snapshot_accounting::SnapshotAccountingStore::memory();
+    sweeper_on(accounting, records, lister, fail).await
+}
+
+async fn sweeper_on(
+    accounting: Arc<crate::snapshot_accounting::SnapshotAccountingStore>,
+    records: Vec<SnapshotKvRecord>,
+    lister: Option<Vec<ListedArtifact>>,
+    fail: bool,
+) -> Result<
+    (
+        CatalogSweeper,
+        Arc<InMemorySnapshotCatalog>,
+        Arc<FakeDeleter>,
+        Arc<CaptureBus>,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let live = crate::snapshot_live::InMemoryLiveSnapshotStore::new();
     let mut captures: Vec<_> = records
         .iter()
@@ -431,5 +448,38 @@ async fn orphans_are_deleted_on_the_second_sweep_after_the_grace() -> Result<(),
             .unwrap_or_else(std::sync::PoisonError::into_inner),
         vec![digest("f")?]
     );
+    Ok(())
+}
+#[tokio::test]
+async fn a_record_whose_deletion_finished_elsewhere_is_dropped() -> Result<(), Box<dyn std::error::Error>> {
+    let accounting = crate::snapshot_accounting::SnapshotAccountingStore::memory();
+    let (s, catalog, deleter, _) = sweeper_on(
+        accounting.clone(),
+        vec![
+            record("t", "l", "a", Some(1), None)?,
+            record("t", "l", "b", Some(2), None)?,
+        ],
+        None,
+        false,
+    )
+    .await?;
+    // Another path, such as the stale deletion sweep, already deleted `a` and finished its accounting.
+    let tenant = TenantId::new("t")?;
+    let claim = accounting
+        .claim_delete(&tenant, &digest("a")?)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    accounting.complete_delete(&claim).await.accepted()?;
+
+    s.sweep_once(HashSet::new(), HashSet::new(), at(100)).await;
+    assert!(
+        deleter
+            .deleted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    );
+    assert_eq!(digests(&catalog.all().await?), vec![digest("b")?]);
     Ok(())
 }

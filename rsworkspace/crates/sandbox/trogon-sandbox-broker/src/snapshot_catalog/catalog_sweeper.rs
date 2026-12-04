@@ -140,11 +140,12 @@ impl CatalogSweeper {
     }
 
     /// Deletes the artifact, then its record. The record stays when the
-    /// registry delete fails, so the next pass tries again.
+    /// registry delete fails, so the next pass tries again. A record whose
+    /// deletion already finished elsewhere, such as by the stale deletion
+    /// sweep, is dropped without a second delete.
     async fn prune(&self, record: &SnapshotKvRecord) -> bool {
         let claim = match self.remove_owned(&record.tenant, &record.digest).await {
-            Ok(Some(claim)) => claim,
-            Ok(None) => return false,
+            Ok(claim) => claim,
             Err(error) => {
                 warn!(tenant = %record.tenant.as_str(), digest = %record.digest, %error, "snapshot catalog deletion remains pending");
                 return false;
@@ -158,6 +159,9 @@ impl CatalogSweeper {
                 "snapshot catalog sweep: artifact deleted but its record was not removed"
             );
         }
+        let Some(claim) = claim else {
+            return false;
+        };
         self.publish_deleted(&claim).await;
         true
     }
