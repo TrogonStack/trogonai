@@ -54,11 +54,6 @@
   "plugins": [
     {
       "type": "sentence-case"
-    },
-    {
-      "type": "cargo-workspace",
-      "cargoWorkspacePath": "rsworkspace",
-      "merge": false
     }
   ],
   "tag-separator": "@",
