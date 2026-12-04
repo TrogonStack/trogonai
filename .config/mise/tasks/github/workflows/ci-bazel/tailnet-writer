@@ -57,7 +57,7 @@ if [[ -x /usr/local/bin/tailscaled && -n $installed && $(printf '1.94.0\n%s\n' "
 else
   [[ $(uname -sm) == "Linux x86_64" ]] || give_up "no Tailscale 1.94 or later on this runner, and the pinned download is for Linux x86_64 only."
   name="tailscale_${tailscale_version}_amd64"
-  curl -fsSL --retry 5 -o "$dir/$name.tgz" "https://pkgs.tailscale.com/stable/$name.tgz" || give_up "downloading Tailscale $tailscale_version failed."
+  curl -fsSL --connect-timeout 10 --max-time 120 --retry 5 --retry-max-time 300 -o "$dir/$name.tgz" "https://pkgs.tailscale.com/stable/$name.tgz" || give_up "downloading Tailscale $tailscale_version failed."
   echo "$tailscale_sha256  $dir/$name.tgz" | sha256sum -c --quiet - || give_up "the Tailscale download does not match its pinned checksum."
   tar -xzf "$dir/$name.tgz" -C "$dir"
   mv "$dir/$name/tailscale" "$dir/$name/tailscaled" "$dir/bin/"

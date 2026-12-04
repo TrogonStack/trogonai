@@ -14,6 +14,7 @@ unary call needs, because the runners' Python has no HTTP/2 library.
 
 import contextlib
 import os
+import signal
 import socket
 import ssl
 import struct
@@ -402,20 +403,28 @@ def verdict(fields):
 def serve(listen, tailscale, tailscaled_sock, host, port):
     with contextlib.suppress(FileNotFoundError):
         os.unlink(listen)
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    previous = os.umask(0o077)
-    try:
-        server.bind(listen)
-    finally:
-        os.umask(previous)
-    server.listen(64)
+    # The cleanup step stops the bridge with SIGTERM; exiting through SystemExit runs the finally
+    # below, so the socket file goes away with the bridge.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     command = [tailscale, f"--socket={tailscaled_sock}", "nc", host, port]
-    children = []
-    while True:
-        conn, _ = server.accept()
-        with conn:
-            children.append(subprocess.Popen(command, stdin=conn, stdout=conn))
-        children = [child for child in children if child.poll() is None]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        try:
+            previous = os.umask(0o077)
+            try:
+                server.bind(listen)
+            finally:
+                os.umask(previous)
+            server.listen(64)
+            children = []
+            while True:
+                conn, _ = server.accept()
+                with conn:
+                    children.append(subprocess.Popen(command, stdin=conn, stdout=conn))
+                # poll() reaps a finished child, so none is left as a zombie.
+                children = [child for child in children if child.poll() is None]
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(listen)
 
 
 def probe(listen, host, port):
