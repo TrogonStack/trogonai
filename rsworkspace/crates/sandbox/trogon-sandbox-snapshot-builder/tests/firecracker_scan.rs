@@ -45,7 +45,7 @@ async fn run(command: &mut tokio::process::Command, limit: Duration) -> Boxed<st
 async fn image(source: &Path, destination: &Path) -> Boxed<Vec<u8>> {
     std::fs::File::create(destination)?.set_len(32 * 1024 * 1024)?;
     run(
-        tokio::process::Command::new("mkfs.ext4")
+        tokio::process::Command::new("/usr/sbin/mkfs.ext4")
             .args(["-q", "-F", "-d"])
             .arg(source)
             .arg(destination),

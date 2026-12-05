@@ -8,3 +8,6 @@ pub const INBOUND_DURABLE: &str = "channel-downloader-slack";
 /// a gigabyte; a deployment that wants those files raises
 /// `CHANNEL_MEDIA_MAX_BYTES`.
 pub const DEFAULT_MAX_BYTES: MaxBytes = MaxBytes::mebibytes(25);
+
+/// How many redirects a fetch follows.
+pub const MAX_REDIRECTS: usize = 5;

@@ -614,6 +614,10 @@ fn drop_new_session(args: &mut Vec<String>) {
 
 #[async_trait]
 impl IsolationBackend for BubblewrapBackend {
+    fn runs_in_own_pid_namespace(&self) -> bool {
+        true
+    }
+
     async fn launch(&self, spec: &LaunchSpec) -> anyhow::Result<LaunchedProcess> {
         self.spawn(spec, None).await
     }

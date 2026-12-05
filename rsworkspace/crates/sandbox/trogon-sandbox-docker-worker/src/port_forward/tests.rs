@@ -86,6 +86,9 @@ impl Container {
     async fn run(network: &str) -> anyhow::Result<Self> {
         let docker = Docker::connect_with_local_defaults()?;
         docker.info().await?;
+        // The Engine API never pulls on its own, and a fresh daemon starts without the image.
+        trogon_sandbox_providers::DockerEngine::ensure_image(&trogon_sandbox_providers::BollardEngine::connect()?, IMAGE)
+            .await?;
         let created = docker
             .create_container(
                 Some(
@@ -261,5 +264,18 @@ async fn socat_bridges_both_half_closes_too() -> anyhow::Result<()> {
     let (closed, half_closed) = observed?;
     assert_eq!(closed, "bye");
     assert_eq!(half_closed, "eof-seen:ping");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_forward_refuses_connections_at_once() -> TestResult {
+    let docker = Docker::connect_with_local_defaults()?;
+    let forward = PortForward::start(docker, "no-such-container".to_string(), 9).await?;
+    let endpoint = forward.endpoint.clone();
+    TcpStream::connect(&endpoint).await?;
+
+    forward.stop().await;
+
+    assert!(TcpStream::connect(&endpoint).await.is_err());
     Ok(())
 }
