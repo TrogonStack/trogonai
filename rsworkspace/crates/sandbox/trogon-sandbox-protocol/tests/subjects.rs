@@ -328,6 +328,7 @@ fn provider_tokens_are_distinct_and_cover_every_kind() {
         (ProviderKind::Space, "space"),
         (ProviderKind::Agent37, "agent37"),
         (ProviderKind::Instabox, "instabox"),
+        (ProviderKind::Celesto, "celesto"),
         (ProviderKind::Wasmcloud, "wasmcloud"),
         (ProviderKind::Mock, "mock"),
     ];

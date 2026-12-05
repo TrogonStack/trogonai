@@ -57,6 +57,7 @@ pub const E2B_WORKER: u16 = 8112;
 pub const VERCEL_WORKER: u16 = 8113;
 pub const SPACE_WORKER: u16 = 8114;
 pub const WASMCLOUD_WORKER: u16 = 8115;
+pub const CELESTO_WORKER: u16 = 8116;
 
 /// How long a required dependency may report down before readiness fails.
 ///

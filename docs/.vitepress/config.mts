@@ -139,6 +139,7 @@ export default async () => {
                   { text: "Change a Wire Type Safely", link: "/how-to/sandbox/guard-the-wire-contract" },
                   { text: "Measure Sandbox Latency", link: "/how-to/sandbox/measure-latency" },
                   { text: "Firecracker Worker", link: "/how-to/sandbox/firecracker-worker" },
+                  { text: "Celesto Worker", link: "/how-to/sandbox/celesto-worker" },
                   { text: "Daytona Worker", link: "/how-to/sandbox/daytona-worker" },
                   { text: "E2B Worker", link: "/how-to/sandbox/e2b-worker" },
                   { text: "InstaBox Worker", link: "/how-to/sandbox/instabox-worker" },

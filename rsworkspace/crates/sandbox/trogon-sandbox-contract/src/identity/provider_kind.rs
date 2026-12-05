@@ -23,6 +23,7 @@ pub enum ProviderKind {
     Space,
     Agent37,
     Instabox,
+    Celesto,
     Wasmcloud,
     Mock,
 }
@@ -39,6 +40,11 @@ pub enum IsolationTier {
 }
 
 impl IsolationTier {
+    /// Providers eligible for a generic request at this tier.
+    ///
+    /// This is an implicit-placement list, not the inverse of
+    /// [`ProviderKind::isolation_tiers`]: a provider that requires an
+    /// explicit sole-provider request can be omitted here.
     pub fn providers_supporting(self) -> &'static [ProviderKind] {
         match self {
             Self::Container => &[
@@ -85,7 +91,7 @@ impl ProviderKind {
             Self::Firecracker => &[IsolationTier::MicroVm],
             Self::Fly | Self::E2b | Self::Vercel | Self::Space => &[IsolationTier::MicroVm],
             Self::Proxmox => &[IsolationTier::MicroVm, IsolationTier::FullVm],
-            Self::Instabox => &[IsolationTier::MicroVm],
+            Self::Instabox | Self::Celesto => &[IsolationTier::MicroVm],
             Self::KubeVirt => &[IsolationTier::FullVm],
             Self::Hyperlight | Self::V8Wasm => &[IsolationTier::WasmMicroVm],
             // In-process Wasm on the operator's host, always leased by explicit provider

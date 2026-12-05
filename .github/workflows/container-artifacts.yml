@@ -59,6 +59,7 @@ jobs:
           - trogon-sandbox-aca-worker
           - trogon-sandbox-actor-agent
           - trogon-sandbox-broker
+          - trogon-sandbox-celesto-worker
           - trogon-sandbox-credential-broker
           - trogon-sandbox-dashboard
           - trogon-sandbox-daytona-worker
@@ -171,6 +172,7 @@ jobs:
           - trogon-sandbox-aca-worker
           - trogon-sandbox-actor-agent
           - trogon-sandbox-broker
+          - trogon-sandbox-celesto-worker
           - trogon-sandbox-credential-broker
           - trogon-sandbox-dashboard
           - trogon-sandbox-daytona-worker
