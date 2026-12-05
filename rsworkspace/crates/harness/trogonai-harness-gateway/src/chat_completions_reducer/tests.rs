@@ -447,3 +447,49 @@ fn consume_stream_checks_cancellation_before_content() {
         assert_eq!(observer.content_count, usize::from(!cancel_on_reasoning));
     }
 }
+
+#[test]
+fn text_streamed_after_a_tool_calls_finish_stays_with_the_turn() {
+    // NVIDIA-served models stream the words that led up to a call after the finish.
+    let mut reducer = Reducer::new(&test_tool_request(), Limits::default()).expect("reducer");
+    accept(&mut reducer, TEST_CALL).expect("call");
+    accept(&mut reducer, TEST_TOOLS_FINISH).expect("finish");
+    let late = reducer
+        .accept(
+            r#"{"choices":[{"index":0,"delta":{"content":"The sum is 6."}}]}"#,
+            false,
+        )
+        .expect("late text");
+    assert_eq!(late.content.as_deref(), Some("The sum is 6."));
+    let result = finish(
+        &mut reducer,
+        r#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}"#,
+    )
+    .expect("usage");
+    assert_eq!(result.finish_reason, Some(FinishReason::ToolCalls));
+    assert_eq!(result.tool_calls[0].name.as_str(), "read_file");
+    assert_eq!(result.content.as_deref(), Some("The sum is 6."));
+}
+
+#[test]
+fn a_tool_call_streamed_after_the_finish_is_refused() {
+    let mut reducer = Reducer::new(&test_tool_request(), Limits::default()).expect("reducer");
+    accept(&mut reducer, TEST_CALL).expect("call");
+    accept(&mut reducer, TEST_TOOLS_FINISH).expect("finish");
+    let error = accept(
+        &mut reducer,
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"c2","type":"function","function":{"name":"read_file","arguments":"{}"}}]}}]}"#,
+    )
+    .expect_err("late call");
+    assert!(matches!(error, ReducerError::InconsistentFinishReason));
+}
+
+#[test]
+fn a_tool_call_finished_with_stop_settles_as_a_tool_turn() {
+    // NVIDIA-served models finish a turn that called tools with `stop`.
+    let mut reducer = Reducer::new(&test_tool_request(), Limits::default()).expect("reducer");
+    accept(&mut reducer, TEST_CALL).expect("call");
+    let result = finish(&mut reducer, TEST_STOP).expect("finish");
+    assert_eq!(result.finish_reason, Some(FinishReason::ToolCalls));
+    assert_eq!(result.tool_calls[0].name.as_str(), "read_file");
+}
