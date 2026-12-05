@@ -37,3 +37,38 @@ fn a_bridge_without_a_port_is_a_usage_error() -> Result<(), Box<dyn std::error::
     assert_eq!(run_bridge(&[os("worker"), os("--port-bridge"), os("x")]), 2);
     Ok(())
 }
+
+fn spawn_sh(script: &str) -> Result<Child, Box<dyn std::error::Error>> {
+    Ok(Command::new("sh").arg("-c").arg(script).spawn()?)
+}
+
+#[tokio::test]
+async fn a_dropped_helper_is_left_to_finish_before_it_is_killed() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::TempDir::new()?;
+    let marker = directory.path().join("finished");
+    let child = spawn_sh(&format!("sleep 0.3; touch {}", marker.display()))?;
+    drop(ReapedChild::new(child, std::time::Duration::from_secs(10)));
+    for _ in 0..100 {
+        if marker.exists() {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Err("the helper was killed before it finished".into())
+}
+
+#[tokio::test]
+async fn a_dropped_helper_that_never_exits_is_killed_after_the_grace() -> Result<(), Box<dyn std::error::Error>> {
+    let child = spawn_sh("exec sleep 60")?;
+    let pid = child.id().ok_or("the helper has no pid")? as libc::pid_t;
+    drop(ReapedChild::new(child, std::time::Duration::from_millis(100)));
+    for _ in 0..100 {
+        // SAFETY: signal 0 only probes whether the process exists.
+        let gone = unsafe { libc::kill(pid, 0) } == -1;
+        if gone {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Err("the helper outlived its grace".into())
+}
