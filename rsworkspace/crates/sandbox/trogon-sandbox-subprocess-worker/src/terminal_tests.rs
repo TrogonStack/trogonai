@@ -670,12 +670,30 @@ fn the_spec_runs_the_shell_by_default_and_overrides_lease_env() -> TestResult {
         &[],
         &BTreeMap::from([("TERM".to_string(), "vt100".to_string())]),
         None,
+        false,
     );
     assert_eq!(spec.binary, PathBuf::from(DEFAULT_SHELL));
-    assert_eq!(spec.args, DEFAULT_SHELL_ARGS);
+    assert!(spec.args.is_empty());
     let terms: Vec<_> = spec.env.iter().filter(|(k, _)| k == "TERM").collect();
     assert_eq!(terms, vec![&("TERM".to_string(), "vt100".to_string())]);
     Ok(())
+}
+
+#[test]
+fn job_control_is_off_only_in_a_pid_namespace_of_its_own() -> TestResult {
+    let lease = lease_spec(std::path::Path::new("/w"));
+    let shell_args = |own_pid_namespace| terminal_spec(&lease, &[], &BTreeMap::new(), None, own_pid_namespace).args;
+    assert_eq!(shell_args(true), PID_NAMESPACE_SHELL_ARGS);
+    assert!(shell_args(false).is_empty());
+    assert!(!PassthroughBackend::default().runs_in_own_pid_namespace());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_bubblewrap_backend_runs_in_its_own_pid_namespace() {
+    use crate::isolation::BubblewrapBackend;
+    assert!(BubblewrapBackend::new(PathBuf::from("/nonexistent/bwrap")).runs_in_own_pid_namespace());
 }
 
 fn reopen(resume_from: Option<u64>) -> Value {

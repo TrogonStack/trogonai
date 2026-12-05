@@ -37,7 +37,7 @@ use trogon_sandbox_protocol::{
 use trogon_std::env::ReadEnv;
 
 use crate::constants::{
-    DEFAULT_SHELL, DEFAULT_SHELL_ARGS, DEFAULT_TERM, HANGUP_GRACE, INPUT_WRITE_TIMEOUT, TERMINATION_POLL,
+    DEFAULT_SHELL, DEFAULT_TERM, HANGUP_GRACE, INPUT_WRITE_TIMEOUT, PID_NAMESPACE_SHELL_ARGS, TERMINATION_POLL,
 };
 use crate::isolation::{IsolationBackend, LaunchedProcess, TerminalStdio};
 use crate::launch::LaunchSpec;
@@ -360,7 +360,7 @@ impl SubprocessTerminals {
         if let Err(e) = close_on_exec(&pty.master).and_then(|()| close_on_exec(&pty.slave)) {
             return spawn_failed(format!("allocating a pseudo-terminal: {e}"));
         }
-        let spec = terminal_spec(&target.spec, cmd, env, cwd);
+        let spec = terminal_spec(&target.spec, cmd, env, cwd, target.backend.runs_in_own_pid_namespace());
         let hold = PlaceholderLedger::shared().begin();
         let tty = TerminalStdio::new(pty.slave);
         let launched = target.backend.launch_terminal(&spec, &tty).await;
@@ -615,11 +615,23 @@ fn check_open(env: &BTreeMap<String, String>, cwd: Option<&str>) -> Result<(), S
 
 /// The lease's launch spec, running `cmd` (a shell when empty) in `cwd`
 /// with `env` added and `TERM` defaulted.
-fn terminal_spec(lease: &LaunchSpec, cmd: &[String], env: &BTreeMap<String, String>, cwd: Option<&str>) -> LaunchSpec {
+fn terminal_spec(
+    lease: &LaunchSpec,
+    cmd: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: Option<&str>,
+    own_pid_namespace: bool,
+) -> LaunchSpec {
     let mut spec = lease.clone();
     let command: Vec<String> = if cmd.is_empty() {
         std::iter::once(DEFAULT_SHELL)
-            .chain(DEFAULT_SHELL_ARGS.iter().copied())
+            .chain(
+                own_pid_namespace
+                    .then_some(PID_NAMESPACE_SHELL_ARGS)
+                    .unwrap_or_default()
+                    .iter()
+                    .copied(),
+            )
             .map(str::to_string)
             .collect()
     } else {
