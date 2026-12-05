@@ -172,6 +172,45 @@ fn a_direct_connection_refuses_gateway_provider_routing() {
 }
 
 #[test]
+fn user_text_after_a_tool_result_is_its_own_message_and_the_result_keeps_its_own_text() {
+    let call = ToolCallId::new("notes").expect("id");
+    let mut request = test_request();
+    request.instructions.clear();
+    request.messages = vec![
+        Message::user("read the notes"),
+        Message::assistant(
+            None,
+            vec![ToolCall::local(
+                call.clone(),
+                ToolName::new("read_file").expect("name"),
+                "{}".to_owned(),
+            )],
+        ),
+        Message::tool_result(
+            call,
+            ToolName::new("read_file").expect("name"),
+            "three lines of notes",
+            ToolStatus::Success,
+        ),
+        Message::user("the stream was interrupted"),
+    ];
+
+    let body: Value = serde_json::from_str(&build_request(&request, Options::default()).expect("body")).expect("json");
+
+    assert_eq!(
+        body["messages"],
+        json!([
+            {"role": "user", "content": "read the notes"},
+            {"role": "assistant", "content": null, "tool_calls": [
+                {"id": "notes", "type": "function", "function": {"name": "read_file", "arguments": "{}"}},
+            ]},
+            {"role": "tool", "content": "three lines of notes", "tool_call_id": "notes"},
+            {"role": "user", "content": "the stream was interrupted"},
+        ])
+    );
+}
+
+#[test]
 fn tool_images_follow_a_contiguous_tool_run_without_splitting_it() {
     let first = ToolCallId::new("first").expect("id");
     let second = ToolCallId::new("second").expect("id");
