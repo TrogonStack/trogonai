@@ -114,6 +114,21 @@ async fn publish_prompt(js: &jetstream::Context, prefix: &AcpPrefix, id: &str) -
     Ok(())
 }
 
+#[derive(Debug)]
+enum AckWaitOperation {
+    OpenStream,
+    ReadConsumerConfiguration,
+    WriteConsumerConfiguration,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("shortening COMMANDS ack_wait failed at {operation:?}: {source}")]
+struct AckWaitError {
+    operation: AckWaitOperation,
+    #[source]
+    source: Box<dyn Error + Send + Sync>,
+}
+
 /// Shortens the durable's `ack_wait` under the running agent side, so a
 /// prompt outlives it without waiting minutes. Same effect as acks lost in a
 /// partition: the 15 s keepalive cannot reset a 1 s `ack_wait` in time.
@@ -121,10 +136,27 @@ async fn publish_prompt(js: &jetstream::Context, prefix: &AcpPrefix, id: &str) -
 /// Keeps the rest of the durable's config, since NATS refuses to move its
 /// start position.
 async fn shorten_ack_wait(js: &jetstream::Context, prefix: &AcpPrefix) -> TestResult {
-    let stream = js.get_stream(commands_stream_name(prefix)).await?;
-    let mut config = stream.consumer_info(COMMANDS_CONSUMER_DURABLE).await?.config.clone();
+    let stream = js
+        .get_stream(commands_stream_name(prefix))
+        .await
+        .map_err(|source| AckWaitError {
+            operation: AckWaitOperation::OpenStream,
+            source: Box::new(source),
+        })?;
+    let mut config = stream
+        .consumer_info(COMMANDS_CONSUMER_DURABLE)
+        .await
+        .map_err(|source| AckWaitError {
+            operation: AckWaitOperation::ReadConsumerConfiguration,
+            source: Box::new(source),
+        })?
+        .config
+        .clone();
     config.ack_wait = SHORT_ACK_WAIT;
-    stream.create_consumer(config).await?;
+    stream.create_consumer(config).await.map_err(|source| AckWaitError {
+        operation: AckWaitOperation::WriteConsumerConfiguration,
+        source: Box::new(source),
+    })?;
     Ok(())
 }
 
