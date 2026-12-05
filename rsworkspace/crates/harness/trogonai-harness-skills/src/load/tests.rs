@@ -307,3 +307,125 @@ fn a_whole_read_at_an_unknown_location_is_a_failure_not_an_error() {
     );
     assert!(matches!(execution, SkillExecution::Failure(_)));
 }
+
+fn skill_with_files() -> MemoryFileSystem {
+    MemoryFileSystem::new()
+        .with_file(
+            "/work/.agents/skills/deploy/SKILL.md",
+            skill_file("deploy", "Read references/plan.md first.\n"),
+        )
+        .with_file("/work/.agents/skills/deploy/references/plan.md", "The plan.\n")
+        .with_file("/work/.agents/skills/deploy/scripts/go.sh", "echo go\n")
+}
+
+fn load_deploy(resource: Option<&str>, offset: usize, chunk: usize) -> String {
+    let skills = [entry("/work/.agents/skills/deploy", "deploy")];
+    load(
+        &skill_with_files(),
+        Catalog {
+            skills: &skills,
+            diagnostics: &[],
+        },
+        SkillRequest {
+            name: "deploy",
+            resource,
+            offset,
+            ..SkillRequest::default()
+        },
+        &limits(chunk, 4096),
+    )
+    .model_output()
+    .to_owned()
+}
+
+fn load_deploy_whole(max_tool_result_bytes: Option<OutputLimit>) -> SkillExecution {
+    let skills = [entry("/work/.agents/skills/deploy", "deploy")];
+    block_on(load_whole_by_location(
+        LoadEnv {
+            files: &skill_with_files(),
+            tracer: &Tracer::disabled(),
+            catalog: Catalog {
+                skills: &skills,
+                diagnostics: &[],
+            },
+            limits: &whole_read_limits(4096),
+            max_tool_result_bytes,
+            authorities: &SymlinkAuthorities::default(),
+        },
+        Path::new("/work/.agents/skills/deploy"),
+        None,
+        &CancelToken::new(),
+    ))
+    .expect("readable")
+}
+
+#[test]
+fn loading_a_skill_says_where_its_files_are_after_its_text() {
+    let output = load_deploy(None, 0, 4096);
+
+    let body = output.find("Read references/plan.md first.").expect("body");
+    let directory = output
+        .find("Skill directory: /work/.agents/skills/deploy\n")
+        .expect("directory");
+    assert!(body < directory, "{output}");
+    assert!(output.contains("not the workspace"), "{output}");
+    assert!(
+        output.contains(
+            "<skill_resources>\n  <file>references/plan.md</file>\n  <file>scripts/go.sh</file>\n</skill_resources>\n</skill_content>"
+        ),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_resource_read_does_not_repeat_where_the_skill_is() {
+    let output = load_deploy(Some("references/plan.md"), 0, 4096);
+
+    assert!(output.contains("The plan."), "{output}");
+    assert!(!output.contains("Skill directory:"), "{output}");
+}
+
+#[test]
+fn only_the_first_chunk_of_a_long_skill_says_where_its_files_are() {
+    let first = load_deploy(None, 0, 40);
+    let second = load_deploy(None, 40, 4096);
+
+    assert!(first.contains("Skill directory:"), "{first}");
+    assert!(!second.contains("Skill directory:"), "{second}");
+}
+
+#[test]
+fn a_whole_read_of_a_skill_also_says_where_its_files_are() {
+    let output = load_deploy_whole(None).model_output().to_owned();
+
+    assert!(
+        output.contains("Skill directory: /work/.agents/skills/deploy\n"),
+        "{output}"
+    );
+    assert!(output.ends_with("</skill_resources>\n</skill_content>"), "{output}");
+}
+
+#[test]
+fn a_skill_that_fits_whole_without_the_file_list_still_loads_whole() {
+    let read = crate::content::SkillResourceRead::whole(skill_file("deploy", "Read references/plan.md first.\n"));
+    let bare = crate::content::skill_whole_content(
+        "deploy",
+        Path::new("/work/.agents/skills/deploy"),
+        "SKILL.md",
+        &read,
+        &whole_read_limits(4096),
+        OutputLimit { max_bytes: usize::MAX },
+        "",
+    );
+
+    let execution = load_deploy_whole(Some(OutputLimit {
+        max_bytes: bare.model_output().len(),
+    }));
+
+    assert!(
+        matches!(execution, SkillExecution::Loaded(_)),
+        "{}",
+        execution.model_output()
+    );
+    assert_eq!(execution.model_output(), bare.model_output());
+}

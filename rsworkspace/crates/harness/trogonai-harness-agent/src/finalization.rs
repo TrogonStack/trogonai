@@ -72,6 +72,8 @@ pub enum PromptOutcome {
     RouteRecoveryStopped,
     /// The turn ran out of steps.
     StepLimit,
+    /// A subagent's report fell due and it gave none.
+    ReportDue,
     /// The answer stopped arriving partway through.
     StreamInterrupted,
     /// The same terminal call was corrected and rejected again.
@@ -111,6 +113,7 @@ impl PromptOutcome {
             Self::RecoveryStalled => "recovery_stalled",
             Self::RequiredVisionCallMissing => "required_vision_call_missing",
             Self::RouteRecoveryStopped => "route_recovery_stopped",
+            Self::ReportDue => "report_due",
             Self::StepLimit => "step_limit",
             Self::StreamInterrupted => "stream_interrupted",
             Self::TerminalValidationRetry => "terminal_validation_retry",

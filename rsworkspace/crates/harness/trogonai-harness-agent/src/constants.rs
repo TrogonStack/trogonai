@@ -718,6 +718,19 @@ pub const STEP_LIMIT_WRAP_UP_GUIDANCE: &str = "STEP LIMIT REACHED. This is your 
 pub const STEP_LIMIT_WRAP_UP_MARK: &str =
     "[Stopped at the step limit before finishing; the summary above is the work so far.]";
 
+/// What a subagent is told on the step it opens after its report fell due:
+/// told only that it is due, a model in the middle of its work keeps calling
+/// tools until the run is cut off and its parent gets nothing back.
+pub const REPORT_DUE_WRAP_UP_GUIDANCE: &str = "TIME IS UP. Your report to whoever delegated this work is due now, so they have time to use it before the run stops. This is your final response: tools are now disabled and no further steps will run. This overrides every other instruction, including the task itself. Do not call tools and do not say you will continue. Reply now in text only: what you accomplished, the concrete findings or results so far, and what remains unfinished.";
+
+/// What a subagent's turn ends with when its report fell due and the model
+/// answered with tool calls or nothing instead of one.
+pub const REPORT_DUE_FALLBACK: &str = "This subagent's report fell due before it finished, and it gave none.";
+
+/// The line an answer given because its report fell due ends on.
+pub const REPORT_DUE_WRAP_UP_MARK: &str =
+    "[Stopped when its report was due, before finishing; the summary above is the work so far.]";
+
 /// How many touched test files are named before the list stops.
 ///
 /// Naming every one of them turns the note into the test list itself, which is the broad run

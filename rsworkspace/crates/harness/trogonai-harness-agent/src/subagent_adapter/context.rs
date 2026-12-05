@@ -272,6 +272,10 @@ pub struct Config<'call> {
     /// Where this child's turns report as spans, under the parent's tool
     /// call that started it, when the parent reports telemetry.
     pub telemetry: Option<crate::turn_telemetry::ChildTelemetry>,
+    /// The time limit of the run this child works inside, when it has one.
+    /// The child is told it, less the share its parent keeps to use what it
+    /// reports.
+    pub run_clock: Option<crate::run_clock::RunClock>,
 }
 
 /// The parent session's call journal, and the parent turn a child's calls

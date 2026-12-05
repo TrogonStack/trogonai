@@ -66,6 +66,15 @@ impl<'a> ExhaustedTurn<'a> {
         }
     }
 
+    /// The ending of a subagent turn whose report fell due and was not given.
+    #[must_use]
+    pub const fn report_due() -> Self {
+        Self {
+            notice: crate::constants::REPORT_DUE_FALLBACK,
+            trace_outcome: PromptOutcome::ReportDue,
+        }
+    }
+
     /// The ending of a turn that spent every step `budget` allows.
     #[must_use]
     pub fn step_limit(budget: &'a StepBudget) -> Self {

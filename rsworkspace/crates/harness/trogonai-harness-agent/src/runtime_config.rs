@@ -17,7 +17,10 @@ use crate::recovery::MAX_PROVIDER_ATTEMPTS;
 
 pub use crate::tool_progress::{ProgressEvidenceCapacity, StalledRoundLimit, ToolProgressPolicy};
 
-pub use crate::constants::{DEFAULT_STEP_LIMIT_NOTICE, STEP_LIMIT_WRAP_UP_GUIDANCE, STEP_LIMIT_WRAP_UP_MARK};
+pub use crate::constants::{
+    DEFAULT_STEP_LIMIT_NOTICE, REPORT_DUE_WRAP_UP_GUIDANCE, REPORT_DUE_WRAP_UP_MARK, STEP_LIMIT_WRAP_UP_GUIDANCE,
+    STEP_LIMIT_WRAP_UP_MARK,
+};
 
 /// Everything the runtime says to the model before the conversation starts.
 ///

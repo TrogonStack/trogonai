@@ -476,6 +476,8 @@ where
                 turn: std::num::NonZeroU64::new(self.ctx.turn_id().get()),
             }),
             telemetry: self.ctx.child_telemetry(turn.child_id()),
+            // An ACP session has no run time limit to share.
+            run_clock: None,
         };
 
         let parent_prompter =
