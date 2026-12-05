@@ -1,0 +1,3678 @@
+{
+  "templates": {
+    "binding": {
+      "type": "trogonai.connections.types.v1alpha1.McpExecutionBinding",
+      "payload": {
+        "bindingId": {
+          "value": "mcp_binding"
+        },
+        "resource": {
+          "value": "https://mcp.example.invalid/service"
+        },
+        "credentialRole": {
+          "value": "access"
+        },
+        "executorProfile": 1,
+        "toolDefinitions": [
+          {
+            "toolName": {
+              "value": "search"
+            },
+            "definitionPin": {
+              "toolId": "search-tool",
+              "version": "v1",
+              "definitionDigest": {
+                "algorithm": "sha256",
+                "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+              }
+            },
+            "definitionParent": {
+              "platform": {}
+            }
+          }
+        ],
+        "relayOrigin": "https://relay.example.invalid"
+      }
+    },
+    "profile": {
+      "type": "trogonai.connections.catalog.v1alpha1.McpProfile",
+      "payload": {
+        "specificationRevision": {
+          "value": "2026-07-28"
+        },
+        "perConnectionServerUrl": true
+      }
+    },
+    "selection": {
+      "type": "trogonai.connections.admission.v1alpha1.ConnectionBindingSelection",
+      "payload": {
+        "bindingName": "mcp",
+        "mode": 4,
+        "mcpExecutorProfile": 1
+      }
+    },
+    "custody": {
+      "type": "trogonai.secrets.exchange.v1alpha1.McpGrantRef",
+      "payload": {
+        "grantRef": {
+          "grantId": {
+            "value": "grant"
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project"
+            }
+          }
+        },
+        "credentialRole": {
+          "value": "access"
+        },
+        "bindingId": {
+          "value": "mcp_binding"
+        }
+      }
+    },
+    "context": {
+      "type": "trogonai.connections.access.v1alpha1.McpRequestContext",
+      "payload": {
+        "bindingRef": {
+          "grantRef": {
+            "grantId": {
+              "value": "grant"
+            },
+            "resourceParent": {
+              "projectId": {
+                "value": "project"
+              }
+            }
+          },
+          "bindingId": {
+            "value": "mcp_binding"
+          }
+        },
+        "invocationId": {
+          "value": "invoke"
+        }
+      }
+    },
+    "audit": {
+      "type": "trogonai.connections.audit.v1alpha1.ConnectionAuditFact",
+      "payload": {
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection"
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project"
+            }
+          }
+        },
+        "tenant": {
+          "value": "tenant"
+        },
+        "principal": {
+          "value": "agent"
+        },
+        "invocationId": {
+          "value": "invoke"
+        },
+        "occurredAt": "2026-11-06T20:00:00Z",
+        "granted": {
+          "sessionId": {
+            "value": "session"
+          },
+          "executionAttemptId": "attempt",
+          "planDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "grantRef": {
+            "grantId": {
+              "value": "grant"
+            },
+            "resourceParent": {
+              "projectId": {
+                "value": "project"
+              }
+            }
+          }
+        },
+        "accepted": {
+          "requestBytes": "0"
+        },
+        "mode": 4,
+        "authorizationGeneration": "1",
+        "mcpBindingId": {
+          "value": "mcp_binding"
+        }
+      }
+    },
+    "resolved": {
+      "type": "trogonai.connections.admission.v1alpha1.ResolvedConnectionUse",
+      "payload": {
+        "bindingName": "mcp",
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection"
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project"
+            }
+          }
+        },
+        "authorizationGeneration": "1",
+        "authorityCeiling": {},
+        "mode": 4,
+        "admittingPermitRef": {
+          "kind": 6,
+          "subject": {
+            "agentId": {
+              "value": "agent"
+            }
+          },
+          "streamRevision": "1"
+        },
+        "mcpBinding": {
+          "bindingId": {
+            "value": "mcp_binding"
+          },
+          "resource": {
+            "value": "https://mcp.example.invalid/service"
+          },
+          "credentialRole": {
+            "value": "access"
+          },
+          "executorProfile": 1,
+          "toolDefinitions": [
+            {
+              "toolName": {
+                "value": "search"
+              },
+              "definitionPin": {
+                "toolId": "search-tool",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            }
+          ],
+          "relayOrigin": "https://relay.example.invalid"
+        }
+      }
+    },
+    "grant": {
+      "type": "trogonai.connections.grants.v1alpha1.ConnectionGrantTerms",
+      "payload": {
+        "sessionId": {
+          "value": "session"
+        },
+        "executionAttemptId": "attempt",
+        "agentRevisionRef": {
+          "agentId": "agent",
+          "revisionNumber": "1",
+          "configuration": {
+            "configurationDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            }
+          }
+        },
+        "planDigest": {
+          "algorithm": "sha256",
+          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        },
+        "connectionRef": {
+          "connectionId": {
+            "value": "connection"
+          },
+          "configurationDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          },
+          "connectorReleaseRef": {
+            "releaseId": {
+              "value": "release"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "resourceParent": {
+              "connectorId": {
+                "value": "connector"
+              }
+            }
+          },
+          "resourceParent": {
+            "projectId": {
+              "value": "project"
+            }
+          }
+        },
+        "authorizationGeneration": "1",
+        "authorityCeiling": {},
+        "mode": 4,
+        "confirmationKeyThumbprint": {
+          "algorithm": "sha256",
+          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        },
+        "audience": 3,
+        "admittingPermitRef": {
+          "kind": 6,
+          "subject": {
+            "agentId": {
+              "value": "agent"
+            }
+          },
+          "streamRevision": "1"
+        },
+        "expiresAt": "2026-11-06T20:00:00Z",
+        "resourceParent": {
+          "projectId": {
+            "value": "project"
+          }
+        },
+        "mcpBinding": {
+          "bindingId": {
+            "value": "mcp_binding"
+          },
+          "resource": {
+            "value": "https://mcp.example.invalid/service"
+          },
+          "credentialRole": {
+            "value": "access"
+          },
+          "executorProfile": 1,
+          "toolDefinitions": [
+            {
+              "toolName": {
+                "value": "search"
+              },
+              "definitionPin": {
+                "toolId": "search-tool",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            }
+          ],
+          "relayOrigin": "https://relay.example.invalid"
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "MCP resolved use requires execution binding",
+      "template": "resolved",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/mcpBinding"
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION resolutions carry an MCP binding"
+      ]
+    },
+    {
+      "name": "MCP grant terms requires execution binding",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/mcpBinding"
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION grants carry an MCP binding"
+      ]
+    },
+    {
+      "name": "resolved MCP binding profile 1 validates",
+      "template": "resolved",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mcpBinding/executorProfile",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "resolved MCP binding profile 2 validates",
+      "template": "resolved",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mcpBinding/executorProfile",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "resolved issuance rejects MCP binding",
+      "template": "resolved",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 2
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION"
+      ]
+    },
+    {
+      "name": "resolved issuance remains valid without MCP binding",
+      "template": "resolved",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 2
+        },
+        {
+          "op": "remove",
+          "path": "/mcpBinding"
+        }
+      ]
+    },
+    {
+      "name": "grant MCP binding profile 1 validates",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mcpBinding/executorProfile",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "grant MCP binding profile 2 validates",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mcpBinding/executorProfile",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "grant issuance rejects MCP binding",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 2
+        },
+        {
+          "op": "replace",
+          "path": "/audience",
+          "value": 4
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION"
+      ]
+    },
+    {
+      "name": "grant issuance remains valid without MCP binding",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 2
+        },
+        {
+          "op": "remove",
+          "path": "/mcpBinding"
+        },
+        {
+          "op": "replace",
+          "path": "/audience",
+          "value": 4
+        }
+      ]
+    },
+    {
+      "name": "executor profile 1 binding validates",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/executorProfile",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "executor profile 2 binding validates",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/executorProfile",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "MCP binding rejects profile 0",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/executorProfile",
+          "value": 0
+        }
+      ],
+      "violations": [
+        "must be in list"
+      ]
+    },
+    {
+      "name": "MCP binding rejects profile 99",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/executorProfile",
+          "value": 99
+        }
+      ],
+      "violations": [
+        "must be in list"
+      ]
+    },
+    {
+      "name": "MCP binding rejects empty tool set",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions",
+          "value": []
+        }
+      ],
+      "violations": [
+        "at least 1"
+      ]
+    },
+    {
+      "name": "MCP binding rejects absent tool set",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/toolDefinitions"
+        }
+      ],
+      "violations": [
+        "at least 1"
+      ]
+    },
+    {
+      "name": "MCP binding rejects more than 128 tools",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions",
+          "value": [
+            {
+              "toolName": {
+                "value": "tool-0"
+              },
+              "definitionPin": {
+                "toolId": "tool-0",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-1"
+              },
+              "definitionPin": {
+                "toolId": "tool-1",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-2"
+              },
+              "definitionPin": {
+                "toolId": "tool-2",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-3"
+              },
+              "definitionPin": {
+                "toolId": "tool-3",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-4"
+              },
+              "definitionPin": {
+                "toolId": "tool-4",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-5"
+              },
+              "definitionPin": {
+                "toolId": "tool-5",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-6"
+              },
+              "definitionPin": {
+                "toolId": "tool-6",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-7"
+              },
+              "definitionPin": {
+                "toolId": "tool-7",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-8"
+              },
+              "definitionPin": {
+                "toolId": "tool-8",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-9"
+              },
+              "definitionPin": {
+                "toolId": "tool-9",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-10"
+              },
+              "definitionPin": {
+                "toolId": "tool-10",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-11"
+              },
+              "definitionPin": {
+                "toolId": "tool-11",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-12"
+              },
+              "definitionPin": {
+                "toolId": "tool-12",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-13"
+              },
+              "definitionPin": {
+                "toolId": "tool-13",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-14"
+              },
+              "definitionPin": {
+                "toolId": "tool-14",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-15"
+              },
+              "definitionPin": {
+                "toolId": "tool-15",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-16"
+              },
+              "definitionPin": {
+                "toolId": "tool-16",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-17"
+              },
+              "definitionPin": {
+                "toolId": "tool-17",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-18"
+              },
+              "definitionPin": {
+                "toolId": "tool-18",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-19"
+              },
+              "definitionPin": {
+                "toolId": "tool-19",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-20"
+              },
+              "definitionPin": {
+                "toolId": "tool-20",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-21"
+              },
+              "definitionPin": {
+                "toolId": "tool-21",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-22"
+              },
+              "definitionPin": {
+                "toolId": "tool-22",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-23"
+              },
+              "definitionPin": {
+                "toolId": "tool-23",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-24"
+              },
+              "definitionPin": {
+                "toolId": "tool-24",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-25"
+              },
+              "definitionPin": {
+                "toolId": "tool-25",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-26"
+              },
+              "definitionPin": {
+                "toolId": "tool-26",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-27"
+              },
+              "definitionPin": {
+                "toolId": "tool-27",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-28"
+              },
+              "definitionPin": {
+                "toolId": "tool-28",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-29"
+              },
+              "definitionPin": {
+                "toolId": "tool-29",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-30"
+              },
+              "definitionPin": {
+                "toolId": "tool-30",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-31"
+              },
+              "definitionPin": {
+                "toolId": "tool-31",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-32"
+              },
+              "definitionPin": {
+                "toolId": "tool-32",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-33"
+              },
+              "definitionPin": {
+                "toolId": "tool-33",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-34"
+              },
+              "definitionPin": {
+                "toolId": "tool-34",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-35"
+              },
+              "definitionPin": {
+                "toolId": "tool-35",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-36"
+              },
+              "definitionPin": {
+                "toolId": "tool-36",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-37"
+              },
+              "definitionPin": {
+                "toolId": "tool-37",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-38"
+              },
+              "definitionPin": {
+                "toolId": "tool-38",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-39"
+              },
+              "definitionPin": {
+                "toolId": "tool-39",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-40"
+              },
+              "definitionPin": {
+                "toolId": "tool-40",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-41"
+              },
+              "definitionPin": {
+                "toolId": "tool-41",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-42"
+              },
+              "definitionPin": {
+                "toolId": "tool-42",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-43"
+              },
+              "definitionPin": {
+                "toolId": "tool-43",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-44"
+              },
+              "definitionPin": {
+                "toolId": "tool-44",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-45"
+              },
+              "definitionPin": {
+                "toolId": "tool-45",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-46"
+              },
+              "definitionPin": {
+                "toolId": "tool-46",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-47"
+              },
+              "definitionPin": {
+                "toolId": "tool-47",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-48"
+              },
+              "definitionPin": {
+                "toolId": "tool-48",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-49"
+              },
+              "definitionPin": {
+                "toolId": "tool-49",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-50"
+              },
+              "definitionPin": {
+                "toolId": "tool-50",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-51"
+              },
+              "definitionPin": {
+                "toolId": "tool-51",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-52"
+              },
+              "definitionPin": {
+                "toolId": "tool-52",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-53"
+              },
+              "definitionPin": {
+                "toolId": "tool-53",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-54"
+              },
+              "definitionPin": {
+                "toolId": "tool-54",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-55"
+              },
+              "definitionPin": {
+                "toolId": "tool-55",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-56"
+              },
+              "definitionPin": {
+                "toolId": "tool-56",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-57"
+              },
+              "definitionPin": {
+                "toolId": "tool-57",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-58"
+              },
+              "definitionPin": {
+                "toolId": "tool-58",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-59"
+              },
+              "definitionPin": {
+                "toolId": "tool-59",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-60"
+              },
+              "definitionPin": {
+                "toolId": "tool-60",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-61"
+              },
+              "definitionPin": {
+                "toolId": "tool-61",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-62"
+              },
+              "definitionPin": {
+                "toolId": "tool-62",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-63"
+              },
+              "definitionPin": {
+                "toolId": "tool-63",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-64"
+              },
+              "definitionPin": {
+                "toolId": "tool-64",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-65"
+              },
+              "definitionPin": {
+                "toolId": "tool-65",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-66"
+              },
+              "definitionPin": {
+                "toolId": "tool-66",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-67"
+              },
+              "definitionPin": {
+                "toolId": "tool-67",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-68"
+              },
+              "definitionPin": {
+                "toolId": "tool-68",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-69"
+              },
+              "definitionPin": {
+                "toolId": "tool-69",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-70"
+              },
+              "definitionPin": {
+                "toolId": "tool-70",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-71"
+              },
+              "definitionPin": {
+                "toolId": "tool-71",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-72"
+              },
+              "definitionPin": {
+                "toolId": "tool-72",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-73"
+              },
+              "definitionPin": {
+                "toolId": "tool-73",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-74"
+              },
+              "definitionPin": {
+                "toolId": "tool-74",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-75"
+              },
+              "definitionPin": {
+                "toolId": "tool-75",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-76"
+              },
+              "definitionPin": {
+                "toolId": "tool-76",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-77"
+              },
+              "definitionPin": {
+                "toolId": "tool-77",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-78"
+              },
+              "definitionPin": {
+                "toolId": "tool-78",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-79"
+              },
+              "definitionPin": {
+                "toolId": "tool-79",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-80"
+              },
+              "definitionPin": {
+                "toolId": "tool-80",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-81"
+              },
+              "definitionPin": {
+                "toolId": "tool-81",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-82"
+              },
+              "definitionPin": {
+                "toolId": "tool-82",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-83"
+              },
+              "definitionPin": {
+                "toolId": "tool-83",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-84"
+              },
+              "definitionPin": {
+                "toolId": "tool-84",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-85"
+              },
+              "definitionPin": {
+                "toolId": "tool-85",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-86"
+              },
+              "definitionPin": {
+                "toolId": "tool-86",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-87"
+              },
+              "definitionPin": {
+                "toolId": "tool-87",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-88"
+              },
+              "definitionPin": {
+                "toolId": "tool-88",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-89"
+              },
+              "definitionPin": {
+                "toolId": "tool-89",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-90"
+              },
+              "definitionPin": {
+                "toolId": "tool-90",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-91"
+              },
+              "definitionPin": {
+                "toolId": "tool-91",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-92"
+              },
+              "definitionPin": {
+                "toolId": "tool-92",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-93"
+              },
+              "definitionPin": {
+                "toolId": "tool-93",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-94"
+              },
+              "definitionPin": {
+                "toolId": "tool-94",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-95"
+              },
+              "definitionPin": {
+                "toolId": "tool-95",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-96"
+              },
+              "definitionPin": {
+                "toolId": "tool-96",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-97"
+              },
+              "definitionPin": {
+                "toolId": "tool-97",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-98"
+              },
+              "definitionPin": {
+                "toolId": "tool-98",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-99"
+              },
+              "definitionPin": {
+                "toolId": "tool-99",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-100"
+              },
+              "definitionPin": {
+                "toolId": "tool-100",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-101"
+              },
+              "definitionPin": {
+                "toolId": "tool-101",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-102"
+              },
+              "definitionPin": {
+                "toolId": "tool-102",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-103"
+              },
+              "definitionPin": {
+                "toolId": "tool-103",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-104"
+              },
+              "definitionPin": {
+                "toolId": "tool-104",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-105"
+              },
+              "definitionPin": {
+                "toolId": "tool-105",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-106"
+              },
+              "definitionPin": {
+                "toolId": "tool-106",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-107"
+              },
+              "definitionPin": {
+                "toolId": "tool-107",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-108"
+              },
+              "definitionPin": {
+                "toolId": "tool-108",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-109"
+              },
+              "definitionPin": {
+                "toolId": "tool-109",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-110"
+              },
+              "definitionPin": {
+                "toolId": "tool-110",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-111"
+              },
+              "definitionPin": {
+                "toolId": "tool-111",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-112"
+              },
+              "definitionPin": {
+                "toolId": "tool-112",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-113"
+              },
+              "definitionPin": {
+                "toolId": "tool-113",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-114"
+              },
+              "definitionPin": {
+                "toolId": "tool-114",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-115"
+              },
+              "definitionPin": {
+                "toolId": "tool-115",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-116"
+              },
+              "definitionPin": {
+                "toolId": "tool-116",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-117"
+              },
+              "definitionPin": {
+                "toolId": "tool-117",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-118"
+              },
+              "definitionPin": {
+                "toolId": "tool-118",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-119"
+              },
+              "definitionPin": {
+                "toolId": "tool-119",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-120"
+              },
+              "definitionPin": {
+                "toolId": "tool-120",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-121"
+              },
+              "definitionPin": {
+                "toolId": "tool-121",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-122"
+              },
+              "definitionPin": {
+                "toolId": "tool-122",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-123"
+              },
+              "definitionPin": {
+                "toolId": "tool-123",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-124"
+              },
+              "definitionPin": {
+                "toolId": "tool-124",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-125"
+              },
+              "definitionPin": {
+                "toolId": "tool-125",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-126"
+              },
+              "definitionPin": {
+                "toolId": "tool-126",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-127"
+              },
+              "definitionPin": {
+                "toolId": "tool-127",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            },
+            {
+              "toolName": {
+                "value": "tool-128"
+              },
+              "definitionPin": {
+                "toolId": "tool-128",
+                "version": "v1",
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              },
+              "definitionParent": {
+                "platform": {}
+              }
+            }
+          ]
+        }
+      ],
+      "violations": [
+        "no more than 128"
+      ]
+    },
+    {
+      "name": "MCP binding rejects duplicate upstream name",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/toolDefinitions/-",
+          "value": {
+            "toolName": {
+              "value": "search"
+            },
+            "definitionPin": {
+              "toolId": "second",
+              "version": "v1",
+              "definitionDigest": {
+                "algorithm": "sha256",
+                "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+              }
+            },
+            "definitionParent": {
+              "platform": {}
+            }
+          }
+        }
+      ],
+      "violations": [
+        "upstream MCP tool names must be unique"
+      ]
+    },
+    {
+      "name": "MCP binding rejects duplicate canonical identity",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/toolDefinitions/-",
+          "value": {
+            "toolName": {
+              "value": "second"
+            },
+            "definitionPin": {
+              "toolId": "search-tool",
+              "version": "v1",
+              "definitionDigest": {
+                "algorithm": "sha256",
+                "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+              }
+            },
+            "definitionParent": {
+              "platform": {}
+            }
+          }
+        }
+      ],
+      "violations": [
+        "canonical MCP tool identities must be unique"
+      ]
+    },
+    {
+      "name": "MCP binding bounds toolName/value",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions/0/toolName/value",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "violations": [
+        "must fit the executor profile"
+      ]
+    },
+    {
+      "name": "MCP binding bounds definitionPin/toolId",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions/0/definitionPin/toolId",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "violations": [
+        "must fit the executor profile"
+      ]
+    },
+    {
+      "name": "MCP binding bounds definitionPin/version",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions/0/definitionPin/version",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "violations": [
+        "must fit the executor profile"
+      ]
+    },
+    {
+      "name": "MCP binding rejects short canonical digest",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions/0/definitionPin/definitionDigest/value",
+          "value": "AA=="
+        }
+      ],
+      "violations": [
+        "32 bytes"
+      ]
+    },
+    {
+      "name": "MCP binding rejects unknown digest algorithm",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions/0/definitionPin/definitionDigest/algorithm",
+          "value": "sha512"
+        }
+      ],
+      "violations": [
+        "sha256"
+      ]
+    },
+    {
+      "name": "MCP binding rejects http resource",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/resource/value",
+          "value": "http://mcp.example.invalid/service"
+        }
+      ],
+      "violations": [
+        "bounded HTTPS resource"
+      ]
+    },
+    {
+      "name": "MCP binding rejects userinfo resource",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/resource/value",
+          "value": "https://user@localhost/service"
+        }
+      ],
+      "violations": [
+        "bounded HTTPS resource"
+      ]
+    },
+    {
+      "name": "MCP binding rejects query resource",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/resource/value",
+          "value": "https://mcp.example.invalid/service?x=1"
+        }
+      ],
+      "violations": [
+        "bounded HTTPS resource"
+      ]
+    },
+    {
+      "name": "MCP binding rejects fragment resource",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/resource/value",
+          "value": "https://mcp.example.invalid/service#x"
+        }
+      ],
+      "violations": [
+        "bounded HTTPS resource"
+      ]
+    },
+    {
+      "name": "MCP binding rejects long resource",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/resource/value",
+          "value": "https://mcp.example.invalid/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "violations": [
+        "bounded HTTPS resource"
+      ]
+    },
+    {
+      "name": "MCP binding bounds credential role",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/credentialRole/value",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "violations": [
+        "MCP credential role must fit"
+      ]
+    },
+    {
+      "name": "MCP binding rejects identity 0",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/bindingId/value",
+          "value": ""
+        }
+      ],
+      "violations": [
+        "pattern"
+      ]
+    },
+    {
+      "name": "MCP binding rejects identity 11",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/bindingId/value",
+          "value": "bad binding"
+        }
+      ],
+      "violations": [
+        "pattern"
+      ]
+    },
+    {
+      "name": "MCP binding rejects identity 129",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/bindingId/value",
+          "value": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "violations": [
+        "pattern"
+      ]
+    },
+    {
+      "name": "legacy OAuth MCP profile is valid metadata with execution disabled",
+      "template": "profile",
+      "patch": []
+    },
+    {
+      "name": "release declares both closed MCP profiles",
+      "template": "profile",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/executorProfiles",
+          "value": [
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "name": "release rejects duplicate executor profile declaration",
+      "template": "profile",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/executorProfiles",
+          "value": [
+            1,
+            1
+          ]
+        }
+      ],
+      "violations": [
+        "unique"
+      ]
+    },
+    {
+      "name": "release rejects zero executor profile declaration",
+      "template": "profile",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/executorProfiles",
+          "value": [
+            0
+          ]
+        }
+      ],
+      "violations": [
+        "must be in list"
+      ]
+    },
+    {
+      "name": "release rejects unknown executor profile declaration",
+      "template": "profile",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/executorProfiles",
+          "value": [
+            99
+          ]
+        }
+      ],
+      "violations": [
+        "must be in list"
+      ]
+    },
+    {
+      "name": "release rejects excess executor profile declaration",
+      "template": "profile",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/executorProfiles",
+          "value": [
+            1,
+            2,
+            1
+          ]
+        }
+      ],
+      "violations": [
+        "no more than 2"
+      ]
+    },
+    {
+      "name": "MCP selection explicitly names legacy profile",
+      "template": "selection",
+      "patch": []
+    },
+    {
+      "name": "MCP selection explicitly names modern profile",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mcpExecutorProfile",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "MCP selection requires explicit profile",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/mcpExecutorProfile"
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION selections"
+      ]
+    },
+    {
+      "name": "MCP selection rejects profile 0",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mcpExecutorProfile",
+          "value": 0
+        }
+      ],
+      "violations": [
+        "must be in list"
+      ]
+    },
+    {
+      "name": "MCP selection rejects profile 99",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mcpExecutorProfile",
+          "value": 99
+        }
+      ],
+      "violations": [
+        "must be in list"
+      ]
+    },
+    {
+      "name": "non-MCP selection mode 2 rejects profile",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 2
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION selections"
+      ]
+    },
+    {
+      "name": "non-MCP selection mode 2 remains valid",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 2
+        },
+        {
+          "op": "remove",
+          "path": "/mcpExecutorProfile"
+        }
+      ]
+    },
+    {
+      "name": "non-MCP selection mode 3 rejects profile",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 3
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION selections"
+      ]
+    },
+    {
+      "name": "non-MCP selection mode 3 remains valid",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 3
+        },
+        {
+          "op": "remove",
+          "path": "/mcpExecutorProfile"
+        }
+      ]
+    },
+    {
+      "name": "MCP custody reference validates",
+      "template": "custody",
+      "patch": []
+    },
+    {
+      "name": "legacy MCP custody reference without binding is refused",
+      "template": "custody",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/bindingId"
+        }
+      ],
+      "violations": [
+        "MCP custody requires an exact binding identity"
+      ]
+    },
+    {
+      "name": "MCP custody rejects empty binding identity",
+      "template": "custody",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/bindingId/value",
+          "value": ""
+        }
+      ],
+      "violations": [
+        "pattern"
+      ]
+    },
+    {
+      "name": "MCP control context validates without payload content",
+      "template": "context",
+      "patch": []
+    },
+    {
+      "name": "new MCP audit provenance validates",
+      "template": "audit",
+      "patch": []
+    },
+    {
+      "name": "historical MCP audit remains valid without binding provenance",
+      "template": "audit",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/mcpBindingId"
+        }
+      ]
+    },
+    {
+      "name": "issuance audit forbids MCP provenance",
+      "template": "audit",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 2
+        }
+      ],
+      "violations": [
+        "MCP binding provenance is only valid"
+      ]
+    },
+    {
+      "name": "identity probe audit forbids MCP provenance",
+      "template": "audit",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/granted"
+        },
+        {
+          "op": "remove",
+          "path": "/mode"
+        },
+        {
+          "op": "remove",
+          "path": "/authorizationGeneration"
+        },
+        {
+          "op": "add",
+          "path": "/identityProbe",
+          "value": {
+            "attemptId": {
+              "value": "attempt"
+            },
+            "resourceParent": {
+              "projectId": {
+                "value": "project"
+              }
+            }
+          }
+        }
+      ],
+      "violations": [
+        "MCP binding provenance is only valid"
+      ]
+    },
+    {
+      "name": "resolved HTTP proxy remains valid",
+      "template": "resolved",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 3
+        },
+        {
+          "op": "remove",
+          "path": "/mcpBinding"
+        },
+        {
+          "op": "add",
+          "path": "/proxyBinding",
+          "value": {
+            "bindingId": {
+              "value": "proxy_binding"
+            },
+            "relayOrigin": "https://relay.example.invalid",
+            "upstream": {
+              "host": "api.example.invalid",
+              "port": 443
+            },
+            "credentialRole": {
+              "value": "access"
+            },
+            "apiDestinationId": {
+              "value": "api"
+            },
+            "transportProfile": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolved HTTP proxy rejects MCP binding",
+      "template": "resolved",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 3
+        },
+        {
+          "op": "add",
+          "path": "/proxyBinding",
+          "value": {
+            "bindingId": {
+              "value": "proxy_binding"
+            },
+            "relayOrigin": "https://relay.example.invalid",
+            "upstream": {
+              "host": "api.example.invalid",
+              "port": 443
+            },
+            "credentialRole": {
+              "value": "access"
+            },
+            "apiDestinationId": {
+              "value": "api"
+            },
+            "transportProfile": 1
+          }
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION"
+      ]
+    },
+    {
+      "name": "grant HTTP proxy remains valid",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 3
+        },
+        {
+          "op": "remove",
+          "path": "/mcpBinding"
+        },
+        {
+          "op": "add",
+          "path": "/proxyBinding",
+          "value": {
+            "bindingId": {
+              "value": "proxy_binding"
+            },
+            "relayOrigin": "https://relay.example.invalid",
+            "upstream": {
+              "host": "api.example.invalid",
+              "port": 443
+            },
+            "credentialRole": {
+              "value": "access"
+            },
+            "apiDestinationId": {
+              "value": "api"
+            },
+            "transportProfile": 1
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/audience",
+          "value": 2
+        }
+      ]
+    },
+    {
+      "name": "grant HTTP proxy rejects MCP binding",
+      "template": "grant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/mode",
+          "value": 3
+        },
+        {
+          "op": "add",
+          "path": "/proxyBinding",
+          "value": {
+            "bindingId": {
+              "value": "proxy_binding"
+            },
+            "relayOrigin": "https://relay.example.invalid",
+            "upstream": {
+              "host": "api.example.invalid",
+              "port": 443
+            },
+            "credentialRole": {
+              "value": "access"
+            },
+            "apiDestinationId": {
+              "value": "api"
+            },
+            "transportProfile": 1
+          }
+        },
+        {
+          "op": "replace",
+          "path": "/audience",
+          "value": 2
+        }
+      ],
+      "violations": [
+        "only MCP_SESSION"
+      ]
+    },
+    {
+      "name": "MCP tool pin rejects empty toolName/value",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions/0/toolName/value",
+          "value": ""
+        }
+      ],
+      "violations": [
+        "at least 1"
+      ]
+    },
+    {
+      "name": "MCP tool pin rejects empty definitionPin/toolId",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions/0/definitionPin/toolId",
+          "value": ""
+        }
+      ],
+      "violations": [
+        "at least 1"
+      ]
+    },
+    {
+      "name": "MCP tool pin rejects empty definitionPin/version",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/toolDefinitions/0/definitionPin/version",
+          "value": ""
+        }
+      ],
+      "violations": [
+        "at least 1"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted bindingId",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/bindingId"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.types.v1alpha1.McpExecutionBinding.binding_id not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted resource",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/resource"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.types.v1alpha1.McpExecutionBinding.resource not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted credentialRole",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/credentialRole"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.types.v1alpha1.McpExecutionBinding.credential_role not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted executorProfile",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/executorProfile"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.types.v1alpha1.McpExecutionBinding.executor_profile not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted toolDefinitions/0/toolName",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/toolDefinitions/0/toolName"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.types.v1alpha1.McpToolDefinitionPin.tool_name not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted toolDefinitions/0/definitionPin",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/toolDefinitions/0/definitionPin"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.types.v1alpha1.McpToolDefinitionPin.definition_pin not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted toolDefinitions/0/definitionPin/toolId",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/toolDefinitions/0/definitionPin/toolId"
+        }
+      ],
+      "violations": [
+        "required field trogonai.agents.agents.v1alpha1.ExactToolVersionPin.tool_id not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted toolDefinitions/0/definitionPin/version",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/toolDefinitions/0/definitionPin/version"
+        }
+      ],
+      "violations": [
+        "required field trogonai.agents.agents.v1alpha1.ExactToolVersionPin.version not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted toolDefinitions/0/definitionPin/definitionDigest",
+      "template": "binding",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/toolDefinitions/0/definitionPin/definitionDigest"
+        }
+      ],
+      "violations": [
+        "required field trogonai.agents.agents.v1alpha1.ExactToolVersionPin.definition_digest not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted bindingRef",
+      "template": "context",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/bindingRef"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.access.v1alpha1.McpRequestContext.binding_ref not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted invocationId",
+      "template": "context",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/invocationId"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.access.v1alpha1.McpRequestContext.invocation_id not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted bindingRef/grantRef",
+      "template": "context",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/bindingRef/grantRef"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.types.v1alpha1.McpBindingRef.grant_ref not set"
+      ]
+    },
+    {
+      "name": "MCP required structure rejects omitted bindingRef/bindingId",
+      "template": "context",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/bindingRef/bindingId"
+        }
+      ],
+      "violations": [
+        "required field trogonai.connections.types.v1alpha1.McpBindingRef.binding_id not set"
+      ]
+    },
+    {
+      "name": "MCP binding requires relay origin",
+      "template": "binding",
+      "violations": [
+        "relay_origin"
+      ],
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/relayOrigin"
+        }
+      ]
+    },
+    {
+      "name": "MCP relay origin refuses cleartext",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/relayOrigin",
+          "value": "http://relay.example.invalid"
+        }
+      ],
+      "violations": [
+        "relay_origin"
+      ]
+    },
+    {
+      "name": "MCP relay origin refuses userinfo",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/relayOrigin",
+          "value": "https://user@relay.example.invalid"
+        }
+      ],
+      "violations": [
+        "relay_origin"
+      ]
+    },
+    {
+      "name": "MCP relay origin refuses path",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/relayOrigin",
+          "value": "https://relay.example.invalid/mcp"
+        }
+      ],
+      "violations": [
+        "relay_origin"
+      ]
+    },
+    {
+      "name": "MCP relay origin refuses query",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/relayOrigin",
+          "value": "https://relay.example.invalid?route=mcp"
+        }
+      ],
+      "violations": [
+        "relay_origin"
+      ]
+    },
+    {
+      "name": "MCP relay origin refuses fragment",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/relayOrigin",
+          "value": "https://relay.example.invalid#route"
+        }
+      ],
+      "violations": [
+        "relay_origin"
+      ]
+    },
+    {
+      "name": "MCP relay origin refuses empty",
+      "template": "binding",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/relayOrigin",
+          "value": ""
+        }
+      ],
+      "violations": [
+        "relay_origin"
+      ]
+    }
+  ]
+}

@@ -79,6 +79,7 @@ pub(crate) fn sealed_access(service: &XKey, requester: &XKey, plain: &[u8], vali
     SealedAccess {
         xkey_sealed_value: service.seal(plain, requester).unwrap(),
         bundle_generation: BUNDLE_GENERATION,
+        delivery_profile: None,
         valid_until: MessageField::some(Timestamp::from(valid_until)),
     }
 }

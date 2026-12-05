@@ -1,0 +1,13 @@
+edition = "2024";
+
+package trogonai.connections.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// Opaque nonsecret identity fixed at admission. Possession grants no authority.
+message McpBindingId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"
+  ];
+}

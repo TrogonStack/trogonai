@@ -13,6 +13,16 @@ import "trogonai/connections/types/v1alpha1/resource_parent.proto";
 
 message StartConnectRequest {
   option (buf.validate.message).cel = {
+    id: "start_connect.own_grant_apps"
+    message: "own-grant project apps belong to this custody project"
+    expression: "(!has(this.target.own_grant_exchange.apps.requester.resource_parent.project) || this.target.own_grant_exchange.apps.requester.resource_parent.project == this.parent) && (!has(this.target.own_grant_exchange.apps.actor.resource_parent.project) || this.target.own_grant_exchange.apps.actor.resource_parent.project == this.parent)"
+  };
+  option (buf.validate.message).cel = {
+    id: "start_connect.own_grant_owner"
+    message: "own-grant consent requires a person owner"
+    expression: "!has(this.target.own_grant_exchange) || has(this.owner.person)"
+  };
+  option (buf.validate.message).cel = {
     id: "start_connect.no_expected_revision"
     message: "a fresh connection has no expected stream revision"
     expression: "!has(this.mutation.expected_revision)"

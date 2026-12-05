@@ -108,6 +108,21 @@ fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig, us
         }
         // NATS sends a user set without a password as its token.
         ConfigSetting::NatsUser if user_is_token => raw.map_or(SettingValue::Unset, |_| SettingValue::Redacted),
+        ConfigSetting::BrokerEnabled => SettingValue::Shown(config.broker.enabled.to_string()),
+        ConfigSetting::BrokerAcquisitionStream => SettingValue::Shown(config.broker.stores.acquisition_stream.clone()),
+        ConfigSetting::BrokerCustodyStream => SettingValue::Shown(config.broker.stores.custody_stream.clone()),
+        ConfigSetting::BrokerRestoreNatsUrl => {
+            config.broker.restore_nats.as_ref().map_or(SettingValue::Unset, |nats| {
+                SettingValue::Shown(
+                    nats.servers
+                        .iter()
+                        .map(|server| redact_server_userinfo(server))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                )
+            })
+        }
+        ConfigSetting::BrokerRestoreNatsCreds => raw.map_or(SettingValue::Unset, path),
         // The environment may give a NATS secret inline, the way the NATS
         // tools read it, and such a secret is never shown.
         ConfigSetting::NatsNkey
@@ -167,7 +182,7 @@ fn flag(setting: ConfigSetting, args: &ServiceArgs) -> Option<String> {
 /// is not empty. The file holds no TLS switch.
 fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
     let text = |value: &Option<toml::Value>| value.as_ref().and_then(toml::Value::as_str).map(str::to_owned);
-    let (nats, openbao, release, audit) = (&wire.nats, &wire.openbao, &wire.release, &wire.audit);
+    let (nats, broker, openbao, release, audit) = (&wire.nats, &wire.broker, &wire.openbao, &wire.release, &wire.audit);
     match setting {
         ConfigSetting::NatsUrl => nats.url.clone(),
         ConfigSetting::NatsCreds => nats.creds.clone(),
@@ -181,6 +196,11 @@ fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
         ConfigSetting::NatsTlsKey => nats.tls_key.clone(),
         ConfigSetting::NatsTlsCa => nats.tls_ca.clone(),
         ConfigSetting::NatsTlsDisabled | ConfigSetting::OpenBaoTlsDisabled => None,
+        ConfigSetting::BrokerEnabled => broker.enabled.map(|enabled| enabled.to_string()),
+        ConfigSetting::BrokerAcquisitionStream => broker.acquisition_stream.clone(),
+        ConfigSetting::BrokerCustodyStream => broker.custody_stream.clone(),
+        ConfigSetting::BrokerRestoreNatsUrl => broker.restore_nats_url.clone(),
+        ConfigSetting::BrokerRestoreNatsCreds => broker.restore_nats_creds.clone(),
         ConfigSetting::OpenBaoAddress => openbao.address.clone(),
         ConfigSetting::OpenBaoMount => openbao.mount.clone(),
         ConfigSetting::OpenBaoRoleId => openbao.role_id.clone(),

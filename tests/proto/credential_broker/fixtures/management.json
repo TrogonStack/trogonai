@@ -1,0 +1,227 @@
+{
+  "templates": {
+    "create_app": {
+      "type": "trogonai.connections.administration.v1alpha1.CreateProviderAppRequest",
+      "payload": {
+        "reservation": {
+          "parent": { "project": { "projectId": { "value": "red" } } },
+          "command": {
+            "resourceParent": { "project": { "projectId": { "value": "red" } } },
+            "providerAppId": { "value": "warehouse-client" },
+            "connectorId": { "value": "warehouse" },
+            "issuer": { "value": "https://login.example.invalid" },
+            "origin": "PROVIDER_APP_ORIGIN_CUSTOMER_SUPPLIED"
+          }
+        },
+        "mutation": {
+          "requestId": { "value": "00000000-0000-4000-8000-000000000001" },
+          "issuedAt": "2030-01-01T00:00:00Z"
+        }
+      }
+    },
+    "update_app": {
+      "type": "trogonai.connections.administration.v1alpha1.UpdateProviderAppRequest",
+      "payload": {
+        "resource": {
+          "resourceParent": { "project": { "projectId": { "value": "red" } } },
+          "providerAppId": { "value": "warehouse-client" }
+        },
+        "mutation": {
+          "requestId": { "value": "00000000-0000-4000-8000-000000000002" },
+          "issuedAt": "2030-01-01T00:00:00Z",
+          "expectedRevision": "3"
+        },
+        "rotate": {
+          "role": "PROVIDER_APP_CREDENTIAL_ROLE_CLIENT_SECRET",
+          "externalReference": { "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+        }
+      }
+    },
+    "activate_app": {
+      "type": "trogonai.connections.administration.v1alpha1.ActivateAppRegistration",
+      "payload": {
+        "connectorRelease": {
+          "resourceParent": { "connectorId": { "value": "warehouse" } },
+          "releaseId": { "value": "v2" },
+          "definitionDigest": { "algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+        },
+        "registration": {
+          "grantClient": {
+            "clientId": "warehouse-application",
+            "issuer": { "value": "https://login.example.invalid" },
+            "signingKey": { "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+          }
+        }
+      }
+    },
+    "app_list": {
+      "type": "trogonai.connections.administration.v1alpha1.ListProviderAppsResponse",
+      "payload": {
+        "parent": { "project": { "projectId": { "value": "red" } } },
+        "apps": [
+          {
+            "resource": {
+              "resourceParent": { "project": { "projectId": { "value": "red" } } },
+              "providerAppId": { "value": "warehouse-client" }
+            },
+            "connectorId": { "value": "warehouse" },
+            "issuer": { "value": "https://login.example.invalid" },
+            "origin": "PROVIDER_APP_ORIGIN_CUSTOMER_SUPPLIED",
+            "lifecycle": "PROVIDER_APP_LIFECYCLE_ACTIVE",
+            "streamRevision": "3",
+            "oauth": {
+              "kind": "CLIENT_REGISTRATION_KIND_GRANT_CLIENT",
+              "clientId": "warehouse-application",
+              "clientAuthenticationMethod": "CLIENT_AUTHENTICATION_METHOD_PRIVATE_KEY_JWT"
+            }
+          }
+        ]
+      }
+    },
+    "registration_stage": {
+      "type": "trogonai.secrets.broker.material.v1alpha1.RegistrationMaterialReservation",
+      "payload": {
+        "context": {
+          "intent": {
+            "resource": {
+              "resourceParent": { "project": { "projectId": { "value": "red" } } },
+              "providerAppId": { "value": "warehouse-client" }
+            },
+            "mutation": {
+              "requestId": { "value": "00000000-0000-4000-8000-000000000004" },
+              "issuedAt": "2030-01-01T00:00:00Z",
+              "expectedRevision": "1"
+            },
+            "connectorRelease": {
+              "resourceParent": { "connectorId": { "value": "warehouse" } },
+              "releaseId": { "value": "v2" },
+              "definitionDigest": { "algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+            },
+            "role": "PROVIDER_APP_CREDENTIAL_ROLE_SIGNING_KEY",
+            "purpose": "REGISTRATION_MATERIAL_PURPOSE_ACTIVATION"
+          },
+          "tenantId": { "value": "tenant-example" },
+          "operatorId": { "value": "app-owner" }
+        },
+        "candidate": { "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+      }
+    },
+    "deprecate": {
+      "type": "trogonai.connections.administration.v1alpha1.ChangeConnectorReleaseStandingRequest",
+      "payload": {
+        "resource": {
+          "resourceParent": { "connectorId": { "value": "warehouse" } },
+          "releaseId": { "value": "v1" }
+        },
+        "mutation": {
+          "requestId": { "value": "00000000-0000-4000-8000-000000000003" },
+          "issuedAt": "2030-01-01T00:00:00Z",
+          "expectedRevision": "1"
+        },
+        "deprecate": {
+          "reason": "CONNECTOR_RELEASE_DEPRECATION_REASON_SUPERSEDED",
+          "successor": {
+            "resourceParent": { "connectorId": { "value": "warehouse" } },
+            "releaseId": { "value": "v2" },
+            "definitionDigest": { "algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    { "name": "management can reserve a project app before supplying material", "template": "create_app" },
+    {
+      "name": "management cannot synthesize a dynamic registration",
+      "template": "create_app",
+      "patch": [{ "op": "replace", "path": "/reservation/command/origin", "value": "PROVIDER_APP_ORIGIN_DYNAMICALLY_REGISTERED" }],
+      "violations": ["operators reserve only platform or customer registrations"]
+    },
+    {
+      "name": "management cannot create over an existing app revision",
+      "template": "create_app",
+      "patch": [{ "op": "add", "path": "/mutation/expectedRevision", "value": "1" }],
+      "violations": ["app creation requires a new stream"]
+    },
+    { "name": "management rotation can use an authorized external client-secret reference", "template": "update_app" },
+    {
+      "name": "management rotation of a signing role requires signing custody",
+      "template": "update_app",
+      "patch": [{ "op": "replace", "path": "/rotate/role", "value": "PROVIDER_APP_CREDENTIAL_ROLE_SIGNING_KEY" }],
+      "violations": ["a read-only external source may supply a client secret"]
+    },
+    {
+      "name": "management updates need the observed app revision",
+      "template": "update_app",
+      "patch": [{ "op": "remove", "path": "/mutation/expectedRevision" }],
+      "violations": ["updating an app requires its observed revision"]
+    },
+    { "name": "management prepares one fenced candidate for a reserved app", "template": "registration_stage" },
+    {
+      "name": "management cannot stage material for a project on the platform namespace",
+      "template": "registration_stage",
+      "patch": [
+        { "op": "remove", "path": "/context/tenantId" },
+        { "op": "add", "path": "/context/platform", "value": {} }
+      ],
+      "violations": ["app custody and authenticated namespace must agree"]
+    },
+    {
+      "name": "management cannot stage a candidate without the observed app revision",
+      "template": "registration_stage",
+      "patch": [{ "op": "remove", "path": "/context/intent/mutation/expectedRevision" }],
+      "violations": ["staging material requires the observed ProviderApp revision"]
+    },
+    { "name": "management activation pins a reviewed release for a confidential client", "template": "activate_app" },
+    {
+      "name": "management cannot submit a completed dynamic registration as operator input",
+      "template": "activate_app",
+      "patch": [{
+        "op": "replace", "path": "/registration",
+        "value": {
+          "dynamicClient": {
+            "clientId": "provider-created",
+            "issuer": { "value": "https://login.example.invalid" },
+            "discoverySnapshotDigest": { "algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
+            "clientAuthenticationMethod": "CLIENT_AUTHENTICATION_METHOD_NONE",
+            "registrationClientUri": "REGISTRATION_CLIENT_URI_HANDLING_NOT_ISSUED",
+            "redirectUris": ["https://console.example.invalid/callback"]
+          }
+        }
+      }],
+      "violations": ["dynamic registrations require the trusted registration workflow"]
+    },
+    {
+      "name": "management cannot advertise callbacks for headless clients",
+      "template": "app_list",
+      "patch": [{ "op": "add", "path": "/apps/0/oauth/redirectUris", "value": ["https://console.example.invalid/callback"] }],
+      "violations": ["a headless grant client requires confidential authentication and has no redirect URIs"]
+    },
+    { "name": "management page can show a headless client without material bindings", "template": "app_list" },
+    {
+      "name": "management cannot mix app parents on a page",
+      "template": "app_list",
+      "patch": [{ "op": "replace", "path": "/apps/0/resource/resourceParent/project/projectId/value", "value": "blue" }],
+      "violations": ["every app must belong to the authorized list parent"]
+    },
+    {
+      "name": "management cannot report client identity while registration is pending",
+      "template": "app_list",
+      "patch": [{ "op": "replace", "path": "/apps/0/lifecycle", "value": "PROVIDER_APP_LIFECYCLE_PENDING" }],
+      "violations": ["pending apps have no client identity and usable apps have one"]
+    },
+    { "name": "management deprecates a release with a reviewed successor", "template": "deprecate" },
+    {
+      "name": "management cannot deprecate a release in favor of itself",
+      "template": "deprecate",
+      "patch": [{ "op": "replace", "path": "/deprecate/successor/releaseId/value", "value": "v1" }],
+      "violations": ["a successor must be another release of this connector"]
+    },
+    {
+      "name": "management cannot deprecate a release in favor of a different connector",
+      "template": "deprecate",
+      "patch": [{ "op": "replace", "path": "/deprecate/successor/resourceParent/connectorId/value", "value": "another" }],
+      "violations": ["a successor must be another release of this connector"]
+    }
+  ]
+}

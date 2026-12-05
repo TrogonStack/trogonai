@@ -1,0 +1,57 @@
+[package]
+name = "trogon-connector-relay"
+version = "0.1.0"
+edition = "2024"
+description = "Protected Connector relay and MCP execution: broker-only credential acquisition over scoped NATS, sealed reply verification, and admitted invocation execution"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+async-nats = { workspace = true }
+base64 = { workspace = true }
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+ed25519-dalek = { version = "=2.2.0" }
+grpc-nats-micro = { workspace = true }
+hex = { workspace = true }
+nkeys = { workspace = true }
+reqwest = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
+tokio-rustls = { workspace = true }
+tokio-util = { workspace = true }
+trogon-aauth-verify = { workspace = true }
+trogon-connection-audit = { workspace = true }
+trogon-connector-control = { workspace = true }
+trogon-credential-domain = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-nats = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
+trogon-std = { workspace = true, features = ["tls"] }
+trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro"] }
+trogon-secrets-service = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+async-nats = { workspace = true }
+futures = { workspace = true }
+rcgen = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time"] }
+trogon-decider-runtime = { workspace = true, features = ["test-support"] }
+trogon-nats = { workspace = true, features = ["test-support"] }
