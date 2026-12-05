@@ -1072,13 +1072,13 @@ impl AttemptRecovery {
         self.replay_safe
     }
 
-    /// Whether the turn is about to spend one of its requests asking again.
+    /// Whether the turn is about to ask again on its own.
     #[must_use]
     pub const fn will_auto_retry(&self) -> bool {
         self.decision.auto_recovers()
     }
 
-    /// Whether the turn keeps working without spending the attempt budget.
+    /// Whether the turn keeps working without asking anyone.
     #[must_use]
     pub const fn auto_recovers(&self) -> bool {
         self.decision.auto_recovers()
@@ -1377,13 +1377,13 @@ impl RefusedAttempt {
         self.decision
     }
 
-    /// Whether the turn is about to spend one of its requests asking again.
+    /// Whether the turn is about to ask again on its own.
     #[must_use]
     pub const fn will_auto_retry(&self) -> bool {
         self.decision.auto_recovers()
     }
 
-    /// Whether the turn keeps working without spending the attempt budget.
+    /// Whether the turn keeps working without asking anyone.
     #[must_use]
     pub const fn auto_recovers(&self) -> bool {
         self.decision.auto_recovers()
@@ -1497,13 +1497,13 @@ impl UnfinishedAnswer {
         self.showed_text
     }
 
-    /// Whether the turn is about to spend one of its requests asking again.
+    /// Whether the turn is about to ask again on its own.
     #[must_use]
     pub const fn will_auto_retry(&self) -> bool {
         self.decision.auto_recovers()
     }
 
-    /// Whether the turn keeps working without spending the attempt budget.
+    /// Whether the turn keeps working without asking anyone.
     #[must_use]
     pub const fn auto_recovers(&self) -> bool {
         self.decision.auto_recovers()

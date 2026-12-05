@@ -650,10 +650,19 @@ pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 /// The longest provider-requested wait that is still worth retrying through.
 ///
 /// A rate limit asking for longer than this is a quota window, such as a daily
-/// cap on a free tier, not congestion: retrying spends the prompt's requests
-/// on refusals and holds the person for minutes before they are told. Five
-/// minutes sits well above a per-minute window, which still retries.
+/// cap on a free tier, not congestion: retrying holds the person for minutes
+/// of refusals before they are told. Five minutes sits well above a
+/// per-minute window, which still retries.
 pub const PAUSE_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// How long a turn keeps waiting out rate limits before it pauses.
+///
+/// A rate-limited request is refused before the provider does any work, so
+/// waiting one out spends none of the prompt's requests; this window is what
+/// bounds it instead. Ten minutes outlasts any per-minute window many times
+/// over, while a provider still refusing after it is telling the person to
+/// come back later.
+pub const RATE_LIMIT_WAIT_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 /// Past this much total recovery time, billable retries throttle to once a
 /// minute and the UI shows a patient "still trying" state instead of attempt
