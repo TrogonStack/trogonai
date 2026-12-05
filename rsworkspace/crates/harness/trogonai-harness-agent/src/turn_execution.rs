@@ -1826,7 +1826,13 @@ async fn run_step_loop(
                     &[],
                 )
             };
-            match SilentStepEnding::of(&mut state.silent_steps, &said, disposition, opened.opening.last_word) {
+            match SilentStepEnding::of(
+                &mut state.silent_steps,
+                &said,
+                disposition,
+                opened.opening.last_word,
+                config.steps.limit.allows_step(step + 1),
+            ) {
                 SilentStepEnding::LastWordFellThrough(last_word) => {
                     finish_failed_turn_with_notice(
                         &mut open.finalization,

@@ -1000,10 +1000,12 @@ impl TurnLoopState {
             presentation_group: presentation_group_for_step(self.presentation_group, turn, step_id),
             last_word: if plan == PermissionRecoveryPlan::FinalModelResponse {
                 Some(LastWord::PermissionRecovery)
+            } else if report_due && step > 0 {
+                // Before the step-limit wrap-up: a report re-asked on the wrap-up
+                // step is still the report that fell due, with its own mark.
+                Some(LastWord::ReportDue)
             } else if config.steps.wraps_up_at(step) {
                 Some(LastWord::StepLimitWrapUp)
-            } else if report_due && step > 0 {
-                Some(LastWord::ReportDue)
             } else {
                 None
             },

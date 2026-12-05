@@ -810,6 +810,55 @@ fn a_subagent_whose_due_report_comes_back_empty_is_asked_for_it_once_more() {
 }
 
 #[test]
+fn a_due_report_asked_again_on_the_wrap_up_step_keeps_its_own_mark() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(3)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(told(&requests[2], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
+    assert!(!told_to_wrap_up(&requests[2]));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(kept.ends_with(crate::runtime_config::REPORT_DUE_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_due_report_on_the_last_step_that_comes_back_empty_ends_saying_so() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    config.steps = crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(2));
+    let provider = Finishing::with(vec![provider_step("p-1"), vec![finished(None, FinishReason::Stop)]]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "no step is left to ask again"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains(crate::constants::REPORT_DUE_FALLBACK),
+        "{}",
+        rig.said.text()
+    );
+    assert!(!rig.said.text().contains(&config.steps.notice));
+}
+
+#[test]
 fn a_subagent_whose_due_report_comes_back_empty_twice_ends_saying_so() {
     let rig = Rig::new();
     let mut config = a_config();

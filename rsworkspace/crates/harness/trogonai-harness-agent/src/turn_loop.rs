@@ -442,12 +442,20 @@ impl SilentStepEnding {
     ///
     /// Asking for an account, or for a silent last word again, spends that ask, so a turn asks
     /// each at most once.
-    pub fn of(silent: &mut SilentSteps, said: &str, disposition: Disposition, last_word: Option<LastWord>) -> Self {
+    /// A last word is asked again only when `can_continue`: with no step left, the
+    /// ask would end the turn on the step limit instead of the last word's own fallback.
+    pub fn of(
+        silent: &mut SilentSteps,
+        said: &str,
+        disposition: Disposition,
+        last_word: Option<LastWord>,
+        can_continue: bool,
+    ) -> Self {
         let spoke = !said.trim_matches(TRIMMED).is_empty();
         if let Some(last_word) = last_word
             && !spoke
         {
-            return if silent.reasks(last_word) {
+            return if can_continue && silent.reasks(last_word) {
                 Self::LastWordAskedAgain(last_word)
             } else {
                 Self::LastWordFellThrough(last_word)
