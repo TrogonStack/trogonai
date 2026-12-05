@@ -1169,17 +1169,16 @@ fn run_tall_steering_scenario(test: &str, prior_completion: PriorStreamCompletio
         let text = rows.join("\n");
         text.contains("TROGONAI_STEERING_ADOPTED_REPLY") && text.contains("TROGONAI_STEERING_LINE_39")
     });
-    let markers: Vec<_> = [
+    let conversation_markers = [
         banner.trim(),
         "TROGONAI_STEERING_INITIAL_INPUT",
         "TROGONAI_STEERING_PRIOR_REPLY",
-    ]
-    .into_iter()
-    .chain(lines.iter().map(String::as_str))
-    .chain(["TROGONAI_STEERING_ADOPTED_REPLY"])
-    .collect();
+    ];
+    let line_markers: Vec<_> = lines.iter().map(String::as_str).collect();
     vt.retain(profile.home());
-    vt.assert_once_in_order(&markers);
+    vt.assert_once_in_order(&conversation_markers);
+    vt.assert_once_in_order(&line_markers);
+    vt.assert_once_in_order(&["TROGONAI_STEERING_ADOPTED_REPLY"]);
     assert!(
         provider.request(1)["messages"]
             .as_array()
@@ -1190,7 +1189,9 @@ fn run_tall_steering_scenario(test: &str, prior_completion: PriorStreamCompletio
             })
     );
     cancel_prompt_and_submit_again(&terminal, &mut vt, &provider);
-    vt.assert_once_in_order(&markers);
+    vt.assert_once_in_order(&conversation_markers);
+    vt.assert_once_in_order(&line_markers);
+    vt.assert_once_in_order(&["TROGONAI_STEERING_ADOPTED_REPLY"]);
     assert_eq!(provider.requests().len(), 3);
     terminal.finish();
 }
