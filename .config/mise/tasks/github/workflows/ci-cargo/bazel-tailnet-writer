@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Join the tailnet so bazel-cache-config can write to the sunny-go cache"
+set -euo pipefail
+
+# Same as ci-bazel:tailnet-writer.
+exec "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/tasks/github/workflows/ci-bazel/tailnet-writer"
