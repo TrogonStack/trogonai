@@ -1,0 +1,160 @@
+# Deploy Board on Kubernetes
+
+Deploy one Board gateway for one tenant using the standalone `trogon-board`
+Helm chart. The gateway serves the native API, issue UI at `/board`, and
+inspector at `/board/inspect`. The UI is included in the Rust binary.
+
+## Prepare the tenant
+
+Follow [Run Board for a tenant](/how-to/board/run-for-a-tenant#provision-access)
+to provision the tenant's NATS account, SpiceDB schema and caller relationships.
+Use persistent JetStream storage and a NATS server with atomic batch publishing
+support. Prepare an HTTPS OIDC issuer and audience, and an HTTPS SpiceDB HTTP
+endpoint. The gateway must reach those services and their trusted certificate
+chains. The image includes the system CA bundle.
+
+Create the namespace and provision these existing Kubernetes Secrets through
+your secret manager before installing the chart:
+
+| Secret | Key | Content |
+| --- | --- | --- |
+| `board-nats-credentials` | `credentials.creds` | Tenant service NATS credentials file |
+| `board-spicedb-token` | `token` | SpiceDB service credential |
+| `board-tls` | `tls.crt`, `tls.key` | Ingress certificate and key, when ingress is enabled |
+
+The names and keys are configurable. The chart references Secrets and does not
+create credentials or change the shared SpiceDB schema. Reserve Board's streams
+and KV buckets for the gateway and authorized tenant operators. The NATS service
+credential needs permission to initialize the Board streams and buckets.
+
+## Select published artifacts
+
+Wait for the [image publishing workflow](https://github.com/TrogonStack/trogonai/actions/workflows/canary-container-images.yml) on the intended `main` commit
+to finish publishing both the image and chart. Use that full commit SHA as
+`BOARD_RELEASE_COMMIT`:
+
+```sh
+: "${BOARD_RELEASE_COMMIT:?Set the published full commit SHA}"
+export BOARD_CHART_VERSION="0.0.0-sha-${BOARD_RELEASE_COMMIT}"
+helm show chart oci://ghcr.io/trogonstack/charts/trogonai/trogon-board \
+  --version "${BOARD_CHART_VERSION}"
+```
+
+The published chart defaults to
+`ghcr.io/trogonstack/images/trogonai/trogon-board:<commit>@sha256:<digest>`
+for the same commit. The image index supports Linux AMD64 and ARM64. The image
+and chart carry source and revision metadata through the existing publisher.
+See [Container images](/reference/container-images) for publication conventions.
+
+The source chart leaves image pins empty. When rendering a source checkout,
+supply `serviceImage.tag` and `serviceImage.digest` from the published artifact.
+The CI fixture uses synthetic pins and reserved endpoints for rendering only.
+
+For a pull request preview, use chart version `0.0.0-pr-<number>-<head-sha>`.
+That chart pins the image tagged `pr-<number>-<head-sha>` by digest.
+
+## Configure and install
+
+Copy `devops/helm/charts/trogon-board/values.example.yaml` from the source
+checkout into an operator values file, such as `board-values.yaml`. Replace the
+example tenant, endpoints, audience and Secret references with provisioned
+values. The example enables ingress; set `ingress.enabled: false` to use only
+the ClusterIP Service.
+
+If your cluster requires credentials to pull the Board image from GHCR, add
+the existing registry Secret to `imagePullSecrets` in the operator values.
+
+```yaml
+board:
+  tenant: TENANT_ACCOUNT
+  nats:
+    url: tls://nats.example.invalid:4222
+    credentialsSecret:
+      name: board-nats-credentials
+      key: credentials.creds
+  oidc:
+    issuer: https://identity.example.invalid
+    audience: board
+  spicedb:
+    endpoint: https://permissions.example.invalid
+    tokenSecret:
+      name: board-spicedb-token
+      key: token
+ingress:
+  enabled: true
+  className: nginx
+  host: board.example.invalid
+  tlsSecretName: board-tls
+```
+
+Preview the manifests, then install into the prepared namespace:
+
+```sh
+helm template board oci://ghcr.io/trogonstack/charts/trogonai/trogon-board \
+  --version "${BOARD_CHART_VERSION}" --namespace board \
+  --values board-values.yaml
+
+helm upgrade --install board oci://ghcr.io/trogonstack/charts/trogonai/trogon-board \
+  --version "${BOARD_CHART_VERSION}" --namespace board \
+  --values board-values.yaml --wait --timeout 10m
+
+kubectl --namespace board rollout status deployment/board-trogon-board --timeout=10m
+```
+
+The ingress routes the UI and HTTP API, including Connect, to the gateway.
+Native gRPC clients also require the ingress controller's HTTP/2 and gRPC
+configuration. Configure that transport for your controller before using it;
+the generic ingress template does not select a controller-specific protocol.
+
+The pod runs as UID and GID 65532 with a read-only root filesystem, dropped
+capabilities and no Kubernetes API token. Its NATS credentials volume is
+group-readable using `fsGroup: 65532` and mode `0440`. A size-limited temporary
+volume supplies `/tmp`. Set resources and scheduling values for the chosen
+nodes. Network policies must allow DNS and the configured dependency traffic.
+
+## Verify access
+
+The chart's startup, liveness and readiness probes request `/board`. The
+listener starts after OIDC discovery and NATS initialization. A successful
+probe confirms that the gateway serves HTTP; it does not continuously verify
+NATS, SpiceDB or the identity provider. SpiceDB is exercised by authenticated
+operations, rather than by the probe.
+
+Use the [authenticated client verification](/how-to/board/run-for-a-tenant#verify-with-an-authenticated-client)
+against the HTTPS ingress endpoint. Create a disposable board, post and read a
+message, and inspect effective access. Confirm an identity without the grant
+is denied. Open `/board/inspect` with the authorized board ID and bearer to
+check the same data in the browser.
+
+The native gateway does not require a Node container. Applications that embed
+the SDK and handle external connector callbacks run their own
+[TypeScript mount and worker](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
+alongside it. Provision and verify those application identities and callback
+routes separately when enabling connector sync.
+
+## Operate and upgrade
+
+This chart uses one replica and the `Recreate` strategy. Upgrades stop the old
+pod before starting its replacement and cause an interruption. Replicated
+gateway operation has not been qualified by this chart.
+
+Configuration changes update a pod-template checksum. After rotating either
+credential Secret, restart the Deployment so the process reloads credentials:
+
+```sh
+kubectl --namespace board rollout restart deployment/board-trogon-board
+kubectl --namespace board rollout status deployment/board-trogon-board --timeout=10m
+```
+
+The gateway handles SIGTERM and SIGINT through its shared graceful-shutdown
+helper. The chart allows 60 seconds before Kubernetes terminates the pod;
+long-lived streaming connections may consume that window. Logs go to the
+container output; use the cluster's log collector. The gateway does not
+provide a Prometheus scrape endpoint.
+
+Before upgrading, back up the tenant's authoritative JetStream streams and
+pending-operation state, retain credential recovery access, and record the
+current chart and image pins. Select the new published commit, render its
+chart with the operator values, install it, and repeat the authenticated
+verification. Qualify restore and application rollback against that tenant's
+data before relying on them for recovery.

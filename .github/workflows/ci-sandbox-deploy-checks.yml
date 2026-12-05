@@ -9,12 +9,14 @@ on:
     paths:
       - 'devops/helm/**'
       - '.config/mise/tasks/github/workflows/ci-sandbox-deploy-checks/**'
+      - '.config/mise/tasks/check/board-deployment'
       - '.github/workflows/ci-sandbox-deploy-checks.yml'
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
       - 'devops/helm/**'
       - '.config/mise/tasks/github/workflows/ci-sandbox-deploy-checks/**'
+      - '.config/mise/tasks/check/board-deployment'
       - '.github/workflows/ci-sandbox-deploy-checks.yml'
 
 concurrency:
@@ -43,7 +45,7 @@ jobs:
       - name: Install chart tools
         uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
         with:
-          install_args: aqua:helm/helm aqua:mikefarah/yq aqua:prometheus/prometheus
+          install_args: aqua:helm/helm aqua:mikefarah/yq aqua:prometheus/prometheus kubeconform
           cache_save: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Lint, render and check the alert rules

@@ -55,6 +55,7 @@ jobs:
       fail-fast: false
       matrix:
         service:
+          - trogon-board
           - trogon-gateway
           - trogon-sandbox-aca-worker
           - trogon-sandbox-actor-agent
@@ -83,6 +84,9 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
           # Images whose binaries are not one binary named after the image.
+          - service: trogon-board
+            binaries: board-server:board-server
+            tools: rust buf
           - service: trogon-sandbox-egress-proxy
             binaries: trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd
           - service: trogon-sandbox-subprocess-worker
@@ -118,6 +122,8 @@ jobs:
       - name: Setup Rust
         if: steps.published.outputs.published == 'false'
         uses: ./.github/actions/setup-rust
+        with:
+          install-args: ${{ matrix.tools || 'rust' }}
 
       - name: Cache dependencies
         if: steps.published.outputs.published == 'false'
@@ -167,6 +173,7 @@ jobs:
         service:
           - sandbox-agent
           - sandbox-browser
+          - trogon-board
           - trogon-gateway
           - trogon-sandbox-aca-worker
           - trogon-sandbox-actor-agent

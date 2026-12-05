@@ -48,7 +48,7 @@ opentelemetry = { workspace = true, features = ["metrics"] }
 opentelemetry_sdk = { workspace = true, features = ["metrics"] }
 opentelemetry-otlp = { workspace = true, features = ["metrics", "http-proto", "reqwest-blocking-client"] }
 trogon-semconv.workspace = true
-trogon-std.workspace = true
+trogon-std = { workspace = true, features = ["signal"] }
 sfv = { workspace = true }
 
 [dev-dependencies]

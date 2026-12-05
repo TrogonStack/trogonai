@@ -1,0 +1,59 @@
+nameOverride: ""
+fullnameOverride: ""
+
+serviceImage:
+  repository: ghcr.io/trogonstack/images/trogonai/trogon-board
+  tag: ""
+  digest: ""
+imagePullPolicy: IfNotPresent
+imagePullSecrets: []
+
+board:
+  tenant: ""
+  nats:
+    url: ""
+    credentialsSecret:
+      name: ""
+      key: credentials.creds
+  oidc:
+    issuer: ""
+    audience: ""
+  spicedb:
+    endpoint: ""
+    tokenSecret:
+      name: ""
+      key: token
+  watcherNatsPrefixes:
+    - board.watchers.targets
+  watcherPrivateHttpOrigins: []
+  auditProject: ""
+
+service:
+  port: 8080
+
+containerPort: 8080
+terminationGracePeriodSeconds: 60
+logFilter: info
+
+serviceAccount:
+  create: true
+  name: ""
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecretName: ""
+  annotations: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

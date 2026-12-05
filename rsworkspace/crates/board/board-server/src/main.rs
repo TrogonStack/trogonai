@@ -217,7 +217,7 @@ async fn main() -> Result<()> {
         }
     };
     tokio::select! {
-        result=axum::serve(listener,router).with_graceful_shutdown(async { let _=tokio::signal::ctrl_c().await; })=>result?,
+        result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
         ()=wake_worker=>{},
         ()=slack_worker=>{},
