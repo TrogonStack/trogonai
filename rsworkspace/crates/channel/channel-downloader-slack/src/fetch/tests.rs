@@ -2,11 +2,12 @@ use std::time::Duration;
 
 use channel_acp_port::{BotToken, one_line};
 use channel_downloader::{FetchError, FetchFile, MediaFile};
+use reqwest::Url;
 use trogon_channel::{Attachment, AttachmentKind, MimeType, PlatformRef};
-use wiremock::matchers::{header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::matchers::{header, header_exists, method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use super::{SlackFetchError, SlackFiles};
+use super::{MAX_REDIRECTS, SlackFetchError, SlackFiles, may_follow};
 
 const FILE_PATH: &str = "/files-pri/T1-F0FILE/download/report.pdf";
 
@@ -133,41 +134,92 @@ async fn the_token_is_never_sent_off_slacks_file_host() {
     }
 }
 
-/// A redirect within Slack's file host is followed; one that leaves it is not,
-/// so the token is not carried along.
+/// A redirect within Slack's file host keeps the token. One to another host
+/// is followed without it, so a file Slack serves from elsewhere arrives and
+/// the token stays on its file host; one that comes back does not get it back.
 #[tokio::test]
-async fn only_a_redirect_that_stays_on_slacks_file_host_is_followed() {
+async fn a_redirect_is_followed_but_the_token_stays_on_slacks_file_host() {
     let elsewhere = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"elsewhere".to_vec()))
+    Mock::given(path("/signed"))
+        .and(|request: &Request| !request.headers.contains_key("authorization"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"%PDF-cdn".to_vec()))
+        .mount(&elsewhere)
+        .await;
+    Mock::given(header_exists("authorization"))
+        .respond_with(ResponseTemplate::new(200))
         .expect(0)
         .mount(&elsewhere)
         .await;
     let server = MockServer::start().await;
+    let redirect = |to: String| ResponseTemplate::new(302).insert_header("location", to);
     Mock::given(path("/moved"))
-        .respond_with(ResponseTemplate::new(302).insert_header("location", FILE_PATH))
+        .respond_with(redirect(FILE_PATH.to_string()))
         .mount(&server)
         .await;
     Mock::given(path("/away"))
-        .respond_with(ResponseTemplate::new(302).insert_header("location", format!("{}/x", elsewhere.uri())))
+        .respond_with(redirect(format!("{}/signed", elsewhere.uri())))
         .mount(&server)
+        .await;
+    Mock::given(path("/bounce"))
+        .respond_with(redirect(format!("{}/back", elsewhere.uri())))
+        .mount(&server)
+        .await;
+    Mock::given(path("/back"))
+        .respond_with(redirect(format!("{}{FILE_PATH}", server.uri())))
+        .mount(&elsewhere)
         .await;
     Mock::given(path(FILE_PATH))
         .and(header("authorization", "Bearer xoxb-secret"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(b"%PDF".to_vec()))
         .mount(&server)
         .await;
+    let client = files(&server);
+    let fetch = |at: &str| {
+        let file = pdf(format!("{}{at}", server.uri()));
+        let client = &client;
+        async move { client.fetch(&file, 1024).await }
+    };
 
-    let moved = files(&server)
-        .fetch(&pdf(format!("{}/moved", server.uri())), 1024)
-        .await;
-    assert_eq!(moved.expect("followed"), b"%PDF");
-
-    let away = files(&server).fetch(&pdf(format!("{}/away", server.uri())), 1024).await;
+    assert_eq!(fetch("/moved").await.expect("kept the token"), b"%PDF");
+    assert_eq!(fetch("/away").await.expect("fetched elsewhere"), b"%PDF-cdn");
+    // Back on the file host without the token: nothing there answers a
+    // request without it, so wiremock's 404 is what Slack's refusal would be.
+    let bounced = fetch("/bounce").await;
     assert!(
-        matches!(away, Err(FetchError::Refused(SlackFetchError::Redirected))),
-        "{away:?}"
+        matches!(&bounced, Err(FetchError::Refused(SlackFetchError::Status(s))) if s.as_u16() == 404),
+        "{bounced:?}"
     );
+}
+
+/// A host the file is redirected to that wants the token too is refused it,
+/// and the file is recorded failed rather than tried again.
+#[tokio::test]
+async fn a_host_that_wants_the_token_after_a_redirect_is_refused_it() {
+    let elsewhere = MockServer::start().await;
+    Mock::given(path("/cdn"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&elsewhere)
+        .await;
+    let server = MockServer::start().await;
+    Mock::given(path("/away"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", format!("{}/cdn", elsewhere.uri())))
+        .mount(&server)
+        .await;
+    let refused = files(&server).fetch(&pdf(format!("{}/away", server.uri())), 1024).await;
+    assert!(
+        matches!(&refused, Err(FetchError::Refused(SlackFetchError::Status(s))) if s.as_u16() == 403),
+        "{refused:?}"
+    );
+}
+
+/// HTTPS never drops to plain HTTP, and a fetch does not redirect forever.
+#[test]
+fn a_redirect_keeps_its_scheme_and_ends() {
+    let https = Url::parse("https://cdn.example.com/f").expect("url");
+    let http = Url::parse("http://cdn.example.com/f").expect("url");
+    assert!(may_follow(&https, 0, "https"));
+    assert!(!may_follow(&http, 0, "https"));
+    assert!(!may_follow(&https, MAX_REDIRECTS, "https"));
 }
 
 /// A host that cannot be reached is worth another try, and the failure does

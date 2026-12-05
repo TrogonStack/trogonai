@@ -10,7 +10,7 @@ use reqwest::redirect::Policy;
 use reqwest::{StatusCode, Url};
 use url::Origin;
 
-/// How many redirects within Slack's file host a fetch follows.
+/// How many redirects a fetch follows.
 const MAX_REDIRECTS: usize = 5;
 
 /// Why Slack could not hand a file over. Never names the URL, which names the
@@ -23,7 +23,7 @@ pub enum SlackFetchError {
     Status(StatusCode),
     #[error("the file's URL is not on Slack's file host, so the bot token is not sent there")]
     ForeignHost,
-    #[error("Slack redirected the request off its file host; does the bot token have files:read?")]
+    #[error("Slack redirected the request down to plain HTTP, or too many times")]
     Redirected,
     #[error("Slack answered with a web page instead of the file; does the bot token have files:read?")]
     WebPage,
@@ -39,9 +39,13 @@ pub enum SlackFilesError {
 }
 
 /// [`FetchFile`] over Slack's file host: a `GET` of the file's private URL,
-/// which Slack serves only to a request that carries the bot token. The token
-/// goes only to `files_base`'s origin, and only a redirect that stays there is
-/// followed.
+/// which Slack serves only to a request that carries the bot token.
+///
+/// The token goes only to `files_base`'s origin: a file named anywhere else is
+/// refused unasked. A redirect is followed on the same scheme, so a file Slack
+/// serves from another host still arrives, but never with the token, which
+/// the client drops at the first hop to another host (and never restores).
+/// A host that still wants it refuses, and the file is recorded failed.
 pub struct SlackFiles {
     http: reqwest::Client,
     token: BotToken,
@@ -54,13 +58,12 @@ impl SlackFiles {
     /// `timeout`.
     pub fn new(timeout: Duration, token: BotToken, files_base: &str) -> Result<Self, SlackFilesError> {
         let files_base = Url::parse(files_base).map_err(|_| SlackFilesError::FilesBase(files_base.to_string()))?;
-        let files_origin = files_base.origin();
-        let origin = files_origin.clone();
+        let scheme = files_base.scheme().to_owned();
         let redirects = Policy::custom(move |attempt| {
-            if attempt.previous().len() > MAX_REDIRECTS || attempt.url().origin() != origin {
-                attempt.stop()
-            } else {
+            if may_follow(attempt.url(), attempt.previous().len(), &scheme) {
                 attempt.follow()
+            } else {
+                attempt.stop()
             }
         });
         Ok(Self {
@@ -69,7 +72,7 @@ impl SlackFiles {
                 .redirect(redirects)
                 .build()?,
             token,
-            files_origin,
+            files_origin: files_base.origin(),
         })
     }
 }
@@ -108,10 +111,10 @@ impl FetchFile for SlackFiles {
     }
 }
 
-/// What a non-success status means. A redirect is one that left Slack's file
-/// host, and was not followed. A token that may not read the file, or a file
-/// that was deleted, gets the same answer however often it is asked; a rate
-/// limit or a failing server may not.
+/// What a non-success status means. A redirect is one that was not followed:
+/// down to plain HTTP, or one too many. A token that may not read the file, or
+/// a file that was deleted, gets the same answer however often it is asked; a
+/// rate limit or a failing server may not.
 fn refusal(status: StatusCode, retry_after: Option<Duration>) -> FetchError<SlackFetchError> {
     if status.is_redirection() {
         return FetchError::Refused(SlackFetchError::Redirected);
@@ -140,4 +143,10 @@ fn serves_a_page(response: &reqwest::Response) -> bool {
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.trim_start().to_ascii_lowercase().starts_with("text/html"))
+}
+
+/// Whether a fetch follows a redirect to `next` after `hops` of them: on the
+/// scheme it started on, so HTTPS never drops to plain HTTP, and not forever.
+fn may_follow(next: &Url, hops: usize, scheme: &str) -> bool {
+    hops < MAX_REDIRECTS && next.scheme() == scheme
 }
