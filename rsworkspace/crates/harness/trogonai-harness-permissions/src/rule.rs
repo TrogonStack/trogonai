@@ -389,8 +389,11 @@ fn rule_target_matches(
     pattern: &GlobPattern,
     candidate: &str,
 ) -> bool {
-    if action != RuleDecision::Allow || permission.as_str() != "bash" {
+    if permission.as_str() != "bash" {
         return pattern.matches(candidate);
+    }
+    if action != RuleDecision::Allow {
+        return refusal_matches(pattern, candidate);
     }
 
     if !contains_wildcard(pattern.as_str()) {
@@ -400,6 +403,35 @@ fn rule_target_matches(
         return false;
     }
     static_command_wildcard_match(pattern.as_str(), candidate)
+}
+
+/// Whether a deny or ask shell rule covers the command.
+fn refusal_matches(pattern: &GlobPattern, candidate: &str) -> bool {
+    if matches_with_blanks_collapsed(pattern, candidate) {
+        return true;
+    }
+    pattern.matches(candidate)
+}
+
+/// Whether a refusing shell rule matches once every run of blanks is one space.
+///
+/// A shell reads `rm  -rf /` and `rm<TAB>-rf /` as the same words as `rm -rf /`,
+/// and a wildcard allow such as `bash: *` admits all three spellings, so a deny
+/// or ask rule compared byte for byte would refuse only the one a person typed
+/// and let the others through. Collapsing blanks can only widen what a refusal
+/// covers, never narrow it: the byte-for-byte comparison still runs first, and
+/// a refusal that also catches a quoted run of blanks asks or denies more, not
+/// less.
+fn matches_with_blanks_collapsed(pattern: &GlobPattern, candidate: &str) -> bool {
+    GlobPattern::new(blanks_collapsed(pattern.as_str())).matches(&blanks_collapsed(candidate))
+}
+
+/// The text with blanks at either end dropped and every inner run of them one space.
+fn blanks_collapsed(text: &str) -> String {
+    text.split([' ', '\t'])
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn contains_wildcard(pattern: &str) -> bool {
