@@ -70,7 +70,7 @@ each side while the link is down.
   |---|---|---|---|
   | 5 s | 51 ms | 25 ms | 48 ms |
   | 30 s (x3) | 24.7 s / 29.4 s / 29.4 s | 24.9 s / 29.4 s / 29.5 s | **0.52 s / 0.54 s / 0.25 s** |
-  | 75 s | 34.6 s | 34.7 s | **0.48 s / 0.52 s** |
+  | 75 s (x2) | 34.6 s / 34.6 s | 34.7 s / 34.4 s | **0.48 s / 0.52 s** |
 
   Re-applying an identical config does nothing. Removing the sources and adding them back makes the
   server rebuild the source consumers immediately. It resumes from where each source left off, and
