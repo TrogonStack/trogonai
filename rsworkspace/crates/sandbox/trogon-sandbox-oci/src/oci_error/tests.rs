@@ -89,6 +89,21 @@ fn a_registry_that_may_answer_later_is_unavailable_and_any_other_status_is_a_rej
 }
 
 #[test]
+fn a_bare_status_maps_like_a_server_error() {
+    let status = |code| OciError::from_status(code, format!("HTTP {code}"));
+    assert!(matches!(status(404), OciError::NotFound(_)));
+    for code in [401, 403] {
+        assert!(matches!(status(code), OciError::Unauthorized(_)), "HTTP {code}");
+    }
+    for code in [408, 429, 500, 503] {
+        assert!(matches!(status(code), OciError::Unavailable(_)), "HTTP {code}");
+    }
+    for code in [400, 405, 409] {
+        assert!(matches!(status(code), OciError::RegistryRejected(_)), "HTTP {code}");
+    }
+}
+
+#[test]
 fn a_rate_limit_with_an_error_body_is_unavailable() -> Result<(), serde_json::Error> {
     let envelope = |code: &str| -> Result<OciDistributionError, serde_json::Error> {
         Ok(OciDistributionError::RegistryError {
