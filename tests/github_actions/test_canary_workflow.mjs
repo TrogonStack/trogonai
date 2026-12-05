@@ -68,7 +68,8 @@ test('only the canary mark job writes the publication status, after publish succ
     mark.steps.at(-1).run,
     'mise run --skip-tools github:workflows:canary-container-images:mark-canary-published',
   );
-  assert.equal(mark.steps.at(-1).env.GITHUB_SHA, '${{ needs.resolve.outputs.sha }}');
+  assert.equal(mark.steps.at(-1).env.CANARY_SHA, '${{ needs.resolve.outputs.sha }}');
+  assert.equal(mark.steps.at(-1).env.GITHUB_SHA, undefined);
 });
 
 test('the reusable publisher is workflow_call only with explicit artifact inputs', () => {
@@ -167,9 +168,12 @@ test('PR preview publishes only PR-scoped tags and chart versions', () => {
   assert.doesNotMatch(JSON.stringify(job.with), /value=canary|0\.0\.0-sha-/);
 });
 
-test('PR preview has per-PR cancellation, no run steps, and no statuses permission', () => {
-  assert.equal(preview.concurrency.group, 'pr-preview-container-images-${{ github.event.pull_request.number }}');
-  assert.equal(preview.concurrency['cancel-in-progress'], true);
+test('PR preview scopes cancellation to the eligible job, with no run steps or statuses permission', () => {
+  assert.equal(preview.concurrency, undefined);
+  assert.deepEqual(preview.jobs.preview.concurrency, {
+    group: 'pr-preview-container-images-${{ github.event.pull_request.number }}',
+    'cancel-in-progress': true,
+  });
   assert.equal(preview.permissions.statuses, undefined);
   assert.deepEqual(preview.jobs.preview.permissions, {
     actions: 'write',

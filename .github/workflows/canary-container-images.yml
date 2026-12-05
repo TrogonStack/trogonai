@@ -89,7 +89,7 @@ jobs:
 
       - name: Mark the resolved main commit as published
         env:
-          GITHUB_SHA: ${{ needs.resolve.outputs.sha }}
+          CANARY_SHA: ${{ needs.resolve.outputs.sha }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

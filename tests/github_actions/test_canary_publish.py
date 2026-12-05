@@ -65,7 +65,7 @@ with open(os.environ["GH_CALLS"], "a") as calls:
 assert args[0] == "api", args
 assert os.environ.get("GITHUB_TOKEN"), "gh did not receive GITHUB_TOKEN"
 assert args[args.index("--method") + 1] == "POST", args
-assert "repos/example/project/statuses/" + os.environ["GITHUB_SHA"] in args, args
+assert "repos/example/project/statuses/" + os.environ["CANARY_SHA"] in args, args
 for field in (
     "state=success",
     "context=canary/published",
@@ -105,6 +105,7 @@ class CanaryTaskTestCase(unittest.TestCase):
             GITHUB_OUTPUT=str(self.output),
             GITHUB_REF="refs/heads/main",
             GITHUB_SHA=MAIN_SHA,
+            CANARY_SHA=MAIN_SHA,
             GITHUB_TOKEN="non-secret-test-fixture",
             GITHUB_REPOSITORY="example/project",
             TARGET_URL=TARGET_URL,
@@ -262,6 +263,7 @@ class MarkCanaryPublishedTests(CanaryTaskTestCase):
         self,
         *,
         sha=MAIN_SHA,
+        run_sha=MAIN_SHA,
         target_url=TARGET_URL,
         gh_failure=False,
         drop_env=(),
@@ -269,7 +271,8 @@ class MarkCanaryPublishedTests(CanaryTaskTestCase):
         self.install_fake_gh(FAKE_GH_MARK)
         self.calls.unlink(missing_ok=True)
         env = self.task_env(
-            GITHUB_SHA=sha,
+            GITHUB_SHA=run_sha,
+            CANARY_SHA=sha,
             TARGET_URL=target_url,
             TEST_GH_FAILURE=str(gh_failure).lower(),
         )
@@ -278,12 +281,13 @@ class MarkCanaryPublishedTests(CanaryTaskTestCase):
         return self.run_task(MARK_TASK, env)
 
     def test_creates_success_status_for_the_exact_sha(self):
-        result = self.run_mark()
+        result = self.run_mark(sha=RESOLVED_SHA, run_sha=MAIN_SHA)
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.recorded_calls()
         self.assertEqual(len(calls), 1)
         args = calls[0]
-        self.assertIn(f"repos/example/project/statuses/{MAIN_SHA}", args)
+        self.assertIn(f"repos/example/project/statuses/{RESOLVED_SHA}", args)
+        self.assertNotIn(f"repos/example/project/statuses/{MAIN_SHA}", args)
         self.assertIn("state=success", args)
         self.assertIn("context=canary/published", args)
         self.assertIn(f"target_url={TARGET_URL}", args)
@@ -301,7 +305,7 @@ class MarkCanaryPublishedTests(CanaryTaskTestCase):
 
     def test_missing_required_environment_fails_before_github_is_called(self):
         for name in (
-            "GITHUB_SHA",
+            "CANARY_SHA",
             "GITHUB_TOKEN",
             "GITHUB_REPOSITORY",
             "TARGET_URL",
