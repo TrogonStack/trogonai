@@ -1,0 +1,67 @@
+# transport-spikes
+
+Barebones spikes that try three transport ideas side by side, so we can see what each feels like
+before anything is designed:
+
+1. **Embedded NATS + leaf node** (`leaf_offline`): Rust manages `nats-server` child processes
+   (the idea behind `embedded-nats.rs`). The hub is killed and restarted.
+2. **loro over NATS** (`loro_over_nats`): CRDT deltas carried on a JetStream subject.
+   A partition, a merge, and a late joiner that replays the stream.
+3. **iroh vs NATS** (`iroh_vs_nats`): the same echo RPC over NATS (1 server, and leaf -> hub)
+   and over a direct iroh QUIC connection.
+
+This is a standalone Cargo workspace, not part of `rsworkspace`.
+
+## Run
+
+Needs a `nats-server` binary (results below used v2.14.2, the version in
+`devops/docker/compose/sandbox`).
+
+```sh
+export NATS_SERVER_BIN=/path/to/nats-server     # or put nats-server on PATH
+cargo run --release --bin leaf_offline
+cargo run --release --bin loro_over_nats
+cargo run --release --bin iroh_vs_nats
+# SPIKE_LOG_DIR=/some/dir keeps each server's debug log
+```
+
+## What we saw (Linux container, loopback, 2026-12-05)
+
+### 1. Embedded hub + leaf
+
+- Starting hub + leaf as two child processes: about 110 ms.
+- After the hub is SIGKILLed, the leaf keeps answering request/reply. It also acks 10 JetStream
+  writes in about 2 ms, and `Nats-Msg-Id` dedupe still works.
+- **Gotcha:** after the hub restarts, its `sources` catch-up from the leaf is sometimes fast
+  (about 110–160 ms) and sometimes takes **about 40 s**. The hub retries creating its source
+  consumer right away, before the leaf (redialing every 1 s) has reconnected. The debug log shows
+  no source traffic until its next backoff retry. This happened in 8 of 11 runs. Anyone
+  embedding this needs to plan for it, e.g. trigger a source re-sync on leaf reconnect, or mirror
+  from the leaf side.
+- Not yet tried: the more common case, where the hub stays up and the *leaf* loses its network
+  or restarts.
+
+### 2. loro over NATS
+
+```
+partition:   A "Hello world"        B "Big Hello!"
+reconnect:   A "Big Hello world!"   B "Big Hello world!"   (deltas: 90 B / 102 B)
+late joiner: C replays 3 deltas -> "Big Hello world!"  (snapshot would be 352 B)
+KV CAS:      A ok rev 2;  B Err(WrongLastRevision)
+```
+
+The CRDT merges both offline edits with no extra code. KV CAS picks one winner instead, and the
+loser has to redo its edit. JetStream works fine as a dumb, durable, replayable log of deltas.
+
+### 3. Echo RPC, 64 bytes, sequential, n=3000
+
+| path | p50 | p99 |
+|---|---|---|
+| NATS, 1 embedded server | ~170 µs | ~300 µs |
+| NATS, leaf -> hub (2 hops) | ~270 µs | ~400 µs |
+| iroh, direct QUIC (relay off) | ~95 µs | ~145 µs |
+
+Connection setup: NATS about 1.6 ms, iroh connect + handshake about 2.3 ms. On loopback, a
+direct link is about 2x faster than going through a broker. On real networks the gap is mostly
+whatever extra round trip the broker adds. iroh gives you none of what NATS adds on top:
+subjects, queue groups, durability, acks, auth.
