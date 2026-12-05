@@ -3,11 +3,15 @@
 set -euo pipefail
 
 mkdir -p "${RUNNER_TEMP:?}/bazel-profiles"
+# The build event file and console copy feed ci-bazel:cache-report.
+health="$RUNNER_TEMP/bazel-cache-health"
+mkdir -p "$health"
 
 # --keep_going so one target's findings do not hide the findings of all others.
-exec bazel build \
+bazel build \
   --config=ci \
   --config=lint \
   --keep_going \
   --profile="$RUNNER_TEMP/bazel-profiles/lint.profile.gz" \
-  //...
+  --build_event_json_file="$health/lint.bep.json" \
+  //... 2>&1 | tee "$health/lint.log"
