@@ -30,6 +30,8 @@ pub struct ServerSpec {
     pub domain: Option<String>,
     /// Accept leaf node connections on this port (this server is the hub).
     pub leaf_listen: Option<u16>,
+    /// Address the hub advertises to leaves (e.g. a proxy or load balancer in front of it).
+    pub leaf_advertise: Option<u16>,
     /// Connect as a leaf node to a hub on this port.
     pub leaf_remote: Option<u16>,
 }
@@ -42,6 +44,7 @@ impl ServerSpec {
             store_dir: store_root.join(name),
             domain: None,
             leaf_listen: None,
+            leaf_advertise: None,
             leaf_remote: None,
         }
     }
@@ -58,7 +61,12 @@ impl ServerSpec {
         }
         cfg += "}\n";
         if let Some(p) = self.leaf_listen {
-            cfg += &format!("leafnodes {{\n  listen: 127.0.0.1:{p}\n}}\n");
+            cfg += &format!("leafnodes {{\n  listen: 127.0.0.1:{p}\n");
+            // Without this, leaves learn the real listen address and bypass a proxy or load balancer.
+            if let Some(a) = self.leaf_advertise {
+                cfg += &format!("  advertise: 127.0.0.1:{a}\n");
+            }
+            cfg += "}\n";
         }
         if let Some(p) = self.leaf_remote {
             cfg += &format!(
@@ -135,4 +143,48 @@ pub fn percentiles(mut samples: Vec<Duration>) -> String {
         samples[samples.len() - 1],
         samples.len()
     )
+}
+
+/// A TCP proxy that can be cut and restored, to simulate the network between a leaf and its hub.
+/// While cut, it drops existing connections and refuses new ones (accepts, then closes).
+pub struct Link {
+    pub port: u16,
+    up: tokio::sync::watch::Sender<bool>,
+}
+
+impl Link {
+    pub async fn start(target_port: u16) -> Result<Self> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let (up, _) = tokio::sync::watch::channel(true);
+        let tx = up.clone();
+        tokio::spawn(async move {
+            while let Ok((mut inbound, _)) = listener.accept().await {
+                let mut rx = tx.subscribe();
+                if !*rx.borrow() {
+                    continue; // dropped = closed
+                }
+                tokio::spawn(async move {
+                    let Ok(mut outbound) =
+                        tokio::net::TcpStream::connect(("127.0.0.1", target_port)).await
+                    else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound) => {}
+                        _ = rx.wait_for(|up| !*up) => {}
+                    }
+                });
+            }
+        });
+        Ok(Self { port, up })
+    }
+
+    pub fn cut(&self) {
+        self.up.send_replace(false);
+    }
+
+    pub fn restore(&self) {
+        self.up.send_replace(true);
+    }
 }
