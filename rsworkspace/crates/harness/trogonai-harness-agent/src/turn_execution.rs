@@ -1824,6 +1824,19 @@ async fn run_step_loop(
                     .await?;
                     break 'step StepFlow::Over;
                 }
+                SilentStepEnding::LastWordAskedAgain(last_word) => {
+                    trace_event!(
+                        seams.tracer,
+                        AGENT_TRACE_SCOPE,
+                        "last_word_asked_again",
+                        context,
+                        "last_word={last_word:?}"
+                    );
+                    // The empty reply is not kept: some providers refuse an
+                    // assistant message with neither text nor tool calls.
+                    suffix.append_user_continuation(crate::constants::REPORT_DUE_SILENT_RETRY);
+                    break 'step StepFlow::Again;
+                }
                 SilentStepEnding::AsksForAnAccount => {
                     let silent_steps = state.silent_steps.run();
                     trace_log!(

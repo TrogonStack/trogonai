@@ -422,13 +422,15 @@ pub fn answer_so_far<'a>(streamed_text: &'a str, answer: &'a ProviderCompletion)
 
 /// What a step that asked for no tools does with itself.
 ///
-/// Both are about a step that said nothing, and both are asked before the turn is allowed to
-/// end on it, so they are answered together here.
+/// Each is about a step that said nothing, and is settled before the turn is allowed to end on
+/// it, so they are answered together here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SilentStepEnding {
     /// A last word said nothing, which ends the turn on that last word's
     /// fallback: the block for recovery, the step limit for a wrap-up.
     LastWordFellThrough(LastWord),
+    /// A last word said nothing, and is asked for once more.
+    LastWordAskedAgain(LastWord),
     /// The model is asked to say what it did, because it has not said in a while.
     AsksForAnAccount,
     /// The turn ends on what the model wrote.
@@ -438,13 +440,18 @@ pub enum SilentStepEnding {
 impl SilentStepEnding {
     /// What this step does, given how far its answer got.
     ///
-    /// Asking for an account spends the ask, so a turn asks at most once.
+    /// Asking for an account, or for a silent last word again, spends that ask, so a turn asks
+    /// each at most once.
     pub fn of(silent: &mut SilentSteps, said: &str, disposition: Disposition, last_word: Option<LastWord>) -> Self {
         let spoke = !said.trim_matches(TRIMMED).is_empty();
         if let Some(last_word) = last_word
             && !spoke
         {
-            return Self::LastWordFellThrough(last_word);
+            return if silent.reasks(last_word) {
+                Self::LastWordAskedAgain(last_word)
+            } else {
+                Self::LastWordFellThrough(last_word)
+            };
         }
         if silent.asks_for_a_summary(disposition == Disposition::Completed, spoke) {
             return Self::AsksForAnAccount;

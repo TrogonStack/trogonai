@@ -616,6 +616,30 @@ fn recoverys_last_word_that_said_something_is_the_answer_the_turn_ends_on() {
 }
 
 #[test]
+fn a_due_report_that_said_nothing_is_asked_for_once_more_and_only_once() {
+    let mut silent = SilentSteps::new();
+
+    assert_eq!(
+        SilentStepEnding::of(&mut silent, "", Disposition::Completed, Some(LastWord::ReportDue)),
+        SilentStepEnding::LastWordAskedAgain(LastWord::ReportDue)
+    );
+    assert_eq!(
+        SilentStepEnding::of(&mut silent, "", Disposition::Completed, Some(LastWord::ReportDue)),
+        SilentStepEnding::LastWordFellThrough(LastWord::ReportDue)
+    );
+}
+
+#[test]
+fn a_wrap_up_that_said_nothing_is_not_asked_again() {
+    let mut silent = SilentSteps::new();
+
+    assert_eq!(
+        SilentStepEnding::of(&mut silent, "", Disposition::Completed, Some(LastWord::StepLimitWrapUp)),
+        SilentStepEnding::LastWordFellThrough(LastWord::StepLimitWrapUp)
+    );
+}
+
+#[test]
 fn a_model_that_worked_in_silence_is_asked_what_it_did_once() {
     let mut silent = SilentSteps::new();
     silent.stepped(false);
