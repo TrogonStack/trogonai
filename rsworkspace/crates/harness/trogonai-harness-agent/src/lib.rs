@@ -185,8 +185,8 @@ pub use lifecycle::{
 pub use loop_::{Agent, AgentError, AgentEvent, TurnLimit, TurnReport};
 pub use recovery::{
     AttemptState, ContinuationProbe, ContinuationProbeOutcome, Decision, Delivery, Evidence, FailureCause,
-    MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, OutputEvidence, PAUSE_RETRY_AFTER, RequiredAction, RetryPacing, Strategy,
-    ToolEvidence, decide, exact_continuation_overlap, probe_continuation_extension, retry_delay,
+    MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, OutputEvidence, PAUSE_RETRY_AFTER, RATE_LIMIT_WAIT_WINDOW, RequiredAction,
+    RetryPacing, Strategy, ToolEvidence, decide, exact_continuation_overlap, probe_continuation_extension, retry_delay,
     should_disable_fast_route,
 };
 pub use render_metrics::{Event as RenderEvent, Kind as RenderKind, RING_CAPACITY, RenderTrace};
