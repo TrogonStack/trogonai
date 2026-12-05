@@ -11,6 +11,7 @@ use testcontainers_modules::testcontainers::{
     bollard::{
         Docker,
         container::LogOutput,
+        errors::Error as BollardError,
         models::ContainerInspectResponse,
         query_parameters::{InspectContainerOptionsBuilder, LogsOptionsBuilder},
     },
@@ -109,6 +110,8 @@ impl FixtureDiagnostics {
                 self.record(FixtureObservation::StartupResult {
                     startup_result: startup_error(&error),
                     client_phase: "connection_not_attempted",
+                    client_operation: client_operation(&error),
+                    docker_status: docker_status(&error),
                 });
                 panic!("start NATS testcontainer failed; retained diagnostics follow");
             }
@@ -400,6 +403,42 @@ impl Drop for StartupEvidence<'_> {
                 self.diagnostics.report()
             );
         }
+    }
+}
+
+fn client_operation(error: &TestcontainersError) -> Option<&'static str> {
+    let TestcontainersError::Client(client) = error else {
+        return None;
+    };
+    Some(match client {
+        ClientError::Init(_) => "init",
+        ClientError::PullImage { .. } => "pull_image",
+        ClientError::CreateContainer(_) => "create_container",
+        ClientError::StartContainer(_) => "start_container",
+        ClientError::InspectContainer(_) => "inspect_container",
+        ClientError::ListContainers(_) => "list_containers",
+        ClientError::RemoveContainer(_) => "remove_container",
+        _ => "other",
+    })
+}
+
+fn docker_status(error: &TestcontainersError) -> Option<i64> {
+    let TestcontainersError::Client(client) = error else {
+        return None;
+    };
+    let source = match client {
+        ClientError::Init(source)
+        | ClientError::PullImage { err: source, .. }
+        | ClientError::CreateContainer(source)
+        | ClientError::StartContainer(source)
+        | ClientError::InspectContainer(source)
+        | ClientError::ListContainers(source)
+        | ClientError::RemoveContainer(source) => source,
+        _ => return None,
+    };
+    match source {
+        BollardError::DockerResponseServerError { status_code, .. } => Some(i64::from(*status_code)),
+        _ => None,
     }
 }
 
