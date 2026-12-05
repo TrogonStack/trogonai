@@ -74,10 +74,12 @@ impl Peer {
             self.seen_seq += 1;
             let m = s.get_raw_message(self.seen_seq).await?;
             self.doc.import(&m.payload)?;
+            // Whatever is in the stream counts as pushed, ours or not. Local edits not
+            // published yet stay outside `pushed`, so the next push still sends them.
+            let meta = LoroDoc::decode_import_blob_meta(&m.payload, false)?;
+            self.pushed.merge(&meta.partial_end_vv);
             n += 1;
         }
-        // Our own deltas come back too. Mark what we now hold as already pushed.
-        self.pushed = self.doc.oplog_vv();
         Ok(n)
     }
 
@@ -134,7 +136,19 @@ async fn main() -> Result<()> {
         snap.len()
     );
 
-    println!("\n5. contrast: the same concurrent write against KV with CAS");
+    println!("\n5. edit, then pull *before* pushing: the edit must still go out");
+    b.append(" (B)")?;
+    b.pull().await?; // nothing new in the stream, but must not mark B's edit as pushed
+    let nb = b.push().await?;
+    a.pull().await?;
+    a.show();
+    b.show();
+    println!(
+        "    B pushed {nb} B after pulling; converged: {}",
+        a.text() == b.text()
+    );
+
+    println!("\n6. contrast: the same concurrent write against KV with CAS");
     let store = js
         .create_key_value(kv::Config {
             bucket: "NOTES".into(),

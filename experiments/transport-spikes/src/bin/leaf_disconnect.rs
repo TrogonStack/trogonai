@@ -71,28 +71,38 @@ enum Kick {
     Toggle,
 }
 
-async fn kick(js: &jetstream::Context, name: &str, mode: Kick) -> Result<()> {
-    let mut s = js.get_stream(name).await?;
-    let cfg = s.info().await?.config.clone();
+static FAIL_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Apply a kick from the stream's *desired* config. Using the desired config, not whatever the
+/// server holds now, means a retry after a half-done toggle (sources cleared, restore failed)
+/// puts the sources back instead of re-reading the empty list.
+async fn kick(js: &jetstream::Context, desired: &Config, mode: Kick) -> Result<()> {
     match mode {
         Kick::None => {}
         Kick::Same => {
-            js.update_stream(cfg).await?;
+            js.update_stream(desired.clone()).await?;
         }
         Kick::Toggle => {
-            let mut bare = cfg.clone();
+            let mut bare = desired.clone();
             bare.sources = Some(vec![]);
             js.update_stream(bare).await?;
-            js.update_stream(cfg).await?;
+            // KICK_FAIL_ONCE=1 fails the first toggle right after clearing the sources,
+            // to exercise the half-done case the retry has to recover from.
+            if FAIL_ONCE.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                anyhow::bail!("injected failure after clearing sources");
+            }
+            js.update_stream(desired.clone()).await?;
         }
     }
     Ok(())
 }
 
 /// Runs on the leaf side, which is where an embedded manager lives.
+/// `desired` is each sourced stream's intended config: (domain context, config).
 fn spawn_watcher(
     leaf_c: async_nats::Client,
     mode: Kick,
+    desired: Vec<(bool, Config)>,
     kicked: tokio::sync::mpsc::UnboundedSender<Instant>,
 ) {
     if mode == Kick::None {
@@ -101,17 +111,26 @@ fn spawn_watcher(
     let hub_js = jetstream::with_domain(leaf_c.clone(), "hub");
     let leaf_js = jetstream::new(leaf_c);
     tokio::spawn(async move {
-        let mut was_up = true;
+        // Start "down" so a cold start also gets a kick on the first successful probe.
+        let mut was_up = false;
         loop {
             let up = matches!(
                 tokio::time::timeout(Duration::from_millis(300), hub_js.query_account()).await,
                 Ok(Ok(_))
             );
             if up && !was_up {
-                let a = kick(&hub_js, "HUB_EVENTS", mode).await;
-                let b = kick(&leaf_js, "LEAF_CMDS", mode).await;
-                if let Err(e) = a.and(b) {
-                    eprintln!("  kick failed: {e}");
+                let mut ok = true;
+                for (on_hub, cfg) in &desired {
+                    let js = if *on_hub { &hub_js } else { &leaf_js };
+                    if let Err(e) = kick(js, cfg, mode).await {
+                        eprintln!("  kick {} failed, will retry: {e}", cfg.name);
+                        ok = false;
+                    }
+                }
+                if !ok {
+                    // Stay "down" so the next probe tries the whole kick again.
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    continue;
                 }
                 let _ = kicked.send(Instant::now());
             }
@@ -210,15 +229,29 @@ async fn main() -> Result<()> {
         Ok("same") => Kick::Same,
         _ => Kick::Toggle,
     };
+    if std::env::var("KICK_FAIL_ONCE").is_ok() {
+        // Arm it after the cold-start kick, so it hits the first reconnect.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     let (kick_tx, mut kick_rx) = tokio::sync::mpsc::unbounded_channel();
-    spawn_watcher(leaf_c.clone(), mode, kick_tx);
+    let desired = vec![
+        (true, sourced("HUB_EVENTS", "EVENTS", "leaf")),
+        (false, sourced("LEAF_CMDS", "CMDS", "hub")),
+    ];
+    spawn_watcher(leaf_c.clone(), mode, desired, kick_tx);
     println!("reconnect fix: KICK={mode:?}\n");
 
     println!(
         "outage | during cut: leaf local req / hub->leaf req | writes acked | reconnect | kicked at | leaf->hub caught up | hub->leaf caught up | exact"
     );
     let mut n = 5u32;
+    if std::env::var("KICK_FAIL_ONCE").is_ok() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        FAIL_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     for secs in outages {
+        // Drop kicks from earlier (the cold-start kick, or a late one) so this row only reports its own.
+        while kick_rx.try_recv().is_ok() {}
         link.cut();
         let cut_at = Instant::now();
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -272,11 +305,10 @@ async fn main() -> Result<()> {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let mut kicked = None;
-        if mode != Kick::None {
-            if let Ok(Some(at)) = tokio::time::timeout(Duration::from_secs(3), kick_rx.recv()).await
-            {
-                kicked = Some(at.saturating_duration_since(t0));
-            }
+        if mode != Kick::None
+            && let Ok(Some(at)) = tokio::time::timeout(Duration::from_secs(3), kick_rx.recv()).await
+        {
+            kicked = Some(at.saturating_duration_since(t0));
         }
         while let Ok(at) = kick_rx.try_recv() {
             kicked = Some(at.saturating_duration_since(t0));
