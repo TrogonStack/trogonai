@@ -331,7 +331,9 @@ fn direct_git_inspection_of_a_poisoned_repository_runs_none_of_its_programs() {
 /// A git for a fixture, kept away from any repository the test was started in.
 ///
 /// A caller that set `GIT_DIR`, `GIT_INDEX_FILE` and the like would otherwise
-/// have the fixture's `add` and `commit` land in its own repository.
+/// have the fixture's `add` and `commit` land in its own repository, and one
+/// that set `GIT_CONFIG` would have the fixture's `git config` write to that
+/// file instead of the fixture's own.
 fn fixture_git(git: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(git);
     for variable in [
@@ -343,6 +345,7 @@ fn fixture_git(git: &Path) -> std::process::Command {
         "GIT_COMMON_DIR",
         "GIT_NAMESPACE",
         "GIT_CEILING_DIRECTORIES",
+        "GIT_CONFIG",
         "GIT_CONFIG_PARAMETERS",
         "GIT_CONFIG_COUNT",
     ] {
