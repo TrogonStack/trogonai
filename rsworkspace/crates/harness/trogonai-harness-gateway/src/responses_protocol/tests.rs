@@ -52,6 +52,41 @@ fn a_tool_result_is_written_as_function_call_output() {
     assert!(encoded.contains("\"call_id\":\"q-call-view\""));
 }
 
+#[test]
+fn user_text_after_a_tool_result_is_its_own_item_and_the_output_keeps_its_own_text() {
+    let messages = vec![
+        Message::user("read the notes"),
+        Message::assistant(
+            None,
+            vec![ToolCall::local(
+                ToolCallId::new("notes").expect("id"),
+                ToolName::new("read_file").expect("name"),
+                "{}".to_owned(),
+            )],
+        ),
+        Message::tool_result(
+            ToolCallId::new("notes").expect("id"),
+            ToolName::new("read_file").expect("name"),
+            "three lines of notes",
+            ToolStatus::Success,
+        ),
+        Message::user("the stream was interrupted"),
+    ];
+
+    let input = write_input(&messages, ReplayLimits::default()).expect("input");
+    let items = input.as_array().expect("items");
+
+    assert_eq!(items.len(), 4);
+    assert_eq!(
+        items[2],
+        json!({"type": "function_call_output", "call_id": "notes", "output": "three lines of notes"})
+    );
+    assert_eq!(
+        items[3],
+        json!({"role": "user", "content": [{"type": "input_text", "text": "the stream was interrupted"}]})
+    );
+}
+
 /// Every executed tool carries result memory, even when it produced no image. Treating the
 /// presence of that metadata as an unsupported message made the first follow-up after any
 /// Codex or Grok tool call fail before a request reached the provider.
