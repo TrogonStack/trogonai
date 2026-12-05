@@ -215,6 +215,19 @@ fn a_report_due_notice_names_each_file_the_turn_changed_once() {
 }
 
 #[test]
+fn a_report_due_notice_names_only_the_copy_it_made() {
+    let files = [evidence("calq/template.py", FileEvidenceAction::Copy).moved_to("calq/runtime.py")];
+
+    assert_eq!(
+        report_due_notice(&files),
+        format!(
+            "{} Files it changed: calq/runtime.py.",
+            crate::constants::REPORT_DUE_FALLBACK
+        )
+    );
+}
+
+#[test]
 fn a_report_due_notice_with_no_changes_is_the_plain_fallback() {
     let files = [evidence("SPEC.md", FileEvidenceAction::Read)];
 

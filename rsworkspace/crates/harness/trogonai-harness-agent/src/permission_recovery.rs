@@ -9,7 +9,7 @@ use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_contracts::denial_reason;
 use trogonai_harness_permissions::{RootContextError, RootUserContext};
 use trogonai_harness_text::ModelScalar;
-use trogonai_harness_types::execution::FileEvidence;
+use trogonai_harness_types::execution::{FileEvidence, FileEvidenceAction};
 use trogonai_harness_types::{Message, ToolCall, ToolStatus};
 
 use crate::finalization::PromptOutcome;
@@ -98,7 +98,9 @@ pub fn report_due_notice(files: &[FileEvidence]) -> String {
         .iter()
         .filter(|evidence| evidence.status.succeeded() && evidence.action.changes_disk())
     {
-        for path in std::iter::once(evidence.path.as_str()).chain(evidence.new_path.as_deref()) {
+        // A copy leaves its source as it was; only the destination changed.
+        let source = (evidence.action != FileEvidenceAction::Copy).then_some(evidence.path.as_str());
+        for path in source.into_iter().chain(evidence.new_path.as_deref()) {
             if !changed.contains(&path) {
                 changed.push(path);
             }
