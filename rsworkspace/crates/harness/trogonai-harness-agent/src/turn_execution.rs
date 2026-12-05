@@ -120,7 +120,7 @@ fn last_word_notice(last_word: LastWord, config: &RuntimeConfig, clock: &dyn Clo
     if matches!(last_word, LastWord::ReportDue)
         && let Ok(execution) = build_execution_memory(clock, messages)
     {
-        return crate::permission_recovery::report_due_notice(&execution.files);
+        return crate::permission_recovery::report_due_notice(&execution);
     }
     last_word.fallback(&config.steps).notice.to_owned()
 }

@@ -60,15 +60,6 @@ impl FileEvidenceAction {
     pub const fn has_destination(self) -> bool {
         matches!(self, Self::Rename | Self::Copy)
     }
-
-    /// Whether this action changes what is on disk, rather than only looking at it.
-    #[must_use]
-    pub const fn changes_disk(self) -> bool {
-        matches!(
-            self,
-            Self::Write | Self::Edit | Self::Delete | Self::Rename | Self::Copy
-        )
-    }
 }
 
 /// One file a tool call touched, and what it did to it.
