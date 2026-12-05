@@ -7,6 +7,14 @@
 //! Each cycle: cut the link, write on both sides, wait out the outage, restore, then time
 //! (a) the leaf reconnecting, (b) each direction catching up.
 //!
+//! The reconnect fix (prototype): a watcher on the leaf probes the hub's JetStream API
+//! (`$JS.hub.API`) every 250 ms. When it flips from failing to answering, the watcher "kicks"
+//! both sourced streams with a stream update, so the server rebuilds the source consumers now
+//! instead of on its next retry.
+//!   KICK=none    no watcher (stock behaviour)
+//!   KICK=same    re-apply the identical stream config
+//!   KICK=toggle  remove the sources, then add them back (default)
+//!
 //! Usage: leaf_disconnect [outage seconds ...]   (default: 2 10 30 75)
 
 use std::time::{Duration, Instant};
@@ -54,6 +62,63 @@ fn sourced(name: &str, from: &str, domain: &str) -> Config {
         }]),
         ..Default::default()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kick {
+    None,
+    Same,
+    Toggle,
+}
+
+async fn kick(js: &jetstream::Context, name: &str, mode: Kick) -> Result<()> {
+    let mut s = js.get_stream(name).await?;
+    let cfg = s.info().await?.config.clone();
+    match mode {
+        Kick::None => {}
+        Kick::Same => {
+            js.update_stream(cfg).await?;
+        }
+        Kick::Toggle => {
+            let mut bare = cfg.clone();
+            bare.sources = Some(vec![]);
+            js.update_stream(bare).await?;
+            js.update_stream(cfg).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Runs on the leaf side, which is where an embedded manager lives.
+fn spawn_watcher(
+    leaf_c: async_nats::Client,
+    mode: Kick,
+    kicked: tokio::sync::mpsc::UnboundedSender<Instant>,
+) {
+    if mode == Kick::None {
+        return;
+    }
+    let hub_js = jetstream::with_domain(leaf_c.clone(), "hub");
+    let leaf_js = jetstream::new(leaf_c);
+    tokio::spawn(async move {
+        let mut was_up = true;
+        loop {
+            let up = matches!(
+                tokio::time::timeout(Duration::from_millis(300), hub_js.query_account()).await,
+                Ok(Ok(_))
+            );
+            if up && !was_up {
+                let a = kick(&hub_js, "HUB_EVENTS", mode).await;
+                let b = kick(&leaf_js, "LEAF_CMDS", mode).await;
+                if let Err(e) = a.and(b) {
+                    eprintln!("  kick failed: {e}");
+                }
+                let _ = kicked.send(Instant::now());
+            }
+            was_up = up;
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    });
 }
 
 fn fmt(d: Option<Duration>) -> String {
@@ -138,10 +203,19 @@ async fn main() -> Result<()> {
     while count(&hub_js, "HUB_EVENTS").await < 5 || count(&leaf_js, "LEAF_CMDS").await < 5 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    println!("online: both directions replicated in {:?}\n", t.elapsed());
+    println!("online: both directions replicated in {:?}", t.elapsed());
+
+    let mode = match std::env::var("KICK").as_deref() {
+        Ok("none") => Kick::None,
+        Ok("same") => Kick::Same,
+        _ => Kick::Toggle,
+    };
+    let (kick_tx, mut kick_rx) = tokio::sync::mpsc::unbounded_channel();
+    spawn_watcher(leaf_c.clone(), mode, kick_tx);
+    println!("reconnect fix: KICK={mode:?}\n");
 
     println!(
-        "outage | during cut: leaf local req / hub->leaf req | writes acked | reconnect | leaf->hub caught up | hub->leaf caught up"
+        "outage | during cut: leaf local req / hub->leaf req | writes acked | reconnect | kicked at | leaf->hub caught up | hub->leaf caught up | exact"
     );
     let mut n = 5u32;
     for secs in outages {
@@ -197,15 +271,33 @@ async fn main() -> Result<()> {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        let mut kicked = None;
+        if mode != Kick::None {
+            if let Ok(Some(at)) = tokio::time::timeout(Duration::from_secs(3), kick_rx.recv()).await
+            {
+                kicked = Some(at.saturating_duration_since(t0));
+            }
+        }
+        while let Ok(at) = kick_rx.try_recv() {
+            kicked = Some(at.saturating_duration_since(t0));
+        }
+        // Duplicates would show up as more messages than were written.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let exact = count(&hub_js, "HUB_EVENTS").await == n as u64
+            && count(&leaf_js, "LEAF_CMDS").await == n as u64;
         println!(
-            "{:>5}s | {:<5} / {:<14} | 20 in {:>8.2?} | {:>9} | {:>19} | {:>19}",
+            "{:>5}s | {:<5} / {:<14} | 20 in {:>8.2?} | {:>9} | {:>9} | {:>19} | {:>19} | {}",
             secs,
             local_ok,
             remote,
             acked,
             fmt(reconnect),
+            kicked
+                .map(|d| format!("{d:.2?}"))
+                .unwrap_or_else(|| "-".into()),
             fmt(up),
-            fmt(down)
+            fmt(down),
+            exact
         );
     }
     Ok(())
