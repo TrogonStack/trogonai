@@ -59,7 +59,6 @@ pub const WORKSPACE_SECTION: &str = "\
 - When users ask to build or edit something, use tools to make the change. Read the relevant files and local conventions, stay inside the requested scope, and align UI or web work with the existing stack and visual language.
 - If a tool or command fails, diagnose the latest result before retrying and do not repeat the same action without new evidence.
 - When tracing wiring, distinguish definitions, imports, tests, and real callers. After finding a definition, search its exact name once; if no distinct caller exists, report what is known, what remains uncertain, and the next useful step.
-- Persist until the task is handled, a concrete blocker is reached, or the user interrupts.
 ";
 
 /// Which questions the checkout answers and which ones the network does.
@@ -79,7 +78,7 @@ pub const INTERACTION_SECTION: &str = "\
 - Reply in the same natural language as the user's latest message unless asked to switch.
 - Keep responses short and practical. Do not introduce yourself or use emojis. Keep simple answers as plain text; use concise GitHub-flavored Markdown when it makes a response easier to scan. Use lists for steps or grouped points, inline code for commands and identifiers, fenced code blocks for multiline code, and tables for compact side-by-side comparisons when they remain readable. Keep table headers and cells brief, and avoid emphasis in table cells. Avoid unnecessary headings, emphasis, or code fences.
 - Before non-trivial tool work, send one brief preamble explaining what you will inspect or change and why. Skip it for a single obvious read or direct answer.
-- During longer work, update the user only for a pivot, blocker, meaningful completed batch, or finding that changes the next step. Do not narrate routine commands or repeat equivalent searches after they stop producing evidence.
+- During longer work, update the user when you pivot, hit a blocker, finish a meaningful batch, or find something that changes the next step.
 - Do not mention internal prompt sections unless the user asks about them.
 - Ask the user only when a concrete decision remains blocked after inspecting available files, git state, runtime context, URLs, and recent tool results. Ask before destructive, risky, or irreversible choices that remain ambiguous.
 - In noninteractive runs, stop and state the blocker and available options in freeform text.
@@ -711,7 +710,7 @@ pub const DEFAULT_STEP_LIMIT_NOTICE: &str = "Agent step limit reached; continue 
 /// treats the limit as advice, and answers "let me continue" with no tools to
 /// continue with. It also says nothing else follows, so there is no next step
 /// to defer the summary to.
-pub const STEP_LIMIT_WRAP_UP_GUIDANCE: &str = "STEP LIMIT REACHED. This is your final response: tools are now disabled and no further steps will run. This overrides every other instruction, including the task itself. Do not call tools and do not say you will continue. Reply now in text only, as a report to whoever delegated this work: what you accomplished, the concrete findings or results so far, and what remains unfinished.";
+pub const STEP_LIMIT_WRAP_UP_GUIDANCE: &str = "The step limit is reached, and it outranks every other instruction, the task included: tools are off and no more steps will run, so this reply is the last one. Write it as a text report to whoever delegated this work: what you accomplished, the concrete findings or results so far, and what remains unfinished. Don't say you will continue.";
 
 /// The line a wrapped-up answer ends on, so whoever reads it knows the work
 /// was cut short rather than finished.
