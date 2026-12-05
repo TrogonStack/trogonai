@@ -624,14 +624,13 @@ fn terminal_spec(
 ) -> LaunchSpec {
     let mut spec = lease.clone();
     let command: Vec<String> = if cmd.is_empty() {
+        let shell_args: &[&str] = if own_pid_namespace {
+            PID_NAMESPACE_SHELL_ARGS
+        } else {
+            &[]
+        };
         std::iter::once(DEFAULT_SHELL)
-            .chain(
-                own_pid_namespace
-                    .then_some(PID_NAMESPACE_SHELL_ARGS)
-                    .unwrap_or_default()
-                    .iter()
-                    .copied(),
-            )
+            .chain(shell_args.iter().copied())
             .map(str::to_string)
             .collect()
     } else {

@@ -87,8 +87,11 @@ impl Container {
         let docker = Docker::connect_with_local_defaults()?;
         docker.info().await?;
         // The Engine API never pulls on its own, and a fresh daemon starts without the image.
-        trogon_sandbox_providers::DockerEngine::ensure_image(&trogon_sandbox_providers::BollardEngine::connect()?, IMAGE)
-            .await?;
+        trogon_sandbox_providers::DockerEngine::ensure_image(
+            &trogon_sandbox_providers::BollardEngine::connect()?,
+            IMAGE,
+        )
+        .await?;
         let created = docker
             .create_container(
                 Some(

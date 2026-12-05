@@ -40,6 +40,7 @@ use trogon_sandbox_ws_gateway::{
 };
 
 type FileStore = BTreeMap<(String, String), Vec<u8>>;
+type TerminalOutput = (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>);
 
 /// A failure the mock reports for every terminal operation.
 #[derive(Clone, Copy)]
@@ -76,7 +77,7 @@ pub struct MockSandboxBackend {
     terminal_ops: Mutex<Vec<TerminalCall>>,
     open_terminals: Mutex<HashMap<String, LeaseId>>,
     terminal_subscriptions: Mutex<Vec<String>>,
-    terminal_outputs: Mutex<HashMap<String, (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>)>>,
+    terminal_outputs: Mutex<HashMap<String, TerminalOutput>>,
     terminal_unsupported: AtomicBool,
     terminal_exit_held: AtomicBool,
     terminal_close_burst: AtomicBool,
