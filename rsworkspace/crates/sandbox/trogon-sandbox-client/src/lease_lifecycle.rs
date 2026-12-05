@@ -6,7 +6,7 @@ use trogon_sandbox_contract::{
     StopLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse, SuspendRequestLevel, TenantId, WakeLeaseRequest,
     WakeLeaseResponse,
 };
-use trogon_sandbox_protocol::subjects;
+use trogon_sandbox_protocol::{LEASE_DELETE_REPLY_TIMEOUT, subjects};
 
 use crate::constants::{QUICK_VERB_TIMEOUT, SLOW_VERB_TIMEOUT};
 use crate::{ClientError, SandboxClient, TransportError};
@@ -63,7 +63,7 @@ impl SandboxClient {
             operation_id,
         };
         match self
-            .send(&subjects::lease_delete(lease_id), &request, SLOW_VERB_TIMEOUT)
+            .send(&subjects::lease_delete(lease_id), &request, LEASE_DELETE_REPLY_TIMEOUT)
             .await?
         {
             DeleteLeaseResponse::Deleted { .. } => Ok(()),

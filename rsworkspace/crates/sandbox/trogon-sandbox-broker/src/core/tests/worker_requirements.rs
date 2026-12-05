@@ -1,8 +1,8 @@
 use trogon_sandbox_contract::{
     CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy,
     GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget, InjectHosts,
-    IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, SecretBinding, SecretBindingParts,
-    SecretBindings, SecretMode, WorkerId,
+    IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, ResourceRange, SecretBinding,
+    SecretBindingParts, SecretBindings, SecretMode, WorkerId,
 };
 
 use super::*;
@@ -153,6 +153,10 @@ async fn inject_targeted_worker(
     profile.provider = provider;
     profile.isolation.default_tier = IsolationTier::MicroVm;
     profile.isolation.supported_tiers = vec![IsolationTier::MicroVm];
+    if provider == ProviderKind::Celesto {
+        profile.resources.memory_mib = Some(ResourceRange::new(TEST_MEMORY_MIB, TEST_MEMORY_MIB)?);
+        profile.placement.template = Some("ubuntu:24.04".to_owned());
+    }
     let mut heartbeat = worker_heartbeat(worker_id, provider, profile)?;
     heartbeat.dispatch_protocol = trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1;
     heartbeat.supports_lease_epoch = CapabilitySupport::Supported;

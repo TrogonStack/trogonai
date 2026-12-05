@@ -14,7 +14,7 @@ use trogon_sandbox_volumes::VolumeRegion;
 
 use crate::constants::{
     AGENT37_BOOT_TIMEOUT, AGENT37_MAX_LEASES, AGENT37_STATE_DIR, AGENT37_TEMPLATE, CELESTO_MAX_LEASES, CELESTO_SIZE,
-    FLY_BOOT_TIMEOUT, FLY_CPUS, FLY_IMAGE, FLY_MAX_LEASES, FLY_MEMORY_MIB, FLY_REGION, FLY_STATE_DIR,
+    CELESTO_TEMPLATE, FLY_BOOT_TIMEOUT, FLY_CPUS, FLY_IMAGE, FLY_MAX_LEASES, FLY_MEMORY_MIB, FLY_REGION, FLY_STATE_DIR,
     FLY_WARM_POOL_SIZE, HYPERLIGHT_MAX_CONCURRENT_LEASES, HYPERLIGHT_MAX_WARM_SANDBOXES, INSTABOX_BOOT_TIMEOUT,
     INSTABOX_MAX_LEASES, INSTABOX_STATE_DIR, INSTABOX_TEMPLATE, MODAL_APP_NAME, MODAL_MAX_CONCURRENT_LEASES,
     MODAL_PYTHON, MODAL_VOLUME_CREDENTIAL_ID, MODAL_VOLUME_REGION, PROXMOX_BOOT_TIMEOUT, PROXMOX_IMAGE,
@@ -59,7 +59,7 @@ pub fn columns() -> Result<Vec<Column>, MatrixError> {
         Column::new("instabox", instabox_profile()?),
         Column::new(
             "celesto",
-            trogon_sandbox_celesto_worker::capability_profile(CELESTO_SIZE, CELESTO_MAX_LEASES),
+            trogon_sandbox_celesto_worker::capability_profile(CELESTO_SIZE, CELESTO_TEMPLATE, CELESTO_MAX_LEASES),
         ),
         Column::new("proxmox", proxmox_profile()?),
         Column::new(

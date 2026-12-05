@@ -94,6 +94,9 @@ pub(crate) const CELESTO_MAX_LEASES: u32 = 4;
 /// The Celesto worker's default computer size (`--size`).
 pub(crate) const CELESTO_SIZE: CelestoSize = CelestoSize::Micro;
 
+/// The Celesto worker's default template (`--template`).
+pub(crate) const CELESTO_TEMPLATE: &str = "scratch";
+
 /// The fly worker's default lease capacity (`--max-leases`).
 pub(crate) const FLY_MAX_LEASES: usize = 4;
 

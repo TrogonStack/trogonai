@@ -1,3 +1,5 @@
+mod celesto;
+
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 

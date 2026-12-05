@@ -7,7 +7,7 @@ use trogon_sandbox_contract::{
 
 use crate::{CelestoSize, PROVIDER};
 
-pub fn capability_profile(size: CelestoSize, max_leases: u32) -> ProviderCapabilityProfile {
+pub fn capability_profile(size: CelestoSize, template: &str, max_leases: u32) -> ProviderCapabilityProfile {
     let off = CapabilitySupport::Unsupported;
     ProviderCapabilityProfile {
         provider: PROVIDER,
@@ -86,12 +86,30 @@ pub fn capability_profile(size: CelestoSize, max_leases: u32) -> ProviderCapabil
         },
         resources: ResourceCapability {
             vcpu_millis: ResourceRange::new(size.vcpus() * 1000, size.vcpus() * 1000).ok(),
+            memory_mib: ResourceRange::new(size.memory_mib(), size.memory_mib()).ok(),
             disk_mib: ResourceRange::new(size.disk_mib(), size.disk_mib()).ok(),
             ..ResourceCapability::default()
         },
-        placement: PlacementCapability::default(),
+        placement: PlacementCapability {
+            template: Some(template.to_owned()),
+            ..PlacementCapability::default()
+        },
         ingress: IngressCapability {
             max_exposed_ports: Some(0),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_advertises_the_configured_memory_and_template() -> Result<(), Box<dyn std::error::Error>> {
+        let profile = capability_profile(CelestoSize::Small, "scratch", 4);
+
+        assert_eq!(profile.resources.memory_mib, Some(ResourceRange::new(3815, 3815)?));
+        assert_eq!(profile.placement.template.as_deref(), Some("scratch"));
+        Ok(())
     }
 }

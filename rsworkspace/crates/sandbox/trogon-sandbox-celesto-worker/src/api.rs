@@ -3,6 +3,7 @@ use std::time::Duration;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use reqwest::{Client, Method, Response, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
 
 use crate::CelestoConfig;
 
@@ -88,7 +89,7 @@ struct NetworkPolicy {
 }
 
 #[derive(Serialize)]
-struct CreateComputer<'a> {
+pub(crate) struct CreateComputer<'a> {
     size_id: &'static str,
     template_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,6 +147,7 @@ impl ApiError {
 pub(crate) struct CelestoApi {
     client: Client,
     base: String,
+    account_fingerprint: String,
 }
 
 impl CelestoApi {
@@ -161,6 +163,15 @@ impl CelestoApi {
         bearer.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, bearer);
+        let mut account = Sha256::new();
+        account.update(base.as_bytes());
+        account.update([0]);
+        account.update(key.as_bytes());
+        let account_fingerprint = account
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         let client = Client::builder()
             .default_headers(headers)
             .connect_timeout(Duration::from_secs(5))
@@ -168,11 +179,15 @@ impl CelestoApi {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| ApiError::Client)?;
-        Ok(Self { client, base })
+        Ok(Self {
+            client,
+            base,
+            account_fingerprint,
+        })
     }
 
-    pub(crate) async fn create(&self, config: &CelestoConfig, idempotency_key: &str) -> Result<ComputerId, ApiError> {
-        let body = CreateComputer {
+    pub(crate) fn create_request(config: &CelestoConfig) -> CreateComputer<'_> {
+        CreateComputer {
             size_id: config.size.as_str(),
             template_id: &config.template,
             template_version: config.template_version.as_deref(),
@@ -180,7 +195,15 @@ impl CelestoApi {
             network_policy: NetworkPolicy {
                 mode: "open".to_owned(),
             },
-        };
+        }
+    }
+
+    pub(crate) fn account_fingerprint(&self) -> &str {
+        &self.account_fingerprint
+    }
+
+    pub(crate) async fn create(&self, config: &CelestoConfig, idempotency_key: &str) -> Result<ComputerId, ApiError> {
+        let body = Self::create_request(config);
         let response = self
             .client
             .post(&self.base)

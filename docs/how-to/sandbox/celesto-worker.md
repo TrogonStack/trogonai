@@ -165,12 +165,21 @@ first reconciling what ran.
 - The worker waits for the requested state for at most 90 seconds. Stop and
   start are idempotent when the computer is already in the requested state.
 - Cleanup deletes the exact `cmp_...` identity from the persisted provider
-  receipt and waits for Celesto to confirm deletion. An initial not-found
-  response leaves cleanup pending because a credential for a different
-  organization can also hide the computer.
+  receipt and waits for Celesto to confirm deletion. A not-found response
+  confirms cleanup only when the worker has recorded an accepted delete for
+  that computer under the same API credential. Finish pending cleanup before
+  rotating the key when possible.
+- For `sandbox remove <lease-id>`, the gateway waits up to 110 seconds for the
+  broker's reply. If the command times out, check the lease status before
+  retrying because cleanup may still be in progress.
 - Startup and graceful shutdown drain unresolved allocations recorded in the
-  dispatch ledger. Preserve the state directory so cleanup can use those
-  receipts after a restart.
+  dispatch ledger. Startup requires recovery to finish before the worker
+  advertises capacity. Preserve the state directory so cleanup can use its
+  records after a restart.
+- If Celesto may have created a computer but the worker never received its ID,
+  the attempt remains pending for operator reconciliation. Celesto's public
+  API does not document a way to look up a computer by its create key.
+  [Celesto Computers API](https://celesto.ai/docs/cloud/computers.md)
 
 ## Unsupported initial surface
 
@@ -212,23 +221,26 @@ vendor cleanup observation does not replace a TrogonAI cleanup test.
 Run the worker's default tests with:
 
 ```sh
-cargo test -p trogon-sandbox-celesto-worker
+cargo test --manifest-path rsworkspace/Cargo.toml -p trogon-sandbox-celesto-worker
 ```
 
 With a connected Celesto worker and the broker running, use the live provider
 smoke test to verify the Micro tier through signed NATS:
 
 ```sh
+SANDBOX_NATS_URL=nats://127.0.0.1:4222 \
 SANDBOX_SMOKE_PROVIDER=celesto \
 SANDBOX_SMOKE_IMAGE=scratch \
 SANDBOX_SMOKE_MEMORY_MIB=1908 \
 SANDBOX_SMOKE_PERSISTENT=0 \
 SANDBOX_SMOKE_DISK_SUSPEND=1 \
-  cargo test -p trogon-sandbox-client --test provider_stack_smoke -- --ignored
+  cargo test --manifest-path rsworkspace/Cargo.toml -p trogon-sandbox-client \
+  --test provider_stack_smoke -- --ignored
 ```
 
-The test provisions a real Celesto computer. It runs a command, checks that a
-file survives disk suspend and wake, and releases the lease. A separate
+Set `SANDBOX_NATS_URL` to your broker's NATS endpoint if it differs from the
+example. The test provisions a real Celesto computer. It runs a command, checks
+that a file survives disk suspend and wake, and releases the lease. A separate
 gateway smoke test exercised CLI create, exec and remove.
 
 ## Related

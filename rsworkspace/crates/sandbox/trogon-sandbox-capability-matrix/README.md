@@ -111,6 +111,7 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `regions` | - | - | - | - | - | - | - | - | - | - | - | - | - | `iad` | `us` | - | - | - | - | - | - | - |
 | `supports_native_passthrough` | `true` | `false` | `false` | `false` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `true` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `true` |
+| `template` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `scratch` | - | - | - | - | - |
 
 ### `provider`
 
@@ -125,6 +126,8 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 | `disk_mib` | - | - | - | - | - | - | platform-dependent | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 | `disk_mib.max` | - | - | - | - | - | - | platform-dependent | - | - | - | - | - | - | - | - | - | `19074` | - | - | - | - | - |
 | `disk_mib.min` | - | - | - | - | - | - | platform-dependent | - | - | - | - | - | - | - | - | - | `19074` | - | - | - | - | - |
+| `memory_mib.max` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `1908` | - | - | - | - | - |
+| `memory_mib.min` | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - | `1908` | - | - | - | - | - |
 | `reports_usage_gauges` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
 | `vcpu_millis` | - | - | - | - | - | - | platform-dependent | - | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 | `vcpu_millis.max` | - | `8000` | `8000` | - | - | - | platform-dependent | - | - | - | `8000` | - | `8000` | `8000` | `4000` | `32000` | `1000` | `16000` | `32000` | - | - | - |

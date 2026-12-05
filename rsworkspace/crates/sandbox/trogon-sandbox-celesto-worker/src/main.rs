@@ -49,13 +49,14 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("connecting to NATS")?;
     let health = args.observability.health().clone();
-    health.started_with_nats(&client);
+    health.require_nats(&client);
     let shutdown = shutdown_signal()?;
     serve(
         client,
         &key,
         config,
         AuthorityConfig::new(AuthorityMode::from_env(&SystemEnv)?),
+        health.clone(),
         async move {
             shutdown.await;
             health.begin_shutdown();

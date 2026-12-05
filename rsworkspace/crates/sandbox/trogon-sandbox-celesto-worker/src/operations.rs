@@ -10,7 +10,7 @@ use trogon_sandbox_protocol::{
     VerbScope, VerifiedRequest, fit_run_command_response, nats_transfer, unsupported_file_op_response,
 };
 
-use crate::provider::Provider;
+use crate::provider::{Provider, ProviderError};
 
 #[derive(Deserialize)]
 struct LeaseRef {
@@ -45,15 +45,18 @@ pub(crate) async fn handle(client: &Client, provider: &Provider, verified: Verif
                 }
                 _ => encode(&Refusal::Denied(LeaseError::InvalidSpec {
                     reason: "invalid Celesto operation request".to_owned(),
-                })),
+                }))
+                .map(Some),
             }
         }
         _ => encode(&Refusal::Denied(LeaseError::Unauthorized {
             reason: "invalid Celesto operation authority".to_owned(),
-        })),
+        }))
+        .map(Some),
     };
     let response = match response {
-        Ok(response) => response,
+        Ok(Some(response)) => response,
+        Ok(None) => return Ok(()),
         Err(_) => encode(&Refusal::Denied(LeaseError::InvalidSpec {
             reason: "invalid Celesto operation request".to_owned(),
         }))?,
@@ -77,7 +80,7 @@ async fn operation(
     scope: &VerbScope,
     verb: &str,
     payload: &[u8],
-) -> serde_json::Result<Bytes> {
+) -> serde_json::Result<Option<Bytes>> {
     match verb {
         "run_command" => {
             let request: RunCommandRequest = decode(payload)?;
@@ -87,58 +90,120 @@ async fn operation(
                 }
                 Err(error) => RunCommandResponse::Denied(error.denial(lease)),
             };
-            encode(&response)
+            encode(&response).map(Some)
         }
-        "pause" | "resume" => encode(
-            &match provider.set_running(lease, scope, verb == "resume", None).await {
-                Ok(()) => SandboxFreezeResponse::Done,
-                Err(error) => SandboxFreezeResponse::Denied(error.denial(lease)),
-            },
+        "pause" | "resume" => transition_reply(
+            provider.set_running(lease, scope, verb == "resume", None).await,
+            lease,
+            || SandboxFreezeResponse::Done,
+            SandboxFreezeResponse::Denied,
         ),
         "suspend" => {
             let request: SandboxSuspendRequest = decode(payload)?;
             if request.level != SuspendLevel::Disk {
-                return encode(&SandboxSuspendResponse::Unsupported);
+                return encode(&SandboxSuspendResponse::Unsupported).map(Some);
             }
-            encode(&match provider
-                .set_running(lease, scope, false, Some(request.generation))
-                .await
-            {
-                Ok(()) => SandboxSuspendResponse::Done {
+            transition_reply(
+                provider
+                    .set_running(lease, scope, false, Some(request.generation))
+                    .await,
+                lease,
+                || SandboxSuspendResponse::Done {
                     artifact: None,
                     artifact_bytes: None,
                 },
-                Err(error) => SandboxSuspendResponse::Denied(error.denial(lease)),
-            })
+                SandboxSuspendResponse::Denied,
+            )
         }
         "wake" => {
             let request: SandboxWakeRequest = decode(payload)?;
             if request.level != SuspendLevel::Disk || request.artifact.is_some() {
-                return encode(&SandboxWakeResponse::Unsupported);
+                return encode(&SandboxWakeResponse::Unsupported).map(Some);
             }
-            encode(
-                &match provider.set_running(lease, scope, true, Some(request.generation)).await {
-                    Ok(()) => SandboxWakeResponse::Done,
-                    Err(error) => SandboxWakeResponse::Denied(error.denial(lease)),
-                },
+            transition_reply(
+                provider.set_running(lease, scope, true, Some(request.generation)).await,
+                lease,
+                || SandboxWakeResponse::Done,
+                SandboxWakeResponse::Denied,
             )
         }
-        "get_domain" => encode(&GetSandboxDomainResponse::Unsupported),
+        "get_domain" => encode(&GetSandboxDomainResponse::Unsupported).map(Some),
         "file_op" => {
             let request: FileOpRequest = decode(payload)?;
-            encode(&unsupported_file_op_response("celesto", &request.op))
+            encode(&unsupported_file_op_response("celesto", &request.op)).map(Some)
         }
-        "read_file" => encode(&ReadFileResponse::Denied(unsupported())),
-        "write_files" => encode(&WriteFilesResponse::Denied(unsupported())),
+        "read_file" => encode(&ReadFileResponse::Denied(unsupported())).map(Some),
+        "write_files" => encode(&WriteFilesResponse::Denied(unsupported())).map(Some),
         "checkpoint_running" | "snapshot" => encode(&SnapshotExportOutcome::Err(SnapshotExportError::Unsupported {
             message: "Celesto snapshots are unavailable".to_owned(),
-        })),
-        _ => encode(&Refusal::Denied(unsupported())),
+        }))
+        .map(Some),
+        _ => encode(&Refusal::Denied(unsupported())).map(Some),
+    }
+}
+
+fn transition_reply<T: Serialize>(
+    result: Result<(), ProviderError>,
+    lease: &LeaseId,
+    done: impl FnOnce() -> T,
+    denied: impl FnOnce(LeaseError) -> T,
+) -> serde_json::Result<Option<Bytes>> {
+    match result {
+        Ok(()) => encode(&done()).map(Some),
+        Err(error) if error.is_transition_unconfirmed() => Ok(None),
+        Err(error) => encode(&denied(error.denial(lease))).map(Some),
     }
 }
 
 fn unsupported() -> LeaseError {
     LeaseError::InvalidSpec {
         reason: "operation unavailable on Celesto".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmed_and_refused_lifecycle_replies_are_not_pending() -> anyhow::Result<()> {
+        let lease = LeaseId::new("lease-celesto");
+        let confirmed = transition_reply(
+            Ok(()),
+            &lease,
+            || SandboxFreezeResponse::Done,
+            SandboxFreezeResponse::Denied,
+        )?
+        .ok_or_else(|| anyhow::anyhow!("confirmed transition should answer"))?;
+        assert_eq!(
+            serde_json::from_slice::<SandboxFreezeResponse>(&confirmed)?,
+            SandboxFreezeResponse::Done
+        );
+
+        let refused = transition_reply(
+            Err(ProviderError::Rejected("definitely not accepted")),
+            &lease,
+            || SandboxFreezeResponse::Done,
+            SandboxFreezeResponse::Denied,
+        )?
+        .ok_or_else(|| anyhow::anyhow!("definite refusal should answer"))?;
+        assert!(matches!(
+            serde_json::from_slice::<SandboxFreezeResponse>(&refused)?,
+            SandboxFreezeResponse::Denied(LeaseError::InvalidSpec { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn an_accepted_but_unconfirmed_lifecycle_transition_gets_no_reply() -> anyhow::Result<()> {
+        let lease = LeaseId::new("lease-celesto");
+        let pending = transition_reply(
+            Err(ProviderError::TransitionUnconfirmed),
+            &lease,
+            || SandboxFreezeResponse::Done,
+            SandboxFreezeResponse::Denied,
+        )?;
+        assert!(pending.is_none());
+        Ok(())
     }
 }

@@ -21,7 +21,7 @@ async fn delete_lease_succeeds_when_broker_deletes() -> TestResult {
     client.delete_lease(tenant()?, &lease_id()).await?;
     let sent = log.only()?;
     assert_eq!(sent.subject, "sandbox.lease.delete.lease-1");
-    assert_eq!(sent.timeout, Duration::from_secs(30));
+    assert_eq!(sent.timeout, Duration::from_secs(110));
     Ok(())
 }
 
