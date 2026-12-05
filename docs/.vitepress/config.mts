@@ -214,6 +214,7 @@ export default async () => {
                   { text: "Verify an Embedded Session", link: "/how-to/harness/embed-session" },
                   { text: "Run Headless Commands in Docker", link: "/how-to/harness/docker-execution" },
                   { text: "Trust an Extra CA", link: "/how-to/harness/trust-an-extra-ca" },
+                  { text: "Deploy the Harness Skill Dashboard", link: "/how-to/harness/deploy-skill-dashboard" },
                   { text: "Measure Worker Lifetimes", link: "/how-to/harness/measure-worker-lifetimes" },
                   { text: "Run Fuzzing Locally", link: "/how-to/harness/run-fuzzing-locally" },
                   { text: "Turn a Fuzz Crash into a Seed", link: "/how-to/harness/turn-a-fuzz-crash-into-a-seed" },
@@ -238,6 +239,7 @@ export default async () => {
                   { text: "Component Evidence", link: "/reference/harness/component-evidence" },
                   { text: "Component Delivery", link: "/reference/harness/component-delivery" },
                   { text: "Telemetry Export", link: "/reference/harness/telemetry" },
+                  { text: "Harness Skill Metrics", link: "/reference/harness/skill-metrics" },
                   { text: "Fuzzing", link: "/reference/harness/fuzzing" },
                 ],
               },
@@ -245,6 +247,7 @@ export default async () => {
                 text: "Explanation",
                 items: [
                   { text: "Harness Architecture", link: "/architecture/harness" },
+                  { text: "Why Measure Harness Skills", link: "/architecture/harness/skill-metrics-rationale" },
                   { text: "How Fuzzing Works", link: "/architecture/harness/fuzzing" },
                   { text: "Seed-Driven Fuzzing", link: "/architecture/harness/fuzzing-seed-driven-alternative" },
                 ],

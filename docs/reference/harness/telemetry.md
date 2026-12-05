@@ -8,6 +8,9 @@ the machine: no prompts, answers, tool arguments, tool results, instruction
 text or absolute file paths. The one path sent is an instruction file's,
 relative to the workspace (or starting with `~/` under home).
 
+For the product measures, their rationale, and coverage gaps, see
+[Harness skill metrics](/reference/harness/skill-metrics).
+
 ## Turning it on
 
 Exporting needs the switch and a destination:
