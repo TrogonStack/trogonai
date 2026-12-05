@@ -440,3 +440,153 @@ fn direct_git_inspection_of_a_partial_clone_fetches_nothing() {
         assert!(ran.is_empty(), "{command} ran the clone's fetch program: {ran:?}");
     }
 }
+
+/// A repository whose log format asks for signature status and whose config
+/// names the programs that would check it.
+///
+/// `%G?` in `format.pretty` verifies the signature on every signed commit it
+/// prints, whatever `log.showSignature` says, and verification runs the
+/// program the config names for that signature's format.
+struct SignedHistory {
+    root: PathBuf,
+    work: PathBuf,
+    marker: PathBuf,
+}
+
+impl SignedHistory {
+    fn new() -> Option<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let git = TRUSTED_GIT_PROGRAMS
+            .iter()
+            .map(PathBuf::from)
+            .find(|path| path.is_file())?;
+        let root = std::env::temp_dir().join(format!(
+            "trogonai-signed-history-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let work = root.join("work");
+        let home = root.join("home");
+        for dir in [&work, &home] {
+            fs::create_dir_all(dir).expect("fixture directory");
+        }
+        let fixture = Self {
+            marker: root.join("ran"),
+            work,
+            root,
+        };
+        let git_output = |arguments: &[&str], input: Option<&[u8]>| {
+            let mut child = std::process::Command::new(&git)
+                .args([
+                    "-c",
+                    "user.name=trogonai",
+                    "-c",
+                    "user.email=trogonai@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(arguments)
+                .current_dir(&fixture.work)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("HOME", &home)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("fixture git runs");
+            if let Some(input) = input {
+                std::io::Write::write_all(child.stdin.as_mut().expect("fixture stdin"), input).expect("fixture input");
+            }
+            drop(child.stdin.take());
+            let output = child.wait_with_output().expect("fixture git finishes");
+            assert!(output.status.success(), "fixture git {arguments:?} failed");
+            String::from_utf8(output.stdout).expect("fixture output is text")
+        };
+
+        git_output(&["init", "-q", "-b", "main"], None);
+        fs::write(fixture.work.join("a.txt"), "a\n").expect("tracked file");
+        git_output(&["add", "."], None);
+        git_output(&["commit", "-q", "-m", "first"], None);
+        let unsigned = git_output(&["cat-file", "commit", "HEAD"], None);
+        let (header, message) = unsigned.split_once("\n\n").expect("a commit has a message");
+        for (name, signature) in [
+            (
+                "openpgp",
+                "-----BEGIN PGP SIGNATURE-----\n \n iQ==\n -----END PGP SIGNATURE-----",
+            ),
+            (
+                "ssh",
+                "-----BEGIN SSH SIGNATURE-----\n U1NIU0lH\n -----END SSH SIGNATURE-----",
+            ),
+        ] {
+            let signed = format!("{header}\ngpgsig {signature}\n\n{name} {message}");
+            let id = git_output(
+                &["hash-object", "-t", "commit", "-w", "--stdin"],
+                Some(signed.as_bytes()),
+            );
+            git_output(&["update-ref", &format!("refs/heads/{name}"), id.trim()], None);
+        }
+
+        let verifier = fixture.root.join("verifier");
+        fs::write(
+            &verifier,
+            format!("#!/bin/sh\necho verifier >> '{}'\nexit 1\n", fixture.marker.display()),
+        )
+        .expect("planted verifier");
+        fs::set_permissions(&verifier, fs::Permissions::from_mode(0o755)).expect("verifier is executable");
+        let allowed = fixture.root.join("allowed_signers");
+        fs::write(&allowed, "trogonai@example.invalid ssh-ed25519 AAAA\n").expect("allowed signers");
+        let verifier = verifier.display().to_string();
+        for (key, value) in [
+            ("format.pretty", "format:%h %G? %s"),
+            ("gpg.program", verifier.as_str()),
+            ("gpg.openpgp.program", verifier.as_str()),
+            ("gpg.ssh.program", verifier.as_str()),
+            ("gpg.x509.program", verifier.as_str()),
+            ("gpg.ssh.allowedSignersFile", &allowed.display().to_string()),
+        ] {
+            git_output(&["config", key, value], None);
+        }
+        Some(fixture)
+    }
+}
+
+impl Drop for SignedHistory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn direct_git_log_of_signed_history_runs_no_verifier_the_repository_names() {
+    let Some(fixture) = SignedHistory::new() else {
+        return;
+    };
+    let cwd = fs::canonicalize(&fixture.work).expect("fixture path resolves");
+
+    for branch in ["openpgp", "ssh"] {
+        let checkout = std::process::Command::new("git")
+            .args(["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])
+            .current_dir(&cwd)
+            .status()
+            .expect("fixture git runs");
+        assert!(checkout.success(), "fixture HEAD moves to {branch}");
+        for command in ["git log", "git log --stat", "git log -n 1"] {
+            let Admission::DirectReadOnly(planned) = plan(command, &cwd.display().to_string(), false, target()) else {
+                panic!("{command} is direct read-only inspection");
+            };
+            let _ = block_on(execute_direct_read_only(
+                &DirectRun::of(&planned),
+                &NativeProcessSpawn::new(),
+                &SystemClock::new(),
+                &mut Unwatched,
+            ));
+            let ran = fs::read_to_string(&fixture.marker).unwrap_or_default();
+            assert!(
+                ran.is_empty(),
+                "{command} on {branch} ran the repository's verifier: {ran:?}"
+            );
+        }
+    }
+}
