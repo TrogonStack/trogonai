@@ -21,8 +21,9 @@ use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::env::HomeDirectory;
 use trogonai_harness_host::{Command, ParentEnvironment, ProcessError, ProcessOutput, ProcessSpawn};
 use trogonai_harness_host_native::{NativeFileSystem, NativeProcessSpawn, SystemClock};
-use trogonai_harness_permissions::command_effect::{Admission, TargetOs, plan};
+use trogonai_harness_permissions::command_effect::{Admission, EnvironmentProfile, TargetOs, plan};
 use trogonai_harness_tooling::direct_execution::{DirectRun, Unwatched, execute_direct_read_only};
+use trogonai_harness_tooling::environment_for_profile;
 use trogonai_harness_workspace::{
     DiscoveryOptions, FileDiscovery, GitUserConfig, GrepQuery, GrepSearch, RelativePath, Source, TRUSTED_GIT_PROGRAMS,
     TrackedFiles, WorkspaceRoot,
@@ -327,6 +328,29 @@ fn direct_git_inspection_of_a_poisoned_repository_runs_none_of_its_programs() {
     }
 }
 
+/// A git for a fixture, kept away from any repository the test was started in.
+///
+/// A caller that set `GIT_DIR`, `GIT_INDEX_FILE` and the like would otherwise
+/// have the fixture's `add` and `commit` land in its own repository.
+fn fixture_git(git: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(git);
+    for variable in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_NAMESPACE",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ] {
+        command.env_remove(variable);
+    }
+    command
+}
+
 /// A partial clone whose blobs were left on a remote that names its own fetch program.
 ///
 /// Reading a diff stat needs the missing blobs, and git fetches them on demand
@@ -362,7 +386,7 @@ impl PartialClone {
             root,
         };
         let run = |cwd: &Path, arguments: &[&str]| {
-            let status = std::process::Command::new(&git)
+            let status = fixture_git(&git)
                 .args([
                     "-c",
                     "user.name=trogonai",
@@ -451,6 +475,7 @@ struct SignedHistory {
     root: PathBuf,
     work: PathBuf,
     marker: PathBuf,
+    git: PathBuf,
 }
 
 impl SignedHistory {
@@ -472,11 +497,12 @@ impl SignedHistory {
         }
         let fixture = Self {
             marker: root.join("ran"),
+            git: git.clone(),
             work,
             root,
         };
         let git_output = |arguments: &[&str], input: Option<&[u8]>| {
-            let mut child = std::process::Command::new(&git)
+            let mut child = fixture_git(&git)
                 .args([
                     "-c",
                     "user.name=trogonai",
@@ -566,7 +592,9 @@ fn direct_git_log_of_signed_history_runs_no_verifier_the_repository_names() {
     let cwd = fs::canonicalize(&fixture.work).expect("fixture path resolves");
 
     for branch in ["openpgp", "ssh"] {
-        let checkout = std::process::Command::new("git")
+        let checkout = fixture_git(&fixture.git)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .args(["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])
             .current_dir(&cwd)
             .status()
@@ -588,5 +616,43 @@ fn direct_git_log_of_signed_history_runs_no_verifier_the_repository_names() {
                 "{command} on {branch} ran the repository's verifier: {ran:?}"
             );
         }
+    }
+}
+
+#[test]
+fn direct_git_inspection_of_a_partial_clone_fetches_nothing_where_git_ignores_the_lazy_fetch_switch() {
+    let Some(fixture) = PartialClone::new() else {
+        return;
+    };
+    let cwd = fs::canonicalize(&fixture.clone).expect("fixture path resolves");
+    // A git that predates `GIT_NO_LAZY_FETCH` behaves as if it were not set,
+    // so the planned argv is run here with the profile minus that one entry.
+    let environment: Vec<(&str, &str)> = environment_for_profile(EnvironmentProfile::GitReadOnly)
+        .iter()
+        .copied()
+        .filter(|(name, _)| *name != "GIT_NO_LAZY_FETCH")
+        .collect();
+
+    for command in ["git log --stat", "git log --shortstat", "git diff --cached --stat"] {
+        let Admission::DirectReadOnly(planned) = plan(command, &cwd.display().to_string(), false, target()) else {
+            panic!("{command} is direct read-only inspection");
+        };
+        let stage = &planned.stages[0];
+        let git = TRUSTED_GIT_PROGRAMS
+            .iter()
+            .map(PathBuf::from)
+            .find(|path| path.is_file())
+            .expect("the fixture found a trusted git");
+        let _ = std::process::Command::new(git)
+            .args(&stage.argv[1..])
+            .env_clear()
+            .envs(environment.iter().copied())
+            .current_dir(&cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let ran = fs::read_to_string(&fixture.marker).unwrap_or_default();
+        assert!(ran.is_empty(), "{command} ran the clone's fetch program: {ran:?}");
     }
 }

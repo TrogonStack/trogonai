@@ -399,6 +399,8 @@ fn planner_pins_read_only_git_inspection_to_hardened_argv_and_environment() {
             "gpg.ssh.program=/usr/bin/false",
             "-c",
             "gpg.x509.program=/usr/bin/false",
+            "-c",
+            "protocol.allow=never",
             "diff",
             "--no-ext-diff",
             "--no-textconv",
