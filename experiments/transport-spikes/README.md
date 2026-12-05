@@ -20,6 +20,7 @@ Needs a `nats-server` binary (results below used v2.14.2, the version in
 ```sh
 export NATS_SERVER_BIN=/path/to/nats-server     # or put nats-server on PATH
 cargo run --release --bin leaf_offline
+cargo run --release --bin leaf_disconnect -- 2 10 30 75 150   # outage lengths in seconds
 cargo run --release --bin loro_over_nats
 cargo run --release --bin iroh_vs_nats
 # SPIKE_LOG_DIR=/some/dir keeps each server's debug log
@@ -38,8 +39,33 @@ cargo run --release --bin iroh_vs_nats
   no source traffic until its next backoff retry. This happened in 8 of 11 runs. Anyone
   embedding this needs to plan for it, e.g. trigger a source re-sync on leaf reconnect, or mirror
   from the leaf side.
-- Not yet tried: the more common case, where the hub stays up and the *leaf* loses its network
-  or restarts.
+
+### 1b. Leaf network drop, hub stays up (`leaf_disconnect`)
+
+The leaf reaches the hub through a TCP proxy that can be cut. Replication runs both ways: the hub
+sources the leaf's EVENTS, and the leaf sources the hub's CMDS. Each cycle writes 10 messages on
+each side while the link is down.
+
+| outage | leaf reconnect | leaf -> hub caught up | hub -> leaf caught up |
+|---|---|---|---|
+| 2 s | 1.04 s | 1.05 s | 1.05 s |
+| 5 s (x10) | 23–51 ms (one run: 1.05 s) | +1 ms | +2 ms |
+| 10 s | 24 ms | 184 ms | 273 ms |
+| **30 s** | 45 ms | **26.9 s** | **27.0 s** |
+| **75 s** | 91 ms | **35.0 s** | **35.1 s** |
+| 150 s | 184 ms | 389 ms | 344 ms |
+
+- During every cut, the leaf served its own requests and acked 20 writes in about 3–5 ms. Hub ->
+  leaf requests failed fast with `NoResponders` instead of hanging.
+- **Outages of roughly 30 s or more can stall replication for another 25–35 s after the leaf
+  reconnects**, in both directions. The 150 s outage happened to catch up fast. This looks like
+  the same source-consumer retry backoff seen after a hub restart: past some point the source is
+  treated as stalled and is only recreated on its next retry. With one run per length, the
+  exact threshold is unknown.
+- **Gotcha: the leaf goes around a proxy unless the hub advertises the proxy address.** After the
+  first drop, the leaf reconnected straight to the hub's real leafnode port, which it had learned
+  from the hub. `no_advertise: true` did not stop it. `advertise: <proxy addr>` did.
+  Any load balancer or NAT in front of a hub needs this.
 
 ### 2. loro over NATS
 
