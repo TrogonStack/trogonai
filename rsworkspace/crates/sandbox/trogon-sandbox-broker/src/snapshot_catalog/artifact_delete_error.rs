@@ -10,4 +10,9 @@ impl ArtifactDeleteError {
     pub fn may_have_applied(&self) -> bool {
         matches!(self, Self::Registry(trogon_sandbox_oci::OciError::Unanswered(_)))
     }
+
+    /// Whether the delete failed only for now, so trying again later may succeed.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, Self::Registry(error) if error.is_transient())
+    }
 }

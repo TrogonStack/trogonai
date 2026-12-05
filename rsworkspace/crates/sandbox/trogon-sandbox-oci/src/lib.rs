@@ -50,6 +50,7 @@ pub use annotations::Annotations;
 pub use artifact_pull_limits::ArtifactPullLimits;
 pub use artifact_type_label::artifact_type_label;
 pub use client::OciClient;
+pub use constants::MANIFEST_DELETE_TIMEOUT;
 pub use container_pull_limits::ContainerPullLimits;
 pub use docker_config_source::DockerConfigSource;
 pub use image_readiness::ImageReadiness;
