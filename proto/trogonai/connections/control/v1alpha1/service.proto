@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.connections.control.v1alpha1;
 
 import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/connections/control/v1alpha1/grant_provisioning.proto";
 import "trogonai/connections/control/v1alpha1/requests.proto";
 
 // Browser exposure still requires the explicit ADR#0018 gateway allowlist.
@@ -16,6 +17,7 @@ service ConnectionControlService {
   };
 
   rpc StartConnect(StartConnectRequest) returns (StartConnectResponse);
+  rpc ProvisionGrantConnection(ProvisionGrantConnectionRequest) returns (ProvisionGrantConnectionResponse);
   rpc Reconnect(ReconnectRequest) returns (ReconnectResponse);
   rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
   rpc CancelConnect(CancelConnectRequest) returns (CancelConnectResponse);

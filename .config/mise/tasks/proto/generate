@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Generate Buffa Rust protobuf bindings from Buf modules"
-#MISE depends_post=["proto:format:rust"]
+#MISE depends_post=["proto:format:rust", "proto:generate-connector-control-descriptor", "proto:generate-credential-broker-descriptor"]
 
 exec buf generate --template .config/buf/buf.gen.yaml "$@"

@@ -33,6 +33,11 @@ nats.tls_cert (NATS_CERT) = <unset> (from default)
 nats.tls_key (NATS_KEY) = <unset> (from default)
 nats.tls_ca (NATS_CA) = <unset> (from default)
 NATS_TLS_DISABLED = false (from default)
+broker.enabled (TROGON_SECRETS_BROKER_ENABLED) = false (from default)
+broker.acquisition_stream (TROGON_SECRETS_BROKER_ACQUISITION_STREAM) = SECRETS_BROKER_ACQUISITION (from default)
+broker.custody_stream (TROGON_SECRETS_BROKER_CUSTODY_STREAM) = SECRETS_BROKER_CUSTODY (from default)
+broker.restore_nats_url (TROGON_SECRETS_BROKER_RESTORE_NATS_URL) = <unset> (from default)
+broker.restore_nats_creds (TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS) = <unset> (from default)
 openbao.address (OPENBAO_ADDR) = https://openbao.internal:8200 (from environment)
 OPENBAO_TLS_DISABLED = false (from default)
 openbao.mount (OPENBAO_MOUNT) = secret (from environment)
@@ -65,6 +70,13 @@ seed = "file:///run/secrets/fake-nats-seed"
 tls_cert = "/etc/trogon/nats-client.pem"
 tls_key = "/run/secrets/fake-nats-client-key.pem"
 tls_ca = "/etc/trogon/nats-ca.pem"
+
+[broker]
+enabled = false
+acquisition_stream = "BROKER_ACQUISITION"
+custody_stream = "BROKER_CUSTODY"
+restore_nats_url = "nats://restore.internal:4222"
+restore_nats_creds = "/etc/trogon/restore.creds"
 
 [openbao]
 address = "https://openbao.internal:8200"
@@ -102,6 +114,11 @@ nats.tls_cert (NATS_CERT) = /etc/trogon/nats-client.pem (from file)
 nats.tls_key (NATS_KEY) = /run/secrets/fake-nats-client-key.pem (from file)
 nats.tls_ca (NATS_CA) = /etc/trogon/nats-ca.pem (from file)
 NATS_TLS_DISABLED = false (from default)
+broker.enabled (TROGON_SECRETS_BROKER_ENABLED) = false (from file)
+broker.acquisition_stream (TROGON_SECRETS_BROKER_ACQUISITION_STREAM) = BROKER_ACQUISITION (from file)
+broker.custody_stream (TROGON_SECRETS_BROKER_CUSTODY_STREAM) = BROKER_CUSTODY (from file)
+broker.restore_nats_url (TROGON_SECRETS_BROKER_RESTORE_NATS_URL) = nats://restore.internal:4222 (from file)
+broker.restore_nats_creds (TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS) = /etc/trogon/restore.creds (from file)
 openbao.address (OPENBAO_ADDR) = https://openbao.internal:8200 (from file)
 OPENBAO_TLS_DISABLED = false (from default)
 openbao.mount (OPENBAO_MOUNT) = secret (from file)

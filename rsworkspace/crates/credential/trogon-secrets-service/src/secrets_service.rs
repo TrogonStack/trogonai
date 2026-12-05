@@ -5,16 +5,28 @@ use tokio_util::sync::CancellationToken;
 use tracing::info;
 use trogon_audit::{AuditWriter, JetStreamSink, Stamper, WriterConfig};
 use trogon_secret_store::OpenBaoReleaseReader;
+use trogon_std::EpochClock;
 use trogon_std::time::SystemClock;
 use trogon_std::uuid::UuidV7Generator;
 
+use super::account_identity::{AccountIdentityAuthority, AccountIdentityKeys, AccountIdentityProbeSealer};
+use super::authorization_code_custody::{
+    AuthorizationCodeAdmission, AuthorizationCodeEffect, AuthorizationCodeStage, ExchangeStateBinder,
+    NativeCodeExchange, NativeCodeExchangeError, SealedAuthorizationCodeOpener, SealedVerifierOpener,
+};
+use super::broker::ports::{BrokerAdmission, CustodyAdmission, CustodyMaterial, KeyPolicy};
+use super::broker::{BrokerStores, NativeBroker, NativeBrokerPorts};
+use super::broker_nats::{self, BrokerEndpoint, BrokerNatsError};
+use super::capsule::{CapsuleAdmission, CapsuleCipher, CapsuleServer, CapsuleServiceRegistry};
 use super::constants::{
     INVALIDATION_STREAM, NATS_CONNECT_TIMEOUT, OPENBAO_LOGIN_RETRY_INITIAL, OPENBAO_LOGIN_RETRY_MAX,
 };
+use super::custody_startup::NativeCustody;
 use super::login_retry::LoginRetry;
+use super::stage_custody::{StageAuthority, StageMaterial};
 use super::{
-    CredentialRelease, InvalidationPublisher, InvalidationStream, JetStreamCredentialStates, ReleaseServer,
-    ReleaseSources, SecretsServiceError, ServiceConfig, WriterReleaseAudit,
+    AdmissionLimit, CredentialRelease, InvalidationPublisher, InvalidationStream, JetStreamCredentialStates,
+    ReleaseServer, ReleaseSources, SecretsServiceError, ServiceConfig, WriterReleaseAudit, XkeySealer,
 };
 
 /// The secrets service as the binary runs it: the release core wired to the
@@ -62,6 +74,261 @@ impl SecretsService {
     /// listening, or the release endpoint, the invalidation publisher, or the
     /// audit writer stops before `shutdown`.
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), SecretsServiceError> {
+        self.run_services(shutdown, |_, _, stopping| async move {
+            stopping.cancelled().await;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Serve a configured broker under the same startup and shutdown boundary
+    /// as credential releases and revocation publishing.
+    pub async fn run_with_broker(
+        self,
+        endpoint: Arc<impl BrokerEndpoint>,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError> {
+        self.run_services(shutdown, |client, limit, stopping| async move {
+            broker_nats::serve(client, endpoint, limit, stopping)
+                .await
+                .map_err(SecretsServiceError::Broker)
+        })
+        .await
+    }
+
+    /// Serves the operator-assembled native broker beside releases.
+    pub async fn run_with_native_broker(
+        self,
+        broker: NativeBroker,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError> {
+        self.run_services(shutdown, move |client, limit, stopping| async move {
+            broker
+                .serve(client, limit, stopping)
+                .await
+                .map_err(SecretsServiceError::Broker)
+        })
+        .await
+    }
+
+    /// Assembles live authorities from the same protected histories the native broker serves.
+    pub async fn run_with_native_broker_ports<A, C, M, K, F>(
+        self,
+        broker: NativeBroker,
+        assemble: impl FnOnce(async_nats::jetstream::Context, BrokerStores) -> F,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        A: BrokerAdmission + 'static,
+        A::Lease: 'static,
+        C: CustodyAdmission + 'static,
+        M: CustodyMaterial + 'static,
+        K: KeyPolicy + 'static,
+        F: Future<Output = Result<NativeBrokerPorts<A, C, M, K>, BrokerNatsError>>,
+    {
+        self.run_services(shutdown, move |client, limit, stopping| async move {
+            broker
+                .serve_with_ports(client, limit, stopping, assemble)
+                .await
+                .map_err(SecretsServiceError::Broker)
+        })
+        .await
+    }
+
+    /// Serves the native broker and protected PKCE endpoints under one shutdown boundary.
+    pub async fn run_with_native_broker_and_capsules<A, C, M, K, F>(
+        self,
+        broker: NativeBroker,
+        assemble: impl FnOnce(async_nats::jetstream::Context, BrokerStores) -> F,
+        capsule_admission: impl CapsuleAdmission,
+        capsule_cipher: CapsuleCipher,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        A: BrokerAdmission + 'static,
+        A::Lease: 'static,
+        C: CustodyAdmission + 'static,
+        M: CustodyMaterial + 'static,
+        K: KeyPolicy + 'static,
+        F: Future<Output = Result<NativeBrokerPorts<A, C, M, K>, BrokerNatsError>>,
+    {
+        let capsule = CapsuleStartup {
+            admission: capsule_admission,
+            cipher: capsule_cipher,
+            sealer: self.sources.sealer.clone(),
+        };
+        self.run_services(shutdown, move |client, limit, stopping| {
+            serve_native_broker_and_capsules(client, limit, stopping, broker, assemble, capsule)
+        })
+        .await
+    }
+
+    /// Serves the native Broker, PKCE, stage and identity routes alongside
+    /// credential releases. If any required route fails, its siblings stop and
+    /// the service returns that failure after draining releases.
+    pub async fn run_with_native_connector<A, C, M, K, F, SA, SM, I, IK, IX, IC, R>(
+        self,
+        broker: NativeBroker,
+        assemble: impl FnOnce(async_nats::jetstream::Context, BrokerStores) -> F,
+        capsule_admission: impl CapsuleAdmission,
+        capsule_cipher: CapsuleCipher,
+        custody: NativeCustody<SA, SM, I, IK, IX, IC, R>,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        A: BrokerAdmission + 'static,
+        A::Lease: 'static,
+        C: CustodyAdmission + 'static,
+        M: CustodyMaterial + 'static,
+        K: KeyPolicy + 'static,
+        F: Future<Output = Result<NativeBrokerPorts<A, C, M, K>, BrokerNatsError>>,
+        SA: StageAuthority + 'static,
+        SM: StageMaterial + 'static,
+        I: AccountIdentityAuthority + 'static,
+        IK: AccountIdentityKeys + 'static,
+        IX: AccountIdentityProbeSealer + 'static,
+        IC: EpochClock + 'static,
+        R: CapsuleServiceRegistry + 'static,
+    {
+        let capsule = CapsuleStartup {
+            admission: capsule_admission,
+            cipher: capsule_cipher,
+            sealer: self.sources.sealer.clone(),
+        };
+        self.run_services(shutdown, move |client, limit, stopping| async move {
+            let broker_client = client.clone();
+            let (broker, custody) = until_either_stops(
+                &stopping,
+                |stop| {
+                    Box::pin(serve_native_broker_and_capsules(
+                        broker_client,
+                        limit,
+                        stop,
+                        broker,
+                        assemble,
+                        capsule,
+                    ))
+                },
+                |stop| Box::pin(custody.serve(client, limit, stop)),
+            )
+            .await;
+            broker?;
+            custody.map_err(SecretsServiceError::NativeCustody)
+        })
+        .await
+    }
+
+    /// Serves authorization-code exchange beside the native Connector routes.
+    /// Exchange shares the running PKCE server's custody and all routes drain
+    /// under the same shutdown boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_with_native_connector_exchange<A, C, M, K, F, SA, SM, I, IK, IX, IC, R>(
+        self,
+        broker: NativeBroker,
+        assemble: impl FnOnce(async_nats::jetstream::Context, BrokerStores) -> F,
+        capsule_admission: impl CapsuleAdmission,
+        capsule_cipher: CapsuleCipher,
+        custody: NativeCustody<SA, SM, I, IK, IX, IC, R>,
+        exchange: NativeCodeExchange<
+            impl AuthorizationCodeAdmission + 'static,
+            impl SealedAuthorizationCodeOpener + 'static,
+            impl SealedVerifierOpener + 'static,
+            impl ExchangeStateBinder + 'static,
+            impl AuthorizationCodeEffect + 'static,
+            impl AuthorizationCodeStage + 'static,
+        >,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        A: BrokerAdmission + 'static,
+        A::Lease: 'static,
+        C: CustodyAdmission + 'static,
+        M: CustodyMaterial + 'static,
+        K: KeyPolicy + 'static,
+        F: Future<Output = Result<NativeBrokerPorts<A, C, M, K>, BrokerNatsError>>,
+        SA: StageAuthority + 'static,
+        SM: StageMaterial + 'static,
+        I: AccountIdentityAuthority + 'static,
+        IK: AccountIdentityKeys + 'static,
+        IX: AccountIdentityProbeSealer + 'static,
+        IC: EpochClock + 'static,
+        R: CapsuleServiceRegistry + 'static,
+    {
+        let sealer = self.sources.sealer.clone();
+        self.run_services(shutdown, move |client, limit, stopping| {
+            Box::pin(async move {
+                let context = async_nats::jetstream::new(client.clone());
+                let capsule = tokio::select! {
+                    biased;
+                    () = stopping.cancelled() => return Ok(()),
+                    result = Box::pin(CapsuleServer::bind_protected(
+                        client.clone(), &context, capsule_admission, capsule_cipher, sealer, SystemClock, limit,
+                    )) => result.map_err(SecretsServiceError::Capsule)?,
+                };
+                let exchange = tokio::select! {
+                    biased;
+                    () = stopping.cancelled() => return Ok(()),
+                    result = Box::pin(exchange.bind(client.clone(), capsule.shared_custody(), limit)) => result?,
+                };
+                let broker_client = client.clone();
+                let (custody_ready, wait_for_custody) = tokio::sync::oneshot::channel();
+                let ((broker, capsule), (custody, exchange)) = until_either_stops(
+                    &stopping,
+                    |stop| {
+                        Box::pin(async move {
+                            until_either_stops(
+                                &stop,
+                                |stop| Box::pin(broker.serve_with_ports(broker_client, limit, stop, assemble)),
+                                |stop| Box::pin(capsule.run(stop)),
+                            )
+                            .await
+                        })
+                    },
+                    |stop| {
+                        Box::pin(async move {
+                            until_either_stops(
+                                &stop,
+                                |stop| {
+                                    Box::pin(custody.serve_with_ready(client, limit, stop, || {
+                                        let _ = custody_ready.send(());
+                                    }))
+                                },
+                                |stop| async move {
+                                    tokio::select! {
+                                        biased;
+                                        () = stop.cancelled() => return Ok(()),
+                                        ready = wait_for_custody => {
+                                            if ready.is_err() {
+                                                return Ok(());
+                                            }
+                                        }
+                                    }
+                                    exchange.run(stop).await
+                                },
+                            )
+                            .await
+                        })
+                    },
+                )
+                .await;
+                broker.map_err(SecretsServiceError::Broker)?;
+                capsule.map_err(SecretsServiceError::Capsule)?;
+                custody.map_err(SecretsServiceError::NativeCustody)?;
+                exchange.map_err(NativeCodeExchangeError::Route)?;
+                Ok(())
+            })
+        })
+        .await
+    }
+
+    async fn run_services<F>(
+        self,
+        shutdown: CancellationToken,
+        run_native: impl FnOnce(async_nats::Client, AdmissionLimit, CancellationToken) -> F,
+    ) -> Result<(), SecretsServiceError>
+    where
+        F: Future<Output = Result<(), SecretsServiceError>>,
+    {
         let Self { config, sources } = self;
         let client = trogon_nats::connect(&config.nats, NATS_CONNECT_TIMEOUT)
             .await
@@ -132,11 +399,18 @@ impl SecretsService {
             admission_limit,
             "the secrets service is serving releases"
         );
-        let server = ReleaseServer::new(client, Arc::new(release), config.admission_limit);
-        let (served, published) = until_either_stops(
+        let server = ReleaseServer::new(client.clone(), Arc::new(release), config.admission_limit);
+        let ((served, published), native) = until_either_stops(
             &shutdown,
-            |stopping| server.run(stopping),
-            |stopping| publisher.run(stopping),
+            |stopping| async move {
+                until_either_stops(
+                    &stopping,
+                    |stop_releases| server.run(stop_releases),
+                    |stop_invalidation| publisher.run(stop_invalidation),
+                )
+                .await
+            },
+            |stopping| run_native(client, config.admission_limit, stopping),
         )
         .await;
 
@@ -144,8 +418,49 @@ impl SecretsService {
         let drained = drain.await;
         served.map_err(SecretsServiceError::Serve)?;
         published.map_err(SecretsServiceError::Publish)?;
+        native?;
         drained.map_err(SecretsServiceError::AuditDrain)
     }
+}
+
+struct CapsuleStartup<A> {
+    admission: A,
+    cipher: CapsuleCipher,
+    sealer: XkeySealer,
+}
+
+async fn serve_native_broker_and_capsules<A, C, M, K, F>(
+    client: async_nats::Client,
+    limit: AdmissionLimit,
+    stopping: CancellationToken,
+    broker: NativeBroker,
+    assemble: impl FnOnce(async_nats::jetstream::Context, BrokerStores) -> F,
+    startup: CapsuleStartup<impl CapsuleAdmission>,
+) -> Result<(), SecretsServiceError>
+where
+    A: BrokerAdmission + 'static,
+    A::Lease: 'static,
+    C: CustodyAdmission + 'static,
+    M: CustodyMaterial + 'static,
+    K: KeyPolicy + 'static,
+    F: Future<Output = Result<NativeBrokerPorts<A, C, M, K>, BrokerNatsError>>,
+{
+    let context = async_nats::jetstream::new(client.clone());
+    let capsule = tokio::select! {
+        biased;
+        () = stopping.cancelled() => return Ok(()),
+        result = CapsuleServer::bind_protected(
+            client.clone(), &context, startup.admission, startup.cipher, startup.sealer, SystemClock, limit,
+        ) => result.map_err(SecretsServiceError::Capsule)?,
+    };
+    let (broker, capsule) = until_either_stops(
+        &stopping,
+        |stop| Box::pin(broker.serve_with_ports(client, limit, stop, assemble)),
+        |stop| capsule.run(stop),
+    )
+    .await;
+    broker.map_err(SecretsServiceError::Broker)?;
+    capsule.map_err(SecretsServiceError::Capsule)
 }
 
 /// Runs the release endpoint and the invalidation publisher until `shutdown`,

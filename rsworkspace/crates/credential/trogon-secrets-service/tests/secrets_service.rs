@@ -29,22 +29,55 @@ use trogon_credential_aggregate::proto::revoked_to_proto;
 use trogon_credential_aggregate::{CREDENTIAL_EVENT_SUBJECT_PREFIX, CREDENTIAL_STREAM, credential_event_subject};
 use trogon_credential_domain::{
     CredentialIdentity, CredentialKind, CredentialOwnerId, CredentialRef, CredentialScope, CredentialVersion,
-    SourceKind,
+    RuntimeServiceId, SourceKind,
 };
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{EventEncode, EventType as _};
 use trogon_nats::ConnectError;
 use trogon_nats::jetstream::is_get_stream_not_found;
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_secrets_service::account_identity::{
+    ACCOUNT_IDENTITY_REGISTRY_BUCKET, AccountIdentityAuthorityOwner, UnavailableAccountIdentityAuthority,
+    UnavailableAccountIdentityKeys, XkeyAccountIdentityProbeSealer,
+};
+use trogon_secrets_service::authorization_code_custody::{
+    AuthorizationCodeAdmissionVerifier, AuthorizationCodeEffect, AuthorizationCodeEffectRequest,
+    AuthorizationCodeStage, EXCHANGE_JOURNAL_BUCKET, EXCHANGE_JOURNAL_MIN_MAX_AGE, NativeCodeExchange,
+    NativeCodeExchangeError, StageAuthorizationCodeRequest, StageFailure, StagedAuthorizationCode,
+    XkeySealedCodeOpener, XkeySealedVerifierOpener,
+};
+use trogon_secrets_service::broker::admission::{NativeAdmission, UnavailableFacts};
+use trogon_secrets_service::broker::store::RESTORE_FENCE_BUCKET;
+use trogon_secrets_service::broker::{BrokerStoreConfig, NativeBroker, NativeBrokerPorts, RestoreFence};
+use trogon_secrets_service::broker_credential_history::CredentialHistoryStoreConfig;
+use trogon_secrets_service::capsule::{
+    CAPSULE_BUCKET, CAPSULE_BUCKET_MIN_MAX_AGE, CapsuleCaller, CapsuleCipher, RegisteredCapsuleAdmission,
+    UnavailableCapsuleRegistry,
+};
+use trogon_secrets_service::custody_startup::{NativeCustody, NativeCustodyError, NativeCustodyPorts};
+use trogon_secrets_service::provider_grants::{ProviderGrantError, ProviderTokens};
+use trogon_secrets_service::stage_custody::{
+    AttemptStageFacts, CommittedActivation, PromotedStageMaterial, StageAuthority, StageCaller, StageError,
+    StageMaterial, StageMaterialPromotion,
+};
 use trogon_secrets_service::{
     AdmissionLimit, ConfigSetting, INVALIDATION_PUBLISHER_DURABLE, INVALIDATION_STREAM, InvalidationStream,
-    InvalidationStreamMismatchError, ReleaseSources, SecretsService, SecretsServiceError, ServiceArgs, ServiceConfig,
+    InvalidationStreamMismatchError, ReleaseSources, RequesterXkey, SecretsService, SecretsServiceError, ServiceArgs,
+    ServiceConfig, StaticTenantOwners, TenantAccount,
 };
+use trogon_std::SecretString;
 use trogon_std::env::InMemoryEnv;
 use trogon_std::fs::MemFs;
 use trogon_std::log_capture::{CapturedEvents, LevelFilter};
+use trogon_std::time::SystemClock;
+use trogonai_proto::connections::types::v1alpha1::{
+    AuthorizationAttemptRef, CredentialResourceParent, ProjectResourceParent, StagePromotionProtection,
+    credential_resource_parent,
+};
 use trogonai_proto::gateway::credentials::v1;
+use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::exchange::v1alpha1::{CredentialAddress, ReleaseInvalidated, ReleaseInvalidationReason};
+use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 use uuid::Uuid;
 
 const TENANT_OWNERS_FILE: &str = "/etc/trogon/tenant-owners.toml";
@@ -223,20 +256,23 @@ fn service_reading(env: &InMemoryEnv, fs: &Arc<MemFs>) -> SecretsService {
 /// Waits until a release request reaches the service, failing the test if it
 /// does not serve within [`SERVING_WITHIN`].
 async fn until_serving(caller: &async_nats::Client) {
-    let subject = release_subject();
+    until_subject_serves(caller, &release_subject()).await;
+}
+
+async fn until_subject_serves(caller: &async_nats::Client, subject: &str) {
     tokio::time::timeout(SERVING_WITHIN, async {
         loop {
-            match caller.request(subject.clone(), Bytes::new()).await {
+            match caller.request(subject.to_owned(), Bytes::new()).await {
                 Ok(_) => return,
                 Err(error) if error.kind() == RequestErrorKind::NoResponders => {
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
-                Err(error) => panic!("the release endpoint did not answer: {error}"),
+                Err(error) => panic!("the endpoint did not answer: {error}"),
             }
         }
     })
     .await
-    .expect("the service did not start serving releases");
+    .expect("the service did not start serving the endpoint");
 }
 
 /// Runs the service until it returns, failing the test if it is still running
@@ -246,6 +282,225 @@ async fn refusal(service: SecretsService) -> SecretsServiceError {
         .await
         .expect("the service started instead of refusing to")
         .unwrap_err()
+}
+
+struct DeniedStage;
+
+impl StageAuthority for DeniedStage {
+    async fn admit(&self, _: &StageCaller, _: &AuthorizationAttemptRef) -> Result<AttemptStageFacts, StageError> {
+        Err(StageError::Denied)
+    }
+
+    async fn activation(&self, _: &StagePromotionProtection) -> Result<Option<CommittedActivation>, StageError> {
+        Err(StageError::Denied)
+    }
+}
+
+impl StageMaterial for DeniedStage {
+    async fn promote(&self, _: StageMaterialPromotion) -> Result<PromotedStageMaterial, StageError> {
+        Err(StageError::Denied)
+    }
+
+    async fn destroy(&self, _: &SecretVersionRef) -> Result<(), StageError> {
+        Err(StageError::Denied)
+    }
+}
+
+impl AuthorizationCodeStage for DeniedStage {
+    type Error = StageError;
+
+    async fn stage(&self, _: StageAuthorizationCodeRequest) -> Result<StagedAuthorizationCode, Self::Error> {
+        Err(StageError::Denied)
+    }
+
+    async fn staged(&self, _: &AuthorizationAttemptRef) -> Result<Option<StagedAuthorizationCode>, Self::Error> {
+        Err(StageError::Denied)
+    }
+
+    fn classify(&self, _: &Self::Error) -> StageFailure {
+        StageFailure::KeyDenied
+    }
+}
+
+struct NoProvider;
+
+impl AuthorizationCodeEffect for NoProvider {
+    async fn exchange(&self, _: AuthorizationCodeEffectRequest) -> Result<ProviderTokens, ProviderGrantError> {
+        panic!("startup and admission tests must not reach the provider effect");
+    }
+}
+
+#[tokio::test]
+async fn composed_connector_requires_the_exchange_journal_and_identity_registry_and_stops_cleanly() {
+    let server = JetStreamTestServer::start().await;
+    let restore = JetStreamTestServer::start().await;
+    create_streams(&server).await;
+    let (openbao, _openbao) = fake_openbao().await;
+    server
+        .jetstream()
+        .await
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: CAPSULE_BUCKET.to_owned(),
+            max_age: CAPSULE_BUCKET_MIN_MAX_AGE,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let fence = RestoreFence::new(
+        restore
+            .jetstream()
+            .await
+            .create_key_value(async_nats::jetstream::kv::Config {
+                bucket: RESTORE_FENCE_BUCKET.to_owned(),
+                ..Default::default()
+            })
+            .await
+            .unwrap(),
+    );
+    fence.advance().await.unwrap();
+    let custody_key = XKey::new();
+    let seed = SecretString::new(custody_key.seed().unwrap()).unwrap();
+    let cipher = CapsuleCipher::from_service_seed(&seed).unwrap();
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let broker_key = XKey::new();
+    let broker_seed = SecretString::new(broker_key.seed().unwrap()).unwrap();
+    let capsule_broker =
+        CapsuleCaller::from_registered_service(tenant.clone(), RuntimeServiceId::new("broker").unwrap());
+    let parent = CredentialResourceParent {
+        scope: Some(credential_resource_parent::Scope::Project(Box::new(
+            ProjectResourceParent {
+                project_id: ProjectId {
+                    value: OWNER.to_owned(),
+                }
+                .into(),
+            },
+        ))),
+    };
+    let history = CredentialHistoryStoreConfig::new(parent);
+    let env = environment(server.address(), &openbao);
+    env.set(SEED_VARIABLE, seed.as_str());
+    let run = |shutdown| {
+        let broker = NativeBroker::new(BrokerStoreConfig::default(), fence.clone(), StaticTenantOwners::new());
+        let custody = NativeCustody::new(
+            history.clone(),
+            NativeCustodyPorts {
+                stage_authority: DeniedStage,
+                stage_material: DeniedStage,
+                account_identity_authority: UnavailableAccountIdentityAuthority::new(
+                    AccountIdentityAuthorityOwner::AuthorizationAttemptSource,
+                ),
+                account_identity_keys: UnavailableAccountIdentityKeys,
+                account_identity_probe_sealer: XkeyAccountIdentityProbeSealer::from_xkey(XKey::new()),
+                account_identity_clock: SystemClock,
+                caller_policy: UnavailableCapsuleRegistry,
+            },
+        );
+        let exchange = NativeCodeExchange {
+            admission: AuthorizationCodeAdmissionVerifier::new(
+                UnavailableFacts,
+                UnavailableFacts,
+                UnavailableFacts,
+                SystemClock,
+            ),
+            code_opener: XkeySealedCodeOpener::from_seed(&seed).unwrap(),
+            verifier_opener: XkeySealedVerifierOpener::from_seed(
+                &broker_seed,
+                RequesterXkey::parse(&custody_key.public_key()).unwrap(),
+            )
+            .unwrap(),
+            state_binder: UnavailableFacts,
+            effects: NoProvider,
+            stage: DeniedStage,
+            capsule_broker: capsule_broker.clone(),
+            capsule_reply_key: RequesterXkey::parse(&broker_key.public_key()).unwrap(),
+        };
+        service_in(&env).run_with_native_connector_exchange(
+            broker,
+            |_, _| async {
+                Ok(NativeBrokerPorts {
+                    admission: NativeAdmission::new(
+                        UnavailableFacts,
+                        UnavailableFacts,
+                        UnavailableFacts,
+                        UnavailableFacts,
+                        UnavailableFacts,
+                        UnavailableFacts,
+                    ),
+                    custody_admission: UnavailableFacts,
+                    material: UnavailableFacts,
+                    key_policy: UnavailableFacts,
+                })
+            },
+            RegisteredCapsuleAdmission::new(UnavailableCapsuleRegistry),
+            cipher.clone(),
+            custody,
+            exchange,
+            shutdown,
+        )
+    };
+    let shutdown = CancellationToken::new();
+    let error = tokio::time::timeout(STOPPED_WITHIN, Box::pin(run(shutdown.clone())))
+        .await
+        .expect("the connector service kept running without its exchange journal")
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        SecretsServiceError::NativeCodeExchange(NativeCodeExchangeError::Journal(_))
+    ));
+    server
+        .jetstream()
+        .await
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: EXCHANGE_JOURNAL_BUCKET.to_owned(),
+            max_age: EXCHANGE_JOURNAL_MIN_MAX_AGE,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let error = tokio::time::timeout(STOPPED_WITHIN, Box::pin(run(shutdown.clone())))
+        .await
+        .expect("the connector service kept running after custody startup failed")
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        SecretsServiceError::NativeCustody(NativeCustodyError::IdentityRegistry(_))
+    ));
+    assert!(
+        !shutdown.is_cancelled(),
+        "route failure should stop only the service's child tasks"
+    );
+
+    server
+        .jetstream()
+        .await
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: ACCOUNT_IDENTITY_REGISTRY_BUCKET.to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let running = tokio::spawn(Box::pin(run(shutdown.clone())));
+    let caller = async_nats::ConnectOptions::new()
+        .custom_inbox_prefix(format!("_INBOX.{tenant}.service.connections"))
+        .connect(server.address())
+        .await
+        .unwrap();
+    until_serving(&caller).await;
+    for method in [
+        "GetStagedTokenBundle",
+        "GetAccountIdentityReceipt",
+        "ExchangeAuthorizationCode",
+    ] {
+        let subject = format!("{tenant}.secrets.v1.service.connections.SecretExchangeService.{method}");
+        until_subject_serves(&caller, &subject).await;
+    }
+    shutdown.cancel();
+    tokio::time::timeout(STOPPED_WITHIN, running)
+        .await
+        .expect("the connector service did not stop on shutdown")
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test]
@@ -485,6 +740,79 @@ async fn the_service_serves_releases_until_it_is_told_to_stop() {
     assert_eq!(
         serving.field("admission_limit"),
         Some(AdmissionLimit::default().get().to_string().as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_missing_protected_capsule_bucket_prevents_native_startup() {
+    use trogon_secrets_service::StaticTenantOwners;
+    use trogon_secrets_service::broker::admission::{NativeAdmission, UnavailableFacts};
+    use trogon_secrets_service::broker::{BrokerStoreConfig, NativeBroker, NativeBrokerPorts, RestoreFence};
+    use trogon_secrets_service::capsule::{
+        CapsuleCipher, CapsuleServerError, RegisteredCapsuleAdmission, StaticCapsuleRegistry,
+    };
+    use trogon_std::SecretString;
+
+    let server = JetStreamTestServer::start().await;
+    let restore = JetStreamTestServer::start().await;
+    create_streams(&server).await;
+    let (openbao, _openbao) = fake_openbao().await;
+    let bucket = restore
+        .jetstream()
+        .await
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: "TEST_BROKER_RESTORE_FENCE".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let broker = NativeBroker::new(
+        BrokerStoreConfig::default(),
+        RestoreFence::new(bucket),
+        StaticTenantOwners::new(),
+    );
+    let seed = SecretString::new(XKey::new().seed().unwrap()).unwrap();
+    let capsule_cipher = CapsuleCipher::from_service_seed(&seed).unwrap();
+
+    let error = tokio::time::timeout(
+        SERVING_WITHIN,
+        service(server.address(), &openbao).run_with_native_broker_and_capsules(
+            broker,
+            |_, _| async {
+                Ok(NativeBrokerPorts {
+                    admission: NativeAdmission::new(
+                        UnavailableFacts,
+                        UnavailableFacts,
+                        UnavailableFacts,
+                        UnavailableFacts,
+                        UnavailableFacts,
+                        UnavailableFacts,
+                    ),
+                    custody_admission: UnavailableFacts,
+                    material: UnavailableFacts,
+                    key_policy: UnavailableFacts,
+                })
+            },
+            RegisteredCapsuleAdmission::new(StaticCapsuleRegistry::default()),
+            capsule_cipher,
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+
+    assert!(matches!(
+        error,
+        SecretsServiceError::Capsule(CapsuleServerError::Store(_))
+    ));
+    assert!(
+        server
+            .jetstream()
+            .await
+            .get_stream(&BrokerStoreConfig::default().acquisition_stream)
+            .await
+            .is_err_and(|error| is_get_stream_not_found(&error))
     );
 }
 

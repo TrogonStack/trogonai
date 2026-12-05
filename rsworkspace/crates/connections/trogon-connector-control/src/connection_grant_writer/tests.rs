@@ -1,0 +1,801 @@
+#![allow(clippy::disallowed_methods, clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use std::{str::FromStr as _, sync::Mutex};
+
+use async_nats::jetstream::{self, kv};
+use async_trait::async_trait;
+use buffa::MessageField;
+use buffa_types::google::protobuf::Timestamp;
+use trogon_decider::{Decider as _, Decision, Evolve as _, WritePrecondition};
+use trogon_decider_runtime::CommandId;
+use trogon_nats::test_support::JetStreamTestServer;
+use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef};
+use trogonai_proto::connections::admission::v1alpha1::ResolvedConnectionUse;
+use trogonai_proto::connections::grants::v1alpha1 as v1;
+use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
+use trogonai_proto::hierarchy::v1alpha1::NodeId;
+use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
+use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, PolicySubject, policy_subject};
+use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_proto::session::sessions::v1alpha1::SessionId;
+
+use super::*;
+use crate::connection_grants::ConnectionGrantReader;
+
+const PREFIX: &str = "connections.grants.events.v1alpha1";
+const NOW: i64 = 1_000_000;
+
+#[derive(Clone)]
+struct TestClock(Arc<Mutex<Timestamp>>);
+
+impl TestClock {
+    fn new(now: Timestamp) -> Self {
+        Self(Arc::new(Mutex::new(now)))
+    }
+
+    fn set(&self, now: Timestamp) {
+        *self.0.lock().unwrap() = now;
+    }
+}
+
+impl ConnectionGrantClock for TestClock {
+    fn now(&self) -> Timestamp {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[derive(Clone)]
+struct StaticAuthority(AuthoritativeConnectionGrant);
+
+#[async_trait]
+impl ConnectionGrantAuthority for StaticAuthority {
+    async fn authorize_prepare(
+        &self,
+        _scope: &ConnectionGrantScope,
+        _command: &v1::PrepareConnectionGrant,
+    ) -> Result<AuthoritativeConnectionGrant, ConnectionGrantAuthorityError> {
+        Ok(self.0.clone())
+    }
+
+    async fn authorize_existing(
+        &self,
+        _scope: &ConnectionGrantScope,
+        _request: ConnectionGrantAuthorityRequest,
+        _grant: &state_v1::ConnectionGrant,
+    ) -> Result<AuthoritativeConnectionGrant, ConnectionGrantAuthorityError> {
+        Ok(self.0.clone())
+    }
+}
+
+fn timestamp(seconds: i64) -> Timestamp {
+    Timestamp {
+        seconds,
+        ..Default::default()
+    }
+}
+
+fn digest(byte: u8) -> types::Digest {
+    types::Digest {
+        algorithm: "sha256".to_owned(),
+        value: vec![byte; 32],
+    }
+}
+
+fn parent() -> types::ProjectResourceParent {
+    types::ProjectResourceParent {
+        project_id: ProjectId {
+            value: "session-project".to_owned(),
+        }
+        .into(),
+    }
+}
+
+fn custody_parent() -> types::ProjectResourceParent {
+    types::ProjectResourceParent {
+        project_id: ProjectId {
+            value: "custody-project".to_owned(),
+        }
+        .into(),
+    }
+}
+
+fn scope() -> ConnectionGrantScope {
+    ConnectionGrantScope::new(ConnectionGrantTenantId::new("tenant-a").unwrap(), parent()).unwrap()
+}
+
+fn session_id() -> SessionId {
+    SessionId {
+        value: "session-1".to_owned(),
+    }
+}
+
+fn agent_revision() -> AgentRevisionRef {
+    AgentRevisionRef {
+        agent_id: "agent-1".to_owned(),
+        revision_number: 1,
+        configuration: MessageField::some(AgentConfigurationRef::default()),
+    }
+}
+
+fn connection_ref() -> types::ConnectionRef {
+    types::ConnectionRef {
+        connection_id: MessageField::some(types::ConnectionId {
+            value: "linear-connection".to_owned(),
+        }),
+        configuration_digest: MessageField::some(digest(3)),
+        connector_release_ref: MessageField::some(types::ConnectorReleaseRef {
+            release_id: MessageField::some(types::ConnectorReleaseId {
+                value: "linear-v1".to_owned(),
+            }),
+            definition_digest: MessageField::some(digest(4)),
+            resource_parent: MessageField::some(types::ConnectorReleaseParent {
+                connector_id: MessageField::some(types::ConnectorId {
+                    value: "linear".to_owned(),
+                }),
+            }),
+        }),
+        resource_parent: MessageField::some(custody_parent()),
+    }
+}
+
+fn ceiling() -> types::AuthorityCeiling {
+    types::AuthorityCeiling {
+        scopes: vec![types::ProviderScope {
+            value: "read".to_owned(),
+        }],
+        ..Default::default()
+    }
+}
+
+fn permit() -> PolicyRuleRef {
+    PolicyRuleRef {
+        kind: PolicyRuleKind::ConnectionPermission.into(),
+        subject: MessageField::some(PolicySubject {
+            subject: Some(policy_subject::Subject::Node(Box::new(NodeId {
+                value: "node-1".to_owned(),
+            }))),
+        }),
+        stream_revision: 7,
+    }
+}
+
+fn proxy_binding() -> types::ProxyBinding {
+    types::ProxyBinding {
+        binding_id: MessageField::some(types::ProxyBindingId {
+            value: "linear-api".to_owned(),
+        }),
+        relay_origin: "https://relay.example.invalid".to_owned(),
+        upstream: MessageField::some(EgressHost {
+            host: "api.linear.app".to_owned(),
+            port: 443,
+        }),
+        credential_role: MessageField::some(types::CredentialRoleName {
+            value: "access".to_owned(),
+        }),
+        api_destination_id: MessageField::some(types::ApiDestinationId {
+            value: "api".to_owned(),
+        }),
+        transport_profile: types::HttpTransportProfile::FiniteBufferedHttpsV1.into(),
+    }
+}
+
+fn terms() -> v1::ConnectionGrantTerms {
+    v1::ConnectionGrantTerms {
+        session_id: MessageField::some(session_id()),
+        execution_attempt_id: "attempt-1".to_owned(),
+        agent_revision_ref: MessageField::some(agent_revision()),
+        plan_digest: MessageField::some(digest(7)),
+        connection_ref: MessageField::some(connection_ref()),
+        authorization_generation: 3,
+        authority_ceiling: MessageField::some(ceiling()),
+        mode: ConnectionUseMode::HttpProxy.into(),
+        confirmation_key_thumbprint: MessageField::some(digest(9)),
+        audience: v1::ConnectionGrantAudience::HttpProxy.into(),
+        admitting_permit_ref: MessageField::some(permit()),
+        expires_at: MessageField::some(timestamp(NOW + 60)),
+        proxy_binding: MessageField::some(proxy_binding()),
+        mcp_binding: MessageField::none(),
+        resource_parent: MessageField::some(parent()),
+    }
+}
+
+fn resolved_use() -> ResolvedConnectionUse {
+    ResolvedConnectionUse {
+        binding_name: "linear".to_owned(),
+        connection_ref: MessageField::some(connection_ref()),
+        authorization_generation: 3,
+        authority_ceiling: MessageField::some(ceiling()),
+        mode: ConnectionUseMode::HttpProxy.into(),
+        admitting_permit_ref: MessageField::some(permit()),
+        proxy_binding: MessageField::some(proxy_binding()),
+        mcp_binding: MessageField::none(),
+    }
+}
+
+fn authority() -> AuthoritativeConnectionGrant {
+    let attempt = AuthoritativeExecutionAttempt::new(
+        "attempt-1",
+        digest(7),
+        AuthoritativeAttemptReadiness::Ready {
+            attested_confirmation_key_thumbprint: digest(9),
+            attempt_ends_at: timestamp(NOW + 240),
+        },
+    )
+    .unwrap();
+    AuthoritativeConnectionGrant::new(
+        ConnectionGrantTenantId::new("tenant-a").unwrap(),
+        parent(),
+        session_id(),
+        agent_revision(),
+        digest(7),
+        resolved_use(),
+        Some(attempt),
+    )
+    .unwrap()
+}
+
+fn prepare_command(grant_id: &str) -> PrepareConnectionGrant {
+    PrepareConnectionGrant(v1::PrepareConnectionGrant {
+        grant_id: MessageField::some(types::ConnectionGrantId {
+            value: grant_id.to_owned(),
+        }),
+        terms: MessageField::some(terms()),
+        resource_parent: MessageField::some(parent()),
+    })
+}
+
+fn activate_command(grant_id: &str) -> ActivateConnectionGrant {
+    ActivateConnectionGrant(v1::ActivateConnectionGrant {
+        grant_id: MessageField::some(types::ConnectionGrantId {
+            value: grant_id.to_owned(),
+        }),
+        resource_parent: MessageField::some(parent()),
+    })
+}
+
+fn renew_command(grant_id: &str, expires_at: i64) -> RenewConnectionGrant {
+    RenewConnectionGrant(v1::RenewConnectionGrant {
+        grant_id: MessageField::some(types::ConnectionGrantId {
+            value: grant_id.to_owned(),
+        }),
+        expires_at: MessageField::some(timestamp(expires_at)),
+        resource_parent: MessageField::some(parent()),
+    })
+}
+
+fn revoke_command(grant_id: &str, reason: v1::ConnectionGrantRevocationReason) -> RevokeConnectionGrant {
+    RevokeConnectionGrant(v1::RevokeConnectionGrant {
+        grant_id: MessageField::some(types::ConnectionGrantId {
+            value: grant_id.to_owned(),
+        }),
+        reason: reason.into(),
+        resource_parent: MessageField::some(parent()),
+    })
+}
+
+fn expire_command(grant_id: &str) -> ExpireConnectionGrant {
+    ExpireConnectionGrant(v1::ExpireConnectionGrant {
+        grant_id: MessageField::some(types::ConnectionGrantId {
+            value: grant_id.to_owned(),
+        }),
+        resource_parent: MessageField::some(parent()),
+    })
+}
+
+fn orphan_command(grant_id: &str) -> RevokeOrphanedConnectionGrant {
+    RevokeOrphanedConnectionGrant(v1::RevokeOrphanedConnectionGrant {
+        grant_id: MessageField::some(types::ConnectionGrantId {
+            value: grant_id.to_owned(),
+        }),
+        resource_parent: MessageField::some(parent()),
+    })
+}
+
+fn command_id(value: u128) -> CommandId {
+    CommandId::from_str(&format!("00000000-0000-4000-8000-{value:012x}")).unwrap()
+}
+
+fn decided<C>(state: &C::State, command: &C) -> C::Event
+where
+    C: Decider,
+{
+    match C::decide(state, command).expect("command decides") {
+        Decision::Events(events) => events.into_iter().next().expect("one event"),
+        _ => panic!("unexpected deferred decision"),
+    }
+}
+
+async fn fixture(
+    authority: Arc<dyn ConnectionGrantAuthority>,
+    clock: Arc<dyn ConnectionGrantClock>,
+    orphan_timeout: Duration,
+) -> (
+    JetStreamTestServer,
+    ConnectionGrantWriter,
+    jetstream::Context,
+    jetstream::stream::Stream,
+    kv::Store,
+) {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let events = js
+        .create_stream(jetstream::stream::Config {
+            name: "CONNECTION_GRANT_EVENTS".to_owned(),
+            subjects: vec![format!("{PREFIX}.>")],
+            allow_atomic_publish: true,
+            deny_delete: true,
+            deny_purge: true,
+            ..Default::default()
+        })
+        .await
+        .expect("events stream");
+    let snapshots = js
+        .create_key_value(kv::Config {
+            bucket: "CONNECTION_GRANT_SNAPSHOTS".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("snapshots");
+    let writer = ConnectionGrantWriter::new(
+        js.clone(),
+        events.clone(),
+        snapshots.clone(),
+        PREFIX,
+        authority,
+        clock,
+        orphan_timeout,
+    )
+    .expect("writer");
+    (server, writer, js, events, snapshots)
+}
+
+#[test]
+fn deciders_follow_the_generated_lifecycle_and_preconditions() {
+    assert_eq!(PrepareConnectionGrant::WRITE_PRECONDITION, WritePrecondition::NoStream);
+    assert_eq!(
+        ActivateConnectionGrant::WRITE_PRECONDITION,
+        WritePrecondition::StreamUnchanged
+    );
+
+    let prepared_event = decided(&ConnectionGrantState::default(), &prepare_command("grant-1"));
+    let prepared = ConnectionGrantState::default().evolve(&prepared_event).unwrap();
+    assert_eq!(
+        prepared.present().unwrap().lifecycle.as_known(),
+        Some(v1::ConnectionGrantLifecycle::Prepared)
+    );
+
+    let activated_event = decided(&prepared, &activate_command("grant-1"));
+    let activated = prepared.clone().evolve(&activated_event).unwrap();
+    assert_eq!(
+        activated.present().unwrap().lifecycle.as_known(),
+        Some(v1::ConnectionGrantLifecycle::Activated)
+    );
+
+    let renewed_event = decided(&activated, &renew_command("grant-1", NOW + 120));
+    let renewed = activated.evolve(&renewed_event).unwrap();
+    assert_eq!(
+        renewed
+            .present()
+            .unwrap()
+            .terms
+            .as_option()
+            .and_then(|terms| terms.expires_at.as_option())
+            .map(|expires| expires.seconds),
+        Some(NOW + 120)
+    );
+
+    let revoked_event = decided(
+        &renewed,
+        &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked),
+    );
+    let revoked = renewed.evolve(&revoked_event).unwrap();
+    assert_eq!(
+        revoked.present().unwrap().lifecycle.as_known(),
+        Some(v1::ConnectionGrantLifecycle::Revoked)
+    );
+
+    let expired_event = decided(&prepared, &expire_command("grant-1"));
+    let expired = prepared.clone().evolve(&expired_event).unwrap();
+    assert_eq!(
+        expired.present().unwrap().lifecycle.as_known(),
+        Some(v1::ConnectionGrantLifecycle::Expired)
+    );
+
+    let orphaned_event = decided(&prepared, &orphan_command("grant-1"));
+    let orphaned = prepared.clone().evolve(&orphaned_event).unwrap();
+    assert_eq!(
+        orphaned
+            .present()
+            .unwrap()
+            .revocation_reason
+            .as_ref()
+            .and_then(|reason| reason.as_known()),
+        Some(v1::ConnectionGrantRevocationReason::Orphaned)
+    );
+
+    assert_eq!(
+        RevokeConnectionGrant::decide(
+            &prepared,
+            &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::Orphaned)
+        )
+        .err(),
+        Some(ConnectionGrantCommandError::Invalid("revocation reason is invalid"))
+    );
+}
+
+#[tokio::test]
+async fn prepare_activate_revoke_and_exact_recovery_use_the_protected_reader() {
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, js, events, snapshots) = fixture(
+        Arc::new(StaticAuthority(authority())),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    let scope = scope();
+    let prepare = prepare_command("grant-1");
+    let prepare_id = command_id(1);
+
+    let first = writer.prepare(&scope, prepare_id, &prepare).await.unwrap();
+    assert_eq!(first.outcome, ConnectionGrantWriteOutcome::Appended);
+    assert_eq!(writer.prepare(&scope, prepare_id, &prepare).await.unwrap(), first);
+
+    let mut changed = prepare.clone();
+    changed.0.terms.as_option_mut().unwrap().expires_at = MessageField::some(timestamp(NOW + 61));
+    assert!(matches!(
+        writer.prepare(&scope, prepare_id, &changed).await,
+        Err(ConnectionGrantWriteError::CommandIdConflict)
+    ));
+
+    let activate = activate_command("grant-1");
+    let activate_id = command_id(2);
+    let activated = writer
+        .activate(&scope, activate_id, &activate, first.stream_revision)
+        .await
+        .unwrap();
+    assert_eq!(
+        writer
+            .activate(&scope, activate_id, &activate, first.stream_revision)
+            .await
+            .unwrap(),
+        activated
+    );
+    assert!(matches!(
+        writer
+            .activate(&scope, activate_id, &activate, activated.stream_revision)
+            .await,
+        Err(ConnectionGrantWriteError::CommandIdConflict)
+    ));
+
+    let stale_revoke = revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked);
+    assert!(matches!(
+        writer
+            .revoke(&scope, command_id(3), &stale_revoke, first.stream_revision)
+            .await,
+        Err(ConnectionGrantWriteError::RevisionConflict)
+    ));
+
+    let revoke = revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked);
+    let revoke_id = command_id(4);
+    let revoked = writer
+        .revoke(&scope, revoke_id, &revoke, activated.stream_revision)
+        .await
+        .unwrap();
+    assert_eq!(
+        writer
+            .revoke(&scope, revoke_id, &revoke, activated.stream_revision)
+            .await
+            .unwrap(),
+        revoked
+    );
+    assert_eq!(
+        writer
+            .revoke(&scope, command_id(5), &revoke, revoked.stream_revision)
+            .await
+            .unwrap()
+            .outcome,
+        ConnectionGrantWriteOutcome::Unchanged
+    );
+
+    let reader = ConnectionGrantReader::new(js, events, snapshots, PREFIX).unwrap();
+    let read = reader.load(&parent(), "grant-1").await.unwrap();
+    assert_eq!(read.stream_revision, revoked.stream_revision);
+    assert_eq!(
+        read.present().unwrap().lifecycle.as_known(),
+        Some(v1::ConnectionGrantLifecycle::Revoked)
+    );
+}
+
+#[tokio::test]
+async fn renewal_expiry_and_orphan_bounds_are_enforced() {
+    let clock = TestClock::new(timestamp(NOW));
+    let clock_handle = clock.clone();
+    let (_server, writer, _js, _events, _snapshots) = fixture(
+        Arc::new(StaticAuthority(authority())),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    let scope = scope();
+    let prepare = prepare_command("grant-1");
+    let prepared = writer.prepare(&scope, command_id(10), &prepare).await.unwrap();
+    let activate = activate_command("grant-1");
+    let activated = writer
+        .activate(&scope, command_id(11), &activate, prepared.stream_revision)
+        .await
+        .unwrap();
+
+    let renew = renew_command("grant-1", NOW + 120);
+    let renew_id = command_id(12);
+    let renewed = writer
+        .renew(&scope, renew_id, &renew, activated.stream_revision)
+        .await
+        .unwrap();
+    assert!(matches!(
+        writer
+            .renew(
+                &scope,
+                renew_id,
+                &renew_command("grant-1", NOW + 60),
+                activated.stream_revision
+            )
+            .await,
+        Err(ConnectionGrantWriteError::CommandIdConflict)
+    ));
+    assert!(matches!(
+        writer
+            .renew(
+                &scope,
+                command_id(13),
+                &renew_command("grant-1", NOW + 60),
+                renewed.stream_revision
+            )
+            .await,
+        Err(ConnectionGrantWriteError::Command(
+            ConnectionGrantCommandError::RenewalOutOfBounds
+        ))
+    ));
+    assert!(matches!(
+        writer
+            .renew(
+                &scope,
+                command_id(14),
+                &renew_command("grant-1", NOW + 400),
+                renewed.stream_revision
+            )
+            .await,
+        Err(ConnectionGrantWriteError::Command(
+            ConnectionGrantCommandError::RenewalOutOfBounds
+        ))
+    ));
+    assert!(matches!(
+        writer
+            .expire(
+                &scope,
+                command_id(15),
+                &expire_command("grant-1"),
+                renewed.stream_revision
+            )
+            .await,
+        Err(ConnectionGrantWriteError::Command(
+            ConnectionGrantCommandError::NotYetExpired
+        ))
+    ));
+
+    clock_handle.set(timestamp(NOW + 121));
+    let expired = writer
+        .expire(
+            &scope,
+            command_id(16),
+            &expire_command("grant-1"),
+            renewed.stream_revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        writer
+            .expire(
+                &scope,
+                command_id(16),
+                &expire_command("grant-1"),
+                renewed.stream_revision
+            )
+            .await
+            .unwrap(),
+        expired
+    );
+    assert_eq!(
+        writer
+            .expire(
+                &scope,
+                command_id(17),
+                &expire_command("grant-1"),
+                expired.stream_revision
+            )
+            .await
+            .unwrap()
+            .outcome,
+        ConnectionGrantWriteOutcome::Unchanged
+    );
+
+    clock_handle.set(timestamp(NOW));
+    let orphan = prepare_command("orphan-1");
+    let orphan_prepared = writer.prepare(&scope, command_id(18), &orphan).await.unwrap();
+    let history = writer.read_history(&scope, "orphan-1").await.unwrap();
+    let genesis = history.genesis_recorded_at.unwrap();
+    clock_handle.set(timestamp(genesis.0));
+    assert!(matches!(
+        writer
+            .revoke_orphaned(
+                &scope,
+                command_id(19),
+                &orphan_command("orphan-1"),
+                orphan_prepared.stream_revision
+            )
+            .await,
+        Err(ConnectionGrantWriteError::Command(
+            ConnectionGrantCommandError::NotOrphaned
+        ))
+    ));
+    clock_handle.set(Timestamp {
+        seconds: genesis.0 + 60,
+        nanos: genesis.1 as i32,
+        ..Default::default()
+    });
+    let orphaned = writer
+        .revoke_orphaned(
+            &scope,
+            command_id(19),
+            &orphan_command("orphan-1"),
+            orphan_prepared.stream_revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(orphaned.outcome, ConnectionGrantWriteOutcome::Appended);
+}
+
+#[tokio::test]
+async fn session_failure_cleanup_closes_multiple_grants_without_claiming_atomicity() {
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, _js, _events, _snapshots) = fixture(
+        Arc::new(StaticAuthority(authority())),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    let scope = scope();
+
+    let mut closures = Vec::new();
+    for (index, grant_id) in ["grant-1", "grant-2"].into_iter().enumerate() {
+        let prepared = writer
+            .prepare(&scope, command_id(100 + index as u128), &prepare_command(grant_id))
+            .await
+            .unwrap();
+        let activated = writer
+            .activate(
+                &scope,
+                command_id(110 + index as u128),
+                &activate_command(grant_id),
+                prepared.stream_revision,
+            )
+            .await
+            .unwrap();
+        closures.push(AttemptGrantClosure {
+            grant_id: grant_id.to_owned(),
+            expected_revision: activated.stream_revision,
+        });
+    }
+
+    let cleanup_id = command_id(120);
+    let results = writer
+        .close_attempt_grants(
+            &scope,
+            cleanup_id,
+            &session_id(),
+            "attempt-1",
+            AttemptGrantClosureReason::ActivationFailed,
+            &closures,
+        )
+        .await;
+    assert_eq!(results.len(), 2);
+    let first = results[0].1.as_ref().unwrap();
+    let second = results[1].1.as_ref().unwrap();
+    assert_eq!(first.outcome, ConnectionGrantWriteOutcome::Appended);
+    assert_eq!(second.outcome, ConnectionGrantWriteOutcome::Appended);
+
+    let retried = writer
+        .close_attempt_grants(
+            &scope,
+            cleanup_id,
+            &session_id(),
+            "attempt-1",
+            AttemptGrantClosureReason::ActivationFailed,
+            &closures,
+        )
+        .await;
+    assert_eq!(retried[0].1.as_ref().unwrap(), first);
+    assert_eq!(retried[1].1.as_ref().unwrap(), second);
+}
+
+#[tokio::test]
+async fn missing_or_mismatched_authority_denies_before_any_append() {
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, _js, _events, _snapshots) = fixture(
+        Arc::new(DenyAllConnectionGrantAuthority),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    let scope = scope();
+    assert!(matches!(
+        writer
+            .prepare(&scope, command_id(200), &prepare_command("grant-1"))
+            .await,
+        Err(ConnectionGrantWriteError::Authority(
+            ConnectionGrantAuthorityError::Denied
+        ))
+    ));
+    let history = writer.read_history(&scope, "grant-1").await.unwrap();
+    assert!(history.state.is_missing());
+
+    let mut wrong_tenant = authority();
+    wrong_tenant = AuthoritativeConnectionGrant::new(
+        ConnectionGrantTenantId::new("tenant-b").unwrap(),
+        wrong_tenant.resource_parent().clone(),
+        wrong_tenant.session_id().clone(),
+        wrong_tenant.agent_revision_ref().clone(),
+        wrong_tenant.plan_digest().clone(),
+        wrong_tenant.resolved_use().clone(),
+        wrong_tenant.active_attempt().cloned(),
+    )
+    .unwrap();
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, _js, _events, _snapshots) = fixture(
+        Arc::new(StaticAuthority(wrong_tenant)),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    assert!(matches!(
+        writer
+            .prepare(&scope, command_id(201), &prepare_command("grant-1"))
+            .await,
+        Err(ConnectionGrantWriteError::AuthorityMismatch("tenant"))
+    ));
+
+    let mut wrong_key = authority();
+    let attempt = AuthoritativeExecutionAttempt::new(
+        "attempt-1",
+        digest(7),
+        AuthoritativeAttemptReadiness::Ready {
+            attested_confirmation_key_thumbprint: digest(8),
+            attempt_ends_at: timestamp(NOW + 240),
+        },
+    )
+    .unwrap();
+    wrong_key = AuthoritativeConnectionGrant::new(
+        wrong_key.tenant_id().clone(),
+        wrong_key.resource_parent().clone(),
+        wrong_key.session_id().clone(),
+        wrong_key.agent_revision_ref().clone(),
+        wrong_key.plan_digest().clone(),
+        wrong_key.resolved_use().clone(),
+        Some(attempt),
+    )
+    .unwrap();
+    let clock = TestClock::new(timestamp(NOW));
+    let (_server, writer, _js, _events, _snapshots) = fixture(
+        Arc::new(StaticAuthority(wrong_key)),
+        Arc::new(clock),
+        Duration::from_secs(60),
+    )
+    .await;
+    assert!(matches!(
+        writer
+            .prepare(&scope, command_id(202), &prepare_command("grant-1"))
+            .await,
+        Err(ConnectionGrantWriteError::Command(
+            ConnectionGrantCommandError::IssuanceRefused
+        ))
+    ));
+}
