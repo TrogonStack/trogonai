@@ -11,9 +11,6 @@ pub const PLATFORM: Platform = Platform {
     user_ids: UserIdFormat::Signed,
 };
 
-/// What Telegram gives a file whose own media type it does not report.
-pub const UNTYPED: &str = "application/octet-stream";
-
 /// What teloxide makes of a file whose size Telegram does not report. The Bot
 /// API serves nothing near it, so no real size is taken for it.
 pub const UNREPORTED_SIZE: u32 = u32::MAX;

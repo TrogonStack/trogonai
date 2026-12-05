@@ -2,28 +2,32 @@ use super::{MediaTool, content};
 use crate::opener::tests::{key, opener, ready};
 use rmcp::ServiceExt as _;
 use rmcp::model::{CallToolRequestParams, ContentBlock, ResourceContents};
-use trogon_channel::ChannelStore;
+use trogon_channel::{ChannelStore, MimeType};
 use trogon_nats::jetstream::MockObjectStore;
 use trogon_nats::test_support::JetStreamTestServer;
+
+fn mime(raw: &str) -> MimeType {
+    MimeType::new(raw).expect("mime")
+}
 
 /// A model takes an image or audio as itself and text as text; anything else
 /// travels as a blob with its type.
 #[test]
 fn a_file_is_handed_over_as_the_content_its_type_calls_for() {
     assert!(
-        matches!(content("k", "image/png", b"png".to_vec()), ContentBlock::Image(image) if image.mime_type == "image/png")
+        matches!(content("k", &mime("image/png"), b"png".to_vec()), ContentBlock::Image(image) if image.mime_type == "image/png")
     );
     assert!(matches!(
-        content("k", "audio/ogg", b"ogg".to_vec()),
+        content("k", &mime("audio/ogg"), b"ogg".to_vec()),
         ContentBlock::Audio(_)
     ));
-    let ContentBlock::Resource(text) = content("k", "text/plain", b"hello".to_vec()) else {
+    let ContentBlock::Resource(text) = content("k", &mime("text/plain"), b"hello".to_vec()) else {
         panic!("text is a resource")
     };
     assert!(
         matches!(&text.resource, ResourceContents::TextResourceContents { text, uri, .. } if text == "hello" && uri == "trogon-media:k")
     );
-    let ContentBlock::Resource(pdf) = content("k", "application/pdf", b"%PDF".to_vec()) else {
+    let ContentBlock::Resource(pdf) = content("k", &mime("application/pdf"), b"%PDF".to_vec()) else {
         panic!("a document is a resource")
     };
     assert!(matches!(
