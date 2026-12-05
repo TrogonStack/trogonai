@@ -62,6 +62,20 @@ each side while the link is down.
   the same source-consumer retry backoff seen after a hub restart: past some point the source is
   treated as stalled and is only recreated on its next retry. With one run per length, the
   exact threshold is unknown.
+- **Reconnect fix (prototype, `KICK=...`).** A watcher on the leaf probes `$JS.hub.API` every
+  250 ms. When the probe starts succeeding again, the watcher updates both sourced streams.
+  Catch-up time after restore, with the three modes run side by side:
+
+  | outage | `none` (stock) | `same` (re-apply identical config) | `toggle` (remove sources, re-add) |
+  |---|---|---|---|
+  | 5 s | 51 ms | 25 ms | 48 ms |
+  | 30 s (x3) | 24.7 s / 29.4 s / 29.4 s | 24.9 s / 29.4 s / 29.5 s | **0.52 s / 0.54 s / 0.25 s** |
+  | 75 s | 34.6 s | 34.7 s | **0.48 s / 0.52 s** |
+
+  Re-applying an identical config does nothing. Removing the sources and adding them back makes the
+  server rebuild the source consumers immediately. It resumes from where each source left off, and
+  the counts were exact (no duplicates) in every run. Caveat: a stream update needs JetStream API
+  permission on both domains, and it briefly leaves the stream with no sources.
 - **Gotcha: the leaf goes around a proxy unless the hub advertises the proxy address.** After the
   first drop, the leaf reconnected straight to the hub's real leafnode port, which it had learned
   from the hub. `no_advertise: true` did not stop it. `advertise: <proxy addr>` did.
