@@ -672,7 +672,7 @@ fn the_spec_runs_the_shell_by_default_and_overrides_lease_env() -> TestResult {
         None,
     );
     assert_eq!(spec.binary, PathBuf::from(DEFAULT_SHELL));
-    assert!(spec.args.is_empty());
+    assert_eq!(spec.args, DEFAULT_SHELL_ARGS);
     let terms: Vec<_> = spec.env.iter().filter(|(k, _)| k == "TERM").collect();
     assert_eq!(terms, vec![&("TERM".to_string(), "vt100".to_string())]);
     Ok(())

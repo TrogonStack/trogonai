@@ -36,7 +36,9 @@ use trogon_sandbox_protocol::{
 };
 use trogon_std::env::ReadEnv;
 
-use crate::constants::{DEFAULT_SHELL, DEFAULT_TERM, HANGUP_GRACE, INPUT_WRITE_TIMEOUT, TERMINATION_POLL};
+use crate::constants::{
+    DEFAULT_SHELL, DEFAULT_SHELL_ARGS, DEFAULT_TERM, HANGUP_GRACE, INPUT_WRITE_TIMEOUT, TERMINATION_POLL,
+};
 use crate::isolation::{IsolationBackend, LaunchedProcess, TerminalStdio};
 use crate::launch::LaunchSpec;
 use crate::placeholders::{PlaceholderHold, PlaceholderLedger};
@@ -616,7 +618,10 @@ fn check_open(env: &BTreeMap<String, String>, cwd: Option<&str>) -> Result<(), S
 fn terminal_spec(lease: &LaunchSpec, cmd: &[String], env: &BTreeMap<String, String>, cwd: Option<&str>) -> LaunchSpec {
     let mut spec = lease.clone();
     let command: Vec<String> = if cmd.is_empty() {
-        vec![DEFAULT_SHELL.to_string()]
+        std::iter::once(DEFAULT_SHELL)
+            .chain(DEFAULT_SHELL_ARGS.iter().copied())
+            .map(str::to_string)
+            .collect()
     } else {
         cmd.to_vec()
     };

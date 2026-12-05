@@ -54,6 +54,16 @@ pub(crate) const INPUT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration:
 pub(crate) const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const DEFAULT_SHELL: &str = "/bin/sh";
+/// What the default shell starts with. On Linux the payload runs in a PID
+/// namespace of its own, where the pseudo-terminal's foreground process group
+/// belongs to the launcher outside it and reads back as 0. With job control
+/// on, dash gives the terminal back to that group when it exits, fails with
+/// ESRCH and leaves with status 2 whatever the user asked for. Job control
+/// stays off there; the shell still runs interactively on the terminal.
+#[cfg(target_os = "linux")]
+pub(crate) const DEFAULT_SHELL_ARGS: &[&str] = &["+m"];
+#[cfg(target_os = "macos")]
+pub(crate) const DEFAULT_SHELL_ARGS: &[&str] = &[];
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const DEFAULT_TERM: &str = "xterm-256color";
 
