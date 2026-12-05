@@ -805,19 +805,24 @@ impl FinishReview {
 
 /// The turn's account of steps that ran tools and said nothing.
 ///
-/// Here the count cannot be read without the flag, so however the loop branches the model is
-/// asked to say what it did at most once.
+/// Here the count cannot be read without the flags, so however the loop branches the model is
+/// asked to say what it did at most once, and for a silent last word at most once more.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SilentSteps {
     run: usize,
     asked: bool,
+    reasked: bool,
 }
 
 impl SilentSteps {
     /// A turn that has not taken a step yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self { run: 0, asked: false }
+        Self {
+            run: 0,
+            asked: false,
+            reasked: false,
+        }
     }
 
     /// Records a step, and whether the model said anything of its own in it.
@@ -840,6 +845,15 @@ impl SilentSteps {
         let asking = completed && !self.asked && !spoke && self.run >= SILENT_STEP_RUN_BEFORE_SUMMARY;
         if asking {
             self.asked = true;
+        }
+        asking
+    }
+
+    /// Whether a last word that said nothing is asked for once more, spending the one ask.
+    pub const fn reasks(&mut self, last_word: LastWord) -> bool {
+        let asking = last_word.asked_again_when_silent() && !self.reasked;
+        if asking {
+            self.reasked = true;
         }
         asking
     }
@@ -893,6 +907,17 @@ impl LastWord {
             Self::StepLimitWrapUp => STEP_LIMIT_WRAP_UP_GUIDANCE,
             Self::ReportDue => REPORT_DUE_WRAP_UP_GUIDANCE,
         }
+    }
+
+    /// Whether this last word is asked for once more when it says nothing.
+    ///
+    /// Only a report that fell due is: the delegating agent is left with nothing
+    /// to use without it, and its deadline holds room for one more request.
+    /// A step-limit wrap-up stays the last step it was promised to be, and
+    /// recovery's last word ends on the block it reports.
+    #[must_use]
+    pub const fn asked_again_when_silent(self) -> bool {
+        matches!(self, Self::ReportDue)
     }
 
     /// The line the runtime ends a successful summary with, so whoever
@@ -975,10 +1000,12 @@ impl TurnLoopState {
             presentation_group: presentation_group_for_step(self.presentation_group, turn, step_id),
             last_word: if plan == PermissionRecoveryPlan::FinalModelResponse {
                 Some(LastWord::PermissionRecovery)
+            } else if report_due && step > 0 {
+                // Before the step-limit wrap-up: a report re-asked on the wrap-up
+                // step is still the report that fell due, with its own mark.
+                Some(LastWord::ReportDue)
             } else if config.steps.wraps_up_at(step) {
                 Some(LastWord::StepLimitWrapUp)
-            } else if report_due && step > 0 {
-                Some(LastWord::ReportDue)
             } else {
                 None
             },
