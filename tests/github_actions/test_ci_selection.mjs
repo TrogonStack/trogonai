@@ -29,8 +29,8 @@ function selected(name, files) {
 
 test('canary and automation changes skip CodeQL', () => {
   const files = [
-    '.config/mise/tasks/github/workflows/canary-container-images/canary-is-branch-tip',
-    'tests/github_actions/test_canary_is_branch_tip.py', '.config/buf/buf.gen.yaml',
+    '.config/mise/tasks/github/workflows/canary-container-images/resolve-canary-target',
+    'tests/github_actions/test_canary_publish.py', '.config/buf/buf.gen.yaml',
     '.github/workflows/codeql.yml', '.github/workflows/ci-selection.yml',
     '.github/filters/codeql.yml', 'tests/github_actions/test_ci_selection.mjs',
   ];
@@ -45,7 +45,7 @@ for (const [file, language] of [
 ]) test(`CodeQL language: ${file}`, () => assert.deepEqual(selected('codeql', [file]), [language]));
 
 test('automation changes cannot hide Rust changes from CodeQL', () => {
-  const files = ['.config/mise/tasks/github/workflows/canary-container-images/canary-is-branch-tip', 'rsworkspace/crates/platform/trogonai-proto/src/gen/mod.rs'];
+  const files = ['.config/mise/tasks/github/workflows/canary-container-images/resolve-canary-target', 'rsworkspace/crates/platform/trogonai-proto/src/gen/mod.rs'];
   assert.deepEqual(selected('codeql', files), ['rust']);
 });
 
@@ -148,7 +148,7 @@ test('CodeQL result reports every outcome so branch rules can require it', async
 
 test('automation changes exercise the selection tests, canary regression, and task syntax', () => {
   const workflow = load('.github/workflows/ci-automation.yml');
-  const files = ['tests/github_actions/test_canary_is_branch_tip.py', '.github/workflows/ci-selection.yml', '.github/filters/codeql.yml', '.config/mise/tasks/rust/coverage'];
+  const files = ['tests/github_actions/test_canary_publish.py', '.github/workflows/ci-selection.yml', '.github/filters/codeql.yml', '.config/mise/tasks/rust/coverage'];
   for (const event of ['push', 'pull_request']) assert.equal(matches(workflow.on[event].paths, files), true);
   assert.equal(workflow.jobs.verify.steps.at(-1).run, 'mise run --skip-tools github:workflows:ci-automation:verify');
   const task = fs.readFileSync(path.join(root, '.config/mise/tasks/github/workflows/ci-automation/verify'), 'utf8');
