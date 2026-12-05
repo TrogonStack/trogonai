@@ -263,3 +263,16 @@ async fn socat_bridges_both_half_closes_too() -> anyhow::Result<()> {
     assert_eq!(half_closed, "eof-seen:ping");
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_forward_refuses_connections_at_once() -> TestResult {
+    let docker = Docker::connect_with_local_defaults()?;
+    let forward = PortForward::start(docker, "no-such-container".to_string(), 9).await?;
+    let endpoint = forward.endpoint.clone();
+    TcpStream::connect(&endpoint).await?;
+
+    forward.stop().await;
+
+    assert!(TcpStream::connect(&endpoint).await.is_err());
+    Ok(())
+}
