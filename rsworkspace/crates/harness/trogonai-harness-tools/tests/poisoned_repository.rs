@@ -433,6 +433,9 @@ impl PartialClone {
             &fixture.clone,
             &["config", "remote.origin.uploadpack", &fetcher.display().to_string()],
         );
+        // A repository can allow its own transport by name, which outranks a
+        // `protocol.allow` passed on the command line.
+        run(&fixture.clone, &["config", "protocol.file.allow", "always"]);
         Some(fixture)
     }
 }

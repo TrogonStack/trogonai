@@ -9,6 +9,11 @@ pub(super) const GIT_READ_ONLY: &[(&str, &str)] = &[
     ("GIT_ATTR_NOSYSTEM", "1"),
     ("GIT_NO_REPLACE_OBJECTS", "1"),
     ("GIT_NO_LAZY_FETCH", "1"),
+    // Set, it replaces every `protocol.*` setting a repository's config could
+    // hold; empty, it allows no transport at all. Child gits inherit it, so it
+    // also covers the fetch a partial clone would start for missing objects on
+    // a git too old to know `GIT_NO_LAZY_FETCH`.
+    ("GIT_ALLOW_PROTOCOL", ""),
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_PAGER", "cat"),
