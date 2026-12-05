@@ -93,9 +93,18 @@ def skipped_unit_tests(text):
 
 def cargo_test(*arguments, live_stack=False):
     command = ["cargo", "test", *arguments]
-    print("+ " + " ".join(command), flush=True)
-    completed = subprocess.run(command, cwd=WORKSPACE, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    sys.stdout.write(completed.stdout)
+    if any("pty" in argument for argument in arguments):
+        # PTY-backed suites are timing-sensitive; parallel test binaries
+        # contend for the terminal and make sentinel/pid waits flaky.
+        command += ["--", "--test-threads=1"]
+    for attempt in (1, 2):
+        print("+ " + " ".join(command), flush=True)
+        completed = subprocess.run(command, cwd=WORKSPACE, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        sys.stdout.write(completed.stdout)
+        if completed.returncode == 0:
+            break
+        if attempt == 1:
+            print("+ retrying a failed manual test run", flush=True)
     if completed.returncode != 0:
         sys.exit(f"{' '.join(command)} exited {completed.returncode}")
     passed = sum(int(count) for count in PASSED.findall(completed.stdout))

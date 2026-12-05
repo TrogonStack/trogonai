@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used, reason = "test support may fail loudly")]
+
 #[path = "mock_log_events.rs"]
 mod log_events;
 #[path = "mock_terminal_output.rs"]
@@ -6,6 +8,7 @@ mod terminal_output;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
 use std::time::{Duration, SystemTime};
 use trogon_sandbox_contract::{
     AccountLimits, CancelOperationRequest, CancelOperationResponse, CommandExecution, CommandOutput,
