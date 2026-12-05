@@ -77,9 +77,19 @@ fi
   echo "build --remote_download_outputs=minimal"
   echo 'build --remote_download_regex=.*/_coverage/_coverage_report[.]dat$'
   echo 'build --remote_download_regex=.*/testlogs/.*/test[.]log$'
+  # Bazel allows 100 connections of 100 calls each, so one action with thousands
+  # of output files (an npm package tree) started thousands of ByteStream writes
+  # at once. The cache box answered them in tens of seconds, all hit the
+  # --remote_timeout deadline together, and the burst of failures opened the
+  # circuit breaker below (nginx logged ~7000 cancelled writes in one second,
+  # exactly one timeout after they began). 8 connections of 16 calls keep 128
+  # in flight, matching the 128 idle upstream connections nginx keeps to
+  # bazel-remote; Bazel queues the rest before it starts their deadlines.
+  echo "build --remote_max_connections=8"
+  echo "build --remote_max_concurrency_per_connection=16"
   # Uploads of large Rust outputs to the cache box take longer than 10s while a
   # cold build saturates it, and timeouts trip the circuit breaker below.
-  echo "build --remote_timeout=60s"
+  echo "build --remote_timeout=120s"
   echo "build --remote_retries=2"
   echo "build --remote_retry_max_delay=2s"
   # Stop calling the cache once more than half the calls failed within a
