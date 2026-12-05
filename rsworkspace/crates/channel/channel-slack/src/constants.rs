@@ -24,9 +24,6 @@ pub const SLACK_API: &str = "https://slack.com/api";
 /// `SLACK_FILES_BASE_URL` names another (GovSlack).
 pub const SLACK_FILES: &str = "https://files.slack.com";
 
-/// The media type of a file Slack gives none.
-pub const UNTYPED: &str = "application/octet-stream";
-
 /// The message subtype Slack gives a message that shares a file. The one
 /// subtype that is still something a person said.
 pub const FILE_SHARE: &str = "file_share";
