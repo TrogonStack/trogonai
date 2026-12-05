@@ -12,6 +12,7 @@ execute decisions, store events, deploy services, and observe them.
 - Understand [how A2A, ACP and MCP fit together](./architecture/agent-protocols.md).
 - Look up [protocol support, transports and known gaps](./reference/agent-protocols.md).
 - Check the detailed [ACP conformance matrix](./architecture/acp-conformance.md).
+- Follow the [Rust crate conventions](./architecture/rust-crate-conventions.md) when changing a crate.
 - Browse the [protocols product showcase](./product/protocols.md).
 
 ## Generic webhooks
