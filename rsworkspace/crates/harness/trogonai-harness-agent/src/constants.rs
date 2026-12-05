@@ -728,9 +728,13 @@ pub const REPORT_DUE_WRAP_UP_GUIDANCE: &str = "TIME IS UP. Your report to whoeve
 /// Short, because the step that carries it repeats the report-due guidance.
 pub const REPORT_DUE_SILENT_RETRY: &str = "Your reply was empty. The agent that delegated this work is still waiting for your report: reply now in text only.";
 
-/// What a subagent's turn ends with when its report fell due and the model
-/// answered with tool calls instead of one, or with nothing even when asked again.
+/// How a subagent's turn ends when its report fell due and the model answered
+/// with tool calls instead of one, or with nothing even when asked again; the
+/// files it changed follow, when there are any.
 pub const REPORT_DUE_FALLBACK: &str = "This subagent's report fell due before it finished, and it gave none.";
+
+/// How many changed files a report-due notice names before it counts the rest.
+pub(crate) const MAX_NAMED_CHANGED_FILES: usize = 20;
 
 /// The line an answer given because its report fell due ends on.
 pub const REPORT_DUE_WRAP_UP_MARK: &str =

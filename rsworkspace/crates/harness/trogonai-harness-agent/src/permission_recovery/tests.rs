@@ -1,4 +1,5 @@
 use super::*;
+use trogonai_harness_types::execution::FileEvidenceAction;
 use trogonai_harness_types::{ToolCallId, ToolName};
 
 const DENIED: &str = r#"{"error":{"type":"tool_permission_denied","reason":"auto_denied"}}"#;
@@ -179,4 +180,55 @@ fn only_the_persons_own_words_reach_the_execution_context() {
         "a model's account of the call is not evidence about the call"
     );
     assert!(!built.as_str().contains("and hurry"));
+}
+
+fn evidence(path: &str, action: FileEvidenceAction) -> FileEvidence {
+    FileEvidence::new(
+        path,
+        ToolCallId::new("c").unwrap(),
+        ToolName::new("edit_file").unwrap(),
+        action,
+    )
+}
+
+#[test]
+fn a_report_due_notice_names_each_file_the_turn_changed_once() {
+    let mut failed = evidence("calq/broken.py", FileEvidenceAction::Edit);
+    failed.status = trogonai_harness_types::PersistedToolStatus::Failure;
+    let files = [
+        evidence("calq/parser.py", FileEvidenceAction::Write),
+        evidence("SPEC.md", FileEvidenceAction::Read),
+        evidence("calq/parser.py", FileEvidenceAction::Edit),
+        failed,
+        evidence("calq/old.py", FileEvidenceAction::Rename).moved_to("calq/lexer.py"),
+    ];
+
+    let notice = report_due_notice(&files);
+
+    assert_eq!(
+        notice,
+        format!(
+            "{} Files it changed: calq/parser.py, calq/old.py, calq/lexer.py.",
+            crate::constants::REPORT_DUE_FALLBACK
+        )
+    );
+}
+
+#[test]
+fn a_report_due_notice_with_no_changes_is_the_plain_fallback() {
+    let files = [evidence("SPEC.md", FileEvidenceAction::Read)];
+
+    assert_eq!(report_due_notice(&files), crate::constants::REPORT_DUE_FALLBACK);
+}
+
+#[test]
+fn a_report_due_notice_counts_the_files_past_its_limit() {
+    let files = (0..crate::constants::MAX_NAMED_CHANGED_FILES + 3)
+        .map(|n| evidence(&format!("f{n}.py"), FileEvidenceAction::Write))
+        .collect::<Vec<_>>();
+
+    let notice = report_due_notice(&files);
+
+    assert!(notice.ends_with(", and 3 more."), "{notice}");
+    assert!(!notice.contains(&format!("f{}.py", crate::constants::MAX_NAMED_CHANGED_FILES)));
 }

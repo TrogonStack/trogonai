@@ -8,6 +8,8 @@
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_contracts::denial_reason;
 use trogonai_harness_permissions::{RootContextError, RootUserContext};
+use trogonai_harness_text::ModelScalar;
+use trogonai_harness_types::execution::FileEvidence;
 use trogonai_harness_types::{Message, ToolCall, ToolStatus};
 
 use crate::finalization::PromptOutcome;
@@ -83,6 +85,43 @@ impl<'a> ExhaustedTurn<'a> {
             trace_outcome: PromptOutcome::StepLimit,
         }
     }
+}
+
+/// The report-due notice, followed by the files the turn changed.
+///
+/// A child that gave no report has still left its work on disk; naming
+/// where tells whoever delegated it what to look at.
+#[must_use]
+pub fn report_due_notice(files: &[FileEvidence]) -> String {
+    let mut changed: Vec<&str> = Vec::new();
+    for evidence in files
+        .iter()
+        .filter(|evidence| evidence.status.succeeded() && evidence.action.changes_disk())
+    {
+        for path in std::iter::once(evidence.path.as_str()).chain(evidence.new_path.as_deref()) {
+            if !changed.contains(&path) {
+                changed.push(path);
+            }
+        }
+    }
+    let mut notice = crate::constants::REPORT_DUE_FALLBACK.to_owned();
+    if changed.is_empty() {
+        return notice;
+    }
+    let named = changed
+        .iter()
+        .take(crate::constants::MAX_NAMED_CHANGED_FILES)
+        .map(|path| ModelScalar::encode(path).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    notice.push_str(" Files it changed: ");
+    notice.push_str(&named);
+    let rest = changed.len().saturating_sub(crate::constants::MAX_NAMED_CHANGED_FILES);
+    if rest > 0 {
+        notice.push_str(&format!(", and {rest} more"));
+    }
+    notice.push('.');
+    notice
 }
 
 /// How a turn that ran out of steps should account for itself.

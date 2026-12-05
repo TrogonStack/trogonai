@@ -112,6 +112,19 @@ use crate::turn_telemetry::TurnTelemetry;
 use crate::constants::{AGENT_TRACE_SCOPE, PERMISSION_TRACE_SCOPE};
 use trogonai_harness_contracts::ProviderReplayError;
 
+/// What a last word that gave nothing ends the turn saying.
+///
+/// A report that fell due also names the files the turn changed, read from the
+/// same execution record the turn keeps.
+fn last_word_notice(last_word: LastWord, config: &RuntimeConfig, clock: &dyn Clock, messages: &[Message]) -> String {
+    if matches!(last_word, LastWord::ReportDue)
+        && let Ok(execution) = build_execution_memory(clock, messages)
+    {
+        return crate::permission_recovery::report_due_notice(&execution.files);
+    }
+    last_word.fallback(&config.steps).notice.to_owned()
+}
+
 /// Where the trace files a last word that called tools anyway, and what it
 /// calls the event.
 const fn rejected_tools_trace(last_word: LastWord) -> (&'static str, &'static str) {
@@ -1328,7 +1341,14 @@ async fn run_step_loop(
                     &mut open.stop_state,
                     &open.summary,
                     &mut open.finish_trace,
-                    FailedTurnNotice::ending(open.user.clone(), suffix.messages(), last_word.fallback(&config.steps)),
+                    FailedTurnNotice::ending(
+                        open.user.clone(),
+                        suffix.messages(),
+                        crate::permission_recovery::ExhaustedTurn {
+                            notice: &last_word_notice(last_word, config, seams.clock, suffix.messages()),
+                            trace_outcome: last_word.trace_outcome(),
+                        },
+                    ),
                 )
                 .await?;
                 break 'step StepFlow::Over;
@@ -1818,7 +1838,10 @@ async fn run_step_loop(
                         FailedTurnNotice::ending(
                             open.user.clone(),
                             suffix.messages(),
-                            last_word.fallback(&config.steps),
+                            crate::permission_recovery::ExhaustedTurn {
+                                notice: &last_word_notice(last_word, config, seams.clock, suffix.messages()),
+                                trace_outcome: last_word.trace_outcome(),
+                            },
                         ),
                     )
                     .await?;
