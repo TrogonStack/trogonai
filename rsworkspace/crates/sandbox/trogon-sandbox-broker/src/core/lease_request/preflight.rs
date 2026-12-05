@@ -5,7 +5,7 @@ impl BrokerCore {
         &self,
         req: &LeaseRequest,
         record: &LeaseRecord,
-    ) -> Result<(), LeaseResponse> {
+    ) -> Result<(), Box<LeaseResponse>> {
         let workspace = req.spec.workspace();
         let previous_workspace = record.spec.workspace();
         if (matches!(workspace, WorkspaceSource::HostMount { .. })
@@ -14,7 +14,8 @@ impl BrokerCore {
         {
             return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
                 reason: "existing lease does not match the requested host workspace".into(),
-            }));
+            })
+            .into());
         }
         if super::super::lease_delete::is_managed_workspace_lease(record) {
             match self.active_leases.get(&record.lease_id).await {
@@ -25,10 +26,11 @@ impl BrokerCore {
                 {
                     return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
                         reason: "active workspace lease does not match the original dispatch attempt".into(),
-                    }));
+                    })
+                    .into());
                 }
                 Ok(_) => {}
-                Err(error) => return Err(LeaseResponse::Denied(backend(error))),
+                Err(error) => return Err(LeaseResponse::Denied(backend(error)).into()),
             }
         }
         if record.provider == ProviderKind::DarwinVm
@@ -39,7 +41,8 @@ impl BrokerCore {
         {
             return Err(LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
                 requirements: Box::new(requirements.clone()),
-            }));
+            })
+            .into());
         }
         let previous = record.spec.platform().guest;
         let desired = req.spec.platform().guest;
@@ -56,13 +59,13 @@ impl BrokerCore {
             || previous.architecture != requested.architecture
             || previous.accelerator != requested.accelerator
         {
-            return Err(incompatible());
+            return Err(incompatible().into());
         }
         if requested.execution_mode.is_none() || requested.execution_mode == previous.execution_mode {
             return Ok(());
         }
         if previous.execution_mode.is_some() {
-            return Err(incompatible());
+            return Err(incompatible().into());
         }
         let worker = record.worker_id.as_ref().ok_or_else(incompatible)?;
         let heartbeat = self
@@ -78,7 +81,7 @@ impl BrokerCore {
         {
             Ok(())
         } else {
-            Err(incompatible())
+            Err(incompatible().into())
         }
     }
 
@@ -88,7 +91,7 @@ impl BrokerCore {
         ctx: &mut CreateCtx,
     ) -> Result<
         std::collections::HashMap<trogon_sandbox_contract::DriveId, trogon_sandbox_contract::DriveRecord>,
-        LeaseResponse,
+        Box<LeaseResponse>,
     > {
         if let Err(reason) = validate_spec(req, self.lifetime.max_lease_lifetime_seconds) {
             warn!(reason = %reason, "lease request denied: invalid spec");
@@ -96,27 +99,29 @@ impl BrokerCore {
                 .record_dispatch(req.tenant.as_str(), ProviderKind::Mock, "denied_invalid_spec");
             return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
                 reason: reason.to_string(),
-            }));
+            })
+            .into());
         }
 
         if let Err(e) = self.lifetime.check(req) {
             warn!(error = ?e, tenant = %req.tenant, "lease request denied: lifetime policy");
             self.metrics
                 .record_dispatch(req.tenant.as_str(), ProviderKind::Mock, "denied_lifetime");
-            return Err(LeaseResponse::Denied(e));
+            return Err(LeaseResponse::Denied(e).into());
         }
 
         let request_key = req.idempotency_key.clone();
         match self.idempotency.get_attempt(&req.tenant, &request_key).await {
             Ok(Some(record)) => {
                 self.check_existing_guest(req, &record).await?;
-                return Err(self.attempt_response(record).await);
+                return Err(Box::new(self.attempt_response(record).await));
             }
             Ok(None) => (),
             Err(error) => {
                 return Err(LeaseResponse::Denied(LeaseError::Backend {
                     message: format!("dispatch journal lookup failed: {error}"),
-                }));
+                })
+                .into());
             }
         }
 
@@ -138,7 +143,8 @@ impl BrokerCore {
                             drive_id: mount.drive_id.clone(),
                         }
                         .to_string(),
-                    }));
+                    })
+                    .into());
                 }
                 Ok(Some(record)) => {
                     // A re-driven create finds the drive attached to its own lease.
@@ -159,7 +165,8 @@ impl BrokerCore {
                                 lease_id,
                             }
                             .to_string(),
-                        }));
+                        })
+                        .into());
                     }
                     drive_records.insert(mount.drive_id.clone(), record);
                 }
@@ -176,11 +183,12 @@ impl BrokerCore {
                             drive_id: mount.drive_id.clone(),
                         }
                         .to_string(),
-                    }));
+                    })
+                    .into());
                 }
                 Err(e) => {
                     warn!(error = %e, "lease request denied: drive store lookup failed");
-                    return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }));
+                    return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }).into());
                 }
             }
         }
@@ -192,7 +200,7 @@ impl BrokerCore {
             let reason = reason.to_string();
             self.metrics
                 .record_dispatch(req.tenant.as_str(), ProviderKind::Mock, "denied_invalid_network_policy");
-            return Err(LeaseResponse::Denied(LeaseError::InvalidNetworkPolicy { reason }));
+            return Err(LeaseResponse::Denied(LeaseError::InvalidNetworkPolicy { reason }).into());
         }
 
         // Named-lease reconnect: if `name` already maps to a still-Running
@@ -207,7 +215,8 @@ impl BrokerCore {
                     Ok(Some(record)) if record.tenant != req.tenant || record.lease_id != existing_lease_id => {
                         return Err(LeaseResponse::Denied(LeaseError::Backend {
                             message: "named lease index ownership mismatch".into(),
-                        }));
+                        })
+                        .into());
                     }
                     Ok(Some(record))
                         if record.status == LeaseStatus::Running
@@ -234,20 +243,20 @@ impl BrokerCore {
                             capabilities: Vec::new(),
                         };
                         if let Err(e) = self.entity_stamp_existing(req, &mut granted).await {
-                            return Err(LeaseResponse::Denied(e));
+                            return Err(LeaseResponse::Denied(e).into());
                         }
-                        return Err(LeaseResponse::Granted(granted));
+                        return Err(LeaseResponse::Granted(granted).into());
                     }
                     Ok(_) => {}
                     Err(e) => {
                         warn!(error = %e, tenant = %req.tenant, name = %name, "lease request denied: active lease lookup failed during named reconnect check");
-                        return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }));
+                        return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }).into());
                     }
                 },
                 Ok(None) => {}
                 Err(e) => {
                     warn!(error = %e, tenant = %req.tenant, name = %name, "lease request denied: named lease lookup failed");
-                    return Err(LeaseResponse::Denied(e));
+                    return Err(LeaseResponse::Denied(e).into());
                 }
             }
 
@@ -265,7 +274,7 @@ impl BrokerCore {
                         .iter()
                         .any(|provider| *provider != ProviderKind::Firecracker)
                     {
-                        return Err(LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "automatic named persistence with Firecracker requires a Firecracker-only provider preference or an explicit snapshot_out artifact type".into() }));
+                        return Err(LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "automatic named persistence with Firecracker requires a Firecracker-only provider preference or an explicit snapshot_out artifact type".into() }).into());
                     }
                     ArtifactType::FirecrackerSnapshotV1
                 } else {
@@ -293,7 +302,7 @@ impl BrokerCore {
                         Ok(tag_name) => tag_name,
                         Err(e) => {
                             warn!(error = %e, tenant = %req.tenant, name = %name, "lease request denied: invalid snapshot tag name");
-                            return Err(LeaseResponse::Denied(LeaseError::InvalidSpec { reason: e.to_string() }));
+                            return Err(LeaseResponse::Denied(LeaseError::InvalidSpec { reason: e.to_string() }).into());
                         }
                     };
                     let options = PersistentSnapshotOptions {
@@ -307,7 +316,7 @@ impl BrokerCore {
                         Ok(spec) => req.spec = spec,
                         Err(e) => {
                             warn!(error = %e, tenant = %req.tenant, name = %name, "lease request denied: invalid snapshot tag name");
-                            return Err(LeaseResponse::Denied(LeaseError::InvalidSpec { reason: e.to_string() }));
+                            return Err(LeaseResponse::Denied(LeaseError::InvalidSpec { reason: e.to_string() }).into());
                         }
                     }
                 }
@@ -323,7 +332,8 @@ impl BrokerCore {
                     return Err(LeaseResponse::Denied(LeaseError::Backend {
                         message: "modern cached grant has no exact request journal; inspect its lease before retrying"
                             .into(),
-                    }));
+                    })
+                    .into());
                 }
                 info!(
                     tenant = %req.tenant,
@@ -334,7 +344,8 @@ impl BrokerCore {
                 return Err(LeaseResponse::Granted(LeaseGranted {
                     created: LeaseCreation::Existing,
                     ..cached
-                }));
+                })
+                .into());
             }
             Ok(None) => {}
             Err(e) => {

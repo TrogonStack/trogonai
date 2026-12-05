@@ -189,7 +189,7 @@ fn a_rule_an_earlier_rule_shadows_is_refused_naming_both() -> TestResult {
         by_domain: DomainPattern::new("*.example.com")?,
     };
     assert!(
-        matches!(&err, NetworkPolicyValidationError::ShadowedRule(shadowed) if *shadowed == named),
+        matches!(&err, NetworkPolicyValidationError::ShadowedRule(shadowed) if shadowed.as_ref() == &named),
         "{err}"
     );
     Ok(())

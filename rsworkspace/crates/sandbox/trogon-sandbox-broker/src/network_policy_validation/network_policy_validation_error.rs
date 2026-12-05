@@ -14,5 +14,5 @@ pub enum NetworkPolicyValidationError {
         max: usize,
     },
     #[error("{0}. Remove it.")]
-    ShadowedRule(trogon_sandbox_contract::ShadowedRule),
+    ShadowedRule(Box<trogon_sandbox_contract::ShadowedRule>),
 }
