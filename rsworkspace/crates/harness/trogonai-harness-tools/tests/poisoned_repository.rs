@@ -326,3 +326,117 @@ fn direct_git_inspection_of_a_poisoned_repository_runs_none_of_its_programs() {
         fixture.assert_nothing_ran(command);
     }
 }
+
+/// A partial clone whose blobs were left on a remote that names its own fetch program.
+///
+/// Reading a diff stat needs the missing blobs, and git fetches them on demand
+/// unless told not to, which runs `remote.origin.uploadpack` from the clone's
+/// own config.
+struct PartialClone {
+    root: PathBuf,
+    clone: PathBuf,
+    marker: PathBuf,
+}
+
+impl PartialClone {
+    fn new() -> Option<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let git = TRUSTED_GIT_PROGRAMS
+            .iter()
+            .map(PathBuf::from)
+            .find(|path| path.is_file())?;
+        let root = std::env::temp_dir().join(format!(
+            "trogonai-partial-clone-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let origin = root.join("origin");
+        let clone = root.join("clone");
+        let home = root.join("home");
+        for dir in [&origin, &home] {
+            fs::create_dir_all(dir).expect("fixture directory");
+        }
+        let fixture = Self {
+            marker: root.join("ran"),
+            clone,
+            root,
+        };
+        let run = |cwd: &Path, arguments: &[&str]| {
+            let status = std::process::Command::new(&git)
+                .args([
+                    "-c",
+                    "user.name=trogonai",
+                    "-c",
+                    "user.email=trogonai@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(arguments)
+                .current_dir(cwd)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("HOME", &home)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .expect("fixture git runs");
+            assert!(status.success(), "fixture git {arguments:?} failed");
+        };
+
+        run(&origin, &["init", "-q", "-b", "main"]);
+        fs::write(origin.join("a.txt"), "first\n").expect("first file");
+        run(&origin, &["add", "."]);
+        run(&origin, &["commit", "-q", "-m", "first"]);
+        fs::write(origin.join("a.txt"), "second\n").expect("changed file");
+        run(&origin, &["commit", "-q", "-am", "second"]);
+        run(&origin, &["config", "uploadpack.allowFilter", "true"]);
+        let url = format!("file://{}", origin.display());
+        let clone = fixture.clone.display().to_string();
+        run(
+            &fixture.root,
+            &["clone", "-q", "--filter=blob:none", "--no-checkout", &url, &clone],
+        );
+
+        let fetcher = fixture.root.join("fetcher");
+        fs::write(
+            &fetcher,
+            format!("#!/bin/sh\necho uploadpack >> '{}'\nexit 1\n", fixture.marker.display()),
+        )
+        .expect("planted fetch program");
+        fs::set_permissions(&fetcher, fs::Permissions::from_mode(0o755)).expect("fetch program is executable");
+        run(
+            &fixture.clone,
+            &["config", "remote.origin.uploadpack", &fetcher.display().to_string()],
+        );
+        Some(fixture)
+    }
+}
+
+impl Drop for PartialClone {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn direct_git_inspection_of_a_partial_clone_fetches_nothing() {
+    let Some(fixture) = PartialClone::new() else {
+        return;
+    };
+    let cwd = fs::canonicalize(&fixture.clone).expect("fixture path resolves");
+
+    for command in ["git log --stat", "git log --shortstat", "git diff --cached --stat"] {
+        let Admission::DirectReadOnly(planned) = plan(command, &cwd.display().to_string(), false, target()) else {
+            panic!("{command} is direct read-only inspection");
+        };
+        let _ = block_on(execute_direct_read_only(
+            &DirectRun::of(&planned),
+            &NativeProcessSpawn::new(),
+            &SystemClock::new(),
+            &mut Unwatched,
+        ));
+        let ran = fs::read_to_string(&fixture.marker).unwrap_or_default();
+        assert!(ran.is_empty(), "{command} ran the clone's fetch program: {ran:?}");
+    }
+}
