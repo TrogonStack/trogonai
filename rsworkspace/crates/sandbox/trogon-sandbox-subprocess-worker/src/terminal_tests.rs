@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::isolation::BubblewrapBackend;
 use crate::isolation::PassthroughBackend;
 use crate::isolation::resource_limits::ResourceLimits;
 use crate::launch::EgressPolicy;
@@ -692,7 +694,6 @@ fn job_control_is_off_only_in_a_pid_namespace_of_its_own() -> TestResult {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_bubblewrap_backend_runs_in_its_own_pid_namespace() {
-    use crate::isolation::BubblewrapBackend;
     assert!(BubblewrapBackend::new(PathBuf::from("/nonexistent/bwrap")).runs_in_own_pid_namespace());
 }
 
