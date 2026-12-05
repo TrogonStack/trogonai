@@ -85,6 +85,7 @@ trogon-sandbox-agent37-worker = { path = "crates/sandbox/trogon-sandbox-agent37-
 trogon-sandbox-auth = { path = "crates/sandbox/trogon-sandbox-auth" }
 trogon-sandbox-broker = { path = "crates/sandbox/trogon-sandbox-broker" }
 trogon-sandbox-capability-matrix = { path = "crates/sandbox/trogon-sandbox-capability-matrix" }
+trogon-sandbox-celesto-worker = { path = "crates/sandbox/trogon-sandbox-celesto-worker" }
 trogon-sandbox-client = { path = "crates/sandbox/trogon-sandbox-client" }
 trogon-sandbox-conformance = { path = "crates/sandbox/trogon-sandbox-conformance" }
 trogon-sandbox-contract = { path = "crates/sandbox/trogon-sandbox-contract" }

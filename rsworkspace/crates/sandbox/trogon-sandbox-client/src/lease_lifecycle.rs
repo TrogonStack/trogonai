@@ -63,7 +63,7 @@ impl SandboxClient {
             operation_id,
         };
         match self
-            .send(&subjects::lease_delete(lease_id), &request, QUICK_VERB_TIMEOUT)
+            .send(&subjects::lease_delete(lease_id), &request, SLOW_VERB_TIMEOUT)
             .await?
         {
             DeleteLeaseResponse::Deleted { .. } => Ok(()),

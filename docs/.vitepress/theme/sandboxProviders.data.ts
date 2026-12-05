@@ -32,6 +32,17 @@ const providers: Provider[] = [
     },
   },
   {
+    kind: "celesto",
+    name: "Celesto",
+    environment: "Provider APIs",
+    summary: "Create a Cloud computer from an operator-configured template.",
+    icon: "cloud",
+    mark: {
+      src: "https://ik.imagekit.io/gradsflow/celestoai/logo/celesto-logo_KDV0f6bxO.svg",
+      website: "https://celesto.ai/sandboxes",
+    },
+  },
+  {
     kind: "daytona",
     name: "Daytona",
     environment: "Provider APIs",

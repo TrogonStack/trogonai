@@ -12629,6 +12629,7 @@ dependencies = [
  "thiserror 2.0.21",
  "trogon-sandbox-aca-worker",
  "trogon-sandbox-agent37-worker",
+ "trogon-sandbox-celesto-worker",
  "trogon-sandbox-contract",
  "trogon-sandbox-daytona-worker",
  "trogon-sandbox-docker-worker",
@@ -12649,6 +12650,31 @@ dependencies = [
  "trogon-sandbox-vercel-worker",
  "trogon-sandbox-volumes",
  "trogon-sandbox-wasmcloud-worker",
+]
+
+[[package]]
+name = "trogon-sandbox-celesto-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "async-trait",
+ "bytes",
+ "clap",
+ "futures",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "trogon-sandbox-contract",
+ "trogon-sandbox-observability",
+ "trogon-sandbox-protocol",
+ "trogon-std",
+ "wiremock",
 ]
 
 [[package]]

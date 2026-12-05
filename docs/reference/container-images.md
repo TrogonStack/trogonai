@@ -11,6 +11,7 @@ Images follow the
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-aca-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-aca-worker/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-actor-agent` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-actor-agent/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-broker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-broker/Dockerfile` |
+| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-celesto-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-celesto-worker/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-credential-broker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-credential-broker/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-dashboard` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-dashboard/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-daytona-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-daytona-worker/Dockerfile` |

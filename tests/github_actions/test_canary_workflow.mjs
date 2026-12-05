@@ -107,6 +107,12 @@ test('the reusable publisher keeps the InstaBox worker from main', () => {
   }
 });
 
+test('the reusable publisher builds and packages the Celesto worker', () => {
+  for (const id of ['binary', 'build-and-push']) {
+    assert.ok(artifacts.jobs[id].strategy.matrix.service.includes('trogon-sandbox-celesto-worker'), id);
+  }
+});
+
 test('the reusable publisher parameterizes caches and chart image versions', () => {
   const steps = artifacts.jobs['build-and-push'].steps;
   for (const step of steps) {

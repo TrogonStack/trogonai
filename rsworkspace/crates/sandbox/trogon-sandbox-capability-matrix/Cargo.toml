@@ -24,6 +24,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 trogon-sandbox-aca-worker = { workspace = true }
 trogon-sandbox-agent37-worker = { workspace = true }
+trogon-sandbox-celesto-worker = { workspace = true }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-daytona-worker = { workspace = true }
 trogon-sandbox-docker-worker = { workspace = true }
