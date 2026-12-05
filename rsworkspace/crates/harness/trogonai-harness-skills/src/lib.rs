@@ -28,6 +28,7 @@ pub mod resource_limit;
 pub mod roots;
 pub mod runtime;
 pub mod skill;
+pub(crate) mod skill_files;
 pub mod skill_prompt;
 pub mod skill_use;
 pub mod summary;
