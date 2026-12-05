@@ -184,6 +184,72 @@ crate.annotation(
     repositories = ["crates"],
 )
 
+# The egress proxy generates an RSA-2048 key as it starts, and the key search
+# is the cost of the whole start. Cargo builds num-bigint-dig optimized for
+# that (profile.dev.package in rsworkspace/Cargo.toml), which Bazel does not
+# read. Unoptimized, a start took anywhere from seconds to past the ten seconds
+# a lease waits for its proxy.
+crate.annotation(
+    crate = "num-bigint-dig",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+
+# Cargo builds these optimized (profile.dev.package in rsworkspace/Cargo.toml),
+# which Bazel does not read. They sit on the hot path of tests that hash, parse,
+# or compress megabytes: a 64 MiB checkpoint, a snapshot rootfs a worker unpacks
+# inside a ten second request. Unoptimized, those tests ran for minutes or timed out.
+crate.annotation(
+    crate = "sha2",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "serde_json",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "serde_core",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "memchr",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "bytes",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "flate2",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "miniz_oxide",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "zlib-rs",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "crc32fast",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "tar",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+
 # Resolve Rust dependencies from the Cargo workspace lockfile. crate_universe
 # discovers workspace members from the root manifest.
 crate.from_cargo(

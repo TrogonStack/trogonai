@@ -35,7 +35,7 @@ Slack ◀─ chat.postMessage / chat.update ── channel-bridge-slack ◀─�
   command under its subject prefix, once between its replicas (a queue
   group), so another responder for that prefix would never be heard.
 - **Files** shared in either: the bridge announces each by its file id, and
-  `channel-downloader-slack` fetches it out of band (ADR#0044). A file with no
+  `channel-downloader-slack` fetches it out of band ([ADR#0044](../../../../docs/adr/0044-inbound-media-fetch-out-of-band.md)). A file with no
   words is still answered. Links to files kept elsewhere, and files Slack
   has deleted or hidden, are not announced.
 - Never edits, deletions or other message subtypes but a shared file, and

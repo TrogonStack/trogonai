@@ -138,12 +138,10 @@ async fn resume_without_process_preservation_is_reported() -> TestResult {
     env.provider.lease(&request()?, &lease).await?;
     env.provider.pause(&lease).await?;
     env.fake.with(|state| state.resume_processes_preserved = Some(false));
-    let error = env
-        .provider
-        .resume(&lease)
-        .await
-        .expect_err("a fresh boot is not a memory-preserving resume");
-    assert!(matches!(error, trogon_sandbox_contract::LeaseError::Backend { .. }));
+    assert!(matches!(
+        env.provider.resume(&lease).await,
+        Err(trogon_sandbox_contract::LeaseError::Backend { .. })
+    ));
     Ok(())
 }
 

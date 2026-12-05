@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-type TerminalOutput = (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>);
 use std::time::{Duration, SystemTime};
 use trogon_sandbox_contract::{
     AccountLimits, CancelOperationRequest, CancelOperationResponse, CommandExecution, CommandOutput,
@@ -44,6 +43,7 @@ use trogon_sandbox_ws_gateway::{
 };
 
 type FileStore = BTreeMap<(String, String), Vec<u8>>;
+type TerminalOutput = (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>);
 
 /// A failure the mock reports for every terminal operation.
 #[derive(Clone, Copy)]

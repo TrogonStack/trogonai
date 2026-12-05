@@ -20,8 +20,8 @@ pub fn guest_visible_python() -> Option<PathBuf> {
 /// path relative to the runfiles root, which a child started from another
 /// directory cannot resolve.
 #[allow(dead_code)]
-pub fn absolute(path: &str) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|error| panic!("resolving {path}: {error}"))
+pub fn absolute(path: &str) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path)
 }
 
 /// The egress proxy binary: `SANDBOX_EGRESS_PROXYD` when set, the one Bazel
@@ -40,7 +40,7 @@ fn find_proxy_binary() -> Result<PathBuf, Box<dyn std::error::Error>> {
         return Ok(PathBuf::from(path));
     }
     if let Some(path) = option_env!("EGRESS_PROXYD_BIN") {
-        return Ok(absolute(path));
+        return Ok(absolute(path)?);
     }
     // Only Cargo reaches this, and Bazel does not set CARGO at compile time.
     // Cargo names the executable it built, since where the test binary sits

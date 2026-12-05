@@ -118,6 +118,12 @@ impl TerminalStdio {
 pub trait IsolationBackend: Send + Sync {
     async fn launch(&self, spec: &LaunchSpec) -> anyhow::Result<LaunchedProcess>;
 
+    /// Whether the launched process runs in a PID namespace of its own, which
+    /// an interactive shell has to know to keep job control working.
+    fn runs_in_own_pid_namespace(&self) -> bool {
+        false
+    }
+
     /// Launches `spec` under the same confinement as [`Self::launch`], with
     /// `tty` as its terminal. A backend that cannot do that refuses.
     async fn launch_terminal(&self, spec: &LaunchSpec, tty: &TerminalStdio) -> anyhow::Result<LaunchedProcess> {

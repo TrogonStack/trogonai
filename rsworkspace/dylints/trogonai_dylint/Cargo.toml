@@ -3,6 +3,7 @@ name = "trogonai_dylint"
 version = "0.1.0"
 description = "Rust policy lints owned by this repository, ahead of any move to the shared library"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 
 [lib]

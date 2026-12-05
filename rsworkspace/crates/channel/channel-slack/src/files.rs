@@ -4,8 +4,6 @@ mod tests;
 use serde::Deserialize;
 use trogon_channel::{Attachment, AttachmentKind, MimeType, PlatformRef};
 
-use crate::constants::UNTYPED;
-
 /// A file object in a message event. Only the fields a Slack consumer reads.
 #[derive(Deserialize)]
 pub(crate) struct FileWire {
@@ -61,14 +59,13 @@ pub(crate) fn served(files: &[FileWire]) -> Vec<SlackFile> {
             // `url_private_download` asks for the file as a download rather
             // than a page that shows it; either serves the same bytes.
             let url = file.url_private_download.as_ref().or(file.url_private.as_ref())?;
-            let mime = file
-                .mimetype
-                .as_deref()
-                .and_then(|raw| MimeType::new(raw).ok())
-                .or_else(|| MimeType::new(UNTYPED).ok())?;
+            let mime = MimeType::or_untyped(file.mimetype.as_deref());
+            // An audio clip recorded in Slack is speech, the way a voice
+            // message is.
+            let kind = AttachmentKind::of(&mime, file.subtype.as_deref() == Some("slack_audio"));
             Some(SlackFile {
                 attachment: Attachment {
-                    kind: kind_of(file.mimetype.as_deref(), file.subtype.as_deref()),
+                    kind,
                     mime,
                     size: file.size,
                     platform_ref: PlatformRef::new(file.id.as_str()).ok()?,
@@ -77,17 +74,4 @@ pub(crate) fn served(files: &[FileWire]) -> Vec<SlackFile> {
             })
         })
         .collect()
-}
-
-/// The kind of a file of media type `mimetype`. An audio clip recorded in
-/// Slack is speech, the way a voice message is.
-fn kind_of(mimetype: Option<&str>, subtype: Option<&str>) -> AttachmentKind {
-    let family = mimetype.and_then(|raw| raw.split('/').next()).unwrap_or_default();
-    match (family, subtype) {
-        (_, Some("slack_audio")) => AttachmentKind::Voice,
-        ("audio", _) => AttachmentKind::Audio,
-        ("image", _) => AttachmentKind::Image,
-        ("video", _) => AttachmentKind::Video,
-        _ => AttachmentKind::Document,
-    }
 }
