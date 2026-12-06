@@ -117,6 +117,30 @@ async fn resolve_from_base_tries_dwks_in_order_until_one_succeeds() {
 }
 
 #[tokio::test]
+async fn resolve_from_base_does_not_follow_redirects() {
+    let server = MockServer::start().await;
+    let target = format!("{}/internal/jwks.json", server.uri());
+    Mock::given(method("GET"))
+        .and(path("/.well-known/aauth-agent.json"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", target.as_str()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/internal/jwks.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(empty_jwks_body(), "application/json"))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let resolver = HttpJwksResolver::new();
+    let err = resolver
+        .resolve_from_base("https://issuer.example", &server.uri())
+        .await
+        .expect_err("a redirect must not be followed");
+    assert!(err.to_string().contains("status 302"), "{err}");
+}
+
+#[tokio::test]
 async fn resolve_from_base_fails_when_all_dwks_miss() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -232,6 +256,14 @@ async fn resolve_rejects_localhost_issuers() {
     for iss in ["https://localhost", "https://foo.localhost"] {
         let err = resolver.resolve(iss).await.expect_err("loopback must be refused");
         assert!(matches!(err, JwksError::Transport(_)), "{iss}: {err}");
+    }
+}
+
+#[test]
+fn require_https_issuer_rejects_loopback_names_with_a_trailing_dot() {
+    for iss in ["https://localhost.", "https://foo.localhost.", "https://LOCALHOST."] {
+        let err = require_https_issuer(iss).expect_err("loopback must be refused");
+        assert!(err.to_string().contains("loopback"), "{iss}: {err}");
     }
 }
 
