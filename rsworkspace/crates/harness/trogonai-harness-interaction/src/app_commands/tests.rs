@@ -352,7 +352,7 @@ fn settings_snapshot_preserves_every_live_field() {
         collapse_tool_calls: true,
         ..SettingsCatalogState::default()
     };
-    let snapshot = settings_catalog_snapshot(&state);
+    let snapshot = state.clone();
     assert!(snapshot.statusline_workspace);
     assert_eq!(snapshot.sound_level, SoundLevel::Max);
     assert!(snapshot.collapse_tool_calls);

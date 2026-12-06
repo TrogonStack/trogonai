@@ -15231,7 +15231,6 @@ dependencies = [
  "async-trait",
  "futures-executor",
  "futures-util",
- "serde_json",
  "thiserror 2.0.21",
  "trogonai-harness-auth",
  "trogonai-harness-commands",

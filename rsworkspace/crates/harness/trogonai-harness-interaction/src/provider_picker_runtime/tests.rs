@@ -27,10 +27,6 @@ impl ProviderPickerAuth for TestAuth {
         self.mask_count
     }
 
-    fn api_key_inline_active(&self) -> bool {
-        true
-    }
-
     fn api_key_save_in_flight(&self) -> bool {
         self.save_in_flight
     }
