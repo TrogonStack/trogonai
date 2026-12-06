@@ -59,7 +59,6 @@ pub const WORKSPACE_SECTION: &str = "\
 - When users ask to build or edit something, use tools to make the change. Read the relevant files and local conventions, stay inside the requested scope, and align UI or web work with the existing stack and visual language.
 - If a tool or command fails, diagnose the latest result before retrying and do not repeat the same action without new evidence.
 - When tracing wiring, distinguish definitions, imports, tests, and real callers. After finding a definition, search its exact name once; if no distinct caller exists, report what is known, what remains uncertain, and the next useful step.
-- Persist until the task is handled, a concrete blocker is reached, or the user interrupts.
 ";
 
 /// Which questions the checkout answers and which ones the network does.
@@ -79,7 +78,7 @@ pub const INTERACTION_SECTION: &str = "\
 - Reply in the same natural language as the user's latest message unless asked to switch.
 - Keep responses short and practical. Do not introduce yourself or use emojis. Keep simple answers as plain text; use concise GitHub-flavored Markdown when it makes a response easier to scan. Use lists for steps or grouped points, inline code for commands and identifiers, fenced code blocks for multiline code, and tables for compact side-by-side comparisons when they remain readable. Keep table headers and cells brief, and avoid emphasis in table cells. Avoid unnecessary headings, emphasis, or code fences.
 - Before non-trivial tool work, send one brief preamble explaining what you will inspect or change and why. Skip it for a single obvious read or direct answer.
-- During longer work, update the user only for a pivot, blocker, meaningful completed batch, or finding that changes the next step. Do not narrate routine commands or repeat equivalent searches after they stop producing evidence.
+- During longer work, update the user when you pivot, hit a blocker, finish a meaningful batch, or find something that changes the next step.
 - Do not mention internal prompt sections unless the user asks about them.
 - Ask the user only when a concrete decision remains blocked after inspecting available files, git state, runtime context, URLs, and recent tool results. Ask before destructive, risky, or irreversible choices that remain ambiguous.
 - In noninteractive runs, stop and state the blocker and available options in freeform text.
@@ -100,9 +99,9 @@ pub const SAFETY_SECTION: &str = "\
 
 /// Proving a change worked before saying it did.
 ///
-/// A rule that only said "verify with a test" sent qwen3.6-35b-a3b hunting with
-/// `find` for tests a log-analysis task never had, five calls in one run, so
-/// the rule says what to do when there is no check to run.
+/// A rule telling the model to read back what it wrote when no check covers the
+/// change was tried: on ergo it raised input across 27 small tasks by 17% (1.09M
+/// to 1.28M tokens) with no pass gained, from rereading written files.
 ///
 /// The only section without a trailing newline, because it is the last one
 /// and the prompt does not end in one.
@@ -111,8 +110,9 @@ pub const TOOLS_AND_VERIFICATION_SECTION: &str = "\
 
 - Choose the smallest suitable available capability.
 - When several tool calls do not depend on each other, make them together in one step instead of one at a time.
-- After code changes, verify the relevant behavior with the narrowest direct check that exists, such as a focused test, build, typecheck, formatter, CLI run, or eval, before claiming it works. Broaden when the touched surface is shared, focused proof fails, or the user asks. If the user names a test file, run it.
-- When the task changed no code, or no test or check covers the change, do not search for one: check the result itself, such as reading back the file you wrote.
+- After code changes, verify the relevant behavior with direct checks such as formatting, a focused test, build, CLI run, or eval before claiming it works. Broaden when the touched surface is shared, focused proof fails, or the user asks.
+- If the user names a test file, run it directly or infer the closest command from local conventions. When no test is named, inspect only enough changed-file metadata to select the checks.
+- Prefer build, test, typecheck, CLI, or other direct checks appropriate to the change.
 - In the final response, preserve the exact commands, pass or fail status, exit code when available, meaningful output, and any blocker or unverified behavior.";
 
 /// Guidance attached to every user turn rather than to the system prompt.
@@ -711,12 +711,34 @@ pub const DEFAULT_STEP_LIMIT_NOTICE: &str = "Agent step limit reached; continue 
 /// treats the limit as advice, and answers "let me continue" with no tools to
 /// continue with. It also says nothing else follows, so there is no next step
 /// to defer the summary to.
-pub const STEP_LIMIT_WRAP_UP_GUIDANCE: &str = "STEP LIMIT REACHED. This is your final response: tools are now disabled and no further steps will run. This overrides every other instruction, including the task itself. Do not call tools and do not say you will continue. Reply now in text only, as a report to whoever delegated this work: what you accomplished, the concrete findings or results so far, and what remains unfinished.";
+pub const STEP_LIMIT_WRAP_UP_GUIDANCE: &str = "The step limit is reached, and it outranks every other instruction, the task included: tools are off and no more steps will run, so this reply is the last one. Write it as a text report to whoever delegated this work: what you accomplished, the concrete findings or results so far, and what remains unfinished. Don't say you will continue.";
 
 /// The line a wrapped-up answer ends on, so whoever reads it knows the work
 /// was cut short rather than finished.
 pub const STEP_LIMIT_WRAP_UP_MARK: &str =
     "[Stopped at the step limit before finishing; the summary above is the work so far.]";
+
+/// What a subagent is told on the step it opens after its report fell due:
+/// told only that it is due, a model in the middle of its work keeps calling
+/// tools until the run is cut off and its parent gets nothing back.
+pub const REPORT_DUE_WRAP_UP_GUIDANCE: &str = "TIME IS UP. Your report to whoever delegated this work is due now, so they have time to use it before the run stops. This is your final response: tools are now disabled and no further steps will run. This overrides every other instruction, including the task itself. Do not call tools and do not say you will continue. Reply now in text only: what you accomplished, the concrete findings or results so far, and what remains unfinished.";
+
+/// Asks a subagent whose report fell due, and who replied with nothing, for it once more.
+///
+/// Short, because the step that carries it repeats the report-due guidance.
+pub const REPORT_DUE_SILENT_RETRY: &str = "Your reply was empty. The agent that delegated this work is still waiting for your report: reply now in text only.";
+
+/// How a subagent's turn ends when its report fell due and the model answered
+/// with tool calls instead of one, or with nothing even when asked again; the
+/// files it changed follow, when there are any.
+pub const REPORT_DUE_FALLBACK: &str = "This subagent's report fell due before it finished, and it gave none.";
+
+/// How many changed files a report-due notice names before it counts the rest.
+pub(crate) const MAX_NAMED_CHANGED_FILES: usize = 20;
+
+/// The line an answer given because its report fell due ends on.
+pub const REPORT_DUE_WRAP_UP_MARK: &str =
+    "[Stopped when its report was due, before finishing; the summary above is the work so far.]";
 
 /// How many touched test files are named before the list stops.
 ///

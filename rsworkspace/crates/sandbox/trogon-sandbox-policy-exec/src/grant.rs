@@ -1,9 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use trogon_sandbox_contract::{
-    AllowRange, DomainPattern, DomainRuleAction, FsPathEntry, LiteralPath, MachServiceName, NetworkPolicy,
-};
+use trogon_sandbox_contract::{FsPathEntry, LiteralPath, MachServiceName, NetworkGrant};
 use trogon_sandbox_protocol::CompiledFsEntry;
 
 use crate::constants::GUEST_WORKSPACE;
@@ -27,14 +25,8 @@ pub enum Grant {
     },
     /// Reading anywhere except under `except`, before any re-opened path.
     Read { except: Vec<FsPathEntry> },
-    /// Every destination, with no inspection.
-    Network,
-    /// Connections to `domain` pass through without inspection.
-    PassThrough { domain: DomainPattern },
-    /// Connections to an address range, allowed by address and not by name.
-    AddressRange { range: AllowRange },
-    /// Opaque tunnels are let through without inspection.
-    OpaqueTunnels,
+    /// Egress the network policy lets through with no per-connection decision.
+    Network(NetworkGrant),
     /// The command may bind local ports.
     LocalBinding,
     /// The nested sandbox runs in its weaker mode.
@@ -82,33 +74,7 @@ impl Grant {
                 grants.push(Self::Read { except: read.deny_only });
             }
         }
-        match &config.policy().network {
-            NetworkPolicy::AllowAll => grants.push(Self::Network),
-            NetworkPolicy::DenyAll => {}
-            NetworkPolicy::UserDefined {
-                rules,
-                allow_ranges,
-                opaque_tunnels,
-                ..
-            } => {
-                grants.extend(
-                    rules
-                        .iter()
-                        .filter(|rule| matches!(rule.action, DomainRuleAction::PassThrough))
-                        .map(|rule| Self::PassThrough {
-                            domain: rule.domain.clone(),
-                        }),
-                );
-                grants.extend(
-                    allow_ranges
-                        .iter()
-                        .map(|range| Self::AddressRange { range: range.clone() }),
-                );
-                if opaque_tunnels.is_allow() {
-                    grants.push(Self::OpaqueTunnels);
-                }
-            }
-        }
+        grants.extend(config.policy().network.grants().into_iter().map(Self::Network));
         if config.allow_local_binding() {
             grants.push(Self::LocalBinding);
         }
@@ -160,10 +126,7 @@ impl fmt::Display for Grant {
             }
             Self::Read { except } if except.is_empty() => formatter.write_str("read: every path"),
             Self::Read { except } => write!(formatter, "read: every path except {}", listed(except)),
-            Self::Network => formatter.write_str("network: every destination, not inspected"),
-            Self::PassThrough { domain } => write!(formatter, "network: {domain}, not inspected"),
-            Self::AddressRange { range } => write!(formatter, "network: {range}, by address"),
-            Self::OpaqueTunnels => formatter.write_str("network: opaque tunnels, not inspected"),
+            Self::Network(grant) => grant.fmt(formatter),
             Self::LocalBinding => formatter.write_str("weakened: may bind local ports"),
             Self::WeakerNestedSandbox => formatter.write_str("weakened: the nested sandbox runs in its weaker mode"),
             Self::AllUnixSockets => formatter.write_str("weakened: every Unix socket"),

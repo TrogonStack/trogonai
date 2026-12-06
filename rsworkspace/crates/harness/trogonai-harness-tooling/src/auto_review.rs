@@ -89,9 +89,27 @@ pub async fn creation_may_bypass_auto_review(
 /// happens.
 #[must_use]
 pub fn sensitive_auto_write_target(path: &str) -> bool {
+    if path_enters_git_control(path) {
+        return true;
+    }
     SENSITIVE_COMPONENTS
         .iter()
         .any(|expected| path_contains_component_sequence(path, expected))
+}
+
+/// Whether the path names a `.git` entry or anything below one.
+///
+/// A repository keeps files that decide what runs next well below the top of
+/// its git directory: a submodule's `.git/modules/<name>/config` and hooks, a
+/// linked worktree's `.git/worktrees/<name>/config.worktree`. A submodule's own
+/// `.git` is a file whose `gitdir:` line says which of those directories git
+/// reads, so rewriting it points git at any config the writer likes. Listing
+/// each of those places would miss the next one, so every path through a `.git`
+/// component counts. The comparison ignores ASCII case because `.GIT/hooks` is
+/// `.git/hooks` on a case-insensitive filesystem.
+fn path_enters_git_control(path: &str) -> bool {
+    path.split(is_separator)
+        .any(|component| component.eq_ignore_ascii_case(".git"))
 }
 
 /// Whether the path walks through these components in order, one after another.

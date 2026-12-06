@@ -1,6 +1,5 @@
 use super::*;
-use acp_nats::nats::AcpStream;
-use acp_nats::nats::client_ops;
+use acp_nats::nats::{AcpStream, client_ops};
 use acp_nats::{AcpSessionId, ExtMethodName};
 use trogon_nats::jetstream::MockJetStreamContext;
 

@@ -1,8 +1,42 @@
-# Read by `mise run github:workflows:ci-harness:wasm-clock-guard`, which lints
-# the crates built into components with only this rule enabled.
+# Read by `mise run github:workflows:ci-harness:wasm-host-guard`, which lints
+# the host-independent harness crates for wasm32-unknown-unknown with only
+# these rules enabled. Each call compiles on that target and then fails or
+# panics at run time, so the wasm32 build alone does not catch it. Code behind
+# `cfg(not(target_arch = "wasm32"))` is not compiled there and is not checked.
+# Build scripts are linted too although they run on the build host: one that
+# needs the OS takes `#![allow(clippy::disallowed_types, reason = ...)]`.
 disallowed-methods = [
   { path = "std::time::Instant::now", reason = "std has no clock on wasm32-unknown-unknown and panics; read trogonai_harness_host::Clock instead" },
   { path = "std::time::Instant::elapsed", reason = "calls Instant::now, which panics on wasm32-unknown-unknown; read trogonai_harness_host::Clock instead" },
   { path = "std::time::SystemTime::now", reason = "std has no clock on wasm32-unknown-unknown and panics; read trogonai_harness_host::Clock instead" },
   { path = "std::time::SystemTime::elapsed", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; read trogonai_harness_host::Clock instead" },
+  { path = "std::fs::read", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::read_to_string", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::read_dir", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::read_link", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::write", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::metadata", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::symlink_metadata", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::exists", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::canonicalize", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::copy", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::rename", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::hard_link", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::create_dir", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::create_dir_all", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::remove_file", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::remove_dir", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::remove_dir_all", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::set_permissions", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::process::exit", reason = "a library does not end the process; return an error to the host" },
+  { path = "std::process::id", reason = "no process on wasm32-unknown-unknown; ask the host" },
+]
+disallowed-types = [
+  { path = "std::fs::File", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::OpenOptions", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::fs::DirBuilder", reason = "no file system on wasm32-unknown-unknown; go through trogonai_harness_host::fs::FileSystem" },
+  { path = "std::process::Command", reason = "no processes on wasm32-unknown-unknown; spawn through a trogonai_harness_host trait" },
+  { path = "std::net::TcpStream", reason = "no sockets on wasm32-unknown-unknown; go through a trogonai_harness_host trait" },
+  { path = "std::net::TcpListener", reason = "no sockets on wasm32-unknown-unknown; go through a trogonai_harness_host trait" },
+  { path = "std::net::UdpSocket", reason = "no sockets on wasm32-unknown-unknown; go through a trogonai_harness_host trait" },
 ]

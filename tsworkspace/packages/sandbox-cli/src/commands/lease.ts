@@ -19,7 +19,7 @@ import {
   relativeTimeFromUnixSeconds,
   summarizeImage,
 } from '../output.js';
-import { parseImageReference, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import { parseImageReference, parseInstaboxTemplate, parseKeyValueFlags, validateTagCount } from '../parsing.js';
 import { parsePorts } from '../ports.js';
 import { readNativeSnapshot } from '../snapshot-input.js';
 import { readWorkspaceReservation, type WorkspaceReservation } from '../workspace-reservation.js';
@@ -34,6 +34,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'vercel',
   'space',
   'agent37',
+  'instabox',
   'hyperlight',
   'v8_wasm',
   'wasmcloud',
@@ -106,7 +107,7 @@ export function registerCreateCommand(program: Command): void {
   program
     .command('create')
     .description('Create a new sandbox lease')
-    .option('--image <ref>', 'OCI image reference, e.g. docker.io/library/alpine:latest')
+    .option('--image <ref>', 'OCI image reference, or the configured template with --provider instabox')
     .option('--from-snapshot <file>', 'provider-native snapshot receipt or reference JSON file')
     .option('--port <number>', 'expose a guest port (repeatable, distinct ports from 1 to 65535)', collectFlag, [])
     .option('--name <name>', 'sandbox name (persistent identity across forks/restarts)')
@@ -197,7 +198,12 @@ export function registerCreateCommand(program: Command): void {
           assertProviderKind(provider);
         }
 
-        const reference = opts.image === undefined ? undefined : parseImageReference(opts.image);
+        const reference =
+          opts.image === undefined
+            ? undefined
+            : opts.provider.includes('instabox')
+              ? parseInstaboxTemplate(opts.image)
+              : parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
         const networkPolicy: NetworkPolicy | CreateOptions['networkPolicy'] = hasDarwinRelay
           ? {

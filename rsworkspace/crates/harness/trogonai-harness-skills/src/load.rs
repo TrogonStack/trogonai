@@ -19,11 +19,14 @@ use crate::authority::SymlinkAuthorities;
 use crate::content::{DEFAULT_SKILL_RESOURCE, skill_content, skill_whole_content};
 use crate::contract::{SkillMetadataResult, parse_skill_file, resolve_metadata, resource_path_or_main};
 use crate::diagnostic::resource_is_skill_file;
-use crate::invocation::{Catalog, SkillExecution, SkillLoad, attach_discovery_notice, plan_skill_load};
+use crate::invocation::{
+    Catalog, SkillExecution, SkillLoad, SkillLoadTarget, attach_discovery_notice, plan_skill_load,
+};
 use crate::invocation_error::exact_skill_not_found;
 use crate::resource::{
     SkillResourceError, open_skill_resource, read_skill_resource, revalidate_primary_skill_identity,
 };
+use crate::skill_files::{list_skill_files, skill_files_trailer};
 
 /// Which skill to read, and which part of it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -199,23 +202,54 @@ async fn load_by_identity(
         }
         let budget = max_tool_result_bytes.unwrap_or(OutputLimit { max_bytes: usize::MAX });
         let primary = crate::invocation::primary_budget(budget, target.discovery_notice.is_some());
-        let content = skill_whole_content(
-            target.skill.name().as_str(),
-            target.skill.path(),
-            resource,
-            &read,
-            limits.get(Name::SkillFileBytes),
-            limits.get(Name::SkillChunkBytes),
-            primary,
-        );
+        let trailer = skill_files_note(files, &target, resource, offset, cancel).await;
+        let whole = |trailer: &str| {
+            skill_whole_content(
+                target.skill.name().as_str(),
+                target.skill.path(),
+                resource,
+                &read,
+                limits,
+                primary,
+                trailer,
+            )
+        };
+        // The note is advice: it is added only where it fits beside the whole
+        // skill, so it can never push the skill's own text into truncation.
+        let bare = whole("");
+        let content = match bare {
+            SkillExecution::Loaded(ref output)
+                if !trailer.is_empty() && output.model_output.len() + trailer.len() <= primary.max_bytes =>
+            {
+                whole(&trailer)
+            }
+            bare => bare,
+        };
         return Ok(
             attach_discovery_notice(content, target.discovery_notice, max_tool_result_bytes)
                 .with_loaded_file(loaded_file),
         );
     }
 
-    let content = skill_content(target.skill.name().as_str(), resource, &read, offset, limits);
+    let trailer = skill_files_note(files, &target, resource, offset, cancel).await;
+    let content = skill_content(target.skill.name().as_str(), resource, &read, offset, limits, &trailer);
     Ok(attach_discovery_notice(content, target.discovery_notice, max_tool_result_bytes).with_loaded_file(loaded_file))
+}
+
+/// Where the skill's other files are, for the start of its own file only: a
+/// resource read already knows, and a later chunk already said it.
+async fn skill_files_note(
+    files: &dyn FileSystem,
+    target: &SkillLoadTarget<'_>,
+    resource: &str,
+    offset: usize,
+    cancel: Option<&CancelToken>,
+) -> String {
+    if !resource_is_skill_file(resource) || offset != 0 {
+        return String::new();
+    }
+    let listing = list_skill_files(files, &target.directory, cancel).await;
+    skill_files_trailer(target.skill.name().as_str(), &target.directory, &listing)
 }
 
 #[cfg(test)]

@@ -189,6 +189,22 @@ impl AttachmentKind {
             Self::Document => "document",
         }
     }
+
+    /// The kind of a file: [`Self::Voice`] when the platform marks it as
+    /// recorded speech (a flag on the message or the file, since by media
+    /// type speech is only audio), else by its media type's top-level type:
+    /// an image, a video, audio, or else a document.
+    pub fn of(mime: &MimeType, speech: bool) -> Self {
+        if speech {
+            return Self::Voice;
+        }
+        match mime.top_level() {
+            "image" => Self::Image,
+            "video" => Self::Video,
+            "audio" => Self::Audio,
+            _ => Self::Document,
+        }
+    }
 }
 
 /// Which rule a would-be media type broke. Named reasons rather than a copy of
@@ -221,6 +237,20 @@ pub enum MediaTypeError {
 pub struct MimeType(String);
 
 impl MimeType {
+    /// The media type of bytes of no known kind (RFC 2046 §4.5.1).
+    pub const UNTYPED: &'static str = "application/octet-stream";
+
+    /// [`Self::UNTYPED`], for a file whose sender names no media type.
+    pub fn untyped() -> Self {
+        Self(Self::UNTYPED.to_owned())
+    }
+
+    /// `raw` as a media type, or [`Self::untyped`] when a platform gives none
+    /// or one that is not one, so a file is never dropped for its label.
+    pub fn or_untyped(raw: Option<&str>) -> Self {
+        raw.and_then(|raw| Self::new(raw).ok()).unwrap_or_else(Self::untyped)
+    }
+
     pub fn new(raw: impl Into<String>) -> Result<Self, EventFieldError> {
         let raw = raw.into();
         let trimmed = raw.trim();
@@ -257,6 +287,11 @@ impl MimeType {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The top-level type: `image` in `image/png`.
+    pub fn top_level(&self) -> &str {
+        self.0.split_once('/').map_or(self.0.as_str(), |(top, _)| top)
     }
 }
 

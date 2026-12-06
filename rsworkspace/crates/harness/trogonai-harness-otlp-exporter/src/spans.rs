@@ -23,15 +23,6 @@ pub enum StatusCode {
     Error = 2,
 }
 
-/// A timestamped marker inside a span.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Event {
-    /// When, in Unix nanoseconds.
-    pub at: u64,
-    /// Its name.
-    pub name: &'static str,
-}
-
 /// One finished span.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -49,8 +40,6 @@ pub struct Span {
     pub end: u64,
     /// Its attributes.
     pub attributes: Vec<Attribute>,
-    /// Its events.
-    pub events: Vec<Event>,
     /// The spans it links to.
     pub links: Vec<SpanContext>,
     /// Whether it failed.
@@ -93,7 +82,6 @@ pub fn turn(finished: &TurnFinished, opened: Option<&TurnStarted>, agent: &str) 
         start: finished.started_at,
         end: finished.started_at.saturating_add(finished.duration),
         attributes,
-        events: Vec::new(),
         links: opened.and_then(|opened| opened.previous_turn).into_iter().collect(),
         status: if failed { StatusCode::Error } else { StatusCode::Unset },
     }
@@ -116,7 +104,6 @@ pub fn abandoned_turn(opened: &TurnStarted, now: u64, agent: &str) -> Span {
         start: opened.started_at,
         end: now.max(opened.started_at),
         attributes,
-        events: Vec::new(),
         links: opened.previous_turn.into_iter().collect(),
         status: StatusCode::Unset,
     }
@@ -172,14 +159,6 @@ pub fn model_call(call: &ModelCall) -> Span {
         start: call.started_at,
         end: call.started_at.saturating_add(call.duration),
         attributes,
-        events: call
-            .first_output_at
-            .map(|at| Event {
-                at,
-                name: names::EVENT_TROGONAI_FIRST_OUTPUT,
-            })
-            .into_iter()
-            .collect(),
         links: Vec::new(),
         status: if call.failure.is_some() {
             StatusCode::Error
@@ -225,7 +204,6 @@ pub fn tool_call(call: &ToolCall) -> Span {
         start: call.started_at,
         end: call.started_at.saturating_add(call.duration),
         attributes,
-        events: Vec::new(),
         links: Vec::new(),
         status: if error.is_some() {
             StatusCode::Error
@@ -255,7 +233,6 @@ pub fn network_call(call: &NetworkCall) -> Span {
         start: call.started_at,
         end: call.started_at.saturating_add(call.duration),
         attributes,
-        events: Vec::new(),
         links: Vec::new(),
         status: if error.is_some() {
             StatusCode::Error
@@ -266,7 +243,7 @@ pub fn network_call(call: &NetworkCall) -> Span {
 }
 
 /// `Span`: trace_id 1, span_id 2, trace_state 3, parent_span_id 4, name 5,
-/// kind 6, start 7, end 8, attributes 9, events 11, links 13, status 15,
+/// kind 6, start 7, end 8, attributes 9, links 13, status 15,
 /// flags 16.
 fn span(span: &Span) -> Writer {
     let mut message = Writer::new();
@@ -283,13 +260,6 @@ fn span(span: &Span) -> Writer {
     message.fixed64(7, span.start);
     message.fixed64(8, span.end);
     otlp::attributes(&mut message, 9, &span.attributes);
-    for event in &span.events {
-        // `Span.Event`: time 1, name 2.
-        let mut written = Writer::new();
-        written.fixed64(1, event.at);
-        written.string(2, event.name);
-        message.message(11, written);
-    }
     for link in &span.links {
         // `Span.Link`: trace_id 1, span_id 2, flags 6.
         let mut written = Writer::new();

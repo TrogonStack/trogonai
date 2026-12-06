@@ -11,8 +11,11 @@ pub trait ArtifactDeleter: Send + Sync {
 
 #[async_trait]
 impl ArtifactDeleter for trogon_sandbox_oci::OciClient {
+    /// A manifest the registry no longer has counts as deleted, so an interrupted deletion can be retried.
     async fn delete(&self, artifact: &OciArtifactRef) -> Result<(), ArtifactDeleteError> {
-        self.delete_artifact(artifact).await?;
-        Ok(())
+        match self.delete_artifact(artifact).await {
+            Ok(()) | Err(trogon_sandbox_oci::OciError::NotFound(_)) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 }

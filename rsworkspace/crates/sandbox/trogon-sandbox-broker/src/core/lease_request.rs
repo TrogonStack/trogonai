@@ -423,6 +423,7 @@ impl BrokerCore {
                 | trogon_sandbox_contract::ProviderKind::Vercel
                 | trogon_sandbox_contract::ProviderKind::Space
                 | trogon_sandbox_contract::ProviderKind::Agent37
+                | trogon_sandbox_contract::ProviderKind::Instabox
                 | trogon_sandbox_contract::ProviderKind::Wasmcloud
         ) && let WorkspaceSource::HostMount { .. } = &req.spec.workspace()
         {

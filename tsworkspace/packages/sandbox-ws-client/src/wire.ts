@@ -12,6 +12,7 @@ export const providerKindSchema = z.enum([
   'vercel',
   'space',
   'agent37',
+  'instabox',
   'fly',
   'proxmox',
   'hyperlight',

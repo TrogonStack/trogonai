@@ -717,6 +717,7 @@ mod idle_policy;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod lease_admission;
+mod lease_grants_tests;
 mod lease_launching_tests;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",

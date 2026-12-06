@@ -13,23 +13,25 @@ use trogon_std::post_quantum_preferred_provider;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-fn server_config(certificate: CertificateDer<'static>, key: Vec<u8>) -> ServerConfig {
+fn server_config(certificate: CertificateDer<'static>, key: Vec<u8>) -> io::Result<ServerConfig> {
     ServerConfig::builder_with_provider(Arc::new(post_quantum_preferred_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .expect("TLS 1.3 configuration")
+        .map_err(io::Error::other)?
         .with_no_client_auth()
         .with_single_cert(vec![certificate], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)))
-        .expect("server certificate")
+        .map_err(io::Error::other)
 }
 
-fn client_config(certificate: CertificateDer<'static>) -> ClientConfig {
+fn client_config(certificate: CertificateDer<'static>) -> io::Result<ClientConfig> {
     let mut roots = RootCertStore::empty();
-    roots.add(certificate).expect("trusted server certificate");
-    ClientConfig::builder_with_provider(Arc::new(post_quantum_preferred_provider()))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .expect("TLS 1.3 configuration")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
+    roots.add(certificate).map_err(io::Error::other)?;
+    Ok(
+        ClientConfig::builder_with_provider(Arc::new(post_quantum_preferred_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(io::Error::other)?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
 }
 
 fn serve_one(listener: TcpListener, config: ServerConfig) -> io::Result<()> {
@@ -50,14 +52,18 @@ fn tls13_client_negotiates_x25519_mlkem768() -> io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let address = listener.local_addr()?;
     let server_certificate = certificate.clone();
-    let server =
-        thread::spawn(move || serve_one(listener, server_config(server_certificate, signing_key.serialize_der())));
+    let server = thread::spawn(move || {
+        serve_one(
+            listener,
+            server_config(server_certificate, signing_key.serialize_der())?,
+        )
+    });
 
     let mut socket = TcpStream::connect(address)?;
     socket.set_read_timeout(Some(TIMEOUT))?;
     let server_name = ServerName::try_from("localhost").map_err(io::Error::other)?;
     let mut connection =
-        ClientConnection::new(Arc::new(client_config(certificate)), server_name).map_err(io::Error::other)?;
+        ClientConnection::new(Arc::new(client_config(certificate)?), server_name).map_err(io::Error::other)?;
     while connection.is_handshaking() {
         connection.complete_io(&mut socket)?;
     }

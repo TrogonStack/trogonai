@@ -162,6 +162,41 @@ fn deny_and_ask_rules_keep_generic_wildcard_matching() {
 }
 
 #[test]
+fn a_refusing_shell_rule_is_not_dodged_by_respacing_the_command() {
+    let set = rules(&[
+        ("bash", "*", PermissionAction::Allow),
+        ("bash", "rm -rf *", PermissionAction::Deny),
+        ("bash", "git  push *", PermissionAction::Ask),
+    ]);
+    let bash = PermissionName::new("bash");
+    for command in [
+        "rm -rf /",
+        "rm  -rf /",
+        "rm\t-rf /",
+        "rm \t -rf /",
+        " rm -rf /",
+        "rm -rf / ",
+    ] {
+        assert_eq!(
+            set.decision_for(&bash, command, RuleDecision::None),
+            RuleDecision::Deny,
+            "{command:?}"
+        );
+    }
+    for command in ["git push origin", "git  push origin", "git\tpush origin"] {
+        assert_eq!(
+            set.decision_for(&bash, command, RuleDecision::None),
+            RuleDecision::Ask,
+            "{command:?}"
+        );
+    }
+    assert_eq!(
+        set.decision_for(&bash, "rmdir -rf /", RuleDecision::None),
+        RuleDecision::Allow
+    );
+}
+
+#[test]
 fn static_shell_grammar_is_an_explicit_allowlist() {
     for command in [
         "git status --short",

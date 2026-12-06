@@ -37,6 +37,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 | [Run the Firecracker worker](../../how-to/sandbox/firecracker-worker.md) | Run leases in Firecracker microVMs |
 | [Run the Daytona worker](../../how-to/sandbox/daytona-worker.md) | Run leases on Daytona |
 | [Run the E2B worker](../../how-to/sandbox/e2b-worker.md) | Run leases on E2B |
+| [Run the InstaBox worker](../../how-to/sandbox/instabox-worker.md) | Run leases on InstaBox |
 | [Run the Modal worker](../../how-to/sandbox/modal-worker.md) | Run leases on Modal |
 | [Run the SPACE worker](../../how-to/sandbox/space-worker.md) | Run leases on SPACE |
 | [Run the V8 and Wasm worker](../../how-to/sandbox/v8-wasm-worker.md) | Run JavaScript and Wasm guests in process |

@@ -668,7 +668,9 @@ impl crate::runtime_deps::ToolExecutor for ChildCallExecutor<'_> {
 ///
 /// [`ServiceError::Cancelled`] for a turn cancelled before it opened,
 /// [`ServiceError::ToolProgressStalled`] for a turn whose tool steps stopped
-/// producing new evidence, [`ServiceError::ProviderFailed`] for every other way
+/// producing new evidence, [`ServiceError::StepLimitReached`] and
+/// [`ServiceError::ReportDue`] for a turn that ran out of steps or time before
+/// reporting, [`ServiceError::ProviderFailed`] for every other way
 /// the turn can fail to
 /// finish. [`ServiceError::AdmissionFailed`] is not reachable from this
 /// function: nothing here re-runs admission.
@@ -787,9 +789,7 @@ pub async fn run_with_permission_dispatch(
         tool_result_dir: None,
         subagent: Some(subagent_ordinal),
         context_limits: context.config().context_limits,
-        // A child is not handed the run's time limit: the turn that delegated
-        // to it is the one told when to stop.
-        run_clock: None,
+        run_clock: context.config().run_clock.map(crate::run_clock::RunClock::for_subagent),
         // A child is held to a contract only when one is handed to it, which
         // the subagent request cannot do yet.
         contract: crate::contract_gate::ContractSlot::default(),
@@ -1052,6 +1052,9 @@ fn child_run_outcome(
         ) => Err(ServiceError::ToolProgressStalled),
         (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::StepLimitReached)) => {
             Err(ServiceError::StepLimitReached)
+        }
+        (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::ReportDue)) => {
+            Err(ServiceError::ReportDue)
         }
         (outcome, _) => run_outcome(outcome),
     }
