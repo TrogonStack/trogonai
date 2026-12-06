@@ -41,7 +41,7 @@ cargo run -p trogon-sandbox-snapshot-builder &
 cargo run -p trogon-sandbox-docker-worker -- --snapshot-registry 127.0.0.1:5000 &
 ```
 
-The Docker worker also needs its image settings, such as `SANDBOX_IMAGE` and `SANDBOX_EGRESS_PROXY_IMAGE`, as in the first lease tutorial.
+The Docker worker also needs its image settings, such as `SANDBOX_IMAGE` and `SANDBOX_EGRESS_PROXY_IMAGE`, as described in [Run the whole sandbox stack locally](../../how-to/sandbox/run-the-stack-locally.md#prerequisites).
 
 ### 4. Lease with `snapshot_out`
 
