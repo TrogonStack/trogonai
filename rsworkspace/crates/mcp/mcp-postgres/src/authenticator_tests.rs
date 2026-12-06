@@ -1,6 +1,11 @@
 use super::*;
 use crate::IssuerInput;
+use jsonwebtoken::{EncodingKey, Header, encode};
 use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -128,6 +133,70 @@ async fn expires_cached_keys_and_throttles_failed_refresh() -> TestResult {
         Err(AuthError::Unavailable)
     ));
     assert!(state.keys.lock().await.attempted.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejects_cached_keys_that_cross_the_stale_cutoff_during_a_failed_refresh() -> TestResult {
+    let pair = rcgen::KeyPair::generate()?;
+    let encoding = EncodingKey::from_ec_der(&pair.serialize_der());
+    let mut jwk = Jwk::from_encoding_key(&encoding, Algorithm::ES256)?;
+    jwk.common.key_id = Some("cached-key".to_owned());
+    let mut header = Header::new(Algorithm::ES256);
+    header.kid = Some("cached-key".to_owned());
+    let token = encode(
+        &header,
+        &json!({
+            "iss":"http://127.0.0.1:1",
+            "aud":"mcp",
+            "exp": 4_000_000_000_u64,
+            "sub":"user",
+            "client_id":"agent"
+        }),
+        &encoding,
+    )?;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let mut config = input()?;
+    config.jwks_uri = format!("http://{}/jwks", listener.local_addr()?);
+    let requested = Arc::new(AtomicBool::new(false));
+    let server_requested = Arc::clone(&requested);
+    let task = tokio::spawn(async move {
+        if let Ok((mut socket, _)) = listener.accept().await {
+            server_requested.store(true, Ordering::SeqCst);
+            let mut bytes = [0; 4096];
+            let _ = socket.read(&mut bytes).await;
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        }
+    });
+    let config = Issuer::try_from(config)?;
+    let issuer = config.issuer.clone();
+    let state = IssuerState {
+        config,
+        keys: Mutex::new(KeyCache {
+            keys: JwkSet { keys: vec![jwk] },
+            fetched: Instant::now() - Duration::from_secs(crate::constants::JWKS_MAX_STALE_SECONDS - 10),
+            attempted: None,
+        }),
+    };
+    let auth = Authenticator {
+        issuers: BTreeMap::from([(issuer, state)]),
+        client: reqwest::Client::new(),
+    };
+
+    let result = auth.authenticate(&token).await;
+    let was_requested = requested.load(Ordering::SeqCst);
+    task.abort();
+    let _ = task.await;
+
+    assert!(was_requested, "the stale cached key did not trigger a JWKS refresh");
+    assert!(
+        matches!(result, Err(AuthError::Unavailable)),
+        "a cached key remained usable after crossing the stale cutoff"
+    );
     Ok(())
 }
 
