@@ -121,9 +121,21 @@ impl OpenBaoSecretStore {
 /// What OpenBao answers a KV v2 write whose check-and-set version is stale.
 const CAS_MISMATCH: &str = "check-and-set parameter did not match the current version";
 
+/// Whether a refused write is OpenBao refusing a stale check-and-set. It has
+/// no error code for that, only this entry in its `errors` list.
+fn is_cas_mismatch(body: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Refusal {
+        errors: Vec<String>,
+    }
+    serde_json::from_str::<Refusal>(body).is_ok_and(|refusal| refusal.errors.iter().any(|error| error == CAS_MISMATCH))
+}
+
 fn parse_address(address: impl AsRef<str>, transport: OpenBaoTransport) -> Result<Url, OpenBaoSecretStoreConfigError> {
-    let address =
-        Url::parse(address.as_ref().trim_end_matches('/')).map_err(OpenBaoSecretStoreConfigError::InvalidAddress)?;
+    // A trailing slash keeps a path prefix (OpenBao behind a reverse proxy)
+    // when an API path is joined onto the address.
+    let address = Url::parse(&format!("{}/", address.as_ref().trim_end_matches('/')))
+        .map_err(OpenBaoSecretStoreConfigError::InvalidAddress)?;
     transport.admit(&address)?;
     Ok(address)
 }
@@ -266,7 +278,7 @@ impl SecretStoreRotate for OpenBaoSecretStore {
             Err(OpenBaoCallError::Status {
                 status: StatusCode::BAD_REQUEST,
                 body,
-            }) if body.contains(CAS_MISMATCH) => {
+            }) if is_cas_mismatch(&body) => {
                 return Err(SecretStoreError::Unwritable {
                     credential: credential.clone(),
                     status: CredentialStatus::Previous,

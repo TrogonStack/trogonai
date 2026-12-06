@@ -21,14 +21,10 @@ pub(crate) async fn send_json<T: for<'de> Deserialize<'de>>(
     })
 }
 
-/// Joins an absolute API `path` onto `address`, keeping any path prefix the
-/// address carries, such as one a reverse proxy serves OpenBao under.
+/// Joins an API `path` onto `address` relative to it, so a path prefix the
+/// address carries survives; addresses keep a trailing slash for this.
 pub(crate) fn api_url(address: &url::Url, path: &str) -> Result<url::Url, url::ParseError> {
-    let mut base = address.clone();
-    if !base.path().ends_with('/') {
-        base.set_path(&format!("{}/", base.path()));
-    }
-    base.join(path.trim_start_matches('/'))
+    address.join(path.trim_start_matches('/'))
 }
 
 pub(crate) async fn send_empty(request: reqwest::RequestBuilder) -> Result<(), OpenBaoCallError> {

@@ -18,6 +18,7 @@ use trogon_credential_domain::{CredentialKind, CredentialOwnerId, CredentialScop
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::*;
+use crate::openbao_harness::ScriptedOpenBao;
 
 const OPENBAO_IMAGE: &str = "openbao/openbao";
 const OPENBAO_IMAGE_TAG: &str = "2.5.5";
@@ -837,14 +838,9 @@ async fn put_returns_the_stored_version_when_custom_metadata_cannot_be_recorded(
 
 #[tokio::test]
 async fn rotate_returns_the_stored_version_when_custom_metadata_cannot_be_recorded() {
-    let openbao = FakeOpenBao::start_rejecting_custom_metadata(
-        Some(json!({
-            "current_version": 1,
-            "versions": { "1": { "deletion_time": "", "destroyed": false } },
-        })),
-        json!({ "version": 2 }),
-    )
-    .await;
+    let openbao =
+        FakeOpenBao::start_rejecting_custom_metadata(Some(metadata_with_one_active_version()), json!({ "version": 2 }))
+            .await;
     let credential = discord_bot_token(CredentialVersion::initial());
 
     let rotated = openbao
@@ -864,23 +860,6 @@ fn mount_rejects_dot_path_segments() {
     assert_eq!(OpenBaoMount::new(".."), Err(OpenBaoMountError::DotSegment));
 }
 
-/// Answers metadata reads with `metadata` and data reads with `data`, the way
-/// a KV v2 mount does, so a read reaches the decoding of the secret itself.
-async fn openbao_answering_reads(metadata: Value, data: Value) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let app = Router::new().fallback(move |uri: Uri| {
-        let body = if uri.path().starts_with("/v1/secret/metadata/") {
-            json!({ "data": metadata })
-        } else {
-            json!({ "data": data })
-        };
-        async move { Json(body) }
-    });
-    tokio::spawn(axum::serve(listener, app).into_future());
-    format!("http://{address}")
-}
-
 fn metadata_with_one_active_version() -> Value {
     json!({
         "current_version": 1,
@@ -889,16 +868,28 @@ fn metadata_with_one_active_version() -> Value {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        error_string_comparison,
+        reason = "display redaction is the contract under test; typed variants separately prove error classification"
+    )
+)]
 async fn a_malformed_read_never_quotes_the_secret_in_its_error() {
     // A value stored with the wrong type still holds the secret; serde's own
     // message for it is "invalid type: integer `739182465`, expected a string".
     let secret = 739_182_465_u64;
-    let address = openbao_answering_reads(
-        metadata_with_one_active_version(),
-        json!({ "data": { "value": secret } }),
-    )
+    let openbao = ScriptedOpenBao::start([
+        (StatusCode::OK, json!({ "data": metadata_with_one_active_version() })),
+        (StatusCode::OK, json!({ "data": { "data": { "value": secret } } })),
+    ])
     .await;
-    let store = OpenBaoSecretStore::new(address, OPENBAO_DEV_ROOT_TOKEN, OpenBaoTransport::PlaintextAllowed).unwrap();
+    let store = OpenBaoSecretStore::new(
+        openbao.address(),
+        OPENBAO_DEV_ROOT_TOKEN,
+        OpenBaoTransport::PlaintextAllowed,
+    )
+    .unwrap();
 
     let error = store
         .get(&discord_bot_token(CredentialVersion::initial()))
