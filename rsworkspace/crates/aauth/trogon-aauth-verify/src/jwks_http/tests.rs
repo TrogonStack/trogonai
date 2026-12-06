@@ -137,7 +137,10 @@ async fn resolve_from_base_does_not_follow_redirects() {
         .resolve_from_base("https://issuer.example", &server.uri())
         .await
         .expect_err("a redirect must not be followed");
-    assert!(matches!(&err, JwksError::Transport(msg) if msg.contains("status 302")), "{err}");
+    assert!(
+        matches!(&err, JwksError::Transport(msg) if msg.contains("status 302")),
+        "{err}"
+    );
 }
 
 #[tokio::test]
@@ -263,7 +266,10 @@ async fn resolve_rejects_localhost_issuers() {
 fn require_https_issuer_rejects_loopback_names_with_a_trailing_dot() {
     for iss in ["https://localhost.", "https://foo.localhost.", "https://LOCALHOST."] {
         let err = require_https_issuer(iss).expect_err("loopback must be refused");
-        assert!(matches!(&err, JwksError::Transport(msg) if msg.contains("loopback")), "{iss}: {err}");
+        assert!(
+            matches!(&err, JwksError::Transport(msg) if msg.contains("loopback")),
+            "{iss}: {err}"
+        );
     }
 }
 
