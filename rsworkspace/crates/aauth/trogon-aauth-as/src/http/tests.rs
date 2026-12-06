@@ -626,3 +626,41 @@ fn error_response_maps_denied_error_variant_to_403() {
     let response = error_response(&err);
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+async fn error_body(err: &AccessServerError) -> (StatusCode, serde_json::Value) {
+    let response = error_response(err);
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+#[tokio::test]
+async fn a_verification_failure_does_not_put_backend_state_in_the_detail() {
+    let internal = "https://jwks.internal.example:8443/keys";
+    let err = AccessServerError::Verification(RequestVerificationError::UpstreamToken(
+        trogon_aauth_verify::TokenError::Jwks(trogon_aauth_verify::JwksError::Transport(format!(
+            "connect to {internal} refused"
+        ))),
+    ));
+
+    let (status, body) = error_body(&err).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "invalid_request");
+    assert_eq!(body["detail"], "request verification failed");
+    assert!(!body.to_string().contains(internal), "{body}");
+}
+
+#[tokio::test]
+async fn a_mint_failure_carries_no_detail() {
+    let err = AccessServerError::Mint(crate::error::MintError::TtlOverflow {
+        iat: i64::MAX,
+        ttl_secs: 600,
+    });
+
+    let (status, body) = error_body(&err).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["error"], "server_error");
+    assert!(body.get("detail").is_none(), "{body}");
+}
