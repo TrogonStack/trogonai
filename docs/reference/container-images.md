@@ -7,7 +7,7 @@ Images follow the
 |---|---|---|
 | `ghcr.io/trogonstack/images/trogonai/sandbox-agent` | `linux/amd64`, `linux/arm64` | `devops/docker/images/sandbox-agent/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/sandbox-browser` | `linux/amd64`, `linux/arm64` | `devops/docker/images/sandbox-browser/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-gateway` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-gateway/Dockerfile` |
+| `ghcr.io/trogonstack/images/trogonai/trogonai-gateway` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogonai-gateway/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-aca-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-aca-worker/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-actor-agent` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-actor-agent/Dockerfile` |
 | `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-broker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-broker/Dockerfile` |
@@ -38,12 +38,12 @@ The image workflow does not publish `latest`.
 
 ## Artifact paths
 
-Canary artifacts come from `main` on a schedule and on manual dispatch. Pull request preview artifacts come from the head SHA of an open, same-repository pull request with the `preview` label. The preview workflow handles `labeled`, `synchronize`, and `reopened` pull request events and publishes only when that label is present.
+Canary artifacts come from `main` on a schedule and on manual dispatch. Pull request preview artifacts come from the head SHA of an open, same-repository pull request with the `preview` label. The preview workflow handles `labeled`, `synchronize`, and `reopened` pull request events and publishes only when that label is present. Publication runs for the same head wait for each other so they can reuse the immutable tags.
 
 | Path | Trigger | Source | Image tags | Chart version |
 |---|---|---|---|---|
 | Canary | Schedule, manual dispatch | Current `main` commit | `canary`, `<main-sha>` | `0.0.0-sha-<main-sha>` |
-| Pull request preview | `preview` label on `labeled`, `synchronize`, or `reopened` | Pull request head SHA | `pr-<number>-<sha>`, `pr-<number>` | `0.0.0-pr-<number>-<sha>` |
+| Pull request preview | `preview` label on `labeled`, `synchronize`, or `reopened` | Pull request head SHA | `pr-<head-sha>` | `0.0.0-pr-<head-sha>` |
 
 Preview artifacts never use the `canary` image tag or a `0.0.0-sha-<main-sha>` chart version. Only the canary workflow sets the `canary/published` commit status, after its charts publish successfully.
 
@@ -59,6 +59,7 @@ The canary workflow publishes each chart under `devops/helm/charts/` to `oci://g
 | Tag | Points at |
 |---|---|
 | `0.0.0-sha-<commit>` | The charts of that full commit SHA, never moved |
+| `0.0.0-pr-<commit>` | The preview charts of that full commit SHA, never moved |
 
 Charts get no moving tags. The chart of a commit defaults to the images of that same commit, pinned by digest, and carries the `org.opencontainers.image.source` and `org.opencontainers.image.revision` annotations.
 
@@ -79,6 +80,9 @@ The sandbox charts pull third-party images from `ghcr.io/trogonstack/mirrors/<up
 
 | Image | Replaced by |
 |---|---|
-| `ghcr.io/trogonstack/trogonai/trogon-gateway` | `ghcr.io/trogonstack/images/trogonai/trogon-gateway` |
+| `ghcr.io/trogonstack/trogonai/trogon-gateway` | `ghcr.io/trogonstack/images/trogonai/trogonai-gateway` |
+| `ghcr.io/trogonstack/images/trogonai/trogon-gateway` | `ghcr.io/trogonstack/images/trogonai/trogonai-gateway` |
 
-The legacy package is no longer published. Update consumers to the new path.
+When upgrading Gateway, select a published tag and digest from the
+`trogonai-gateway` package. The Compose service and the default
+OpenTelemetry service name both use `trogonai-gateway`.

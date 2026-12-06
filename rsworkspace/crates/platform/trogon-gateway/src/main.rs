@@ -101,7 +101,7 @@ async fn serve_with_env(
 ) -> anyhow::Result<()> {
     trogon_telemetry::init_logger(trogon_telemetry::ServiceName::TrogonGateway, [], &SystemEnv, &SystemFs);
 
-    info!("trogon-gateway starting");
+    info!("trogonai-gateway starting");
 
     if !resolved.has_any_source() {
         info!("starting with no source integrations configured");

@@ -1,6 +1,6 @@
 # Receiving Source Events Locally
 
-`trogon-gateway` is the unified inbound pipe for platform events into NATS
+`trogonai-gateway` is the unified inbound pipe for platform events into NATS
 JetStream. It runs all configured sources in a single process behind a single
 HTTP server, plus the optional outbound runners (Discord gateway, Slack Socket
 Mode, Google Cloud Pub/Sub StreamingPull).
@@ -47,7 +47,7 @@ printf 'TROGON_GATEWAY_LOCAL_GITHUB_WEBHOOK_SECRET=%s\n' "$(openssl rand -hex 32
 docker compose up --build --remove-orphans
 ```
 
-The compose stack mounts `./services/trogon-gateway/gateway.toml` into the
+The compose stack mounts `./services/trogonai-gateway/gateway.toml` into the
 gateway container. The default file enables a local GitHub receiver at
 `/sources/github/local/webhook` using `TROGON_GATEWAY_LOCAL_GITHUB_WEBHOOK_SECRET`
 from `.env`. It has no default, and every `docker compose` command for this
@@ -84,7 +84,7 @@ again, and their earlier OpenBao entries stay under the old paths until
 
 ## Webhook integrations
 
-Edit or replace `devops/docker/compose/services/trogon-gateway/gateway.toml` from the repository root to configure webhook
+Edit or replace `devops/docker/compose/services/trogonai-gateway/gateway.toml` from the repository root to configure webhook
 sources:
 
 ```toml
@@ -102,7 +102,7 @@ and `GITHUB_ACME_EU`.
 
 Values referenced with `{ env = "..." }` are read from the gateway process
 environment. With Docker Compose, put those variables in `.env`; the
-`trogon-gateway` service loads that file.
+`trogonai-gateway` service loads that file.
 
 Secret values follow
 [Base64-encoded configuration values](https://github.com/straw-hat-team/adr/blob/main/src/adrs/4689777057/README.md)
@@ -132,7 +132,7 @@ included, and store the result as `base64:<encoded>`.
 
 ## Discord gateway
 
-Configure `[sources.discord]` in `devops/docker/compose/services/trogon-gateway/gateway.toml` from the repository root. For
+Configure `[sources.discord]` in `devops/docker/compose/services/trogonai-gateway/gateway.toml` from the repository root. For
 local secrets, point `bot_token` at an explicit env var and put that variable in
 `.env`:
 
@@ -414,7 +414,7 @@ docker compose up --build --remove-orphans
 Create a GitHub webhook secret:
 
 ```bash
-curl -sS -X PUT "http://trogon-gateway.trogonai.orb.local:8080/-/credentials/github/local/webhook-secret" \
+curl -sS -X PUT "http://trogonai-gateway.trogonai.orb.local:8080/-/credentials/github/local/webhook-secret" \
   -H "content-type: application/json" \
   -H "x-trogon-admin-token: local-admin-token" \
   -H "Idempotency-Key: local-github-local-webhook-secret-create-1" \
@@ -424,7 +424,7 @@ curl -sS -X PUT "http://trogon-gateway.trogonai.orb.local:8080/-/credentials/git
 Rotate it:
 
 ```bash
-curl -sS -X POST "http://trogon-gateway.trogonai.orb.local:8080/-/credentials/github/local/webhook-secret/rotations" \
+curl -sS -X POST "http://trogonai-gateway.trogonai.orb.local:8080/-/credentials/github/local/webhook-secret/rotations" \
   -H "content-type: application/json" \
   -H "x-trogon-admin-token: local-admin-token" \
   -H "Idempotency-Key: local-github-local-webhook-secret-rotate-1" \
@@ -434,7 +434,7 @@ curl -sS -X POST "http://trogon-gateway.trogonai.orb.local:8080/-/credentials/gi
 Revoke the rotated version:
 
 ```bash
-curl -sS -X DELETE "http://trogon-gateway.trogonai.orb.local:8080/-/credentials/github/local/webhook-secret" \
+curl -sS -X DELETE "http://trogonai-gateway.trogonai.orb.local:8080/-/credentials/github/local/webhook-secret" \
   -H "content-type: application/json" \
   -H "x-trogon-admin-token: local-admin-token" \
   -H "Idempotency-Key: local-github-local-webhook-secret-revoke-1" \
@@ -444,7 +444,7 @@ curl -sS -X DELETE "http://trogon-gateway.trogonai.orb.local:8080/-/credentials/
 Check recovery worker status:
 
 ```bash
-curl -sS "http://trogon-gateway.trogonai.orb.local:8080/-/credentials/recovery/status" \
+curl -sS "http://trogonai-gateway.trogonai.orb.local:8080/-/credentials/recovery/status" \
   -H "x-trogon-admin-token: local-admin-token"
 ```
 
