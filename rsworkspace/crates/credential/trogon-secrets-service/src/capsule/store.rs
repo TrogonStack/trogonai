@@ -1,19 +1,6 @@
 use std::future::Future;
-use std::time::Duration;
 
 use async_nats::jetstream::{self, kv, stream::RetentionPolicy};
-
-use super::CAPSULE_MAX_LIFETIME;
-
-/// The operator-managed bucket that holds sealed capsules. It is never
-/// created by the service: an operator must provision it with the durability
-/// and history rules [`JetStreamCapsuleStore::open`] checks.
-pub const CAPSULE_BUCKET: &str = "SECRETS_TRANSACTION_CAPSULES";
-
-/// The shortest bucket `max_age` accepted for capsules. It is the ten-minute
-/// capsule lifetime plus one minute of clock/cleanup slack, so the bucket
-/// cannot expire a capsule before its own exact expiry.
-pub const CAPSULE_BUCKET_MIN_MAX_AGE: Duration = CAPSULE_MAX_LIFETIME.saturating_add(Duration::from_secs(60));
 
 /// A capsule value that has already crossed the custody encryption boundary.
 ///
@@ -186,3 +173,7 @@ pub enum JetStreamCapsuleStoreError {
     #[error("the capsule bucket does not preserve sealed capsules safely")]
     UnsafeBucket,
 }
+
+mod constants;
+pub use constants::CAPSULE_BUCKET;
+pub use constants::CAPSULE_BUCKET_MIN_MAX_AGE;

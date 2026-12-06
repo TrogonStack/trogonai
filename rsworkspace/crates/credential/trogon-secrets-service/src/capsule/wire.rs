@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use buffa::MessageField;
 use grpc_nats_micro::{ContentType, EndpointHandler, ServiceFault};
@@ -19,9 +19,6 @@ use super::{
 use trogon_std::EpochClock;
 
 use crate::{RequesterXkey, Sealer};
-
-/// How long one capsule call may run before it answers `UNAVAILABLE`.
-pub const CAPSULE_DEADLINE: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub(crate) enum WireError {
@@ -257,3 +254,6 @@ where
         Box::pin(async move { self.reply(request_bytes, content_type).await?.encode(content_type) })
     }
 }
+
+mod constants;
+pub use constants::CAPSULE_DEADLINE;

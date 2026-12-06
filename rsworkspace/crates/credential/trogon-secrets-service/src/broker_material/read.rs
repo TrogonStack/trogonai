@@ -1,3 +1,4 @@
+use AcquisitionFailureReason as Reason;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use buffa::{Message, MessageField};
@@ -219,8 +220,6 @@ where
 }
 
 pub(crate) fn broker_refusal(error: &BrokerMaterialError) -> Option<AcquisitionFailureReason> {
-    use AcquisitionFailureReason as Reason;
-
     Some(match error {
         BrokerMaterialError::Denied | BrokerMaterialError::StaleGeneration | BrokerMaterialError::RecipientMismatch => {
             Reason::Denied

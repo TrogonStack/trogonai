@@ -28,6 +28,7 @@
 //! store reference or a secret reference from caller input, and it never
 //! falls back to the legacy public release path.
 
+use AcquisitionFailureReason as Reason;
 use std::future::Future;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -209,8 +210,6 @@ where
     type Error = StaticMaterialError;
 
     fn refusal(&self, error: &Self::Error) -> Option<AcquisitionFailureReason> {
-        use AcquisitionFailureReason as Reason;
-
         Some(match error {
             StaticMaterialError::Denied
             | StaticMaterialError::StaleGeneration

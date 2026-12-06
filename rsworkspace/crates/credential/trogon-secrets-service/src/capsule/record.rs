@@ -2,9 +2,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 8] = b"TGCAP001";
-const MAX_FIELD_LEN: usize = 4096;
-
 /// The plaintext a capsule stores, before custody seals it.
 ///
 /// The verifier is the only secret. The rest is the exact binding consume
@@ -136,3 +133,7 @@ fn system_time(seconds: i64, nanos: u32) -> Result<SystemTime, CapsuleRecordErro
         .checked_add(std::time::Duration::new(seconds as u64, nanos))
         .ok_or(CapsuleRecordError::Malformed)
 }
+
+mod constants;
+use constants::MAGIC;
+use constants::MAX_FIELD_LEN;

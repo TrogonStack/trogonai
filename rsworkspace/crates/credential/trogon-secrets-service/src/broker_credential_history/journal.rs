@@ -23,12 +23,6 @@ use super::commands::{
 use super::error::{CredentialHistoryCommandError, CredentialHistoryStoreError, CredentialJournalError};
 use super::store::{CredentialHistorySnapshot, CredentialHistoryStore, credential_history_stream_id};
 
-const DISPATCH_NAMESPACE: &str = "6f0f7f3a-7f5c-5f1a-8f3f-2a4f4f4f0001";
-const COMMIT_NAMESPACE: &str = "6f0f7f3a-7f5c-5f1a-8f3f-2a4f4f4f0002";
-const OUTCOME_UNKNOWN_NAMESPACE: &str = "6f0f7f3a-7f5c-5f1a-8f3f-2a4f4f4f0003";
-const REJECTED_NAMESPACE: &str = "6f0f7f3a-7f5c-5f1a-8f3f-2a4f4f4f0004";
-const AUTHORITY_WIDENED_NAMESPACE: &str = "6f0f7f3a-7f5c-5f1a-8f3f-2a4f4f4f0005";
-
 fn command_id(
     namespace: &str,
     secret_ref: &SecretRef,
@@ -389,3 +383,10 @@ where
         self.append_authority_widened_inner(record).await
     }
 }
+
+mod constants;
+use constants::AUTHORITY_WIDENED_NAMESPACE;
+use constants::COMMIT_NAMESPACE;
+use constants::DISPATCH_NAMESPACE;
+use constants::OUTCOME_UNKNOWN_NAMESPACE;
+use constants::REJECTED_NAMESPACE;

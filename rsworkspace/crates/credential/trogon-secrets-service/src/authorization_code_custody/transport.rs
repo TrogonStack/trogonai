@@ -25,8 +25,6 @@ use super::wire::{
     EXCHANGE_AUTHORIZATION_CODE_SUBSCRIPTION, ExchangeAuthorizationCodeAnswer, ExchangeAuthorizationCodeReply,
 };
 
-const MAX_REQUEST_BYTES: usize = 16 * 1024;
-
 /// Serves `SecretExchangeService.ExchangeAuthorizationCode` for the
 /// registered connections service. Replies are accepted only on the caller's
 /// service-scoped inbox.
@@ -152,3 +150,6 @@ impl EndpointHandler for Refusal {
         })
     }
 }
+
+mod constants;
+use constants::MAX_REQUEST_BYTES;

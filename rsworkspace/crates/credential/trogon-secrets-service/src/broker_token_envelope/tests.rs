@@ -1,5 +1,6 @@
 use std::num::NonZeroU32;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
+use std::time::UNIX_EPOCH;
 
 use buffa_types::google::protobuf::Timestamp;
 use trogon_key_custody::{KeyCustodyAssembly, KeyCustodyStoreConfig, StaticOpenBaoToken};
@@ -21,8 +22,8 @@ use crate::broker_material::{
 use super::envelope::TokenSetEnvelope;
 use super::{KsmTokenSetEnvelope, TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource};
 
-mod key_series_source;
-mod openbao;
+mod key_series_source_tests;
+mod openbao_tests;
 
 const TENANT: &str = "tenant-node";
 

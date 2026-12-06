@@ -23,8 +23,6 @@ use super::{
     CapsuleCustody, CapsuleError, CapsuleOpenAnswer, CapsuleStore, JetStreamCapsuleStore, JetStreamCapsuleStoreError,
 };
 
-const MAX_REQUEST_BYTES: usize = 4096;
-
 /// Serves capsule calls in the platform NATS account. Publish permissions
 /// must pin each caller's tenant and service tokens. The service only uses
 /// replies scoped to that same caller.
@@ -216,3 +214,6 @@ impl EndpointHandler for Refusal {
         })
     }
 }
+
+mod constants;
+use constants::MAX_REQUEST_BYTES;

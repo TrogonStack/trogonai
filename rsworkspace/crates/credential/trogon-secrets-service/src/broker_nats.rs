@@ -27,10 +27,6 @@ use crate::{AdmissionLimit, ReleaseCaller};
 mod wire;
 use wire::BrokerWire;
 
-const ACQUIRE_SUBJECT: &str = "*.secrets-broker.v1.service.*.CredentialBrokerService.AcquireCredential";
-const GET_SUBJECT: &str = "*.secrets-broker.v1.service.*.CredentialBrokerService.GetCredentialAcquisition";
-const MAX_SEALED_REPLY_BYTES: usize = 131_072;
-
 /// The broker supplies its live authorization and durable acquisition logic.
 /// The route supplies the NATS principal. The original payload is preserved
 /// so retries can compare its digest without re-encoding it.
@@ -342,3 +338,8 @@ async fn send(client: &Client, reply: Subject, content_type: ContentType, outcom
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::ACQUIRE_SUBJECT;
+use constants::GET_SUBJECT;
+use constants::MAX_SEALED_REPLY_BYTES;

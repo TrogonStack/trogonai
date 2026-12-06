@@ -134,8 +134,6 @@ impl DiscoveredOAuthEndpointSource for UnavailableDiscoveredEndpoints {
     }
 }
 
-const MAX_DISCOVERY_METADATA_LEN: usize = 64 * 1024;
-
 /// Reads the token endpoint from the ProviderApp's pinned discovery snapshot.
 ///
 /// The snapshot bytes are digest-checked before parsing, the document issuer
@@ -1214,3 +1212,6 @@ impl RefreshAppSource for trogon_connector_control::runtime::ConnectorRuntime {
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::MAX_DISCOVERY_METADATA_LEN;

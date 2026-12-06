@@ -37,8 +37,6 @@ use super::{
     is_live_token_set_for,
 };
 
-const OUTCOME_LOST_NAMESPACE: &str = "6f0f7f3a-7f5c-5f1a-8f3f-2a4f4f4f0006";
-
 /// The durable candidate a recovery pass may attribute to its operation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TokenSetCandidate {
@@ -486,3 +484,6 @@ fn timestamp(time: SystemTime) -> Result<Timestamp, RecoveryError> {
 fn history_error(error: CredentialHistoryStoreError) -> RecoveryError {
     RecoveryError::History(error.to_string())
 }
+
+mod constants;
+use constants::OUTCOME_LOST_NAMESPACE;

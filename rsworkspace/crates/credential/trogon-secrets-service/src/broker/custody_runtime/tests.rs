@@ -1,3 +1,4 @@
+use custody_operation_receipt::Settlement;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -113,8 +114,6 @@ impl CustodyMaterial for FailingMaterial {
 
 #[tokio::test]
 async fn material_refusals_and_uncertain_effects_have_distinct_durable_receipts() {
-    use custody_operation_receipt::Settlement;
-
     let server = JetStreamTestServer::start().await;
     let stores = BrokerStores::open(server.jetstream().await, BrokerStoreConfig::default())
         .await

@@ -1,5 +1,8 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
+use trogonai_proto::connections::types::v1alpha1::McpBindingId;
+use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
@@ -540,9 +543,6 @@ async fn a_new_invocation_is_not_evidence_of_prior_credential_rejection() {
 
 #[test]
 fn mcp_admission_requires_the_audited_binding_identity() {
-    use trogonai_proto::connections::types::v1alpha1::McpBindingId;
-    use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
-
     let mut evidence = fixture().invocation;
     evidence.mode = ConnectionUseMode::McpSession;
     evidence.proxy_binding_id = None;

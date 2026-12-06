@@ -22,7 +22,9 @@ pub struct StaticTenantOwners {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("tenant account has no configured hierarchy node")]
-pub struct TenantNodeNotConfigured;
+pub struct TenantNodeNotConfiguredError;
+
+pub use TenantNodeNotConfiguredError as TenantNodeNotConfigured;
 
 impl StaticTenantOwners {
     pub fn new() -> Self {
@@ -153,10 +155,10 @@ impl OwnerTenants for StaticTenantOwners {
 }
 
 impl TenantDirectory for StaticTenantOwners {
-    type Error = TenantNodeNotConfigured;
+    type Error = TenantNodeNotConfiguredError;
 
     async fn tenant_node(&self, tenant: &TenantAccount) -> Result<NodeId, Self::Error> {
-        self.nodes.get(tenant).cloned().ok_or(TenantNodeNotConfigured)
+        self.nodes.get(tenant).cloned().ok_or(TenantNodeNotConfiguredError)
     }
 }
 

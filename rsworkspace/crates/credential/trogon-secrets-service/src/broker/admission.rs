@@ -33,6 +33,7 @@
 //! Admission returns a lease holding the exact observed facts. `reauthorize`
 //! reloads them after asynchronous work and refuses any change.
 
+use std::time::Duration;
 #[cfg(feature = "connector-authority")]
 mod account;
 mod audit_history;
@@ -85,7 +86,7 @@ pub use ports::{
     PermitHistory, ProjectStandingSource,
 };
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
@@ -115,9 +116,6 @@ use trogonai_proto::secrets::broker::v1alpha1::{
 
 use super::ports::{AdmissionContext, AdmissionLease, AdmittedAcquisition, BrokerAdmission};
 use facts::{DerivedUse, ObservedFacts};
-
-const MAX_CLOCK_SKEW: Duration = Duration::from_secs(30);
-pub(super) const DEFAULT_INVOCATION_WINDOW: Duration = Duration::from_secs(300);
 
 /// Composes the authoritative sources into one [`BrokerAdmission`].
 pub struct NativeAdmission<I, R, G, P, E, C, Cl = SystemClock> {
@@ -1263,3 +1261,7 @@ fn timestamp_to_system(timestamp: &Timestamp) -> Option<SystemTime> {
         u32::try_from(timestamp.nanos).ok()?,
     ))
 }
+
+mod constants;
+pub(super) use constants::DEFAULT_INVOCATION_WINDOW;
+use constants::MAX_CLOCK_SKEW;

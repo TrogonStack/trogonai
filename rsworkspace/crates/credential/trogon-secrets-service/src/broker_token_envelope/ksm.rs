@@ -3,7 +3,6 @@
 use std::error::Error;
 use std::future::Future;
 use std::num::NonZeroU32;
-use std::time::Duration;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
 use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
@@ -31,13 +30,6 @@ use super::envelope::{EnvelopeError, SealingAlgorithm, TokenSetEnvelope, TokenSe
 use super::key_series::{TOKEN_SET_STORE, TokenSetKeySelectionError, TokenSetKeySeriesSource, TokenSetSeries};
 use super::key_series_source::CustodyTokenSetKeySeries;
 use super::plaintext::{PlaintextError, decode_plaintext, encode_plaintext};
-
-pub const SEALING_PURPOSE: &str = "sealing";
-pub const SEALING_RESOURCE_TYPE: &str = "trogon.sealing/series";
-
-const DEK_LABEL: &str = "trogon/sealing/dek/v1";
-const KEY_LEN: usize = 32;
-const SEALING_LEASE_LIFETIME: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KsmErrorCategory {
@@ -545,51 +537,11 @@ impl LengthPrefixed {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tests;
 
-    #[test]
-    fn ksm_errors_keep_denial_distinct_from_unavailability() {
-        assert_eq!(
-            KsmErrorClass::category(&KeyOperationError::ProviderUnavailable),
-            KsmErrorCategory::Unavailable
-        );
-        assert_eq!(
-            KsmErrorClass::category(&KeyOperationError::KeyUseDenied(
-                trogon_key_management::KeyUseDenialReason::ProviderDenied
-            )),
-            KsmErrorCategory::Denied
-        );
-        assert_eq!(
-            KsmErrorClass::category(&KeyOperationError::IntegrityFailure),
-            KsmErrorCategory::Integrity
-        );
-    }
-
-    #[test]
-    fn aad_binds_tenant_store_secret_purpose_and_generation() {
-        let binding = TokenSetSealBinding {
-            tenant_id: trogonai_proto::hierarchy::v1alpha1::NodeId {
-                value: "tenant-node".to_owned(),
-            },
-            secret_ref: trogonai_proto::secrets::v1alpha1::SecretRef { id: "a".repeat(43) },
-            purpose: CredentialPurpose::Live,
-            bundle_generation: 7,
-        };
-        let aad = token_set_aad(&binding).expect("aad");
-        let mut expected = LengthPrefixed::default();
-        expected
-            .push(b"trogon/sealing/token-set/v1")
-            .unwrap()
-            .push(b"tenant-node")
-            .unwrap()
-            .push(TOKEN_SET_STORE.as_bytes())
-            .unwrap()
-            .push(binding.secret_ref.id.as_bytes())
-            .unwrap()
-            .push(b"live")
-            .unwrap()
-            .push_raw(&7u64.to_be_bytes());
-        assert_eq!(aad, expected.as_bytes());
-    }
-}
+mod constants;
+use constants::DEK_LABEL;
+use constants::KEY_LEN;
+use constants::SEALING_LEASE_LIFETIME;
+pub use constants::SEALING_PURPOSE;
+pub use constants::SEALING_RESOURCE_TYPE;

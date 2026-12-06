@@ -1,4 +1,11 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "Credential custody, provider effects, and configuration share one authoritative domain model; the resulting module cycles keep security invariants together."
+    )
+)]
 
 //! Release core of the secrets service.
 //!

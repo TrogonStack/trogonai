@@ -6,7 +6,8 @@
 //! JSON-pointer mapping; there is no heuristic probing or coercion.
 
 use std::collections::HashSet;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use buffa_types::google::protobuf::Timestamp;
 use serde::Deserializer;
@@ -24,10 +25,6 @@ use super::{
     ProviderGrantError, ProviderRefusal, ProviderTokens, ProviderUncertainty, UncertaintyReason,
     egress::{ProviderHttp, ProviderHttpError, ProviderHttpRequest},
 };
-
-const MAX_RESPONSE_BYTES: usize = 16 * 1024;
-const MAX_JSON_DEPTH: usize = 32;
-const JWT_BEARER_ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
 #[derive(Debug, thiserror::Error)]
 pub enum RequestBuildError {
@@ -904,8 +901,6 @@ pub(crate) const fn uncertainty_for(reason: UncertaintyReason, replay_safe: bool
     super::ProviderUncertainty { reason, replay_safe }
 }
 
-pub(crate) const TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-
 /// Sends one token-endpoint request and maps the transport/status outcome.
 /// A 2xx response is returned unparsed so the caller can apply its own
 /// malformed-success rule.
@@ -953,3 +948,9 @@ pub(crate) fn malformed_success(replay_safe: bool) -> ProviderGrantError {
         })
     }
 }
+
+mod constants;
+use constants::JWT_BEARER_ASSERTION_TYPE;
+use constants::MAX_JSON_DEPTH;
+use constants::MAX_RESPONSE_BYTES;
+pub(crate) use constants::TOKEN_REQUEST_TIMEOUT;

@@ -16,8 +16,6 @@ use trogon_key_management::{KeyAdmissionView, KeyOperationError, KeyPurpose, Key
 
 use crate::broker::ports::{KeyPolicy, KeyPolicyDecision, KeyPolicyRequest};
 
-const SEALING_KEY_PURPOSE: &str = "sealing";
-
 /// Resolves the exact keys protecting the credential in this acquisition.
 pub trait SealingKeyRefs: Send + Sync {
     /// Error raised when the key set cannot be resolved.
@@ -111,3 +109,6 @@ where
         Ok(KeyPolicyDecision::Eligible)
     }
 }
+
+mod constants;
+use constants::SEALING_KEY_PURPOSE;

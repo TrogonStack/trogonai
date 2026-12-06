@@ -16,16 +16,6 @@ use trogonai_proto::secrets::v1alpha1::SecretRef;
 
 use super::{PrivateMaterialCommitment, PrivateMaterialCommitmentKey, StaticAction};
 
-/// Operator-managed bucket for accepted static-control requests and candidate
-/// reservations. The service never creates it and never stores material here.
-pub const STATIC_RESERVATION_BUCKET: &str = "SECRETS_STATIC_CREDENTIAL_RESERVATIONS";
-
-const RESERVATION_FORMAT_VERSION: u8 = 1;
-const STORAGE_KEY_DOMAIN: &[u8] = b"trogonai/secrets/static-control-request/v1";
-const CANDIDATE_DOMAIN: &[u8] = b"trogonai/secrets/static-candidate/v1";
-const CONNECTION_DOMAIN: &[u8] = b"trogonai/secrets/static-connection/v1";
-const OPERATION_DOMAIN: &[u8] = b"trogonai/secrets/static-operation/v1";
-
 /// The idempotency coordinates of one static-control request.
 #[derive(Clone, PartialEq)]
 pub struct StaticReservationKey {
@@ -462,3 +452,11 @@ where
         }
     }
 }
+
+mod constants;
+use constants::CANDIDATE_DOMAIN;
+use constants::CONNECTION_DOMAIN;
+use constants::OPERATION_DOMAIN;
+use constants::RESERVATION_FORMAT_VERSION;
+pub use constants::STATIC_RESERVATION_BUCKET;
+use constants::STORAGE_KEY_DOMAIN;

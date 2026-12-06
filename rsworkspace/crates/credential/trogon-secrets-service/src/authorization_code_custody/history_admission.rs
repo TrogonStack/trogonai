@@ -189,13 +189,15 @@ impl ConnectorExchangeHistory for ConnectorRuntime {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("registered callback metadata is unavailable")]
-pub struct UnavailableCallbackMetadata;
+pub struct UnavailableCallbackMetadataError;
 
-impl AuthorizationMetadataSource for UnavailableCallbackMetadata {
-    type Error = UnavailableCallbackMetadata;
+pub use UnavailableCallbackMetadataError as UnavailableCallbackMetadata;
+
+impl AuthorizationMetadataSource for UnavailableCallbackMetadataError {
+    type Error = UnavailableCallbackMetadataError;
 
     async fn authorization_metadata(&self, _app: &ProviderAppRef) -> Result<AuthorizationMetadata, Self::Error> {
-        Err(UnavailableCallbackMetadata)
+        Err(UnavailableCallbackMetadataError)
     }
 }
 

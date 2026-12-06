@@ -9,10 +9,6 @@ use trogonai_proto::connections::types::v1alpha1::{
 
 use crate::TenantAccount;
 
-pub(crate) const FINGERPRINT_DOMAIN: &[u8] = b"trogon/account-identity/v1";
-pub(crate) const MAX_IDENTITY_COMPONENT_CHARS: usize = 512;
-pub(crate) const MAX_IDENTITY_COMPONENT_BYTES: usize = 2048;
-
 /// Logical owner tags from the account-identity framing contract.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum IdentityOwner {
@@ -546,3 +542,8 @@ pub enum IdentityFrameError {
     ComponentTooLong,
 }
 use buffa::Enumeration as _;
+
+mod constants;
+pub(crate) use constants::FINGERPRINT_DOMAIN;
+pub(crate) use constants::MAX_IDENTITY_COMPONENT_BYTES;
+pub(crate) use constants::MAX_IDENTITY_COMPONENT_CHARS;

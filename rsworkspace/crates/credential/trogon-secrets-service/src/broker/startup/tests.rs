@@ -1,6 +1,13 @@
+use crate::{ConfigSetting, ReleaseSources, ServiceArgs, ServiceConfig, StaticReleasePolicies, XkeySealer};
 use async_nats::jetstream::kv;
+use std::path::Path;
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_secret_store::OpenBaoAppRole;
+use trogon_std::SecretString;
+use trogon_std::env::InMemoryEnv;
+use trogon_std::fs::MemFs;
 
 use super::*;
 use crate::broker::store::{BrokerStoreConfig, RESTORE_FENCE_BUCKET};
@@ -52,16 +59,6 @@ async fn the_native_broker_opens_protected_stores_and_serves_until_shutdown() {
 
 #[tokio::test]
 async fn prepare_reads_the_independently_governed_restore_fence() {
-    use std::path::Path;
-    use std::sync::Arc;
-
-    use trogon_secret_store::OpenBaoAppRole;
-    use trogon_std::SecretString;
-    use trogon_std::env::InMemoryEnv;
-    use trogon_std::fs::MemFs;
-
-    use crate::{ConfigSetting, ReleaseSources, ServiceArgs, ServiceConfig, StaticReleasePolicies, XkeySealer};
-
     let restore = JetStreamTestServer::start().await;
     let restore_js = restore.jetstream().await;
     let bucket = restore_js

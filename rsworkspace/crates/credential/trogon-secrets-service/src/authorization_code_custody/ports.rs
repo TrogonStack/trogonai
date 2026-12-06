@@ -178,12 +178,14 @@ pub trait ExchangeJournal: Send + Sync {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum CapsuleConsumeFailure {
+pub enum CapsuleConsumeFailureError {
     #[error("the capsule reference is invalid")]
     Invalid,
     #[error(transparent)]
     Custody(#[from] CapsuleError),
 }
+
+pub use CapsuleConsumeFailureError as CapsuleConsumeFailure;
 
 /// Consumes the attempt's scoped PKCE capsule and returns the verifier sealed
 /// to this broker's registered recipient xkey.
@@ -382,7 +384,7 @@ impl StagedAuthorizationCode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum StageFailure {
+pub enum StageFailureError {
     #[error("the tenant key refused the stage write")]
     KeyDenied,
     #[error("the stage store is unavailable")]
@@ -392,6 +394,8 @@ pub enum StageFailure {
     #[error("the stage lifecycle failed internally")]
     Internal,
 }
+
+pub use StageFailureError as StageFailure;
 
 /// The stage lifecycle port. The concrete implementation owns the
 /// attempt-keyed staged write; this module only hands it the exchange result.

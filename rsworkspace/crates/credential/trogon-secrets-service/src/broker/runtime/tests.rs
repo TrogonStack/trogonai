@@ -1,7 +1,9 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
+use tokio::sync::oneshot;
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
@@ -366,8 +368,6 @@ async fn withdrawal_after_admission_prevents_custody_dispatch() {
 
 #[tokio::test]
 async fn another_replica_preserves_the_live_publication_reservation() {
-    use tokio::sync::oneshot;
-
     struct PausingPublisher {
         entered: Option<oneshot::Sender<()>>,
         resume: Option<oneshot::Receiver<()>>,

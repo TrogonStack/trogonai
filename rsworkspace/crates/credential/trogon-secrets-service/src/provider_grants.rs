@@ -12,6 +12,7 @@
 //! uncertain outcome and is never replayed here. The caller settles it from
 //! the write-ahead intent, as ADR#0095 Decision 3 requires.
 
+use std::time::Duration;
 mod app_installation;
 mod authorization_code;
 mod client_credentials;
@@ -42,7 +43,7 @@ pub use oauth_wire::{
 pub use refresh::RefreshRequest;
 pub use token_exchange::{ActorToken, ExchangeAssertionKind, JwtBearerRequest, TokenExchangeRequest};
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use trogon_std::SecretString;
 use trogonai_proto::connections::types::v1alpha1::AccessExpiry;
@@ -156,7 +157,7 @@ pub struct ProviderTokens {
 /// A definite provider refusal. No usable credential was issued, and the
 /// request must not be retried as-is unless the variant says so.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ProviderRefusal {
+pub enum ProviderRefusalError {
     #[error("the provider rejected the grant as invalid or expired")]
     InvalidGrant,
     #[error("the provider rejected the client authentication")]
@@ -168,6 +169,8 @@ pub enum ProviderRefusal {
     #[error("the provider response could not be accepted")]
     InvalidResponse,
 }
+
+pub use ProviderRefusalError as ProviderRefusal;
 
 /// Why a provider call has no definite result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -190,10 +193,12 @@ pub enum UncertaintyReason {
 /// rotating refresh token or a consumptive exchange assertion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("provider outcome is unknown ({reason:?}, replay_safe={replay_safe})")]
-pub struct ProviderUncertainty {
+pub struct ProviderUncertaintyError {
     pub reason: UncertaintyReason,
     pub replay_safe: bool,
 }
+
+pub use ProviderUncertaintyError as ProviderUncertainty;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderGrantError {

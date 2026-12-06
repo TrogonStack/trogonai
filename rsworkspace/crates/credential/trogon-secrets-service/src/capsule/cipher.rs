@@ -5,10 +5,6 @@ use zeroize::Zeroizing;
 
 use super::record::CapsuleRecord;
 
-const STORAGE_KEY_SALT: &[u8] = b"trogon/secrets/capsule-storage/v1";
-const STORAGE_KEY_INFO: &[u8] = b"xkey";
-const KEY_LEN: usize = 32;
-
 /// The custody encryption boundary for capsule storage.
 ///
 /// A dedicated curve key is derived from the service xkey seed, so capsule
@@ -81,3 +77,8 @@ pub enum CapsuleCipherError {
     #[error("capsule record is malformed")]
     Record,
 }
+
+mod constants;
+use constants::KEY_LEN;
+use constants::STORAGE_KEY_INFO;
+use constants::STORAGE_KEY_SALT;

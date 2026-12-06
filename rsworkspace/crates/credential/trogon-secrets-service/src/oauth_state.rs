@@ -29,26 +29,6 @@ use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId
 use trogonai_proto::connections::types::v1alpha1::AuthorizationAttemptId;
 use zeroize::Zeroizing;
 
-/// The only state-token format this adapter mints and accepts.
-pub const OAUTH_STATE_TOKEN_VERSION: u8 = 1;
-/// ADR#0094's ten-minute state lifetime.
-pub const OAUTH_STATE_MAX_LIFETIME_SECONDS: i64 = 600;
-/// The only purpose an OAuth state key may carry.
-///
-/// This is a local typed label for the state-signing key ring, not a
-/// KeyManagement registration: ADR#0094 keeps platform control-plane state
-/// outside KeyManagement purposes.
-pub const OAUTH_STATE_KEY_PURPOSE: &str = "oauth-state-signing";
-
-const TOKEN_DOMAIN: &[u8] = b"trogon/oauth-state/v1";
-const KEY_LEN: usize = 32;
-const TAG_LEN: usize = 32;
-const MAX_ATTEMPT_ID_LEN: usize = 256;
-const MAX_NONCE_ID_LEN: usize = 256;
-const MAX_ENVIRONMENT_LEN: usize = 128;
-const MAX_CALLBACK_HOST_LEN: usize = 255;
-const MAX_STATE_LEN: usize = 4096;
-
 /// The environment and callback host a state token is bound to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OAuthStateAudience {
@@ -811,53 +791,20 @@ impl<'a> Cursor<'a> {
 }
 
 #[cfg(feature = "connector-authority")]
-mod connector_contract {
-    use trogon_connector_control::authorization_attempts::{CallbackStateVerifier, VerifiedCallbackState};
-    use trogon_connector_control::consent_redirect::{ConsentStateClaims, ConsentStateSigner};
-
-    use super::{OAuthStateClaims, OAuthStateError, OAuthStateKeyRingAdapter, VerifiedOAuthState};
-
-    impl From<ConsentStateClaims> for OAuthStateClaims {
-        fn from(claims: ConsentStateClaims) -> Self {
-            Self {
-                attempt_id: claims.attempt_id,
-                nonce_id: claims.nonce_id,
-                audience: super::OAuthStateAudience {
-                    environment: claims.audience.environment,
-                    callback_host: claims.audience.callback_host,
-                },
-                expires_at: claims.expires_at,
-                signing_key_version: claims.signing_key_version,
-            }
-        }
-    }
-
-    impl From<VerifiedOAuthState> for VerifiedCallbackState {
-        fn from(verified: VerifiedOAuthState) -> Self {
-            Self {
-                attempt_id: verified.attempt_id,
-                state_nonce_id: verified.nonce_id,
-                state_signing_version: verified.signing_key_version,
-            }
-        }
-    }
-
-    impl ConsentStateSigner for OAuthStateKeyRingAdapter {
-        type Error = OAuthStateError;
-
-        async fn sign_state(&self, claims: ConsentStateClaims) -> Result<String, Self::Error> {
-            self.sign(claims.into())
-        }
-    }
-
-    impl CallbackStateVerifier for OAuthStateKeyRingAdapter {
-        type Error = OAuthStateError;
-
-        async fn verify(&self, state: &str) -> Result<Option<VerifiedCallbackState>, Self::Error> {
-            Ok(OAuthStateKeyRingAdapter::verify(self, state)?.map(Into::into))
-        }
-    }
-}
+mod connector_contract;
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::KEY_LEN;
+use constants::MAX_ATTEMPT_ID_LEN;
+use constants::MAX_CALLBACK_HOST_LEN;
+use constants::MAX_ENVIRONMENT_LEN;
+use constants::MAX_NONCE_ID_LEN;
+use constants::MAX_STATE_LEN;
+pub use constants::OAUTH_STATE_KEY_PURPOSE;
+pub use constants::OAUTH_STATE_MAX_LIFETIME_SECONDS;
+pub use constants::OAUTH_STATE_TOKEN_VERSION;
+use constants::TAG_LEN;
+use constants::TOKEN_DOMAIN;

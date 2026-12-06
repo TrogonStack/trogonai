@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
-use std::fmt;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use buffa::MessageField;
 use trogon_std::EpochClock;
@@ -23,8 +22,6 @@ use super::registry::{
 use super::scope::RegistryScopeError;
 use super::sealer::{AccountIdentityProbeSealer, ProbeSealError};
 use super::wire::{AccountIdentityWire, AccountIdentityWireError, MAX_IDENTITY_WIRE_BYTES};
-
-const MAX_PROBE_AGE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug)]
 pub struct AccountIdentityService<S, A, K, X, C> {
@@ -264,38 +261,27 @@ pub enum AccountIdentityServiceError {
     Wire(#[from] AccountIdentityWireError),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AccountIdentityError {
+    #[error("account identity request is denied")]
     Denied,
+    #[error("the release has no supported identity probe")]
     ProbeUnsupported,
+    #[error("account identity probe is invalid")]
     ProbeInvalid,
+    #[error("required authority is unavailable: {0}")]
     Unavailable(AccountIdentityAuthorityOwner),
+    #[error("account identity is throttled")]
     Throttled,
+    #[error("the account-identity key is denied")]
     KeyDenied,
+    #[error("the account-identity registry is fenced")]
     RegistryFenced,
+    #[error("account identity failed an integrity check")]
     IntegrityFailure,
+    #[error("the account-identity key is compromised")]
     KeyCompromised,
 }
-
-impl fmt::Display for AccountIdentityError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Denied => f.write_str("account identity request is denied"),
-            Self::ProbeUnsupported => f.write_str("the release has no supported identity probe"),
-            Self::ProbeInvalid => f.write_str("account identity probe is invalid"),
-            Self::Unavailable(owner) => {
-                write!(f, "required authority is unavailable: {}", owner.description())
-            }
-            Self::Throttled => f.write_str("account identity is throttled"),
-            Self::KeyDenied => f.write_str("the account-identity key is denied"),
-            Self::RegistryFenced => f.write_str("the account-identity registry is fenced"),
-            Self::IntegrityFailure => f.write_str("account identity failed an integrity check"),
-            Self::KeyCompromised => f.write_str("the account-identity key is compromised"),
-        }
-    }
-}
-
-impl std::error::Error for AccountIdentityError {}
 
 impl AccountIdentityError {
     pub const fn reason(self) -> AccountIdentityFailureReason {
@@ -381,3 +367,6 @@ impl From<ProbeSealError> for AccountIdentityError {
         Self::ProbeInvalid
     }
 }
+
+mod constants;
+use constants::MAX_PROBE_AGE;

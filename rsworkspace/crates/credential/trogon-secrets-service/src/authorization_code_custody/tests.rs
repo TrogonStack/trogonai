@@ -1,6 +1,17 @@
+use super::OAuthExchangeStateBinder;
+use super::RegisteredExchangeCallers;
+use crate::capsule::{CapsuleServiceRegistration, StaticCapsuleRegistry, UnavailableCapsuleRegistry};
+use crate::oauth_state::{
+    OAuthStateAudience, OAuthStateClaims, OAuthStateEnvironment, OAuthStateKeyEntry, OAuthStateKeyMaterial,
+    OAuthStateKeyRing, OAuthStateKeyRingAdapter,
+};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use trogon_credential_domain::RuntimeServiceId;
+use trogon_key_management::TenantId;
+use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
+use zeroize::Zeroizing;
 
 use buffa::Message as _;
 use buffa_types::google::protobuf::Timestamp;
@@ -224,12 +235,6 @@ fn admitted(tenant: &TenantAccount) -> AdmittedAuthorizationCodeExchange {
 
 #[tokio::test]
 async fn exchange_caller_uses_only_the_registered_connections_sender_key() {
-    use trogon_credential_domain::RuntimeServiceId;
-
-    use crate::capsule::{CapsuleServiceRegistration, StaticCapsuleRegistry, UnavailableCapsuleRegistry};
-
-    use super::RegisteredExchangeCallers;
-
     let account = tenant();
     let connections = caller(&account);
     let sender = RequesterXkey::parse(&XKey::new().public_key()).unwrap();
@@ -269,17 +274,6 @@ async fn exchange_caller_uses_only_the_registered_connections_sender_key() {
 
 #[tokio::test]
 async fn live_state_binder_requires_exact_tenant_and_committed_state_claims() {
-    use trogon_key_management::TenantId;
-    use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
-    use zeroize::Zeroizing;
-
-    use crate::oauth_state::{
-        OAuthStateAudience, OAuthStateClaims, OAuthStateEnvironment, OAuthStateKeyEntry, OAuthStateKeyMaterial,
-        OAuthStateKeyRing, OAuthStateKeyRingAdapter,
-    };
-
-    use super::OAuthExchangeStateBinder;
-
     let account = tenant();
     let environment =
         OAuthStateEnvironment::new(TenantId::new("tenant-node").unwrap(), "test", "console.example.invalid").unwrap();

@@ -17,8 +17,6 @@ use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 use super::{StaticReservationKey, UnavailableStaticAuthority};
 use crate::broker_credential_history::{CredentialHistoryEvent, CredentialHistoryStore, credential_history_stream_id};
 
-const ESTABLISH_NAMESPACE: &str = "8f6f2f64-a6e4-4d7f-9f0a-2b6a3a7f0004";
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticCredentialHistoryWrite {
     pub request_key: StaticReservationKey,
@@ -260,3 +258,6 @@ impl Decider for EstablishStaticCredential {
         Ok(Decision::event(CredentialHistoryEvent::from(command.event.clone())))
     }
 }
+
+mod constants;
+use constants::ESTABLISH_NAMESPACE;
