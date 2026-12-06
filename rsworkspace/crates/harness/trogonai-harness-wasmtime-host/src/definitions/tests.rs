@@ -36,3 +36,33 @@ fn a_directory_replaces_the_parts_it_has_files_for_and_keeps_the_rest() {
     assert_eq!(serve(&source, "workspace"), Ok(Some(WORKSPACE_SECTION.to_owned())));
     assert_eq!(serve(&source, "unknown-part"), Ok(None));
 }
+
+/// Serves one fixed text for every name.
+struct Fixed(String);
+
+impl DefinitionSource for Fixed {
+    fn definition(&self, _name: String) -> StorageFuture<'_, Result<Option<String>, DefinitionError>> {
+        let text = self.0.clone();
+        Box::pin(async move { Ok(Some(text)) })
+    }
+}
+
+fn serve_checked(source: &dyn DefinitionSource, name: &str) -> Result<Option<String>, DefinitionError> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime")
+        .block_on(super::serve(source, name.to_owned()))
+}
+
+#[test]
+fn every_source_is_held_to_the_name_shape_and_the_size_limit() {
+    let at_limit = Fixed("a".repeat(MAX_DEFINITION_BYTES));
+    let past_limit = Fixed("a".repeat(MAX_DEFINITION_BYTES + 1));
+
+    assert_eq!(
+        serve_checked(&at_limit, "safety").map(|text| text.map(|text| text.len())),
+        Ok(Some(MAX_DEFINITION_BYTES))
+    );
+    assert_eq!(serve_checked(&past_limit, "safety"), Err(DefinitionError::TooLarge));
+    assert_eq!(serve_checked(&at_limit, "../safety"), Err(DefinitionError::InvalidName));
+}

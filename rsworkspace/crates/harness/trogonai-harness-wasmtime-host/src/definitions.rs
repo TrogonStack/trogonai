@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use trogonai_harness_agent::builtin_prompt::DefinitionPart;
-use trogonai_harness_host_native::definition_files::{DefinitionReadError, read_definition_part};
+use trogonai_harness_host_native::definition_files::{
+    DefinitionReadError, MAX_DEFINITION_BYTES, is_definition_name, read_definition_part,
+};
 
 use crate::StorageFuture;
 use crate::core::trogonstack::trogonai::definitions::DefinitionError;
@@ -15,6 +17,20 @@ pub trait DefinitionSource: Send + Sync + 'static {
     /// The text of the part called `name`, whose shape the host has already
     /// checked.
     fn definition(&self, name: String) -> StorageFuture<'_, Result<Option<String>, DefinitionError>>;
+}
+
+/// What the guest gets when it asks `source` for part `name`.
+///
+/// The name's shape and the size limit are checked here rather than in each
+/// source, so they hold for every source an embedder installs.
+pub(crate) async fn serve(source: &dyn DefinitionSource, name: String) -> Result<Option<String>, DefinitionError> {
+    if !is_definition_name(&name) {
+        return Err(DefinitionError::InvalidName);
+    }
+    match source.definition(name).await? {
+        Some(text) if text.len() > MAX_DEFINITION_BYTES => Err(DefinitionError::TooLarge),
+        served => Ok(served),
+    }
 }
 
 /// A source with no parts, so the guest runs with no system prompt.
