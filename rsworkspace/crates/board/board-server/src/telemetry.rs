@@ -6,7 +6,7 @@ use opentelemetry_sdk::{
     resource::{EnvResourceDetector, TelemetryResourceDetector},
 };
 use std::{future::Future, sync::LazyLock};
-use trogon_semconv::attribute::{OPERATION, OUTCOME};
+use trogon_semconv::attribute::{OPERATION, OUTCOME, SERVICE_NAMESPACE};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use trogon_semconv::metric::{build_board_authentication_attempts, build_board_rpc_requests, build_board_tail_errors};
@@ -30,7 +30,7 @@ pub fn init_metrics_with_env(env: &impl ReadEnv) -> anyhow::Result<Option<SdkMet
     let exporter = opentelemetry_otlp::MetricExporter::builder().with_http().build()?;
     let resource = Resource::builder_empty()
         .with_service_name("trogon-board")
-        .with_attribute(KeyValue::new("service.namespace", "trogonai"))
+        .with_attribute(KeyValue::new(SERVICE_NAMESPACE, "trogonai"))
         .with_detectors(&[
             Box::new(TelemetryResourceDetector),
             Box::new(EnvResourceDetector::new()),
