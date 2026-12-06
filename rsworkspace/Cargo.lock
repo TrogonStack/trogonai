@@ -14456,6 +14456,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trogon-std",
+ "url",
  "x509-parser",
  "zeroize",
 ]
