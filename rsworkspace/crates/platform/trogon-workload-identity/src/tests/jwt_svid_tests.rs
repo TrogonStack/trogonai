@@ -1212,6 +1212,9 @@ fn an_audience_whose_authority_is_not_a_uri_authority_cannot_be_built() {
         "https://a@b@gateway.example/svc",
         "https://gate<way>/svc",
         "spiffe://example.test\\x/svc",
+        "x-svc://gateway.example:+443/svc",
+        "x-svc://gateway.example:65536/svc",
+        "x-svc://us%4zer@gateway.example/svc",
     ] {
         assert_eq!(
             JwtAudience::new(value).unwrap_err(),
@@ -1228,6 +1231,7 @@ fn an_audience_with_a_well_formed_authority_is_accepted() {
         "https://svc-user@gateway.example:8443/gateway",
         "https://gateway.example:/gateway",
         "https://10.0.0.7:8443/gateway",
+        "x-svc://svc%41user@gateway.example:8443/gateway",
         "spiffe://example.test/service/gateway",
     ] {
         assert_eq!(JwtAudience::new(value).unwrap().as_str(), value);
