@@ -29,6 +29,18 @@ pub struct VerifiedRequest {
 }
 
 impl VerifiedRequest {
+    /// When the first of the request's tokens expires; past it,
+    /// [`Self::auth_token_ttl`] refuses the request.
+    pub(crate) fn expires_at(&self) -> i64 {
+        [
+            self.subagent_claims.as_ref().map(|subagent| subagent.exp),
+            self.upstream.as_ref().map(|upstream| upstream.claims.exp),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(self.agent_claims.exp.min(self.resource_claims.exp), i64::min)
+    }
+
     pub(crate) fn auth_token_ttl(
         &self,
         now: i64,

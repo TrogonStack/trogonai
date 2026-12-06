@@ -56,6 +56,7 @@ fn store_insert_then_take_returns_entry_once() {
             verified: verified_request(),
             trust,
         },
+        0,
     );
 
     let taken = store.take(&id);
@@ -76,4 +77,40 @@ fn store_take_missing_id_returns_none() {
 fn pending_request_id_round_trips_as_str() {
     let id = PendingRequestId::new("abc-123");
     assert_eq!(id.as_str(), "abc-123");
+}
+
+fn parked(store: &PendingRequestStore, id: &str, exp: i64, now: i64) -> PendingRequestId {
+    let mut verified = verified_request();
+    verified.agent_claims.exp = exp;
+    verified.resource_claims.exp = exp;
+    let trust = TrustedIssuer::new(
+        PsIssuer::new("https://ps.example").unwrap(),
+        TrustBasisRecord::PreEstablished,
+    );
+    let id = PendingRequestId::new(id);
+    store.insert(id.clone(), PendingRequest { verified, trust }, now);
+    id
+}
+
+#[test]
+fn parking_a_request_drops_the_ones_whose_tokens_have_expired() {
+    let store = PendingRequestStore::new();
+    let expired = parked(&store, "expires-at-1000", 1000, 0);
+    let live = parked(&store, "expires-at-5000", 5000, 0);
+
+    let newest = parked(&store, "parked-at-2000", 9000, 2000);
+
+    assert_eq!(store.len(), 2);
+    assert!(store.take(&expired).is_none());
+    assert!(store.take(&live).is_some());
+    assert!(store.take(&newest).is_some());
+}
+
+#[test]
+fn a_request_expires_with_the_first_of_its_tokens() {
+    let mut verified = verified_request();
+    verified.agent_claims.exp = 3000;
+    verified.resource_claims.exp = 2000;
+
+    assert_eq!(verified.expires_at(), 2000);
 }

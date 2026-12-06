@@ -57,14 +57,24 @@ impl PendingRequestStore {
         }
     }
 
-    pub fn insert(&self, id: PendingRequestId, entry: PendingRequest) {
+    /// Parks `entry` under `id`, first dropping every request whose tokens
+    /// have expired by `now`: resuming one would be refused anyway, and a PS
+    /// that never resumes would otherwise grow the store without bound.
+    pub fn insert(&self, id: PendingRequestId, entry: PendingRequest, now: i64) {
         #[allow(clippy::unwrap_used)]
         // A poisoned mutex means a prior holder panicked mid-critical-section
         // elsewhere in this process; there is no safe recovery for pending
         // AS state at that point, so propagate the panic rather than
         // silently dropping the pending request.
         let mut guard = self.entries.lock().unwrap();
+        guard.retain(|_, parked| parked.verified.expires_at() > now);
         guard.insert(id, entry);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        #[allow(clippy::unwrap_used)]
+        self.entries.lock().unwrap().len()
     }
 
     /// Remove and return the pending request. Consumes it so a

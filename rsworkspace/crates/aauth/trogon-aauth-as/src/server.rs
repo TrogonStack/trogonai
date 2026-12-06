@@ -190,7 +190,7 @@ where
             Decision::RequireClaims { required } => {
                 let pending_id = PendingRequestId::new(fresh_pending_id());
                 self.pending
-                    .insert(pending_id.clone(), PendingRequest { verified, trust });
+                    .insert(pending_id.clone(), PendingRequest { verified, trust }, self.clock.now());
                 Ok(AsOutcome::ClaimsRequired {
                     pending_id,
                     required_claims: required.as_slice().to_vec(),
