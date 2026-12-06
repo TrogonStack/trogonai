@@ -2,9 +2,9 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "trogon-board.fullname" . }}
+  name: {{ include "trogonai-board.fullname" . }}
   labels:
-    {{- include "trogon-board.labels" . | nindent 4 }}
+    {{- include "trogonai-board.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -23,7 +23,7 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ include "trogon-board.fullname" . }}
+                name: {{ include "trogonai-board.fullname" . }}
                 port:
                   name: http
 {{- end }}

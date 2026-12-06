@@ -1,8 +1,8 @@
 # Deploy Board on Kubernetes
 
-Deploy one Board gateway for one tenant using the standalone `trogon-board`
-Helm chart. The gateway serves the native API, issue UI at `/board`, and
-inspector at `/board/inspect`. The UI is included in the Rust binary.
+Deploy one Board gateway for one tenant using the standalone `trogonai-board`
+Helm chart. The image runs `/usr/local/bin/trogonai-board`, which serves the
+native API, issue UI at `/board`, and inspector at `/board/inspect`.
 
 ## Prepare the tenant
 
@@ -49,12 +49,12 @@ for inspection and installation.
 ```sh
 : "${BOARD_CHART_VERSION:?Set the published chart version}"
 : "${BOARD_CHART_DIGEST:?Set the published chart manifest digest}"
-BOARD_CHART_REF="oci://ghcr.io/trogonstack/charts/trogonai/trogon-board:${BOARD_CHART_VERSION}@${BOARD_CHART_DIGEST}"
+BOARD_CHART_REF="oci://ghcr.io/trogonstack/charts/trogonai/trogonai-board:${BOARD_CHART_VERSION}@${BOARD_CHART_DIGEST}"
 helm show chart "${BOARD_CHART_REF}"
 ```
 
 The canary chart defaults to
-`ghcr.io/trogonstack/images/trogonai/trogon-board:<commit>@sha256:<digest>`
+`ghcr.io/trogonstack/images/trogonai/trogonai-board:<commit>@sha256:<digest>`
 for the same commit. The image index supports Linux AMD64 and ARM64. The image
 and chart carry source and revision metadata through the existing publisher.
 See [Container images](/reference/container-images) for publication conventions.
@@ -65,7 +65,7 @@ The CI fixture uses synthetic pins and reserved endpoints for rendering only.
 
 ## Configure and install
 
-Copy `devops/helm/charts/trogon-board/values.example.yaml` from the source
+Copy `devops/helm/charts/trogonai-board/values.example.yaml` from the source
 checkout into an operator values file, such as `board-values.yaml`. Replace the
 example tenant, endpoints, audience and Secret references with provisioned
 values. The example enables ingress; set `ingress.enabled: false` to use only
@@ -106,7 +106,7 @@ helm template board "${BOARD_CHART_REF}" --namespace board \
 helm upgrade --install board "${BOARD_CHART_REF}" --namespace board \
   --values board-values.yaml --wait --timeout 10m
 
-kubectl --namespace board rollout status deployment/board-trogon-board --timeout=10m
+kubectl --namespace board rollout status deployment/board-trogonai-board --timeout=10m
 ```
 
 The ingress routes the UI and HTTP API, including Connect, to the gateway.
@@ -137,7 +137,7 @@ Allow the pod to reach the collector. Helm passes the URL through
 including any custom collector path. The default empty value keeps export
 disabled.
 
-Exported metrics always use `service.name=trogon-board` and default to
+Exported metrics always use `service.name=trogonai-board` and default to
 `service.namespace=trogonai`. Set other resource attributes, such as
 `deployment.environment.name`, through `OTEL_RESOURCE_ATTRIBUTES`.
 
@@ -171,8 +171,8 @@ Configuration changes update a pod-template checksum. After rotating either
 credential Secret, restart the Deployment so the process reloads credentials:
 
 ```sh
-kubectl --namespace board rollout restart deployment/board-trogon-board
-kubectl --namespace board rollout status deployment/board-trogon-board --timeout=10m
+kubectl --namespace board rollout restart deployment/board-trogonai-board
+kubectl --namespace board rollout status deployment/board-trogonai-board --timeout=10m
 ```
 
 The gateway handles SIGTERM and SIGINT through its shared graceful-shutdown

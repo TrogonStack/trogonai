@@ -2,7 +2,7 @@ nameOverride: ""
 fullnameOverride: ""
 
 serviceImage:
-  repository: ghcr.io/trogonstack/images/trogonai/trogon-board
+  repository: ghcr.io/trogonstack/images/trogonai/trogonai-board
   tag: ""
   digest: ""
 imagePullPolicy: IfNotPresent

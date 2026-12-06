@@ -72,7 +72,7 @@ async fn exports_board_metrics_with_resource_identity() -> Result<()> {
                 }
             })
         };
-        assert_eq!(attribute("service.name"), Some("trogon-board"));
+        assert_eq!(attribute("service.name"), Some("trogonai-board"));
         assert_eq!(attribute("service.namespace"), Some(expected_namespace));
         assert_eq!(attribute("telemetry.sdk.language"), Some("rust"));
         if resource_attributes.contains("deployment.environment.name=test") {
@@ -86,7 +86,7 @@ async fn exports_board_metrics_with_resource_identity() -> Result<()> {
 #[ignore = "Runs in a subprocess to isolate the OpenTelemetry environment"]
 fn emit_metrics_in_isolated_process() -> Result<()> {
     let provider = board_server::telemetry::init_metrics()?.context("the metrics endpoint should enable export")?;
-    build_board_rpc_requests(&provider.meter("board-server")).add(1, &[]);
+    build_board_rpc_requests(&provider.meter("trogonai-board")).add(1, &[]);
     provider.shutdown()?;
     Ok(())
 }

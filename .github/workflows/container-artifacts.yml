@@ -55,7 +55,6 @@ jobs:
       fail-fast: false
       matrix:
         service:
-          - trogon-board
           - trogon-gateway
           - trogon-sandbox-aca-worker
           - trogon-sandbox-actor-agent
@@ -75,6 +74,7 @@ jobs:
           - trogon-sandbox-subprocess-worker
           - trogon-sandbox-substrate-worker
           - trogon-sandbox-ws-gateway
+          - trogonai-board
         arch:
           - amd64
           - arm64
@@ -84,15 +84,15 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
           # Images whose binaries are not one binary named after the image.
-          - service: trogon-board
-            binaries: board-server:board-server
-            tools: rust buf
           - service: trogon-sandbox-egress-proxy
             binaries: trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd
           - service: trogon-sandbox-subprocess-worker
             binaries: >-
               trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker
               trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd
+          - service: trogonai-board
+            binaries: board-server:board-server
+            tools: rust buf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,7 +173,6 @@ jobs:
         service:
           - sandbox-agent
           - sandbox-browser
-          - trogon-board
           - trogon-gateway
           - trogon-sandbox-aca-worker
           - trogon-sandbox-actor-agent
@@ -193,6 +192,7 @@ jobs:
           - trogon-sandbox-subprocess-worker
           - trogon-sandbox-substrate-worker
           - trogon-sandbox-ws-gateway
+          - trogonai-board
         include:
           # Images with no Rust binary: built from their Dockerfile alone and
           # checked for their tooling before they are pushed.

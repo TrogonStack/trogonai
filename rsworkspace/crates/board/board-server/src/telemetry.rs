@@ -11,10 +11,12 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 
 use trogon_semconv::metric::{build_board_authentication_attempts, build_board_rpc_requests, build_board_tail_errors};
 
-static RPC: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_rpc_requests(&global::meter("board-server")));
+const SERVICE_NAME: &str = "trogonai-board";
+
+static RPC: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_rpc_requests(&global::meter(SERVICE_NAME)));
 static AUTH: LazyLock<Counter<u64>> =
-    LazyLock::new(|| build_board_authentication_attempts(&global::meter("board-server")));
-static TAIL: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_tail_errors(&global::meter("board-server")));
+    LazyLock::new(|| build_board_authentication_attempts(&global::meter(SERVICE_NAME)));
+static TAIL: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_tail_errors(&global::meter(SERVICE_NAME)));
 
 pub fn init_metrics() -> anyhow::Result<Option<SdkMeterProvider>> {
     init_metrics_with_env(&SystemEnv)
@@ -34,7 +36,7 @@ pub fn init_metrics_with_env(env: &impl ReadEnv) -> anyhow::Result<Option<SdkMet
             Box::new(TelemetryResourceDetector),
             Box::new(EnvResourceDetector::new()),
         ])
-        .with_service_name("trogon-board")
+        .with_service_name(SERVICE_NAME)
         .build();
     let provider = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter)

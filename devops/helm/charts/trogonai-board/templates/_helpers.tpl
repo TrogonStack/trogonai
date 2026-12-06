@@ -1,37 +1,37 @@
-{{- define "trogon-board.name" -}}
+{{- define "trogonai-board.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
-{{- define "trogon-board.fullname" -}}
+{{- define "trogonai-board.fullname" -}}
 {{- if .Values.fullnameOverride -}}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
 {{- else -}}
-{{- printf "%s-%s" .Release.Name (include "trogon-board.name" .) | trunc 63 | trimSuffix "-" -}}
+{{- printf "%s-%s" .Release.Name (include "trogonai-board.name" .) | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 {{- end -}}
 
-{{- define "trogon-board.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "trogon-board.name" . }}
+{{- define "trogonai-board.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "trogonai-board.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{- define "trogon-board.labels" -}}
+{{- define "trogonai-board.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimAll "-_." | quote }}
-{{ include "trogon-board.selectorLabels" . }}
+{{ include "trogonai-board.selectorLabels" . }}
 app.kubernetes.io/component: board
 app.kubernetes.io/part-of: trogonai
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
-{{- define "trogon-board.serviceAccountName" -}}
+{{- define "trogonai-board.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
-{{- default (include "trogon-board.fullname" .) .Values.serviceAccount.name -}}
+{{- default (include "trogonai-board.fullname" .) .Values.serviceAccount.name -}}
 {{- else -}}
 {{- required "serviceAccount.name is required when serviceAccount.create is false" .Values.serviceAccount.name -}}
 {{- end -}}
 {{- end -}}
 
-{{- define "trogon-board.image" -}}
+{{- define "trogonai-board.image" -}}
 {{- $image := .Values.serviceImage -}}
 {{- $repository := required "serviceImage.repository is required" $image.repository -}}
 {{- $tag := required "serviceImage.tag is required: use a commit or pull request head tag" $image.tag -}}

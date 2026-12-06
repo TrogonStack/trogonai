@@ -41,7 +41,7 @@ for sub in "${charts_dir}"/*/; do
   [ "${sub%/}" = "${chart}" ] && continue
   # The pins file keys each service's values by chart name; hand the chart its own.
   name="$(basename "${sub}")"
-  [ "${name}" = "trogon-board" ] && continue
+  [ "${name}" = "trogonai-board" ] && continue
   yq eval ".\"${name}\" // {}" "${pins}" > "${work}/pins-${name}.yaml"
   helm lint "${sub}" --values "${work}/global.yaml" --values "${work}/pins-${name}.yaml"
 done

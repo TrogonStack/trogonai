@@ -1,24 +1,24 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "trogon-board.fullname" . }}
+  name: {{ include "trogonai-board.fullname" . }}
   labels:
-    {{- include "trogon-board.labels" . | nindent 4 }}
+    {{- include "trogonai-board.labels" . | nindent 4 }}
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
     matchLabels:
-      {{- include "trogon-board.selectorLabels" . | nindent 6 }}
+      {{- include "trogonai-board.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "trogon-board.selectorLabels" . | nindent 8 }}
+        {{- include "trogonai-board.selectorLabels" . | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
-      serviceAccountName: {{ include "trogon-board.serviceAccountName" . }}
+      serviceAccountName: {{ include "trogonai-board.serviceAccountName" . }}
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
@@ -33,8 +33,8 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
-        - name: board
-          image: {{ include "trogon-board.image" . | quote }}
+        - name: trogonai-board
+          image: {{ include "trogonai-board.image" . | quote }}
           imagePullPolicy: {{ .Values.imagePullPolicy }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -69,7 +69,7 @@ spec:
             failureThreshold: 3
           envFrom:
             - configMapRef:
-                name: {{ include "trogon-board.fullname" . }}
+                name: {{ include "trogonai-board.fullname" . }}
           env:
             - name: BOARD_SPICEDB_TOKEN
               valueFrom:

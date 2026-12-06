@@ -23,7 +23,7 @@ RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
     --mount=type=cache,id=trogonai-board-rust-1.100.1-${TARGETARCH},target=/src/target,sharing=locked \
     find . -path ./target -prune -o -type f -exec touch {} + \
     && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --package board-server --bin board-server \
-    && install -D /src/target/release/board-server /out/board-server
+    && install -D /src/target/release/board-server /out/trogonai-board
 
 # The runtime glibc must support binaries built on the native CI runners.
 FROM debian:trixie-20261104-slim AS base
@@ -41,13 +41,13 @@ USER 65532:65532
 EXPOSE 8080
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["/usr/local/bin/board-server"]
+ENTRYPOINT ["/usr/local/bin/trogonai-board"]
 
 FROM base AS prebuilt
 
 ARG TARGETARCH
-COPY --from=binaries --chmod=0755 ${TARGETARCH}/board-server /usr/local/bin/board-server
+COPY --from=binaries --chmod=0755 ${TARGETARCH}/board-server /usr/local/bin/trogonai-board
 
 FROM base AS runtime
 
-COPY --from=builder /out/board-server /usr/local/bin/board-server
+COPY --from=builder /out/trogonai-board /usr/local/bin/trogonai-board

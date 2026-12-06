@@ -6,9 +6,9 @@
 !devops/
 !devops/docker/
 !devops/docker/images/
-!devops/docker/images/trogon-board/
-!devops/docker/images/trogon-board/Dockerfile
-!devops/docker/images/trogon-board/Dockerfile.dockerignore
+!devops/docker/images/trogonai-board/
+!devops/docker/images/trogonai-board/Dockerfile
+!devops/docker/images/trogonai-board/Dockerfile.dockerignore
 **/target
 **/.git
 **/.trogonai
