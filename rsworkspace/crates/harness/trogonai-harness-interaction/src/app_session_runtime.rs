@@ -1055,7 +1055,7 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         HistoryAppendOutcome::Committed
     }
 
-    /// Applies `mode`'s failure policy to a turn whose durable write failed.
+    /// Applies `mode`'s failure policy to a turn whose durable write definitely failed.
     fn fail_append(
         &mut self,
         session: &mut SessionRuntime,
@@ -1066,7 +1066,6 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         match mode {
             HistoryAppendMode::Strict => Err(error),
             HistoryAppendMode::VisualEpoch => Ok(HistoryAppendOutcome::Uncommitted),
-            HistoryAppendMode::FinishedPrompt if history_commit_is_uncertain(&error) => Err(error),
             HistoryAppendMode::FinishedPrompt => {
                 let reason = error.to_string();
                 self.commit_live(session, prepared);
@@ -1133,7 +1132,9 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
                 .map(|_| ())
                 .map_err(HistoryCommitError::from)
         } else if let Err(error) = writable.prepare_history_turn_for_commit(&mut prepared).await {
-            Err(error.into())
+            // Nothing was written yet, so this failure is definite whatever its kind.
+            self.degraded_warning_emitted = true;
+            return self.fail_append(session, prepared, mode, error.into());
         } else {
             let event = Event::HistoryTurnCommitted(HistoryTurnCommitted {
                 conversation_language: session.conversation_language().clone(),
@@ -1159,6 +1160,10 @@ impl<H: std::ops::Deref<Target = dyn HostSessionStore>> PersistenceState<H> {
         self.degraded_warning_emitted = result.is_err();
         match result {
             Ok(()) => Ok(self.commit_live(session, prepared)),
+            // A write that may have landed must not be committed live as if it failed.
+            Err(error) if mode == HistoryAppendMode::FinishedPrompt && history_commit_is_uncertain(&error) => {
+                Err(error)
+            }
             Err(error) => self.fail_append(session, prepared, mode, error),
         }
     }
