@@ -35,31 +35,10 @@ use crate::admin::{AdminAction, AdminAuthorizer, AdminContext, AdminError, Admin
 use crate::connection_control::{ConnectionAction, ConnectionAuthority, ConnectionAuthorizer, ConnectionControlError};
 use crate::transport::RequestAuthenticator;
 
-const PROVIDER_CONFIGURATION_SERVICE: &str = "ProviderConfigurationService";
-const CONNECTION_CONTROL_SERVICE: &str = "ConnectionControlService";
-
-const PROVIDER_CONFIGURATION_METHODS: &[&str] = &[
-    "PublishConnectorRelease",
-    "GetConnectorRelease",
-    "ListConnectorReleases",
-    "ChangeConnectorReleaseStanding",
-    "CreateProviderApp",
-    "UpdateProviderApp",
-    "GetProviderApp",
-    "ListProviderApps",
-];
-
-const CONNECTION_CONTROL_METHODS: &[&str] = &[
-    "StartConnect",
-    "ProvisionGrantConnection",
-    "Reconnect",
-    "Disconnect",
-    "CancelConnect",
-    "GetAuthorizationStatus",
-    "GetConnectionStatus",
-    "ListConnectionStatuses",
-    "GetControlRequest",
-];
+use self::constants::{
+    CONNECTION_CONTROL_METHODS, CONNECTION_CONTROL_SERVICE, PROVIDER_CONFIGURATION_METHODS,
+    PROVIDER_CONFIGURATION_SERVICE,
+};
 
 /// The Connector control service a subject addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1027,6 +1006,7 @@ fn authority_unavailable() -> ServiceFault {
 
 pub mod static_onboarding;
 
+mod constants;
 #[cfg(test)]
 mod live_authority_tests;
 #[cfg(test)]

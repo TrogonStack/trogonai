@@ -6,13 +6,15 @@ use std::time::Duration;
 
 use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
+use buffa::Message as _;
 use grpc_nats_micro::{
     ContentType, DiscoveryMetadata, EndpointBinding, MethodName, MethodNameInput, ServiceName, ServiceNameInput,
     SubjectPrefix, SubjectPrefixInput,
 };
 use trogon_connector_control::PageCursorKey;
 use trogon_connector_control::admin::{
-    AdminAction, AdminAuthorizer, AdminContext, AdminError, AdminNamespace, AdminParent,
+    AdminAction, AdminAuthorizer, AdminContext, AdminError, AdminNamespace, AdminParent, AdminRequestEntry,
+    AdminRequestKey, AdminRequestStore,
 };
 use trogon_connector_control::admin_requests::{
     AdminMutationClaim, AdminMutationCreate, AdminMutationKey, AdminMutationRecord, AdminMutationStore,
@@ -43,6 +45,7 @@ use trogonai_proto::connections::control::v1alpha1 as control_v1;
 use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_proto::secrets::broker::material::v1alpha1 as material_v1;
 use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
@@ -944,10 +947,6 @@ async fn disconnect_recovers_a_lost_receipt_write_through_nats() {
 
 #[tokio::test]
 async fn native_control_recovers_static_receipts_without_custody_submission() {
-    use buffa::Message as _;
-    use trogon_connector_control::admin::{AdminRequestEntry, AdminRequestKey, AdminRequestStore};
-    use trogonai_proto::secrets::broker::material::v1alpha1 as material_v1;
-
     let fixture = fixture().await;
     let _service = serve(&fixture).await;
     let request_id = "00000000-0000-4000-8000-000000000016";

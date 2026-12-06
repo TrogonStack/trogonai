@@ -7,6 +7,10 @@
 //! sends the code to custody exactly once. The code, the signed state and the
 //! provider error text never enter an attempt event.
 
+use attempts_v1::ProviderOauthError as Error;
+use exchange_v1::__buffa::oneof::exchange_authorization_code_response::Result as ExchangeResult;
+use trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError as TokenError;
+
 use std::sync::Arc;
 
 use trogon_decider::DecisionError;
@@ -20,7 +24,7 @@ use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 use super::decider::{AttemptTransition, AuthorizationAttemptCommandError};
 use super::store::{AttemptStore, AuthorizationAttemptStoreError};
 
-const CALLBACK_COMMAND_NAMESPACE: &str = "3f6a9c1e-4b7d-4d2a-9f2c-8a1e5b7c0d94";
+use super::constants::CALLBACK_COMMAND_NAMESPACE;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CallbackError {
@@ -808,8 +812,6 @@ where
         started_revision: u64,
         delivery_id: &str,
     ) -> Result<CallbackReply, CallbackError> {
-        use exchange_v1::__buffa::oneof::exchange_authorization_code_response::Result as ExchangeResult;
-
         match response.result {
             Some(ExchangeResult::Staged(staged)) => {
                 let staged_secret_ref = staged.staged_secret_ref.as_option().cloned();
@@ -964,7 +966,6 @@ where
 use std::str::FromStr as _;
 
 fn normalize_provider_error(raw: &str) -> attempts_v1::ProviderOauthError {
-    use attempts_v1::ProviderOauthError as Error;
     match raw {
         "invalid_request" => Error::InvalidRequest,
         "unauthorized_client" => Error::UnauthorizedClient,
@@ -984,7 +985,6 @@ fn normalize_provider_error(raw: &str) -> attempts_v1::ProviderOauthError {
 fn map_token_endpoint_error(
     error: Option<trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError>,
 ) -> attempts_v1::ProviderOauthError {
-    use trogonai_proto::secrets::credentials::v1alpha1::TokenEndpointError as TokenError;
     match error.unwrap_or(TokenError::Other) {
         TokenError::InvalidRequest => attempts_v1::ProviderOauthError::InvalidRequest,
         TokenError::InvalidClient => attempts_v1::ProviderOauthError::InvalidClient,

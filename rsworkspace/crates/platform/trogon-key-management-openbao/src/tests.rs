@@ -1,5 +1,5 @@
-mod admission;
-mod openbao;
+mod admission_tests;
+mod openbao_tests;
 
 use super::*;
 use std::sync::{Arc, Mutex};
@@ -194,7 +194,7 @@ async fn timeout_and_malformed_responses() -> Result<(), Box<dyn std::error::Err
         assert!(!format!("{error:?}").contains("sensitive-test-marker"));
         let mut source = std::error::Error::source(&error);
         while let Some(cause) = source {
-            assert!(!cause.to_string().contains("sensitive-test-marker"));
+            assert!(!format!("{cause}").contains("sensitive-test-marker"));
             source = cause.source();
         }
     }

@@ -1,3 +1,6 @@
+use attempts_v1::__buffa::oneof::callback_handoff_reply::Result as WireResult;
+use attempts_v1::__buffa::oneof::claimed_callback_handoff::Outcome;
+
 use buffa::Message as _;
 use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
 use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
@@ -10,14 +13,11 @@ use super::keys::{
     CallbackKeyError, CallbackReceiverKeyPin, CallbackReceiverXkey, GatewayCallbackXkey, GatewayCallbackXkeyPin,
 };
 
-pub const MAX_HANDOFF_QUERY_BYTES: usize = 8 * 1024;
-pub const MAX_HANDOFF_COOKIE_HEADER_BYTES: usize = 8 * 1024;
-pub const MAX_HANDOFF_REQUEST_PLAINTEXT_BYTES: usize = 24 * 1024;
-pub const MAX_HANDOFF_REQUEST_CIPHERTEXT_BYTES: usize = 32 * 1024;
-pub const MAX_HANDOFF_REPLY_PLAINTEXT_BYTES: usize = 4 * 1024;
-pub const MAX_HANDOFF_REPLY_CIPHERTEXT_BYTES: usize = 8 * 1024;
-pub const MAX_DELIVER_CALLBACK_REQUEST_BYTES: usize = MAX_HANDOFF_REQUEST_CIPHERTEXT_BYTES + 1024;
-pub const MAX_DELIVER_CALLBACK_RESPONSE_BYTES: usize = MAX_HANDOFF_REPLY_CIPHERTEXT_BYTES + 1024;
+pub use super::constants::{
+    MAX_DELIVER_CALLBACK_REQUEST_BYTES, MAX_DELIVER_CALLBACK_RESPONSE_BYTES, MAX_HANDOFF_COOKIE_HEADER_BYTES,
+    MAX_HANDOFF_QUERY_BYTES, MAX_HANDOFF_REPLY_CIPHERTEXT_BYTES, MAX_HANDOFF_REPLY_PLAINTEXT_BYTES,
+    MAX_HANDOFF_REQUEST_CIPHERTEXT_BYTES, MAX_HANDOFF_REQUEST_PLAINTEXT_BYTES,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum WireError {
@@ -129,8 +129,6 @@ fn has_control(value: &str) -> bool {
 }
 
 fn to_wire_reply(reply: &CallbackIngressReply) -> Result<attempts_v1::CallbackHandoffReply, WireError> {
-    use attempts_v1::__buffa::oneof::callback_handoff_reply::Result as WireResult;
-
     let result = match reply {
         CallbackIngressReply::Neutral => WireResult::Neutral(Box::default()),
         CallbackIngressReply::Claimed(claimed) => {
@@ -174,9 +172,6 @@ fn to_wire_reply(reply: &CallbackIngressReply) -> Result<attempts_v1::CallbackHa
 }
 
 pub(super) fn from_wire_reply(wire: attempts_v1::CallbackHandoffReply) -> Result<CallbackIngressReply, WireError> {
-    use attempts_v1::__buffa::oneof::callback_handoff_reply::Result as WireResult;
-    use attempts_v1::__buffa::oneof::claimed_callback_handoff::Outcome;
-
     match wire.result {
         Some(WireResult::Neutral(_)) => Ok(CallbackIngressReply::Neutral),
         Some(WireResult::Claimed(claimed)) => {

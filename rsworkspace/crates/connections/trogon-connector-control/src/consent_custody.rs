@@ -14,6 +14,7 @@
 //! the request into another custody namespace. The request payload carries
 //! only the attempt reference and expiry.
 
+mod constants;
 use std::time::Duration;
 
 use grpc_nats_micro::client::{self, RequestError};
@@ -28,12 +29,8 @@ use trogonai_proto::secrets::exchange::v1alpha1::open_transaction_capsule_respon
 
 use crate::authorization_attempts::ConsentCustody;
 
-const SUBJECT_DOMAIN: &str = "secrets.v1";
-const SERVICE_NAME: &str = "SecretExchangeService";
-const OPEN_CAPSULE_METHOD: &str = "OpenTransactionCapsule";
-
-/// How long one capsule open waits for custody.
-pub const DEFAULT_CAPSULE_TIMEOUT: Duration = Duration::from_secs(2);
+pub use self::constants::DEFAULT_CAPSULE_TIMEOUT;
+use self::constants::{OPEN_CAPSULE_METHOD, SERVICE_NAME, SUBJECT_DOMAIN};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ConsentCustodyConfigError {

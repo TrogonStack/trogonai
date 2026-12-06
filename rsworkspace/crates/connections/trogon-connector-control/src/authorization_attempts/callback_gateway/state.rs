@@ -21,11 +21,7 @@ use trogonai_proto::connections::types::v1alpha1 as types;
 use super::super::callback::{CallbackStateVerifier, VerifiedCallbackState};
 use crate::consent_redirect::{ConsentStateAudience, ConsentStateClaims, ConsentStateSigner};
 
-const STATE_MAGIC: &[u8; 4] = b"tcs1";
-const STATE_DOMAIN: &[u8] = b"trogon.connector.oauth.state.v1";
-const SIGNATURE_LEN: usize = 64;
-const MAX_STATE_TOKEN_LEN: usize = 4096;
-const MAX_COMPONENT_LEN: usize = 1024;
+use super::constants::{MAX_COMPONENT_LEN, MAX_STATE_TOKEN_LEN, SIGNATURE_LEN, STATE_DOMAIN, STATE_MAGIC};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StateCodecError {

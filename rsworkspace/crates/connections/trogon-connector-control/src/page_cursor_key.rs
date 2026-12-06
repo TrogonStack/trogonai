@@ -1,3 +1,4 @@
+mod constants;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::Message as _;
 use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -6,8 +7,7 @@ use zeroize::Zeroizing;
 
 use crate::admin::{AdminContext, AdminNamespace, AdminParent};
 
-const MAX_TOKEN_LEN: usize = 4096;
-const MAC_LEN: usize = 32;
+use self::constants::{MAC_LEN, MAX_TOKEN_LEN};
 
 pub struct PageCursorKey(Zeroizing<[u8; 32]>);
 

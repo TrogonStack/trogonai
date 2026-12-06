@@ -6,10 +6,10 @@ use grpc_nats_micro::{
 };
 use trogon_nats::{DottedNatsToken, NatsToken};
 
-pub const CALLBACK_HANDOFF_SUBJECT_DOMAIN: &str = "connections.v1";
-pub const CALLBACK_HANDOFF_SERVICE_NAME: &str = "CallbackHandoffService";
-pub const CALLBACK_DELIVER_METHOD: &str = "DeliverCallback";
-pub const CALLBACK_HANDOFF_SUBSCRIPTION: &str = "*.connections.v1.service.*.CallbackHandoffService.DeliverCallback";
+pub use super::constants::{
+    CALLBACK_DELIVER_METHOD, CALLBACK_HANDOFF_SERVICE_NAME, CALLBACK_HANDOFF_SUBJECT_DOMAIN,
+    CALLBACK_HANDOFF_SUBSCRIPTION,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CallbackHandoffRouteError {

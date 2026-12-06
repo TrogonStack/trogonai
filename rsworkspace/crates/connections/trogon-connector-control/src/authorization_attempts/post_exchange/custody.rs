@@ -26,11 +26,8 @@ use super::{
     AccountIdentity, IdentityError, IdentityProbeRequest, ProbedIdentity, StageCustody, StageError, StagedBundleFacts,
 };
 
-const SUBJECT_DOMAIN: &str = "secrets.v1";
-const SERVICE_NAME: &str = "SecretExchangeService";
-
-/// How long one custody request waits for the secrets service.
-pub const DEFAULT_CUSTODY_TIMEOUT: Duration = Duration::from_secs(2);
+pub use super::constants::DEFAULT_CUSTODY_TIMEOUT;
+use super::constants::{SERVICE_NAME, SUBJECT_DOMAIN};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CustodyRouteError {

@@ -1,8 +1,8 @@
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use buffa::Message as _;
-use sha2::{Digest as _, Sha256};
 use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
 use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
 use trogonai_proto::connections::connections::state::v1alpha1::Connection;
@@ -594,8 +594,6 @@ async fn changed_sealed_material_reaches_custody_instead_of_replaying() {
 
 #[tokio::test]
 async fn a_fresh_seal_for_an_existing_request_reaches_custody_after_issuance_expires() {
-    use std::sync::atomic::{AtomicI64, Ordering};
-
     struct ClockAt(Arc<AtomicI64>);
     impl Clock for ClockAt {
         fn now_seconds(&self) -> i64 {

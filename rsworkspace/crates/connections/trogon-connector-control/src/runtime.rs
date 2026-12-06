@@ -4,6 +4,8 @@
 //! execute through `trogon-decider` with optimistic concurrency; successful
 //! writes also refresh the KV projection used by list operations.
 
+use futures::TryStreamExt as _;
+
 use std::collections::HashSet;
 
 use async_nats::jetstream::{self, kv};
@@ -964,8 +966,6 @@ impl ConnectorRuntime {
         &self,
         parent: &types::ProjectResourceParent,
     ) -> Result<(), RuntimeError> {
-        use futures::TryStreamExt as _;
-
         let scope = ConnectionSubjects::new(self.connection_prefix.as_str(), parent)?;
         let prefix = scope.project_prefix();
         let mut subjects = self.events_stream.info_with_subjects(format!("{prefix}*")).await?;
@@ -1052,7 +1052,6 @@ impl ConnectorRuntime {
         page_size: u32,
         page_token: Option<&str>,
     ) -> Result<(Vec<T>, Option<String>), RuntimeError> {
-        use futures::TryStreamExt as _;
         let snapshot = self.projection_revision().await?;
         let last_key = if let Some(token) = page_token {
             let cursor: ProjectionCursor =

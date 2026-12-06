@@ -17,7 +17,7 @@ use super::wire::{
     MAX_HANDOFF_QUERY_BYTES, MAX_HANDOFF_REPLY_CIPHERTEXT_BYTES,
 };
 
-pub const DEFAULT_CALLBACK_HANDOFF_TIMEOUT: Duration = Duration::from_secs(10);
+pub use super::constants::DEFAULT_CALLBACK_HANDOFF_TIMEOUT;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CallbackEdgeError {

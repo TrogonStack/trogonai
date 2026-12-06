@@ -3,6 +3,8 @@
 //! The composition root supplies authentication and the concrete service
 //! implementations; this module owns only method registration and dispatch.
 
+use trogonai_proto::google::rpc::Code;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -331,8 +333,6 @@ where
 }
 
 fn fault(error: AdminError) -> ServiceFault {
-    use trogonai_proto::google::rpc::Code;
-
     let (code, reason, message) = match error {
         AdminError::InvalidArgument(_)
         | AdminError::PageCursor(crate::PageCursorError::InvalidToken | crate::PageCursorError::Expired) => (

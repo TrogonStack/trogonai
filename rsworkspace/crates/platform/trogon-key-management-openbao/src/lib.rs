@@ -1,6 +1,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod auth;
+mod constants;
 mod http;
 mod locator;
 mod transport;
@@ -17,7 +18,7 @@ use reqwest::{Request, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 pub use transport::{
-    ClientIdentity, DeclaredEgress, DnsResolver, EgressDenial, EgressPolicy, OpenBaoDestination, OpenBaoEndpoint,
+    ClientIdentity, DeclaredEgress, DnsResolver, EgressDenialError, EgressPolicy, OpenBaoDestination, OpenBaoEndpoint,
     OpenBaoHttpClient, OpenBaoTransportError, PublicEgress, SystemDnsResolver, TrustRoots,
 };
 use trogon_key_management::{
@@ -26,8 +27,7 @@ use trogon_key_management::{
 };
 use zeroize::Zeroizing;
 
-const MAX_RESPONSE_BYTES: usize = 131_072;
-const MAX_MOUNT_CONFIG_BYTES: usize = 65_536;
+use self::constants::{MAX_MOUNT_CONFIG_BYTES, MAX_RESPONSE_BYTES};
 
 /// Builds a versioned API URL under a registration's configured base path.
 pub fn transit_api_url(base: &Url, resource: &[&str]) -> Result<Url, KeyOperationError> {

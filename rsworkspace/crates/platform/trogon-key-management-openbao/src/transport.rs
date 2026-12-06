@@ -5,6 +5,8 @@
 //! addresses for every request. Redirects and environment proxies are
 //! disabled so the provider token cannot leave the registered origin.
 
+use std::net::ToSocketAddrs;
+
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -89,7 +91,7 @@ impl OpenBaoDestination {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum EgressDenial {
+pub enum EgressDenialError {
     #[error("the registered OpenBao destination is not declared by egress policy")]
     NotDeclared,
     #[error("the OpenBao destination address {0} is not allowed by egress policy")]
@@ -97,7 +99,7 @@ pub enum EgressDenial {
 }
 
 pub trait EgressPolicy: Send + Sync {
-    fn authorize(&self, destination: &OpenBaoDestination) -> Result<(), EgressDenial>;
+    fn authorize(&self, destination: &OpenBaoDestination) -> Result<(), EgressDenialError>;
 }
 
 /// Permits only destinations whose resolved addresses are public Internet
@@ -107,10 +109,10 @@ pub trait EgressPolicy: Send + Sync {
 pub struct PublicEgress;
 
 impl EgressPolicy for PublicEgress {
-    fn authorize(&self, destination: &OpenBaoDestination) -> Result<(), EgressDenial> {
+    fn authorize(&self, destination: &OpenBaoDestination) -> Result<(), EgressDenialError> {
         for address in destination.addresses() {
             if !is_public_address(*address) {
-                return Err(EgressDenial::AddressNotAllowed(*address));
+                return Err(EgressDenialError::AddressNotAllowed(*address));
             }
         }
         Ok(())
@@ -144,13 +146,13 @@ impl DeclaredEgress {
 }
 
 impl EgressPolicy for DeclaredEgress {
-    fn authorize(&self, destination: &OpenBaoDestination) -> Result<(), EgressDenial> {
+    fn authorize(&self, destination: &OpenBaoDestination) -> Result<(), EgressDenialError> {
         if !destination.host().eq_ignore_ascii_case(&self.host) || destination.port() != self.port {
-            return Err(EgressDenial::NotDeclared);
+            return Err(EgressDenialError::NotDeclared);
         }
         for address in destination.addresses() {
             if is_always_denied(*address) || (!self.allow_non_public && !is_public_address(*address)) {
-                return Err(EgressDenial::AddressNotAllowed(*address));
+                return Err(EgressDenialError::AddressNotAllowed(*address));
             }
         }
         Ok(())
@@ -172,8 +174,6 @@ impl DnsResolver for SystemDnsResolver {
     type Error = std::io::Error;
 
     async fn resolve(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, Self::Error> {
-        use std::net::ToSocketAddrs;
-
         Ok((host, port).to_socket_addrs()?.collect())
     }
 }
@@ -453,7 +453,7 @@ pub enum OpenBaoTransportError {
         source: Box<dyn std::error::Error + Send + Sync>,
     },
     #[error("OpenBao egress denied: {0}")]
-    Egress(#[from] EgressDenial),
+    Egress(#[from] EgressDenialError),
     #[error("OpenBao trust roots must not be empty")]
     EmptyTrustRoots,
     #[error("OpenBao trust root is not a valid DER or PEM certificate")]

@@ -7,6 +7,7 @@
 //! for a `PolicyRuleRef`. It never initializes, sets, clears, or infers a
 //! permit, and it is not evidence that policy-plane authority exists.
 
+mod constants;
 use std::fmt;
 
 use async_nats::jetstream::{self, kv};
@@ -25,8 +26,7 @@ use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, 
 #[cfg(test)]
 mod tests;
 
-/// Upper bound on events read from one permission history.
-pub const DEFAULT_MAX_PERMISSION_EVENTS: u64 = 4096;
+pub use self::constants::DEFAULT_MAX_PERMISSION_EVENTS;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionPermissionSubjectError {

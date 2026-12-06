@@ -14,8 +14,7 @@ use zeroize::Zeroizing;
 
 use crate::{ClientIdentity, ExecuteHttp, transit_api_url};
 
-const MAX_LOGIN_RESPONSE_BYTES: usize = 65_536;
-const MAX_JWT_ASSERTION_BYTES: usize = 65_536;
+use super::constants::{MAX_JWT_ASSERTION_BYTES, MAX_LOGIN_RESPONSE_BYTES};
 
 #[derive(Clone)]
 pub struct OpenBaoLoginToken {

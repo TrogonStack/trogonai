@@ -13,6 +13,7 @@
 //! reply. The state signer and the environment authorization metadata are the
 //! only authorities this module cannot read from existing stores.
 
+mod constants;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 
@@ -32,43 +33,10 @@ use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 use crate::admin::AdminStore;
 use crate::authorization_attempts::ConsentRedirect;
 
-const MAX_AUTHORIZATION_URL_LEN: usize = 16 * 1024;
-const MAX_DISCOVERY_METADATA_LEN: usize = 64 * 1024;
-const MAX_ENVIRONMENT_LEN: usize = 128;
-const MAX_STATE_LEN: usize = 4096;
-const MAX_FIXED_PARAMETERS: usize = 32;
-const MAX_FIXED_PARAMETER_VALUE_LEN: usize = 1024;
-const S256: &str = "S256";
-
-const RESERVED_AUTHORIZATION_PARAMETERS: &[&str] = &[
-    "access_token",
-    "assertion",
-    "authorization_details",
-    "client_assertion",
-    "client_assertion_type",
-    "client_id",
-    "client_secret",
-    "code",
-    "code_challenge",
-    "code_challenge_method",
-    "code_verifier",
-    "grant_type",
-    "id_token_hint",
-    "login_hint",
-    "nonce",
-    "password",
-    "redirect_uri",
-    "refresh_token",
-    "request",
-    "request_uri",
-    "resource",
-    "response_mode",
-    "response_type",
-    "scope",
-    "state",
-    "token",
-    "username",
-];
+use self::constants::{
+    MAX_AUTHORIZATION_URL_LEN, MAX_DISCOVERY_METADATA_LEN, MAX_ENVIRONMENT_LEN, MAX_FIXED_PARAMETER_VALUE_LEN,
+    MAX_FIXED_PARAMETERS, MAX_STATE_LEN, RESERVED_AUTHORIZATION_PARAMETERS, S256,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConsentRedirectError {

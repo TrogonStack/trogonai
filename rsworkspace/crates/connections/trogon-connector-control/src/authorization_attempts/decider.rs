@@ -1,3 +1,8 @@
+use trogonai_proto::connections::control::v1alpha1 as control_v1;
+use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
+use types::CleanupObligationKind as Kind;
+use v1::AuthorizationFailureReason as Reason;
+
 use std::collections::BTreeSet;
 
 use buffa::{Message as _, MessageName as _};
@@ -544,9 +549,6 @@ fn require_phase(
 }
 
 fn cleanup_obligations(reason: v1::AuthorizationFailureReason) -> Vec<buffa::EnumValue<types::CleanupObligationKind>> {
-    use types::CleanupObligationKind as Kind;
-    use v1::AuthorizationFailureReason as Reason;
-
     let mut obligations = Vec::new();
     if reason == Reason::ExchangeOutcomeLost {
         obligations.push(Kind::UnknownExchangeGrant.into());
@@ -1398,9 +1400,6 @@ pub fn authorization_status(
     stream_revision: u64,
     observed_at: buffa_types::google::protobuf::Timestamp,
 ) -> Option<trogonai_proto::connections::control::v1alpha1::AuthorizationStatus> {
-    use trogonai_proto::connections::control::v1alpha1 as control_v1;
-    use trogonai_proto::connections::resources::v1alpha1 as resources_v1;
-
     let parent = attempt.resource_parent.as_option()?.clone();
     let target = attempt.target.as_option()?;
     let attempt_id = attempt.attempt_id.as_option()?.clone();

@@ -12,6 +12,7 @@
 //! `Debug` and zeroize it on drop. Basic material has a reviewed wire form,
 //! but this adapter does not claim a durable Basic storage layout.
 
+mod constants;
 mod custody_xkey_pin;
 mod management_edge_xkey;
 mod sealed_static_provision;
@@ -45,10 +46,7 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::admin::{AdminAction, AdminAuthorizer, AdminContext, AdminError, AdminNamespace, AdminParent};
 
-/// Maximum ciphertext accepted by either static-submission request.
-pub const MAX_SEALED_STATIC_SUBMISSION_BYTES: usize = 96 * 1024;
-/// Maximum encoded typed intent accepted by the custody static-control wire.
-pub const MAX_STATIC_SUBMISSION_INTENT_BYTES: u32 = 16 * 1024;
+pub use self::constants::{MAX_SEALED_STATIC_SUBMISSION_BYTES, MAX_STATIC_SUBMISSION_INTENT_BYTES};
 
 /// Embeddable management-edge sealer for protected static submissions.
 pub struct StaticSubmissionSealer<A, R, T> {
