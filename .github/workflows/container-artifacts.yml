@@ -74,6 +74,7 @@ jobs:
           - trogon-sandbox-subprocess-worker
           - trogon-sandbox-substrate-worker
           - trogon-sandbox-ws-gateway
+          - trogonai-board
         arch:
           - amd64
           - arm64
@@ -91,6 +92,9 @@ jobs:
             binaries: >-
               trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker
               trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd
+          - service: trogonai-board
+            binaries: board-server:board-server
+            tools: rust buf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,6 +124,8 @@ jobs:
       - name: Setup Rust
         if: steps.published.outputs.published == 'false'
         uses: ./.github/actions/setup-rust
+        with:
+          install-args: ${{ matrix.tools || 'rust' }}
 
       - name: Cache dependencies
         if: steps.published.outputs.published == 'false'
@@ -188,6 +194,7 @@ jobs:
           - trogon-sandbox-subprocess-worker
           - trogon-sandbox-substrate-worker
           - trogon-sandbox-ws-gateway
+          - trogonai-board
         include:
           # Images with no Rust binary: built from their Dockerfile alone and
           # checked for their tooling before they are pushed.

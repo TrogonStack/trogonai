@@ -3,29 +3,11 @@
 Images follow the
 [OCI artifact paths and tags ADR](https://github.com/straw-hat-team/adr/blob/main/src/adrs/6497710059/README.md).
 
-| Image | Platforms | Dockerfile |
-|---|---|---|
-| `ghcr.io/trogonstack/images/trogonai/sandbox-agent` | `linux/amd64`, `linux/arm64` | `devops/docker/images/sandbox-agent/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/sandbox-browser` | `linux/amd64`, `linux/arm64` | `devops/docker/images/sandbox-browser/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogonai-gateway` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogonai-gateway/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-aca-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-aca-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-actor-agent` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-actor-agent/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-broker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-broker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-credential-broker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-credential-broker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-dashboard` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-dashboard/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-daytona-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-daytona-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-docker-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-docker-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-egress-proxy` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-egress-proxy/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-hyperlight-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-hyperlight-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-instabox-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-instabox-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-k8s-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-k8s-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-kubevirt-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-kubevirt-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-modal-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-modal-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-snapshot-builder` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-snapshot-builder/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-ssh-gateway` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-ssh-gateway/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-subprocess-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-subprocess-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-substrate-worker` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-substrate-worker/Dockerfile` |
-| `ghcr.io/trogonstack/images/trogonai/trogon-sandbox-ws-gateway` | `linux/amd64`, `linux/arm64` | `devops/docker/images/trogon-sandbox-ws-gateway/Dockerfile` |
+The publisher builds Linux AMD64 and ARM64 images. Each service in the
+`build-and-push` matrix publishes to
+`ghcr.io/trogonstack/images/trogonai/<service>` and uses
+`devops/docker/images/<service>/Dockerfile`.
+[Published services](https://github.com/TrogonStack/trogonai/blob/main/.github/workflows/container-artifacts.yml)
 
 | Tag | Points at |
 |---|---|

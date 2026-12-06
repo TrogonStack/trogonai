@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-#MISE description="Lint and render the sandbox Helm charts, then check and unit-test their alert rules"
+#MISE description="Validate Board and Sandbox Helm charts and Sandbox alert rules"
+#MISE depends=["check:board-deployment"]
 set -euo pipefail
 # Lints and renders the sandbox Helm charts, then checks and unit-tests the
 # Prometheus alert rules the charts ship.
@@ -40,6 +41,7 @@ for sub in "${charts_dir}"/*/; do
   [ "${sub%/}" = "${chart}" ] && continue
   # The pins file keys each service's values by chart name; hand the chart its own.
   name="$(basename "${sub}")"
+  [ "${name}" = "trogonai-board" ] && continue
   yq eval ".\"${name}\" // {}" "${pins}" > "${work}/pins-${name}.yaml"
   helm lint "${sub}" --values "${work}/global.yaml" --values "${work}/pins-${name}.yaml"
 done
