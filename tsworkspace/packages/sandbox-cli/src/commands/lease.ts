@@ -19,7 +19,14 @@ import {
   relativeTimeFromUnixSeconds,
   summarizeImage,
 } from '../output.js';
-import { parseImageReference, parseInstaboxTemplate, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import {
+  parseCelestoMemoryMib,
+  parseCelestoTemplate,
+  parseImageReference,
+  parseInstaboxTemplate,
+  parseKeyValueFlags,
+  validateTagCount,
+} from '../parsing.js';
 import { readWorkspaceReservation, type WorkspaceReservation } from '../workspace-reservation.js';
 
 const PROVIDER_KINDS: ProviderKind[] = [
@@ -33,6 +40,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'space',
   'agent37',
   'instabox',
+  'celesto',
   'hyperlight',
   'v8_wasm',
   'wasmcloud',
@@ -183,10 +191,16 @@ export function registerCreateCommand(program: Command): void {
         for (const provider of opts.provider) {
           assertProviderKind(provider);
         }
+        const celestoOnly = opts.provider.includes('celesto');
+        if (celestoOnly && opts.provider.some((provider) => provider !== 'celesto')) {
+          throw new Error('--provider celesto cannot be combined with other providers');
+        }
 
-        const reference = opts.provider.includes('instabox')
-          ? parseInstaboxTemplate(opts.image)
-          : parseImageReference(opts.image);
+        const reference = celestoOnly
+          ? parseCelestoTemplate(opts.image)
+          : opts.provider.includes('instabox')
+            ? parseInstaboxTemplate(opts.image)
+            : parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
         const networkPolicy: NetworkPolicy | CreateOptions['networkPolicy'] = hasDarwinRelay
           ? {
@@ -203,6 +217,7 @@ export function registerCreateCommand(program: Command): void {
 
         const spec: SandboxSpec | undefined =
           reservation !== undefined ||
+          celestoOnly ||
           opts.cpuSeconds !== undefined ||
           opts.memoryMib !== undefined ||
           opts.workingDir !== undefined
@@ -211,7 +226,11 @@ export function registerCreateCommand(program: Command): void {
                 workspace: reservation ? { host_mount: { path: reservation.path, readonly: false } } : { empty: {} },
                 env: resolvedEnv,
                 cpu_seconds: opts.cpuSeconds !== undefined ? Number(opts.cpuSeconds) : 3600,
-                memory_mib: opts.memoryMib !== undefined ? Number(opts.memoryMib) : 512,
+                memory_mib: celestoOnly
+                  ? parseCelestoMemoryMib(opts.memoryMib)
+                  : opts.memoryMib !== undefined
+                    ? Number(opts.memoryMib)
+                    : 512,
                 working_dir: opts.workingDir ?? (reservation ? '/workspace' : undefined),
               }
             : undefined;
@@ -230,11 +249,14 @@ export function registerCreateCommand(program: Command): void {
           providerPref:
             reservation || hasDarwinRelay
               ? ['darwin_vm']
-              : opts.provider.length > 0
-                ? (opts.provider as ProviderKind[])
-                : undefined,
+              : celestoOnly
+                ? ['celesto']
+                : opts.provider.length > 0
+                  ? (opts.provider as ProviderKind[])
+                  : undefined,
           monitoring: opts.monitoring,
           snapshots: reservation ? false : opts.snapshots,
+          ...(celestoOnly ? { persistent: false } : {}),
           ...(reservation ? { idempotencyKey: reservation.id, persistent: false } : {}),
         });
 

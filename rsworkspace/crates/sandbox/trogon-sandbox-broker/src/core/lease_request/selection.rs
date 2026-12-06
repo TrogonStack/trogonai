@@ -41,7 +41,12 @@ impl BrokerCore {
                     .provider_pref
                     .iter()
                     .copied()
-                    .filter(|k| allowed.contains(k))
+                    .filter(|provider| {
+                        allowed.contains(provider)
+                            || (*provider == ProviderKind::Celesto
+                                && req.provider_pref.as_slice() == [ProviderKind::Celesto]
+                                && provider.isolation_tiers().contains(&tier))
+                    })
                     .collect();
                 if filtered.is_empty() {
                     self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -53,6 +58,12 @@ impl BrokerCore {
             }
             None => req.provider_pref.clone(),
         };
+        if req.provider_pref.as_slice() != [ProviderKind::Celesto] {
+            // Celesto is operator-metered capacity. It never serves as an
+            // alternate in a multi-provider request; the worker only accepts
+            // a sole Celesto preference.
+            provider_pref.retain(|provider| *provider != ProviderKind::Celesto);
+        }
         provider_pref.retain(|provider| {
             drive_records.values().all(|record| {
                 record
