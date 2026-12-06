@@ -4,12 +4,10 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use tokio::sync::Mutex;
-use trogon_sandbox_contract::{
-    CredentialError, CredentialId, CredentialIssueResponse, CredentialScope, ShortLivedToken, TokenId,
-};
+use trogon_sandbox_contract::{CredentialError, CredentialId, CredentialScope, TokenId};
 
 use crate::token_record::new_token_id;
-use crate::{TokenRecord, TokenStore, TokenStoreError};
+use crate::{IssuedToken, TokenRecord, TokenStore, TokenStoreError};
 
 /// Tokens held in process memory.
 #[derive(Default)]
@@ -29,18 +27,13 @@ impl TokenStore for InMemoryTokenStore {
         &self,
         credential_id: &CredentialId,
         scope: &CredentialScope,
-        token_value: ShortLivedToken,
         ttl_seconds: NonZeroU32,
-    ) -> Result<CredentialIssueResponse, TokenStoreError> {
+    ) -> Result<IssuedToken, TokenStoreError> {
         let token_id = new_token_id();
-        let record = TokenRecord::new(credential_id, scope, token_value.clone(), ttl_seconds);
+        let record = TokenRecord::new(credential_id, scope, ttl_seconds);
         let expires_at = record.expires_at;
         self.records.lock().await.insert(token_id.clone(), record);
-        Ok(CredentialIssueResponse {
-            token_id,
-            token: token_value,
-            expires_at,
-        })
+        Ok(IssuedToken { token_id, expires_at })
     }
 
     async fn validate(&self, token_id: &TokenId) -> Result<TokenRecord, CredentialError> {

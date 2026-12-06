@@ -59,7 +59,7 @@ fn a_key_binding_authenticates_the_labelled_tenant() -> Result<(), Box<dyn Error
 #[test]
 fn a_malformed_key_is_rejected_with_a_typed_error() {
     let not_base64 = "***".parse::<InProcessKey>();
-    assert!(matches!(not_base64, Err(KmsError::InvalidEncoding(_))));
+    assert!(matches!(not_base64, Err(KmsError::InvalidEncoding)));
     let short = "AAAA".parse::<InProcessKey>();
     assert!(matches!(
         short,
