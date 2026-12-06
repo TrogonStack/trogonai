@@ -538,6 +538,79 @@ fn a_resumed_attempt_opens_with_what_happened_to_the_one_before_it() {
     assert!(instruction.contains(&job.prompt));
 }
 
+/// A resumed attempt of a turn that has already run one tool, which wrote `output`.
+fn a_resumed_request_after_a_tool_result(output: &str) -> AttemptRequest {
+    let config = a_config();
+    let job = a_job();
+    let mut state = a_state(&config, &job);
+    state.recovery.strategy = Some(Strategy::RetryRequest);
+    let id = trogonai_harness_types::ToolCallId::new("notes").expect("call id");
+    let name = ToolName::new("read_file").expect("tool name");
+    AttemptRequest::prepare(AttemptRequestInput {
+        config: &config,
+        job: &job,
+        state: &state,
+        capabilities: &Capabilities::for_model(job.route.model.as_str()),
+        opening: an_opening(None),
+        messages: GatewayRequestMessages::build(
+            &[Message::system("be careful")],
+            &[],
+            &[],
+            Message::user(&job.prompt),
+            &[
+                Message::assistant(
+                    None,
+                    vec![trogonai_harness_types::ToolCall::local(
+                        id.clone(),
+                        name.clone(),
+                        r#"{"path":"notes.txt"}"#.into(),
+                    )],
+                ),
+                Message::tool_result(id, name, output, trogonai_harness_types::ToolStatus::Success),
+            ],
+        ),
+        checkpoint_assistant_source: "",
+        vision_tool_registered: false,
+        offered_tools: Vec::new(),
+    })
+    .expect("a request that can be laid out")
+}
+
+#[test]
+fn a_resumed_attempt_says_what_happened_after_the_last_tool_result_and_leaves_the_result_as_the_tool_wrote_it() {
+    let request = a_resumed_request_after_a_tool_result("three lines of notes");
+    let messages = request.messages();
+    let result = messages
+        .iter()
+        .position(|message| matches!(message, Message::ToolResult { .. }))
+        .expect("the tool result");
+    assert_eq!(messages[result].content(), Some("three lines of notes"));
+    assert_eq!(messages.len(), result + 2);
+    assert!(matches!(messages[result + 1], Message::User { .. }));
+    assert!(
+        messages[result + 1]
+            .content()
+            .expect("an instruction with something in it")
+            .contains("<network_recovery>")
+    );
+}
+
+#[test]
+fn the_gateway_is_sent_a_resumed_attempts_instruction_as_user_text_after_the_tool_output() {
+    let request = a_resumed_request_after_a_tool_result("three lines of notes");
+    let sent = request.sent_as(a_model(), &VerifiedAttachments::none());
+    let body: serde_json::Value =
+        serde_json::from_str(&trogonai_harness_gateway::request_body(&sent).expect("a body")).expect("json");
+    let prompt = body["prompt"].as_array().expect("a prompt");
+    let roles: Vec<_> = prompt
+        .iter()
+        .map(|entry| entry["role"].as_str().expect("a role"))
+        .collect();
+    assert_eq!(roles, ["system", "user", "assistant", "tool", "user"]);
+    assert!(!prompt[3].to_string().contains("network_recovery"));
+    assert!(prompt[4].to_string().contains("<network_recovery>"));
+}
+
 #[test]
 fn recoverys_last_word_advertises_nothing_and_asks_for_nothing() {
     let config = a_config();
