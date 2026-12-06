@@ -11,6 +11,7 @@ Every harness page, grouped by what it is for. How-to guides solve one task, exp
 | [Verify an embedded session](/how-to/harness/embed-session) | Check a typed embedding against the built components |
 | [Run headless commands in Docker](/how-to/harness/docker-execution) | Run the headless agent's commands inside a container |
 | [Trust an extra certificate authority](/how-to/harness/trust-an-extra-ca) | Make the harness accept a private certificate authority |
+| [Deploy the harness skill dashboard](/how-to/harness/deploy-skill-dashboard) | Promote a pinned dashboard revision through Grafana GitOps and verify its queries |
 | [Measure worker lifetimes offline](/how-to/harness/measure-worker-lifetimes) | Measure worker activation and lifetime without a provider |
 | [Run fuzzing locally](/how-to/harness/run-fuzzing-locally) | Replay seeds and fuzz targets on your machine |
 | [Turn a fuzz crash into a seed](/how-to/harness/turn-a-fuzz-crash-into-a-seed) | Keep a crash as a regression test |
@@ -22,6 +23,7 @@ Every harness page, grouped by what it is for. How-to guides solve one task, exp
 | Page | Explains |
 |---|---|
 | [Harness architecture](/architecture/harness) | Dependency boundaries, host capabilities, concurrency and invariants |
+| [Why measure harness skills](/architecture/harness/skill-metrics-rationale) | The decisions each measure informs and how to interpret changes |
 | [How fuzzing works](/architecture/harness/fuzzing) | How properties, seeds, the corpus and crashes fit together |
 | [Seed-driven fuzzing, a possible alternative](/architecture/harness/fuzzing-seed-driven-alternative) | What storing a number instead of an input file would gain and cost |
 
@@ -42,4 +44,5 @@ Every harness page, grouped by what it is for. How-to guides solve one task, exp
 | [Component evidence: what each check proves](/reference/harness/component-evidence) | The checks behind each component claim |
 | [Component delivery: versions, grants, build, and compatibility](/reference/harness/component-delivery) | Pinned versions, capability grants and the build |
 | [Telemetry export: OTLP traces and metrics](/reference/harness/telemetry) | Exported spans, metrics and settings |
+| [Harness skill metrics](/reference/harness/skill-metrics) | What to measure for each skill, why it matters and where the data comes from |
 | [Fuzzing: targets, tasks and settings](/reference/harness/fuzzing) | Fuzz targets, files, tasks and libFuzzer options |
