@@ -94,3 +94,25 @@ fn credentials_are_required_and_validated() {
     ]);
     assert!(matches!(empty, Err(ref error) if error.kind() == ErrorKind::ValueValidation));
 }
+
+#[test]
+fn a_rejected_token_is_not_echoed_in_the_error() -> Result<(), &'static str> {
+    let near_miss = "vcp_live_0123456789\u{1}";
+
+    let rejected = WorkerArgs::try_parse_from([
+        "trogon-sandbox-vercel-worker",
+        "--token",
+        near_miss,
+        "--team-id",
+        "t",
+        "--project-id",
+        "p",
+    ]);
+
+    let error = rejected.err().ok_or("a token with a control character was accepted")?;
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    let rendered = error.to_string();
+    assert!(!rendered.contains("vcp_live_0123456789"), "{rendered}");
+    assert!(rendered.contains("--token"), "{rendered}");
+    Ok(())
+}
