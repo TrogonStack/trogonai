@@ -13,6 +13,7 @@ harness_components(
         "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-durable-bound-embed_component",
         "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-durable-embed_component",
         "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-embed_component",
+        "//rsworkspace/crates/harness/trogonai-harness-definitions-builtin:trogonai-definitions-builtin_component",
         "//rsworkspace/crates/harness/trogonai-harness-desktop-tool:trogonai-desktop-tool_component",
         "//rsworkspace/crates/harness/trogonai-harness-herdr-hook:trogonai-herdr-hook_component",
         "//rsworkspace/crates/harness/trogonai-harness-http-tool:trogonai-http-tool_component",

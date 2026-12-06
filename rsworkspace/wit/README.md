@@ -117,6 +117,18 @@ cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-c
 A part with no file keeps its shipped text and an empty file drops it.
 Embedders install any other source with `HostState::with_definitions`.
 
+The definition can also travel inside the component instead of coming from
+the host. `trogonai-definitions-builtin.wasm` exports `definitions` and serves
+the shipped text, and `mise run harness:components` composes it into the core
+as `trogonai-core-builtin.wasm`, which imports no `definitions` at all and so
+runs the shipped prompt on any host. To ship a different prompt, build a
+component that exports `definitions` (world `builtin-definitions`) and plug
+it in the same way:
+
+```bash
+wac plug target/components/trogonai-core.wasm --plug my-definitions.wasm -o my-agent.wasm
+```
+
 ## Host-enforced limits
 
 Documented on the WIT types and enforced by native code today:

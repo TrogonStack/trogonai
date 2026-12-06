@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use trogonai_harness_agent::builtin_prompt::DefinitionPart;
+use trogonai_harness_agent::builtin_prompt::builtin_text;
 use trogonai_harness_host_native::definition_files::{DefinitionReadError, read_definition_part};
 
 use crate::StorageFuture;
@@ -34,13 +34,9 @@ pub struct BuiltinDefinitions;
 
 impl DefinitionSource for BuiltinDefinitions {
     fn definition(&self, name: String) -> StorageFuture<'_, Result<Option<String>, DefinitionError>> {
-        let text = builtin_part(&name);
+        let text = builtin_text(&name).map(str::to_owned);
         Box::pin(async move { Ok(text) })
     }
-}
-
-fn builtin_part(name: &str) -> Option<String> {
-    DefinitionPart::from_name(name).map(|part| part.builtin().to_owned())
 }
 
 /// Parts read from `<directory>/<name>.md`, over the built-in definition: a
@@ -65,7 +61,8 @@ impl DefinitionSource for DirectoryDefinitions {
         let directory = self.directory.clone();
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                read_definition_part(&directory, &name).map(|text| text.or_else(|| builtin_part(&name)))
+                read_definition_part(&directory, &name)
+                    .map(|text| text.or_else(|| builtin_text(&name).map(str::to_owned)))
             })
             .await
             .map_err(|_| DefinitionError::Failed)?

@@ -13,83 +13,10 @@ use std::sync::Arc;
 
 use trogonai_harness_config::PromptPolicy;
 
-pub use crate::constants::{
-    IDENTITY_SECTION, INTERACTION_SECTION, SAFETY_SECTION, SOURCE_ROUTING_SECTION, TOOLS_AND_VERIFICATION_SECTION,
-    TURN_GUIDANCE, WORKSPACE_SECTION,
+pub use trogonai_harness_agent_definition::{
+    DefinitionPart, IDENTITY_SECTION, INTERACTION_SECTION, SAFETY_SECTION, SOURCE_ROUTING_SECTION,
+    TOOLS_AND_VERIFICATION_SECTION, TURN_GUIDANCE, WORKSPACE_SECTION, builtin_text,
 };
-
-/// A named part of the agent definition.
-///
-/// The name is what a host is asked for; the built-in text is what the agent
-/// runs with when the host has nothing for that name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DefinitionPart {
-    /// Who the agent is and what it may reach.
-    Identity,
-    /// Inspecting before answering.
-    Workspace,
-    /// Which questions the checkout answers and which the network does.
-    SourceRouting,
-    /// How much to say, and when to ask.
-    Interaction,
-    /// What the agent may not do to the user's work.
-    Safety,
-    /// Choosing tools and proving changes.
-    ToolsAndVerification,
-    /// Guidance attached to every user turn rather than to the system prompt.
-    TurnGuidance,
-}
-
-impl DefinitionPart {
-    /// Every part, system prompt sections first in the order they are joined.
-    pub const ALL: [Self; 7] = [
-        Self::Identity,
-        Self::Workspace,
-        Self::SourceRouting,
-        Self::Interaction,
-        Self::Safety,
-        Self::ToolsAndVerification,
-        Self::TurnGuidance,
-    ];
-
-    /// The name a host serves this part under.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Identity => "identity",
-            Self::Workspace => "workspace",
-            Self::SourceRouting => "source-routing",
-            Self::Interaction => "interaction",
-            Self::Safety => "safety",
-            Self::ToolsAndVerification => "tools-and-verification",
-            Self::TurnGuidance => "turn-guidance",
-        }
-    }
-
-    /// The part a host serves under `name`, if any.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|part| part.name() == name)
-    }
-
-    /// The text this part has in the definition the agent ships with.
-    #[must_use]
-    pub const fn builtin(self) -> &'static str {
-        match self {
-            Self::Identity => IDENTITY_SECTION,
-            Self::Workspace => WORKSPACE_SECTION,
-            Self::SourceRouting => SOURCE_ROUTING_SECTION,
-            Self::Interaction => INTERACTION_SECTION,
-            Self::Safety => SAFETY_SECTION,
-            Self::ToolsAndVerification => TOOLS_AND_VERIFICATION_SECTION,
-            Self::TurnGuidance => TURN_GUIDANCE,
-        }
-    }
-
-    const fn is_system_prompt_section(self) -> bool {
-        !matches!(self, Self::TurnGuidance)
-    }
-}
 
 /// The text a session's agent runs under, one entry per [`DefinitionPart`].
 ///

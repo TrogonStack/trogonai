@@ -274,6 +274,35 @@ checksum_source = "mise-versions"
 url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-macos.tar.gz"
 url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659810"
 
+[[tools."github:bytecodealliance/wac"]]
+version = "0.12.0"
+backend = "github:bytecodealliance/wac"
+specifiers = ["0.12.0"]
+
+[tools."github:bytecodealliance/wac"."platforms.linux-arm64"]
+checksum = "sha256:80fe01c4cbf1e59526069d46f51a8a396be6f8df09ecc060d949181a317c08f5"
+checksum_source = "mise-versions"
+url = "https://github.com/bytecodealliance/wac/releases/download/v0.12.0/wac-cli-aarch64-unknown-linux-musl"
+url_api = "https://api.github.com/repos/bytecodealliance/wac/releases/assets/601406299"
+
+[tools."github:bytecodealliance/wac"."platforms.linux-x64"]
+checksum = "sha256:7cd490edbd452221ef89e6750fc43eacc9b71b1242095eb577cb9a3bf0d3beda"
+checksum_source = "mise-versions"
+url = "https://github.com/bytecodealliance/wac/releases/download/v0.12.0/wac-cli-x86_64-unknown-linux-musl"
+url_api = "https://api.github.com/repos/bytecodealliance/wac/releases/assets/601405555"
+
+[tools."github:bytecodealliance/wac"."platforms.macos-arm64"]
+checksum = "sha256:891af0e6d591481daed3a7c52a3dc20fd34cc326e6e955d4c8fd85c4b1835e3d"
+checksum_source = "mise-versions"
+url = "https://github.com/bytecodealliance/wac/releases/download/v0.12.0/wac-cli-aarch64-apple-darwin"
+url_api = "https://api.github.com/repos/bytecodealliance/wac/releases/assets/601403279"
+
+[tools."github:bytecodealliance/wac"."platforms.macos-x64"]
+checksum = "sha256:805ff57132b81dfcd1f25632e5928eac1d5a1e1a32dead48e73f108571da4e17"
+checksum_source = "mise-versions"
+url = "https://github.com/bytecodealliance/wac/releases/download/v0.12.0/wac-cli-x86_64-apple-darwin"
+url_api = "https://api.github.com/repos/bytecodealliance/wac/releases/assets/601406131"
+
 [[tools."github:bytecodealliance/wasm-tools"]]
 version = "1.261.0"
 backend = "github:bytecodealliance/wasm-tools"
