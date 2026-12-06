@@ -129,7 +129,7 @@ fn a_wait_the_provider_asked_for_is_honoured_up_to_the_ceiling() {
 
     let over = decide(limited.with_retry_after(MAX_RETRY_AFTER + Duration::from_secs(1)));
     assert_eq!(over.delay, MAX_RETRY_AFTER);
-    assert!(over.reserve_provider_attempt);
+    assert!(!over.reserve_provider_attempt);
 
     let longest_retried = decide(limited.with_retry_after(PAUSE_RETRY_AFTER));
     assert_eq!(longest_retried.strategy, Strategy::RetryRequest);
@@ -137,7 +137,44 @@ fn a_wait_the_provider_asked_for_is_honoured_up_to_the_ceiling() {
         longest_retried.delay, MAX_RETRY_AFTER,
         "a wait still worth retrying through is capped, not believed"
     );
-    assert!(longest_retried.reserve_provider_attempt);
+    assert!(!longest_retried.reserve_provider_attempt);
+}
+
+#[test]
+fn waiting_out_a_rate_limit_spends_no_requests_until_the_window_closes() {
+    let limited = Evidence::new(FailureCause::RateLimited, Delivery::PossiblySent, AttemptState::new(9));
+
+    for waited in [
+        None,
+        Some(Duration::ZERO),
+        Some(RATE_LIMIT_WAIT_WINDOW - Duration::from_secs(1)),
+    ] {
+        let decision = decide(waited.map_or(limited, |waited| limited.with_recovery_elapsed(waited)));
+        assert_eq!(decision.strategy, Strategy::RetryRequest, "{waited:?}");
+        assert!(decision.auto_recovers(), "{waited:?}");
+        assert!(
+            !decision.reserve_provider_attempt,
+            "a refused request is not one of the prompt's requests: {waited:?}"
+        );
+    }
+
+    let closed = decide(limited.with_recovery_elapsed(RATE_LIMIT_WAIT_WINDOW));
+    assert_eq!(closed.strategy, Strategy::Pause);
+    assert_eq!(closed.required_action, RequiredAction::ContinueLater);
+    assert!(!closed.auto_recovers());
+}
+
+#[test]
+fn the_rate_limit_window_does_not_stop_other_retries() {
+    let unavailable = Evidence::new(
+        FailureCause::ProviderUnavailable,
+        Delivery::PossiblySent,
+        AttemptState::new(1),
+    )
+    .with_recovery_elapsed(RATE_LIMIT_WAIT_WINDOW);
+    let decision = decide(unavailable);
+    assert_eq!(decision.strategy, Strategy::RetryRequest);
+    assert!(decision.reserve_provider_attempt);
 }
 
 #[test]
