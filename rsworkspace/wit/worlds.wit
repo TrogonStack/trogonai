@@ -56,6 +56,7 @@ world core {
   import result-store;
   import workspace;
   import config-store;
+  import definitions;
   import prompt-history;
   import session-store;
   import guest-journal;

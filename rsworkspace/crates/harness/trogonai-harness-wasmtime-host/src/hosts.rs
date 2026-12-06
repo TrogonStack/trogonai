@@ -9,8 +9,8 @@ use std::sync::Arc;
 use wasmtime::component::{Accessor, HasSelf, Linker, Resource};
 
 use crate::core::trogonstack::trogonai::{
-    clipboard, config_store, host_tools, language_sessions, prompt_history, result_store, script_runs, session_store,
-    types, url_opener, workspace,
+    clipboard, config_store, definitions, host_tools, language_sessions, prompt_history, result_store, script_runs,
+    session_store, types, url_opener, workspace,
 };
 use crate::core::trogonstack::trogonai_context::workspace_context;
 use crate::core::trogonstack::trogonai_invocation::{capability_discovery, types as invocation_types};
@@ -532,6 +532,7 @@ empty_host!(
     result_store::Host,
     workspace::Host,
     config_store::Host,
+    definitions::Host,
     session_store::Host,
     oauth_store::Host,
     clipboard::Host,
@@ -925,6 +926,21 @@ impl config_store::HostWithStore<HostState> for HostData {
     }
 }
 
+impl definitions::HostWithStore<HostState> for HostData {
+    fn get(
+        accessor: &Accessor<HostState, Self>,
+        name: String,
+    ) -> impl Future<Output = Result<Option<String>, definitions::DefinitionError>> + Send {
+        let source = with_state(accessor, |state| Arc::clone(&state.definitions));
+        async move {
+            if !trogonai_harness_host_native::definition_files::is_definition_name(&name) {
+                return Err(definitions::DefinitionError::InvalidName);
+            }
+            source.definition(name).await
+        }
+    }
+}
+
 impl prompt_history::HostWithStore<HostState> for HostData {
     fn recent(
         accessor: &Accessor<HostState, Self>,
@@ -1243,6 +1259,7 @@ pub(crate) fn add_core_imports(linker: &mut Linker<HostState>) -> wasmtime::Resu
     result_store::add_to_linker::<_, HostData>(linker, |state| state)?;
     workspace::add_to_linker::<_, HostData>(linker, |state| state)?;
     config_store::add_to_linker::<_, HostData>(linker, |state| state)?;
+    definitions::add_to_linker::<_, HostData>(linker, |state| state)?;
     prompt_history::add_to_linker::<_, HostData>(linker, |state| state)?;
     crate::core::trogonstack::trogonai::session_writers::add_to_linker::<_, HostData>(linker, |state| state)?;
     crate::core::trogonstack::trogonai::manager_services::add_to_linker::<_, HostData>(linker, |state| state)?;

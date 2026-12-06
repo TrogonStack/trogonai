@@ -95,6 +95,28 @@ cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-c
 are native `DurableSessionState`; revision is a content stamp (SHA-256 on the
 native adapter).
 
+## How you change the agent definition
+
+`definitions.wit` lets the host serve the guest's agent definition one named
+part at a time: the system prompt sections (`identity`, `workspace`,
+`source-routing`, `interaction`, `safety`, `tools-and-verification`) and
+`turn-guidance`. The guest asks for every part once when it starts; a part
+the host does not serve is left out, and any error stops startup. A host that
+installs no source runs the guest with no system prompt, as before this
+import existed; `BuiltinDefinitions` serves the agent's shipped definition.
+The guest never learns where a part came from, so a host can serve
+parts from its own binary, a file, or the network behind the same import.
+
+The native runner serves Markdown files, one per part, from a directory:
+
+```bash
+cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-core.wasm --native \
+  --definitions ./agent    # reads ./agent/safety.md, ./agent/turn-guidance.md, ...
+```
+
+A part with no file keeps its shipped text and an empty file drops it.
+Embedders install any other source with `HostState::with_definitions`.
+
 ## Host-enforced limits
 
 Documented on the WIT types and enforced by native code today:
