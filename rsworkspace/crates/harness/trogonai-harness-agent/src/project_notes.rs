@@ -4,19 +4,26 @@
 //! agent what it wrote down last time at the start of every turn, and when a
 //! turn that changed files is about to end without the notes having moved, it
 //! sends the answer back once to have them updated.
+//!
+//! Every session on the workspace shares the file, and so do a team's
+//! subagents. When it changes outside a turn after the turn last saw it, the
+//! answer goes back with what changed, so the turn does not finish on notes
+//! someone else has since corrected.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use trogonai_harness_host::fs::{FileSystem, FsError};
 use trogonai_harness_text::boundary::prefix_by_bytes;
+use trogonai_harness_types::ToolCall;
 use trogonai_harness_types::path::path_inside;
 
 mod constants;
 
 pub use constants::NOTES_PATH;
-use constants::{NOTES_CEILING_BYTES, NOTES_LIMIT_BYTES, WHAT_TO_KEEP};
+use constants::{CHANGE_LIMIT_BYTES, CHANGE_NOTES_PER_TURN, NOTES_CEILING_BYTES, NOTES_LIMIT_BYTES, WHAT_TO_KEEP};
 
 /// The notes file of one workspace, read through the host that serves it.
 #[derive(Clone)]
@@ -123,18 +130,33 @@ pub fn opening_note(kept: &Kept) -> String {
         Kept::Missing => "",
         Kept::Text(text) => text.trim(),
     };
-    let shown = prefix_by_bytes(kept, NOTES_LIMIT_BYTES);
     let kept = if kept.is_empty() {
         "(none yet)".to_owned()
-    } else if shown.len() == kept.len() {
-        kept.to_owned()
     } else {
-        format!("{shown}\n[notes cut short]")
+        cut_short(kept, NOTES_LIMIT_BYTES, "notes")
     };
     format!(
         "You don't remember earlier sessions. Notes you kept in them ({NOTES_PATH}):\n{kept}\n\n\
          Follow them. Before you finish, update {NOTES_PATH} with {WHAT_TO_KEEP}. Keep it short."
     )
+}
+
+/// The non-blank lines of `kept`, trimmed.
+fn note_lines(kept: &Kept) -> Vec<&str> {
+    match kept {
+        Kept::Text(text) => text.lines().map(str::trim).filter(|line| !line.is_empty()).collect(),
+        Kept::Missing | Kept::Refused => Vec::new(),
+    }
+}
+
+/// `text` within `limit` bytes, marked as cut short when it did not fit.
+fn cut_short(text: &str, limit: usize, what: &str) -> String {
+    let shown = prefix_by_bytes(text, limit);
+    if shown.len() == text.len() {
+        text.to_owned()
+    } else {
+        format!("{shown}\n[{what} cut short]")
+    }
 }
 
 /// The note sending an answer back because the notes were not updated.
@@ -159,13 +181,47 @@ pub fn winding_down(time_note: String) -> String {
     )
 }
 
-/// Whether a turn has kept its notes up to date.
+/// The note sending an answer back because the notes changed outside the turn
+/// after it last saw them, or `None` when no line did.
+///
+/// Lines are compared as a set: notes are short lists of separate facts, and
+/// the model needs the facts that came and went, not where they moved to.
+#[must_use]
+pub fn change_note(seen: &Kept, now: &Kept) -> Option<String> {
+    let (seen, now) = (note_lines(seen), note_lines(now));
+    let seen_set: HashSet<&str> = seen.iter().copied().collect();
+    let now_set: HashSet<&str> = now.iter().copied().collect();
+    let removed = seen
+        .iter()
+        .filter(|line| !now_set.contains(*line))
+        .map(|line| format!("- {line}"));
+    let added = now
+        .iter()
+        .filter(|line| !seen_set.contains(*line))
+        .map(|line| format!("+ {line}"));
+    let changes = removed.chain(added).collect::<Vec<_>>().join("\n");
+    if changes.is_empty() {
+        return None;
+    }
+    let shown = cut_short(&changes, CHANGE_LIMIT_BYTES, "changes");
+    Some(format!(
+        "{NOTES_PATH} changed after you last read it; another session or person edited it:\n{shown}\n\n\
+         If this affects your answer or your work, revise them. Then give your final answer again."
+    ))
+}
+
+/// Whether a turn has kept its notes up to date, and whether it last saw
+/// them as they are.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NotesCheck {
     notes: ProjectNotes,
     before: Kept,
+    /// The notes as the turn last saw them: as it opened, or as they stood
+    /// after a step whose calls named the file.
+    seen: Kept,
     wrote: bool,
     asked: bool,
+    changes_shown: usize,
 }
 
 impl NotesCheck {
@@ -174,9 +230,11 @@ impl NotesCheck {
         let before = notes.read().await;
         Self {
             notes,
+            seen: before.clone(),
             before,
             wrote: false,
             asked: false,
+            changes_shown: 0,
         }
     }
 
@@ -193,9 +251,37 @@ impl NotesCheck {
         self.before != Kept::Refused
     }
 
-    /// Notes a step that ran tools; `wrote` says whether one changed a file.
-    pub const fn stepped(&mut self, wrote: bool) {
+    /// Notes a step that ran `calls`; `wrote` says whether one changed a file.
+    ///
+    /// A call naming the notes file by its workspace path read or wrote them,
+    /// so the turn has seen them as they stand after it. A change another
+    /// session made during that same step is taken as the turn's own and not
+    /// reported; an edit that reached the file under another name is reported
+    /// back to the turn as if someone else made it.
+    pub async fn stepped(&mut self, wrote: bool, calls: &[ToolCall]) {
         self.wrote |= wrote;
+        if calls.iter().any(|call| call.arguments_json.contains(NOTES_PATH)) {
+            self.seen = self.notes.read().await;
+        }
+    }
+
+    /// The note sending the answer back because the notes changed outside the
+    /// turn since it last saw them, a few times a turn at most. Notes that
+    /// could not be read safely are never shown.
+    pub async fn changed_elsewhere(&mut self) -> Option<String> {
+        if self.changes_shown >= CHANGE_NOTES_PER_TURN || self.before == Kept::Refused {
+            return None;
+        }
+        let now = self.notes.read().await;
+        if now == self.seen || now == Kept::Refused {
+            return None;
+        }
+        let note = change_note(&self.seen, &now);
+        self.seen = now;
+        if note.is_some() {
+            self.changes_shown += 1;
+        }
+        note
     }
 
     /// Whether the answer goes back for the notes, at most once a turn: only

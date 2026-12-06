@@ -2,6 +2,7 @@ use futures_executor::block_on;
 use trogonai_harness_host::memory::MemoryFileSystem;
 
 use super::*;
+use trogonai_harness_types::{ToolCallId, ToolName};
 
 const ROOT: &str = "/w";
 
@@ -40,7 +41,7 @@ fn a_turn_that_wrote_files_but_not_the_notes_is_asked_once() {
     let files = workspace();
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
     assert!(!block_on(check.asks()), "nothing written yet");
-    check.stepped(true);
+    block_on(check.stepped(true, &[]));
     assert!(block_on(check.asks()));
     assert!(!block_on(check.asks()), "only once");
 }
@@ -49,7 +50,7 @@ fn a_turn_that_wrote_files_but_not_the_notes_is_asked_once() {
 fn a_turn_that_updated_the_notes_is_not_asked() {
     let files = workspace();
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
-    check.stepped(true);
+    block_on(check.stepped(true, &[]));
     block_on(files.write(&notes_path(), b"rules")).expect("the notes are written");
     assert!(!block_on(check.asks()));
 }
@@ -73,7 +74,7 @@ fn notes_linked_out_of_the_workspace_are_neither_read_nor_asked_for() {
     let note = check.opening_note();
     assert!(!note.contains("secret"), "{note}");
     assert!(note.contains("Do not write to it"), "{note}");
-    check.stepped(true);
+    block_on(check.stepped(true, &[]));
     assert!(!block_on(check.asks()));
 }
 
@@ -132,4 +133,85 @@ fn only_notes_read_safely_may_be_asked_for_as_a_run_winds_down() {
         .with_file("/home/me/.aws/credentials", "secret")
         .with_link(notes_path(), "/home/me/.aws/credentials");
     assert!(!block_on(NotesCheck::start(notes_in(&linked_out))).writable());
+}
+
+fn call_naming(path: &str) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new("edit-notes").expect("a call id"),
+        ToolName::new("edit_file").expect("a tool name"),
+        serde_json::json!({ "path": path }).to_string(),
+    )
+}
+
+fn write_notes(files: &MemoryFileSystem, text: &str) {
+    block_on(files.write(&notes_path(), text.as_bytes())).expect("the notes are written");
+}
+
+#[test]
+fn notes_changed_elsewhere_after_the_turn_read_them_send_the_answer_back_with_the_change() {
+    let files = workspace().with_file(notes_path(), "deploy region: eu-1\nowner: ana");
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    assert_eq!(block_on(check.changed_elsewhere()), None, "nothing changed yet");
+    write_notes(&files, "deploy region: us-2\nowner: ana");
+    let note = block_on(check.changed_elsewhere()).expect("the change is shown");
+    assert!(note.contains("- deploy region: eu-1"), "{note}");
+    assert!(note.contains("+ deploy region: us-2"), "{note}");
+    assert!(!note.contains("owner"), "unchanged lines stay out: {note}");
+    assert_eq!(block_on(check.changed_elsewhere()), None, "a change is shown once");
+}
+
+#[test]
+fn a_new_entry_in_notes_the_turn_already_read_is_shown() {
+    let files = workspace().with_file(notes_path(), "fleet price: 40");
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    write_notes(&files, "fleet price: 40\nfleet discount: 10%");
+    let note = block_on(check.changed_elsewhere()).expect("the new entry is shown");
+    assert!(note.contains("+ fleet discount: 10%"), "{note}");
+}
+
+#[test]
+fn the_turns_own_edit_of_the_notes_is_not_shown_back_to_it() {
+    let files = workspace().with_file(notes_path(), "deploy region: eu-1");
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    write_notes(&files, "deploy region: eu-1\nexit 3 on user errors");
+    block_on(check.stepped(true, &[call_naming(NOTES_PATH)]));
+    assert_eq!(block_on(check.changed_elsewhere()), None);
+}
+
+#[test]
+fn a_step_that_did_not_name_the_notes_does_not_hide_a_change_made_elsewhere() {
+    let files = workspace().with_file(notes_path(), "deploy region: eu-1");
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    write_notes(&files, "deploy region: us-2");
+    block_on(check.stepped(true, &[call_naming("src/main.rs")]));
+    assert!(block_on(check.changed_elsewhere()).is_some());
+}
+
+#[test]
+fn notes_that_keep_changing_send_the_answer_back_a_few_times_at_most() {
+    let files = workspace().with_file(notes_path(), "version 0");
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    for version in 1..=CHANGE_NOTES_PER_TURN {
+        write_notes(&files, &format!("version {version}"));
+        assert!(block_on(check.changed_elsewhere()).is_some(), "change {version}");
+    }
+    write_notes(&files, "version again");
+    assert_eq!(block_on(check.changed_elsewhere()), None);
+}
+
+#[test]
+fn notes_only_reordered_or_respaced_are_not_a_change() {
+    let seen = Kept::Text("a\nb".into());
+    assert_eq!(change_note(&seen, &Kept::Text("  b\n\na  ".into())), None);
+    assert!(change_note(&Kept::Missing, &Kept::Text("first rule".into())).is_some());
+}
+
+#[test]
+fn notes_that_could_not_be_read_safely_are_never_shown_as_changed() {
+    let files = workspace()
+        .with_file("/home/me/.aws/credentials", "secret")
+        .with_link(notes_path(), "/home/me/.aws/credentials");
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    block_on(files.write(Path::new("/home/me/.aws/credentials"), b"rotated")).expect("written");
+    assert_eq!(block_on(check.changed_elsewhere()), None);
 }
