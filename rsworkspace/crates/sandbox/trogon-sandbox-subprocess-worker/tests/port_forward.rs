@@ -55,7 +55,14 @@ fn bwrap_can_sandbox() -> bool {
         return true;
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains("creating new namespace") && stderr.contains("Operation not permitted") {
+    let lowered = stderr.to_lowercase();
+    // bubblewrap words this as "No permissions to creating new namespace, likely
+    // because the kernel does not allow non-privileged user namespaces", or as the
+    // generic "Creating new namespace failed: Operation not permitted".
+    let refused = lowered.contains("no permissions to creat")
+        || (lowered.contains("creating new namespace")
+            && (lowered.contains("operation not permitted") || lowered.contains("permission denied")));
+    if refused {
         eprintln!("skipping: bwrap may not create user namespaces here: {stderr}");
         return false;
     }
