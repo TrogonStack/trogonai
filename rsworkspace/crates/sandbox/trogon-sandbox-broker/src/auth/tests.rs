@@ -501,7 +501,7 @@ async fn authorization_backend_failure_remains_a_backend_outcome() -> TestResult
     let denied = authorize_tenant(&ctx, Some(&headers), ClientVerb::OperationGet, &owner)
         .await
         .err()
-        .ok_or("unavailable authorization backend must fail closed")?;
+        .ok_or_else(|| std::io::Error::other("unavailable authorization backend must fail closed"))?;
     let wire: LeaseError = denied.into();
     assert!(matches!(wire, LeaseError::Backend { .. }), "{wire:?}");
     let denied = authorize_lease(
@@ -513,7 +513,7 @@ async fn authorization_backend_failure_remains_a_backend_outcome() -> TestResult
     )
     .await
     .err()
-    .ok_or("unavailable authorization backend must fail closed")?;
+    .ok_or_else(|| std::io::Error::other("unavailable authorization backend must fail closed"))?;
     assert!(matches!(denied, LeaseError::Backend { .. }), "{denied:?}");
     Ok(())
 }
