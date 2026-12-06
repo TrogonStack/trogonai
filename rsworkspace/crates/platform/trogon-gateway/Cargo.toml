@@ -7,6 +7,12 @@ license = "Apache-2.0"
 [lints]
 workspace = true
 
+[features]
+default = ["jemalloc"]
+# jemalloc as the global allocator: measured -31 to -34% CPU per webhook versus glibc
+# (experiments/tokio-allocator). Build with --no-default-features for the system allocator.
+jemalloc = ["dep:tikv-jemallocator"]
+
 [[bin]]
 name = "trogon-gateway"
 path = "src/main.rs"
@@ -38,6 +44,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { workspace = true }
 subtle = { workspace = true }
 time = { workspace = true }
+tikv-jemallocator = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["full"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tracing = { workspace = true }
