@@ -158,7 +158,7 @@ impl<'a> Reconciler<'a> {
 
     /// The generations the ledger is still waiting on.
     fn pending(&self) -> Vec<PendingGeneration> {
-        self.ledger.borrow_mut().pending().to_vec()
+        self.ledger.borrow().pending().to_vec()
     }
 
     /// Waits before the next round, and reports whether it is still worth having.

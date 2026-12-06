@@ -402,17 +402,14 @@ pub async fn capture(session_dir: &PrivateStore) -> Captured {
         Ok(None) | Err(HostFailureError::NotFound) => return Captured::Missing,
         Err(failure) => return Captured::Invalid(Unreadable::Host(failure)),
     };
-    let refused = if !initial.is_private_file() {
-        Some(Unreadable::UnsafeInitialShape)
-    } else if initial.size == 0 {
-        Some(Unreadable::Empty)
-    } else if initial.size > MAX_SIDECAR_BYTES as u64 {
-        Some(Unreadable::Oversized)
-    } else {
-        None
-    };
-    if let Some(unreadable) = refused {
-        return Captured::Invalid(unreadable);
+    if !initial.is_private_file() {
+        return Captured::Invalid(Unreadable::UnsafeInitialShape);
+    }
+    if initial.size == 0 {
+        return Captured::Invalid(Unreadable::Empty);
+    }
+    if initial.size > MAX_SIDECAR_BYTES as u64 {
+        return Captured::Invalid(Unreadable::Oversized);
     }
     let file = match session_dir.handle().open_child_file(&name).await {
         Ok(Some(file)) => file,

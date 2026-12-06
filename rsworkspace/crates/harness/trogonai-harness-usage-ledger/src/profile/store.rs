@@ -869,7 +869,7 @@ impl Store {
             _ => false,
         };
         if !cached {
-            self.index = None;
+            self.invalidate_index();
             if boundary > MAX_FILE_BYTES as u64 {
                 return Err(StoreError::CapacityExceeded.into());
             }

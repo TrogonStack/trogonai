@@ -509,8 +509,13 @@ pub enum BuildError {
 /// because [`ModelId`] is any non-empty string and a report puts this one on a terminal.
 #[must_use]
 pub fn is_reportable_model(model: &ModelId) -> bool {
-    let raw = model.as_str();
-    !raw.is_empty() && raw.len() <= MAX_MODEL_BYTES && raw.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+    is_bounded_label(model.as_str(), MAX_MODEL_BYTES)
+}
+
+/// Non-empty printable ASCII with no spaces, no longer than `max`: what may go on a terminal
+/// unescaped and cannot be read as two words.
+pub(crate) fn is_bounded_label(raw: &str, max: usize) -> bool {
+    !raw.is_empty() && raw.len() <= max && raw.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// Whether a generation is one a report can account for.

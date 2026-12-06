@@ -466,46 +466,12 @@ impl Ledger {
         if !self.active.is_empty() {
             return;
         }
-        // Destructured so a field added to the snapshot cannot be left out of the comparison.
-        let Snapshot {
-            billing,
-            api_duration_complete,
-            wall_duration_complete,
-            code_complete,
-            next_sequence,
-            settled_through_sequence,
-            api_duration,
-            wall_duration: _,
-            cost,
-            tokens,
-            request_count,
-            billable_web_search_calls,
-            lines_added,
-            lines_removed,
-            models,
-            pending,
-            publication_backlog,
-            incidents,
-        } = persisted;
-        let state = &self.state;
-        if state.billing == *billing
-            && state.api_duration_complete == *api_duration_complete
-            && state.wall_duration_complete == *wall_duration_complete
-            && state.code_complete == *code_complete
-            && state.next_sequence == *next_sequence
-            && state.settled_through_sequence == *settled_through_sequence
-            && state.api_duration == *api_duration
-            && state.cost == *cost
-            && state.tokens == *tokens
-            && state.request_count == *request_count
-            && state.billable_web_search_calls == *billable_web_search_calls
-            && state.lines_added == *lines_added
-            && state.lines_removed == *lines_removed
-            && state.models == *models
-            && state.pending == *pending
-            && state.publication_backlog == *publication_backlog
-            && state.incidents == *incidents
-        {
+        // Lent the persisted wall clock for the comparison, so every other field is compared,
+        // including any added later.
+        let kept = std::mem::replace(&mut self.state.wall_duration, persisted.wall_duration);
+        let same = self.state == *persisted;
+        self.state.wall_duration = kept;
+        if same {
             self.dirty = false;
         }
     }
@@ -563,7 +529,7 @@ impl Ledger {
             .publication_backlog
             .iter()
             .find(|staged| staged.id == record.id);
-        let refusal = match staged {
+        let (error, reason) = match staged {
             Some(staged) if staged == record => return Ok(()),
             Some(_) => (LedgerError::ConflictingIdentity, "conflicts"),
             None if self.state.publication_backlog.len() == MAX_PUBLICATION_BACKLOG => {
@@ -579,11 +545,11 @@ impl Ledger {
             self.tracer,
             TRACE_SCOPE,
             "usage profile publication {} id={}",
-            refusal.1,
+            reason,
             record.id.as_str()
         );
         self.record_incident(created_at(record));
-        Err(refusal.0)
+        Err(error)
     }
 
     /// Everything the profile ledger is owed right now.

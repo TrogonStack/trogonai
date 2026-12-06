@@ -21,7 +21,9 @@ use trogonai_harness_types::{GenerationCost, GenerationId, GenerationRecord, Mod
 
 use crate::WRITE_CANNOT_FAIL;
 use crate::generation::record_codec::{self, push_json_string};
-use crate::report::{Completeness, Incident, IncidentKind, UsageTokens, is_reportable, is_reportable_model};
+use crate::report::{
+    Completeness, Incident, IncidentKind, UsageTokens, is_bounded_label, is_reportable, is_reportable_model,
+};
 
 /// A Gateway invocation's place in a session's order.
 ///
@@ -57,7 +59,8 @@ impl GatewayOrigin {
     /// Wraps an origin a snapshot may name.
     #[must_use]
     pub fn new(raw: impl Into<String>) -> Option<Self> {
-        bounded_label(raw.into(), MAX_ORIGIN_BYTES).map(Self)
+        let raw = raw.into();
+        is_bounded_label(&raw, MAX_ORIGIN_BYTES).then_some(Self(raw))
     }
 
     /// Borrows the text.
@@ -75,7 +78,8 @@ impl TeamName {
     /// Wraps a team a snapshot may name.
     #[must_use]
     pub fn new(raw: impl Into<String>) -> Option<Self> {
-        bounded_label(raw.into(), MAX_TEAM_BYTES).map(Self)
+        let raw = raw.into();
+        is_bounded_label(&raw, MAX_TEAM_BYTES).then_some(Self(raw))
     }
 
     /// Borrows the text.
@@ -83,12 +87,6 @@ impl TeamName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-}
-
-/// Non-empty printable ASCII with no spaces, no longer than `max`: what may go on a terminal
-/// unescaped and cannot be read as two words.
-fn bounded_label(raw: String, max: usize) -> Option<String> {
-    (!raw.is_empty() && raw.len() <= max && raw.bytes().all(|byte| (0x21..=0x7e).contains(&byte))).then_some(raw)
 }
 
 /// Everything one model accounts for in a session.
@@ -491,29 +489,27 @@ pub fn rollback_projection_eql(first: &Snapshot, second: &Snapshot) -> bool {
 /// shape has to compare equal to itself.
 #[must_use]
 pub fn billing_projection_eql(first: &Snapshot, second: &Snapshot) -> bool {
-    let models_agree = first.models.len() == second.models.len()
-        && first.models.iter().zip(&second.models).all(|(left, right)| {
-            left.model == right.model
-                && left.first_sequence == right.first_sequence
-                && left.cost == right.cost
-                && left.tokens.same_apart_from_reasoning(right.tokens)
-                && left.billable_web_search_calls == right.billable_web_search_calls
-        });
-    let pending_agrees = first.pending.len() == second.pending.len()
-        && first.pending.iter().zip(&second.pending).all(|(left, right)| {
-            left.id == right.id
-                && left.sequence == right.sequence
-                && left.origin == right.origin
-                && left.team == right.team
-        });
     first.billing == second.billing
         && first.next_sequence == second.next_sequence
         && first.settled_through_sequence == second.settled_through_sequence
         && first.cost == second.cost
         && first.tokens.same_apart_from_reasoning(second.tokens)
         && first.billable_web_search_calls == second.billable_web_search_calls
-        && models_agree
-        && pending_agrees
+        && first.models.len() == second.models.len()
+        && first.models.iter().zip(&second.models).all(|(left, right)| {
+            left.model == right.model
+                && left.first_sequence == right.first_sequence
+                && left.cost == right.cost
+                && left.tokens.same_apart_from_reasoning(right.tokens)
+                && left.billable_web_search_calls == right.billable_web_search_calls
+        })
+        && first.pending.len() == second.pending.len()
+        && first.pending.iter().zip(&second.pending).all(|(left, right)| {
+            left.id == right.id
+                && left.sequence == right.sequence
+                && left.origin == right.origin
+                && left.team == right.team
+        })
 }
 
 /// Writes a snapshot in either frozen shape.
@@ -828,7 +824,6 @@ fn cost(fields: &Map<String, Value>) -> Result<GenerationCost, SnapshotError> {
     fields
         .get("total_cost")
         .and_then(Value::as_f64)
-        .filter(|number| number.is_finite() && *number >= 0.0)
         .and_then(GenerationCost::new)
         .ok_or(SnapshotError::Malformed)
 }

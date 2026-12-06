@@ -218,12 +218,8 @@ impl<'a> DurableLedger<'a> {
     /// Writes the account down, says whether it got there, and stops claiming a whole one if it
     /// did not.
     pub async fn persist_checkpoint(&self) -> bool {
-        let snapshot = self.ledger.borrow_mut().snapshot();
-        match self.checkpoints.persist(&snapshot).await {
-            Ok(()) => {
-                self.ledger.borrow_mut().mark_clean(&snapshot);
-                true
-            }
+        match self.persist_required().await {
+            Ok(()) => true,
             Err(error) => {
                 self.ledger.borrow_mut().mark_billing_incomplete();
                 trace_log!(

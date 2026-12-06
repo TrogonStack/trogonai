@@ -83,7 +83,7 @@ impl SessionUsageWorkers {
                 self.worker.borrow_mut().take();
             }
         }
-        if runtime.borrow_mut().pending().is_empty() {
+        if runtime.borrow().pending().is_empty() {
             return;
         }
         let cancel = CancelToken::new();
@@ -162,7 +162,7 @@ impl SessionUsageWorkers {
     /// still owes it, and says so when something is left behind.
     pub async fn finish_profile_publications_before_shutdown(&self, runtime: &RefCell<Ledger>, tracer: &Tracer) {
         self.flush_profile_publications(runtime).await;
-        let left_behind = runtime.borrow_mut().publication_backlog().len();
+        let left_behind = runtime.borrow().publication_backlog().len();
         if left_behind > 0 {
             trace_log!(
                 tracer,

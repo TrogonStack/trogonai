@@ -263,7 +263,7 @@ impl<'a> Publisher<'a> {
     /// leave unsaid either.
     pub async fn flush_before_shutdown(&self) -> FlushOutcome {
         let outcome = self.flush().await;
-        let left_behind = self.ledger.borrow_mut().publication_backlog().len();
+        let left_behind = self.ledger.borrow().publication_backlog().len();
         if left_behind > 0 {
             trace_log!(
                 self.tracer,
