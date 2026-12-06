@@ -38,7 +38,9 @@ The image workflow does not publish `latest`.
 
 ## Artifact paths
 
-Canary artifacts come from `main` on a schedule and on manual dispatch. Pull request preview artifacts come from the head SHA of an open, same-repository pull request with the `preview` label. The preview workflow handles `labeled`, `synchronize`, and `reopened` pull request events and publishes only when that label is present. Publication runs for the same pull request and head wait for each other. The publisher reuses existing tags and stops on lookup errors. GHCR permits tag updates by package writers.
+Canary artifacts come from `main` on a schedule and on manual dispatch. Pull request preview artifacts come from the head SHA of an open, same-repository pull request with the `preview` label. The preview workflow handles `labeled`, `synchronize`, and `reopened` pull request events and publishes only when that label is present. For each pull request and head, GitHub allows one running publication and one pending publication. A newer request replaces the pending publication. [GitHub Actions concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+
+The publisher reuses existing tags and stops on lookup errors. GHCR permits tag updates by package writers.
 
 | Path | Trigger | Source | Image tags | Chart version |
 |---|---|---|---|---|
