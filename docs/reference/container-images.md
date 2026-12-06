@@ -38,12 +38,12 @@ The image workflow does not publish `latest`.
 
 ## Artifact paths
 
-Canary artifacts come from `main` on a schedule and on manual dispatch. Pull request preview artifacts come from the head SHA of an open, same-repository pull request with the `preview` label. The preview workflow handles `labeled`, `synchronize`, and `reopened` pull request events and publishes only when that label is present. Publication runs for the same head wait for each other so they can reuse the immutable tags.
+Canary artifacts come from `main` on a schedule and on manual dispatch. Pull request preview artifacts come from the head SHA of an open, same-repository pull request with the `preview` label. The preview workflow handles `labeled`, `synchronize`, and `reopened` pull request events and publishes only when that label is present. Publication runs for the same pull request and head wait for each other so they can reuse the immutable tags.
 
 | Path | Trigger | Source | Image tags | Chart version |
 |---|---|---|---|---|
 | Canary | Schedule, manual dispatch | Current `main` commit | `canary`, `<main-sha>` | `0.0.0-sha-<main-sha>` |
-| Pull request preview | `preview` label on `labeled`, `synchronize`, or `reopened` | Pull request head SHA | `pr-<head-sha>` | `0.0.0-pr-<head-sha>` |
+| Pull request preview | `preview` label on `labeled`, `synchronize`, or `reopened` | Pull request head SHA | `pr-<number>-<head-sha>` | `0.0.0-pr-<number>-<head-sha>` |
 
 Preview artifacts never use the `canary` image tag or a `0.0.0-sha-<main-sha>` chart version. Only the canary workflow sets the `canary/published` commit status, after its charts publish successfully.
 
@@ -59,7 +59,7 @@ The canary workflow publishes each chart under `devops/helm/charts/` to `oci://g
 | Tag | Points at |
 |---|---|
 | `0.0.0-sha-<commit>` | The charts of that full commit SHA, never moved |
-| `0.0.0-pr-<commit>` | The preview charts of that full commit SHA, never moved |
+| `0.0.0-pr-<number>-<commit>` | The preview charts of that pull request and full commit SHA, never moved |
 
 Charts get no moving tags. The chart of a commit defaults to the images of that same commit, pinned by digest, and carries the `org.opencontainers.image.source` and `org.opencontainers.image.revision` annotations.
 
