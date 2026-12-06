@@ -32,6 +32,20 @@ pub enum StreamFailureKind {
     ProviderError,
 }
 
+/// The failure a provider names with a code string instead of a status, when it
+/// is one of the few names whose meaning is unambiguous.
+#[must_use]
+pub(crate) fn named_failure_kind(code: &str) -> Option<StreamFailureKind> {
+    match code {
+        "rate_limit_exceeded" | "rate_limited" | "rate_limit_error" => Some(StreamFailureKind::RateLimited),
+        "server_error" => Some(StreamFailureKind::ServerError),
+        "capacity_exceeded" | "overloaded" | "overloaded_error" | "service_unavailable" => {
+            Some(StreamFailureKind::Unavailable)
+        }
+        _ => None,
+    }
+}
+
 /// Maps one HTTP status to the failure kind a stream reports.
 #[must_use]
 pub const fn failure_kind(status: HttpStatus) -> StreamFailureKind {

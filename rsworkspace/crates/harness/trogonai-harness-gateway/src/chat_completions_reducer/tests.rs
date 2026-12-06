@@ -333,6 +333,21 @@ fn an_error_chunk_with_a_server_status_is_retryable_upstream_trouble() {
 }
 
 #[test]
+fn an_error_chunk_naming_a_busy_provider_is_retryable_unavailability() {
+    for code in [
+        "capacity_exceeded",
+        "overloaded",
+        "overloaded_error",
+        "service_unavailable",
+    ] {
+        let (kind, _) = in_stream_failure(&format!(
+            r#"{{"error":{{"code":"{code}","message":"Model capacity is unavailable."}}}}"#
+        ));
+        assert_eq!(kind, StreamFailureKind::Unavailable, "code {code}");
+    }
+}
+
+#[test]
 fn an_error_chunk_the_runtime_cannot_classify_still_ends_the_stream_unretried() {
     for data in [
         r#"{"error":{"message":"something went wrong"}}"#,
