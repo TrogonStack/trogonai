@@ -36,8 +36,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- $repository := required "serviceImage.repository is required" $image.repository -}}
 {{- $tag := required "serviceImage.tag is required: use a commit or pull request head tag" $image.tag -}}
 {{- $digest := required "serviceImage.digest is required: pin the image digest" $image.digest -}}
-{{- if not (regexMatch "^(pr-[1-9][0-9]*-)?[0-9a-f]{40}$" $tag) -}}
-{{- fail "serviceImage.tag must be a full lowercase commit SHA or pr-<number>-<sha>" -}}
+{{- if not (regexMatch "^(pr-)?[0-9a-f]{40}$" $tag) -}}
+{{- fail "serviceImage.tag must be a full lowercase commit SHA or pr-<sha>" -}}
 {{- end -}}
 {{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}
 {{- fail "serviceImage.digest must be sha256: followed by 64 lowercase hex digits" -}}

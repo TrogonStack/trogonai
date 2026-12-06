@@ -29,18 +29,31 @@ credential needs permission to initialize the Board streams and buckets.
 
 ## Select published artifacts
 
-Wait for the [image publishing workflow](https://github.com/TrogonStack/trogonai/actions/workflows/canary-container-images.yml) on the intended `main` commit
-to finish publishing both the image and chart. Use that full commit SHA as
-`BOARD_RELEASE_COMMIT`:
+Wait for the canary publishing workflow to finish for the intended `main`
+commit. Set `BOARD_RELEASE_COMMIT` to the full commit SHA and use it to select
+the chart version. [Canary container images](https://github.com/TrogonStack/trogonai/actions/workflows/canary-container-images.yml)
 
 ```sh
 : "${BOARD_RELEASE_COMMIT:?Set the published full commit SHA}"
 export BOARD_CHART_VERSION="0.0.0-sha-${BOARD_RELEASE_COMMIT}"
-helm show chart oci://ghcr.io/trogonstack/charts/trogonai/trogon-board \
-  --version "${BOARD_CHART_VERSION}"
 ```
 
-The published chart defaults to
+For a pull request preview, set `BOARD_CHART_VERSION` to `0.0.0-pr-<head-sha>`
+using the full pull request head SHA. The preview chart pins the image tagged
+`pr-<head-sha>` by digest.
+
+Set `BOARD_CHART_DIGEST` to the OCI manifest digest reported when that chart
+version was published. Use the version and digest together to select the chart
+for inspection and installation.
+
+```sh
+: "${BOARD_CHART_VERSION:?Set the published chart version}"
+: "${BOARD_CHART_DIGEST:?Set the published chart manifest digest}"
+BOARD_CHART_REF="oci://ghcr.io/trogonstack/charts/trogonai/trogon-board:${BOARD_CHART_VERSION}@${BOARD_CHART_DIGEST}"
+helm show chart "${BOARD_CHART_REF}"
+```
+
+The canary chart defaults to
 `ghcr.io/trogonstack/images/trogonai/trogon-board:<commit>@sha256:<digest>`
 for the same commit. The image index supports Linux AMD64 and ARM64. The image
 and chart carry source and revision metadata through the existing publisher.
@@ -49,9 +62,6 @@ See [Container images](/reference/container-images) for publication conventions.
 The source chart leaves image pins empty. When rendering a source checkout,
 supply `serviceImage.tag` and `serviceImage.digest` from the published artifact.
 The CI fixture uses synthetic pins and reserved endpoints for rendering only.
-
-For a pull request preview, use chart version `0.0.0-pr-<number>-<head-sha>`.
-That chart pins the image tagged `pr-<number>-<head-sha>` by digest.
 
 ## Configure and install
 
@@ -90,12 +100,10 @@ ingress:
 Preview the manifests, then install into the prepared namespace:
 
 ```sh
-helm template board oci://ghcr.io/trogonstack/charts/trogonai/trogon-board \
-  --version "${BOARD_CHART_VERSION}" --namespace board \
+helm template board "${BOARD_CHART_REF}" --namespace board \
   --values board-values.yaml
 
-helm upgrade --install board oci://ghcr.io/trogonstack/charts/trogonai/trogon-board \
-  --version "${BOARD_CHART_VERSION}" --namespace board \
+helm upgrade --install board "${BOARD_CHART_REF}" --namespace board \
   --values board-values.yaml --wait --timeout 10m
 
 kubectl --namespace board rollout status deployment/board-trogon-board --timeout=10m
