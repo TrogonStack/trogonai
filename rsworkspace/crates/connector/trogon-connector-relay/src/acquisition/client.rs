@@ -1,3 +1,4 @@
+use sha2::{Digest as _, Sha256};
 use std::time::SystemTime;
 
 use grpc_nats_micro::ContentType;
@@ -158,8 +159,6 @@ where
 }
 
 fn acquisition_digest(tenant: &str, project: &str, grant: &str, invocation: &str) -> [u8; 32] {
-    use sha2::{Digest as _, Sha256};
-
     let mut hasher = Sha256::new();
     for field in [
         "trogon/credential-broker/acquisition/v1",

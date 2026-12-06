@@ -89,8 +89,6 @@ use super::journaled_http::{
 use super::{AcceptanceAcknowledgement, AdmissionError};
 use crate::journal::RelayJournal;
 
-pub const DEFAULT_INGRESS_PROCESS_CONCURRENCY: usize = 64;
-
 /// Why a request or ingress configuration was refused.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum IngressError {
@@ -1367,3 +1365,6 @@ fn signature_expires_at(headers: &[(String, String)]) -> Option<i64> {
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+pub use constants::DEFAULT_INGRESS_PROCESS_CONCURRENCY;

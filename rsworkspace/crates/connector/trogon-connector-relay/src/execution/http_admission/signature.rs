@@ -10,25 +10,6 @@ use super::context::ContextDecoder;
 use super::error::HttpProofError;
 use super::{HttpAdmissionRequest, VerifiedHttpInvocation};
 
-pub(crate) const ACCEPT_ENCODING_HEADER: &str = "accept-encoding";
-pub(crate) const CONTENT_DIGEST_HEADER: &str = "content-digest";
-pub(crate) const CONTENT_ENCODING_HEADER: &str = "content-encoding";
-pub(crate) const CONTENT_TYPE_HEADER: &str = "content-type";
-pub(crate) const CONNECTION_CONTEXT_HEADER: &str = "trogon-connection-context";
-pub(crate) const SIGNATURE_HEADER: &str = "signature";
-pub(crate) const SIGNATURE_INPUT_HEADER: &str = "signature-input";
-pub(crate) const MAX_PROOF_LIFETIME_SECS: i64 = 60;
-pub(crate) const RELAY_PATH_PREFIX: &str = "/v1/connection-proxy";
-
-const REQUIRED_COMPONENTS: [&str; 6] = [
-    "@method",
-    "@target-uri",
-    CONTENT_DIGEST_HEADER,
-    CONNECTION_CONTEXT_HEADER,
-    ACCEPT_ENCODING_HEADER,
-    CONTENT_TYPE_HEADER,
-];
-
 pub(crate) fn verify_request(
     request: &HttpAdmissionRequest<'_>,
     key: &AttestedConfirmationKey,
@@ -466,3 +447,14 @@ fn verify_transport_profile(headers: &NormalizedHeaders) -> Result<(), HttpProof
     }
     Ok(())
 }
+
+mod constants;
+pub(crate) use constants::ACCEPT_ENCODING_HEADER;
+pub(crate) use constants::CONNECTION_CONTEXT_HEADER;
+pub(crate) use constants::CONTENT_DIGEST_HEADER;
+pub(crate) use constants::CONTENT_ENCODING_HEADER;
+pub(crate) use constants::MAX_PROOF_LIFETIME_SECS;
+pub(crate) use constants::RELAY_PATH_PREFIX;
+use constants::REQUIRED_COMPONENTS;
+pub(crate) use constants::SIGNATURE_HEADER;
+pub(crate) use constants::SIGNATURE_INPUT_HEADER;

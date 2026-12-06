@@ -20,7 +20,9 @@ use trogon_connector_control::authorization_attempts::{
     AccountIdentity, IdentityError, IdentityProbeRequest, ProbedIdentity, post_exchange_correlation,
 };
 
-const MAX_PROBE_AGE: Duration = Duration::from_secs(60);
+mod constants;
+
+use constants::MAX_PROBE_AGE;
 
 /// The registered trusted executor for Linear's release-reviewed identity
 /// probe. It has no ordinary runtime-use route.

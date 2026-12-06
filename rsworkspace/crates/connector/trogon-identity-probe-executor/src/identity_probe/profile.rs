@@ -7,17 +7,13 @@ use trogonai_proto::connections::types::v1alpha1::{ConnectorReleaseRef, Issuer, 
 
 use trogon_connector_control::authorization_attempts::IdentityError;
 
-pub const LINEAR_ISSUER: &str = "https://linear.app";
-pub const LINEAR_GRAPHQL_HOST: &str = "api.linear.app";
-pub const LINEAR_GRAPHQL_PORT: u16 = 443;
-pub const LINEAR_GRAPHQL_PATH: &str = "/graphql";
-pub const LINEAR_IDENTITY_QUERY: &str = "query ConnectorIdentity { viewer { id organization { id } } }";
-pub const LINEAR_ACCOUNT_ID_POINTER: &str = "/data/viewer/id";
-pub const LINEAR_ORGANIZATION_ID_POINTER: &str = "/data/viewer/organization/id";
+mod constants;
 
-const LINEAR_AUTHORIZATION_URL: &str = "https://linear.app/oauth/authorize";
-const LINEAR_EXCHANGE_URL: &str = "https://api.linear.app/oauth/token";
-const LINEAR_REVOCATION_URL: &str = "https://api.linear.app/oauth/revoke";
+pub use constants::{
+    LINEAR_ACCOUNT_ID_POINTER, LINEAR_GRAPHQL_HOST, LINEAR_GRAPHQL_PATH, LINEAR_GRAPHQL_PORT, LINEAR_IDENTITY_QUERY,
+    LINEAR_ISSUER, LINEAR_ORGANIZATION_ID_POINTER, REVIEWED_LINEAR_IDENTITY_QUERY,
+};
+use constants::{LINEAR_AUTHORIZATION_URL, LINEAR_EXCHANGE_URL, LINEAR_REVOCATION_URL};
 
 /// The only provider request this executor may issue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,13 +23,6 @@ pub struct LinearIdentityQuery {
     pub path: &'static str,
     pub document: &'static str,
 }
-
-pub const REVIEWED_LINEAR_IDENTITY_QUERY: LinearIdentityQuery = LinearIdentityQuery {
-    host: LINEAR_GRAPHQL_HOST,
-    port: LINEAR_GRAPHQL_PORT,
-    path: LINEAR_GRAPHQL_PATH,
-    document: LINEAR_IDENTITY_QUERY,
-};
 
 pub(super) fn validate_release(
     release: &ConnectorRelease,

@@ -1,9 +1,13 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::execution::http_ingress::IngressFailure;
+use crate::execution::linear_response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
+use trogonai_proto::connections::catalog::v1alpha1::ResponsePolicyId;
+use trogonai_proto::connections::types::v1alpha1::Digest;
 
 use crate::acquisition::CredentialMaterial;
 
@@ -399,11 +403,6 @@ fn response_policy_fails_closed_at_construction() {
 
 #[tokio::test]
 async fn pinned_linear_policy_rejects_encoded_echo_in_a_filtered_header() {
-    use crate::execution::http_ingress::IngressFailure;
-    use crate::execution::linear_response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
-    use trogonai_proto::connections::catalog::v1alpha1::ResponsePolicyId;
-    use trogonai_proto::connections::types::v1alpha1::Digest;
-
     let material = b"fixture-token";
     let encoded = STANDARD.encode(material);
     let response = format!(

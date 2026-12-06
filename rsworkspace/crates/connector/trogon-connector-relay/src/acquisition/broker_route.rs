@@ -5,11 +5,6 @@ use grpc_nats_micro::{
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_nats::{DottedNatsToken, NatsToken};
 
-const BROKER_DOMAIN: &str = "secrets-broker.v1.service";
-const BROKER_SERVICE: &str = "CredentialBrokerService";
-const ACQUIRE_METHOD: &str = "AcquireCredential";
-const GET_METHOD: &str = "GetCredentialAcquisition";
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BrokerMethod {
     AcquireCredential,
@@ -92,3 +87,9 @@ pub enum BrokerRouteError {
     #[error("broker endpoint subject is invalid")]
     Endpoint(#[source] grpc_nats_micro::EndpointSubjectError),
 }
+
+mod constants;
+use constants::ACQUIRE_METHOD;
+use constants::BROKER_DOMAIN;
+use constants::BROKER_SERVICE;
+use constants::GET_METHOD;

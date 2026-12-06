@@ -7,6 +7,7 @@ use async_nats::ConnectOptions;
 use buffa::Message as _;
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::{KeyPair, XKey};
+use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
 use trogon_connector_relay::{
     AcquisitionOutcome, BrokerAcquisitionClient, BrokerAcquisitionConfig, BrokerRoute, BrokerServiceXkey, ExecutorXkey,
@@ -77,8 +78,6 @@ fn request() -> AcquireCredentialRequest {
 }
 
 fn acquisition_ref(tenant: &str) -> AcquisitionRef {
-    use sha2::{Digest as _, Sha256};
-
     let mut hasher = Sha256::new();
     for field in [
         "trogon/credential-broker/acquisition/v1",

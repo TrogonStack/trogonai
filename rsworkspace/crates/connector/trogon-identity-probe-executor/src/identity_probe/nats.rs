@@ -20,10 +20,9 @@ use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 use super::ports::{IdentityCustody, StagedAccessResolver};
 use trogon_connector_control::authorization_attempts::{CustodyRouteError, IdentityError};
 
-const SUBJECT_DOMAIN: &str = "secrets.v1";
-const SERVICE_NAME: &str = "SecretExchangeService";
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_REQUEST_BYTES: usize = 16 * 1024;
+mod constants;
+
+use constants::{DEFAULT_TIMEOUT, MAX_REQUEST_BYTES, SERVICE_NAME, SUBJECT_DOMAIN};
 
 /// The protected worker route for one tenant and registered probe worker.
 ///

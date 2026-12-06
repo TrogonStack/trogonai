@@ -31,14 +31,6 @@ use super::http_transport::{is_field_name, is_valid_field_value};
 use super::{AcquisitionPort, HttpEffectPort, HttpInvocationRevalidator, IngressAdmissionPort};
 use crate::journal::RelayJournal;
 
-pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
-const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
-const REQUEST_LINE_OVERHEAD: usize = 48;
-const CHUNK_WIRE_MULTIPLIER: usize = 6;
-const CHUNK_WIRE_OVERHEAD: usize = 1024;
-const RESPONSE_HEAD_SLACK: usize = 256;
-
 /// Non-zero owner fence for the journal claims made by this listener.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct OwnerFence(u64);
@@ -727,3 +719,12 @@ where
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::ACCEPT_ERROR_BACKOFF;
+use constants::CHUNK_WIRE_MULTIPLIER;
+use constants::CHUNK_WIRE_OVERHEAD;
+pub use constants::DEFAULT_HANDSHAKE_TIMEOUT;
+pub use constants::DEFAULT_MAX_CONNECTIONS;
+use constants::REQUEST_LINE_OVERHEAD;
+use constants::RESPONSE_HEAD_SLACK;

@@ -1,8 +1,5 @@
 use sha2::{Digest as _, Sha256};
 
-/// Namespace for stable acceptance/completion audit event identities.
-pub const AUDIT_EVENT_NAMESPACE: &str = "connection-proxy-audit-v1";
-
 /// The audit fact whose stable identity is derived from a journal key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RelayAuditEvent {
@@ -122,3 +119,6 @@ pub enum RelayInvocationKeyError {
     #[error("tenant, grant project, grant and invocation are required")]
     Empty,
 }
+
+mod constants;
+pub use constants::AUDIT_EVENT_NAMESPACE;

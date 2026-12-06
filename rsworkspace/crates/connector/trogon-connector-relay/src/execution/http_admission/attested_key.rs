@@ -1,9 +1,17 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signature, VerifyingKey};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use trogon_aauth_verify::jwk_thumbprint;
 use trogonai_proto::connections::types::v1alpha1::Digest;
+
+#[derive(Serialize)]
+struct PublicJwk {
+    crv: &'static str,
+    kty: &'static str,
+    x: String,
+}
 
 /// The service-attested Ed25519 confirmation key for one live grant.
 ///
@@ -20,11 +28,12 @@ impl AttestedConfirmationKey {
     /// Builds an attested key from raw Ed25519 public-key bytes.
     pub fn from_ed25519_public_key(bytes: [u8; 32]) -> Result<Self, AttestedKeyError> {
         let verifying_key = VerifyingKey::from_bytes(&bytes).map_err(|_| AttestedKeyError::InvalidPublicKey)?;
-        let jwk = json!({
-            "crv": "Ed25519",
-            "kty": "OKP",
-            "x": URL_SAFE_NO_PAD.encode(bytes),
-        });
+        let jwk = serde_json::to_value(PublicJwk {
+            crv: "Ed25519",
+            kty: "OKP",
+            x: URL_SAFE_NO_PAD.encode(bytes),
+        })
+        .map_err(|_| AttestedKeyError::InvalidJwk)?;
         let key_id = jwk_thumbprint(&jwk).map_err(|_| AttestedKeyError::InvalidJwk)?;
         Ok(Self { verifying_key, key_id })
     }

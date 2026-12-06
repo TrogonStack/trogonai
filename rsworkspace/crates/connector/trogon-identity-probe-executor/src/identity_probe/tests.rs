@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use buffa::Message as _;
 use buffa_types::google::protobuf::Timestamp;
+use futures::StreamExt as _;
 use nkeys::XKey;
 use sha2::Digest as _;
 use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
@@ -26,9 +27,13 @@ use super::profile::{
 };
 use super::response::parse_identity;
 use super::worker::{IdentityProbeWorker, IdentityProbeWorkerKey, PinnedCustodyXkey};
+use super::{NatsIdentityProbeExchange, NatsIdentityProbeExecutor};
 use trogon_connector_control::authorization_attempts::{
-    AccountIdentity, IdentityError, IdentityProbeRequest, ProbedIdentity, post_exchange_correlation,
+    AccountIdentity, IdentityError, IdentityProbeRequest, NatsSecretExchangeClient, ProbedIdentity,
+    post_exchange_correlation,
 };
+use trogon_nats::test_support::CoreTestServer;
+use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
 
 const NOW_SECONDS: i64 = 1_800_000_000;
 const TOKEN: &[u8] = b"lin_api_test_secret_123";
@@ -1036,13 +1041,6 @@ fn reviewed_profile_rejects_another_endpoint_issuer_or_query() {
 
 #[tokio::test]
 async fn nats_composition_runs_the_probe_on_the_worker_route_with_pinned_custody_keys() {
-    use futures::StreamExt as _;
-    use trogon_connector_control::authorization_attempts::NatsSecretExchangeClient;
-    use trogon_nats::test_support::CoreTestServer;
-    use trogon_nats::{DottedNatsToken, NatsConfig, NatsTls, connect_with_inbox_prefix};
-
-    use super::{NatsIdentityProbeExchange, NatsIdentityProbeExecutor};
-
     const TENANT: &str = "tenant";
     const WORKER_SERVICE: &str = "probe-worker";
     const CONNECTIONS_SERVICE: &str = "connections";

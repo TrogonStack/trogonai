@@ -4,24 +4,17 @@ use super::{AcquisitionPort, AdmissionError, AdmittedInvocation};
 use crate::acquisition::VerifiedCredential;
 
 /// Why a broker-only acquisition produced no usable credential.
-#[derive(Clone, Debug)]
-pub enum AcquisitionRefusal {
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum AcquisitionRefusalError {
     /// The broker accepted work but did not release material on this path.
+    #[error("credential acquisition is pending")]
     Pending(AcquisitionStatus),
     /// The broker refused the acquisition.
+    #[error("credential acquisition was refused")]
     Refused(AcquisitionFailure),
 }
 
-impl std::fmt::Display for AcquisitionRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Pending(_) => f.write_str("credential acquisition is pending"),
-            Self::Refused(_) => f.write_str("credential acquisition was refused"),
-        }
-    }
-}
-
-impl std::error::Error for AcquisitionRefusal {}
+pub use AcquisitionRefusalError as AcquisitionRefusal;
 
 /// The exclusive acquisition path for a broker-enabled binding.
 ///

@@ -29,10 +29,6 @@ use crate::journal::{
     RelayInvocationState, RelayJournal, RelayPhase, TerminalOutcome,
 };
 
-const MAX_TOOL_NAME_CHARS: usize = 128;
-const MAX_BINDING_ID_CHARS: usize = 128;
-const MAX_SIGNING_KEY_ID_CHARS: usize = 512;
-
 /// Opaque MCP binding identity fixed by trusted admission.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct McpEgressBindingId(String);
@@ -562,7 +558,7 @@ impl McpReplayStatus {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum McpInvocationDenial {
+pub enum McpInvocationDenialError {
     #[error(transparent)]
     Admission(#[from] AdmissionError),
     #[error("signed request or grant has expired")]
@@ -578,6 +574,8 @@ pub enum McpInvocationDenial {
     #[error("relay journal state does not match the admitted invocation")]
     JournalStateMismatch,
 }
+
+pub use McpInvocationDenialError as McpInvocationDenial;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum McpJournalNotSentReason {
@@ -1174,3 +1172,8 @@ fn validate_tool_name(tool: &McpToolName) -> Result<(), McpRequestError> {
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::MAX_BINDING_ID_CHARS;
+use constants::MAX_SIGNING_KEY_ID_CHARS;
+use constants::MAX_TOOL_NAME_CHARS;

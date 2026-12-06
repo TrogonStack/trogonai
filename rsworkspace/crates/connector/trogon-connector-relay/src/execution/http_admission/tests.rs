@@ -1,8 +1,16 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::execution::linear_response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
+use crate::execution::{ConcurrencyBudget, EgressPolicy, HttpEffect, TransportLimits};
+use crate::journal::{RelayJournal, TerminalOutcome};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
+use trogonai_proto::connections::catalog::v1alpha1::{
+    ApiDestination, CredentialInjection, ProxyProfile, api_destination::Authentication, credential_injection::Placement,
+};
+use trogonai_proto::connections::catalog::v1alpha1::{ResponsePolicyId, ResponsePolicyRef};
+use trogonai_proto::connections::types::v1alpha1::{HttpMethod, HttpRequestRestrictions, HttpRequestRule};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -471,10 +479,6 @@ fn admitted_invocation(artifact: &Value, claimed: &AdmittedHttpRequest<'_>) -> A
 }
 
 fn provider_profile(binding: &AdmittedHttpBinding) -> trogonai_proto::connections::catalog::v1alpha1::ProxyProfile {
-    use trogonai_proto::connections::catalog::v1alpha1::{
-        ApiDestination, CredentialInjection, ProxyProfile, api_destination::Authentication,
-        credential_injection::Placement,
-    };
     let role = binding.binding().credential_role.as_option().unwrap().clone();
     ProxyProfile {
         api_destinations: vec![ApiDestination {
@@ -494,12 +498,6 @@ fn provider_profile(binding: &AdmittedHttpBinding) -> trogonai_proto::connection
 
 #[tokio::test]
 async fn signed_request_outside_provider_restrictions_never_reaches_custody() {
-    use trogonai_proto::connections::catalog::v1alpha1::{ResponsePolicyId, ResponsePolicyRef};
-    use trogonai_proto::connections::types::v1alpha1::{HttpMethod, HttpRequestRestrictions, HttpRequestRule};
-
-    use crate::execution::linear_response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
-    use crate::execution::{ConcurrencyBudget, EgressPolicy, HttpEffect, TransportLimits};
-
     let artifact = fixture();
     let vector = vector(&artifact, "valid-buffered-json-request");
     let request = FixtureRequest::from_vector(vector);
@@ -562,9 +560,6 @@ async fn signed_request_outside_provider_restrictions_never_reaches_custody() {
 
 #[tokio::test]
 async fn rejected_provider_response_is_durable_without_upstream_content() {
-    use crate::execution::{ConcurrencyBudget, EgressPolicy, HttpEffect, TransportLimits};
-    use crate::journal::{RelayJournal, TerminalOutcome};
-
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream = EgressHost {
         host: "127.0.0.1".to_owned(),

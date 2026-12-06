@@ -415,7 +415,7 @@ async fn grant_mismatch_is_denied_before_broker_or_egress() {
         .await;
     assert_eq!(
         outcome,
-        McpToolOutcome::Denied(McpToolDenial::Admission(AdmissionError::BindingMismatch))
+        McpToolOutcome::Denied(McpToolDenialError::Admission(AdmissionError::BindingMismatch))
     );
     assert_eq!(executor.acquisition().port().calls(), 0);
     assert_eq!(egress.calls(), 0);
@@ -436,7 +436,7 @@ async fn recipient_role_mismatch_is_denied_before_broker_or_egress() {
         .await;
     assert_eq!(
         outcome,
-        McpToolOutcome::Denied(McpToolDenial::Admission(AdmissionError::BindingMismatch))
+        McpToolOutcome::Denied(McpToolDenialError::Admission(AdmissionError::BindingMismatch))
     );
     assert_eq!(executor.acquisition().port().calls(), 0);
     assert_eq!(egress.calls(), 0);
@@ -455,7 +455,7 @@ async fn a_tool_outside_the_admitted_allowlist_is_denied_before_acquisition() {
     let outcome = executor
         .execute(&invocation(GRANT, ROLE), request("delete"), &egress)
         .await;
-    assert_eq!(outcome, McpToolOutcome::Denied(McpToolDenial::ToolNotAdmitted));
+    assert_eq!(outcome, McpToolOutcome::Denied(McpToolDenialError::ToolNotAdmitted));
     assert_eq!(executor.acquisition().port().calls(), 0);
     assert_eq!(egress.calls(), 0);
 }
@@ -528,6 +528,6 @@ async fn acquisition_only_executor_cannot_execute_tools() {
     let outcome = executor
         .execute(&invocation(GRANT, ROLE), request("search"), &egress)
         .await;
-    assert_eq!(outcome, McpToolOutcome::Denied(McpToolDenial::ToolNotAdmitted));
+    assert_eq!(outcome, McpToolOutcome::Denied(McpToolDenialError::ToolNotAdmitted));
     assert_eq!(egress.calls(), 0);
 }
