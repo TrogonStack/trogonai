@@ -92,21 +92,13 @@ impl ReplayStore for RecordingReplayStore {
 
 /// Stands in for a store a concurrent copy of the same request reached
 /// first: every `jti` is already recorded, yet `contains` has not seen it.
-#[derive(Default)]
-struct RacedReplayStore {
-    nonce_writes: Mutex<Vec<String>>,
-}
+/// Writing a nonce record for such a request fails the test.
+struct RacedReplayStore;
 
 #[async_trait]
 impl ReplayStore for RacedReplayStore {
     async fn check_and_insert(&self, key: &str, _ttl_secs: u32) -> Result<bool, ReplayError> {
-        if key.starts_with("nonce.") {
-            self.nonce_writes
-                .lock()
-                .expect("nonce writes lock")
-                .push(key.to_string());
-            return Ok(true);
-        }
+        assert!(!key.starts_with("nonce."), "minted a nonce for a raced jti: {key}");
         Ok(false)
     }
 
@@ -1548,7 +1540,7 @@ async fn verify_mints_no_nonce_for_a_request_whose_jti_a_concurrent_copy_recorde
     let verifier = nonce_verifier(
         jwks,
         1000,
-        RacedReplayStore::default(),
+        RacedReplayStore,
         &challenge_key_pem(),
         NonceRequirement::Required,
     );
@@ -1559,14 +1551,6 @@ async fn verify_mints_no_nonce_for_a_request_whose_jti_a_concurrent_copy_recorde
         .unwrap_err();
 
     assert!(matches!(err, HttpPopError::Replay), "{err:?}");
-    assert!(
-        verifier
-            .replay
-            .nonce_writes
-            .lock()
-            .expect("nonce writes lock")
-            .is_empty()
-    );
 }
 
 #[tokio::test(flavor = "current_thread")]
