@@ -41,7 +41,16 @@ while True:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && which::which("python3").is_ok() && bwrap_can_sandbox()
+}
+
+/// A runner can have `bwrap` installed yet forbid the user namespaces it needs
+/// (a restricted container or an AppArmor policy), so probe it for real.
+fn bwrap_can_sandbox() -> bool {
+    std::process::Command::new("bwrap")
+        .args(["--unshare-net", "--ro-bind", "/", "/", "true"])
+        .output()
+        .is_ok_and(|output| output.status.success())
 }
 
 fn lease_request(agent: &Path, workspace: &Path) -> Result<LeaseRequest, serde_json::Error> {
