@@ -17,7 +17,7 @@ use trogon_identity_types::aauth::{NatsSignatureEnvelope, headers};
 
 use crate::constants::{MIN_REPLAY_TTL_SECS, NATS_SECURITY_HEADERS};
 use crate::jwks::JwksResolver;
-use crate::replay::{ReplayError, ReplayStore};
+use crate::replay::{ReplayError, ReplayStore, scoped_replay_key};
 use crate::time_source::TimeSource;
 use crate::token::{TokenError, TokenVerifier, VerifiedAgent};
 
@@ -272,10 +272,9 @@ impl<R: JwksResolver, C: TimeSource, S: ReplayStore> NatsPopVerifier<R, C, S> {
         // entries long enough for the replay window to be meaningful.
         let ttl_secs = self.max_skew_secs.saturating_mul(2).max(MIN_REPLAY_TTL_SECS);
         let ttl_u32 = u32::try_from(ttl_secs).unwrap_or(u32::MAX);
-        let nonce_key = format!("nats-pop:{nonce}");
         let fresh = self
             .replay
-            .check_and_insert(&nonce_key, ttl_u32)
+            .check_and_insert(&scoped_replay_key("nats-pop", &verified_agent.jkt, nonce), ttl_u32)
             .await
             .map_err(NatsPopError::Backend)?;
         if !fresh {
