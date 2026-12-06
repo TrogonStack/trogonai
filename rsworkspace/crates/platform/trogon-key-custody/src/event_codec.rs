@@ -1,12 +1,13 @@
 //! Protobuf wire codec for the registration stream's event envelope.
 
-use buffa::{Message as _, MessageName as _};
+use buffa::Message as _;
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
 use trogon_decider_runtime::EventIdentity;
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 
-/// The event type persisted for every registration stream event.
-pub const KEY_BACKEND_EVENT_TYPE: &str = pb::KeyBackendEvent::FULL_NAME;
+mod constants;
+
+pub use constants::KEY_BACKEND_EVENT_TYPE;
 
 /// Owned wrapper that lets the crate implement the decider codec traits for
 /// the generated protobuf envelope.

@@ -8,6 +8,11 @@ use std::time::Duration;
 
 use buffa::MessageField;
 use serde_json::json;
+use testcontainers_modules::testcontainers::{
+    GenericImage, ImageExt,
+    core::{IntoContainerPort, WaitFor},
+    runners::AsyncRunner,
+};
 use trogon_decider_nats::ensure_bucket;
 use trogon_decider_runtime::{CommandId, InMemoryStore};
 use trogon_key_management::{KeyCapability, KeyPurpose, KeyRef, KeyState, TenantId};
@@ -627,12 +632,6 @@ async fn dispatch_pause_prevents_any_openbao_validation_call() {
 
 #[tokio::test]
 async fn real_openbao_validation_uses_the_exact_native_key() -> Result<(), Box<dyn std::error::Error>> {
-    use testcontainers_modules::testcontainers::{
-        GenericImage, ImageExt,
-        core::{IntoContainerPort, WaitFor},
-        runners::AsyncRunner,
-    };
-
     let container = GenericImage::new("openbao/openbao", "2.6.2")
         .with_exposed_port(8200.tcp())
         .with_wait_for(WaitFor::message_on_stdout("Root Token:"))

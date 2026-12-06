@@ -8,6 +8,11 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use buffa::MessageField;
+use testcontainers_modules::testcontainers::{
+    GenericImage, ImageExt,
+    core::{IntoContainerPort, WaitFor},
+    runners::AsyncRunner,
+};
 use trogon_decider_runtime::{CommandId, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_key_custody::default_key::SetDefaultKeyRequest;
 use trogon_key_custody::openbao_binding_validation::OpenBaoAuthTransport;
@@ -121,12 +126,6 @@ fn assembled_jetstream_openbao_custody_binds_routes_and_reconciles() {
 }
 
 async fn assembled_custody_fixture() -> Result<(), Box<dyn std::error::Error>> {
-    use testcontainers_modules::testcontainers::{
-        GenericImage, ImageExt,
-        core::{IntoContainerPort, WaitFor},
-        runners::AsyncRunner,
-    };
-
     let nats = JetStreamTestServer::start().await;
     let jetstream = nats.jetstream().await;
     let container = GenericImage::new("openbao/openbao", "2.6.2")

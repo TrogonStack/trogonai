@@ -122,7 +122,9 @@ pub trait KeyRefMinter: Send + Sync {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ServiceKeyRefMinter;
 
-const KEY_REF_NAMESPACE: &str = "fbd5cd52-11a3-4ede-965e-2d98d66d2c28";
+mod constants;
+
+use constants::KEY_REF_NAMESPACE;
 
 impl KeyRefMinter for ServiceKeyRefMinter {
     fn mint(&self, command_id: &CommandId) -> Result<KeyRef, KeyRefMintError> {

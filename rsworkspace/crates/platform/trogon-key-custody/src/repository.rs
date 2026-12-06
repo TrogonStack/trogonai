@@ -9,7 +9,7 @@ use std::convert::Infallible;
 
 use crate::commands::{KeyCustodyDecideError, RegisterKeyBackendCommand};
 use crate::event_codec::KeyBackendEvent;
-use crate::projection::KeyCustodyProjection;
+use crate::projection::{AuthoritativeRegistration, AuthoritativeRegistrationReader, KeyCustodyProjection};
 use crate::state::{EvolveError, KeyCustodyState};
 use trogon_decider::{Decider, EventPayloadError, Events, Evolve};
 use trogon_decider_runtime::{
@@ -35,6 +35,30 @@ pub type CustodyExecution = ExecutionResult<KeyCustodyState, KeyBackendEvent>;
 #[derive(Clone, Debug)]
 pub struct KeyCustodyRepository<S> {
     store: S,
+}
+
+/// Reads authoritative state by replaying the registration stream.
+#[derive(Clone, Debug)]
+pub struct RepositoryRegistrationReader<S> {
+    repository: KeyCustodyRepository<S>,
+}
+
+impl<S> RepositoryRegistrationReader<S> {
+    pub fn new(repository: KeyCustodyRepository<S>) -> Self {
+        Self { repository }
+    }
+}
+
+impl<S> AuthoritativeRegistrationReader for RepositoryRegistrationReader<S>
+where
+    S: StreamRead<str> + Clone + Send + Sync + 'static,
+{
+    type Error = LoadError<<S as StreamRead<str>>::Error>;
+
+    async fn registration(&self, key_backend_id: &str) -> Result<Option<AuthoritativeRegistration>, Self::Error> {
+        let loaded = self.repository.load(key_backend_id).await?;
+        Ok(AuthoritativeRegistration::from_state(&loaded.state))
+    }
 }
 
 impl<S> KeyCustodyRepository<S> {

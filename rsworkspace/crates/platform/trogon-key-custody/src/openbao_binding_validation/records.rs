@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use trogon_key_management::{KeyCapability, KeyRef};
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 
-pub(crate) const RECORD_SCHEMA_VERSION: u32 = 1;
+mod constants;
+
+pub(crate) use constants::RECORD_SCHEMA_VERSION;
 
 /// Identifies one immutable record in protected binding storage.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
