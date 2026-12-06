@@ -932,6 +932,31 @@ async fn rotate_writes_with_check_and_set_on_the_version_it_checked() {
 }
 
 #[tokio::test]
+async fn a_rotation_refused_for_another_reason_is_not_reported_as_superseded() {
+    let openbao = FakeOpenBao::start_with(
+        Some(metadata_with_one_active_version()),
+        None,
+        None,
+        Some((StatusCode::BAD_REQUEST, r#"{"errors":["no handler for route"]}"#)),
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .rotate(
+            &discord_bot_token(CredentialVersion::initial()),
+            SecretString::new("Bot new-token").unwrap(),
+        )
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, SecretStoreError::BackendUnavailable { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_path_prefix_in_the_address_is_kept() {
     let openbao = FakeOpenBao::start(Some(metadata_with_one_active_version())).await;
     let store = OpenBaoSecretStore::new(
