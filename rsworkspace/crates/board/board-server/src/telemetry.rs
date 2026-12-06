@@ -1,6 +1,10 @@
 use connectrpc::ConnectError;
 use opentelemetry::{KeyValue, global, metrics::Counter};
-use opentelemetry_sdk::{Resource, metrics::SdkMeterProvider};
+use opentelemetry_sdk::{
+    Resource,
+    metrics::SdkMeterProvider,
+    resource::{EnvResourceDetector, TelemetryResourceDetector},
+};
 use std::{future::Future, sync::LazyLock};
 use trogon_semconv::attribute::{OPERATION, OUTCOME};
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -24,9 +28,21 @@ pub fn init_metrics_with_env(env: &impl ReadEnv) -> anyhow::Result<Option<SdkMet
         return Ok(None);
     }
     let exporter = opentelemetry_otlp::MetricExporter::builder().with_http().build()?;
+    let resource = Resource::builder_empty()
+        .with_service_name("trogon-board")
+        .with_attribute(KeyValue::new("service.namespace", "trogonai"))
+        .with_detectors(&[
+            Box::new(TelemetryResourceDetector),
+            Box::new(EnvResourceDetector::new()),
+        ]);
+    let resource = match env.var("OTEL_SERVICE_NAME") {
+        Ok(name) if !name.is_empty() => resource.with_service_name(name),
+        _ => resource,
+    }
+    .build();
     let provider = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter)
-        .with_resource(Resource::builder().with_service_name("board-server").build())
+        .with_resource(resource)
         .build();
     global::set_meter_provider(provider.clone());
     Ok(Some(provider))

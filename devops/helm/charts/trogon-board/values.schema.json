@@ -182,6 +182,16 @@
         },
         "auditProject": {
           "type": "string"
+        },
+        "telemetry": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "otlpMetricsEndpoint": {
+              "type": "string",
+              "pattern": "^$|^https?://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?(/[^?#\\s]*)?$"
+            }
+          }
         }
       },
       "required": [

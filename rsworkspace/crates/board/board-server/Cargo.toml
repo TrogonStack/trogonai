@@ -54,7 +54,9 @@ sfv = { workspace = true }
 [dev-dependencies]
 board-runtime = { workspace = true, features = ["test-support"] }
 reqwest = { workspace = true }
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
+prost = { workspace = true }
 jsonwebtoken = { workspace = true }
 rsa = { workspace = true }
 

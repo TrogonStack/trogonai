@@ -17,4 +17,7 @@ data:
   {{- with .Values.board.auditProject }}
   BOARD_AUDIT_PROJECT: {{ . | quote }}
   {{- end }}
+  {{- with (.Values.board.telemetry | default dict).otlpMetricsEndpoint }}
+  OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: {{ . | quote }}
+  {{- end }}
   RUST_LOG: {{ .Values.logFilter | quote }}

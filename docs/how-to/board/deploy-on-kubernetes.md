@@ -120,6 +120,28 @@ group-readable using `fsGroup: 65532` and mode `0440`. A size-limited temporary
 volume supplies `/tmp`. Set resources and scheduling values for the chosen
 nodes. Network policies must allow DNS and the configured dependency traffic.
 
+### Export metrics
+
+To send Board metrics to an OpenTelemetry Collector, add its full OTLP/HTTP
+metrics URL to the operator values. Collectors commonly receive metrics on
+`/v1/metrics`.
+
+```yaml
+board:
+  telemetry:
+    otlpMetricsEndpoint: https://otel-collector.example.invalid/v1/metrics
+```
+
+Allow the pod to reach the collector. Helm passes the URL through
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`. Board uses the URL as supplied,
+including any custom collector path. The default empty value keeps export
+disabled.
+
+Filter exported metrics by `service.name=trogon-board` and
+`service.namespace=trogonai`. Board honors `OTEL_RESOURCE_ATTRIBUTES` from
+the process environment, and a non-empty `OTEL_SERVICE_NAME` takes precedence
+over `service.name` from those attributes.
+
 ## Verify access
 
 The chart's startup, liveness and readiness probes request `/board`. The
@@ -157,8 +179,7 @@ kubectl --namespace board rollout status deployment/board-trogon-board --timeout
 The gateway handles SIGTERM and SIGINT through its shared graceful-shutdown
 helper. The chart allows 60 seconds before Kubernetes terminates the pod;
 long-lived streaming connections may consume that window. Logs go to the
-container output; use the cluster's log collector. The gateway does not
-provide a Prometheus scrape endpoint.
+container output for the cluster's log collector.
 
 Before upgrading, back up the tenant's authoritative JetStream streams and
 pending-operation state, retain credential recovery access, and record the

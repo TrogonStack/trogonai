@@ -27,6 +27,8 @@ board:
     - board.watchers.targets
   watcherPrivateHttpOrigins: []
   auditProject: ""
+  telemetry:
+    otlpMetricsEndpoint: ""
 
 service:
   port: 8080
