@@ -202,7 +202,10 @@ async fn the_process_role_describes_the_native_workspace_execute_contract() -> a
     };
     let definition = described.definition;
     assert_eq!(definition.name, NAME);
-    assert_eq!(definition.description, "Execute a command in the host workspace");
+    assert_eq!(
+        definition.description,
+        trogonai_harness_tool_text::WORKSPACE_EXECUTE_DESCRIPTION
+    );
     assert!(matches!(definition.risk, Risk::Irreversible));
     assert!(matches!(definition.approval_policy, ApprovalPolicy::Standard));
     assert!(matches!(definition.permission_target, PermissionTarget::CommandCwd));

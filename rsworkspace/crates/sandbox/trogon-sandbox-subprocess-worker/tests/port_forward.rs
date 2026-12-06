@@ -41,7 +41,32 @@ while True:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && which::which("python3").is_ok() && bwrap_can_sandbox()
+}
+
+/// A host can ship `bwrap` and still forbid the user namespaces it needs. Only
+/// that refusal skips the test; any other probe failure is a real failure.
+fn bwrap_can_sandbox() -> bool {
+    let output = std::process::Command::new("bwrap")
+        .args(["--unshare-net", "--ro-bind", "/", "/", "true"])
+        .output()
+        .expect("bwrap was found but could not be run");
+    if output.status.success() {
+        return true;
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lowered = stderr.to_lowercase();
+    // bubblewrap words this as "No permissions to creating new namespace, likely
+    // because the kernel does not allow non-privileged user namespaces", or as the
+    // generic "Creating new namespace failed: Operation not permitted".
+    let refused = lowered.contains("no permissions to creat")
+        || (lowered.contains("creating new namespace")
+            && (lowered.contains("operation not permitted") || lowered.contains("permission denied")));
+    if refused {
+        eprintln!("skipping: bwrap may not create user namespaces here: {stderr}");
+        return false;
+    }
+    panic!("the bwrap probe failed for a reason other than namespace permission: {stderr}");
 }
 
 fn lease_request(agent: &Path, workspace: &Path) -> Result<LeaseRequest, serde_json::Error> {

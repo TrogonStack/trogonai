@@ -668,7 +668,9 @@ impl crate::runtime_deps::ToolExecutor for ChildCallExecutor<'_> {
 ///
 /// [`ServiceError::Cancelled`] for a turn cancelled before it opened,
 /// [`ServiceError::ToolProgressStalled`] for a turn whose tool steps stopped
-/// producing new evidence, [`ServiceError::ProviderFailed`] for every other way
+/// producing new evidence, [`ServiceError::StepLimitReached`] and
+/// [`ServiceError::ReportDue`] for a turn that ran out of steps or time before
+/// reporting, [`ServiceError::ProviderFailed`] for every other way
 /// the turn can fail to
 /// finish. [`ServiceError::AdmissionFailed`] is not reachable from this
 /// function: nothing here re-runs admission.
@@ -1050,6 +1052,9 @@ fn child_run_outcome(
         ) => Err(ServiceError::ToolProgressStalled),
         (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::StepLimitReached)) => {
             Err(ServiceError::StepLimitReached)
+        }
+        (Some(TurnPresentationOutcome::Failed), Some(crate::finalization::FailedTurnCause::ReportDue)) => {
+            Err(ServiceError::ReportDue)
         }
         (outcome, _) => run_outcome(outcome),
     }

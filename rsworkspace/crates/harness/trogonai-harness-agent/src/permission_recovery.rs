@@ -8,6 +8,9 @@
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_contracts::denial_reason;
 use trogonai_harness_permissions::{RootContextError, RootUserContext};
+use trogonai_harness_text::ModelScalar;
+use trogonai_harness_tooling::tracked_mutations::TrackedTool;
+use trogonai_harness_types::execution::ExecutionMemory;
 use trogonai_harness_types::{Message, ToolCall, ToolStatus};
 
 use crate::finalization::PromptOutcome;
@@ -83,6 +86,73 @@ impl<'a> ExhaustedTurn<'a> {
             trace_outcome: PromptOutcome::StepLimit,
         }
     }
+}
+
+/// The report-due notice, followed by the files the turn changed.
+///
+/// A child that gave no report has still left its work on disk; naming
+/// where tells whoever delegated it what to look at. Writes and edits come
+/// from the turn's file evidence; deletes, renames and copies, which that
+/// evidence does not record, from the calls that made them.
+#[must_use]
+pub fn report_due_notice(execution: &ExecutionMemory) -> String {
+    let written = execution
+        .files
+        .iter()
+        .filter(|evidence| evidence.status.succeeded() && crate::execution_memory::is_mutation(evidence.action));
+    let mut paths: Vec<String> = written.map(|evidence| evidence.path.clone()).collect();
+    for step in &execution.tool_steps {
+        for call in &step.tool_calls {
+            let Some(tool) = TrackedTool::of(&call.name) else {
+                continue;
+            };
+            if !step
+                .tool_results
+                .iter()
+                .any(|result| result.call == call.id && result.status.succeeded())
+            {
+                continue;
+            }
+            let Ok(serde_json::Value::Object(arguments)) = serde_json::from_str(&call.arguments_json) else {
+                continue;
+            };
+            // A copy leaves its source as it was; only the destination changed.
+            let keys: &[&str] = match tool {
+                TrackedTool::Delete => &["path"],
+                TrackedTool::Rename => &["old_path", "new_path"],
+                TrackedTool::Copy => &["destination"],
+            };
+            for key in keys {
+                if let Some(path) = arguments.get(*key).and_then(serde_json::Value::as_str) {
+                    paths.push(path.to_owned());
+                }
+            }
+        }
+    }
+    let mut changed: Vec<String> = Vec::new();
+    for path in paths {
+        if !changed.contains(&path) {
+            changed.push(path);
+        }
+    }
+    let mut notice = crate::constants::REPORT_DUE_FALLBACK.to_owned();
+    if changed.is_empty() {
+        return notice;
+    }
+    let named = changed
+        .iter()
+        .take(crate::constants::MAX_NAMED_CHANGED_FILES)
+        .map(|path| ModelScalar::encode(path).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    notice.push_str(" Files it changed: ");
+    notice.push_str(&named);
+    let rest = changed.len().saturating_sub(crate::constants::MAX_NAMED_CHANGED_FILES);
+    if rest > 0 {
+        notice.push_str(&format!(", and {rest} more"));
+    }
+    notice.push('.');
+    notice
 }
 
 /// How a turn that ran out of steps should account for itself.

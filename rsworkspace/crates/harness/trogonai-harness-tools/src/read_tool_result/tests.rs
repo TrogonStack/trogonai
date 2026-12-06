@@ -1,4 +1,4 @@
-use super::{READ_DEFAULT_BYTES, READ_MAX_BYTES, decode};
+use super::{DESCRIPTION, READ_DEFAULT_BYTES, READ_MAX_BYTES, decode};
 use trogonai_harness_contracts::ToolError;
 
 fn refused(arguments: serde_json::Value) -> String {
@@ -82,4 +82,10 @@ fn a_call_that_is_not_a_call_says_which_part_is_wrong() {
         refused(serde_json::json!({"handle": "h", "query": 1})),
         "read_tool_result field \"query\" must be a string",
     );
+}
+
+#[test]
+fn the_description_states_the_window_sizes_the_tool_applies() {
+    assert!(DESCRIPTION.contains(&format!("{} KiB when no count is given", READ_DEFAULT_BYTES / 1024)));
+    assert!(DESCRIPTION.contains(&format!("at most {} KiB per call", READ_MAX_BYTES / 1024)));
 }
