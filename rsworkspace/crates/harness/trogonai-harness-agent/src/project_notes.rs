@@ -251,16 +251,20 @@ impl NotesCheck {
         self.before != Kept::Refused
     }
 
-    /// Notes a step that ran `calls`; `wrote` says whether one changed a file.
-    ///
-    /// A call naming the notes file by its workspace path read or wrote them,
-    /// so the turn has seen them as they stand after it. A change another
-    /// session made during that same step is taken as the turn's own and not
-    /// reported; an edit that reached the file under another name is reported
-    /// back to the turn as if someone else made it.
-    pub async fn stepped(&mut self, wrote: bool, calls: &[ToolCall]) {
+    /// Whether the step about to run `calls` may move what the turn has seen
+    /// to what it leaves: a call names the notes, and they are still as the
+    /// turn last saw them. A call that only quotes the path, fails or is
+    /// refused must not hide a change made elsewhere before the step.
+    pub async fn begin_step(&self, calls: &[ToolCall]) -> bool {
+        calls.iter().any(|call| call.arguments_json.contains(NOTES_PATH)) && self.notes.read().await == self.seen
+    }
+
+    /// Notes a step that ran; `wrote` says whether one of its calls changed a
+    /// file, and `seen_after` is what [`Self::begin_step`] said. A change
+    /// another session made during that step is then taken as the turn's own.
+    pub async fn stepped(&mut self, wrote: bool, seen_after: bool) {
         self.wrote |= wrote;
-        if calls.iter().any(|call| call.arguments_json.contains(NOTES_PATH)) {
+        if seen_after {
             self.seen = self.notes.read().await;
         }
     }
