@@ -35,11 +35,13 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
-# option-ext is MPL-2.0 and reaches the graph through dirs-sys, shellexpand
-# and rust-embed (hyperlight-host). Accept that one crate without opening the
-# policy to MPL-2.0 generally.
 exceptions = [
-    { crate = "option-ext", allow = ["MPL-2.0"] },
+    # option-ext is MPL-2.0 and reaches the harness graph through wasmtime's
+    # compile cache (directories -> dirs-sys), shellexpand and rust-embed
+    # (hyperlight-host). MPL-2.0 is copyleft per file, and option-ext ships
+    # unmodified, so it is accepted for this crate alone rather than for the
+    # whole graph.
+    { allow = ["MPL-2.0"], crate = "option-ext" },
 ]
 
 [bans]

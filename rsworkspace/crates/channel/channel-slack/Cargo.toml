@@ -1,0 +1,24 @@
+[package]
+name = "channel-slack"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "What the Slack bridge and media downloader both need to read a raw Slack event the same way: which events speak to the bot, which chat an event belongs to, and its files."
+
+[lints]
+workspace = true
+
+[dependencies]
+channel-acp-port = { workspace = true }
+trogon-channel = { workspace = true }
+trogon-std = { workspace = true }
+
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+trogon-std = { workspace = true, features = ["test-support"] }
+wiremock = { workspace = true }

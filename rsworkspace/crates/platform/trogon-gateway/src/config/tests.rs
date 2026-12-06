@@ -3256,6 +3256,203 @@ fn google_pubsub_reports_credentials_and_subscription_errors_together() {
     );
 }
 
+fn livekit_toml(secret: &str) -> String {
+    format!(
+        r#"
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "{secret}"
+"#
+    )
+}
+
+#[test]
+fn livekit_resolves_with_defaults() {
+    let f = write_toml(&livekit_toml("livekit-secret"));
+    let cfg = load(Some(f.path())).expect("load failed");
+    assert_eq!(cfg.livekit.len(), 1);
+    let livekit = &cfg.livekit[0].config;
+    assert_eq!(livekit.subject_prefix.as_str(), "livekit-primary");
+    assert_eq!(livekit.stream_name.as_str(), "LIVEKIT_PRIMARY");
+    assert_eq!(std::time::Duration::from(livekit.token_leeway).as_secs(), 60);
+    assert_eq!(livekit.api_key.as_str(), "APIkey123");
+    assert_eq!(livekit.api_secret.as_str(), "livekit-secret");
+}
+
+#[test]
+fn livekit_accepts_custom_token_leeway() {
+    let toml = r#"
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "livekit-secret"
+token_leeway_secs = 5
+"#;
+    let f = write_toml(toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    assert_eq!(
+        std::time::Duration::from(cfg.livekit[0].config.token_leeway).as_secs(),
+        5
+    );
+}
+
+#[test]
+fn livekit_zero_token_leeway_is_invalid() {
+    let toml = r#"
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "livekit-secret"
+token_leeway_secs = 0
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("livekit/primary: token_leeway_secs must not be zero")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn livekit_resolves_api_secret_from_env_table() {
+    let toml = r#"
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = { env = "TROGON_GATEWAY_TEST_LIVEKIT_API_SECRET" }
+"#;
+    let f = write_toml(toml);
+    let env = trogon_std::env::InMemoryEnv::new();
+    env.set("TROGON_GATEWAY_TEST_LIVEKIT_API_SECRET", "livekit-secret-from-env");
+    let gateway_config = load_config::<GatewayConfig>(Some(f.path())).expect("load failed");
+    let cfg = resolve(gateway_config, &NatsArgs::default(), &env).expect("resolve failed");
+    assert_eq!(cfg.livekit[0].config.api_secret.as_str(), "livekit-secret-from-env");
+}
+
+#[test]
+fn livekit_resolves_api_key_from_env_table() {
+    let toml = r#"
+[sources.livekit.integrations.primary.webhook]
+api_key = { env = "TROGON_GATEWAY_TEST_LIVEKIT_API_KEY" }
+api_secret = "livekit-secret"
+"#;
+    let f = write_toml(toml);
+    let env = trogon_std::env::InMemoryEnv::new();
+    env.set("TROGON_GATEWAY_TEST_LIVEKIT_API_KEY", "APIkeyFromEnv");
+    let gateway_config = load_config::<GatewayConfig>(Some(f.path())).expect("load failed");
+    let cfg = resolve(gateway_config, &NatsArgs::default(), &env).expect("resolve failed");
+    assert_eq!(cfg.livekit[0].config.api_key.as_str(), "APIkeyFromEnv");
+}
+
+#[test]
+fn livekit_missing_api_key_env_is_reported_against_api_key() {
+    let toml = r#"
+[sources.livekit.integrations.primary.webhook]
+api_key = { env = "TROGON_GATEWAY_TEST_LIVEKIT_API_KEY_NOT_SET" }
+api_secret = "livekit-secret"
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter().any(|e| e.contains("livekit/primary: invalid api_key")
+            && e.contains("TROGON_GATEWAY_TEST_LIVEKIT_API_KEY_NOT_SET")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn livekit_disabled_returns_none() {
+    let toml = r#"
+[sources.livekit]
+status = "disabled"
+
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "livekit-secret"
+"#;
+    let f = write_toml(toml);
+    let cfg = load(Some(f.path())).expect("load failed");
+    assert!(cfg.livekit.is_empty());
+}
+
+#[test]
+fn livekit_enabled_integration_without_webhook_is_invalid() {
+    let toml = r#"
+[sources.livekit.integrations.primary]
+subject_prefix = "livekit-primary"
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter().any(|e| e.contains("livekit/primary: missing webhook")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn livekit_missing_api_key_is_invalid() {
+    let toml = r#"
+[sources.livekit.integrations.primary.webhook]
+api_secret = "livekit-secret"
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("livekit/primary") && e.contains("api_key")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn livekit_blank_api_key_is_invalid() {
+    let toml = r#"
+[sources.livekit.integrations.primary.webhook]
+api_key = "  "
+api_secret = "livekit-secret"
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter().any(|e| e.contains("livekit/primary: invalid api_key")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn livekit_missing_api_secret_is_invalid() {
+    let toml = r#"
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("livekit/primary") && e.contains("api_secret")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn livekit_empty_api_secret_is_invalid() {
+    let errs = validation_messages(&livekit_toml(""));
+    assert!(
+        errs.iter().any(|e| e.contains("livekit/primary: invalid api_secret")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn livekit_invalid_subject_prefix_is_invalid() {
+    let toml = r#"
+[sources.livekit.integrations.primary]
+subject_prefix = "bad prefix"
+
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "livekit-secret"
+"#;
+    let errs = validation_messages(toml);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("livekit/primary: invalid subject_prefix")),
+        "{errs:?}"
+    );
+}
+
 #[test]
 fn plaid_resolves_with_defaults() {
     let f = write_toml(&plaid_toml("plaid-secret"));
@@ -3814,7 +4011,7 @@ fn byte_count_input_rejects_a_non_unicode_environment_variable() {
     }
 }
 
-const WEBHOOK_INTEGRATION_SOURCES: [(&str, &str); 13] = [
+const WEBHOOK_INTEGRATION_SOURCES: [(&str, &str); 14] = [
     ("github", "webhook_secret"),
     ("slack", "signing_secret"),
     ("telegram", "webhook_secret"),
@@ -3825,6 +4022,7 @@ const WEBHOOK_INTEGRATION_SOURCES: [(&str, &str); 13] = [
     ("incidentio", "signing_secret"),
     ("zoom", "secret_token"),
     ("plaid", "secret"),
+    ("livekit", "api_secret"),
     ("notion", "verification_token"),
     ("sentry", "client_secret"),
     ("datadog", "webhook_token"),

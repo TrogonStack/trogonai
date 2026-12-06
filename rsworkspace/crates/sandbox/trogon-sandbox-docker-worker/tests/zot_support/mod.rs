@@ -112,6 +112,8 @@ pub async fn push_test_snapshot(zot: &Zot, repository: &str) -> TestResult<OciAr
         Arc::clone(&engine) as Arc<dyn DockerEngine>,
         "sandbox-egress-proxyd:dev".to_string(),
     );
+    // The Engine API never pulls on its own, and a fresh daemon starts without the image.
+    engine.ensure_image(ALPINE_IMAGE).await?;
     let container_id = engine
         .create_and_start(sleeper_spec("snapshot-src", vec![]))
         .await?

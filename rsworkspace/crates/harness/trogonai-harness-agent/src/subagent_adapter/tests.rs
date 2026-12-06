@@ -227,6 +227,17 @@ fn a_turn_that_recorded_no_outcome_is_reported_as_failed() {
 }
 
 #[test]
+fn a_child_whose_report_fell_due_says_so_rather_than_blaming_the_provider() {
+    assert_eq!(
+        child_run_outcome(
+            Some(TurnPresentationOutcome::Failed),
+            crate::finalization::FailedTurnCause::from_outcome(crate::finalization::PromptOutcome::ReportDue),
+        ),
+        Err(ServiceError::ReportDue)
+    );
+}
+
+#[test]
 fn the_admission_decides_effort_and_the_configuration_decides_the_rest() {
     let configured = AgentTurnSettings {
         service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,

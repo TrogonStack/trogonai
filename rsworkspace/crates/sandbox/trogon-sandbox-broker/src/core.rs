@@ -172,6 +172,7 @@ mod entity_reconciler;
 mod files;
 #[cfg(unix)]
 mod git_relay;
+mod lease_grants;
 
 mod assignment_epoch;
 mod capability_inference;

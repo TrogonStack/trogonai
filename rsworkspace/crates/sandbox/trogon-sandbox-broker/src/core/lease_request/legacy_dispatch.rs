@@ -288,6 +288,7 @@ impl BrokerCore {
             correlation_id = %correlation_id,
             "lease granted"
         );
+        lease_grants::log_lease_grants(&granted.lease_id, trogon_sandbox_contract::LeaseGrant::of(&req.spec));
 
         debug!(
             lease_id = %granted.lease_id,

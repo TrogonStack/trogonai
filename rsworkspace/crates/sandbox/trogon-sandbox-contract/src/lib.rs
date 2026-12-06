@@ -749,7 +749,7 @@ pub use native::*;
 pub use nested_sandbox_mode::NestedSandboxMode;
 pub use nested_user_namespace_access::NestedUserNamespaceAccess;
 pub use network_options::{HostMatch, NetworkOptions};
-pub use network_policy::{NetworkPolicy, ShadowedRule};
+pub use network_policy::{NetworkGrant, NetworkPolicy, ShadowedRule};
 pub use network_policy_update_request::NetworkPolicyUpdateRequest;
 pub use network_policy_update_response::NetworkPolicyUpdateResponse;
 pub use no_proxy::NoProxy;

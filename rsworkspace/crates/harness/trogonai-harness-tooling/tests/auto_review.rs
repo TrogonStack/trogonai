@@ -228,6 +228,43 @@ fn a_write_to_what_the_next_checkout_runs_is_never_unwatched() {
 }
 
 #[test]
+fn a_write_to_a_nested_git_directory_is_never_unwatched() {
+    let files = workspace()
+        .with_file("/ws/sub/.git", "gitdir: ../.git/modules/sub\n")
+        .with_file("/ws/.git/modules/sub/config", "before\n")
+        .with_file("/ws/.git/modules/sub/hooks/post-checkout", "before\n")
+        .with_file("/ws/.git/worktrees/wt/config.worktree", "before\n");
+
+    for path in [
+        ".git/modules/sub/config",
+        ".git/modules/sub/hooks/post-checkout",
+        ".git/worktrees/wt/config.worktree",
+        "sub/.git",
+    ] {
+        let (holder, input) = authorization_for(&files, path, &PermissionRuleSet::default());
+        let authorization = holder.authorize(input);
+
+        assert!(may_use_auto_review(&authorization), "{path}");
+        assert!(!may_bypass_auto_review(&scope(), &authorization), "{path}");
+    }
+}
+
+#[test]
+fn every_path_through_a_git_component_is_sensitive() {
+    assert!(sensitive_auto_write_target("/ws/.git/modules/sub/config"));
+    assert!(sensitive_auto_write_target(
+        "/ws/.git/modules/a/modules/b/hooks/post-checkout"
+    ));
+    assert!(sensitive_auto_write_target("/ws/.git/worktrees/wt/config.worktree"));
+    assert!(sensitive_auto_write_target("/ws/sub/.git"));
+    assert!(sensitive_auto_write_target("/ws/.GIT/hooks/pre-commit"));
+    assert!(sensitive_auto_write_target(r"C:\ws\.Git\config"));
+    assert!(!sensitive_auto_write_target("/ws/.github/workflows/ci.yml"));
+    assert!(!sensitive_auto_write_target("/ws/.gitignore"));
+    assert!(!sensitive_auto_write_target("/ws/docs/git/config"));
+}
+
+#[test]
 fn the_files_that_decide_what_runs_next_are_the_sensitive_ones() {
     assert!(sensitive_auto_write_target("/ws/.git/config"));
     assert!(sensitive_auto_write_target("/home/me/.ssh/authorized_keys"));

@@ -26,6 +26,7 @@ load("//.config/bazel:decider.bzl", "decider_component")
 load("//.config/bazel:harness_components.bzl", "harness_guest")
 
 _RUSTC_FLAGS = ["-Dwarnings"]
+_OPTIMIZED_RUSTC_FLAGS = ["-Copt-level=3"]
 
 _TARGET_KEYS = {
     "binaries": ["compile_data", "rustc_env", "tags", "test_args"],
@@ -191,6 +192,7 @@ def workspace_crate(
         examples = {},
         feature_variants = {},
         guest_components = {},
+        optimized = False,
         build_script = None):
     """Declares the library, binaries, tests, doctests, and examples Cargo builds for this package.
 
@@ -213,6 +215,8 @@ def workspace_crate(
             `rustc_env`, `tags`, `target_compatible_with`, and `use_libtest_harness`. Set the latter to False
             for a Cargo test with `harness = false`.
         examples: Maps an example name to `compile_data`, `rustc_env`, and `tags`.
+        optimized: Compiles the library at `opt-level=3`, as `profile.dev.package` does for Cargo,
+            which Bazel does not read. For a crate on the hot path of a test over megabytes of data.
         feature_variants: Maps a variant name to another set of Cargo features.
             Each variant declares every target again with those features, named
             with a `_<variant>` suffix, for feature sets Cargo checks separately.
@@ -294,6 +298,7 @@ def workspace_crate(
             integration_tests = integration_tests,
             examples = examples,
             guest_components = guest_components,
+            library_rustc_flags = _RUSTC_FLAGS + (_OPTIMIZED_RUSTC_FLAGS if optimized else []),
         )
 
 def _crate_targets(
@@ -317,7 +322,8 @@ def _crate_targets(
         binaries,
         integration_tests,
         examples,
-        guest_components):
+        guest_components,
+        library_rustc_flags):
     """Declares every target of one feature set, with `suffix` on each name."""
     name = crate["name"]
     version = crate["version"]
@@ -450,7 +456,7 @@ def _crate_targets(
         proc_macro_deps = normal_proc_macro_deps,
         rustc_env = rustc_env,
         lint_config = lint_config,
-        rustc_flags = _RUSTC_FLAGS,
+        rustc_flags = library_rustc_flags,
         tags = library_tags,
         version = version,
         visibility = ["//visibility:public"],

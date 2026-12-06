@@ -12,6 +12,7 @@ execute decisions, store events, deploy services, and observe them.
 - Understand [how A2A, ACP and MCP fit together](./architecture/agent-protocols.md).
 - Look up [protocol support, transports and known gaps](./reference/agent-protocols.md).
 - Check the detailed [ACP conformance matrix](./architecture/acp-conformance.md).
+- Follow the [Rust crate conventions](./architecture/rust-crate-conventions.md) when changing a crate.
 - Browse the [protocols product showcase](./product/protocols.md).
 
 ## Generic webhooks
@@ -28,7 +29,8 @@ contract that other systems consume.
 
 ## Board
 
-- Explore the [Board product](./product/board.md).
+- See how a release team uses [Board](./product/board.md) to triage issues and review worker results.
+- [Hand an issue to a worker](./get-started/board/first-worker-handoff.md) and read its answer in the issue discussion.
 - See how Board uses [JetStream and tenant identity](./architecture/board.md).
 - Follow the [tenant setup and authenticated smoke test](./how-to/board/run-for-a-tenant.md).
 - Configure the [protocol compatibility mount](./how-to/board/protocol-compatibility.md).
@@ -71,6 +73,7 @@ ADR status or establish deployed adapter support.
 
 ## Third-party connections
 
+- [Receive LiveKit room and recording events](./product/connectors/livekit.md) through the gateway.
 - Understand the [architecture](./architecture/third-party-connections.md).
 - Look up [security defaults](./reference/connector-security-profile.md),
   [resource parents](./reference/connector-resource-parents.md),

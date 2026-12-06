@@ -19,6 +19,8 @@ pub const DEFAULT_LINEAR_TIMESTAMP_TOLERANCE_SECS: u64 = 60;
 pub const DEFAULT_INCIDENTIO_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
 pub const DEFAULT_ZOOM_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
 pub const DEFAULT_PLAID_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
+/// LiveKit's own `tokenLeeway`, applied to the `exp` and `nbf` of the webhook token.
+pub const DEFAULT_LIVEKIT_TOKEN_LEEWAY_SECS: u64 = 60;
 
 pub const SENTRY_MAX_ACK_TIMEOUT_SECS: u64 = 1;
 

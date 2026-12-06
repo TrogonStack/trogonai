@@ -1,8 +1,7 @@
 use super::{SlackApiError, SlackOutbound, escape};
 use crate::parse::SlackTarget;
-use crate::slack_channel_id::SlackChannelId;
-use crate::slack_ts::SlackTs;
 use channel_acp_port::{BotToken, EditText, SendText};
+use channel_slack::{SlackChannelId, SlackTs};
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -99,19 +98,6 @@ async fn a_rate_limited_call_is_retried_after_the_wait_slack_asks_for() {
     // Longer than the channel's own one-second spacing, so only the pause
     // Slack asked for can account for it.
     assert!(started.elapsed() >= std::time::Duration::from_secs(2));
-}
-
-#[tokio::test]
-async fn the_bot_is_identified_by_auth_test() {
-    let server = MockServer::start().await;
-    Mock::given(path("/auth.test"))
-        .and(header("authorization", "Bearer xoxb-secret"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "ok": true, "user_id": "UBOT", "bot_id": "B1", "team": "Acme",
-        })))
-        .mount(&server)
-        .await;
-    assert_eq!(outbound(&server).bot_user().await.expect("identified").as_str(), "UBOT");
 }
 
 #[test]

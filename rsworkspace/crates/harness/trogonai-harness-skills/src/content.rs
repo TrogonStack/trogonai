@@ -76,6 +76,11 @@ impl SkillResourceRead {
 
 /// One chunk of a skill resource, as the model receives it.
 ///
+/// `trailer` follows the chunk's text inside the markup; a load of `SKILL.md`
+/// uses it to say where the skill's own files are (see [`crate::skill_files`]).
+/// It sits outside the chunk ceiling, which bounds the skill's own text; the
+/// listing has caps of its own.
+///
 /// An offset that is not where a character starts is refused rather than
 /// rounded, because rounding it would hand back text the caller did not ask
 /// for and quietly disagree with the offset it will send next.
@@ -86,6 +91,7 @@ pub fn skill_content(
     read: &SkillResourceRead,
     offset: usize,
     limits: &Limits,
+    trailer: &str,
 ) -> SkillExecution {
     let file_limit = limits.get(Name::SkillFileBytes);
     if offset > read.text.len() || !read.text.is_char_boundary(offset) {
@@ -123,6 +129,7 @@ pub fn skill_content(
         ModelScalar::encode(resource),
     )
     .expect(WRITE_CANNOT_FAIL);
+    model_output.push_str(trailer);
     if chunk_truncated {
         write_skill_chunk_truncated_marker(&mut model_output, remaining.len(), chunk_limit, next_offset);
     } else if file_blocked {
@@ -158,7 +165,7 @@ pub fn skill_content(
     })
 }
 
-/// The markup for a whole resource read in one piece.
+/// The markup for a whole resource read in one piece, `trailer` after its text.
 ///
 /// Chunk limits apply only when somebody tightened them away from the compiled
 /// default; a whole read that would have been refused in chunks is still
@@ -169,10 +176,12 @@ pub fn skill_whole_content(
     skill_path: &Path,
     resource: &str,
     read: &SkillResourceRead,
-    file_limit: Resolved,
-    chunk_limit: Resolved,
+    limits: &Limits,
     primary_budget: OutputLimit,
+    trailer: &str,
 ) -> SkillExecution {
+    let file_limit = limits.get(Name::SkillFileBytes);
+    let chunk_limit = limits.get(Name::SkillChunkBytes);
     if read.is_partial() {
         return context_limit_failure(skill_file_blocked_marker(resource, read.observed_bytes, file_limit));
     }
@@ -189,13 +198,15 @@ pub fn skill_whole_content(
     let mut model_output = String::new();
     write!(
         model_output,
-        "{CONTENT_NAME_PREFIX}{}\" location=\"{}\" resource=\"{}\" complete=\"true\">\n{}\n</skill_content>",
+        "{CONTENT_NAME_PREFIX}{}\" location=\"{}\" resource=\"{}\" complete=\"true\">\n{}",
         ModelScalar::encode(skill_name),
         ModelScalar::encode(&skill_path.to_string_lossy()),
         ModelScalar::encode(resource),
         read.text,
     )
     .expect(WRITE_CANNOT_FAIL);
+    model_output.push_str(trailer);
+    model_output.push_str("\n</skill_content>");
 
     let tool = ToolName::new("skill").expect("`skill` names a tool");
     let prepared = ModelOutput::prepare(&tool, &model_output, primary_budget);

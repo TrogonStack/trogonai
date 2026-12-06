@@ -110,11 +110,11 @@ async fn upstream() -> Result<u16, Box<dyn std::error::Error>> {
     Ok(port)
 }
 
-fn relay_egress(proxy: &LeaseProxy) -> RelayEgress {
-    RelayEgress {
+fn relay_egress(proxy: &LeaseProxy) -> std::io::Result<RelayEgress> {
+    Ok(RelayEgress {
         proxy_socket: proxy.socket().to_path_buf(),
-        relay_binary: support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
-    }
+        relay_binary: support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))?,
+    })
 }
 
 fn allow_loopback_policy() -> Result<NetworkPolicy, Box<dyn std::error::Error>> {
@@ -168,7 +168,7 @@ async fn run_script(
     let ws = tempfile::tempdir()?;
     let port = upstream().await?;
     let proxy = LeaseProxy::spawn(&support::proxy_binary()?, &allow_loopback_policy()?).await?;
-    let relay = relay_egress(&proxy);
+    let relay = relay_egress(&proxy)?;
     let backend = BubblewrapBackend::new(which::which("bwrap")?);
     let launch = spec(
         ws.path(),
@@ -342,7 +342,7 @@ async fn relay_death_ends_the_lease() -> Result<(), Box<dyn std::error::Error>> 
     }
     let ws = tempfile::tempdir()?;
     let proxy = LeaseProxy::spawn(&support::proxy_binary()?, &allow_loopback_policy()?).await?;
-    let relay = relay_egress(&proxy);
+    let relay = relay_egress(&proxy)?;
     let backend = BubblewrapBackend::new(which::which("bwrap")?);
     let launch = spec(ws.path(), which::which("sleep")?, vec!["300".to_string()], relay, None);
 
@@ -402,13 +402,13 @@ async fn denied_writes_are_reported_while_the_payload_runs_behind_the_relay() ->
             "-c".to_string(),
             "echo x > /usr/denied.txt 2>/dev/null; echo ok > /workspace/fine.txt; exit 4".to_string(),
         ],
-        relay_egress(&proxy),
+        relay_egress(&proxy)?,
         Some(fs_policy()?),
     );
     launch.fs_denials = Some(denials);
     let backend = BubblewrapBackend::new(which::which("bwrap")?).with_observer(support::absolute(env!(
         "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
-    )));
+    ))?);
 
     let launched = backend.launch(&launch).await?;
     drop(launch);

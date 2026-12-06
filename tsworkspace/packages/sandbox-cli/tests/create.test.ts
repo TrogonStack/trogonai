@@ -134,6 +134,32 @@ describe('sandbox create', () => {
     });
   });
 
+  it('sends an InstaBox template without OCI registry or tag defaults', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'instabox-test',
+        provider: 'instabox',
+        sandbox_id: 'instabox-test',
+        evidence_subject: 'sandbox.evidence.instabox-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'agent-browser', '--provider', 'instabox', '--json']),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({ provider_pref: ['instabox'] });
+    const spec = (payload as { spec: { image: unknown } }).spec;
+    expect(spec.image).toEqual({
+      kind: 'registry',
+      reference: { registry: '', repository: 'agent-browser' },
+    });
+  });
+
   it.each([
     {
       name: 'networking denied',

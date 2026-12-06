@@ -286,6 +286,9 @@ impl BrokerCore {
             }
         }
         record = running;
+        // The journal now holds the lease as running, whatever the index write
+        // below does, so its grants are logged here.
+        lease_grants::log_lease_grants(&lease_id, trogon_sandbox_contract::LeaseGrant::of(&record.spec));
         if let Err(error) = self.active_leases.put(&record).await {
             return LeaseResponse::Denied(LeaseError::Backend {
                 message: format!("lease {} grant index failed: {error}", lease_id.as_str()),

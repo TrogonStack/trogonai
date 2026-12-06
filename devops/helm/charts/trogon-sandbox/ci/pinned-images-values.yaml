@@ -29,6 +29,10 @@ trogon-sandbox-hyperlight-worker:
   serviceImage:
     tag: ci
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+trogon-sandbox-instabox-worker:
+  serviceImage:
+    tag: ci
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 trogon-sandbox-k8s-worker:
   serviceImage:
     tag: ci

@@ -75,8 +75,10 @@ marked "(added post-synthesis)".
 5. Context budget is a gateway concern. Every product with many tools adds a
    lazy path: Uber's Omni server and code mode, OpenAI's and xAI's
    `tool_search` with deferred loading, Guild's progressive disclosure of
-   skills. The repository's tool surface is still eager: the mcp-nats server
-   forwards `tools/list` unchanged.
+   skills. In the gateway path studied here, the mcp-nats server forwards
+   `tools/list` unchanged. The harness offers session-scoped discovery through
+   its own host interface.
+   [Harness WIT worlds](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/wit/worlds.wit)
 
 ## Divergence
 
@@ -116,6 +118,16 @@ E. Transport and session state. Uber's edge is HTTP per virtual server with
    reserves queue-group semantics that the current mcp-nats transport does
    not use. The two are not comparable on reliability until the repository
    decides how session state survives a replica change.
+
+## Shell access to admitted MCP tools
+
+MCPFS demonstrates a shell workflow where a process searches the catalog,
+inspects a single tool's schema, and invokes it with pipeable JSON. For
+TrogonAI, the candidate is a small CLI that forwards those requests to the
+session broker when a shell workload needs a managed connector. The host
+would check authority on discovery and invocation and retain the provider
+credentials. A workflow that needs to open resource or skill paths could
+also justify a filesystem view. [MCPFS dossier](./products/mcpfs.md)
 
 ## Decisions this repository still owes
 

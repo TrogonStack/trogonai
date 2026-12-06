@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#MISE description="Test only the Rust packages this branch changes, plus the workspace packages that depend on them"
+#USAGE flag "--list" help="Print the packages and exit"
+#USAGE flag "--no-dependents" help="Skip packages that depend on the changed ones"
+#USAGE flag "--base <ref>" default="origin/main" help="Compare against where the branch left this ref"
+#
+# Changed files (committed since the branch left --base, staged, unstaged and
+# untracked) map to their packages. Those get fmt --check and clippy; they and
+# every workspace package that depends on them get `cargo nextest run`, since a
+# changed API can break a dependent's tests. Over RUST_AFFECTED_MAX packages
+# (default 30) it stops: run it on a bigger machine with RUST_AFFECTED_MAX=0.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
+DEPENDENTS=true
+[[ "${usage_no_dependents:-false}" == "true" ]] && DEPENDENTS=false
+
+scope="$(node "$ROOT/.config/mise/lib/rust-affected.mjs" "$ROOT" "$usage_base" "$DEPENDENTS")"
+# $(...) drops trailing empty lines, so the last reads may hit end of input.
+changed=() dependents=() wide=""
+{ read -r -a changed; read -r -a dependents; read -r wide; } <<<"$scope" || true
+
+echo "changed since $usage_base (${#changed[@]}): ${changed[*]:-none}"
+echo "dependents (${#dependents[@]}): ${dependents[*]:-none}"
+if [[ -n "$wide" ]]; then
+  echo "note: workspace-wide files changed ($wide); this run covers only the packages above" >&2
+fi
+[[ "${usage_list:-false}" == "true" ]] && exit 0
+if [[ ${#changed[@]} -eq 0 ]]; then
+  echo "no Rust package changed; nothing to test"
+  exit 0
+fi
+
+max="${RUST_AFFECTED_MAX:-30}"
+total=$(( ${#changed[@]} + ${#dependents[@]} ))
+if [[ "$max" != 0 && "$total" -gt "$max" ]]; then
+  echo "error: $total packages exceeds RUST_AFFECTED_MAX=$max. Use --no-dependents for a quick loop, or run" >&2
+  echo "       the full set on a bigger machine with RUST_AFFECTED_MAX=0." >&2
+  exit 3
+fi
+
+args=()
+for name in "${changed[@]}" "${dependents[@]}"; do args+=(-p "$name"); done
+changed_args=("${args[@]:0:$(( 2 * ${#changed[@]} ))}")
+
+cd "$ROOT/rsworkspace"
+set -x
+cargo fmt --check "${changed_args[@]}"
+cargo clippy --all-targets --all-features "${changed_args[@]}"
+cargo nextest run --profile ci --no-tests=pass "${args[@]}"

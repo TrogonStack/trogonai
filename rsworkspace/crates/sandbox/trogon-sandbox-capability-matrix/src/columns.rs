@@ -4,6 +4,7 @@ use std::sync::Arc;
 use trogon_sandbox_agent37_worker::{Agent37Config, Agent37ConfigParts, Agent37Template};
 use trogon_sandbox_contract::{ProviderCapabilityProfile, PullSecretId};
 use trogon_sandbox_fly_worker::{FlyConfig, FlyConfigParts, FlyPreviewNetwork, FlyRegion};
+use trogon_sandbox_instabox_worker::{InstaboxConfig, InstaboxConfigParts, InstaboxTemplate, capability_profile};
 use trogon_sandbox_modal_worker::{
     DEFAULT_MAX_VCPUS, ModalAppName, ModalConfig, ModalProvider, PythonBridgeModalClient, VolumeSettings,
 };
@@ -14,9 +15,10 @@ use trogon_sandbox_volumes::VolumeRegion;
 use crate::constants::{
     AGENT37_BOOT_TIMEOUT, AGENT37_MAX_LEASES, AGENT37_STATE_DIR, AGENT37_TEMPLATE, FLY_BOOT_TIMEOUT, FLY_CPUS,
     FLY_IMAGE, FLY_MAX_LEASES, FLY_MEMORY_MIB, FLY_REGION, FLY_STATE_DIR, FLY_WARM_POOL_SIZE,
-    HYPERLIGHT_MAX_CONCURRENT_LEASES, HYPERLIGHT_MAX_WARM_SANDBOXES, MODAL_APP_NAME, MODAL_MAX_CONCURRENT_LEASES,
-    MODAL_PYTHON, MODAL_VOLUME_CREDENTIAL_ID, MODAL_VOLUME_REGION, PROXMOX_BOOT_TIMEOUT, PROXMOX_IMAGE,
-    PROXMOX_MAX_LEASES, PROXMOX_STATE_DIR, PROXMOX_TEMPLATE, SPACE_MAX_LEASES, SUBPROCESS_PLATFORM_ROWS,
+    HYPERLIGHT_MAX_CONCURRENT_LEASES, HYPERLIGHT_MAX_WARM_SANDBOXES, INSTABOX_BOOT_TIMEOUT, INSTABOX_MAX_LEASES,
+    INSTABOX_STATE_DIR, INSTABOX_TEMPLATE, MODAL_APP_NAME, MODAL_MAX_CONCURRENT_LEASES, MODAL_PYTHON,
+    MODAL_VOLUME_CREDENTIAL_ID, MODAL_VOLUME_REGION, PROXMOX_BOOT_TIMEOUT, PROXMOX_IMAGE, PROXMOX_MAX_LEASES,
+    PROXMOX_STATE_DIR, PROXMOX_TEMPLATE, SPACE_MAX_LEASES, SUBPROCESS_PLATFORM_ROWS,
 };
 use crate::unopened_volume_stores::UnopenedVolumeStores;
 use crate::{Column, MatrixError};
@@ -54,6 +56,7 @@ pub fn columns() -> Result<Vec<Column>, MatrixError> {
         Column::new("vercel", trogon_sandbox_vercel_worker::PROFILE.clone()),
         Column::new("fly", fly_profile()?),
         Column::new("agent37", agent37_profile()?),
+        Column::new("instabox", instabox_profile()?),
         Column::new("proxmox", proxmox_profile()?),
         Column::new(
             "space",
@@ -121,6 +124,17 @@ fn agent37_profile() -> Result<ProviderCapabilityProfile, MatrixError> {
         max_leases: AGENT37_MAX_LEASES,
     })?;
     Ok(trogon_sandbox_agent37_worker::capability_profile(&config))
+}
+
+/// The instabox profile at the binary defaults, rendered with [`INSTABOX_TEMPLATE`] because `--template` has none.
+fn instabox_profile() -> Result<ProviderCapabilityProfile, MatrixError> {
+    let config = InstaboxConfig::new(InstaboxConfigParts {
+        template: InstaboxTemplate::new(INSTABOX_TEMPLATE)?,
+        state_dir: PathBuf::from(INSTABOX_STATE_DIR),
+        boot_timeout: INSTABOX_BOOT_TIMEOUT,
+        max_leases: INSTABOX_MAX_LEASES,
+    })?;
+    Ok(capability_profile(&config))
 }
 
 /// The proxmox profile at the binary defaults, which leave the guest proxy network off.

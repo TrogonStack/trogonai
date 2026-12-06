@@ -129,6 +129,21 @@ impl SnapshotAccountingStore {
         .await
     }
 
+    /// Gives up a deletion claim whose registry delete failed, so the digest can be claimed again and the tenant can
+    /// capture again. The manifest may or may not be gone; the next deletion finds out.
+    pub async fn release_delete(&self, claim: &SnapshotDeletionClaim) -> Result<()> {
+        self.mutate(&claim.tenant, |row| {
+            if let Some(fence) = row.fences.get_mut(&claim.reference.digest)
+                && fence.pending_delete.as_deref() == Some(claim.claim_id.as_str())
+            {
+                fence.pending_delete = None;
+                row.deletions.remove(&claim.claim_id);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn deleted_receipt(&self, event: &SnapshotDeleted) -> Result<SnapshotDeletionClaim> {
         let generation = event.generation.as_ref().ok_or(Refusal::LegacyUnconfirmed)?;
         let row = self.read(&event.tenant).await?.ok_or(Refusal::UnknownGeneration)?;

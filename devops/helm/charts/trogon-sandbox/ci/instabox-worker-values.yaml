@@ -1,0 +1,7 @@
+trogon-sandbox-instabox-worker:
+  enabled: true
+  template: instabox-base
+  # Render-only dummy claim. A live install must point at a real PVC so the
+  # durable owner identity survives pod replacement.
+  persistence:
+    existingClaim: sandbox-instabox-state

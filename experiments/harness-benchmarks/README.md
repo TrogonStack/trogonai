@@ -10,6 +10,8 @@ The [test integrity experiment](test-integrity/README.md) gives tasks whose test
 
 The [skill triggering suites](skill-triggering/README.md) measure how often an agent loads an installed skill the prompt does not name, and how a per-turn reminder changes that.
 
+The [skill resource suite](skill-resources/README.md) measures whether an agent finds the files a skill names by relative path, and what saying the skill's directory when it loads changes.
+
 ## Benchmark thresholds
 
 `thresholds.tsv` is a ceiling for each Criterion benchmark. Run `cargo bench`

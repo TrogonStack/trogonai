@@ -127,7 +127,7 @@ fn worker(workspace_root: &Path) -> Result<SubprocessWorker, Box<dyn std::error:
         egress_proxy_binary_path: Some(support::proxy_binary()?),
         relay_binary_path: Some(support::absolute(env!(
             "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
-        ))),
+        ))?),
         fuse: FuseConfig {
             enabled: false,
             mount_s3_binary: PathBuf::from("mount-s3"),

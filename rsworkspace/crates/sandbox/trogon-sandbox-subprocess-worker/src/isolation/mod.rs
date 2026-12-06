@@ -49,6 +49,8 @@ pub mod observer;
 mod passthrough;
 #[cfg(unix)]
 mod platform_support;
+#[cfg(target_os = "linux")]
+mod process_gate;
 pub mod profile_journal;
 #[cfg(target_os = "linux")]
 pub mod relay;

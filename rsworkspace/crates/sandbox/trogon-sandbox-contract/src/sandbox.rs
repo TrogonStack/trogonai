@@ -1,5 +1,6 @@
 //! Sandbox identities, specs, images and lifecycle requests.
 
+mod lease_grant;
 mod sandbox_entity_id;
 mod sandbox_entity_id_error;
 mod sandbox_entity_record;
@@ -27,6 +28,7 @@ mod sandbox_user_name;
 mod sandbox_wake_request;
 mod sandbox_wake_response;
 
+pub use lease_grant::LeaseGrant;
 pub use sandbox_entity_id::SandboxEntityId;
 pub use sandbox_entity_id_error::SandboxEntityIdError;
 pub use sandbox_entity_record::SandboxEntityRecord;
