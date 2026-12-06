@@ -1,0 +1,71 @@
+load("//.config/bazel:harness_components.bzl", "harness_component_directory", "harness_components")
+
+# The harness guest components laid out as `mise run harness:components` leaves
+# them under rsworkspace/target/components, with the provenance record the host
+# tests verify. A test lists this target in `data`.
+harness_components(
+    name = "components",
+    testonly = True,
+    components = [
+        "//rsworkspace/crates/harness/trogonai-harness-check-tool:trogonai-check-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-contract-checker:trogonai-contract-checker_component",
+        "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-core_component",
+        "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-durable-bound-embed_component",
+        "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-durable-embed_component",
+        "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-embed_component",
+        "//rsworkspace/crates/harness/trogonai-harness-desktop-tool:trogonai-desktop-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-herdr-hook:trogonai-herdr-hook_component",
+        "//rsworkspace/crates/harness/trogonai-harness-http-tool:trogonai-http-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-lsp-component:trogonai-lsp_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-copy-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-create-folder-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-delete-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-edit-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-rename-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-write-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-otlp-exporter:trogonai-otlp-exporter_component",
+        "//rsworkspace/crates/harness/trogonai-harness-process-tool:trogonai-process-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-pty-tool:trogonai-pty-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-reference-contract-approver:trogonai-contract-approver_component",
+        "//rsworkspace/crates/harness/trogonai-harness-reference-hook:trogonai-reference-hook-invalid_component",
+        "//rsworkspace/crates/harness/trogonai-harness-reference-hook:trogonai-reference-hook-observer-only_component",
+        "//rsworkspace/crates/harness/trogonai-harness-reference-hook:trogonai-reference-hook-second_component",
+        "//rsworkspace/crates/harness/trogonai-harness-reference-hook:trogonai-reference-hook-status_component",
+        "//rsworkspace/crates/harness/trogonai-harness-reference-hook:trogonai-reference-hook_component",
+        "//rsworkspace/crates/harness/trogonai-harness-reference-mcp-server:trogonai-reference-mcp-server_component",
+        "//rsworkspace/crates/harness/trogonai-harness-reference-provider:trogonai-reference-provider_component",
+        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-glob-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-grep-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-term:trogonai-term_component",
+        "//rsworkspace/crates/harness/trogonai-harness-tool-trap-fixture:trogonai-tool-trap-fixture_component",
+        "//rsworkspace/crates/harness/trogonai-harness-wasi-p3-proof:trogonai-wasi-p3-proof_component",
+        "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-list-files-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-workspace-read-tool_component",
+    ],
+    visibility = ["//rsworkspace/crates/harness:__subpackages__"],
+    wit = "//rsworkspace:wit",
+    wit_root = "rsworkspace",
+)
+
+# The tool components the release agent and TUI embed, as one directory holding
+# exactly the files the CLI's TOOL_COMPONENTS and CHECK_TOOL_COMPONENT name.
+harness_component_directory(
+    name = "release_tool_components",
+    components = [
+        "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-workspace-read-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-workspace-read-tool:trogonai-list-files-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-grep-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-glob-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-write-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-edit-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-create-folder-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-delete-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-rename-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-mutation-tool:trogonai-copy-tool_component",
+        "//rsworkspace/crates/harness/trogonai-harness-check-tool:trogonai-check-tool_component",
+    ],
+    visibility = [
+        "//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__",
+    ],
+)

@@ -1,0 +1,90 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Source observations. Consumers own presentation and redaction policy.
+interface agent {
+  use artifacts.{artifact-ref};
+
+  /// Image bytes bounded and carried inline, for a caller with no artifact
+  /// scope to put them in first.
+  record inline-image {
+    media-type: string,
+    bytes: list<u8>,
+  }
+
+  /// One prompt image, carried either by a host-owned artifact reference or
+  /// as bounded bytes handed over directly.
+  variant embedded-image {
+    artifact(artifact-ref),
+    inline(inline-image),
+  }
+
+  enum text-origin { assistant, operational }
+  record text-chunk { origin: text-origin, text: string }
+  record tool-started { call-id: string, tool-name: string, arguments-json: option<string> }
+  record tool-output { call-id: option<string>, text: option<string> }
+  enum tool-outcome { completed, denied, cancelled, failed, deferred, unknown }
+  record tool-finished { call-id: string, outcome: tool-outcome, %result: option<string> }
+  record permission-requested { request-id: u64, call-id: string, tool-name: string, arguments-json: string }
+  enum permission-choice { allow-once, allow-always, reject-once }
+  variant token-count { estimated(u64), exact(u64) }
+  record token-usage { input: token-count, output: token-count }
+  enum turn-phase { thinking, generating, running, waiting-for-subagent }
+  record phase-update { step-id: u64, phase: turn-phase }
+  record compaction { summary: string, removed-turn-count: u64, compaction-count: u64 }
+  enum turn-outcome { completed, interrupted, failed, paused }
+  variant observation {
+    text-chunk(text-chunk),
+    reasoning-chunk(string),
+    tool-started(tool-started),
+    tool-output(tool-output),
+    tool-finished(tool-finished),
+    permission-requested(permission-requested),
+    token-usage(token-usage),
+    turn-phase(phase-update),
+    compaction(compaction),
+    turn-finished(turn-outcome),
+    error(string),
+  }
+  record session-event {
+    protocol-version: u32,
+    seq: u64,
+    session-id: string,
+    turn-id: u64,
+    event: observation,
+  }
+  enum disposition { accepted, rejected, pending, unknown }
+  record command-result { request-id: string, disposition: disposition, message: option<string> }
+  variant session-error { failed(string), invalid-cursor, retention-limit, closed }
+
+  resource session {
+    id: func() -> string;
+    /// Attaches only the journal authority granted by the native application.
+    attach-journal: async func() -> result<_, session-error>;
+    follow-up: async func(request-id: string, text: string, images: list<embedded-image>) -> command-result;
+    /// Returns identified pending follow-ups without executing them.
+    pending-inputs: async func() -> result<list<string>, session-error>;
+    run-pending: async func(request-id: string, input-id: string) -> command-result;
+    resume: async func(request-id: string) -> command-result;
+    snapshot-journal: async func() -> result<_, session-error>;
+    prompt: async func(request-id: string, text: string, images: list<embedded-image>) -> command-result;
+    steer: async func(request-id: string, text: string, images: list<artifact-ref>) -> command-result;
+    cancel: async func(request-id: string) -> command-result;
+    respond-permission: async func(request-id: string, permission-id: u64, choice: permission-choice) -> command-result;
+    command-status: func(request-id: string) -> command-result;
+    /// Replays the retained suffix and follows the active turn until it ends.
+    events: async func(after-seq: option<u64>) -> result<stream<session-event>, session-error>;
+  }
+
+  /// Configuration accepts defaultModel. A credential field is refused.
+  open: async func(configuration: option<list<u8>>) -> result<session, session-error>;
+  /// Loads the exact host-authorized session and journal without dispatching work.
+  reopen: async func(session-id: string, configuration: option<list<u8>>) -> result<session, session-error>;
+}
+
+/// Additive ABI with exactly the capabilities already granted to core.
+world embed {
+  include core;
+  import artifacts;
+  import images;
+  export agent;
+}

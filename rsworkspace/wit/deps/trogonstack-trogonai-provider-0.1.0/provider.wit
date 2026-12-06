@@ -1,0 +1,14 @@
+package trogonstack:trogonai-provider@0.1.0;
+
+/// Guest export: stream a model turn and list models.
+interface provider {
+  use types.{turn-request, stream-event, provider-error};
+  use provider-admission.{admission};
+  use trogonstack:trogonai-invocation/invocation-context@0.1.0.{invocation};
+
+  models: async func() -> result<list<string>, provider-error>;
+  /// Dropping the returned stream cancels. A successful stream ends with one
+  /// `finished` event. An item error is terminal, and EOF without either is an
+  /// incomplete stream.
+  stream-turn: async func(context: own<invocation>, request: turn-request, gate: own<admission>) -> result<stream<result<stream-event, provider-error>>, provider-error>;
+}

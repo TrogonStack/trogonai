@@ -1,0 +1,26 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # Deployments build without spicedb, so that feature set is checked too.
+    feature_variants = {"default": []},
+    integration_tests = {
+        # Runs the docker CLI against the repository's devops/ directory, which lies
+        # outside this Bazel package.
+        "compose_bootstrap_jwt": {"tags": ["manual"]},
+        "default_build_enforces_policy": {"tags": ["requires-network"]},
+        "imported_reply": {"tags": ["requires-network"]},
+        "run_smoke": {"tags": ["requires-network"]},
+        "runtime_process": {"tags": ["requires-network"]},
+        # Reads a2a-pack/policies through CARGO_MANIFEST_DIR/../, relative to the
+        # runfiles root.
+        "tier1_declarative_bundles": {"data": ["//rsworkspace/crates/a2a/a2a-pack:policies"]},
+        # Copies wasm fixtures from a2a-redaction/tests/fixtures.
+        "tier3_manifest_boot": {"data": ["//rsworkspace/crates/a2a/a2a-redaction:fixtures"]},
+    },
+    # The tests read CARGO_MANIFEST_DIR/../ relative to the runfiles root.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    # The unit tests load a2a-redaction/tests/fixtures/identity_redact_part.wasm.
+    unit_test_data = ["//rsworkspace/crates/a2a/a2a-redaction:fixtures"],
+    # Some tests start a NATS server in a container through Docker.
+    unit_test_tags = ["requires-network"],
+)

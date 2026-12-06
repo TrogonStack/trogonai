@@ -1,0 +1,22 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Scoped ownership of the canonical native session writer.
+interface session-writers {
+  use types.{versioned-bytes};
+  use session-store.{session-error};
+  resource writer {
+    load: async func() -> result<versioned-bytes, session-error>;
+    commit: async func(value: list<u8>, expected: list<u8>) -> result<list<u8>, session-error>;
+  }
+  resource startup {
+    discard: async func() -> result<_, session-error>;
+    park: func();
+  }
+  /// A failed start denotes indeterminate publication; retain its reservation.
+  start: async func(parent: string, id: string, model: option<string>, effort: option<string>) -> result<option<startup>, session-error>;
+  record summary-cursor { updated-at-ms: s64, id: string }
+  record summary-page { records: list<u8>, next: option<summary-cursor> }
+  list-summaries: async func(parent: string, cursor: option<summary-cursor>, limit: u32) -> result<summary-page, session-error>;
+  ensure-managed: async func(parent: string, request: list<u8>) -> result<_, session-error>;
+  open: async func(parent: string, id: string) -> result<writer, session-error>;
+}

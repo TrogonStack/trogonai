@@ -1,0 +1,579 @@
+[
+  {
+    "name": "auth-subscription-caller-scoped",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "subscription": {}
+    }
+  },
+  {
+    "name": "auth-subscription-preserves-presentation",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "subscription": {
+        "presentation": {
+          "apiKeyHeader": {
+            "name": "x-api-key",
+            "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "auth-passthrough-is-distinct-from-subscription",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "passthrough": {
+        "presentation": {
+          "bearerToken": {}
+        }
+      }
+    }
+  },
+  {
+    "name": "auth-key-not-set-authoring-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "storedCredential": {
+        "presentation": {
+          "bearerToken": {}
+        }
+      }
+    }
+  },
+  {
+    "name": "auth-stored-opaque-reference",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "storedCredential": {
+        "secretRef": {
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "presentation": {
+          "bearerToken": {}
+        }
+      }
+    }
+  },
+  {
+    "name": "auth-no-authentication-explicit",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "noAuthentication": {}
+    }
+  },
+  {
+    "name": "auth-method-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": false,
+    "message": {},
+    "violations": [
+      "exactly one field is required"
+    ]
+  },
+  {
+    "name": "auth-reference-cannot-be-a-backend-locator",
+    "type": "trogonai.model_access.provider_management.v1alpha1.StoredProviderCredential",
+    "valid": false,
+    "message": {
+      "secretRef": {
+        "id": "vault/path/credential"
+      },
+      "presentation": {
+        "bearerToken": {}
+      }
+    },
+    "violations": [
+      "does not match regex pattern"
+    ]
+  },
+  {
+    "name": "auth-reference-wrong-length",
+    "type": "trogonai.model_access.provider_management.v1alpha1.StoredProviderCredential",
+    "valid": false,
+    "message": {
+      "secretRef": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "presentation": {
+        "bearerToken": {}
+      }
+    },
+    "violations": [
+      "does not match regex pattern"
+    ]
+  },
+  {
+    "name": "auth-header-invalid-token",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ApiKeyHeaderPresentation",
+    "valid": false,
+    "message": {
+      "name": "bad header",
+      "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER"
+    },
+    "violations": [
+      "does not match regex pattern"
+    ]
+  },
+  {
+    "name": "auth-header-prefix-no-line-breaks",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ApiKeyHeaderPresentation",
+    "valid": false,
+    "message": {
+      "name": "x-example-key",
+      "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER",
+      "prefix": "Bearer\nInjected"
+    },
+    "violations": [
+      "does not match regex pattern"
+    ]
+  },
+  {
+    "name": "auth-header-prefix-no-control-characters",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ApiKeyHeaderPresentation",
+    "valid": false,
+    "message": {
+      "name": "x-example-key",
+      "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER",
+      "prefix": "\u0000Bearer "
+    },
+    "violations": [
+      "does not match regex pattern"
+    ]
+  },
+  {
+    "name": "auth-header-placement-unknown",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ApiKeyHeaderPresentation",
+    "valid": false,
+    "message": {
+      "name": "x-example-key",
+      "placement": 999
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "auth-presentation-arm-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.CredentialPresentation",
+    "valid": false,
+    "message": {},
+    "violations": [
+      "exactly one field is required"
+    ]
+  },
+  {
+    "name": "auth-header-future-name-and-empty-prefix-retained",
+    "type": "trogonai.model_access.provider_management.v1alpha1.CredentialPresentation",
+    "valid": true,
+    "message": {
+      "apiKeyHeader": {
+        "name": "X-Example-Auth",
+        "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER",
+        "prefix": ""
+      }
+    }
+  },
+  {
+    "name": "auth-header-x-api-key",
+    "type": "trogonai.model_access.provider_management.v1alpha1.CredentialPresentation",
+    "valid": true,
+    "message": {
+      "apiKeyHeader": {
+        "name": "x-api-key",
+        "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER"
+      }
+    }
+  },
+  {
+    "name": "auth-header-x-goog-api-key",
+    "type": "trogonai.model_access.provider_management.v1alpha1.CredentialPresentation",
+    "valid": true,
+    "message": {
+      "apiKeyHeader": {
+        "name": "x-goog-api-key",
+        "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER"
+      }
+    }
+  },
+  {
+    "name": "auth-header-cf-aig-authorization",
+    "type": "trogonai.model_access.provider_management.v1alpha1.CredentialPresentation",
+    "valid": true,
+    "message": {
+      "apiKeyHeader": {
+        "name": "cf-aig-authorization",
+        "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER",
+        "prefix": "Bearer"
+      }
+    }
+  },
+  {
+    "name": "federation-anthropic-complete-target",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "federation": {
+        "issuerUrl": "http://issuer.example.invalid",
+        "anthropic": {
+          "federationRuleId": "rule-example",
+          "organizationId": "organization-example",
+          "serviceAccountId": "service-account-example",
+          "workspaceId": "workspace-example"
+        }
+      }
+    }
+  },
+  {
+    "name": "federation-anthropic-blank-target-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationConfiguration",
+    "valid": true,
+    "message": {
+      "issuerUrl": "",
+      "anthropic": {
+        "federationRuleId": "",
+        "organizationId": "",
+        "serviceAccountId": "",
+        "workspaceId": ""
+      }
+    }
+  },
+  {
+    "name": "federation-google-complete-authored-audience-url",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "valid": true,
+    "message": {
+      "federation": {
+        "issuerUrl": "https://issuer.example.invalid",
+        "google": {
+          "workloadIdentityProvider": "https://iam.googleapis.com/projects/100000000000/locations/global/workloadIdentityPools/example-pool/providers/example-provider",
+          "projectId": "example-project"
+        }
+      }
+    }
+  },
+  {
+    "name": "federation-google-resource-path-and-explicit-empty-project",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationConfiguration",
+    "valid": true,
+    "message": {
+      "issuerUrl": "https://issuer.example.invalid",
+      "google": {
+        "workloadIdentityProvider": "projects/100000000000/locations/global/workloadIdentityPools/example-pool/providers/example-provider",
+        "projectId": ""
+      }
+    }
+  },
+  {
+    "name": "federation-target-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationConfiguration",
+    "valid": false,
+    "message": {},
+    "violations": [
+      "exactly one field is required"
+    ]
+  },
+  {
+    "name": "federation-issuer-query-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationConfiguration",
+    "valid": false,
+    "message": {
+      "issuerUrl": "https://issuer.example.invalid?key=reference",
+      "google": {}
+    },
+    "violations": [
+      "does not match regex pattern"
+    ]
+  },
+  {
+    "name": "federation-public-condition-exact-text",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderPublicCondition",
+    "valid": true,
+    "message": {
+      "expression": "assertion.tailnet == \"example.invalid\"\n&& assertion.sub.startsWith(\"user:\")",
+      "environment": "PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION",
+      "environmentVersion": "example-environment-v1"
+    }
+  },
+  {
+    "name": "federation-public-condition-empty-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderPublicCondition",
+    "valid": false,
+    "message": {
+      "expression": "",
+      "environment": "PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION",
+      "environmentVersion": "example-environment-v1"
+    },
+    "violations": [
+      "at least 1"
+    ]
+  },
+  {
+    "name": "federation-condition-environment-unknown",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderPublicCondition",
+    "valid": false,
+    "message": {
+      "expression": "assertion.tailnet == \"example.invalid\"\n&& assertion.sub.startsWith(\"user:\")",
+      "environment": 999,
+      "environmentVersion": "example-environment-v1"
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "federation-google-public-setup-projection",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationSetup",
+    "valid": true,
+    "message": {
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "configuration": {
+        "issuerUrl": "https://issuer.example.invalid",
+        "google": {
+          "workloadIdentityProvider": "https://iam.googleapis.com/projects/100000000000/locations/global/workloadIdentityPools/example-pool/providers/example-provider",
+          "projectId": "example-project"
+        }
+      },
+      "claimMappings": [
+        {
+          "targetAttribute": "google.subject",
+          "expression": {
+            "expression": "assertion.sub",
+            "environment": "PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION"
+          }
+        },
+        {
+          "targetAttribute": "attribute.tailnet",
+          "expression": {
+            "expression": "assertion.tailnet",
+            "environment": "PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION"
+          }
+        }
+      ],
+      "condition": {
+        "expression": "assertion.tailnet == \"example.invalid\"\n&& assertion.sub.startsWith(\"user:\")",
+        "environment": "PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION",
+        "environmentVersion": "example-environment-v1"
+      },
+      "publicKeys": {
+        "artifactRef": {
+          "artifactId": "public-keys-example",
+          "artifactDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          }
+        },
+        "keys": [
+          {
+            "keyId": "public-key-example",
+            "keyType": "OKP",
+            "algorithm": "EdDSA",
+            "publicKeyUse": "sig"
+          }
+        ]
+      },
+      "keyPublication": "PROVIDER_JWKS_PUBLICATION_UPLOAD_TO_PROVIDER",
+      "principal": {
+        "principalSetUri": "principalSet://iam.googleapis.com/projects/100000000000/locations/global/workloadIdentityPools/example-pool/attribute.tailnet/example.invalid",
+        "roleIds": [
+          "roles/aiplatform.user"
+        ]
+      },
+      "instructions": [
+        {
+          "kind": "PROVIDER_FEDERATION_SETUP_STEP_KIND_CONFIGURE_ISSUER",
+          "guidance": "Configure the exact issuer value."
+        },
+        {
+          "kind": "PROVIDER_FEDERATION_SETUP_STEP_KIND_ROTATE_PUBLIC_KEYS",
+          "guidance": "Publish the replacement public key set after adding a signing key."
+        }
+      ]
+    }
+  },
+  {
+    "name": "federation-anthropic-inline-public-jwks-projection",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationSetup",
+    "valid": true,
+    "message": {
+      "configuration": {
+        "issuerUrl": "http://issuer.example.invalid",
+        "anthropic": {
+          "federationRuleId": "rule-example",
+          "organizationId": "organization-example",
+          "serviceAccountId": "service-account-example",
+          "workspaceId": "workspace-example"
+        }
+      },
+      "condition": {
+        "expression": "claims.tailnet == \"example.invalid\"\n&& claims.sub.startsWith(\"tags:\")",
+        "environment": "PROVIDER_CONDITION_ENVIRONMENT_ANTHROPIC_CLAIMS"
+      },
+      "publicKeys": {
+        "inlineJwks": {
+          "jwksJson": "eyJrZXlzIjpbXX0="
+        }
+      },
+      "keyPublication": "PROVIDER_JWKS_PUBLICATION_INLINE_TO_PROVIDER",
+      "instructions": [
+        {
+          "kind": "PROVIDER_FEDERATION_SETUP_STEP_KIND_PUBLISH_PUBLIC_KEYS",
+          "guidance": "New public keys may require propagation time."
+        }
+      ]
+    }
+  },
+  {
+    "name": "federation-jwks-source-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderPublicJwks",
+    "valid": false,
+    "message": {},
+    "violations": [
+      "exactly one field is required"
+    ]
+  },
+  {
+    "name": "federation-duplicate-claim-target-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationSetup",
+    "valid": false,
+    "message": {
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "configuration": {
+        "issuerUrl": "https://issuer.example.invalid",
+        "google": {
+          "workloadIdentityProvider": "https://iam.googleapis.com/projects/100000000000/locations/global/workloadIdentityPools/example-pool/providers/example-provider",
+          "projectId": "example-project"
+        }
+      },
+      "claimMappings": [
+        {
+          "targetAttribute": "google.subject",
+          "expression": {
+            "expression": "assertion.sub",
+            "environment": "PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION"
+          }
+        },
+        {
+          "targetAttribute": "google.subject",
+          "expression": {
+            "expression": "assertion.sub",
+            "environment": "PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION"
+          }
+        }
+      ],
+      "condition": {
+        "expression": "assertion.tailnet == \"example.invalid\"\n&& assertion.sub.startsWith(\"user:\")",
+        "environment": "PROVIDER_CONDITION_ENVIRONMENT_GOOGLE_ASSERTION",
+        "environmentVersion": "example-environment-v1"
+      },
+      "publicKeys": {
+        "artifactRef": {
+          "artifactId": "public-keys-example",
+          "artifactDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          }
+        },
+        "keys": [
+          {
+            "keyId": "public-key-example",
+            "keyType": "OKP",
+            "algorithm": "EdDSA",
+            "publicKeyUse": "sig"
+          }
+        ]
+      },
+      "keyPublication": "PROVIDER_JWKS_PUBLICATION_UPLOAD_TO_PROVIDER",
+      "principal": {
+        "principalSetUri": "principalSet://iam.googleapis.com/projects/100000000000/locations/global/workloadIdentityPools/example-pool/attribute.tailnet/example.invalid",
+        "roleIds": [
+          "roles/aiplatform.user"
+        ]
+      },
+      "instructions": [
+        {
+          "kind": "PROVIDER_FEDERATION_SETUP_STEP_KIND_CONFIGURE_ISSUER",
+          "guidance": "Configure the exact issuer value."
+        },
+        {
+          "kind": "PROVIDER_FEDERATION_SETUP_STEP_KIND_ROTATE_PUBLIC_KEYS",
+          "guidance": "Publish the replacement public key set after adding a signing key."
+        }
+      ]
+    },
+    "violations": [
+      "must be unique"
+    ]
+  },
+  {
+    "name": "federation-jwks-publication-unknown",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationSetup",
+    "valid": false,
+    "message": {
+      "keyPublication": 999
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "federation-principal-specific-subject",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationPrincipal",
+    "valid": true,
+    "message": {
+      "principalUri": "principal://iam.googleapis.com/projects/100000000000/locations/global/workloadIdentityPools/example-pool/subject/user:example",
+      "roleIds": [
+        "roles/aiplatform.user"
+      ]
+    }
+  },
+  {
+    "name": "federation-principal-selector-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationPrincipal",
+    "valid": false,
+    "message": {},
+    "violations": [
+      "exactly one field is required"
+    ]
+  },
+  {
+    "name": "federation-duplicate-role-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationPrincipal",
+    "valid": false,
+    "message": {
+      "principalUri": "principal:example",
+      "roleIds": [
+        "roles/aiplatform.user",
+        "roles/aiplatform.user"
+      ]
+    },
+    "violations": [
+      "unique"
+    ]
+  },
+  {
+    "name": "federation-empty-setup-instruction-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationSetupInstruction",
+    "valid": false,
+    "message": {
+      "kind": "PROVIDER_FEDERATION_SETUP_STEP_KIND_CONFIGURE_ISSUER",
+      "guidance": ""
+    },
+    "violations": [
+      "at least 1"
+    ]
+  }
+]

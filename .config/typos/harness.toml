@@ -1,0 +1,67 @@
+# Spell check for the coding agent harness sources, run by
+# `mise run github:workflows:ci-harness:typos`. Each exception below is a real
+# token (a format name, a fixture, a POSIX flag, or a snake_case possessive),
+# not a misspelling to correct.
+
+[files]
+extend-exclude = [
+    # Build output. wit-bindgen writes its bindings under target/, not into
+    # the source tree, so this is the generated-WIT exclusion as well.
+    "target/",
+]
+
+[default]
+extend-ignore-re = [
+    # Base64url JWT fixtures. `eyJodHRw...` decodes to "https://..." and the
+    # checker reads `Jod` out of the alphabet.
+    'eyJ[A-Za-z0-9_-]+',
+    # Opaque hex ids in stored-result handles, such as 1705079ba6e278c4.
+    '\b[0-9a-fA-F]{8,}\b',
+    # AppleScript pasteboard class `PNGf`: a PNG record, not the letters P and N.
+    'PNGf',
+    # Unicode general category "decimal number" inside a pattern fixture.
+    '\\p\{Nd\}',
+    # The approval placeholder is "and tell...". The cursor style paints the
+    # leading "a" on its own, so the assertion looks up the remainder.
+    'nd tell trogonai what to do next',
+    # `git clean -nd` is dry-run plus directories.
+    'git clean -nd',
+    # The queued draft is misspelled on purpose so the test can tell it from
+    # the replacement text "first draft".
+    'frist draft',
+    # The comment spells "pre-empted". The hyphen makes the checker see `empted`.
+    'pre-empted',
+    # Truncated number-words in a semantic-search fixture, not prose.
+    'elev twel thir four teen',
+    # A partial stdout chunk written to prove a mid-token flush.
+    'b"hel"',
+    # Base64 length-boundary vectors ("f", "fo", "foo") and a name split as "fo\ncus".
+    'b"fo"',
+    '"fo"',
+    'fo\\ncus',
+    # A 10-column screen cuts the navigation hint "full detail ..." to "full detai".
+    'full detai',
+]
+
+[default.extend-words]
+# Both "unparseable" and "unparsable" are English; the harness uses the first
+# in docs and identifiers alike.
+unparseable = "unparseable"
+# Core Audio Format, the container `click.caf` is stored in. Also the "caf"
+# prefix of café (`caf\u{e9}`) in quoting fixtures.
+caf = "caf"
+CAF = "CAF"
+# POSIX `S_IWOTH` (write permission for other), kept as the flag's own name.
+WOTH = "WOTH"
+# Local alias for `flate2::Compression`. "Flate" is the format's name.
+Flate = "Flate"
+# The bytes an edit of "aaa" -> "aa" replaced with "b" produces. A two-letter
+# result, not the word "by".
+ba = "ba"
+# IST is the Indian Standard Time zone abbreviation in time-zone fixtures.
+IST = "IST"
+# Snake_case cannot spell "child's", so test names drop the apostrophe.
+childs = "childs"
+directorys = "directorys"
+recoverys = "recoverys"
+repositorys = "repositorys"

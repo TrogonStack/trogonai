@@ -1,0 +1,33 @@
+package trogonstack:trogonai-invocation@0.1.0;
+
+/// Host-minted per-call context and exact effect authority. No constructor is
+/// exported to a guest. A future host adapter creates these resources only
+/// after validating identifiers, workspace admission, budgets, and policy.
+interface invocation-context {
+  use types.{
+    invocation-info,
+    capability-catalog,
+    tool-call-id,
+    tool-name,
+  };
+
+  resource invocation {
+    info: func() -> invocation-info;
+    /// A frozen declared/granted/available snapshot. Its generation must be
+    /// revalidated before an effect because revocation makes it stale.
+    capabilities: func() -> capability-catalog;
+    cancelled: func() -> bool;
+    request-cancel: func();
+  }
+
+  /// Proof that the host completed schema validation, target resolution, tool
+  /// availability, permission review, prepared-change validation, and any
+  /// command-specific admission required for this exact call. It is single-use
+  /// and cannot be constructed from a call id, tool name, or JSON argument.
+  resource tool-authority {
+    call: func() -> tool-call-id;
+    tool: func() -> tool-name;
+    generation: func() -> u64;
+    valid: func() -> bool;
+  }
+}

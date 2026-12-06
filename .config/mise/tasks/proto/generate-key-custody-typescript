@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Generate TypeScript key custody bindings from a clean output set"
+set -euo pipefail
+
+source "$MISE_PROJECT_ROOT/.config/mise/lib/proto-typescript.sh"
+proto_generate_key_custody_typescript buf

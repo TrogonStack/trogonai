@@ -1,0 +1,344 @@
+use std::time::Duration;
+
+use futures_executor::block_on;
+use trogonai_harness_host::memory::{FixedClock, FixedTimer};
+use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
+use trogonai_harness_host::trace::Tracer;
+use trogonai_harness_host::{CancelToken, Clock, Entropy, Mode as FileMode, Timer};
+use trogonai_harness_types::config::ReasoningEffort;
+use trogonai_harness_types::{ModelId, Profile, UnixMillis};
+
+use crate::durable_state::{DurableSessionPreferences, DurableSessionState};
+use crate::latest_publish::HeldCommitWait;
+use crate::layout::WorkspaceRoot;
+use crate::log::{AuthorityResolutionError, Options};
+use crate::log_markers::AUTHORITY_INTENT_FILE;
+use crate::migration::MigrationSettings;
+use crate::root::SessionsRoot;
+use crate::start::start_writable_session;
+
+use super::*;
+
+const ONE: &str = "0123456789abcdef0123456789abcdef";
+const TWO: &str = "fedcba9876543210fedcba9876543210";
+
+struct NoEntropy;
+
+impl Entropy for NoEntropy {
+    fn fill(&self, bytes: &mut [u8]) {
+        bytes.fill(7);
+    }
+}
+
+#[derive(Debug)]
+struct Settings;
+
+#[async_trait::async_trait]
+impl MigrationSettings for Settings {
+    async fn for_workspace(&self, _workspace_root: &WorkspaceRoot) -> DurableSessionPreferences {
+        preferences()
+    }
+}
+
+struct Harness {
+    clock: Arc<dyn Clock>,
+    timer: Arc<dyn Timer>,
+    entropy: NoEntropy,
+    cancel: CancelToken,
+    tracer: Arc<Tracer>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let clock = FixedClock::new();
+        let timer = FixedTimer::on(clock.clone());
+        Self {
+            clock: Arc::new(clock),
+            timer: Arc::new(timer),
+            entropy: NoEntropy,
+            cancel: CancelToken::new(),
+            tracer: Arc::new(Tracer::disabled()),
+        }
+    }
+
+    fn host(&self) -> SessionHost<'_> {
+        SessionHost {
+            clock: &self.clock,
+            timer: self.timer.as_ref(),
+            entropy: &self.entropy,
+            cancel: &self.cancel,
+            tracer: &self.tracer,
+        }
+    }
+
+    fn wait(&self) -> HeldCommitWait {
+        HeldCommitWait {
+            within: Duration::from_millis(2000),
+            clock: Arc::clone(&self.clock),
+            timer: Arc::clone(&self.timer),
+            cancel: self.cancel.clone(),
+        }
+    }
+}
+
+fn preferences() -> DurableSessionPreferences {
+    DurableSessionPreferences {
+        provider: None,
+        service_tier: trogonai_harness_types::service_tier::ServiceTierPreference::Off,
+        model: ModelId::new("r-model").expect("a model name"),
+        effort: ReasoningEffort::Auto,
+        fast_mode: false,
+    }
+}
+
+fn workspace() -> WorkspaceRoot {
+    WorkspaceRoot::new("/projects/trogonai").expect("an absolute root")
+}
+
+fn session_id(id: &str) -> SessionId {
+    SessionId::new(id).expect("a session id")
+}
+
+fn state(id: &str) -> DurableSessionState {
+    DurableSessionState::new(session_id(id), workspace(), UnixMillis::new(100), preferences())
+}
+
+fn home() -> (Arc<MemoryPrivateDir>, Arc<MemoryPrivateDir>) {
+    let home = MemoryPrivateDir::with_mode(FileMode::PRIVATE_DIR);
+    let sessions = home
+        .put_dir(Profile::DIR_NAME, FileMode::PRIVATE_DIR)
+        .put_dir(Profile::SESSIONS_DIR, FileMode::PRIVATE_DIR);
+    (home, sessions)
+}
+
+fn store_over(home: &Arc<MemoryPrivateDir>) -> SessionStore {
+    let root = block_on(SessionsRoot::from_home(home.as_ref(), "/home/ada", OpenMode::Writable))
+        .expect("a root under a fresh home");
+    SessionStore::new(root, workspace(), Arc::new(Settings))
+}
+
+fn findings(store: &SessionStore, harness: &Harness) -> Vec<DoctorIssueKind> {
+    report_of(store, harness, None)
+        .diagnostics
+        .into_iter()
+        .map(|diagnostic| diagnostic.kind)
+        .collect()
+}
+
+fn report_of(store: &SessionStore, harness: &Harness, limit: Option<usize>) -> DoctorInspectionResult {
+    let host = harness.host();
+    let inspection = Inspection {
+        options: DoctorInspectionOptions::default(),
+        host: &host,
+    };
+    block_on(inspect(store, &inspection, limit))
+}
+
+fn started(store: &SessionStore, harness: &Harness, id: &str) {
+    let session = block_on(start_writable_session(
+        store,
+        state(id),
+        &Options::default(),
+        harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a fresh session");
+    drop(session);
+}
+
+#[test]
+fn a_store_with_nowhere_to_keep_sessions_has_nothing_to_report() {
+    let store = SessionStore::new(SessionsRoot::absent("/home/ada"), workspace(), Arc::new(Settings));
+    let harness = Harness::new();
+
+    let report = report_of(&store, &harness, None);
+
+    assert_eq!(report, DoctorInspectionResult::default());
+}
+
+#[test]
+fn a_session_nobody_has_touched_since_it_was_started_is_sound() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+
+    let report = report_of(&store, &harness, None);
+
+    assert_eq!(report.diagnostics, Vec::new());
+    assert_eq!(report.inspected_count, 1);
+    assert!(!report.truncated);
+}
+
+#[test]
+fn a_directory_that_says_nothing_at_all_names_no_owner() {
+    let (home, sessions) = home();
+    sessions.put_dir("s1", FileMode::PRIVATE_DIR);
+    let store = store_over(&home);
+    let harness = Harness::new();
+
+    assert_eq!(findings(&store, &harness), vec![DoctorIssueKind::MissingAuthority]);
+}
+
+#[test]
+fn a_log_prepared_before_an_owner_was_written_is_a_creation_that_stopped() {
+    let (home, sessions) = home();
+    sessions
+        .put_dir("s1", FileMode::PRIVATE_DIR)
+        .put_file(EVENTS_FILE, "", FileMode::PRIVATE_FILE);
+    let store = store_over(&home);
+    let harness = Harness::new();
+
+    assert_eq!(
+        findings(&store, &harness),
+        vec![DoctorIssueKind::AuthorityLessCreationOrphan]
+    );
+}
+
+#[test]
+fn a_fence_still_standing_is_a_handover_that_did_not_finish() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    let session_dir = block_on(store.open_session_dir(&session_id("s1"))).expect("the session that was just started");
+    drop(session_dir);
+    sessions.put_dir("s1", FileMode::PRIVATE_DIR).put_file(
+        AUTHORITY_INTENT_FILE,
+        r#"{"schema_version":1}"#,
+        FileMode::PRIVATE_FILE,
+    );
+
+    assert_eq!(
+        findings(&store, &harness),
+        vec![DoctorIssueKind::InvalidAuthorityTransition]
+    );
+}
+
+#[test]
+fn a_handover_written_down_and_not_finished_is_still_in_flight() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    sessions.put_dir("s1", FileMode::PRIVATE_DIR).put_file(
+            AUTHORITY_INTENT_FILE,
+            format!(
+                r#"{{"schema_version":1,"session_id":"s1","operation_id":"{TWO}","kind":"session_create","authority_id":"{ONE}","prior":null,"proposed":{{"storage_format":"event_log_v1","log_generation":"{ONE}","through_seq":3,"through_event_id":"{TWO}","through_event_log_bytes":512}}}}"#
+            ),
+            FileMode::PRIVATE_FILE,
+        );
+
+    assert_eq!(
+        findings(&store, &harness),
+        vec![DoctorIssueKind::AuthorityTransitionPending]
+    );
+}
+
+#[test]
+fn an_owner_that_names_another_session_owns_nothing_here() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    started(&store, &harness, "s2");
+    let stolen = block_on(async {
+        let dir = store
+            .open_session_dir(&session_id("s2"))
+            .await
+            .expect("the second session");
+        read_optional_session_file(dir.as_ref(), "authority.json", 16 * 1024)
+            .await
+            .expect("a marker that reads")
+            .expect("a marker")
+    });
+    sessions
+        .put_dir("s1", FileMode::PRIVATE_DIR)
+        .put_file("authority.json", stolen, FileMode::PRIVATE_FILE);
+
+    let kinds = findings(&store, &harness);
+
+    assert!(kinds.contains(&DoctorIssueKind::InvalidAuthority));
+}
+
+#[test]
+fn a_walk_that_stops_early_says_that_it_stopped() {
+    let (home, sessions) = home();
+    sessions.put_dir("s1", FileMode::PRIVATE_DIR);
+    sessions.put_dir("s2", FileMode::PRIVATE_DIR);
+    let store = store_over(&home);
+    let harness = Harness::new();
+
+    let report = report_of(&store, &harness, Some(1));
+
+    assert_eq!(report.inspected_count, 1);
+    assert!(report.truncated);
+    assert_eq!(report.diagnostics.len(), 1);
+}
+
+#[test]
+fn what_a_project_points_at_is_not_itself_a_session() {
+    let (home, sessions) = home();
+    sessions.put_dir(LATEST_SESSIONS_DIR, FileMode::PRIVATE_DIR);
+    let store = store_over(&home);
+    let harness = Harness::new();
+
+    let report = report_of(&store, &harness, None);
+
+    assert_eq!(report.inspected_count, 0);
+    assert_eq!(report.diagnostics, Vec::new());
+}
+
+#[test]
+fn a_session_the_report_named_is_swept_when_it_is_asked_to_be() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+
+    let swept =
+        block_on(cleanup_for_doctor(store.root(), &session_id("s1"), &harness.host())).expect("the session swept");
+
+    assert_eq!(swept.removed, 0);
+    assert_eq!(swept.report_only, 0);
+}
+
+#[test]
+fn a_session_whose_handover_is_still_in_flight_is_left_for_whoever_asked_for_it() {
+    let (home, sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    sessions.put_dir("s1", FileMode::PRIVATE_DIR).put_file(
+            AUTHORITY_INTENT_FILE,
+            format!(
+                r#"{{"schema_version":1,"session_id":"s1","operation_id":"{TWO}","kind":"session_create","authority_id":"{ONE}","prior":null,"proposed":{{"storage_format":"event_log_v1","log_generation":"{ONE}","through_seq":3,"through_event_id":"{TWO}","through_event_log_bytes":512}}}}"#
+            ),
+            FileMode::PRIVATE_FILE,
+        );
+
+    let refused = block_on(cleanup_for_doctor(store.root(), &session_id("s1"), &harness.host()));
+
+    assert!(matches!(
+        refused,
+        Err(CleanupForDoctorError::Resume(SessionResumeError::Authority(
+            AuthorityResolutionError::BoundaryUnavailable
+        )))
+    ));
+}
+
+#[test]
+fn a_name_no_session_answers_to_has_nothing_to_sweep() {
+    let (home, _sessions) = home();
+    let store = store_over(&home);
+    let harness = Harness::new();
+
+    let refused = block_on(cleanup_for_doctor(store.root(), &session_id("nobody"), &harness.host()));
+
+    assert!(matches!(
+        refused,
+        Err(CleanupForDoctorError::Resume(SessionResumeError::Open(
+            SessionOpenError::NotFound
+        )))
+    ));
+}

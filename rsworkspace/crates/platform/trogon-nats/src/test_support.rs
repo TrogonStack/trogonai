@@ -1,0 +1,459 @@
+//! Shared NATS infrastructure for integration tests.
+
+mod configured_fixture;
+mod configured_fixture_startup_error;
+mod configured_fixture_startup_stage_error;
+mod tls_cluster;
+
+pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
+pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
+pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
+
+pub use tls_cluster::TlsJetStreamCluster;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use async_nats::jetstream;
+use rcgen::{
+    BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+};
+use tempfile::TempDir;
+use testcontainers_modules::nats::{Nats, NatsServerCmd};
+use testcontainers_modules::testcontainers::{
+    ContainerAsync, ContainerRequest, ImageExt, core::IntoContainerPort, runners::AsyncRunner,
+};
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpStream;
+use trogon_std::env::SystemEnv;
+
+use crate::auth::{NatsAuth, NatsConfig};
+use crate::connect::build_options;
+use crate::telemetry::fixture_diagnostics::FixtureDiagnostics;
+use crate::tls::NatsTls;
+
+const NATS_IMAGE_TAG: &str = "2.14.2-alpine";
+const ATOMIC_BATCH_NATS_IMAGE_TAG: &str = "2.14.2";
+const NATS_CLIENT_PORT: u16 = 4222;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const READY_TIMEOUT: Duration = Duration::from_secs(15);
+const READY_POLL: Duration = Duration::from_millis(50);
+const GREETING: &[u8; 5] = b"INFO ";
+const SERVER_NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
+const SERVER_CERT: &str = "/tls/server-cert.pem";
+const SERVER_KEY: &str = "/tls/server-key.pem";
+const SERVER_CLIENT_CA: &str = "/tls/client-ca.pem";
+const CA_FILE: &str = "ca.pem";
+const CLIENT_CERT_FILE: &str = "client-cert.pem";
+const CLIENT_KEY_FILE: &str = "client-key.pem";
+
+fn image(command: impl IntoIterator<Item = impl Into<String>>) -> ContainerRequest<Nats> {
+    Nats::default().with_tag(NATS_IMAGE_TAG).with_cmd(command)
+}
+
+/// The pinned NATS image, started and reachable, without saying which server
+/// features the test needs. Every public server wraps one of these so the
+/// image tag, the published port, and the connect timeout are decided once.
+struct TestServer {
+    container: ContainerAsync<Nats>,
+    address: String,
+    diagnostics: Option<FixtureDiagnostics>,
+    admin_auth: NatsAuth,
+    configured: Option<configured_fixture::ConfiguredFixture>,
+}
+
+impl TestServer {
+    async fn start(request: ContainerRequest<Nats>) -> Self {
+        let diagnostics = FixtureDiagnostics::for_request(&request);
+        let container = match &diagnostics {
+            Some(diagnostics) => diagnostics.start(request).await,
+            None => request.start().await.expect("start NATS testcontainer"),
+        };
+        let host = container.get_host().await.expect("get NATS testcontainer host");
+        let port = container
+            .get_host_port_ipv4(NATS_CLIENT_PORT)
+            .await
+            .expect("get NATS testcontainer port");
+        let address = format!("{host}:{port}");
+        wait_until_greeted(&address).await;
+
+        Self {
+            container,
+            address,
+            diagnostics,
+            admin_auth: NatsAuth::None,
+            configured: None,
+        }
+    }
+
+    async fn client(&self) -> async_nats::Client {
+        let config = NatsConfig::new(vec![self.address.clone()], self.admin_auth.clone()).with_tls(NatsTls::Disabled);
+        build_options(&config, &SystemEnv)
+            .await
+            .expect("build NATS testcontainer client options")
+            .connection_timeout(CONNECT_TIMEOUT)
+            .connect(&self.address)
+            .await
+            .expect("connect to NATS testcontainer")
+    }
+}
+
+/// Docker can publish the port before its forwarder reaches the server, so a
+/// client that connects right after start can be refused. A NATS server greets
+/// every connection with `INFO` before TLS or authentication, so the greeting
+/// proves readiness for every fixture without knowing what the server enforces.
+async fn wait_until_greeted(address: &str) {
+    tokio::time::timeout(READY_TIMEOUT, async {
+        while !greets(address).await {
+            tokio::time::sleep(READY_POLL).await;
+        }
+    })
+    .await
+    .expect("NATS testcontainer greets clients");
+}
+
+async fn greets(address: &str) -> bool {
+    let greeting = async {
+        let mut stream = TcpStream::connect(address).await.ok()?;
+        let mut greeting = [0; GREETING.len()];
+        stream.read_exact(&mut greeting).await.ok()?;
+        Some(greeting)
+    };
+    matches!(tokio::time::timeout(CONNECT_TIMEOUT, greeting).await, Ok(Some(greeting)) if &greeting == GREETING)
+}
+
+/// An isolated NATS server with JetStream enabled.
+pub struct JetStreamTestServer(TestServer);
+
+impl JetStreamTestServer {
+    /// Requires a fresh process, its first testcontainers use, and an explicit local Unix Docker socket.
+    pub async fn start_configured(
+        configuration: &str,
+        environment: Vec<(String, trogon_std::secret_string::SecretString)>,
+        admin_auth: NatsAuth,
+        fixture_name: &str,
+    ) -> Result<Self, ConfiguredFixtureError> {
+        configured_fixture::start(configuration, environment, admin_auth, fixture_name)
+            .await
+            .map(Self)
+    }
+
+    pub async fn configured_ownership(&self) -> Result<Option<ConfiguredFixtureOwnership>, ConfiguredFixtureError> {
+        match &self.0.configured {
+            Some(configured) => configured_fixture::ownership(&self.0.container, configured)
+                .await
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// The mapped host and port for clients that manage their own connections.
+    /// The server does not speak TLS, so a configuration that connects here
+    /// has to disable it.
+    pub fn address(&self) -> &str {
+        &self.0.address
+    }
+
+    /// Starts the pinned NATS image and waits until it accepts client connections.
+    pub async fn start() -> Self {
+        Self(TestServer::start(image(&NatsServerCmd::default().with_jetstream())).await)
+    }
+
+    /// Starts an isolated server that supports guarded atomic event batches.
+    pub async fn start_with_atomic_batches() -> Self {
+        let request = Nats::default()
+            .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+            .with_cmd(&NatsServerCmd::default().with_jetstream());
+        Self(TestServer::start(request).await)
+    }
+
+    /// Starts the isolated server on an existing Docker network.
+    pub async fn start_on_network(network: &str) -> Self {
+        Self(TestServer::start(image(&NatsServerCmd::default().with_jetstream()).with_network(network)).await)
+    }
+
+    /// Connects to the isolated server and returns its JetStream context.
+    pub async fn jetstream(&self) -> jetstream::Context {
+        jetstream::new(self.client().await)
+    }
+
+    /// A raw connection to the isolated server, for tests that need a context
+    /// built some other way (a non-default API prefix, a domain).
+    pub async fn client(&self) -> async_nats::Client {
+        self.0.client().await
+    }
+
+    /// Collects bounded, selected evidence from this plain fixture before it is dropped.
+    pub async fn failure_diagnostics(&self) -> String {
+        self.0
+            .diagnostics
+            .as_ref()
+            .expect("plain JetStream fixture diagnostics")
+            .capture(&self.0.container)
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// An isolated NATS server with only core NATS, for bindings that live on
+/// request/reply and NATS Services rather than on streams.
+///
+/// JetStream is left off deliberately: a test that never opens a stream should
+/// not be able to pass by accidentally depending on one.
+pub struct CoreTestServer(TestServer);
+
+impl CoreTestServer {
+    /// Starts the pinned NATS image and waits until it accepts client connections.
+    pub async fn start() -> Self {
+        Self(TestServer::start(image(&NatsServerCmd::default())).await)
+    }
+
+    /// Starts an isolated server with account and permission boundaries supplied by the test.
+    pub async fn start_with_config(config: &str) -> Self {
+        Self(
+            TestServer::start(
+                image(["--config", "/etc/nats/test.conf"])
+                    .with_copy_to("/etc/nats/test.conf", config.as_bytes().to_vec()),
+            )
+            .await,
+        )
+    }
+
+    /// Starts the pinned NATS image so it turns away every client that does not
+    /// present `token`.
+    pub async fn start_requiring_token(token: &str) -> Self {
+        Self(TestServer::start(image(["--auth", token])).await)
+    }
+
+    /// The `host:port` this server is reachable on, for tests that connect
+    /// through their own configuration rather than a raw client. The server
+    /// does not speak TLS, so that configuration has to disable it.
+    pub fn address(&self) -> &str {
+        &self.0.address
+    }
+}
+
+/// A NATS server that a test can stop and start again, to see what its
+/// clients do while the server is gone and after it is back.
+///
+/// The server is published on a host port chosen once, so it comes back on the
+/// same address and clients reconnect on their own, as they would to a
+/// restarted production server.
+pub struct RestartableTestServer(TestServer);
+
+impl RestartableTestServer {
+    /// Starts the pinned NATS image and waits until it accepts client connections.
+    pub async fn start() -> Self {
+        Self::start_with(NatsServerCmd::default()).await
+    }
+
+    /// Starts the pinned NATS image with JetStream on. Its store lives in the
+    /// container, so what the streams held is still there after
+    /// [`Self::restart`], as on a production server that restarted.
+    pub async fn start_with_jetstream() -> Self {
+        Self::start_with(NatsServerCmd::default().with_jetstream()).await
+    }
+
+    async fn start_with(command: NatsServerCmd) -> Self {
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|listener| listener.local_addr())
+            .expect("pick a free host port")
+            .port();
+        Self(TestServer::start(image(&command).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await)
+    }
+
+    /// The `host:port` this server is reachable on, across restarts.
+    pub fn address(&self) -> &str {
+        &self.0.address
+    }
+
+    /// Stops the server at once; its clients see the connection drop.
+    pub async fn stop(&self) {
+        self.0
+            .container
+            .stop_with_timeout(Some(0))
+            .await
+            .expect("stop NATS testcontainer");
+    }
+
+    /// Starts the stopped server again and waits until it accepts client
+    /// connections. Clients still have to reconnect, on their own schedule.
+    pub async fn restart(&self) {
+        self.0.container.start().await.expect("restart NATS testcontainer");
+        wait_until_greeted(&self.0.address).await;
+    }
+}
+
+/// A certificate and its private key, PEM encoded.
+struct IssuedCertificate {
+    cert: String,
+    key: String,
+}
+
+impl IssuedCertificate {
+    fn signed_by(mut params: CertificateParams, common_name: &str, ca: &Issuer<'_, KeyPair>) -> Self {
+        params.distinguished_name.push(DnType::CommonName, common_name);
+        let key = KeyPair::generate().expect("generate a test key");
+        let cert = params.signed_by(&key, ca).expect("issue a test certificate");
+
+        Self {
+            cert: cert.pem(),
+            key: key.serialize_pem(),
+        }
+    }
+}
+
+/// A CA generated for one server, with the certificates it issued to that
+/// server and to a client, so no key outlives the test that made it.
+struct TestCertificates {
+    ca: String,
+    server: IssuedCertificate,
+    client: IssuedCertificate,
+}
+
+impl TestCertificates {
+    fn generate() -> Self {
+        let mut ca = CertificateParams::default();
+        ca.distinguished_name.push(DnType::CommonName, "trogon-nats test CA");
+        ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate().expect("generate the test CA key"))
+            .expect("self-sign the test CA");
+
+        let mut server = CertificateParams::new(SERVER_NAMES.map(String::from)).expect("name the test server");
+        server.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        let mut client = CertificateParams::default();
+        client.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+
+        Self {
+            ca: ca.pem(),
+            server: IssuedCertificate::signed_by(server, "trogon-nats test server", &ca),
+            client: IssuedCertificate::signed_by(client, "trogon-nats test client", &ca),
+        }
+    }
+}
+
+/// Whether a [`TlsTestServer`] asks clients for a certificate.
+#[derive(Clone, Copy)]
+enum ClientCertificates {
+    NotRequested,
+    Required,
+}
+
+impl ClientCertificates {
+    fn server_flags(self) -> &'static [&'static str] {
+        match self {
+            Self::NotRequested => &["--tls"],
+            Self::Required => &["--tlsverify", "--tlscacert", SERVER_CLIENT_CA],
+        }
+    }
+}
+
+/// An isolated NATS server that only accepts TLS, with a CA generated
+/// for it alone.
+///
+/// The CA and a client certificate it issued are written to a temporary
+/// directory that lives as long as the server, so a test points `NATS_CA`,
+/// `NATS_CERT`, and `NATS_KEY` at files the way a deployment does.
+pub struct TlsTestServer {
+    server: TestServer,
+    files: TempDir,
+}
+
+impl TlsTestServer {
+    /// Starts a server that proves its identity to clients but asks none of
+    /// them for a certificate.
+    pub async fn start() -> Self {
+        Self::start_with(ClientCertificates::NotRequested, &[]).await
+    }
+
+    /// Starts a server that turns away every client without a certificate
+    /// issued by its CA.
+    pub async fn start_verifying_clients() -> Self {
+        Self::start_with(ClientCertificates::Required, &[]).await
+    }
+
+    /// Starts JetStream behind the same verified-client TLS boundary.
+    pub async fn start_jetstream_verifying_clients() -> Self {
+        Self::start_with(ClientCertificates::Required, &["--jetstream"]).await
+    }
+
+    async fn start_with(clients: ClientCertificates, extra_flags: &[&str]) -> Self {
+        Self::start_configured(clients, extra_flags, None).await
+    }
+
+    /// Test-only configuration for authenticated atomic JetStream fixtures. TLS remains mandatory.
+    pub async fn start_with_configuration(configuration: &str) -> Self {
+        Self::start_configured(ClientCertificates::NotRequested, &[], Some(configuration)).await
+    }
+
+    pub async fn connect_options(
+        &self,
+        auth: crate::NatsAuth,
+    ) -> Result<async_nats::ConnectOptions, crate::ConnectError> {
+        trogon_std::tls::install_default_crypto_provider();
+        let config = NatsConfig::new(vec![self.address().to_owned()], auth).with_tls(NatsTls::Enabled {
+            ca: Some(crate::Location::Path(self.ca())),
+            client_cert: None,
+        });
+        build_options(&config, &SystemEnv).await
+    }
+
+    async fn start_configured(clients: ClientCertificates, extra_flags: &[&str], configuration: Option<&str>) -> Self {
+        let certificates = TestCertificates::generate();
+        let files = tempfile::tempdir().expect("create a directory for TLS test files");
+        for (name, pem) in [
+            (CA_FILE, &certificates.ca),
+            (CLIENT_CERT_FILE, &certificates.client.cert),
+            (CLIENT_KEY_FILE, &certificates.client.key),
+        ] {
+            std::fs::write(files.path().join(name), pem).expect("write a TLS test file");
+        }
+
+        let mut command = vec!["--tlscert", SERVER_CERT, "--tlskey", SERVER_KEY];
+        command.extend(clients.server_flags());
+        command.extend(extra_flags.iter().copied());
+        let request = match configuration {
+            None => image(command),
+            Some(configuration) => {
+                let configuration =
+                    format!("{configuration}\ntls {{cert_file: \"{SERVER_CERT}\", key_file: \"{SERVER_KEY}\"}}\n");
+                Nats::default()
+                    .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+                    .with_cmd(["--config", "/tls/server.conf"])
+                    .with_copy_to("/tls/server.conf", configuration.into_bytes())
+            }
+        };
+        let request = request
+            .with_copy_to(SERVER_CERT, certificates.server.cert.into_bytes())
+            .with_copy_to(SERVER_KEY, certificates.server.key.into_bytes())
+            .with_copy_to(SERVER_CLIENT_CA, certificates.ca.into_bytes());
+
+        Self {
+            server: TestServer::start(request).await,
+            files,
+        }
+    }
+
+    /// The `host:port` this server is reachable on. Its certificate names
+    /// `localhost` and the loopback addresses.
+    pub fn address(&self) -> &str {
+        &self.server.address
+    }
+
+    /// The CA that issued the server and client certificates, for `NATS_CA`.
+    pub fn ca(&self) -> PathBuf {
+        self.files.path().join(CA_FILE)
+    }
+
+    /// A client certificate the CA issued, for `NATS_CERT`.
+    pub fn client_cert(&self) -> PathBuf {
+        self.files.path().join(CLIENT_CERT_FILE)
+    }
+
+    /// The private key of [`client_cert`](Self::client_cert), for `NATS_KEY`.
+    pub fn client_key(&self) -> PathBuf {
+        self.files.path().join(CLIENT_KEY_FILE)
+    }
+}

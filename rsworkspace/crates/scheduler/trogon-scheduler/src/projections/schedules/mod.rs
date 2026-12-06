@@ -1,0 +1,704 @@
+use std::collections::{BTreeMap, HashSet};
+
+use async_nats::jetstream::{
+    self,
+    consumer::{DeliverPolicy, ReplayPolicy, pull},
+    kv,
+};
+use buffa::MessageField;
+use futures::StreamExt;
+use trogon_decider_nats::record_stream_message;
+use trogon_decider_runtime::{Event, EventData, EventDecode, StreamEvent, StreamPosition};
+use trogon_nats::jetstream::{
+    JetStreamCreateKeyValue, JetStreamGetKeyValue, JetStreamGetStream, JetStreamKeyValueDeleteExpectRevision,
+    JetStreamKvKeys,
+};
+
+use crate::kv::open_events_stream;
+use crate::{
+    ScheduleEventCase,
+    commands::domain::ScheduleId,
+    constants::{EVENTS_SUBJECT_PATTERN, EVENTS_SUBJECT_PREFIX, SCHEDULES_CHECKPOINT_KEY},
+    error::SchedulerError,
+    projections_v1, v1,
+};
+
+use super::ordered_event_consumer::OrderedEventConsumer;
+use applied_schedule::AppliedSchedule;
+use storage::get_or_create_schedules_bucket;
+
+mod applied_schedule;
+
+/// The read model's KV storage contract (bucket, key scheme, checkpoint key),
+/// owned by the projection that defines that layout.
+pub(crate) mod storage;
+
+// The schedules read-model projection: it folds the schedule event stream
+// (`v1` event protos) directly into the stored KV view (`projections_v1::ScheduleProjection`
+// protos). It deals only in protobuf — event proto in, KV proto out — and has no
+// dependency on the read-model value objects or the query side. Decoding the
+// stored proto back into the read model that callers see lives in `crate::queries`.
+
+/// A change to apply to the KV bucket for a single schedule.
+#[derive(Clone, PartialEq)]
+pub(crate) enum ProjectionChange {
+    Upsert(Box<projections_v1::ScheduleProjection>),
+    Delete(String),
+}
+
+/// The folded state of one schedule stream.
+#[derive(Clone, PartialEq)]
+pub(crate) enum ScheduleStreamState {
+    Initial,
+    Present(Box<projections_v1::ScheduleProjection>),
+    Deleted(String),
+}
+
+impl std::fmt::Debug for ScheduleStreamState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Initial => write!(f, "Initial"),
+            Self::Present(view) => write!(f, "Present({})", view.schedule_id),
+            Self::Deleted(id) => write!(f, "Deleted({id})"),
+        }
+    }
+}
+
+impl std::fmt::Debug for ProjectionChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Upsert(view) => write!(f, "Upsert({})", view.schedule_id),
+            Self::Delete(id) => write!(f, "Delete({id})"),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ScheduleTransitionError {
+    #[error("schedule event id '{schedule_id}' does not match stream id '{stream_id}'")]
+    MismatchedEventScheduleId { stream_id: String, schedule_id: String },
+    #[error("schedule event is malformed: {context}")]
+    MalformedEvent { context: &'static str },
+    #[error("job '{id}' already exists")]
+    CannotAddExistingSchedule { id: String },
+    #[error("job '{id}' was deleted and cannot be added again")]
+    CannotAddDeletedSchedule { id: String },
+    #[error("missing job for state change '{id}'")]
+    MissingScheduleForStateChange { id: String },
+    #[error("deleted schedule '{id}' cannot change state")]
+    DeletedScheduleForStateChange { id: String },
+    #[error("job '{id}' was already deleted")]
+    DeletedScheduleForRemoval { id: String },
+}
+
+const fn initial_state() -> ScheduleStreamState {
+    ScheduleStreamState::Initial
+}
+
+pub(crate) fn apply(
+    stream_id: &str,
+    state: impl Into<ScheduleStreamState>,
+    event: &v1::ScheduleEvent,
+) -> Result<AppliedSchedule, ScheduleTransitionError> {
+    validate_event_payload_schedule_id(stream_id, event)?;
+
+    match (state.into(), &event.event) {
+        (ScheduleStreamState::Initial, Some(ScheduleEventCase::ScheduleCreated(inner))) => {
+            Ok(AppliedSchedule::Present(Box::new(apply_schedule_created(inner)?)))
+        }
+        (
+            ScheduleStreamState::Initial,
+            Some(
+                ScheduleEventCase::SchedulePaused(_)
+                | ScheduleEventCase::ScheduleResumed(_)
+                | ScheduleEventCase::ScheduleOccurrenceRecorded(_)
+                | ScheduleEventCase::ScheduleOccurrenceScheduled(_)
+                | ScheduleEventCase::ScheduleCompleted(_),
+            ),
+        ) => Err(ScheduleTransitionError::MissingScheduleForStateChange {
+            id: stream_id.to_string(),
+        }),
+        (ScheduleStreamState::Initial, Some(ScheduleEventCase::ScheduleRemoved(_))) => {
+            Ok(AppliedSchedule::Deleted(stream_id.to_string()))
+        }
+        (ScheduleStreamState::Present(view), Some(ScheduleEventCase::ScheduleCreated(_))) => {
+            Err(ScheduleTransitionError::CannotAddExistingSchedule { id: view.schedule_id })
+        }
+        (ScheduleStreamState::Present(mut view), Some(ScheduleEventCase::SchedulePaused(_))) => {
+            view.status = MessageField::some(status_proto(false));
+            // Pause retains any pending occurrence: it is durable progress the
+            // command-side state keeps while disabled. Resume is the boundary that
+            // discards an unrecorded paused wakeup (see the `ScheduleResumed` arm).
+            Ok(AppliedSchedule::Present(view))
+        }
+        (ScheduleStreamState::Present(mut view), Some(ScheduleEventCase::ScheduleResumed(_))) => {
+            view.status = MessageField::some(status_proto(true));
+            // Resume discards the unrecorded paused wakeup so scheduling can re-arm
+            // from durable occurrence progress, mirroring the command-side state.
+            view.next_occurrence_at = MessageField::none();
+            Ok(AppliedSchedule::Present(view))
+        }
+        (ScheduleStreamState::Present(view), Some(ScheduleEventCase::ScheduleRemoved(_))) => {
+            Ok(AppliedSchedule::Deleted(view.schedule_id))
+        }
+        (ScheduleStreamState::Present(mut view), Some(ScheduleEventCase::ScheduleCompleted(_))) => {
+            view.completed = Some(true);
+            // Nothing more will fire, so there is no pending occurrence.
+            view.next_occurrence_at = MessageField::none();
+            Ok(AppliedSchedule::Present(view))
+        }
+        (ScheduleStreamState::Present(mut view), Some(ScheduleEventCase::ScheduleOccurrenceScheduled(inner))) => {
+            view.next_occurrence_at = inner.occurrence_at.clone();
+            Ok(AppliedSchedule::Present(view))
+        }
+        (ScheduleStreamState::Present(mut view), Some(ScheduleEventCase::ScheduleOccurrenceRecorded(inner))) => {
+            view.last_occurrence_at = inner.occurrence_at.clone();
+            // The pending occurrence has now fired; clear it until the next is armed.
+            view.next_occurrence_at = MessageField::none();
+            Ok(AppliedSchedule::Present(view))
+        }
+        (ScheduleStreamState::Deleted(id), Some(ScheduleEventCase::ScheduleCreated(_))) => {
+            Err(ScheduleTransitionError::CannotAddDeletedSchedule { id })
+        }
+        (
+            ScheduleStreamState::Deleted(id),
+            Some(ScheduleEventCase::SchedulePaused(_) | ScheduleEventCase::ScheduleResumed(_)),
+        ) => Err(ScheduleTransitionError::DeletedScheduleForStateChange { id }),
+        (ScheduleStreamState::Deleted(id), Some(ScheduleEventCase::ScheduleRemoved(_))) => {
+            Err(ScheduleTransitionError::DeletedScheduleForRemoval { id })
+        }
+        (
+            ScheduleStreamState::Deleted(id),
+            Some(
+                ScheduleEventCase::ScheduleOccurrenceRecorded(_)
+                | ScheduleEventCase::ScheduleOccurrenceScheduled(_)
+                | ScheduleEventCase::ScheduleCompleted(_),
+            ),
+        ) => Err(ScheduleTransitionError::DeletedScheduleForStateChange { id }),
+        (_, None) => Err(ScheduleTransitionError::MalformedEvent {
+            context: "schedule event has no supported case",
+        }),
+    }
+}
+
+/// Applies a `ScheduleCreated` event into the stored view. The event carries the
+/// schedule/delivery/message definitions as `v1` protos, which are folded into
+/// the read model's own `projections_v1` copies (see [`twin`]) and stamped with
+/// the initial folded fields.
+fn apply_schedule_created(
+    created: &v1::ScheduleCreated,
+) -> Result<projections_v1::ScheduleProjection, ScheduleTransitionError> {
+    let Some(status) = created.status.clone().into_option() else {
+        return Err(ScheduleTransitionError::MalformedEvent {
+            context: "created event has no status",
+        });
+    };
+    let Some(schedule) = created.schedule.clone().into_option() else {
+        return Err(ScheduleTransitionError::MalformedEvent {
+            context: "created event has no schedule",
+        });
+    };
+    let Some(delivery) = created.delivery.clone().into_option() else {
+        return Err(ScheduleTransitionError::MalformedEvent {
+            context: "created event has no delivery",
+        });
+    };
+    let Some(message) = created.message.clone().into_option() else {
+        return Err(ScheduleTransitionError::MalformedEvent {
+            context: "created event has no message",
+        });
+    };
+    Ok(projections_v1::ScheduleProjection {
+        schedule_id: created.schedule_id.clone(),
+        status: MessageField::some(twin::status_to_projection(status)),
+        completed: Some(false),
+        next_occurrence_at: MessageField::none(),
+        last_occurrence_at: MessageField::none(),
+        schedule: MessageField::some(twin::schedule_to_projection(schedule)),
+        delivery: MessageField::some(twin::delivery_to_projection(delivery)),
+        message: MessageField::some(twin::message_to_projection(message)),
+    })
+}
+
+/// A projection `ScheduleStatus`: `enabled` selects scheduled vs paused.
+fn status_proto(enabled: bool) -> projections_v1::ScheduleStatus {
+    let kind = if enabled {
+        projections_v1::schedule_status::Scheduled {}.into()
+    } else {
+        projections_v1::schedule_status::Paused {}.into()
+    };
+    projections_v1::ScheduleStatus { kind: Some(kind) }
+}
+
+/// Folds the `v1` event protos into the read model's own `projections_v1` copies.
+///
+/// The read model owns its storage shape (it does not embed the event protos), so
+/// the schedule spec, delivery, message, and status each map field-for-field into
+/// their projection twin. Only the inbound direction exists here: the projection
+/// is write-only, and the query side decodes the stored proto into its own value
+/// objects rather than back into `v1`.
+mod twin;
+fn validate_event_payload_schedule_id(
+    stream_id: &str,
+    event: &v1::ScheduleEvent,
+) -> Result<(), ScheduleTransitionError> {
+    let Some(schedule_id) = event_schedule_id(event) else {
+        return Ok(());
+    };
+    if schedule_id == stream_id {
+        Ok(())
+    } else {
+        Err(ScheduleTransitionError::MismatchedEventScheduleId {
+            stream_id: stream_id.to_string(),
+            schedule_id: schedule_id.to_string(),
+        })
+    }
+}
+
+pub(crate) fn event_schedule_id(event: &v1::ScheduleEvent) -> Option<&str> {
+    match &event.event {
+        Some(ScheduleEventCase::ScheduleCreated(inner)) => Some(&inner.schedule_id),
+        Some(ScheduleEventCase::SchedulePaused(inner)) => Some(&inner.schedule_id),
+        Some(ScheduleEventCase::ScheduleResumed(inner)) => Some(&inner.schedule_id),
+        Some(ScheduleEventCase::ScheduleRemoved(inner)) => Some(&inner.schedule_id),
+        Some(ScheduleEventCase::ScheduleOccurrenceRecorded(inner)) => Some(&inner.schedule_id),
+        Some(ScheduleEventCase::ScheduleOccurrenceScheduled(inner)) => Some(&inner.schedule_id),
+        Some(ScheduleEventCase::ScheduleCompleted(inner)) => Some(&inner.schedule_id),
+        None => None,
+    }
+}
+
+impl From<projections_v1::ScheduleProjection> for ScheduleStreamState {
+    fn from(view: projections_v1::ScheduleProjection) -> Self {
+        Self::Present(Box::new(view))
+    }
+}
+
+pub(crate) async fn catch_up_schedules_read_model<J>(js: &J) -> Result<(), SchedulerError>
+where
+    J: JetStreamCreateKeyValue<Store = kv::Store>
+        + JetStreamGetKeyValue<Store = kv::Store>
+        + JetStreamGetStream<Stream = jetstream::stream::Stream>,
+{
+    let stream: jetstream::stream::Stream = open_events_stream(js).await?;
+    catch_up_stream(js, &stream).await
+}
+
+pub(super) async fn catch_up_stream<J, S>(js: &J, stream: &S) -> Result<(), SchedulerError>
+where
+    J: JetStreamCreateKeyValue<Store = kv::Store> + JetStreamGetKeyValue<Store = kv::Store>,
+    S: super::ordered_event_stream::OrderedEventStream,
+{
+    let info = stream.get_info().await.map_err(|source| {
+        SchedulerError::event_source(
+            "failed to query events stream info for schedules read-model catch-up",
+            source,
+        )
+    })?;
+    if info.state.messages == 0 {
+        return Ok(());
+    }
+
+    let bucket = get_or_create_schedules_bucket(js).await?;
+    let checkpoint = read_read_model_checkpoint(&bucket).await?;
+    if checkpoint >= info.state.last_sequence {
+        return Ok(());
+    }
+
+    // Rebuild the read model by folding the full event history into a fresh
+    // state. Folding from empty (rather than the live KV) keeps replay
+    // idempotent: re-running yields the same projection no matter how far a
+    // previous attempt got, and events arrive in per-schedule order so the
+    // state machine never sees an out-of-order transition.
+    //
+    // A single malformed/foreign/undecodable event must never wedge startup, so
+    // per-event anomalies are logged and skipped. Only genuine infrastructure
+    // failures (message read, KV write) abort the rebuild; the checkpoint is then
+    // left behind so the next start re-folds and self-heals.
+    let mut states = BTreeMap::new();
+
+    let consumer = stream
+        .create_ordered_consumer(event_replay_consumer_config(info.state.first_sequence))
+        .await
+        .map_err(|source| {
+            SchedulerError::event_source("failed to create schedules read-model catch-up consumer", source)
+        })?;
+    let mut messages = consumer.messages().await.map_err(|source| {
+        SchedulerError::event_source("failed to open schedules read-model catch-up stream", source)
+    })?;
+
+    // Drain to the tail, then re-check the stream: events appended while folding
+    // (e.g. another instance during a rolling restart) advance the target so they
+    // are never stranded between catch-up's ceiling and the live path.
+    let mut target = info.state.last_sequence;
+    // A KV write failure (transient backend error, or a permanently un-writable
+    // key) must not wedge startup. Track it and only advance the checkpoint when
+    // the fold was fully clean, so a later start re-folds and repairs rather than
+    // declaring an incomplete rebuild complete.
+    let mut clean = true;
+    // The checkpoint may only advance once the fold has actually reached `target`.
+    // The message stream can end early (returning `None`) before the tail is
+    // drained; without this flag the post-loop code would still checkpoint at
+    // `target` and permanently skip the unfolded `(last folded, target]` gap.
+    let mut reached_target = false;
+
+    while let Some(message) = messages.next().await {
+        let message = message.map_err(|source| {
+            SchedulerError::event_source(
+                "failed to read schedule event during schedules read-model catch-up",
+                source,
+            )
+        })?;
+        let sequence = event_message_sequence(&message, "failed to read schedules read-model catch-up event metadata")?;
+        if let Err(source) = fold_catch_up_message(&bucket, &mut states, &message).await {
+            tracing::warn!(stream_sequence = sequence, %source, "failed to write a projected schedule during catch-up; will re-fold on next start");
+            clean = false;
+        }
+
+        if sequence >= target {
+            let fresh = stream.get_info().await.map_err(|source| {
+                SchedulerError::event_source("failed to re-query events stream info during catch-up", source)
+            })?;
+            if fresh.state.last_sequence > target {
+                target = fresh.state.last_sequence;
+                continue;
+            }
+            reached_target = true;
+            break;
+        }
+    }
+
+    if !clean || !reached_target {
+        // The rebuild is incomplete (a KV write failed, or the stream ended before
+        // the tail). Leave the checkpoint behind so the next start re-folds and
+        // self-heals rather than declaring catch-up complete with a gap.
+        if !reached_target {
+            tracing::warn!(
+                target,
+                "schedules read-model catch-up ended before reaching the stream tail; will re-fold on next start"
+            );
+        }
+        return Ok(());
+    }
+
+    // Reconcile the bucket against the freshly folded state. This catch-up replays
+    // the full event log from empty, so `states` is authoritative for which
+    // schedules should have a row. Deleting every current entry that is not one of
+    // them removes any stale row whose updating events were skipped during the
+    // fold, so a clean rebuild never leaves an outdated projection behind.
+    let live_keys: HashSet<String> = states
+        .values()
+        .filter_map(|state| match state {
+            ScheduleStreamState::Present(view) => Some(view.schedule_id.clone()),
+            ScheduleStreamState::Initial | ScheduleStreamState::Deleted(_) => None,
+        })
+        .collect();
+    reconcile_projection_keys(&bucket, &live_keys).await?;
+
+    write_read_model_checkpoint(&bucket, target).await
+}
+
+/// Reconciles the bucket to the freshly folded state: deletes every entry that is
+/// neither the checkpoint nor one of the schedule ids the rebuild folded as
+/// present.
+///
+/// Because catch-up replays the full event log from empty, `live_keys` is the
+/// authoritative set of rows that should exist. Deleting the rest removes any
+/// stale row whose updating events were skipped during the fold, so a clean
+/// rebuild can never leave an outdated projection behind.
+///
+/// This trades the earlier shape-only conservatism for correctness, so it relies
+/// on the single-active-writer invariant (see the module docs): with a concurrent
+/// writer — a misconfigured rolling restart — it could delete a row a peer just
+/// created, which that peer's next event or restart re-creates.
+async fn reconcile_projection_keys<K>(bucket: &K, live_keys: &HashSet<String>) -> Result<(), SchedulerError>
+where
+    K: JetStreamKvKeys + JetStreamKeyValueDeleteExpectRevision,
+{
+    let mut keys = bucket.keys().await.map_err(|source| {
+        SchedulerError::kv_source("failed to list schedules read-model keys for reconcile", source)
+    })?;
+    while let Some(result) = keys.next().await {
+        let key = result.map_err(|source| {
+            SchedulerError::kv_source("failed to read schedules read-model key for reconcile", source)
+        })?;
+        if key == SCHEDULES_CHECKPOINT_KEY || live_keys.contains(&key) {
+            continue;
+        }
+        bucket
+            .delete_expect_revision(&key, None)
+            .await
+            .map_err(|source| SchedulerError::kv_source("failed to delete stale read-model key", source))?;
+        tracing::warn!(%key, "deleted stale schedules read-model entry during catch-up reconcile");
+    }
+
+    Ok(())
+}
+
+/// Folds one catch-up message into `states`, writing any resulting KV change.
+///
+/// Per-event anomalies (undecodable payload, foreign subject, mismatched id, an
+/// invalid transition) are logged and skipped — they must not abort the rebuild.
+/// Only a KV write failure is propagated, because it is transient infrastructure
+/// and re-folding on the next start repairs it.
+async fn fold_catch_up_message(
+    bucket: &kv::Store,
+    states: &mut BTreeMap<String, ScheduleStreamState>,
+    message: &jetstream::Message,
+) -> Result<(), SchedulerError> {
+    let event = match decode_recorded_delivery_message(message) {
+        Ok(event) => event,
+        Err(source) => {
+            tracing::warn!(%source, "skipping undecodable schedule event during read-model catch-up");
+            return Ok(());
+        }
+    };
+    let decoded = match event.decode::<v1::ScheduleEvent>() {
+        Ok(decoded) => decoded,
+        Err(source) => {
+            tracing::warn!(%source, "skipping unparseable schedule event during read-model catch-up");
+            return Ok(());
+        }
+    };
+    let Some(decoded) = decoded.into_decoded() else {
+        // A foreign or newer-than-this-deploy event type: not part of this
+        // read model, skip without disturbing state.
+        return Ok(());
+    };
+    let subject_schedule_id = match schedule_id_from_event_subject(event.stream_id()) {
+        Ok(token) => token,
+        Err(source) => {
+            tracing::warn!(%source, "skipping schedule event with unrecognized subject during read-model catch-up");
+            return Ok(());
+        }
+    };
+    let schedule_id = subject_schedule_id.to_string();
+    let payload_schedule_id = event_schedule_id(&decoded);
+    if payload_schedule_id != Some(schedule_id.as_str()) {
+        tracing::warn!(
+            %subject_schedule_id,
+            schedule_id = ?payload_schedule_id,
+            "skipping schedule event whose payload id does not route to its subject during read-model catch-up"
+        );
+        return Ok(());
+    }
+    let change = match apply_event_to_read_model_state(states, &schedule_id, &decoded) {
+        Ok(change) => change,
+        Err(source) => {
+            tracing::warn!(%schedule_id, %source, "skipping invalid schedule transition during read-model catch-up");
+            return Ok(());
+        }
+    };
+    apply_projection_change(bucket, &change).await?;
+    Ok(())
+}
+
+pub(crate) async fn project_appended_events(
+    bucket: &kv::Store,
+    job_id: &str,
+    events: &[Event],
+    final_position: StreamPosition,
+) -> Result<(), SchedulerError> {
+    if events.is_empty() {
+        return Ok(());
+    }
+
+    let mut states = BTreeMap::new();
+    if let Some(view) = read_projected_view(bucket, job_id).await? {
+        states.insert(job_id.to_string(), ScheduleStreamState::from(view));
+    }
+
+    for event in events {
+        let decoded = v1::ScheduleEvent::decode(EventData::new(&event.r#type, &event.content)).map_err(|source| {
+            SchedulerError::event_source("failed to decode schedule event for schedules read model", source)
+        })?;
+        let Some(decoded) = decoded.into_decoded() else {
+            continue;
+        };
+        let change = apply_event_to_read_model_state(&mut states, job_id, &decoded)?;
+        apply_projection_change(bucket, &change).await?;
+    }
+    maybe_advance_read_model_checkpoint(bucket, final_position.as_u64(), events.len() as u64).await
+}
+
+fn decode_recorded_job_event(
+    message: async_nats::jetstream::message::StreamMessage,
+) -> Result<StreamEvent, SchedulerError> {
+    let stream_id = message.subject.to_string();
+    record_stream_message(message, stream_id)
+        .map_err(|source| SchedulerError::event_source("failed to decode stored schedule event", source))
+}
+
+pub(crate) fn decode_recorded_delivery_message(
+    message: &async_nats::jetstream::Message,
+) -> Result<StreamEvent, SchedulerError> {
+    // A consumer-delivered message carries its stream sequence and timestamp in
+    // its JetStream metadata, not in the direct-get headers that
+    // `StreamMessage::try_from` expects, so build the stream message from
+    // `info()` rather than reparsing headers that are absent here.
+    let info = message.info().map_err(|source| {
+        SchedulerError::event_source(
+            "failed to read schedule event delivery metadata",
+            std::io::Error::other(source.to_string()),
+        )
+    })?;
+    let stream_message = async_nats::jetstream::message::StreamMessage {
+        subject: message.subject.clone(),
+        sequence: info.stream_sequence,
+        headers: message.headers.clone().unwrap_or_default(),
+        payload: message.payload.clone(),
+        time: info.published,
+    };
+
+    decode_recorded_job_event(stream_message)
+}
+
+pub(crate) fn event_replay_consumer_config(start_sequence: u64) -> pull::OrderedConfig {
+    pull::OrderedConfig {
+        deliver_policy: DeliverPolicy::ByStartSequence { start_sequence },
+        replay_policy: ReplayPolicy::Instant,
+        // Only schedule-event subjects; if the stream ever carries another
+        // aggregate's subjects, they must not reach this projection.
+        filter_subject: EVENTS_SUBJECT_PATTERN.to_string(),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn event_message_sequence(
+    message: &jetstream::Message,
+    context: &'static str,
+) -> Result<u64, SchedulerError> {
+    message
+        .info()
+        .map(|info| info.stream_sequence)
+        .map_err(|source| SchedulerError::event_source(context, std::io::Error::other(source.to_string())))
+}
+
+/// Reads the prior stored view for a schedule so the live path can fold new
+/// events onto it. Works purely in proto; `get` returns `None` for a tombstone.
+async fn read_projected_view(
+    bucket: &kv::Store,
+    id: &str,
+) -> Result<Option<projections_v1::ScheduleProjection>, SchedulerError> {
+    let Some(value) = bucket
+        .get(id)
+        .await
+        .map_err(|source| SchedulerError::kv_source("failed to read projected schedule", source))?
+    else {
+        return Ok(None);
+    };
+
+    <projections_v1::ScheduleProjection as buffa::Message>::decode_from_slice(&value)
+        .map(Some)
+        .map_err(|source| SchedulerError::kv_source("failed to decode projected schedule view", source))
+}
+
+async fn read_read_model_checkpoint(bucket: &kv::Store) -> Result<u64, SchedulerError> {
+    let Some(value) = bucket
+        .get(SCHEDULES_CHECKPOINT_KEY.to_string())
+        .await
+        .map_err(|source| SchedulerError::kv_source("failed to read schedules read-model checkpoint", source))?
+    else {
+        return Ok(0);
+    };
+
+    // A corrupt checkpoint value (truncated write, manual edit, non-UTF8) must
+    // not wedge startup. Treat it as 0 and rebuild from the beginning; catch-up
+    // is idempotent, so a full re-fold is always safe and self-healing.
+    match String::from_utf8(value.to_vec())
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        Some(sequence) => Ok(sequence),
+        None => {
+            tracing::warn!(
+                key = SCHEDULES_CHECKPOINT_KEY,
+                "schedules read-model checkpoint is unreadable; treating as 0 and rebuilding"
+            );
+            Ok(0)
+        }
+    }
+}
+
+async fn write_read_model_checkpoint(bucket: &kv::Store, sequence: u64) -> Result<(), SchedulerError> {
+    bucket
+        .put(SCHEDULES_CHECKPOINT_KEY.to_string(), sequence.to_string().into())
+        .await
+        .map(|_| ())
+        .map_err(|source| SchedulerError::kv_source("failed to write schedules read-model checkpoint", source))
+}
+
+async fn maybe_advance_read_model_checkpoint(
+    bucket: &kv::Store,
+    final_position: u64,
+    appended: u64,
+) -> Result<(), SchedulerError> {
+    // An append commits `appended` events with consecutive sequences ending at
+    // `final_position`, so the event just before the block is at
+    // `final_position - appended`. Advance only when the checkpoint sits exactly
+    // there, keeping it a contiguous low-watermark; otherwise leave it for
+    // catch-up to rebuild from. Correctness never depends on this advancing —
+    // it only lets a restart skip the re-fold when nothing is missing.
+    let current = read_read_model_checkpoint(bucket).await?;
+    if current != final_position.saturating_sub(appended) {
+        return Ok(());
+    }
+
+    write_read_model_checkpoint(bucket, final_position).await
+}
+
+async fn apply_projection_change(kv: &kv::Store, change: &ProjectionChange) -> Result<(), SchedulerError> {
+    match change {
+        ProjectionChange::Upsert(view) => {
+            let value = buffa::Message::encode_to_vec(view.as_ref());
+            kv.put(view.schedule_id.clone(), value.into())
+                .await
+                .map_err(|source| SchedulerError::kv_source("failed to store projected job state", source))?;
+        }
+        ProjectionChange::Delete(id) => {
+            kv.delete(id)
+                .await
+                .map_err(|source| SchedulerError::kv_source("failed to delete projected job state", source))?;
+        }
+    }
+
+    Ok(())
+}
+
+fn apply_event_to_read_model_state(
+    states: &mut BTreeMap<String, ScheduleStreamState>,
+    stream_id: &str,
+    event: &v1::ScheduleEvent,
+) -> Result<ProjectionChange, SchedulerError> {
+    let current_state = states.get(stream_id).cloned().unwrap_or_else(initial_state);
+    let next_state = apply(stream_id, current_state, event).map_err(|source| {
+        SchedulerError::event_source("failed to apply schedule event to schedules read model", source)
+    })?;
+    let change = ProjectionChange::from(&next_state);
+
+    states.insert(stream_id.to_string(), next_state.into());
+
+    Ok(change)
+}
+
+/// Extracts the schedule id appended to a schedule event subject.
+pub(crate) fn schedule_id_from_event_subject(subject: &str) -> Result<ScheduleId, SchedulerError> {
+    let rest = subject.strip_prefix(EVENTS_SUBJECT_PREFIX).ok_or_else(|| {
+        SchedulerError::event_source(
+            "failed to derive schedule routing token from event subject",
+            std::io::Error::other(subject.to_string()),
+        )
+    })?;
+    let token = rest.rsplit('.').next().unwrap_or(rest);
+    if token.is_empty() {
+        return Err(SchedulerError::event_source(
+            "schedule event subject has an empty routing token",
+            std::io::Error::other(subject.to_string()),
+        ));
+    }
+    ScheduleId::parse(token)
+        .map_err(|source| SchedulerError::event_source("schedule event subject has an invalid schedule id", source))
+}
+
+#[cfg(test)]
+mod tests;

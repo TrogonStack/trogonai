@@ -1,0 +1,53 @@
+edition = "2024";
+
+package trogonai.session.sessions.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/session/sessions/v1alpha1/candidate_ref.proto";
+import "trogonai/session/sessions/v1alpha1/session_ordinal.proto";
+
+// SessionForked is the second event in the atomic [SessionStarted, SessionForked]
+// creation batch appended to the child subject under the NoStream precondition,
+// making fork creation atomic and exactly-once (ADR#0035 facet 2). The child
+// aggregate folds only its own stream -- fork replay never folds source events
+// into child aggregate state; conversation messages, compaction summaries, and
+// artifact references within context_prefix_boundary are inherited by reference
+// through the model-visible context projection keyed by (source_session_id,
+// context_prefix_boundary), never by physical copy (ADR#0035 facet 5). A later
+// rewind on the source does not retroactively alter a fork's context prefix: it
+// is an immutable snapshot-in-time reference on a keep-forever log.
+message SessionForked {
+  string session_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  string source_session_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  // Inclusive boundary on the source stream: the last source-stream ordinal
+  // whose conversation messages, compaction summaries, and artifact references
+  // this fork inherits by reference.
+  SessionOrdinal context_prefix_boundary = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Why the fork happened; a command-time input not derivable from the rest of
+  // the log.
+  ForkReason reason = 4 [features.field_presence = LEGACY_REQUIRED];
+  // Projection surface of the candidate pinned in the plan, as on
+  // SessionStarted; the plan stays authoritative. Absent means the registered
+  // revision ran unchanged.
+  CandidateRef candidate_ref = 5;
+}
+
+// ForkReason is why a session was forked.
+enum ForkReason {
+  FORK_REASON_UNSPECIFIED = 0;
+  // An explicit user branch.
+  FORK_REASON_MANUAL_BRANCH = 1;
+  // A continuation forked at a compaction boundary.
+  FORK_REASON_COMPACTION_CONTINUATION = 2;
+  // A retry of a prior run from a shared prefix.
+  FORK_REASON_RETRY = 3;
+  // A branch that runs a different plan from the parent over the same context
+  // prefix, to observe behavior without continuing the parent.
+  FORK_REASON_PROBE = 4;
+}

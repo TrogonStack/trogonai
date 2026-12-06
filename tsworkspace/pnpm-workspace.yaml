@@ -1,0 +1,14 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# No dependency runs install scripts. pnpm 11 reads only this setting, so it
+# also tells Bazel that no lifecycle hook actions are needed.
+allowBuilds: {}
+
+# Turbo leaves the hosting build uncached because cache restores bypass this pnpm hook.
+syncInjectedDepsAfterScripts:
+  - build
+
+# Bazel needs the injected application's resolved peer context in its package snapshot.
+dedupeInjectedDeps: false

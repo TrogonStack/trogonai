@@ -1,0 +1,59 @@
+[package]
+name = "trogonai-harness-rap-host"
+description = "Host-owned authenticated RAP completion admission."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+bytes = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+async-trait = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+trogonai-harness-acp = { workspace = true }
+trogonai-harness-agent = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-types = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
+
+[[test]]
+name = "outer_http"
+path = "tests/fixtures/consumer/tests/outer_http.rs"
+
+[[test]]
+name = "native_tls"
+path = "tests/fixtures/consumer/tests/native_tls.rs"
+
+[[test]]
+name = "native_composition"
+path = "tests/fixtures/consumer/tests/native_composition.rs"
+
+[dev-dependencies]
+futures-executor = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
+getrandom = { workspace = true }
+httparse = { workspace = true }
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+rcgen = { workspace = true, features = ["crypto", "ring"] }
+rustls = { workspace = true, features = ["std", "ring", "tls12"] }
+tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "sync", "macros"] }
+tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
+trogonai-harness-host-native = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-session = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

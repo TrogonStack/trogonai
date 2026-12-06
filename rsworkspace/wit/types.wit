@@ -1,0 +1,22 @@
+//@ async = true
+package trogonstack:trogonai@0.1.0;
+
+interface types {
+  /// Opaque bytes and the optimistic-concurrency stamp assigned by a host.
+  record versioned-bytes {
+    value: list<u8>,
+    revision: list<u8>,
+  }
+
+  /// A name/value pair used at host boundaries where duplicate names matter.
+  record field {
+    name: string,
+    value: string,
+  }
+
+  /// A terminal surface measured in character cells.
+  record terminal-size {
+    columns: u16,
+    rows: u16,
+  }
+}

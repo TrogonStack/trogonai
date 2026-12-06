@@ -1,0 +1,201 @@
+//! A scoped production child host driven by the terminal's cooperative turn.
+use crate::bindings::trogonstack::trogonai::authority_reads;
+use futures_util::future::{Either, poll_fn, select};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::task::{Poll, Waker};
+use trogonai_harness_acp::prompt::permission_option::PermissionOption;
+use trogonai_harness_agent::parallel_execution::ToolRunError;
+use trogonai_harness_agent::prompt_queue::AgentTurnSettings;
+use trogonai_harness_agent::tool_contracts::{ToolExecutionRequest, ToolExecutionResult};
+use trogonai_harness_contracts::{PermissionMode, Tool, ToolContext, ToolError};
+use trogonai_harness_guest_backend::terminal_backend::TerminalChildTurn;
+use trogonai_harness_host::CancelToken;
+use trogonai_harness_output::session_event::{PermissionRequestId, SessionEvent, SessionObserver};
+use trogonai_harness_permissions::{PermissionRuleSet, PromptAnswer, SessionGrants};
+use trogonai_harness_types::{ModelId, SessionId, ToolCall, TurnId};
+
+struct Approval {
+    id: PermissionRequestId,
+    call: ToolCall,
+}
+struct Requests {
+    pending: RefCell<Option<Approval>>,
+    waker: RefCell<Option<Waker>>,
+    cancel: CancelToken,
+}
+impl SessionObserver for Requests {
+    fn observe(&self, _: &SessionId, _: TurnId, event: SessionEvent) {
+        if let SessionEvent::PermissionRequested {
+            request_id,
+            call_id,
+            tool_name,
+            arguments_json,
+        } = event
+        {
+            if self.pending.borrow().is_some() {
+                self.cancel.cancel();
+                return;
+            }
+            *self.pending.borrow_mut() = Some(Approval {
+                id: request_id,
+                call: ToolCall::local(call_id, tool_name, arguments_json),
+            });
+            if let Some(waker) = self.waker.borrow_mut().take() {
+                waker.wake();
+            }
+        }
+    }
+}
+impl Requests {
+    async fn next(&self) -> Approval {
+        poll_fn(|cx| {
+            if let Some(request) = self.pending.borrow_mut().take() {
+                return Poll::Ready(request);
+            }
+            *self.waker.borrow_mut() = Some(cx.waker().clone());
+            Poll::Pending
+        })
+        .await
+    }
+}
+
+pub(crate) struct ParentTurn<'a> {
+    pub session: &'a SessionId,
+    pub model: &'a ModelId,
+    pub id: TurnId,
+    pub permission: PermissionMode,
+    pub settings: &'a AgentTurnSettings,
+    pub rules: &'a PermissionRuleSet,
+    pub grants: &'a SessionGrants,
+}
+
+pub(crate) struct Children {
+    binding: TerminalChildTurn,
+    pub tool: Arc<dyn Tool>,
+    requests: Rc<Requests>,
+}
+impl Children {
+    pub async fn load(parent: ParentTurn<'_>, cancel: CancelToken) -> Result<Option<Self>, String> {
+        let ParentTurn {
+            session,
+            model,
+            id: turn,
+            permission,
+            settings,
+            rules,
+            grants,
+        } = parent;
+        match authority_reads::open(session.as_str().to_owned()).await {
+            Ok(reader) => drop(reader),
+            Err(authority_reads::ReadError::Unavailable | authority_reads::ReadError::Unauthorized) => return Ok(None),
+            Err(error) => return Err(format!("child authority admission: {error:?}")),
+        }
+        let binding = TerminalChildTurn::load(session, model, turn, permission, settings, rules, grants).await?;
+        let requests = Rc::new(Requests {
+            pending: RefCell::new(None),
+            waker: RefCell::new(None),
+            cancel,
+        });
+        binding.observe(requests.clone()).await;
+        #[allow(
+            clippy::arc_with_non_send_sync,
+            reason = "the terminal and typed child provider use one guest executor"
+        )]
+        let tool = Arc::new(trogonai_harness_tools::subagent::SubagentTool::new().managed_by(binding.provider()));
+        Ok(Some(Self {
+            binding,
+            tool,
+            requests,
+        }))
+    }
+    pub async fn execute(
+        &self,
+        request: &ToolExecutionRequest<'_>,
+        context: &ToolContext,
+        interaction: &crate::interaction::Interaction,
+    ) -> Result<ToolExecutionResult, ToolRunError> {
+        if context.cancel.is_cancelled() {
+            self.binding.cancel();
+            return Err(ToolRunError::Cancelled);
+        }
+        let lifecycle = request
+            .lifecycle_id
+            .clone()
+            .ok_or_else(|| ToolRunError::Failed("child call has no lifecycle identity".into()))?;
+        let provider = self.binding.provider();
+        let invocation = provider.enter_invocation(&request.call, lifecycle);
+        let arguments = serde_json::from_str(&request.call.arguments_json)
+            .map_err(|error| ToolRunError::Failed(error.to_string()))?;
+        let execution = self.tool.call(arguments, context);
+        let approvals = async {
+            loop {
+                let approval = self.requests.next().await;
+                let answer = interaction.approve_child(&approval.call, &context.cancel).await;
+                if context.cancel.is_cancelled() {
+                    self.binding.cancel();
+                    return Err(ToolRunError::Cancelled);
+                }
+                let choice = match answer {
+                    Some(PromptAnswer::Once) => PermissionOption::AllowOnce,
+                    Some(PromptAnswer::Always) => PermissionOption::AllowAlways,
+                    _ => PermissionOption::RejectOnce,
+                };
+                if !self.binding.respond(approval.id, choice) {
+                    return Err(ToolRunError::Failed("child approval is no longer pending".into()));
+                }
+            }
+        };
+        let cancelled = context.cancel.cancelled();
+        futures_util::pin_mut!(execution, approvals, cancelled);
+        let result = match select(cancelled, select(execution, approvals)).await {
+            Either::Right((Either::Left((outcome, _)), _)) => match outcome {
+                Ok(outcome) => ToolExecutionResult::success(outcome.content),
+                Err(ToolError::Cancelled) => return Err(ToolRunError::Cancelled),
+                Err(error) => ToolExecutionResult::failure(error.to_string()),
+            },
+            Either::Right((Either::Right((error, execution)), _)) => {
+                self.binding.cancel();
+                let _ = execution.await;
+                return error;
+            }
+            Either::Left((_, pending)) => {
+                self.binding.cancel();
+                if let Either::Right((_, execution)) = pending.await {
+                    let _ = execution.await;
+                }
+                return Err(ToolRunError::Cancelled);
+            }
+        };
+        Ok(ToolExecutionResult {
+            subagent_completion: invocation.take_completion(),
+            ..result
+        })
+    }
+}
+
+impl crate::Runtime {
+    pub(crate) async fn child_host_available(&self) -> Result<bool, String> {
+        let id = {
+            let mut state = self.session_state.borrow_mut();
+            state
+                .persistence
+                .commit_host_session()
+                .map_err(|error| error.to_string())?;
+            state
+                .persistence
+                .active_session_id()
+                .cloned()
+                .ok_or("terminal has no parent session")?
+        };
+        match authority_reads::open(id.as_str().to_owned()).await {
+            Ok(reader) => {
+                drop(reader);
+                Ok(true)
+            }
+            Err(authority_reads::ReadError::Unavailable | authority_reads::ReadError::Unauthorized) => Ok(false),
+            Err(error) => Err(format!("child authority admission: {error:?}")),
+        }
+    }
+}

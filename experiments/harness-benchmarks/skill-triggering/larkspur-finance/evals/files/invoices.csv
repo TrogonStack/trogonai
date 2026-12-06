@@ -1,0 +1,9 @@
+invoice_id,vendor,ordered_cents,received_cents,invoiced_cents
+INV-101,Halden Supply,125000,125000,125000
+INV-102,Ostrava Tools,48210,48210,48220
+INV-103,Marrow & Pike,9900,9875,9900
+INV-104,Halden Supply,30000,30000,30026
+INV-105,Quill Freight,77000,76700,77000
+INV-106,Ostrava Tools,5005,5000,5005
+INV-107,Brightwater Co,61040,61040,61000
+INV-108,Marrow & Pike,15000,15000,15000

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Create a local Board deployment and mock acceptance archive from prebuilt native binaries"
+#MISE dir="tsworkspace/packages/board-acceptance"
+set -euo pipefail
+
+exec node scripts/package-acceptance.ts "$@"

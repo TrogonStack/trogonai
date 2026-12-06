@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+#MISE description="Run the ignored tests that drive real Docker containers"
+set -euo pipefail
+
+: "${TROGONAI_AGENT_DOCKER_TEST_IMAGE:?build it first with github:workflows:ci-cargo:docker-build-image}"
+umask 0022
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+
+# A filter that matches nothing still passes, so a renamed test would leave
+# this job green while running nothing; require each one to pass a test.
+for filter in real_headless_dispatch real_docker_egress; do
+  log="$(mktemp)"
+  # One container at a time: the tests share the daemon and its networks.
+  cargo test --locked -p trogonai-harness-cli --all-features --lib "$filter" -- --ignored --test-threads=1 2>&1 | tee "$log"
+  if ! grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log"; then
+    echo "::error::no Docker execution test matched $filter"
+    exit 1
+  fi
+done

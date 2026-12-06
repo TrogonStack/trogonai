@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Check the harness fuzz crate's formatting, replay every fuzz seed, and smoke-test the Markdown targets"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace/fuzz/trogonai-harness-fuzz"
+
+export RUSTFLAGS="--cap-lints warn"
+
+cargo fmt --check
+# The seed replay runs every committed seed through its target's properties.
+cargo test --locked
+FUZZ_TARGET=markdown_inline FUZZ_SECONDS=30 mise run harness:fuzz-run
+FUZZ_TARGET=markdown_stream FUZZ_SECONDS=30 mise run harness:fuzz-run

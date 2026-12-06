@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Run the interactive trogonai-tui through cargo (debug build)"
+#MISE raw=true
+set -euo pipefail
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+exec cargo run -p trogonai-harness-tui-app --bin trogonai-tui -- "$@"

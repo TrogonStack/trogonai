@@ -1,0 +1,271 @@
+[
+  {
+    "name": "formats-all-observed-api-formats",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderApiFormatSet",
+    "valid": true,
+    "message": {
+      "formats": [
+        "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS",
+        "PROVIDER_API_FORMAT_OPENAI_RESPONSES",
+        "PROVIDER_API_FORMAT_ANTHROPIC_MESSAGES",
+        "PROVIDER_API_FORMAT_GEMINI_GENERATE_CONTENT",
+        "PROVIDER_API_FORMAT_BEDROCK_MODEL_INVOKE",
+        "PROVIDER_API_FORMAT_BEDROCK_CONVERSE",
+        "PROVIDER_API_FORMAT_GOOGLE_GENERATE_CONTENT",
+        "PROVIDER_API_FORMAT_GOOGLE_RAW_PREDICT",
+        "PROVIDER_API_FORMAT_SYSTEM_ONE",
+        "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+      ]
+    }
+  },
+  {
+    "name": "formats-explicit-empty-is-representable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderApiFormatSet",
+    "valid": true,
+    "message": {}
+  },
+  {
+    "name": "formats-duplicate-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderApiFormatSet",
+    "valid": false,
+    "message": {
+      "formats": [
+        "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS",
+        "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+      ]
+    },
+    "violations": [
+      "unique"
+    ]
+  },
+  {
+    "name": "formats-unknown-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderApiFormatSet",
+    "valid": false,
+    "message": {
+      "formats": [
+        999
+      ]
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "formats-unspecified-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderApiFormatSet",
+    "valid": false,
+    "message": {
+      "formats": [
+        "PROVIDER_API_FORMAT_UNSPECIFIED"
+      ]
+    },
+    "violations": [
+      "not be in"
+    ]
+  },
+  {
+    "name": "model-overrides-first-match-and-explicit-empty-replacement",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderCompatibilityConfiguration",
+    "valid": true,
+    "message": {
+      "defaultFormats": {
+        "formats": [
+          "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS"
+        ]
+      },
+      "modelOverrides": [
+        {
+          "match": {
+            "pattern": "namespace/model-*"
+          },
+          "replacementFormats": {}
+        },
+        {
+          "match": {
+            "pattern": "*"
+          },
+          "replacementFormats": {
+            "formats": [
+              "PROVIDER_API_FORMAT_SYSTEM_ONE",
+              "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "model-overrides-blank-authoring-rule",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelCompatibilityRule",
+    "valid": true,
+    "message": {
+      "match": {
+        "pattern": ""
+      },
+      "replacementFormats": {}
+    }
+  },
+  {
+    "name": "output-limit-explicit-inference",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderCompatibilityConfiguration",
+    "valid": true,
+    "message": {
+      "outputLimit": "OPEN_AI_OUTPUT_LIMIT_FIELD_INFER_FROM_MODEL"
+    }
+  },
+  {
+    "name": "output-limit-max-tokens",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderCompatibilityConfiguration",
+    "valid": true,
+    "message": {
+      "outputLimit": "OPEN_AI_OUTPUT_LIMIT_FIELD_MAX_TOKENS"
+    }
+  },
+  {
+    "name": "output-limit-max-completion-tokens",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderCompatibilityConfiguration",
+    "valid": true,
+    "message": {
+      "outputLimit": "OPEN_AI_OUTPUT_LIMIT_FIELD_MAX_COMPLETION_TOKENS"
+    }
+  },
+  {
+    "name": "output-limit-omitted-is-distinct",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderCompatibilityConfiguration",
+    "valid": true,
+    "message": {}
+  },
+  {
+    "name": "listed-models-explicit-empty",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ListedProviderModels",
+    "valid": true,
+    "message": {}
+  },
+  {
+    "name": "listed-models-preserve-provider-spelling",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ListedProviderModels",
+    "valid": true,
+    "message": {
+      "models": [
+        {
+          "value": "Vendor/Case-sensitive:ALIAS@20261202"
+        }
+      ]
+    }
+  },
+  {
+    "name": "listed-models-duplicate-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ListedProviderModels",
+    "valid": false,
+    "message": {
+      "models": [
+        {
+          "value": "same"
+        },
+        {
+          "value": "same"
+        }
+      ]
+    },
+    "violations": [
+      "must be unique"
+    ]
+  },
+  {
+    "name": "listed-models-empty-identifier-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ListedProviderModels",
+    "valid": false,
+    "message": {
+      "models": [
+        {
+          "value": ""
+        }
+      ]
+    },
+    "violations": [
+      "at least 1"
+    ]
+  },
+  {
+    "name": "model-capabilities-unknown-groups",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelCapabilities",
+    "valid": true,
+    "message": {}
+  },
+  {
+    "name": "model-capabilities-known-empty-groups",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelCapabilities",
+    "valid": true,
+    "message": {
+      "types": {},
+      "apis": {},
+      "inputModalities": {},
+      "outputModalities": {}
+    }
+  },
+  {
+    "name": "model-capabilities-open-catalog-vocabulary",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelCapabilities",
+    "valid": true,
+    "message": {
+      "types": {
+        "values": [
+          {
+            "value": "future-type"
+          }
+        ]
+      },
+      "apis": {
+        "values": [
+          {
+            "value": "future-api"
+          }
+        ]
+      },
+      "inputModalities": {
+        "values": [
+          {
+            "value": "pdf"
+          }
+        ]
+      },
+      "outputModalities": {
+        "values": [
+          {
+            "value": "future-modality"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "model-capabilities-duplicate-type-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelTypeSet",
+    "valid": false,
+    "message": {
+      "values": [
+        {
+          "value": "language"
+        },
+        {
+          "value": "language"
+        }
+      ]
+    },
+    "violations": [
+      "must be unique"
+    ]
+  },
+  {
+    "name": "model-capabilities-empty-type-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelTypeId",
+    "valid": false,
+    "message": {
+      "value": ""
+    },
+    "violations": [
+      "at least 1"
+    ]
+  }
+]

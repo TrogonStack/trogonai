@@ -1,0 +1,27 @@
+[package]
+name = "trogonai-harness-output"
+description = "What a surface is allowed to redraw, and what a person is looking at while it does."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

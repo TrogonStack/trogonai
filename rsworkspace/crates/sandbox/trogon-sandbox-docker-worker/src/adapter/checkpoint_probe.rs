@@ -1,0 +1,100 @@
+use super::*;
+use trogon_sandbox_contract::SnapshotExportError;
+
+impl DockerWorkerProvider {
+    pub fn live_checkpoint_support(&self) -> CapabilitySupport {
+        self.live_checkpoint
+    }
+
+    pub(super) fn require_live_checkpoint(&self) -> anyhow::Result<()> {
+        if !self.live_checkpoint.is_supported() {
+            return Err(SnapshotExportError::Unsupported {
+                message: "this Docker worker has not passed its live checkpoint restore probe".into(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    /// Exercise the configured runtime and hardening before offering live forks.
+    pub async fn probe_live_checkpoint(&mut self) -> anyhow::Result<()> {
+        self.live_checkpoint = CapabilitySupport::Unsupported;
+        if self.docker.info().await?.experimental_build != Some(true) {
+            return Ok(());
+        }
+
+        let dir = crate::checkpoint::checkpoint_scratch_dir()?;
+        let checkpoint_dir = dir.path().to_str().context("checkpoint probe path is not UTF-8")?;
+        let name = format!("trogon-checkpoint-probe-{}", crate::fresh_id::fresh_id());
+        let hardening = self.inner.hardening().clone();
+        let (cap_add, cap_drop) = hardening.capability_sets(&[]);
+        let mut spec = ContainerRunSpec {
+            name: name.clone(),
+            image: self.default_image.clone(),
+            memory_mib: 128,
+            cpu: 1.0,
+            disk_mib: None,
+            env: vec![],
+            binds: vec![],
+            network_mode: "none".into(),
+            entrypoint_override: Some(vec!["sleep".into()]),
+            cmd_override: Some(vec!["inf".into()]),
+            working_dir: None,
+            user: self.inner.default_user().map(String::from),
+            cap_add,
+            cap_drop,
+            exposed_ports: vec![],
+            hardening,
+            labels: self.inner.owner_labels("checkpoint-probe", None, None),
+        };
+        let engine = self.inner.engine();
+        let source = engine.create_and_start(spec.clone()).await?.container_id;
+        // A cold start of the target cannot pass the PID 1 check.
+        spec.name.push_str("-restore");
+        spec.entrypoint_override = Some(vec!["false".into()]);
+        let result = async {
+            self.inner.checkpoint_running(&source, &name, checkpoint_dir).await?;
+            let restored = self.inner.restore_from_checkpoint(spec, &name, checkpoint_dir).await?;
+            let verification = async {
+                let source_ns = self.probe_process_namespace(&source).await?;
+                let restored_ns = self.probe_process_namespace(&restored).await?;
+                anyhow::ensure!(
+                    source_ns != restored_ns,
+                    "restored container shares the source network namespace"
+                );
+                Ok::<(), anyhow::Error>(())
+            }
+            .await;
+            engine.remove(&restored).await?;
+            verification
+        }
+        .await;
+        engine.remove(&source).await?;
+        result?;
+        self.live_checkpoint = CapabilitySupport::Supported;
+        Ok(())
+    }
+
+    async fn probe_process_namespace(&self, container: &str) -> anyhow::Result<Vec<u8>> {
+        let command =
+            r#"test "$(cat /proc/1/comm)" = sleep && test "$(ls /sys/class/net)" = lo && readlink /proc/1/ns/net"#;
+        let out = Self::exec_collect(
+            &self.docker,
+            container,
+            vec!["sh".into(), "-c".into(), command.into()],
+            None,
+            &Default::default(),
+            ExecStdin::None,
+            None,
+            None,
+            None,
+            OutputRetention::Buffer,
+        )
+        .await?;
+        anyhow::ensure!(
+            out.exit_code == 0 && !out.stdout.is_empty(),
+            "checkpoint probe could not verify PID 1 and its offline network namespace"
+        );
+        Ok(out.stdout)
+    }
+}

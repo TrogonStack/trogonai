@@ -1,0 +1,10 @@
+{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"hi"}}
+{"sessionUpdate":"agent_thought_chunk","messageId":"m3","content":{"type":"text","text":"hm"}}
+{"sessionUpdate":"user_message_chunk","messageId":"m2","content":{"type":"text","text":"go"}}
+{"sessionUpdate":"notice","severity":"info","title":"Context trimmed"}
+{"sessionUpdate":"tool_call","toolCallId":"c1","name":"search","title":"Searching docs","kind":"search","status":"pending","rawInput":{"path":"a.rs"},"_meta":{"trogonai":{"toolCall":{"internal":false,"mcp":{"server":"docs","tool":"search"}}}}}
+{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}],"_meta":{"trogonai":{"commandResult":{"exitCode":0}}}}
+{"sessionUpdate":"available_commands_update","availableCommands":[]}
+{"sessionUpdate":"session_info_update","title":"Fix the parser","updatedAt":"2026-01-02T03:04:05Z"}
+{"sessionUpdate":"usage_update","used":8,"size":128000}
+{"sessionUpdate":"session_info_update","_meta":{"trogonai":{"modelResponseRecovery":null}}}

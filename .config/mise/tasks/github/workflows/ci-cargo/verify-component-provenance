@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+#MISE description="Verify the built harness components match the checkout's provenance record"
+set -euo pipefail
+
+# Checks rsworkspace/target/components against the provenance.json that
+# `mise run harness:components` wrote: the exact product set, each digest, the
+# WIT tree, and every recorded source input, all from a clean checkout of the
+# current revision. With TROGONAI_AGENT_VERIFIED_BINARY naming a built
+# trogonai-agent, the binary must run and its digest joins the receipt. The
+# receipt is printed as one JSON line; TROGONAI_AGENT_VERIFIED_PLATFORM names
+# the platform it is for.
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+
+binary="${TROGONAI_AGENT_VERIFIED_BINARY:-}"
+if [ -n "$binary" ]; then
+  "$binary" --version
+fi
+
+python3 - "$root" "$binary" <<'PY'
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+binary = Path(sys.argv[2]) if sys.argv[2] else None
+
+# Every product `mise run harness:components` ships. Test fixtures live under
+# target/components/test-fixtures and are not products.
+products = {
+    "trogonai-core.wasm", "trogonai-term.wasm", "trogonai-embed.wasm",
+    "trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm",
+    "trogonai-workspace-read-tool.wasm", "trogonai-list-files-tool.wasm", "trogonai-grep-tool.wasm", "trogonai-glob-tool.wasm",
+    "trogonai-write-tool.wasm", "trogonai-edit-tool.wasm", "trogonai-create-folder-tool.wasm", "trogonai-delete-tool.wasm",
+    "trogonai-rename-tool.wasm", "trogonai-copy-tool.wasm", "trogonai-check-tool.wasm", "trogonai-process-tool.wasm",
+    "trogonai-pty-tool.wasm", "trogonai-http-tool.wasm", "trogonai-desktop-tool.wasm", "trogonai-lsp.wasm",
+    "trogonai-contract-checker.wasm", "trogonai-contract-approver.wasm",
+    "trogonai-reference-provider.wasm", "trogonai-reference-hook.wasm", "trogonai-reference-mcp-server.wasm",
+    "trogonai-herdr-hook.wasm", "trogonai-otlp-exporter.wasm",
+    "trogonai-wasi-p3-proof.wasm", "trogonai-script-sandbox.wasm",
+}
+
+
+def require(condition, message):
+    if not condition:
+        sys.exit(f"component provenance: {message}")
+
+
+def regular_file(path):
+    require(path.is_file() and not path.is_symlink(), f"not a regular file: {path}")
+    return path.read_bytes()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+component_dir = Path("target/components")
+provenance = json.loads(regular_file(component_dir / "provenance.json"))
+revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+require(provenance["commit"] == revision, "component revision differs from checkout")
+require(provenance["dirty"] is False, "components were built from a dirty checkout")
+# The record's own dirty flag covers rsworkspace; the build tasks it names as
+# source inputs live beside it.
+require(not subprocess.check_output(
+    ["git", "status", "--porcelain", "--untracked-files=all", "--", ".", "../.config/mise/tasks/harness"], text=True,
+).strip(), "checkout source differs from its recorded clean revision")
+require(set(provenance["artifacts"]) == products, "component manifest differs from product allowlist")
+require({path.name for path in component_dir.glob("*.wasm")} == products,
+        "top-level components differ from product allowlist")
+for named in sorted(products):
+    require(digest(regular_file(component_dir / named)) == provenance["artifacts"][named],
+            f"component digest differs from provenance: {named}")
+
+wit_lines = "".join(
+    f"{digest(regular_file(path))}  {path.as_posix()}\n"
+    for path in sorted(Path("wit").rglob("*")) if not path.is_dir()
+)
+require(bool(wit_lines), "WIT source tree is missing")
+require(digest(wit_lines.encode()) == provenance["wit_sha256"], "WIT digest differs from provenance")
+
+source_inputs = provenance.get("source_inputs", {})
+for named in ("trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm"):
+    require(isinstance(source_inputs.get(named), dict) and bool(source_inputs[named]),
+            f"missing durable component source input record: {named}")
+for named, sources in source_inputs.items():
+    require(named in products and isinstance(sources, dict) and bool(sources),
+            f"invalid component source input record: {named}")
+    for source, expected in sources.items():
+        path = Path(source)
+        # Inputs are relative to rsworkspace and may name the build tasks under
+        # ../.config, but never anything outside the checkout.
+        require(not path.is_absolute() and (Path.cwd() / path).resolve().is_relative_to(root),
+                f"component source input must stay in checkout: {source}")
+        require(digest(regular_file(path)) == expected, f"component source digest differs from provenance: {source}")
+
+artifacts = {name: provenance["artifacts"][name] for name in sorted(products)}
+if binary is not None:
+    artifacts[binary.name] = digest(regular_file(binary))
+print(json.dumps({
+    "platform": os.environ.get("TROGONAI_AGENT_VERIFIED_PLATFORM") or f"{sys.platform}-{platform.machine()}",
+    "revision": revision,
+    "verified": True,
+    "artifacts": artifacts,
+}, sort_keys=True))
+PY

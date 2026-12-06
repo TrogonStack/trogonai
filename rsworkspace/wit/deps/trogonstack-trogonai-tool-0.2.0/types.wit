@@ -1,0 +1,277 @@
+//@ async = true
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Shared tool ABI types. Derived from `trogonai-contracts` `ToolSpec`, `ToolRisk`,
+/// `ApprovalPolicy`, `PermissionTarget`, `ToolOutcome`, and `ToolError`.
+///
+/// Host-enforced limits (also applied to native host-tools): at most 64
+/// advertised tools, 64 KiB of schema JSON, and 64 KiB of description per
+/// tool. Guests must not import `wasi:filesystem`; workspace access is the
+/// handle-based `workspace-read` and `workspace-mutate` imports below, opened
+/// by the host.
+interface types {
+  enum workspace-error {
+    unsupported,
+    not-found,
+    permission-denied,
+    wrong-kind,
+    already-exists,
+    not-empty,
+    escaped-root,
+    conflict,
+    invalid-cursor,
+    limit-exceeded,
+    cancelled,
+    failed,
+  }
+
+  record workspace-path {
+    workspace-id: string,
+    relative-path: string,
+  }
+
+  /// Opaque host identity and content revision. Neither value is a native
+  /// path, inode, or guest-selected precondition.
+  record workspace-revision {
+    identity: list<u8>,
+    content: list<u8>,
+  }
+
+  record page-request {
+    cursor: option<string>,
+    max-entries: u32,
+  }
+
+  /// How dangerous a tool's effects are. The read-only-but-irreversible
+  /// combination is unrepresentable.
+  enum risk {
+    read-only,
+    reversible,
+    irreversible,
+  }
+
+  /// What asking a person about a call is allowed to mean for this tool.
+  enum approval-policy {
+    standard,
+    ask-only,
+    auto-deny-on-ask,
+  }
+
+  /// What a tool's permission rules are matched against.
+  enum permission-target {
+    tool-name,
+    path-existing,
+    path-optional-existing,
+    path-create-parent,
+    path-existing-parent,
+    command-cwd,
+    url,
+  }
+
+  /// How a surface describes one call while it is running.
+  enum activity-kind {
+    read,
+    listing,
+    write,
+    edit,
+    open,
+    command,
+    subagent,
+    ask,
+  }
+
+  /// The builtin file change a host tool declares it performs. A host tool
+  /// takes on the builtin mutation contract only by declaring this field; its
+  /// name never does.
+  enum file-mutation {
+    /// Replaces a file's content, taking `path` and `content`.
+    write,
+    /// Replaces text within a file, taking `path`, `old-string` and `new-string`.
+    edit,
+    /// Brings the directory named by `path` into existence, with its missing
+    /// parents, and changes nothing else. Its calls are approved as a path and
+    /// run directly, not staged as a content change.
+    create-directory,
+    /// Removes the one file or empty directory named by `path`, as it was when
+    /// the call looked at it, and changes nothing else. Its calls are approved
+    /// as a path and run directly, not staged as a content change.
+    remove,
+    /// Moves the entry named by `old-path` to `new-path`, taking `old-path` and
+    /// `new-path`. It may create the destination's missing parents and replace
+    /// what the destination held, and changes nothing else. Its calls are
+    /// approved as a whole and run directly, not staged as a content change.
+    rename,
+    /// Copies the file named by `source` to `destination`, taking `source` and
+    /// `destination`. It may create the destination's missing parents and
+    /// replace what the destination held, and changes nothing else. Its calls
+    /// are approved as a whole and run directly, not staged as a content change.
+    copy,
+  }
+
+  enum label-arg-kind {
+    none,
+    name,
+    path,
+    pattern,
+    url,
+    command,
+    description,
+    source,
+    resource-name,
+    old-path,
+    action,
+    query,
+    server,
+    selector,
+    session-id,
+  }
+
+  record presentation {
+    activity: activity-kind,
+    action-label: string,
+    completed-action-label: string,
+    label-arg-kind: label-arg-kind,
+    label-arg-default: string,
+  }
+
+  /// JSON Schema for arguments is per-tool and has no shared shape.
+  /// Host limit: 64 KiB.
+  record definition {
+    name: string,
+    description: string,
+    input-schema-json: string,
+    risk: risk,
+    approval-policy: approval-policy,
+    permission-target: permission-target,
+    requires-approval: bool,
+    available: bool,
+    provider-executed: bool,
+    runs-in-parallel: bool,
+    execution-policy: option<host-execution-policy>,
+    advertised: bool,
+    guidance: option<string>,
+    presentation: presentation,
+    file-mutation: option<file-mutation>,
+  }
+
+  enum host-effect {
+    unknown,
+    read-only,
+    write,
+  }
+
+  variant host-concurrency {
+    serial,
+    bounded-read(u32),
+  }
+
+  enum host-replay-policy {
+    never,
+    idempotent,
+  }
+
+  /// Absent policies remain serial and non-replayable. Bounded reads require
+  /// read-only risk, no file mutation, and capacity in 1..=64.
+  record host-execution-policy {
+    effect: host-effect,
+    concurrency: host-concurrency,
+    replay: host-replay-policy,
+  }
+
+  /// `input-json` is the per-tool argument document. Host limit: 1 MiB for
+  /// hook rewrites of the same document; dispatch applies the tool schema.
+  record call-request {
+    id: string,
+    name: string,
+    input-json: string,
+  }
+
+  enum read-coverage {
+    partial,
+    file-hashed,
+    file-shown,
+  }
+
+  /// SHA-256 digest of bytes the tool actually read.
+  record content-hash {
+    sha256: list<u8>,
+  }
+
+  record file-read {
+    path: string,
+    modified-unix-millis: option<u64>,
+    content-hash: content-hash,
+  }
+
+  record image {
+    media-type: string,
+    data: list<u8>,
+  }
+
+  record tool-usage {
+    input-tokens: option<u64>,
+    output-tokens: option<u64>,
+    web-search-requests: u32,
+  }
+
+  record web-search-completion {
+    query: string,
+    result-count: u32,
+  }
+
+  record web-fetch-completion {
+    url: string,
+    status: u16,
+    media-type: option<string>,
+  }
+
+  record selected-dynamic-tool {
+    server: string,
+    name: string,
+  }
+
+  enum model-content-kind {
+    ordinary,
+    skill,
+    mcp,
+  }
+
+  enum turn-ending {
+    complete,
+    failed,
+  }
+
+  record observations {
+    usage: option<tool-usage>,
+    web-search: option<web-search-completion>,
+    web-fetch: option<web-fetch-completion>,
+    selected-dynamic-tool: option<selected-dynamic-tool>,
+    context-notices: list<string>,
+    turn-ending: option<turn-ending>,
+    model-content-kind: model-content-kind,
+  }
+
+  record outcome {
+    content: string,
+    images: list<image>,
+    is-error: bool,
+    touched-paths: list<string>,
+    coverage: option<read-coverage>,
+    read: option<file-read>,
+    observations: option<observations>,
+  }
+
+  variant call-error {
+    invalid-arguments(string),
+    denied(string),
+    unsupported(string),
+    cancelled,
+    failed(string),
+    reported(reported-failure),
+  }
+
+  record reported-failure {
+    message: string,
+    observations: observations,
+  }
+}

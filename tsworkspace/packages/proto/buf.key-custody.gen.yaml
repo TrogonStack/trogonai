@@ -1,0 +1,14 @@
+version: v2
+clean: false
+inputs:
+  - directory: ../../../proto
+    paths:
+      - ../../../proto/trogonai/platform/key_custody
+      - ../../../proto/trogonai/model_access/provider_management
+plugins:
+  - local: node_modules/.bin/protoc-gen-es
+    out: src/gen
+    include_imports: true
+    opt:
+      - target=ts
+      - map_imports=google/type/money.proto:@buf/googleapis_googleapis.bufbuild_es

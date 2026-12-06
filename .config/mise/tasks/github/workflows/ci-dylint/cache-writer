@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Decide whether this job may save its Rust cache"
+set -euo pipefail
+
+# shellcheck source=../../../../lib/rust-cache-writer.sh
+source "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/lib/rust-cache-writer.sh"
+rust_cache_writer_decide

@@ -1,0 +1,615 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use trogonai_harness_contracts::DenialReason;
+use trogonai_harness_contracts::mutation::MutationInput;
+use trogonai_harness_contracts::{
+    FileMutationTool, PermissionMode, PermissionTarget, ToolContext, ToolError, ToolRisk, ToolSpec,
+};
+use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
+use trogonai_harness_host::trace::Tracer;
+use trogonai_harness_permissions::auto_review::AutomaticReviewer;
+use trogonai_harness_permissions::classification::{Decision, Rationale, ReviewRequest, Risk, Verdict};
+use trogonai_harness_permissions::command_effect::TargetOs;
+use trogonai_harness_permissions::grant::SessionGrants;
+use trogonai_harness_permissions::mutation::FileTargetPreparer;
+use trogonai_harness_permissions::rule::PermissionRuleSet;
+use trogonai_harness_permissions::session_state::SessionPermissions;
+use trogonai_harness_permissions::target::WorkspaceTargets;
+use trogonai_harness_tooling::command_admission::HumanApprovalProvenance;
+use trogonai_harness_tooling::command_admission::ToolExecutionAuthority;
+use trogonai_harness_tooling::mutation_call::prepare_file_mutation_call;
+use trogonai_harness_tooling::tool_admission::CallAdmission;
+use trogonai_harness_tooling::{
+    AutomaticReview, CallJudgement, CommandHost, HostSandboxDefault, NoDynamicTools, Registry,
+};
+use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolName};
+use trogonai_harness_workspace::{AccessScope, PathResolver, WorkspaceRoot};
+
+use crate::runtime_deps::GrantPropagation;
+use crate::step_run::{CallChange, CallPermission};
+
+use super::TurnCallPermission;
+use trogonai_harness_contracts::Tool;
+
+/// A tool that only ever reads a path, the way `read_file` does.
+struct ReadFile {
+    spec: ToolSpec,
+}
+
+#[async_trait::async_trait(?Send)]
+impl trogonai_harness_contracts::Tool for ReadFile {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    async fn call(
+        &self,
+        _arguments: serde_json::Value,
+        _context: &ToolContext,
+    ) -> Result<trogonai_harness_contracts::ToolOutcome, ToolError> {
+        Ok(trogonai_harness_contracts::ToolOutcome::text(""))
+    }
+}
+
+/// A tool that replaces a file's contents, the way `write_file` does.
+struct WriteFile {
+    spec: ToolSpec,
+}
+
+#[async_trait::async_trait(?Send)]
+impl trogonai_harness_contracts::Tool for WriteFile {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    async fn call(
+        &self,
+        _arguments: serde_json::Value,
+        _context: &ToolContext,
+    ) -> Result<trogonai_harness_contracts::ToolOutcome, ToolError> {
+        Ok(trogonai_harness_contracts::ToolOutcome::text(""))
+    }
+
+    fn file_mutation(&self) -> Option<&dyn FileMutationTool> {
+        Some(self)
+    }
+}
+
+impl FileMutationTool for WriteFile {
+    fn mutation_input(&self, arguments: &serde_json::Value) -> Result<MutationInput, ToolError> {
+        let read = |key: &str| -> Result<String, ToolError> {
+            arguments
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| ToolError::InvalidArguments(format!("{key} is required")))
+        };
+        Ok(MutationInput::Write {
+            path: read("path")?,
+            content: read("content")?,
+        })
+    }
+}
+
+fn registry() -> Registry {
+    let mut registry = Registry::new();
+    registry
+        .register(Arc::new(WriteFile {
+            spec: ToolSpec {
+                name: name("write_file"),
+                description: String::new(),
+                input_schema: serde_json::json!({}),
+                permission_target: PermissionTarget::PathCreateParent,
+                risk: ToolRisk::Irreversible,
+            },
+        }))
+        .expect("a distinct name");
+    registry
+        .register(Arc::new(ReadFile {
+            spec: ToolSpec {
+                name: name("read_file"),
+                description: String::new(),
+                input_schema: serde_json::json!({}),
+                permission_target: PermissionTarget::PathExisting,
+                risk: ToolRisk::ReadOnly,
+            },
+        }))
+        .expect("a distinct name");
+    registry
+        .register(Arc::new(trogonai_harness_tools::MemoryTool::new()))
+        .expect("a distinct name");
+    registry
+}
+
+/// A propagation sink that only counts what it was told.
+#[derive(Default)]
+struct CountingPropagation {
+    retained: std::sync::Mutex<usize>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl GrantPropagation for CountingPropagation {
+    async fn retain(&self, _grant: &trogonai_harness_permissions::grant::SessionGrant) {
+        *self.retained.lock().expect("uncontended in a test") += 1;
+    }
+
+    async fn announce(&self, _grant: &trogonai_harness_permissions::grant::SessionGrant) {}
+}
+
+fn name(raw: &str) -> ToolName {
+    ToolName::new(raw).expect("a static tool name")
+}
+
+fn a_call(raw: &str, arguments: &str) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new("c1").expect("a static call id"),
+        name(raw),
+        arguments.to_owned(),
+    )
+}
+
+/// Everything one turn's admission is read against, minus the borrows a
+/// test has to hold itself.
+struct Bench {
+    context: ToolContext,
+    registry: Registry,
+    targets: WorkspaceTargets,
+    resolver: PathResolver,
+    root: WorkspaceRoot,
+    scope: AccessScope,
+    tracer: Tracer,
+    files: Arc<MemoryFileSystem>,
+    rules: PermissionRuleSet,
+    state: Option<SessionPermissions>,
+    propagation: CountingPropagation,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let files = Arc::new(MemoryFileSystem::new().with_directory("/w").with_file("/w/a", "hi"));
+        Self {
+            context: ToolContext {
+                cancel: trogonai_harness_host::cancel::CancelToken::new(),
+                trace_parent: None,
+                host: memory_host(MemoryFileSystem::new().with_directory("/w").with_file("/w/a", "hi")),
+                session_id: SessionId::new("s1").expect("a static session id"),
+                call_id: ToolCallId::new("c1").expect("a static call id"),
+                mode: PermissionMode::Auto,
+                workspace_roots: vec![PathBuf::from("/w")],
+                home: None,
+                tool_result_store: None,
+            },
+            registry: registry(),
+            targets: WorkspaceTargets::new(PathResolver::new(Arc::clone(&files) as Arc<_>)),
+            resolver: PathResolver::new(Arc::clone(&files) as Arc<_>),
+            files,
+            root: WorkspaceRoot::new("/w").expect("an absolute root"),
+            scope: AccessScope::primary_only(WorkspaceRoot::new("/w").expect("an absolute root")),
+            tracer: Tracer::disabled(),
+            rules: PermissionRuleSet::new(Vec::new()),
+            state: Some(SessionPermissions::new()),
+            propagation: CountingPropagation::default(),
+        }
+    }
+
+    /// The permission seam, built and handed to `body` while everything it
+    /// borrows is still alive.
+    fn with_seam<T>(&self, mode: PermissionMode, body: impl FnOnce(&TurnCallPermission<'_>) -> T) -> T {
+        self.with_reviewed_seam(mode, None, body)
+    }
+
+    /// The same seam, with `reviewer` as its automatic reviewer.
+    fn with_reviewed_seam<T>(
+        &self,
+        mode: PermissionMode,
+        reviewer: Option<&dyn AutomaticReviewer>,
+        body: impl FnOnce(&TurnCallPermission<'_>) -> T,
+    ) -> T {
+        let command = CommandHost {
+            workspace_root: &self.root,
+            resolver: &self.resolver,
+            target_os: TargetOs::MacOs,
+            login_shell: Some(Path::new("/bin/zsh")),
+        };
+        let judgement = CallJudgement {
+            registry: &self.registry,
+            targets: &self.targets,
+            context: &self.context,
+            command: &command,
+            dynamic: &NoDynamicTools,
+        };
+        let review = AutomaticReview {
+            reviewer,
+            tracer: &self.tracer,
+        };
+        let seam = TurnCallPermission::new(
+            &judgement,
+            &self.rules,
+            &self.scope,
+            self.state.as_ref(),
+            &review,
+            HostSandboxDefault::None,
+            mode,
+            SessionGrants::new(),
+            &self.propagation,
+            &self.tracer,
+            trogonai_harness_host::trace::TraceContext::default(),
+        );
+        body(&seam)
+    }
+}
+
+/// A reviewer that answers every call the same way, or not at all, and
+/// counts how often it was asked.
+struct Reviewing {
+    decision: Option<Decision>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl Reviewing {
+    fn answering(decision: Option<Decision>) -> Self {
+        Self {
+            decision,
+            asked: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl AutomaticReviewer for Reviewing {
+    async fn review<'a>(&self, _request: &ReviewRequest<'a>) -> Option<Verdict> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(Verdict {
+            risk: Risk::Low,
+            decision: self.decision?,
+            rationale: Rationale::parse("the person asked for it").expect("a rationale"),
+        })
+    }
+}
+
+/// A `memory` save: a real tool that needs approval and does not only read,
+/// so in automatic mode nothing but a reviewer or a person settles it.
+fn a_memory_save() -> ToolCall {
+    a_call("memory", r#"{"action":"save","fact":"the build uses mise"}"#)
+}
+
+/// What a decision came to, as far as these tests read it.
+#[derive(Debug, PartialEq, Eq)]
+struct Decided {
+    denial: Option<DenialReason>,
+    human_approval: HumanApprovalProvenance,
+    verdict: Option<Decision>,
+}
+
+/// What `call` is decided as in automatic mode, with `reviewer` asked
+/// against the turn that requested it when `reviewed` is set.
+fn decided_in_auto(reviewer: &Reviewing, call: &ToolCall, reviewed: bool) -> Decided {
+    let model = trogonai_harness_types::ModelId::new("openai/gpt-5").expect("a model id");
+    let pending = trogonai_harness_types::Message::Assistant {
+        content: None,
+        tool_calls: vec![call.clone()],
+        provider_replay: None,
+        standalone_response: false,
+    };
+    // Built the way step dispatch builds it for a call.
+    let turn = crate::review_turn::StepReviewTurn {
+        root: crate::review_turn::tests::ROOT,
+        model: &model,
+        messages: std::slice::from_ref(&pending),
+    }
+    .for_call(call)
+    .expect("the pending message asked for the call");
+    let bench = Bench::new();
+    bench.with_reviewed_seam(PermissionMode::Auto, Some(reviewer), |seam| {
+        let unchanged = CallChange::none();
+        futures_executor::block_on(seam.decide(call, &unchanged, None, None, reviewed.then_some(turn)))
+            .map(|outcome| Decided {
+                denial: outcome.denial_reason(),
+                human_approval: outcome.human_approval(),
+                verdict: outcome.auto_review().map(|verdict| verdict.decision),
+            })
+            .expect("the ladder always answers, refusal included")
+    })
+}
+
+#[test]
+fn a_clear_review_admits_an_escalated_call_without_asking_anyone() {
+    let reviewer = Reviewing::answering(Some(Decision::Clear));
+    let decided = decided_in_auto(&reviewer, &a_memory_save(), true);
+
+    assert_eq!(
+        decided,
+        Decided {
+            denial: None,
+            human_approval: HumanApprovalProvenance::None,
+            verdict: Some(Decision::Clear),
+        }
+    );
+    assert_eq!(reviewer.asked(), 1);
+}
+
+#[test]
+fn a_caution_review_leaves_the_call_for_a_person_and_keeps_the_verdict() {
+    let reviewer = Reviewing::answering(Some(Decision::Caution));
+    let decided = decided_in_auto(&reviewer, &a_memory_save(), true);
+
+    assert_eq!(decided.denial, Some(DenialReason::PermissionRequired));
+    assert_eq!(decided.verdict, Some(Decision::Caution));
+    assert_eq!(reviewer.asked(), 1);
+}
+
+#[test]
+fn an_unanswered_review_leaves_the_call_for_a_person() {
+    let reviewer = Reviewing::answering(None);
+    let decided = decided_in_auto(&reviewer, &a_memory_save(), true);
+
+    assert_eq!(decided.denial, Some(DenialReason::PermissionRequired));
+    assert_eq!(decided.verdict, None);
+    assert_eq!(reviewer.asked(), 1);
+}
+
+#[test]
+fn a_call_with_no_review_turn_is_never_put_to_the_reviewer() {
+    let reviewer = Reviewing::answering(Some(Decision::Clear));
+    let decided = decided_in_auto(&reviewer, &a_memory_save(), false);
+
+    assert_eq!(decided.denial, Some(DenialReason::PermissionRequired));
+    assert_eq!(reviewer.asked(), 0);
+}
+
+#[test]
+fn a_call_settled_before_review_never_reaches_the_reviewer() {
+    let reviewer = Reviewing::answering(Some(Decision::Caution));
+    let decided = decided_in_auto(&reviewer, &a_call("memory", r#"{"action":"list"}"#), true);
+
+    assert_eq!(decided.denial, None);
+    assert_eq!(reviewer.asked(), 0);
+}
+
+/// The property this file exists for: a call the ladder admits in Yolo
+/// mode reaches [`trogonai_harness_tooling::ResolvedAdmission::outcome`] through the
+/// exact composition the step loop drives -- not a double standing in for
+/// it, the real ladder, asked through [`CallPermission::decide`].
+#[test]
+fn a_call_reaches_the_real_admission_ladder_through_decide() {
+    let bench = Bench::new();
+    bench.with_seam(PermissionMode::Yolo, |seam| {
+        let unchanged = CallChange::none();
+        let outcome = futures_executor::block_on(seam.decide(
+            &a_call("read_file", r#"{"path":"/w/a"}"#),
+            &unchanged,
+            None,
+            None,
+            None,
+        ));
+
+        let admitted = outcome.expect("Yolo admits a registered call unasked");
+        assert!(
+            admitted.execution_authority().is_some(),
+            "an admitted call carries its authority"
+        );
+    });
+}
+
+/// The claim under test: on the shared ladder both `ask` and ACP route every `write_file`
+/// call through (`TurnCallPermission::decide`, `change.prepared()` set), a call with no
+/// rule, no grant, no prior confirmation, and the shipped default `PermissionMode::Auto`
+/// is admitted unasked. This test pins that decision, using the real `write_file`
+/// component the CLI serves, the real ladder, and a filesystem shared with preparation.
+/// That such an admitted write then lands is the component's own claim, proven end to end
+/// by `mutation_tool_component.rs`'s
+/// `a_safe_auto_model_write_is_served_by_the_role_without_a_question`. If this assertion
+/// ever fails, `may_bypass_auto_review` has been narrowed; update this test to describe the
+/// new boundary rather than reverting it to expect a denial.
+#[test]
+fn a_default_mode_write_file_with_no_rule_or_grant_is_admitted_without_a_person() {
+    let files = MemoryFileSystem::new().with_directory("/w");
+    let mut registry = Registry::new();
+    assert!(
+        trogonai_harness_tool_roles::test_components::register_file_tools(
+            &mut registry,
+            &["write_file"],
+            Path::new("/w"),
+            Arc::new(files.clone()),
+            Arc::new(files.clone()),
+        ),
+        "write_file is a component; run mise run harness:components"
+    );
+
+    let resolver = PathResolver::new(Arc::new(files.clone()) as Arc<_>);
+    let targets = WorkspaceTargets::new(PathResolver::new(Arc::new(files.clone()) as Arc<_>));
+    let root = WorkspaceRoot::new("/w").expect("an absolute root");
+    let scope = AccessScope::primary_only(WorkspaceRoot::new("/w").expect("an absolute root"));
+    let context = ToolContext {
+        cancel: trogonai_harness_host::cancel::CancelToken::new(),
+        trace_parent: None,
+        host: memory_host(files.clone()),
+        session_id: SessionId::new("s1").expect("a static session id"),
+        call_id: ToolCallId::new("c1").expect("a static call id"),
+        mode: PermissionMode::Auto,
+        workspace_roots: vec![PathBuf::from("/w")],
+        home: None,
+        tool_result_store: None,
+    };
+    let command = CommandHost {
+        workspace_root: &root,
+        resolver: &resolver,
+        target_os: TargetOs::MacOs,
+        login_shell: Some(Path::new("/bin/zsh")),
+    };
+    let judgement = CallJudgement {
+        registry: &registry,
+        targets: &targets,
+        context: &context,
+        command: &command,
+        dynamic: &NoDynamicTools,
+    };
+    let tracer = Tracer::disabled();
+    let review = AutomaticReview {
+        reviewer: None,
+        tracer: &tracer,
+    };
+    let propagation = CountingPropagation::default();
+    let rules = PermissionRuleSet::new(Vec::new());
+
+    let preparer = FileTargetPreparer::new(Arc::new(files.clone()) as Arc<_>);
+    let call = ToolCall::local(
+        ToolCallId::new("c1").expect("a static call id"),
+        name("write_file"),
+        r#"{"path":"/w/new_file.txt","content":"hello"}"#.to_owned(),
+    );
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(&registry, &preparer, &root, &call))
+        .expect("write_file prepares against a workspace path");
+    let change = CallChange::of(Some(Box::new(prepared)));
+
+    let seam = TurnCallPermission::new(
+        &judgement,
+        &rules,
+        &scope,
+        None,
+        &review,
+        HostSandboxDefault::None,
+        PermissionMode::Auto,
+        SessionGrants::new(),
+        &propagation,
+        &tracer,
+        trogonai_harness_host::trace::TraceContext::default(),
+    );
+
+    let outcome = futures_executor::block_on(seam.decide(&call, &change, None, None, None))
+        .expect("the ladder always answers, refusal included");
+
+    assert!(
+        !outcome.is_denied(),
+        "may_bypass_auto_review should admit a first write to a workspace-scoped path \
+             under Auto with no rule and no grant (authority: {:?}); if this now denies, \
+             the auto-review bypass has been narrowed -- update this test to describe the \
+             new boundary rather than reverting it to expect a denial",
+        outcome.execution_authority()
+    );
+}
+
+/// `memory` has no reference counterpart to diverge from, but it is a real, shipped tool
+/// whose own `requires_approval()` answers `true` (`trogonai_harness_tools/src/memory.rs:246`,
+/// deliberately, so a `list` call still needs a person) while its `call_reads_only()`
+/// answers `true` for `action: list` (`memory.rs:254`). The widened rung runs first and
+/// reads only the second fact, so the first is never consulted for this call. This uses the
+/// real `trogonai_harness_tools::MemoryTool` and the real ladder through
+/// `CallPermission::decide`, and checks the outcome's own record of who was asked -- not a
+/// denial reason that merely sounds right.
+#[test]
+fn a_read_only_tool_that_requires_approval_is_admitted_unasked_in_auto_mode() {
+    let memory = trogonai_harness_tools::MemoryTool::new();
+    assert!(
+        memory.requires_approval(),
+        "this test only says something if the tool still asks for approval"
+    );
+
+    let bench = Bench::new();
+    bench.with_seam(PermissionMode::Auto, |seam| {
+        let unchanged = CallChange::none();
+        let outcome = futures_executor::block_on(seam.decide(
+            &a_call("memory", r#"{"action":"list"}"#),
+            &unchanged,
+            None,
+            None,
+            None,
+        ))
+        .expect("the ladder always answers, refusal included");
+
+        assert!(
+            !outcome.is_denied() && outcome.auto_review().is_none(),
+            "this test pins a known divergence: memory.requires_approval() is true, \
+                 yet ordinary_admission.rs's read-only auto-allow rung admits this `list` \
+                 call under Auto mode without ever reaching a reviewer or a person. If this \
+                 assertion now fails, that rung no longer admits calls this tool asked to be \
+                 asked about -- the divergence is closed, so update or delete this test rather \
+                 than treat the failure as a regression \
+                 (human_approval: {:?}, authority: {:?})",
+            outcome.human_approval(),
+            outcome.execution_authority()
+        );
+    });
+}
+
+/// The same divergence as the `memory` test above, pinned at the point it is actually
+/// observable for `web_fetch` rather than at the ladder's final outcome.
+///
+/// This is not asserted through the full ladder, unlike the `memory` test:
+/// `WebFetchTool::requires_approval()` is the trait default, `false`
+/// (`trogonai_harness_contracts/src/tool.rs:769-771`, no override in `web_fetch.rs`), so
+/// `ordinary_admission.rs`'s next rung (`!admission.requires_approval()`, line 102) admits
+/// every `web_fetch` call regardless of `reads_only()`. The widened rung's answer changes
+/// nothing about this tool's final admission today, so an end-to-end test built the same
+/// way as the `memory` one would pass whether the executor-kind gate is missing or present,
+/// and would pin nothing.
+#[test]
+fn web_fetch_call_reads_only_is_asked_despite_a_non_terminal_executor() {
+    let mut registry = Registry::new();
+    registry
+        .register(Arc::new(trogonai_harness_tools::web_fetch::WebFetchTool::new()))
+        .expect("a distinct name");
+
+    let arguments = serde_json::json!({ "url": "https://rust-fixture.invalid/page" });
+    let admission = CallAdmission::of(&registry, &name("web_fetch"), &arguments);
+
+    assert!(
+        admission.reads_only(),
+        "web_fetch currently reports a read-only call through CallAdmission::of; a policy change must update this contract explicitly"
+    );
+}
+
+/// A rule the user wrote admits the call without a person, and keeps no
+/// grant: only an "always" answer widens what the turn remembers.
+#[test]
+fn an_automatic_admission_keeps_no_grant() {
+    let bench = Bench::new();
+    bench.with_seam(PermissionMode::Auto, |seam| {
+        let unchanged = CallChange::none();
+        let _ = futures_executor::block_on(seam.decide(
+            &a_call("read_file", r#"{"path":"/w/a"}"#),
+            &unchanged,
+            None,
+            None,
+            None,
+        ));
+        assert!(seam.kept_grants().is_empty());
+    });
+}
+
+/// A change to a file reaches the prepared-mutation ladder rather than
+/// ending the turn.
+///
+/// Without that branch the ordinary ladder refuses to judge a write at all, and the step
+/// loop reads that refusal as a failure of the turn instead of a decision about the call.
+#[test]
+fn a_change_to_a_file_is_decided_rather_than_failing_the_turn() {
+    let bench = Bench::new();
+    let call = a_call("write_file", r#"{"path":"/w/a","content":"bye"}"#);
+    let prepared = futures_executor::block_on(prepare_file_mutation_call(
+        &bench.registry,
+        &FileTargetPreparer::new(Arc::clone(&bench.files) as Arc<_>),
+        &bench.root,
+        &call,
+    ))
+    .expect("a write to a file inside the workspace prepares");
+    let change = CallChange::of(Some(Box::new(prepared)));
+
+    bench.with_seam(PermissionMode::Yolo, |seam| {
+        let outcome = futures_executor::block_on(seam.decide(&call, &change, None, None, None))
+            .expect("a prepared change is decided about, not refused as unjudgeable");
+
+        assert!(
+            matches!(
+                outcome.execution_authority(),
+                Some(ToolExecutionAuthority::FileMutation(_))
+            ),
+            "an admitted change carries the authority the write is committed under"
+        );
+    });
+}

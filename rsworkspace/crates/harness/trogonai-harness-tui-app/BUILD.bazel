@@ -1,0 +1,60 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "trogonai-harness-tui-app_bs",
+    srcs = ["build.rs"],
+    edition = "2024",
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-tui-app_bs",
+    # The binary compiles the CLI binary's modules by path, and the terminal tests
+    # include the CLI's test helpers the same way.
+    compile_data = [
+        "//rsworkspace/crates/harness/trogonai-harness-cli:binary_sources",
+        "//rsworkspace/crates/harness/trogonai-harness-cli:test_support",
+    ],
+    # The tests start the CLI's MCP fixture servers.
+    data = ["//rsworkspace/crates/harness/trogonai-harness-cli:test_fixtures"],
+    integration_tests = {
+        # These drive the trogonai-tui binary in a terminal, through a
+        # pseudo-terminal or tmux. The Bazel sandbox puts no tmux on PATH, and
+        # the tests start the binary from a scratch directory where its
+        # runfiles-relative path does not resolve.
+        # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
+        # cargo.
+        "effort_menu_pty": {"tags": ["manual"]},
+        "file_picker_pty": {"tags": ["manual"]},
+        "fork_session_pty": {"tags": ["manual"]},
+        "fresh_session_scrollback_pty": {"tags": ["manual"]},
+        "full_transcript_pty": {"tags": ["manual"]},
+        "model_catalog_freshness_pty": {"tags": ["manual"]},
+        "native_approval_recovery": {"tags": ["manual"]},
+        "native_crash_recovery": {"tags": ["manual"]},
+        "native_durable_turn_queue": {"tags": ["manual"]},
+        "native_exit_bounded": {"tags": ["manual"]},
+        "native_mcp_auth_reload": {"tags": ["manual"]},
+        "native_mcp_on_use": {"tags": ["manual"]},
+        "native_mcp_remembered_tools": {"tags": ["manual"]},
+        "native_mcp_startup_responsive": {"tags": ["manual"]},
+        "native_queue_recovery": {"tags": ["manual"]},
+        "native_recovery_hardness": {"tags": ["manual"]},
+        "native_terminal_environment": {"tags": ["manual"]},
+        "native_worker_hardness": {"tags": ["manual"]},
+        "release_binary_pty": {"tags": ["manual"]},
+        "tmux_image_paste_pty": {"tags": ["manual"]},
+        "tmux_reset_pty": {"tags": ["manual"]},
+    },
+    # The tests find the fixture servers through CARGO_MANIFEST_DIR, relative to
+    # the runfiles root.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    unit_test_args = [
+        # This runs the file tools, which are components Bazel does not build
+        # (`mise run harness:components` does, with cargo). Under `cargo test`
+        # it runs against them, and fails naming `mise run harness:components`
+        # when they are missing.
+        "--skip",
+        "interactive::tests::native_runtime_composition_owns_a_worker_and_forwards_queued_prompts",
+    ],
+)

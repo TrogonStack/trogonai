@@ -1,0 +1,118 @@
+[package]
+name = "trogonai-harness-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Fuzz targets for the harness parsers, protocol codecs and policies."
+
+[package.metadata]
+cargo-fuzz = true
+
+[features]
+default = ["protocol-hosts"]
+protocol-hosts = ["dep:trogonai-harness-acp", "dep:trogonai-harness-tools"]
+
+[dependencies]
+async-trait = "0.1"
+arbitrary = { version = "1", features = ["derive"] }
+bytes = "1"
+futures-executor = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+trogonai-harness-acp = { path = "../../crates/harness/trogonai-harness-acp", optional = true }
+trogonai-harness-contracts = { path = "../../crates/harness/trogonai-harness-contracts" }
+trogonai-harness-gateway = { path = "../../crates/harness/trogonai-harness-gateway" }
+trogonai-harness-jsonrpc = { path = "../../crates/harness/trogonai-harness-jsonrpc" }
+trogonai-harness-host = { path = "../../crates/harness/trogonai-harness-host", features = ["memory"] }
+trogonai-harness-mcp = { path = "../../crates/harness/trogonai-harness-mcp" }
+trogonai-harness-permissions = { path = "../../crates/harness/trogonai-harness-permissions" }
+trogonai-harness-terminal = { path = "../../crates/harness/trogonai-harness-terminal" }
+trogonai-harness-text = { path = "../../crates/harness/trogonai-harness-text" }
+trogonai-harness-tools = { path = "../../crates/harness/trogonai-harness-tools", optional = true }
+trogonai-harness-types = { path = "../../crates/harness/trogonai-harness-types" }
+
+# Kept out of the Cargo workspace: cargo-fuzz builds it on a nightly toolchain,
+# with its own lockfile.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "markdown_inline"
+path = "fuzz_targets/markdown_inline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "markdown_stream"
+path = "fuzz_targets/markdown_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "terminal_grid"
+path = "fuzz_targets/terminal_grid.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "url_policy"
+required-features = ["protocol-hosts"]
+path = "fuzz_targets/url_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "command_lex"
+path = "fuzz_targets/command_lex.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "command_classification"
+path = "fuzz_targets/command_classification.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_wire"
+path = "fuzz_targets/mcp_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "acp_frames"
+required-features = ["protocol-hosts"]
+path = "fuzz_targets/acp_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chat_completions_stream"
+path = "fuzz_targets/chat_completions_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gateway_stream"
+path = "fuzz_targets/gateway_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lsp_frame"
+path = "fuzz_targets/lsp_frame.rs"
+test = false
+doc = false
+bench = false

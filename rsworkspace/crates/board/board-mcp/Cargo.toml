@@ -1,0 +1,37 @@
+[package]
+name = "board-mcp"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+trogon-std = { workspace = true }
+anyhow = { workspace = true }
+board-client = { workspace = true }
+connectrpc = { workspace = true }
+rmcp = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml_ng = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[build-dependencies]
+anyhow = { workspace = true }
+heck = { workspace = true }
+prost = { workspace = true }
+prost-types = { workspace = true }
+
+[dev-dependencies]
+async-nats = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true, features = ["http2"] }
+board-domain = { workspace = true }
+board-runtime = { workspace = true, features = ["test-support"] }
+board-server = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "process"] }
+ulid = { workspace = true }

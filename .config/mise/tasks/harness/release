@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#MISE description="Build the release binaries, trogonai-agent and trogonai-tui, carrying every component they embed; TARGET picks a Rust target triple"
+#MISE depends=["harness:components"]
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+# The binaries carry their components, so nothing ships beside them. Naming
+# each one makes a missing component fail the build instead of producing a
+# release that quietly lacks it.
+components="$(realpath target/components)"
+
+target_args=()
+release_dir="target/release"
+if [[ -n "${TARGET:-}" ]]; then
+    target_args=(--target "$TARGET")
+    release_dir="target/${TARGET}/release"
+fi
+
+TROGONAI_AGENT_EMBED_HERDR_HOOK="$components/trogonai-herdr-hook.wasm" \
+TROGONAI_AGENT_EMBED_CONTRACT_CHECKER="$components/trogonai-contract-checker.wasm" \
+TROGONAI_AGENT_EMBED_CONTRACT_APPROVER="$components/trogonai-contract-approver.wasm" \
+TROGONAI_AGENT_EMBED_OTLP_EXPORTER="$components/trogonai-otlp-exporter.wasm" \
+TROGONAI_AGENT_EMBED_TOOL_COMPONENTS="$components" \
+    cargo build --release ${target_args[@]+"${target_args[@]}"} \
+    -p trogonai-harness-cli --bin trogonai-agent \
+    -p trogonai-harness-tui-app --bin trogonai-tui
+
+for binary in trogonai-agent trogonai-tui; do
+    echo "Binary: $(realpath "$release_dir/$binary")"
+done

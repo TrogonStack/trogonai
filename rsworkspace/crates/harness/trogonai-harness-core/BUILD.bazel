@@ -1,0 +1,13 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    unit_test_args = [
+        # This runs the built file tool components read from target/components
+        # through trogonai_harness_tool_roles::test_components::register_file_tools.
+        # Bazel does not build those components (`mise run harness:components`
+        # does, with cargo), so it cannot run under Bazel. Under `cargo test` it
+        # runs against them and fails naming `mise run components`.
+        "--skip",
+        "app::tests::permission_subagent_and_model_forwards_preserve_arguments_and_results",
+    ],
+)

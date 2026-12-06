@@ -1,0 +1,5 @@
+# Criterion path	reference median (ns)	maximum median (ns)	contract
+# Reference medians are one local aarch64-apple-darwin run on 2026-09-25.
+# Ceilings sit several times above them so ubuntu-latest can pass. Tighten
+# a row after measuring on that runner. See README.md.
+tui_visual_layout/transcript_2000_lines	3406590.250	18000000	lay out 2000 transcript lines at 120 columns

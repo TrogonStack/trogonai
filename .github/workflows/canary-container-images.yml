@@ -1,0 +1,96 @@
+name: cd / canary container images
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+# A scheduled run resolves the current main tip once, then publishes that whole
+# batch even if main advances. Cancelling an in-progress publish could leave
+# the images and charts only partially published.
+concurrency:
+  group: canary-container-images-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  resolve:
+    name: Resolve main canary target
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      published: ${{ steps.resolve.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          cache: false
+
+      - name: Resolve the current main tip and publication status
+        id: resolve
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: mise run --skip-tools github:workflows:canary-container-images:resolve-canary-target
+
+  publish:
+    name: Publish main canary artifacts
+    needs: resolve
+    if: ${{ needs.resolve.result == 'success' && needs.resolve.outputs.published == 'false' }}
+    permissions:
+      actions: write
+      contents: read
+      id-token: write
+      packages: write
+    uses: ./.github/workflows/container-artifacts.yml
+    secrets: inherit
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+      image_tag: ${{ needs.resolve.outputs.sha }}
+      image_tags: |
+        type=raw,value=canary
+        type=raw,value=${{ needs.resolve.outputs.sha }}
+      chart_version: 0.0.0-sha-${{ needs.resolve.outputs.sha }}
+      chart_image_tag: ${{ needs.resolve.outputs.sha }}
+      cache_scope: canary
+
+  mark:
+    name: Mark the main canary commit published
+    needs: [resolve, publish]
+    if: ${{ needs.resolve.result == 'success' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          cache: false
+
+      - name: Mark the resolved main commit as published
+        env:
+          CANARY_SHA: ${{ needs.resolve.outputs.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: mise run --skip-tools github:workflows:canary-container-images:mark-canary-published

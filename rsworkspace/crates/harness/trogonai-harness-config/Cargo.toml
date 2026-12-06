@@ -1,0 +1,36 @@
+[package]
+name = "trogonai-harness-config"
+description = "What a session was configured to do: the prompt it runs under, the shape of its input, how many steps it may take, and how much of anything it will read."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-lsp = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+futures-executor = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-mcp = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

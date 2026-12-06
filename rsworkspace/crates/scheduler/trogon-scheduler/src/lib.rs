@@ -1,0 +1,58 @@
+#![cfg_attr(
+    any(test, feature = "test-support"),
+    allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)
+)]
+#![cfg_attr(
+    all(dylint_lib = "trogon_dylint_lints", feature = "postgres"),
+    expect(
+        acyclic_modules,
+        reason = "a query reads the rows its projection writes and the projector is defined against the query's row types"
+    )
+)]
+
+//! Generic scheduling control plane backed by native NATS scheduled messages.
+
+pub mod commands;
+pub mod config;
+pub mod constants;
+pub mod error;
+pub mod kv;
+pub mod nats;
+pub mod processor;
+mod projections;
+pub mod queries;
+pub mod store;
+pub(crate) mod telemetry;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod mocks;
+
+pub use commands::{
+    CreateSchedule, CreateScheduleDecideError, EvolveError, PauseSchedule, PauseScheduleError,
+    RecordScheduleOccurrence, RecordScheduleOccurrenceError, RemoveSchedule, RemoveScheduleError, ResumeSchedule,
+    ResumeScheduleError, ScheduleNextOccurrence, ScheduleNextOccurrenceError,
+};
+pub use config::ScheduleWriteCondition;
+pub use constants::{SCHEDULES_BUCKET, SCHEDULES_CHECKPOINT_KEY};
+pub use error::{ScheduleSpecError, SchedulerError};
+#[cfg(feature = "postgres")]
+pub use projections::{
+    PostgresRootCert, PostgresSchedulesProjection, PostgresTls, PostgresTlsError, PostgresUrl, PostgresUrlError,
+    SchedulesProjector, UnverifiedSslMode,
+};
+
+/// Query entry points for the Postgres projection.
+#[cfg(feature = "postgres")]
+pub mod projection_queries;
+pub use queries::read_model::{
+    MessageContent, MessageEnvelope, MessageHeaders, MessageHeadersError, Schedule, ScheduleDetails,
+    ScheduleEventDelivery, ScheduleEventSamplingSource, ScheduleEventSchedule, ScheduleEventStatus,
+};
+pub use queries::{GetSchedule, GetScheduleCommand, ListSchedules, ListSchedulesCommand, ScheduleId, ScheduleIdError};
+pub use queries::{get_schedule, list_schedules};
+pub use store::{Store, connect_store, open_command_snapshot_bucket};
+pub use trogon_decider_runtime::{CommandError, CommandResult, ExecutionResult, StreamWritePrecondition};
+pub use trogonai_proto::scheduler::schedules::{
+    DeliveryKind, ScheduleEventCase, ScheduleEventPayloadError, ScheduleKind, ScheduleStatusKind, SourceKind,
+    projections_v1, state_v1, v1,
+};

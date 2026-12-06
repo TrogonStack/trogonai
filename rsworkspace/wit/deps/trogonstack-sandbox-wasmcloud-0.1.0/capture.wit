@@ -1,0 +1,22 @@
+package trogonstack:sandbox-wasmcloud@0.1.0;
+
+/// Captured guest output. The stdio component exports this so the runner can
+/// read what a `wasi:cli/run` guest wrote, from a separate component instance
+/// (a component cannot be re-entered by the guest it is calling).
+interface capture {
+  record captured {
+    stdout: list<u8>,
+    stderr: list<u8>,
+    stdout-truncated: bool,
+    stderr-truncated: bool,
+  }
+
+  /// Waits (bounded, 5 s) until every stream the guest handed over is closed
+  /// and drained, then returns and clears the buffers.
+  take: async func() -> captured;
+
+  /// Must run concurrently with the guest: a sync-lifted `wasi:cli/stdout`
+  /// export has no task context, so this long-lived task is what actually
+  /// reads the guest's streams. Returns once `take` is called.
+  serve: async func();
+}

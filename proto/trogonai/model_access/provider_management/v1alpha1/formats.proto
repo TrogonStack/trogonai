@@ -1,0 +1,57 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/protocol.proto";
+
+// Advertised formats do not attest driver implementation or upstream access.
+// This vocabulary does not extend the admitted provider_connections V1 enum.
+enum ProviderApiFormat {
+  PROVIDER_API_FORMAT_UNSPECIFIED = 0;
+  PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS = 1;
+  PROVIDER_API_FORMAT_OPENAI_RESPONSES = 2;
+  PROVIDER_API_FORMAT_ANTHROPIC_MESSAGES = 3;
+  PROVIDER_API_FORMAT_GEMINI_GENERATE_CONTENT = 4;
+  PROVIDER_API_FORMAT_BEDROCK_MODEL_INVOKE = 5;
+  PROVIDER_API_FORMAT_BEDROCK_CONVERSE = 6;
+  PROVIDER_API_FORMAT_GOOGLE_GENERATE_CONTENT = 7;
+  PROVIDER_API_FORMAT_GOOGLE_RAW_PREDICT = 8;
+  PROVIDER_API_FORMAT_SYSTEM_ONE = 9;
+  PROVIDER_API_FORMAT_OPENAI_DECISIONS = 10;
+}
+
+// Presence distinguishes an explicitly empty compatibility set from omission.
+message ProviderApiFormatSet {
+  repeated ProviderApiFormat formats = 1 [(buf.validate.field).repeated = {
+    unique: true
+    items: {
+      enum: {
+        defined_only: true
+        not_in: [0]
+      }
+    }
+  }];
+}
+
+// Match the entire case-sensitive native ID. * includes / and :, ? matches one
+// character, and other characters are literal. Empty draft input is retained.
+message ProviderModelGlob {
+  string pattern = 1;
+}
+
+// The first matching rule replaces the provider formats, including replacement
+// with an explicitly empty set. Ordering is semantic; formats are never merged.
+message ProviderModelCompatibilityRule {
+  ProviderModelGlob match = 1;
+  ProviderApiFormatSet replacement_formats = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ProviderCompatibilityConfiguration {
+  ProviderApiFormatSet default_formats = 1;
+  repeated ProviderModelCompatibilityRule model_overrides = 2;
+  trogonai.model_access.provider_connections.v1alpha1.OpenAiOutputLimitField output_limit = 3 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+}

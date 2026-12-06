@@ -1,0 +1,43 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+
+// Path interpretation belongs to the exact admitted driver contract. Neither
+// representation permits silently trimming or appending /v1 during import.
+enum ProviderEndpointPathConvention {
+  PROVIDER_ENDPOINT_PATH_CONVENTION_UNSPECIFIED = 0;
+  PROVIDER_ENDPOINT_PATH_CONVENTION_API_BASE = 1;
+  PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH = 2;
+}
+
+// Draft/reference data only. HTTP and an empty input are representable; neither
+// grants egress, local access, or an exception to admitted endpoint trust rules.
+// Preserve the complete path and trailing slash. Credentials, query, fragment,
+// whitespace and control characters do not belong in endpoint configuration.
+message ProviderNetworkEndpointSpecification {
+  string base_url = 1 [(buf.validate.field).cel = {
+    id: "provider_network_endpoint.credential_free_url"
+    message: "a nonempty URL must be HTTP or HTTPS without credentials, query, fragment, whitespace or control characters"
+    expression: "this == '' || this.matches('^https?://[^/?#@\\x00-\\x20\\x7f]+(/[^?#\\x00-\\x20\\x7f]*)?$')"
+  }];
+  ProviderEndpointPathConvention path_convention = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+}
+
+// Only deployment authority resolves this identifier. An empty draft is not an
+// instruction to discover a local service or select a default endpoint.
+message ProviderDeploymentEndpointSpecification {
+  string endpoint_id = 1;
+}
+
+message ProviderEndpointSpecification {
+  oneof endpoint {
+    option (buf.validate.oneof).required = true;
+    ProviderNetworkEndpointSpecification network = 1;
+    ProviderDeploymentEndpointSpecification deployment = 2;
+  }
+}

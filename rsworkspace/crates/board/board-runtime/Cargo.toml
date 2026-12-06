@@ -1,0 +1,51 @@
+[package]
+name = "board-runtime"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = ["dep:tempfile"]
+
+[dependencies]
+board-domain = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-nats = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+ulid = { workspace = true }
+hex = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
+getrandom = { workspace = true }
+futures-util = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "time"] }
+
+jsonschema = { workspace = true }
+
+reqwest = { workspace = true }
+
+trogon-scheduler = { workspace = true }
+trogon-scheduler-domain = { workspace = true }
+chrono = { workspace = true }
+
+ipnet = { workspace = true }
+
+trogon-std.workspace = true
+trogon-nats.workspace = true
+trogon-audit.workspace = true
+
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

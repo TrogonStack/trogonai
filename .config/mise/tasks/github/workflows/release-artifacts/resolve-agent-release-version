@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#MISE description="Check the trogonai-agent release tag names the version the agent is built as, and write it to GITHUB_OUTPUT"
+set -euo pipefail
+
+: "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
+: "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+
+# The upgrader only accepts a tag that is a bare three-part version with an
+# optional leading v, and refuses a binary whose --version disagrees with it.
+version="${GITHUB_REF_NAME#v}"
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "::error::'$GITHUB_REF_NAME' is not a v<major>.<minor>.<patch> tag" >&2
+    exit 1
+fi
+
+manifest="$ROOT/rsworkspace/crates/harness/trogonai-harness-cli/Cargo.toml"
+crate_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)"
+if [[ "$crate_version" != "$version" ]]; then
+    echo "::error::$GITHUB_REF_NAME does not match trogonai-harness-cli version $crate_version" >&2
+    exit 1
+fi
+
+echo "version=$version" >>"$GITHUB_OUTPUT"

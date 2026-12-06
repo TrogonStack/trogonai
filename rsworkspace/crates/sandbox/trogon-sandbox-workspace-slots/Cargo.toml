@@ -1,0 +1,35 @@
+[package]
+name = "trogon-sandbox-workspace-slots"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Host-owned Git workspace slots for sandbox leases"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true, features = ["env"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+anyhow.workspace = true
+async-nats.workspace = true
+futures.workspace = true
+fs2.workspace = true
+hex.workspace = true
+libc.workspace = true
+rustix.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+trogon-nats.workspace = true
+trogon-sandbox-contract.workspace = true
+trogon-sandbox-protocol.workspace = true
+trogon-std.workspace = true
+trogon-sandbox-workspace-index = { path = "../trogon-sandbox-workspace-index", features = ["native"] }
+url.workspace = true

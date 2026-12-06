@@ -1,0 +1,349 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_executor::block_on;
+use trogonai_harness_host::memory::{FixedClock, FixedEntropy};
+use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
+use trogonai_harness_host::{Mode, PrivateDirHandle};
+
+use super::*;
+
+const SESSION_PATH: &str = "/sessions/01";
+
+fn session() -> (Arc<MemoryPrivateDir>, PrivateStore) {
+    let dir = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    let store = PrivateStore::new(dir.clone());
+    (dir, store)
+}
+
+/// The store's own directory, reachable without opening the store first.
+fn seeded(session_dir: &Arc<MemoryPrivateDir>) -> Arc<MemoryPrivateDir> {
+    session_dir
+        .put_dir("artifacts", Mode::PRIVATE_DIR)
+        .put_dir("web-fetch", Mode::PRIVATE_DIR)
+}
+
+fn opened(session_dir: &PrivateStore) -> Store {
+    block_on(Store::open(session_dir, SESSION_PATH)).expect("an empty store opens")
+}
+
+#[test]
+fn what_a_fetch_left_behind_reads_back_byte_for_byte() {
+    let (_dir, session_dir) = session();
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    let bytes = b"\x00pdf bytes\xff";
+    let artifact =
+        block_on(store.write(&clock, &entropy, "application/pdf", bytes)).expect("a store with room takes a write");
+
+    assert_eq!(artifact.handle.as_str(), "artifact-0-ab07ab07ab07ab07.pdf");
+    assert_eq!(artifact.mime_type, "application/pdf");
+    assert_eq!(artifact.byte_count, bytes.len());
+    assert_eq!(artifact.retention_scope, RetentionScope::Session);
+    assert_eq!(
+        artifact.display_path,
+        "/sessions/01/artifacts/web-fetch/artifact-0-ab07ab07ab07ab07.pdf"
+    );
+    assert_eq!(store.id(), "/sessions/01/artifacts/web-fetch");
+
+    let read_back = block_on(store.read(&artifact.handle, 1024)).expect("what was just written");
+    assert_eq!(read_back, bytes);
+    assert!(block_on(store.contains(&artifact.handle)).expect("a store that can be asked"));
+}
+
+#[test]
+fn two_fetches_in_one_session_do_not_land_on_the_same_name() {
+    let (_dir, session_dir) = session();
+    let mut store = opened(&session_dir);
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    let first = block_on(store.write(&clock, &entropy, "image/png", b"one")).expect("a write");
+    clock.advance(Duration::from_nanos(1));
+    let second = block_on(store.write(&clock, &entropy, "image/png", b"two")).expect("a write");
+
+    assert_ne!(first.handle, second.handle);
+    assert_eq!(store.quota().file_count(), 2);
+    assert_eq!(store.quota().used_bytes(), 6);
+    assert_eq!(block_on(store.read(&first.handle, 16)).expect("the first"), b"one");
+    assert_eq!(block_on(store.read(&second.handle, 16)).expect("the second"), b"two");
+}
+
+#[test]
+fn a_store_counts_what_it_already_holds_when_it_opens() {
+    let (dir, session_dir) = session();
+    let store_dir = seeded(&dir);
+    store_dir.put_file("artifact-1-aa.pdf", b"four".to_vec(), Mode::PRIVATE_FILE);
+    store_dir.put_file("artifact-2-bb.png", b"seven!!".to_vec(), Mode::PRIVATE_FILE);
+
+    let store = opened(&session_dir);
+
+    assert_eq!(store.quota().file_count(), 2);
+    assert_eq!(store.quota().used_bytes(), 11);
+}
+
+#[test]
+fn a_write_that_was_interrupted_is_swept_rather_than_counted() {
+    let (dir, session_dir) = session();
+    let store_dir = seeded(&dir);
+    store_dir.put_file("artifact-1-aa.pdf", b"kept".to_vec(), Mode::PRIVATE_FILE);
+    store_dir.put_file(".artifact-1-aa.pdf.tmp.0001", b"partial".to_vec(), Mode::PRIVATE_FILE);
+
+    let store = opened(&session_dir);
+
+    assert_eq!(store.quota().file_count(), 1);
+    assert_eq!(store.quota().used_bytes(), 4);
+    assert_eq!(store_dir.names(), vec!["artifact-1-aa.pdf".to_owned()]);
+}
+
+#[test]
+fn a_link_standing_where_an_artifact_should_be_is_not_believed() {
+    let (dir, session_dir) = session();
+    seeded(&dir).put_symlink("artifact-1-aa.pdf");
+
+    assert_eq!(
+        block_on(Store::open(&session_dir, SESSION_PATH)).expect_err("a link is not an artifact"),
+        StoreError::Corrupt
+    );
+}
+
+#[test]
+fn a_name_this_store_would_never_hand_out_is_refused_rather_than_counted() {
+    let (dir, session_dir) = session();
+    seeded(&dir).put_file("notes.txt", b"hello".to_vec(), Mode::PRIVATE_FILE);
+
+    assert_eq!(
+        block_on(Store::open(&session_dir, SESSION_PATH)).expect_err("not an artifact name"),
+        StoreError::Refused(ArtifactError::InvalidHandle)
+    );
+}
+
+#[test]
+fn a_store_already_holding_more_than_it_may_will_not_open() {
+    let (dir, session_dir) = session();
+    seeded(&dir).put_file("artifact-1-aa.pdf", b"too much".to_vec(), Mode::PRIVATE_FILE);
+
+    let limits = Limits {
+        max_bytes: 4,
+        max_files: 8,
+    };
+    assert_eq!(
+        block_on(Store::open_with_limits(&session_dir, SESSION_PATH, limits)).expect_err("a store over its ceiling"),
+        StoreError::Refused(ArtifactError::QuotaExceeded)
+    );
+}
+
+#[test]
+fn a_fetch_that_would_put_the_store_over_is_refused_while_that_is_free() {
+    let (_dir, session_dir) = session();
+    let limits = Limits {
+        max_bytes: 4,
+        max_files: 8,
+    };
+    let mut store =
+        block_on(Store::open_with_limits(&session_dir, SESSION_PATH, limits)).expect("an empty store opens");
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+
+    assert_eq!(
+        block_on(store.write(&clock, &entropy, "application/pdf", b"five!")).expect_err("more than the store may hold"),
+        StoreError::Refused(ArtifactError::QuotaExceeded)
+    );
+    assert_eq!(store.quota().used_bytes(), 0);
+    assert_eq!(store.quota().file_count(), 0);
+}
+
+#[test]
+fn room_claimed_for_a_write_that_did_not_happen_is_given_back() {
+    let (dir, session_dir) = session();
+    let store_dir = seeded(&dir);
+    let mut store = opened(&session_dir);
+    store_dir.faults().fail_rename();
+
+    let clock = FixedClock::new();
+    let entropy = FixedEntropy::repeating([0xab, 0x07]);
+    let failure = block_on(store.write(&clock, &entropy, "application/pdf", b"bytes"))
+        .expect_err("a directory that will not take a rename");
+
+    assert!(matches!(failure, StoreError::Durable(_)));
+    assert_eq!(store.quota().used_bytes(), 0);
+    assert_eq!(store.quota().file_count(), 0);
+}
+
+#[test]
+fn a_handle_the_store_does_not_hold_is_reported_as_missing() {
+    let (_dir, session_dir) = session();
+    let store = opened(&session_dir);
+    let handle = ArtifactHandle::parse("artifact-9-cc.pdf").expect("a handle");
+
+    assert!(!block_on(store.contains(&handle)).expect("a store that can be asked"));
+    assert_eq!(
+        block_on(store.read(&handle, 16)).expect_err("nothing goes by that name"),
+        StoreError::NotFound
+    );
+}
+
+#[test]
+fn the_store_makes_the_directories_it_needs_and_keeps_them_to_itself() {
+    let (dir, session_dir) = session();
+    let store = opened(&session_dir);
+
+    assert_eq!(dir.names(), vec!["artifacts".to_owned()]);
+    let artifacts = block_on(dir.stat_child(&leaf("artifacts")))
+        .expect("a directory that can be asked")
+        .expect("the store made it");
+    assert!(artifacts.is_private_dir());
+    assert_eq!(store.quota().file_count(), 0);
+}
+
+#[test]
+fn a_handle_names_a_file_in_this_directory_and_nothing_else() {
+    let handle = ArtifactHandle::parse("artifact-17-0011aabb.pdf").expect("a handle");
+    assert_eq!(handle.as_str(), "artifact-17-0011aabb.pdf");
+    assert_eq!(handle.to_string(), "artifact-17-0011aabb.pdf");
+
+    for refused in [
+        "",
+        "report.pdf",
+        "artifact-..-secret.pdf",
+        "artifact-../secret.pdf",
+        "artifact-1/2.pdf",
+        "artifact-1 2.pdf",
+        "artifact-1_2.pdf",
+        "artifact-1.exe",
+        "artifact-1",
+        ".artifact-1.pdf",
+    ] {
+        assert_eq!(
+            ArtifactHandle::parse(refused),
+            Err(ArtifactError::InvalidHandle),
+            "{refused}"
+        );
+    }
+
+    let longest = format!("artifact-{}.pdf", "a".repeat(160 - "artifact-.pdf".len()));
+    assert_eq!(longest.len(), 160);
+    assert!(ArtifactHandle::parse(&longest).is_ok());
+    assert_eq!(
+        ArtifactHandle::parse(&format!("{longest}x")),
+        Err(ArtifactError::InvalidHandle)
+    );
+}
+
+#[test]
+fn every_extension_the_store_writes_is_one_it_reads_back() {
+    for extension in ALLOWED_EXTENSIONS {
+        let handle = format!("artifact-1{extension}");
+        assert!(ArtifactHandle::parse(&handle).is_ok(), "{handle}");
+        assert!(has_allowed_extension(&handle));
+    }
+    assert!(!has_allowed_extension("artifact-1.exe"));
+}
+
+#[test]
+fn a_fresh_handle_carries_the_moment_and_the_randomness_it_was_given() {
+    let handle = ArtifactHandle::compose(1_700_000_000_123_456_789, [0, 1, 0x0f, 0xa0, 255, 16, 32, 48], "png")
+        .expect("a handle");
+    assert_eq!(handle.as_str(), "artifact-1700000000123456789-00010fa0ff102030.png");
+
+    let earlier = ArtifactHandle::compose(-1, [0; 8], "bin").expect("a handle");
+    assert_eq!(earlier.as_str(), "artifact--1-0000000000000000.bin");
+
+    assert_eq!(
+        ArtifactHandle::compose(1, [0; 8], "exe"),
+        Err(ArtifactError::InvalidHandle)
+    );
+}
+
+#[test]
+fn a_content_type_says_what_the_file_is_called_whatever_else_it_says() {
+    for (header, extension) in [
+        ("application/pdf", "pdf"),
+        ("APPLICATION/PDF", "pdf"),
+        ("  application/pdf ; charset=utf-8", "pdf"),
+        ("image/png", "png"),
+        ("image/jpeg", "jpg"),
+        ("image/gif", "gif"),
+        ("image/webp", "webp"),
+        ("image/svg+xml", "svg"),
+        ("application/zip", "zip"),
+        ("text/html", "bin"),
+        ("", "bin"),
+        ("application/pdtrogonai", "bin"),
+    ] {
+        assert_eq!(extension_for_mime(header), extension, "{header}");
+    }
+}
+
+#[test]
+fn a_content_type_nobody_said_is_bytes() {
+    assert_eq!(normalized_mime("IMAGE/PNG"), "image/png");
+    assert_eq!(normalized_mime("image/png; charset=utf-8"), "image/png");
+    assert_eq!(normalized_mime("  \timage/png\r\n"), "image/png");
+    assert_eq!(normalized_mime(""), "application/octet-stream");
+    assert_eq!(normalized_mime("   "), "application/octet-stream");
+    assert_eq!(normalized_mime("; charset=utf-8"), "application/octet-stream");
+}
+
+#[test]
+fn a_write_that_was_interrupted_is_not_an_artifact() {
+    assert!(is_temp_name(".artifact-1.pdf"));
+    assert!(is_temp_name("artifact-1.pdf.tmp.1700000000"));
+    assert!(!is_temp_name("artifact-1.pdf"));
+    assert!(!is_temp_name("artifact-tmp.pdf"));
+}
+
+#[test]
+fn room_is_claimed_before_the_write_and_given_back_if_it_fails() {
+    let mut quota = Quota::new(Limits {
+        max_bytes: 100,
+        max_files: 2,
+    });
+
+    quota.reserve(60).expect("room for the first");
+    assert_eq!(quota.used_bytes(), 60);
+    assert_eq!(quota.file_count(), 1);
+
+    assert_eq!(quota.reserve(41), Err(ArtifactError::QuotaExceeded));
+    assert_eq!(quota.used_bytes(), 60);
+    assert_eq!(quota.file_count(), 1);
+
+    quota.reserve(40).expect("room for the second");
+    assert_eq!(quota.reserve(0), Err(ArtifactError::FileCapExceeded));
+
+    quota.rollback(40);
+    assert_eq!(quota.used_bytes(), 60);
+    assert_eq!(quota.file_count(), 1);
+
+    quota.rollback(1000);
+    assert_eq!(quota.used_bytes(), 0);
+    assert_eq!(quota.file_count(), 0);
+    quota.rollback(1);
+    assert_eq!(quota.file_count(), 0);
+}
+
+#[test]
+fn a_store_that_holds_nothing_holds_the_default_ceiling() {
+    let quota = Quota::default();
+    assert_eq!(quota.used_bytes(), 0);
+    assert_eq!(quota.file_count(), 0);
+    assert_eq!(
+        Limits::default(),
+        Limits {
+            max_bytes: DEFAULT_MAX_BYTES,
+            max_files: DEFAULT_MAX_FILES,
+        }
+    );
+    assert_eq!(RELATIVE_DIR, "artifacts/web-fetch");
+    assert_eq!(RetentionScope::default().as_str(), "session");
+}
+
+#[test]
+fn a_total_that_would_not_fit_the_machine_is_not_a_total() {
+    assert_eq!(checked_add(1, 2), Some(3));
+    assert_eq!(checked_add(usize::MAX, 0), Some(usize::MAX));
+    assert_eq!(checked_add(usize::MAX, 1), None);
+    assert_eq!(checked_add(0, u64::MAX), usize::try_from(u64::MAX).ok());
+}

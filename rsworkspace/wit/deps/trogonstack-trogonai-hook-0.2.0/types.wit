@@ -1,0 +1,131 @@
+//@ async = true
+package trogonstack:trogonai-hook@0.2.0;
+
+/// Hook ABI types. Derived from `trogonai-contracts` `hook.rs`: `Scope`, `Invocation`,
+/// the seven events, and event-appropriate actions.
+///
+/// Host-enforced limits: handler names ≤ 128 bytes, block reasons ≤ 4 KiB,
+/// continuation context ≤ 64 KiB, rewritten argument JSON ≤ 1 MiB.
+interface types {
+  enum hook-event {
+    pre-tool-use,
+    stop,
+    post-turn-end,
+    attention-required,
+    turn-start,
+    session-start,
+    session-end,
+  }
+
+  record registration {
+    /// Stable identity within each advertised event. Host limit: 128 bytes,
+    /// non-empty, using only ASCII letters, digits, dot, underscore, or dash.
+    name: string,
+    /// Events this component handles. Empty and duplicate entries are invalid.
+    events: list<hook-event>,
+  }
+
+  variant scope-kind {
+    interactive,
+    ask,
+    acp,
+    subagent(u64),
+  }
+
+  record scope {
+    kind: scope-kind,
+    workspace-root: string,
+    session: option<string>,
+  }
+
+  record invocation {
+    scope: scope,
+    turn: option<u64>,
+  }
+
+  record pre-tool-use-input {
+    invocation: invocation,
+    step: u64,
+    call-id: string,
+    tool: string,
+    /// Per-tool argument document. Rewrite cap: 1 MiB.
+    arguments-json: string,
+  }
+
+  variant pre-tool-use-action {
+    unchanged,
+    rewrite(string),
+    block(string),
+  }
+
+  enum disposition {
+    completed,
+    length-limited,
+    interrupted,
+    provider-failure,
+    invalid-completion,
+  }
+
+  record stop-input {
+    invocation: invocation,
+    step: u64,
+    assistant-text: string,
+    provider-disposition: disposition,
+    can-continue: bool,
+  }
+
+  variant stop-action {
+    allow,
+    continue-once(string),
+  }
+
+  enum turn-presentation-outcome {
+    completed,
+    interrupted,
+    failed,
+    paused,
+  }
+
+  record post-turn-end-input {
+    invocation: invocation,
+    outcome: turn-presentation-outcome,
+    provider-disposition: option<disposition>,
+  }
+
+  enum attention-kind {
+    permission,
+    question,
+    route-recovery,
+  }
+
+  record attention-required-input {
+    invocation: invocation,
+    kind: attention-kind,
+  }
+
+  /// A turn has been admitted and is about to open. Every `post-turn-end`
+  /// follows exactly one of these for the same turn.
+  record turn-start-input {
+    invocation: invocation,
+  }
+
+  /// A session became the live one. `invocation.scope.session` names it.
+  record session-start-input {
+    invocation: invocation,
+    /// Whether the session is on disk, so resuming it by id would find it. A
+    /// fresh session is not until its first prompt is written; the event
+    /// fires again with `true` once it is.
+    resumable: bool,
+  }
+
+  /// The live session is about to be replaced, or the process is shutting
+  /// down. `invocation.scope.session` names the session that is ending.
+  record session-end-input {
+    invocation: invocation,
+  }
+
+  variant handler-error {
+    failed(string),
+    cancelled,
+  }
+}

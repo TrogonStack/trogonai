@@ -1,0 +1,69 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "changelog-sections": [
+    {
+      "type": "feat",
+      "section": "Features",
+      "hidden": false
+    },
+    {
+      "type": "fix",
+      "section": "Bug Fixes",
+      "hidden": false
+    }
+  ],
+  "packages": {
+    "rsworkspace/crates/acp/acp-nats-stdio": {
+      "component": "acp-nats-stdio",
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "/rsworkspace/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value===\"acp-nats-stdio\")].version"
+        }
+      ]
+    },
+    "rsworkspace/crates/harness": {
+      "component": "trogonai-agent",
+      "release-type": "simple",
+      "include-component-in-tag": false,
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "/rsworkspace/crates/harness/trogonai-harness-cli/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "/rsworkspace/crates/harness/trogonai-harness-tui-app/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "/rsworkspace/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value===\"trogonai-harness-cli\")].version"
+        },
+        {
+          "type": "toml",
+          "path": "/rsworkspace/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value===\"trogonai-harness-tui-app\")].version"
+        }
+      ]
+    }
+  },
+  "plugins": [
+    {
+      "type": "sentence-case"
+    }
+  ],
+  "tag-separator": "@",
+  "include-v-in-tag": true,
+  "include-component-in-tag": true,
+  "release-type": "rust",
+  "draft": false,
+  "draft-pull-request": false,
+  "prerelease": false,
+  "pull-request-header": "An automated release has been created for you.",
+  "separate-pull-requests": true,
+  "signoff": "Straw Hat Team Bot <61149376+sht-bot@users.noreply.github.com>"
+}

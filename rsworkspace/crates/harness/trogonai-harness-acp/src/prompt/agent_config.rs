@@ -1,0 +1,108 @@
+//! Building the runtime configuration one ACP turn hands its agent.
+
+use std::sync::Arc;
+
+use trogonai_harness_agent::runtime_config::{GatewayTarget, RootAuthority, RuntimeConfig, StepBudget, SystemPreamble};
+use trogonai_harness_permissions::classification::ReviewOrigin;
+use trogonai_harness_session::writable::{ExternalPrompt, ExternalPromptOrigin};
+
+use crate::prompt::client_system_prompt::ClientSystemPrompt;
+use crate::prompt_seam::PromptHandles;
+
+/// The pieces of a turn's system preamble and tool advertisement that come
+/// from outside `buildAgentConfig`'s own reach: skills, gateway tools, and
+/// whatever the person's own configuration says about the tools.
+#[derive(Debug, Clone, Default)]
+pub struct AgentConfigSections {
+    /// Instructions the embedding host sent beside its tools.
+    pub host_instructions: String,
+    /// The validated system prompt an ACP client sent for this session, if
+    /// any. Composed after `host_instructions`, never a source of tool or
+    /// filesystem permission authority.
+    pub client_system_prompt: Option<ClientSystemPrompt>,
+    /// The skills the agent may reach for, described once.
+    pub skills_prompt_section: String,
+    /// The skills the person named by hand, re-sent every step.
+    pub explicit_skills_prompt_section: String,
+    /// The tool schemas the model is shown, already serialized.
+    pub gateway_tools_json: String,
+    /// What the person's own configuration says about the tools.
+    pub custom_tool_guidance: String,
+}
+
+/// Assembles the runtime configuration one turn's agent runs under.
+#[must_use]
+pub fn build_agent_config<Transport>(
+    handles: &PromptHandles<Transport>,
+    model: &str,
+    sections: AgentConfigSections,
+    external: Option<&ExternalPrompt>,
+) -> RuntimeConfig {
+    let settings = handles.session.settings();
+    let access_scope = handles
+        .workspace_root
+        .clone()
+        .map(|root| handles.workspace_access.scope(root));
+    let current_prompt_is_root_authority = matches!(
+        external.map(|prompt| prompt.origin),
+        Some(ExternalPromptOrigin::PersistentChild)
+    );
+
+    let mut config = RuntimeConfig::new(
+        GatewayTarget::new(handles.cfg.gateway_chat_url.clone(), handles.cfg.gateway_retry_count),
+        handles.session.cancel_token.clone(),
+    );
+    let mut system_prompt = handles.cfg.prompt_policy.system_prompt().to_owned();
+    if !sections.host_instructions.is_empty() {
+        if system_prompt.is_empty() {
+            system_prompt = sections.host_instructions.clone();
+        } else {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&sections.host_instructions);
+        }
+    }
+    system_prompt = ClientSystemPrompt::compose(&system_prompt, sections.client_system_prompt.as_ref());
+    config.preamble = SystemPreamble {
+        system_prompt,
+        custom_tool_guidance: sections.custom_tool_guidance,
+        skills_section: sections.skills_prompt_section,
+        model_overlay: handles.cfg.prompt_policy.model_prompt_overlay(model).map(str::to_owned),
+        explicit_skills_section: sections.explicit_skills_prompt_section,
+        turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
+    };
+    config.advertised_tools_json = sections.gateway_tools_json;
+    config.steps = StepBudget::of(settings.agent_step_limit);
+    config.settings.result_limit = settings.max_tool_result_bytes;
+    config.settings.fast_mode = settings.fast_mode;
+    config.settings.service_tier = settings.service_tier.effective();
+    config.settings.routing = settings.provider_routing.clone();
+    config.settings.effort = settings.effort.clone();
+    config.settings.first_call_tool_choice = settings.first_call_tool_choice.clone();
+    config.workspace_root = handles.workspace_root.clone();
+    config.access_scope = access_scope;
+    config.authority = RootAuthority {
+        origin: if current_prompt_is_root_authority {
+            ReviewOrigin::Subagent
+        } else {
+            ReviewOrigin::Root
+        },
+        context: None,
+        messages: external
+            .map(|prompt| prompt.root_user_messages.clone())
+            .unwrap_or_default(),
+        evidence_complete: external.is_some_and(|prompt| prompt.evidence_complete),
+        current_prompt_is_root_authority,
+    };
+    config.context_limits = handles.context_limits;
+    config.project_notes = handles
+        .workspace_root
+        .as_ref()
+        .filter(|_| handles.connection.borrow().project_notes)
+        .map(|root| {
+            trogonai_harness_agent::project_notes::ProjectNotes::under(Arc::clone(&handles.host.files), root.as_path())
+        });
+    config
+}
+
+#[cfg(test)]
+mod tests;

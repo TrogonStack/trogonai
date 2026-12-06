@@ -1,0 +1,29 @@
+[package]
+name = "trogonai-harness-commands"
+description = "The commands trogonai answers to: what each one is called, what it says about itself, and what completes as you type it."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dev-dependencies]
+futures-executor = { workspace = true }
+trogonai-harness-workspace = { workspace = true }

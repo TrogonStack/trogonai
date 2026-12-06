@@ -1,0 +1,31 @@
+[package]
+name = "trogonai-harness-exec-docker"
+description = "Explicit, network-disabled Docker command execution for trogonai."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+futures-channel = { workspace = true, features = ["sink"] }
+futures-core = { workspace = true }
+futures-executor = { workspace = true }
+futures-util = { workspace = true, features = ["std", "sink"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+trogon-std = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-host-native = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

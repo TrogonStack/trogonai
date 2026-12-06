@@ -1,0 +1,23 @@
+version: v2
+clean: true
+inputs:
+  - directory: ../../../proto
+    paths:
+      - ../../../proto/trogonai/model_access/provider_connections
+      - ../../../proto/trogonai/model_access/provider_management
+      - ../../../proto/trogonai/platform/key_custody
+      - ../../../proto/trogonai/projects
+      - ../../../proto/trogonai/scheduler/schedules/v1
+      - ../../../proto/trogonai/scheduler/schedules/projections/v1
+  - git_repo: https://github.com/TrogonStack/trogonai.git
+    ref: d63b15cf16e1b1d2ac942f71644edac0e9ec08de
+    depth: 1
+    paths:
+      - proto/trogonai/secrets
+plugins:
+  - local: node_modules/.bin/protoc-gen-es
+    out: src/gen
+    include_imports: true
+    opt:
+      - target=ts
+      - map_imports=google/type/money.proto:@buf/googleapis_googleapis.bufbuild_es

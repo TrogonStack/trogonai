@@ -1,0 +1,321 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use futures_executor::block_on;
+use trogonai_harness_contracts::{
+    AllowAll, ExecutionFailure, PermissionMode, Tool, ToolContext, ToolError, ToolOutcome, TurnEnding,
+};
+use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
+use trogonai_harness_mcp::call_result::{CallResult, CallStatus};
+use trogonai_harness_mcp::runtime::{DynamicToolCaller, RuntimeError};
+use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolImage, ToolName, ToolStatus};
+
+use super::{Resolution, resolve, unsupported_tool_message};
+use crate::dispatch::Dispatcher;
+use crate::registry::Registry;
+
+struct Answering(Result<Option<CallResult>, RuntimeError>);
+
+#[async_trait::async_trait(?Send)]
+impl DynamicToolCaller for Answering {
+    async fn call(&self, _name: &str, _arguments_json: &str) -> Result<Option<CallResult>, RuntimeError> {
+        self.0.clone()
+    }
+}
+
+fn caller(answer: Result<Option<CallResult>, RuntimeError>) -> Arc<dyn DynamicToolCaller> {
+    Arc::new(Answering(answer))
+}
+
+fn succeeding() -> Arc<dyn DynamicToolCaller> {
+    caller(Ok(Some(CallResult {
+        model_output: "mcp ok".to_owned(),
+        ..CallResult::default()
+    })))
+}
+
+fn context() -> ToolContext {
+    ToolContext {
+        cancel: trogonai_harness_host::cancel::CancelToken::new(),
+        trace_parent: None,
+        host: memory_host(MemoryFileSystem::new()),
+        session_id: SessionId::new("s1").expect("static session id"),
+        call_id: ToolCallId::new("c1").expect("static call id"),
+        mode: PermissionMode::Auto,
+        workspace_roots: vec![PathBuf::from("/w")],
+        home: None,
+        tool_result_store: None,
+    }
+}
+
+fn registered(answer: Result<Option<CallResult>, RuntimeError>) -> super::DynamicMcpTool {
+    match resolve(&["mcp_fs_read"], Some(&caller(answer)), "mcp_fs_read") {
+        Resolution::Registered(tool) => tool,
+        other => panic!("expected a registered tool, got {other:?}"),
+    }
+}
+
+fn ran(answer: Result<Option<CallResult>, RuntimeError>) -> Result<String, ToolError> {
+    ran_outcome(answer).map(|outcome| outcome.content)
+}
+
+fn ran_outcome(answer: Result<Option<CallResult>, RuntimeError>) -> Result<ToolOutcome, ToolError> {
+    let tool = registered(answer);
+    block_on(tool.call(serde_json::json!({"path": "README.md"}), &context()))
+}
+
+fn dispatched(answer: Result<Option<CallResult>, RuntimeError>) -> crate::DispatchOutcome {
+    #[allow(
+        clippy::arc_with_non_send_sync,
+        reason = "the dispatcher and dynamic caller are shared only within this single-threaded test"
+    )]
+    let registry = Registry::new()
+        .with(Arc::new(registered(answer)))
+        .expect("one uniquely named tool");
+    let dispatcher = Dispatcher::new(registry, Arc::new(AllowAll));
+    let call = ToolCall::local(
+        ToolCallId::new("dynamic-call").expect("a static call id"),
+        ToolName::new("mcp_fs_read").expect("a static tool name"),
+        r#"{"path":"README.md"}"#.to_owned(),
+    );
+    block_on(dispatcher.dispatch(&call, &context()))
+}
+
+fn failed(error: ToolError) -> String {
+    match error {
+        ToolError::Failed(message) => message,
+        other => panic!("expected a plain failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn dynamic_resolution_tells_unselected_apart_from_unsupported() {
+    let caller = succeeding();
+
+    assert!(matches!(
+        resolve(&["mcp_fs_read"], Some(&caller), "mcp_other"),
+        Resolution::NotSelected,
+    ));
+    assert!(matches!(
+        resolve(&["mcp_fs_read"], None, "mcp_fs_read"),
+        Resolution::Unsupported,
+    ));
+    assert!(matches!(
+        resolve(&["mcp_fs_read"], Some(&caller), "mcp_fs_read"),
+        Resolution::Registered(_),
+    ));
+}
+
+#[test]
+fn a_resolved_dynamic_tool_answers_what_the_runtime_answered() {
+    assert_eq!(
+        ran(Ok(Some(CallResult {
+            model_output: "mcp ok".to_owned(),
+            ..CallResult::default()
+        })))
+        .expect("a successful call"),
+        "mcp ok",
+    );
+}
+
+#[test]
+fn a_runtime_with_no_such_tool_is_a_name_nothing_answers_to() {
+    assert_eq!(
+        failed(ran(Ok(None)).expect_err("no such tool")),
+        unsupported_tool_message("mcp_fs_read"),
+    );
+}
+
+#[test]
+fn a_tool_that_reported_its_own_failure_says_so_in_its_own_words() {
+    for status in [CallStatus::ToolFailure, CallStatus::ProtocolFailure] {
+        assert_eq!(
+            failed(
+                ran(Ok(Some(CallResult {
+                    model_output: "the path does not exist".to_owned(),
+                    status,
+                    ..CallResult::default()
+                })))
+                .expect_err("a failing call"),
+            ),
+            "the path does not exist",
+            "for {status:?}",
+        );
+    }
+}
+
+#[test]
+fn a_successful_dynamic_tool_delivers_images_as_a_rich_success() {
+    let outcome = ran_outcome(Ok(Some(CallResult {
+        model_output: "image ready".to_owned(),
+        images: vec![ToolImage {
+            data: "encoded".to_owned(),
+            mime_type: "image/png".to_owned(),
+        }],
+        ..CallResult::default()
+    })))
+    .expect("a successful rich call");
+
+    assert_eq!(outcome.content, "image ready");
+    assert_eq!(outcome.images.len(), 1);
+    assert!(!outcome.is_error);
+}
+
+#[test]
+fn a_failed_dynamic_tool_keeps_images_and_marks_the_rich_outcome_as_error() {
+    let outcome = ran_outcome(Ok(Some(CallResult {
+        model_output: "partial image result".to_owned(),
+        images: vec![ToolImage {
+            data: "encoded".to_owned(),
+            mime_type: "image/png".to_owned(),
+        }],
+        status: CallStatus::ToolFailure,
+        ..CallResult::default()
+    })))
+    .expect("a rich failure is still an outcome");
+
+    assert_eq!(outcome.images.len(), 1);
+    assert!(outcome.is_error);
+}
+
+#[test]
+fn dispatch_preserves_rich_images_and_uses_the_mcp_status() {
+    for status in [
+        CallStatus::Success,
+        CallStatus::ToolFailure,
+        CallStatus::ProtocolFailure,
+        CallStatus::InputRequired,
+    ] {
+        let outcome = dispatched(Ok(Some(CallResult {
+            model_output: "image result".to_owned(),
+            images: vec![ToolImage {
+                data: "encoded".to_owned(),
+                mime_type: "image/png".to_owned(),
+            }],
+            status,
+            ..CallResult::default()
+        })));
+
+        assert_eq!(
+            outcome.status,
+            if status == CallStatus::Success {
+                ToolStatus::Success
+            } else {
+                ToolStatus::Error
+            },
+            "for {status:?}"
+        );
+        assert_eq!(outcome.images.len(), 1, "for {status:?}");
+    }
+}
+
+#[test]
+fn a_server_waiting_on_an_answer_ends_the_turn() {
+    let error = ran(Ok(Some(CallResult {
+        model_output: "{\"resultType\":\"input_required\"}".to_owned(),
+        status: CallStatus::InputRequired,
+        ..CallResult::default()
+    })))
+    .expect_err("a call that is waiting");
+
+    match error {
+        ToolError::Reported { message, observations } => {
+            assert_eq!(message, "{\"resultType\":\"input_required\"}");
+            assert_eq!(observations.turn_ending, Some(TurnEnding::McpInputRequired));
+            assert_eq!(TurnEnding::McpInputRequired.detail(), "McpInputRequired");
+        }
+        other => panic!("expected a reported failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_runtime_that_could_not_call_at_all_reads_back_as_an_execution_failure() {
+    assert_eq!(
+        failed(ran(Err(RuntimeError::failed("McpInputTimedOut"))).expect_err("a runtime that failed"),),
+        ExecutionFailure::from_error_name(
+            ToolName::new("mcp_fs_read").expect("a static tool name"),
+            "McpInputTimedOut",
+        )
+        .to_json(),
+    );
+}
+
+/// Remembers the `traceparent` and idempotency key each call was made with.
+#[derive(Default)]
+struct Remembering(std::sync::Mutex<Vec<(Option<String>, Option<String>)>>);
+
+#[async_trait::async_trait(?Send)]
+impl DynamicToolCaller for Remembering {
+    async fn call(&self, _name: &str, _arguments_json: &str) -> Result<Option<CallResult>, RuntimeError> {
+        unreachable!("a tool calls through call_with_meta")
+    }
+
+    async fn call_with_meta(
+        &self,
+        _name: &str,
+        _arguments_json: &str,
+        _access: trogonai_harness_mcp::runtime::Access<'_>,
+        meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
+    ) -> Result<Option<CallResult>, RuntimeError> {
+        self.0.lock().expect("not poisoned").push((
+            meta.traceparent.map(str::to_owned),
+            meta.idempotency_key.map(str::to_owned),
+        ));
+        Ok(Some(CallResult {
+            model_output: "ok".to_owned(),
+            ..CallResult::default()
+        }))
+    }
+}
+
+#[test]
+fn an_mcp_tool_hands_its_server_the_calls_span_as_traceparent() {
+    const SPAN: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    let Resolution::Registered(tool) = resolve(&["mcp_fs_read"], Some(&shared), "mcp_fs_read") else {
+        panic!("a registered tool");
+    };
+    let span = trogonai_harness_telemetry::SpanContext::from_traceparent(SPAN).ok();
+
+    block_on(tool.call(serde_json::json!({}), &context().with_trace_parent(span))).expect("the call succeeds");
+    block_on(tool.call(serde_json::json!({}), &context())).expect("the call succeeds");
+
+    let traceparents: Vec<_> = remembering
+        .0
+        .lock()
+        .expect("not poisoned")
+        .iter()
+        .map(|(traceparent, _)| traceparent.clone())
+        .collect();
+    assert_eq!(traceparents, [Some(SPAN.to_owned()), None]);
+}
+
+#[test]
+fn an_mcp_tool_gives_its_server_one_idempotency_key_per_call() {
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    let Resolution::Registered(tool) = resolve(&["mcp_fs_read"], Some(&shared), "mcp_fs_read") else {
+        panic!("a registered tool");
+    };
+    let first = context();
+    let other = first.for_call(trogonai_harness_types::ToolCallId::new("another-call").unwrap());
+
+    block_on(tool.call(serde_json::json!({}), &first)).expect("the call succeeds");
+    block_on(tool.call(serde_json::json!({}), &first)).expect("the rerun succeeds");
+    block_on(tool.call(serde_json::json!({}), &other)).expect("the other call succeeds");
+
+    let keys: Vec<_> = remembering
+        .0
+        .lock()
+        .expect("not poisoned")
+        .iter()
+        .map(|(_, key)| key.clone().expect("every call has a key"))
+        .collect();
+    assert_eq!(keys[0], keys[1], "a rerun of one call keeps its key");
+    assert_ne!(keys[0], keys[2], "another call gets another key");
+    assert!(
+        !keys[0].contains(first.session_id.as_str()),
+        "the key does not reveal the session"
+    );
+}

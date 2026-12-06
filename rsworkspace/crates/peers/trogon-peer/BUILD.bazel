@@ -1,0 +1,23 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    integration_tests = {
+        "attachment": {},
+        "claim_check_validation": {},
+        "content_purposes": {},
+        "content_retention": {},
+        "creation_precondition": {},
+        "detach": {},
+        "enrollment": {},
+        "enrollment_timestamp": {},
+        "heartbeat": {},
+        "inbox_projection": {},
+        "intake": {},
+        "peer_history": {},
+        "preparation": {},
+        "receipt_replay": {},
+        "sending": {},
+        "settlement": {},
+        "validation": {},
+    },
+)

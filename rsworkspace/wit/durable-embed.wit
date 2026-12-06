@@ -1,0 +1,90 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Bound durable storage. Every operation uses the host's retained namespace and claim.
+interface durable-journal-v1 {
+  enum binding-error { denied, stale, unsupported }
+  enum admission-error { denied, stale, unsupported, unavailable }
+  enum journal-error { fenced, conflicting-append, unavailable, too-large, invalid, blobs-unsupported }
+  enum claim-access { execution, journal }
+  enum authority-error { denied, fenced, deadline, unsupported, unavailable, invalid, too-large, recovery-required, recovery-exhausted, already-running }
+  record cursor { epoch: u64, sequence: u64 }
+  record journal-load { cursor: cursor, snapshot: option<list<u8>>, events: list<list<u8>> }
+  record binding-info {
+    session-id: string,
+    journal-id: string,
+    worker-id: string,
+    epoch: u64,
+    predecessor: option<u64>,
+    deadline-ms: s64,
+    recovery-limit: u32,
+  }
+  record retained-operation {
+    producer-id: string,
+    operation-id: string,
+    call-id: string,
+    request-digest: string,
+  }
+  record retained-work { session-id: string, journal-id: string, pending: list<retained-operation> }
+  resource binding {
+    check: func() -> result<_, binding-error>;
+    check-current: func(access: claim-access) -> result<_, authority-error>;
+    confirm-current: async func(access: claim-access) -> result<_, authority-error>;
+    load-current: async func(access: claim-access, max-bytes: u32, max-events: u32) -> result<journal-load, authority-error>;
+    info: func() -> result<binding-info, binding-error>;
+    load: async func(max-bytes: u32, max-events: u32) -> result<journal-load, journal-error>;
+    append: async func(expected: cursor, event: list<u8>) -> result<cursor, journal-error>;
+    checkpoint: async func(expected: cursor, snapshot: list<u8>) -> result<_, journal-error>;
+    put-blob: async func(digest: string, bytes: list<u8>) -> result<_, journal-error>;
+    get-blob: async func(digest: string) -> result<option<list<u8>>, journal-error>;
+    start: async func() -> result<_, binding-error>;
+    suspend: async func() -> result<retained-work, binding-error>;
+  }
+  open: func(session-id: string) -> result<binding, binding-error>;
+  record confirmed-binding { binding: binding, info: binding-info }
+  /// Waits for the current host claim without granting reusable effect authority.
+  open-confirmed: async func(session-id: string) -> result<confirmed-binding, admission-error>;
+}
+
+/// First additive durable worker lifecycle ABI; ordinary session drop cancels.
+interface durable-worker-v1 {
+  use agent.{session, command-result};
+  enum lifecycle-error {
+    denied,
+    stale,
+    unsupported,
+    pending-approval,
+    unsafe-mutation,
+    child-resources,
+    cancelled,
+    closed,
+  }
+  record pending-operation {
+    producer-id: string,
+    operation-id: string,
+    call-id: string,
+    request-digest: string,
+  }
+  record suspension {
+    session-id: string,
+    journal-id: string,
+    pending: list<pending-operation>,
+  }
+  resource worker {
+    /// Transfers admitted remote ownership before releasing execution resources.
+    suspend: async func() -> result<suspension, lifecycle-error>;
+    /// Starts retained work only through the freshly admitted execution owner.
+    activate: async func(request-id: string) -> command-result;
+  }
+  record restoration { session: session, worker: worker }
+  /// Restores canonical journal history using fresh host resources.
+  reopen: async func(session-id: string, configuration: option<list<u8>>) -> result<restoration, lifecycle-error>;
+  /// Attaches only the host's canonical grant for this actual session resource.
+  attach: async func(session: borrow<session>) -> result<worker, lifecycle-error>;
+}
+
+/// Preserves the original embed world and session resource ABI.
+world durable-embed {
+  include embed;
+  import durable-journal-v1;
+  export durable-worker-v1;
+}

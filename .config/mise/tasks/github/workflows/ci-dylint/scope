@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Choose the Rust packages a Dylint run covers from the pull request change set"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+exec node "$ROOT/.config/mise/lib/dylint-scope.mjs"

@@ -1,0 +1,19 @@
+definition board_identity {}
+
+definition board_group {
+    relation member: board_identity
+}
+
+definition board_tenant {
+    relation person: board_identity
+    relation workload: board_identity
+    relation viewer: board_identity | board_group#member
+    relation contributor: board_identity | board_group#member
+    relation administrator: board_identity | board_group#member
+    relation board_creator: board_identity | board_group#member
+    permission read = viewer + contributor + administrator
+    permission post = contributor + administrator
+    permission label = contributor + administrator
+    permission manage = administrator
+    permission create_board = board_creator + administrator
+}

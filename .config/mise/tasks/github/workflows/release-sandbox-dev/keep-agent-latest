@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Hand the repository's latest release back to trogonai-agent after publishing a sandbox dev release"
+set -euo pipefail
+
+# /releases/latest names one release for the whole repository, and the
+# trogonai-agent self-upgrade discovers its stable build there.
+exec mise run --skip-tools github:workflows:release-artifacts:mark-latest-agent-release

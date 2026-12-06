@@ -1,0 +1,13 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Read capability issued by the canonical session backend.
+interface authority-reads {
+  enum read-error { unavailable, unauthorized, invalid-record }
+  /// Canonical schema bytes, bounded to 512 KiB and checked against session-id.
+  record durable-record { session-id: string, value: list<u8> }
+  resource authority-reader {
+    control: async func(id: string) -> result<option<durable-record>, read-error>;
+    authority: async func(id: string) -> result<option<durable-record>, read-error>;
+  }
+  open: async func(parent: string) -> result<authority-reader, read-error>;
+}

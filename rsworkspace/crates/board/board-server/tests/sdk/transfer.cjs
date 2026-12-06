@@ -1,0 +1,46 @@
+const assert = require("node:assert/strict");
+
+module.exports = async function transfer(page) {
+  const source = await page.locator("#credentials input[name=board]").inputValue();
+  const destination = process.env.BOARD_ID;
+  const heading = page.locator("#issueHeading");
+  const title = await page.locator("#issueForm input[name=title]").inputValue();
+  await page.getByLabel("Shared issue type").selectOption("defect");
+  await page.getByLabel(/^Urgency/).selectOption("urgent");
+  await page.getByRole("listbox",{name:"Platforms",exact:true}).selectOption(["linux","mac"]);
+  const schemaRead = board => page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/v1/issue-definitions" && url.searchParams.get("boardId") === board && response.ok();
+  });
+  await Promise.all([schemaRead(source), page.getByRole("button",{name:"Save shared fields"}).click()]);
+  const artifacts = page.locator("#artifacts");
+  await artifacts.getByRole("button",{name:"Add artifact"}).click();
+  await artifacts.getByLabel("Name").fill("Transfer note");
+  await artifacts.getByLabel("Content").fill("This note follows the issue.");
+  await artifacts.getByRole("button",{name:"Create artifact"}).click();
+  await artifacts.getByText("Transfer note · Note",{exact:true}).click();
+  const artifactLink = await artifacts.getByRole("link",{name:"Permalink"}).getAttribute("href");
+  const before = new URL(page.url());
+  before.searchParams.set("board",source);
+  before.searchParams.set("issue","1");
+  await page.getByText("Transfer issue",{exact:true}).click();
+  await page.getByLabel("Destination board ID").fill(destination);
+  await Promise.all([schemaRead(destination), page.getByRole("button",{name:"Transfer to board",exact:true}).click()]);
+  await page.waitForURL(url => url.searchParams.get("board") === destination);
+  await heading.waitFor();
+  assert.equal(await page.getByLabel("Shared issue type").inputValue(),"defect");
+  assert.equal(await page.getByLabel(/^Urgency/).inputValue(),"urgent");
+  assert.deepEqual(await page.getByRole("listbox",{name:"Platforms",exact:true}).locator("option:checked").allTextContents(),["Linux","macOS"]);
+  assert.equal(await page.locator("#issueForm input[name=title]").inputValue(),title);
+  await page.goto(before.href);
+  await page.getByLabel("Access token").fill(process.env.BOARD_TOKEN);
+  await page.getByRole("button",{name:"Connect",exact:true}).click();
+  await page.waitForURL(url => url.searchParams.get("board") === destination);
+  await heading.waitFor();
+  assert.equal(await page.locator("#issueForm input[name=title]").inputValue(),title);
+  await page.goto(artifactLink);
+  await page.getByLabel("Access token").fill(process.env.BOARD_TOKEN);
+  await page.getByRole("button",{name:"Connect",exact:true}).click();
+  await page.waitForURL(url => url.searchParams.get("board") === destination && url.searchParams.get("artifact") === "1");
+  await artifacts.getByText("This note follows the issue.",{exact:true}).waitFor();
+};

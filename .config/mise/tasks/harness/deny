@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+#MISE description="Check the harness dependency graphs against rsworkspace/crates/harness/deny.toml: advisories, bans, licenses and sources"
+#USAGE arg "[check]..." help="cargo-deny checks to run (advisories, bans, licenses, sources); all four when none is given"
+"""Run cargo-deny over every dependency graph the harness ships.
+
+The harness crates share rsworkspace with the rest of the monorepo, so that
+graph is checked with every non-harness member excluded as a root; the
+workspace crates the harness depends on still enter the graph as its
+dependencies. The fuzz crate and the script sandbox guest are workspaces of
+their own, with their own lockfiles, and are checked whole. Every graph runs
+even when an earlier one fails, and the first failing exit status is the
+task's.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(os.environ.get("MISE_PROJECT_ROOT") or subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+WORKSPACE = ROOT / "rsworkspace"
+HARNESS = WORKSPACE / "crates" / "harness"
+CONFIG = HARNESS / "deny.toml"
+# The checks deny.toml configures.
+DEFAULT_CHECKS = ("advisories", "bans", "licenses", "sources")
+STANDALONE = [
+    WORKSPACE / "fuzz" / "trogonai-harness-fuzz" / "Cargo.toml",
+    WORKSPACE / "standalone" / "trogonai-harness-script-sandbox" / "Cargo.toml",
+]
+
+
+def non_harness_members(manifest):
+    metadata = json.loads(
+        subprocess.check_output(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked", "--manifest-path", str(manifest)],
+            text=True,
+        )
+    )
+    members = set(metadata["workspace_members"])
+    names = []
+    for package in metadata["packages"]:
+        if package["id"] not in members:
+            continue
+        if Path(package["manifest_path"]).resolve().is_relative_to(HARNESS.resolve()):
+            continue
+        names.append(package["name"])
+    harness = len(members) - len(names)
+    if harness == 0:
+        sys.exit(f"no workspace member of {manifest} lives under {HARNESS}")
+    return sorted(names)
+
+
+def deny(manifest, checks, scope=()):
+    command = [
+        "cargo-deny",
+        "--manifest-path",
+        str(manifest),
+        "--all-features",
+        "--locked",
+        *scope,
+        "check",
+        "--config",
+        str(CONFIG),
+        # Every duplicate version is a warning with its whole inclusion tree;
+        # the trees bury the findings in tens of thousands of lines.
+        "--hide-inclusion-graph",
+        *checks,
+    ]
+    print(f"+ cargo-deny {manifest.relative_to(ROOT)} check {' '.join(checks)}", flush=True)
+    return subprocess.run(command, cwd=WORKSPACE).returncode
+
+
+def main():
+    checks = sys.argv[1:] or list(DEFAULT_CHECKS)
+    workspace_manifest = WORKSPACE / "Cargo.toml"
+    scope = ["--workspace"]
+    for name in non_harness_members(workspace_manifest):
+        scope += ["--exclude", name]
+
+    status = 0
+    for manifest, graph_scope in [(workspace_manifest, scope), *((path, ()) for path in STANDALONE)]:
+        code = deny(manifest, checks, graph_scope)
+        if code != 0 and status == 0:
+            status = code
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

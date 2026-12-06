@@ -1,0 +1,312 @@
+package trogonstack:trogonai-telemetry@0.1.0;
+
+/// What the agent records about its own work, as finished-operation records.
+///
+/// Derived from `trogonai-harness-telemetry`'s `record` and `context`
+/// modules. No record carries a prompt, an answer, a tool's arguments or its
+/// result: an exporter cannot send what it was never given. Every time is
+/// nanoseconds since the Unix epoch, the unit OTLP carries.
+interface types {
+  /// Where one span sits in a W3C trace. The trace id is the sixteen bytes
+  /// read as two big-endian halves; neither id is ever zero.
+  record span-context {
+    trace-id-high: u64,
+    trace-id-low: u64,
+    span-id: u64,
+    /// The W3C trace flags. Only the defined bits are ever set.
+    trace-flags: u8,
+  }
+
+  /// A span and the span it hangs from in the same trace.
+  record span-position {
+    context: span-context,
+    /// Absent only for the first span of a trace.
+    parent: option<u64>,
+  }
+
+  /// Which part of a session an operation belonged to.
+  record scope {
+    session: option<string>,
+    turn: option<u64>,
+    step: option<u64>,
+    subagent: option<u64>,
+  }
+
+  record turn-started {
+    span: span-position,
+    scope: scope,
+    started-at: u64,
+    /// The caller's `tracestate`, carried on unread.
+    trace-state: option<string>,
+    /// The span of the session's previous turn, for a link.
+    previous-turn: option<span-context>,
+  }
+
+  enum turn-outcome {
+    completed,
+    interrupted,
+    failed,
+    paused,
+  }
+
+  record turn-finished {
+    span: span-position,
+    scope: scope,
+    started-at: u64,
+    duration-nanos: u64,
+    outcome: turn-outcome,
+  }
+
+  enum model-purpose {
+    agent,
+    compaction,
+    vision,
+    title,
+    permission-review,
+    auxiliary,
+    /// A web search answered by a model of its own. Last, so the cases
+    /// before it keep their discriminants.
+    web-search,
+  }
+
+  /// A short closed list, because it becomes a metric label.
+  enum model-call-failure {
+    quota-exhausted,
+    unauthorized,
+    rate-limited,
+    bad-request,
+    upstream,
+    transport,
+    malformed,
+    cancelled,
+  }
+
+  /// What the provider reported. Never an estimate.
+  record token-usage {
+    input: option<u64>,
+    output: option<u64>,
+    cache-read: option<u64>,
+    cache-write: option<u64>,
+    reasoning: option<u64>,
+    /// What the provider billed, in millionths of a US dollar.
+    charged-micros: option<u64>,
+  }
+
+  record model-call {
+    span: span-position,
+    scope: scope,
+    started-at: u64,
+    duration-nanos: u64,
+    first-output-at: option<u64>,
+    purpose: model-purpose,
+    /// Which request of its step this was, counting from one.
+    attempt: u32,
+    provider: option<string>,
+    requested-model: string,
+    response-model: option<string>,
+    response-id: option<string>,
+    usage: option<token-usage>,
+    finish-reason: option<string>,
+    failure: option<model-call-failure>,
+  }
+
+  enum tool-kind {
+    builtin,
+    mcp,
+  }
+
+  enum tool-outcome {
+    succeeded,
+    rejected,
+    command-failed,
+    tool-failed,
+    runtime-failed,
+  }
+
+  record tool-call {
+    span: span-position,
+    scope: scope,
+    started-at: u64,
+    duration-nanos: u64,
+    tool: string,
+    call-id: string,
+    kind: tool-kind,
+    outcome: tool-outcome,
+    /// The Agent Skill the call loaded, or the resource of one it read, for a
+    /// call that used one.
+    skill: option<skill-use>,
+  }
+
+  /// An Agent Skill a tool call used, by name only. Never where it was read
+  /// from: that is a host path.
+  record skill-use {
+    /// The skill's catalog name.
+    name: string,
+    /// The skill-relative path of the resource read, such as
+    /// `references/review_policy.md`, for a call that read one rather than
+    /// loading the skill itself.
+    %resource: option<string>,
+  }
+
+  /// What a tool's own request was for.
+  enum network-call-kind {
+    web-search,
+    web-fetch,
+  }
+
+  /// One HTTP request a tool sent on the model's behalf, such as a page
+  /// fetch. A request a model answered is still one of these: the search
+  /// worker behind it is reached over the network like any other backend.
+  /// It carries no address, because the address is the tool's argument.
+  record network-call {
+    span: span-position,
+    scope: scope,
+    started-at: u64,
+    duration-nanos: u64,
+    kind: network-call-kind,
+    /// The HTTP status it was answered with, when it was answered.
+    status: option<u16>,
+    /// The name of the way it failed, when it did.
+    failure: option<string>,
+  }
+
+  /// Which rules an instruction file holds.
+  enum context-rule-scope {
+    global,
+    ancestor,
+    workspace,
+    subtree,
+  }
+
+  /// Why an instruction file was looked for.
+  enum context-rule-load-reason {
+    /// The context gathered before the turn's first request.
+    turn-start,
+    /// A tool call was about a path under the file's directory.
+    tool-target,
+  }
+
+  /// Why an instruction file was left out.
+  enum context-rule-omission {
+    home-unavailable,
+    home-outside-workspace,
+    unsafe-target,
+    unreadable,
+    oversized,
+    non-regular,
+    symlink,
+    selection-cap,
+    total-limit,
+  }
+
+  /// A file shown to the model whole.
+  record context-rule-loaded {
+    /// The bytes shown.
+    bytes: u64,
+    /// The SHA-256 of what was admitted, as lowercase hex.
+    revision: string,
+  }
+
+  /// A file shown to the model cut short.
+  record context-rule-truncated {
+    /// The bytes shown.
+    bytes: u64,
+    /// The bytes the file held.
+    observed-bytes: u64,
+    /// The SHA-256 of what was admitted, as lowercase hex.
+    revision: string,
+  }
+
+  /// What became of an instruction file.
+  variant context-rule-action {
+    loaded(context-rule-loaded),
+    truncated(context-rule-truncated),
+    omitted(context-rule-omission),
+  }
+
+  /// A project instruction file was shown to the model, cut short, or left
+  /// out: an event inside the turn's span, not a span of its own. The path
+  /// is relative to the workspace, or starts with `~/` under home; never
+  /// absolute. The file's text is never carried.
+  record context-rule {
+    /// The span the event belongs to.
+    within: span-context,
+    scope: scope,
+    at: u64,
+    path: string,
+    rule-scope: option<context-rule-scope>,
+    load-reason: context-rule-load-reason,
+    action: context-rule-action,
+  }
+
+  variant telemetry-record {
+    turn-started(turn-started),
+    turn-finished(turn-finished),
+    model-call(model-call),
+    tool-call(tool-call),
+    network-call(network-call),
+    context-rule(context-rule),
+  }
+
+  /// One resource attribute, such as `service.name`.
+  record resource-attribute {
+    key: string,
+    value: string,
+  }
+
+  /// Where and how to export. The host has already granted the component
+  /// exactly these endpoints' origins and nothing else.
+  record exporter-config {
+    /// The full traces URL, such as `https://collector.example/v1/traces`.
+    /// Absent: spans are not exported.
+    traces-endpoint: option<string>,
+    /// The full metrics URL. Absent: metrics are not exported.
+    metrics-endpoint: option<string>,
+    /// The full logs URL, for events such as `trogonai.context.rule`.
+    /// Absent: events are not exported.
+    logs-endpoint: option<string>,
+    /// Extra request headers, such as an authorization header.
+    headers: list<tuple<string, string>>,
+    /// The longest one export may take, retries included.
+    timeout-millis: u32,
+    /// Identifies the process to the backend.
+    resource-attributes: list<resource-attribute>,
+    /// The agent's name in span names and `gen_ai.agent.name`.
+    agent-name: string,
+  }
+
+  variant config-error {
+    /// An endpoint is not an absolute `http` or `https` URL.
+    invalid-endpoint(string),
+    /// A header name or value cannot be sent.
+    invalid-header(string),
+  }
+
+  /// What one export did.
+  record export-report {
+    spans-sent: u32,
+    /// Spans the collector said it rejected.
+    spans-rejected: u64,
+    data-points-sent: u32,
+    /// Data points the collector said it rejected.
+    data-points-rejected: u64,
+    log-records-sent: u32,
+    /// Log records the collector said it rejected.
+    log-records-rejected: u64,
+    /// Requests sent again after a retryable answer.
+    retries: u32,
+  }
+
+  variant export-error {
+    /// `configure` has not succeeded yet.
+    not-configured,
+    /// The host refused the request: the endpoint was not granted.
+    denied,
+    /// The timeout passed before the collector accepted the data.
+    timed-out,
+    /// The collector refused the data with a status that must not be retried.
+    rejected(u16),
+    /// The connection failed.
+    transport(string),
+  }
+}

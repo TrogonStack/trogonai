@@ -1,0 +1,123 @@
+[
+  {
+    "name": "auth-presentation-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.StoredProviderCredential",
+    "message": {},
+    "diagnostic": "required field"
+  },
+  {
+    "name": "preset-definition-defaults-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderPresetDefinition",
+    "message": {
+      "id": {
+        "value": "example"
+      }
+    },
+    "diagnostic": "required field"
+  },
+  {
+    "name": "specification-version-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+    "message": {},
+    "diagnostic": "required field"
+  },
+  {
+    "name": "discovery-preview-model-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreviewModel",
+    "message": {
+      "matched": false
+    },
+    "diagnostic": "required field"
+  },
+  {
+    "name": "model-overrides-replacement-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelCompatibilityRule",
+    "message": {
+      "match": {
+        "pattern": "*"
+      }
+    },
+    "diagnostic": "required field"
+  },
+  {
+    "name": "saved-route-model-native-identifier-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderSavedRouteModel",
+    "message": {},
+    "diagnostic": "required field"
+  },
+  {
+    "name": "probe-purpose-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    },
+    "diagnostic": "required field"
+  },
+  {
+    "name": "probe-observed-at-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "configurationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "connectionId": {
+        "value": "saved-example"
+      }
+    },
+    "diagnostic": "required field"
+  },
+  {
+    "name": "probe-current-configuration-digest-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderProbeObservation",
+    "message": {
+      "status": "PROVIDER_PROBE_STATUS_SUCCEEDED",
+      "purpose": "PROVIDER_PROBE_PURPOSE_CONNECTION",
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "observedAt": "2026-12-02T00:00:00Z"
+    },
+    "diagnostic": "required field"
+  },
+  {
+    "name": "managed-oauth2-accessToken-not-authorable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        },
+        "accessToken": ""
+      }
+    },
+    "unknownFields": [
+      "/managedOauth2/accessToken"
+    ]
+  },
+  {
+    "name": "managed-oauth2-refreshToken-not-authorable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        },
+        "refreshToken": ""
+      }
+    },
+    "unknownFields": [
+      "/managedOauth2/refreshToken"
+    ]
+  }
+]

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Minimize the harness target FUZZ_TARGET's corpus before it is cached for the next run"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+exec .config/mise/tasks/harness/fuzz-minimize

@@ -1,0 +1,20 @@
+package trogonstack:trogonai-provider@0.1.0;
+
+/// The provider loader admits stream-provider. HTTP providers remain unsupported.
+
+world stream-provider {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import provider-admission;
+  export provider;
+}
+
+world http-provider {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  import wasi:random/random@0.3.0;
+  import wasi:http/client@0.3.0;
+  import credential-lease;
+  import provider-admission;
+  export provider;
+}

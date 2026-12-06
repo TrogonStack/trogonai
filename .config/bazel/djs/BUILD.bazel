@@ -1,0 +1,5 @@
+exports_files([
+    "djs_core.BUILD.bazel",
+    "djs_libm.BUILD.bazel",
+    "root.BUILD.bazel",
+])

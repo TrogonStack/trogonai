@@ -1,0 +1,24 @@
+//@ async = true
+package trogonstack:trogonai-telemetry@0.1.0;
+
+/// Guest export: ships finished-operation records to an OTLP collector.
+///
+/// The host calls `configure` once, then `send` with each batch it has
+/// buffered, and `shutdown` once before the process exits. Calls are
+/// serialized. The component keeps cumulative metrics across calls, so one
+/// instance lives as long as the process it reports on.
+interface exporter {
+  use types.{exporter-config, config-error, telemetry-record, export-report, export-error};
+
+  /// Sets where and how to export. A later call replaces the configuration
+  /// and keeps the metrics counted so far.
+  configure: func(config: exporter-config) -> result<_, config-error>;
+
+  /// Sends the batch's spans, then the metrics counted so far, including
+  /// this batch. An empty batch still sends the metrics.
+  send: async func(batch: list<telemetry-record>) -> result<export-report, export-error>;
+
+  /// Closes every turn still open as abandoned and sends the last spans and
+  /// metrics. Nothing may be sent after it.
+  shutdown: async func() -> result<export-report, export-error>;
+}
