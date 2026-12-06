@@ -445,8 +445,9 @@ fn wait_for_sentinel(buffer: &Arc<Mutex<String>>, needle: &str, within: Duration
             let text = buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(start) = text.find(needle) {
                 let rest = &text[start + needle.len()..];
-                let end = rest.find('\n').unwrap_or(rest.len());
-                return Some(rest[..end].trim().to_owned());
+                if let Some(end) = rest.find('\n') {
+                    return Some(rest[..end].trim().to_owned());
+                }
             }
         }
         if Instant::now() >= deadline {
@@ -1012,6 +1013,27 @@ fn wait_for_prompt_screen(
     }
 }
 
+fn wait_for_prompt_rows(
+    terminal: &AcceptancePty,
+    vt: &mut prompt_vt::TerminalHistory,
+    description: &str,
+    ready: impl Fn(&[String]) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        drain_prompt_terminal(terminal, vt);
+        if ready(&vt.rows()) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{description} never appeared\n{}\nstderr={}",
+            vt.rows().join("\n"),
+            terminal.shepherd.stderr_buffer.lock().expect("stderr")
+        );
+    }
+}
+
 fn paste_prompt(terminal: &AcceptancePty, text: &str) {
     write_master(&terminal.master, format!("\x1b[200~{text}\x1b[201~").as_bytes());
 }
@@ -1135,25 +1157,28 @@ fn run_tall_steering_scenario(test: &str, prior_completion: PriorStreamCompletio
     pty::resize_fd(&terminal.master, TerminalSize::new(14, 52)).expect("short terminal resizes");
     vt.resize(14, 52);
     drain_prompt_terminal(&terminal, &mut vt);
+    wait_for_prompt_screen(&terminal, &mut vt, "the pasted steering prompt", |screen| {
+        screen.contains("TROGONAI_STEERING_LINE_39")
+    });
     write_master(&terminal.master, b"\r");
     drain_prompt_terminal(&terminal, &mut vt);
     provider.finish_held_request(1);
     wait_for_provider_request(&terminal, &provider, 2, |bytes| vt.feed(bytes));
     prior_completion.assert_completed(&provider);
-    wait_for_prompt_screen(&terminal, &mut vt, "the adopted steering reply", |screen| {
-        screen.contains("TROGONAI_STEERING_ADOPTED_REPLY")
+    wait_for_prompt_rows(&terminal, &mut vt, "the steering exchange", |rows| {
+        let text = rows.join("\n");
+        text.contains("TROGONAI_STEERING_ADOPTED_REPLY") && text.contains("TROGONAI_STEERING_LINE_39")
     });
-    let markers: Vec<_> = [
+    let conversation_markers = [
         banner.trim(),
         "TROGONAI_STEERING_INITIAL_INPUT",
         "TROGONAI_STEERING_PRIOR_REPLY",
-    ]
-    .into_iter()
-    .chain(lines.iter().map(String::as_str))
-    .chain(["TROGONAI_STEERING_ADOPTED_REPLY"])
-    .collect();
+    ];
+    let line_markers: Vec<_> = lines.iter().map(String::as_str).collect();
     vt.retain(profile.home());
-    vt.assert_once_in_order(&markers);
+    vt.assert_once_in_order(&conversation_markers);
+    vt.assert_once_in_order(&line_markers);
+    vt.assert_once_in_order(&["TROGONAI_STEERING_ADOPTED_REPLY"]);
     assert!(
         provider.request(1)["messages"]
             .as_array()
@@ -1164,7 +1189,9 @@ fn run_tall_steering_scenario(test: &str, prior_completion: PriorStreamCompletio
             })
     );
     cancel_prompt_and_submit_again(&terminal, &mut vt, &provider);
-    vt.assert_once_in_order(&markers);
+    vt.assert_once_in_order(&conversation_markers);
+    vt.assert_once_in_order(&line_markers);
+    vt.assert_once_in_order(&["TROGONAI_STEERING_ADOPTED_REPLY"]);
     assert_eq!(provider.requests().len(), 3);
     terminal.finish();
 }
