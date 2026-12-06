@@ -137,10 +137,9 @@ Allow the pod to reach the collector. Helm passes the URL through
 including any custom collector path. The default empty value keeps export
 disabled.
 
-Filter exported metrics by `service.name=trogon-board` and
-`service.namespace=trogonai`. Board honors `OTEL_RESOURCE_ATTRIBUTES` from
-the process environment, and a non-empty `OTEL_SERVICE_NAME` takes precedence
-over `service.name` from those attributes.
+Exported metrics always use `service.name=trogon-board` and default to
+`service.namespace=trogonai`. Set other resource attributes, such as
+`deployment.environment.name`, through `OTEL_RESOURCE_ATTRIBUTES`.
 
 ## Verify access
 

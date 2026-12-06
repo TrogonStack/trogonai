@@ -22,20 +22,14 @@ async fn exports_board_metrics_with_resource_identity() -> Result<()> {
     );
     tokio::spawn(async move { axum::serve(listener, routes).await });
 
-    for (resource_attributes, service_name, expected_name, expected_namespace) in [
-        ("", "", "trogon-board", "trogonai"),
+    for (resource_attributes, service_name, expected_namespace) in [
+        ("", "", "trogonai"),
         (
             "service.name=resource-board,service.namespace=tenant,deployment.environment.name=test",
             "",
-            "resource-board",
             "tenant",
         ),
-        (
-            "service.name=resource-board",
-            "deployed-board",
-            "deployed-board",
-            "trogonai",
-        ),
+        ("service.name=resource-board", "deployed-board", "trogonai"),
     ] {
         let executable = std::env::current_exe()?;
         let endpoint = endpoint.clone();
@@ -78,7 +72,7 @@ async fn exports_board_metrics_with_resource_identity() -> Result<()> {
                 }
             })
         };
-        assert_eq!(attribute("service.name"), Some(expected_name));
+        assert_eq!(attribute("service.name"), Some("trogon-board"));
         assert_eq!(attribute("service.namespace"), Some(expected_namespace));
         assert_eq!(attribute("telemetry.sdk.language"), Some("rust"));
         if resource_attributes.contains("deployment.environment.name=test") {

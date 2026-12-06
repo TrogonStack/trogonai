@@ -29,17 +29,13 @@ pub fn init_metrics_with_env(env: &impl ReadEnv) -> anyhow::Result<Option<SdkMet
     }
     let exporter = opentelemetry_otlp::MetricExporter::builder().with_http().build()?;
     let resource = Resource::builder_empty()
-        .with_service_name("trogon-board")
         .with_attribute(KeyValue::new(SERVICE_NAMESPACE, "trogonai"))
         .with_detectors(&[
             Box::new(TelemetryResourceDetector),
             Box::new(EnvResourceDetector::new()),
-        ]);
-    let resource = match env.var("OTEL_SERVICE_NAME") {
-        Ok(name) if !name.is_empty() => resource.with_service_name(name),
-        _ => resource,
-    }
-    .build();
+        ])
+        .with_service_name("trogon-board")
+        .build();
     let provider = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter)
         .with_resource(resource)
