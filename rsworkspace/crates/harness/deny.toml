@@ -36,10 +36,11 @@ allow = [
     "Zlib",
 ]
 exceptions = [
-    # wasmtime's compile cache, which the tool-roles engine turns on, finds
-    # its directory through directories -> dirs-sys -> option-ext. MPL-2.0 is
-    # copyleft per file, and option-ext ships unmodified, so it is accepted for
-    # this crate alone rather than for the whole graph.
+    # option-ext is MPL-2.0 and reaches the harness graph through wasmtime's
+    # compile cache (directories -> dirs-sys), shellexpand and rust-embed
+    # (hyperlight-host). MPL-2.0 is copyleft per file, and option-ext ships
+    # unmodified, so it is accepted for this crate alone rather than for the
+    # whole graph.
     { allow = ["MPL-2.0"], crate = "option-ext" },
 ]
 
