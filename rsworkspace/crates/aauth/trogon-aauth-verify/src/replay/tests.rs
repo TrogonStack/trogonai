@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use super::*;
+use trogon_nats::jetstream::NativeKvKey;
 
 #[test]
 fn default_constructor_matches_new() {
@@ -73,4 +74,21 @@ async fn contains_reports_a_poisoned_mutex() {
     .join();
     let err = store.contains("k").await.unwrap_err();
     assert!(matches!(err, ReplayError::MutexPoisoned), "got {err:?}");
+}
+
+#[test]
+fn scoped_replay_key_is_a_valid_nats_kv_key_for_any_client_value() {
+    let jkt = "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs";
+    for value in ["", "n-abc-1", "has:colons", "has spaces", "../..", "*.>", "\u{1F600}"] {
+        let key = scoped_replay_key("nats-pop", jkt, value);
+        assert!(NativeKvKey::new(key.as_str()).is_ok(), "{value:?} -> {key:?}");
+    }
+}
+
+#[test]
+fn scoped_replay_key_differs_per_signing_key() {
+    assert_ne!(
+        scoped_replay_key("nats-pop", "jkt-a", "same-nonce"),
+        scoped_replay_key("nats-pop", "jkt-b", "same-nonce")
+    );
 }

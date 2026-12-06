@@ -90,6 +90,23 @@ impl ReplayStore for RecordingReplayStore {
     }
 }
 
+/// Stands in for a store a concurrent copy of the same request reached
+/// first: every `jti` is already recorded, yet `contains` has not seen it.
+/// Writing a nonce record for such a request fails the test.
+struct RacedReplayStore;
+
+#[async_trait]
+impl ReplayStore for RacedReplayStore {
+    async fn check_and_insert(&self, key: &str, _ttl_secs: u32) -> Result<bool, ReplayError> {
+        assert!(!key.starts_with("nonce."), "minted a nonce for a raced jti: {key}");
+        Ok(false)
+    }
+
+    async fn contains(&self, _key: &str) -> Result<bool, ReplayError> {
+        Ok(false)
+    }
+}
+
 fn verifier_with<S: ReplayStore>(jwks: StaticJwks, now: i64, replay: S) -> HttpPopVerifier<StaticJwks, FixedClock, S> {
     HttpPopVerifier::new(jwks, FixedClock(now), replay, "resource.example")
 }
@@ -1518,6 +1535,25 @@ async fn verify_demands_a_nonce_and_admits_the_retry_that_binds_it() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn verify_mints_no_nonce_for_a_request_whose_jti_a_concurrent_copy_recorded() {
+    let (fixture, jwt, jwks) = agent("k1");
+    let verifier = nonce_verifier(
+        jwks,
+        1000,
+        RacedReplayStore,
+        &challenge_key_pem(),
+        NonceRequirement::Required,
+    );
+
+    let err = verifier
+        .verify(&nonce_request(&fixture, &jwt, 1000, None))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, HttpPopError::Replay), "{err:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn verify_admits_a_nonce_on_every_request_while_it_lives() {
     let (fixture, jwt, jwks) = agent("k1");
     let verifier = nonce_verifier(
@@ -1896,9 +1932,9 @@ async fn verify_records_an_issued_nonce_for_its_lifetime_plus_the_skew_on_either
 
     let records = store.records.lock().expect("records lock");
     assert_eq!(records.len(), 2);
-    assert!(records[0].0.starts_with("nonce."));
-    assert_eq!(records[0].1, 120);
-    assert!(records[1].0.starts_with("jti."));
+    assert!(records[0].0.starts_with("jti."));
+    assert!(records[1].0.starts_with("nonce."));
+    assert_eq!(records[1].1, 120);
 }
 
 #[tokio::test(flavor = "current_thread")]

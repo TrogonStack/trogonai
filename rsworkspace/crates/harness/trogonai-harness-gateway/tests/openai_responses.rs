@@ -746,6 +746,10 @@ fn a_saved_responses_turn_is_projected_in_its_own_grammar() {
 fn a_failed_response_settles_the_turn_as_a_classified_provider_failure() {
     for (code, cause) in [
         ("server_error", None),
+        ("capacity_exceeded", None),
+        ("overloaded", None),
+        ("overloaded_error", None),
+        ("service_unavailable", None),
         ("rate_limit_exceeded", Some(ProviderFailureCause::RateLimited)),
         ("invalid_prompt", Some(ProviderFailureCause::NonRetryable)),
     ] {

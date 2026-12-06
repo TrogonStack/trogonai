@@ -167,8 +167,12 @@ impl HttpJwksResolver {
         timeout: RequestTimeout,
         max_response_bytes: MaxResponseBytes,
     ) -> Self {
+        // Never follow redirects: `require_https_issuer` vets only the
+        // issuer URL, so a redirect would let a hostile issuer steer the
+        // fetch to plain HTTP, loopback or an IP literal.
         let client = reqwest::Client::builder()
             .timeout(timeout.get())
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("reqwest client with rustls-tls backend must build");
         Self {
@@ -258,7 +262,9 @@ fn require_https_issuer(iss: &str) -> Result<&str, JwksError> {
     // practice for this parser.
     match parsed.host() {
         Some(url::Host::Domain(domain)) => {
-            let lower = domain.to_ascii_lowercase();
+            // A trailing dot names the same host (`localhost.` is still
+            // loopback), so compare without it.
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
             if lower == "localhost" || lower.ends_with(".localhost") {
                 return Err(JwksError::Transport(format!(
                     "issuer host {domain:?} is loopback; refusing well-known fetch"

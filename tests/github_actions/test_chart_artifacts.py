@@ -11,6 +11,7 @@ TASKS = (
     Path(__file__).resolve().parents[2]
     / ".config/mise/tasks/github/workflows/container-artifacts"
 )
+IMAGE_PUBLISHED = TASKS / "image-published"
 PUBLISH_CHARTS = TASKS / "publish-charts"
 CHART_IMAGE_PINS = TASKS / "chart-image-pins"
 COMMIT = "a" * 40
@@ -81,6 +82,22 @@ else:
     raise SystemExit("unexpected helm command: " + command)
 '''
 
+FAKE_DOCKER = r'''
+import os
+import sys
+
+lookup = os.environ.get("TEST_IMAGE_LOOKUP", "missing")
+if lookup == "existing":
+    print(os.environ["TEST_DIGEST"])
+else:
+    errors = {
+        "missing": f"ERROR: {sys.argv[-1]}: not found",
+        "denied": "ERROR: failed to fetch token: 403 Forbidden: denied",
+    }
+    print(errors[lookup], file=sys.stderr)
+    sys.exit(1)
+'''
+
 FAKE_ORAS = r'''
 import json
 import os
@@ -91,6 +108,16 @@ with open(os.environ["TASK_TEST_LOG"], "a") as log:
     log.write(json.dumps({"tool": "oras", "args": args}) + "\n")
 
 if args[:2] == ["manifest", "fetch"] and "--descriptor" in args:
+    lookup = os.environ.get("TEST_CHART_LOOKUP", "missing")
+    if lookup == "existing":
+        print(json.dumps({"digest": os.environ["TEST_DIGEST"]}))
+        sys.exit(0)
+    errors = {
+        "missing": f'Error response from registry: failed to find "{args[-1]}": {args[-1]}: not found',
+        "denied": "Error response from registry: 403 Forbidden: denied",
+        "timeout": "Error response from registry: context deadline exceeded",
+    }
+    print(errors[lookup], file=sys.stderr)
     sys.exit(1)
 if args[:2] == ["manifest", "fetch"]:
     print("{}")
@@ -124,6 +151,8 @@ class ChartArtifactTaskTests(unittest.TestCase):
         self.digests = self.root / "digests"
         self.digests.mkdir()
         (self.digests / "trogon-sandbox").write_text(DIGEST + "\n")
+        self.output = self.root / "github-output"
+        self.install_fake("docker", FAKE_DOCKER)
         self.install_fake("yq", FAKE_YQ)
         self.install_fake("helm", FAKE_HELM)
         self.install_fake("oras", FAKE_ORAS)
@@ -149,6 +178,8 @@ class ChartArtifactTaskTests(unittest.TestCase):
             GITHUB_TOKEN="non-secret-test-fixture",
             SOURCE_URL="https://github.com/example/project",
             TEST_DIGEST=DIGEST,
+            IMAGE_REF=f"ghcr.io/example/gateway:pr-7-{COMMIT}",
+            GITHUB_OUTPUT=str(self.output),
         )
         env.update(overrides)
         return env
@@ -170,10 +201,46 @@ class ChartArtifactTaskTests(unittest.TestCase):
             if json.loads(line)["tool"] == tool
         ]
 
+    def test_image_permission_error_does_not_allow_publication(self):
+        result = self.run_task(IMAGE_PUBLISHED, TEST_IMAGE_LOOKUP="denied")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_image_lookup_reports_existing_digest_or_confirmed_absence(self):
+        for lookup, expected in (
+            ("existing", f"published=true\ndigest={DIGEST}\n"),
+            ("missing", "published=false\n"),
+        ):
+            with self.subTest(lookup=lookup):
+                self.output.unlink(missing_ok=True)
+                result = self.run_task(IMAGE_PUBLISHED, TEST_IMAGE_LOOKUP=lookup)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.output.read_text(), expected)
+
+    def test_chart_lookup_error_does_not_push(self):
+        for lookup in ("denied", "timeout"):
+            with self.subTest(lookup=lookup):
+                self.log.write_text("")
+                result = self.run_task(PUBLISH_CHARTS, TEST_CHART_LOOKUP=lookup)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(any(call["args"][0] == "push" for call in self.calls("helm")))
+
+    def test_existing_chart_is_not_pushed(self):
+        result = self.run_task(PUBLISH_CHARTS, TEST_CHART_LOOKUP="existing")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(call["args"][0] == "push" for call in self.calls("helm")))
+
     def test_publish_charts_defaults_to_the_commit_version_and_image_tag(self):
         result = self.run_task(PUBLISH_CHARTS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"== stamp 0.0.0-sha-{COMMIT}", result.stdout)
+        helm_calls = self.calls("helm")
+        login = next(call["args"] for call in helm_calls if call["args"][:2] == ["registry", "login"])
+        push = next(call["args"] for call in helm_calls if call["args"][0] == "push")
+        lookup = self.calls("oras")[0]["args"]
+        registry_config = login[login.index("--registry-config") + 1]
+        self.assertEqual(lookup[lookup.index("--registry-config") + 1], registry_config)
+        self.assertEqual(push[push.index("--registry-config") + 1], registry_config)
         yq_calls = self.calls("yq")
         self.assertTrue(
             any(

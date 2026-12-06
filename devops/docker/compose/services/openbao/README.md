@@ -21,7 +21,7 @@ docker compose up -d openbao-bootstrap
 Name `openbao-bootstrap`, not `openbao`. The server is uninitialized and sealed
 until bootstrap runs against it, and because the dependency points from
 bootstrap to the server, starting `openbao` alone never triggers it (the
-gateway waits for bootstrap to complete, so `trogon-gateway` does). Bootstrap
+gateway waits for bootstrap to complete, so `trogonai-gateway` does). Bootstrap
 pulls in `openbao` and `postgres` as its own dependencies, then runs to
 completion: on a fresh database it initializes the server, installs the fixed
 dev root token, mounts a transit key, and mounts the KV v2 store the gateway

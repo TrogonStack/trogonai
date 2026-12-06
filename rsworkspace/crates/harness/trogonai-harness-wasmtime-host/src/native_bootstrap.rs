@@ -116,6 +116,9 @@ pub struct NativeBootstrapOptions {
     pub network: Option<NetworkGrant>,
     /// Allows credential-free terminal report requests through host-owned usage authority.
     pub usage_reports: bool,
+    /// Serves the guest's agent definition parts from the Markdown files in
+    /// this directory; `None` leaves the guest on its built-in definition.
+    pub definitions: Option<PathBuf>,
 }
 
 /// The file tool components in `directory`, each of which must be there.
@@ -435,14 +438,23 @@ async fn native_host_state_with_tool_code(
         };
         Some(Arc::new(roles.with_budget(options.tool_role_budget)))
     };
+    let definitions = options.definitions.clone();
     let mut capabilities = native_capabilities_optional(options, actual_home, cwd.clone());
     if let Some(roles) = tool_roles {
         capabilities = capabilities.with_tool_roles(roles);
         capabilities.check_tool_roles()?;
     }
-    let state = HostState::native(stores, capabilities)
-        .with_available_capabilities(store_capabilities)
-        .with_context_service(context_provider, cwd, workspace, context_host, environment);
+    let mut state = HostState::native(stores, capabilities).with_available_capabilities(store_capabilities);
+    if let Some(directory) = definitions {
+        if !directory.is_dir() {
+            bail!(
+                "--definitions needs a directory, and {} is not one",
+                directory.display()
+            );
+        }
+        state = state.with_definitions(Arc::new(crate::DirectoryDefinitions::new(directory)));
+    }
+    let state = state.with_context_service(context_provider, cwd, workspace, context_host, environment);
     let state = match provider {
         Some(provider) => state.with_provider_service(provider),
         None => state,

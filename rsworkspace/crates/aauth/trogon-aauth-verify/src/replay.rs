@@ -13,6 +13,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use sha2::{Digest, Sha256};
+
+/// The record that admits a client-chosen `value` once for the key with
+/// thumbprint `jkt`, under `namespace`. The value is digested so it always
+/// yields a valid NATS KV key, and scoped to the signing key so one presenter
+/// cannot burn another's value.
+pub(crate) fn scoped_replay_key(namespace: &str, jkt: &str, value: &str) -> String {
+    let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(value.as_bytes()));
+    format!("{namespace}.{jkt}.{digest}")
+}
 
 #[async_trait]
 pub trait ReplayStore: Send + Sync {

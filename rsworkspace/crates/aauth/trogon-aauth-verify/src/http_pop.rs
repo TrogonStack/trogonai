@@ -100,7 +100,7 @@ use trogon_identity_types::aauth::headers;
 use crate::constants::{HTTP_SECURITY_HEADERS, SERVER_NONCE_COMPONENT, SERVER_NONCE_HEADER};
 use crate::freshness::{ClockTolerance, FreshnessError, SignatureFreshness};
 use crate::jwks::JwksResolver;
-use crate::replay::{ReplayError, ReplayStore};
+use crate::replay::{ReplayError, ReplayStore, scoped_replay_key};
 use crate::server_nonce::{NonceChallenge, NonceError, NonceIssueError, NonceRequirement, ServerNonce, ServerNonces};
 use crate::time_source::TimeSource;
 use crate::token::{TokenError, TokenVerifier, VerifiedAgent, VerifiedAuth};
@@ -325,18 +325,16 @@ pub struct HttpPopVerifier<R: JwksResolver, C: TimeSource, S: ReplayStore> {
     pub nonces: Option<ServerNonces>,
 }
 
-enum ServerNonceDisposition {
+enum ServerNonceDisposition<'a> {
     Admit,
     Refuse(HttpPopError),
-}
-
-impl ServerNonceDisposition {
-    fn into_result(self) -> Result<(), HttpPopError> {
-        match self {
-            Self::Admit => Ok(()),
-            Self::Refuse(error) => Err(error),
-        }
-    }
+    /// Refuse with a fresh nonce from `nonces`, minted only once the
+    /// request's `jti` is recorded; `refused` says why the bound nonce, if
+    /// any, did not verify.
+    Challenge {
+        nonces: &'a ServerNonces,
+        refused: Option<NonceError>,
+    },
 }
 
 impl<R: JwksResolver + Clone, C: TimeSource + Clone, S: ReplayStore> HttpPopVerifier<R, C, S> {
@@ -436,11 +434,15 @@ impl<R: JwksResolver, C: TimeSource, S: ReplayStore> HttpPopVerifier<R, C, S> {
 
         let bound = bind(&presenter).map_err(HttpPopBindingError::Binding)?;
 
-        let replay_key = replay_key(&jkt, input.jti());
+        // Refuses a sequential replay before the nonce lookup below; the
+        // atomic insert further down still settles concurrent copies.
+        let replay_key = scoped_replay_key("jti", &jkt, input.jti().as_str());
         if self.nonces.is_some() && self.replay.contains(&replay_key).await.map_err(HttpPopError::Backend)? {
             return Err(HttpPopError::Replay.into());
         }
 
+        // Only reads the store, so a lookup failure leaves the `jti`
+        // unrecorded and the same signed request retryable.
         let nonce_disposition = self.server_nonce_disposition(req, &jkt).await?;
 
         let fresh = self
@@ -452,7 +454,18 @@ impl<R: JwksResolver, C: TimeSource, S: ReplayStore> HttpPopVerifier<R, C, S> {
             return Err(HttpPopError::Replay.into());
         }
 
-        nonce_disposition.into_result()?;
+        match nonce_disposition {
+            ServerNonceDisposition::Admit => {}
+            ServerNonceDisposition::Refuse(error) => return Err(error.into()),
+            // Mint only after the insert above, the one atomic replay gate:
+            // concurrent copies of a captured request that all passed the
+            // `contains` pre-check lose there instead of each writing a
+            // nonce record.
+            ServerNonceDisposition::Challenge { nonces, refused } => {
+                let nonce = self.issue_nonce(nonces, &jkt).await?;
+                return Err(HttpPopError::NonceRequired(NonceChallenge::new(nonce, refused)).into());
+            }
+        }
 
         Ok(bound)
     }
@@ -461,7 +474,7 @@ impl<R: JwksResolver, C: TimeSource, S: ReplayStore> HttpPopVerifier<R, C, S> {
         &self,
         req: &HttpRequest,
         jkt: &str,
-    ) -> Result<ServerNonceDisposition, HttpPopError> {
+    ) -> Result<ServerNonceDisposition<'_>, HttpPopError> {
         let presented = req.header(SERVER_NONCE_HEADER);
         let Some(nonces) = &self.nonces else {
             return Ok(match presented {
@@ -477,10 +490,7 @@ impl<R: JwksResolver, C: TimeSource, S: ReplayStore> HttpPopVerifier<R, C, S> {
             None => None,
         };
         Ok(match nonces.requirement() {
-            NonceRequirement::Required => {
-                let nonce = self.issue_nonce(nonces, jkt).await?;
-                ServerNonceDisposition::Refuse(HttpPopError::NonceRequired(NonceChallenge::new(nonce, refused)))
-            }
+            NonceRequirement::Required => ServerNonceDisposition::Challenge { nonces, refused },
             NonceRequirement::Optional => refused.map_or(ServerNonceDisposition::Admit, |err| {
                 ServerNonceDisposition::Refuse(HttpPopError::InvalidNonce(err))
             }),
@@ -563,13 +573,6 @@ impl<R: JwksResolver, C: TimeSource, S: ReplayStore> HttpPopVerifier<R, C, S> {
             }
         }
     }
-}
-
-/// The record that admits `jti` once for the key with thumbprint `jkt`. The
-/// `jti` is digested so a client-chosen value always yields a valid KV key.
-fn replay_key(jkt: &str, jti: &Jti) -> String {
-    let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(jti.as_str().as_bytes()));
-    format!("jti.{jkt}.{digest}")
 }
 
 fn ensure_no_duplicate_security_headers(req: &HttpRequest) -> Result<(), HttpPopError> {

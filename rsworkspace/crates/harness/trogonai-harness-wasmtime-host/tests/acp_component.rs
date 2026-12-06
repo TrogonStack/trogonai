@@ -41,9 +41,9 @@ use trogonai_harness_wasmtime_host::embed::exports::trogonstack::trogonai::agent
     Observation, PermissionChoice, TurnOutcome,
 };
 use trogonai_harness_wasmtime_host::{
-    HostProviderBackend, HostProviderLease, HostProviderService, HostState, HostStores, LeaseGeneration,
-    NativeCapabilityOptions, NativeWorkspaceExecutor, ProviderLeaseBinding, StoreScope, core, core_linker, engine,
-    store,
+    DirectoryDefinitions, HostProviderBackend, HostProviderLease, HostProviderService, HostState, HostStores,
+    LeaseGeneration, NativeCapabilityOptions, NativeWorkspaceExecutor, ProviderLeaseBinding, StoreScope, core,
+    core_linker, engine, store,
 };
 use trogonai_harness_wasmtime_host::{embed, embed_linker};
 use wasmtime::component::Component;
@@ -272,21 +272,7 @@ async fn built_core_completes_a_provider_prompt_with_usage() -> anyhow::Result<(
         input,
         output.clone(),
     );
-    let client = async {
-        control.send(
-            serde_json::json!({"jsonrpc":"2.0","id":"initialize","method":"initialize","params":{"protocolVersion":1}}),
-        );
-        wait_for_output(&output, |frames| has_response(frames, "initialize")).await?;
-        control.send(serde_json::json!({"jsonrpc":"2.0","id":"new","method":"session/new","params":{}}));
-        let frames = wait_for_output(&output, |frames| has_response(frames, "new")).await?;
-        let session_id = response(&frames, "new")["result"]["sessionId"]
-            .as_str()
-            .expect("session id");
-        control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session_id,"prompt":[{"type":"text","text":"complete"}]}}));
-        drive_until_output(&control, &output, |frames| has_response(frames, "prompt")).await?;
-        control.close();
-        Ok::<(), anyhow::Error>(())
-    };
+    let client = prompt_once(&control, &output, "complete");
     let (frames, client) = tokio::join!(run, client);
     client?;
     let (frames, stderr) = frames?;
@@ -373,6 +359,64 @@ async fn built_core_completes_a_provider_prompt_with_usage() -> anyhow::Result<(
         frame["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
             && frame["params"]["update"]["content"]["text"] == "host completion"
     }));
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]
+#[tokio::test]
+async fn built_core_runs_under_the_definition_parts_its_host_serves() -> anyhow::Result<()> {
+    let path = required_component("trogonai-core.wasm").expect("component required");
+    let definitions = tempfile::tempdir()?;
+    std::fs::write(
+        definitions.path().join("safety.md"),
+        "# House rules\n\n- Never touch main.\n",
+    )?;
+    std::fs::write(definitions.path().join("turn-guidance.md"), "Answer in one sentence.\n")?;
+    let backend = Arc::new(ScenarioBackend::new());
+    let input = QueuedInput::default();
+    let control = input.control();
+    let output = MemoryOutputPipe::new(512 * 1024);
+    let workspace = core::trogonstack::trogonai::workspace::WorkspaceInfo {
+        root: "/workspace".to_owned(),
+        cwd: "/workspace".to_owned(),
+        home: "/home/trogonai".to_owned(),
+        git_available: false,
+        ephemeral: true,
+        permission: core::trogonstack::trogonai::workspace::CommandPermission::Prompt,
+    };
+    let run = run_core_queued_with_capabilities(
+        PreparedCoreComponent::from_file(&path)?,
+        HostStores::in_memory(),
+        StoreScope::isolated(WorkspaceRoot::new("/workspace").expect("workspace")),
+        provider_service(backend.clone()),
+        CoreRunOptions {
+            capabilities: NativeCapabilityOptions::default().with_workspace_info(workspace),
+            max_steps: "1",
+            definitions: Some(definitions.path()),
+        },
+        input,
+        output.clone(),
+    );
+    let client = prompt_once(&control, &output, "complete");
+    let (frames, client) = tokio::join!(run, client);
+    client?;
+    let (frames, stderr) = frames?;
+    assert_eq!(
+        response(&frames, "prompt")["result"]["stopReason"],
+        "end_turn",
+        "stderr={stderr}"
+    );
+    let requests = backend.requests.lock().expect("captured requests");
+    let Some(ProviderMessage::System { content: system_prompt }) = requests[0].messages.first() else {
+        panic!("the request opens with no system prompt: {:?}", requests[0].messages);
+    };
+    assert!(system_prompt.starts_with("# Identity and context"), "{system_prompt}");
+    assert!(
+        system_prompt.contains("# House rules\n\n- Never touch main."),
+        "{system_prompt}"
+    );
+    assert!(!system_prompt.contains("# Safety"), "{system_prompt}");
+    assert!(request_text(&requests[0]).contains("Answer in one sentence."));
     Ok(())
 }
 
@@ -786,6 +830,7 @@ async fn persistent_shell_approval_built_core_refuses_an_unavailable_shell_befor
         CoreRunOptions {
             capabilities,
             max_steps: "4",
+            definitions: None,
         },
         input,
         output.clone(),
@@ -1661,6 +1706,7 @@ async fn run_core_queued(
         CoreRunOptions {
             capabilities,
             max_steps: "1",
+            definitions: None,
         },
         input,
         output,
@@ -1671,6 +1717,9 @@ async fn run_core_queued(
 struct CoreRunOptions<'a> {
     capabilities: NativeCapabilityOptions,
     max_steps: &'a str,
+    /// The directory the host serves the agent definition from; `None` serves
+    /// none, so the guest runs its built-in one.
+    definitions: Option<&'a Path>,
 }
 
 struct PreparedCoreComponent {
@@ -1703,9 +1752,12 @@ async fn run_core_queued_with_capabilities(
         .stdout(output.clone())
         .stderr(stderr.clone())
         .build();
-    let state = HostState::native_with_wasi(stores, options.capabilities, wasi)
+    let mut state = HostState::native_with_wasi(stores, options.capabilities, wasi)
         .with_store_scope(scope)
         .with_provider_service(provider);
+    if let Some(directory) = options.definitions {
+        state = state.with_definitions(Arc::new(DirectoryDefinitions::new(directory)));
+    }
     let PreparedCoreComponent { engine, component } = prepared;
     let linker = core_linker(&engine)?;
     let mut store = store(&engine, state);
@@ -1833,6 +1885,24 @@ async fn wait_for_output(
     })
     .await
     .map_err(|_| anyhow::anyhow!("timed out waiting for ACP output"))?
+}
+
+/// Initializes, opens a session, sends `text` as one prompt, waits for its
+/// response, and closes the input.
+async fn prompt_once(control: &QueuedInputControl, output: &MemoryOutputPipe, text: &str) -> anyhow::Result<()> {
+    control.send(
+        serde_json::json!({"jsonrpc":"2.0","id":"initialize","method":"initialize","params":{"protocolVersion":1}}),
+    );
+    wait_for_output(output, |frames| has_response(frames, "initialize")).await?;
+    control.send(serde_json::json!({"jsonrpc":"2.0","id":"new","method":"session/new","params":{}}));
+    let frames = wait_for_output(output, |frames| has_response(frames, "new")).await?;
+    let session_id = response(&frames, "new")["result"]["sessionId"]
+        .as_str()
+        .expect("session id");
+    control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session_id,"prompt":[{"type":"text","text":text}]}}));
+    drive_until_output(control, output, |frames| has_response(frames, "prompt")).await?;
+    control.close();
+    Ok(())
 }
 
 async fn drive_until_output(
@@ -2602,6 +2672,7 @@ async fn core_native_child_with_fragment(action: &str, fragmented: bool) -> anyh
         CoreRunOptions {
             capabilities,
             max_steps: "10",
+            definitions: None,
         },
         input,
         output.clone(),
@@ -2749,6 +2820,7 @@ async fn retained_core_mutation(action: &str) -> anyhow::Result<()> {
                 .with_workspace_info(workspace)
                 .with_tool_roles(support::file_tool_roles(std::path::Path::new(&root_text)).await?),
             max_steps: "3",
+            definitions: None,
         },
         input,
         output.clone(),

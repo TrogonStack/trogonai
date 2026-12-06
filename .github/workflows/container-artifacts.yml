@@ -55,7 +55,7 @@ jobs:
       fail-fast: false
       matrix:
         service:
-          - trogon-gateway
+          - trogonai-gateway
           - trogon-sandbox-aca-worker
           - trogon-sandbox-actor-agent
           - trogon-sandbox-broker
@@ -84,6 +84,8 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
           # Images whose binaries are not one binary named after the image.
+          - service: trogonai-gateway
+            binaries: trogon-gateway:trogon-gateway
           - service: trogon-sandbox-egress-proxy
             binaries: trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd
           - service: trogon-sandbox-subprocess-worker
@@ -173,7 +175,7 @@ jobs:
         service:
           - sandbox-agent
           - sandbox-browser
-          - trogon-gateway
+          - trogonai-gateway
           - trogon-sandbox-aca-worker
           - trogon-sandbox-actor-agent
           - trogon-sandbox-broker
