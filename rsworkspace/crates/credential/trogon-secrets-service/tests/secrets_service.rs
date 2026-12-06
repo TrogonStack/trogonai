@@ -9,6 +9,10 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+use trogon_secrets_service::StaticTenantOwners;
+use trogon_secrets_service::capsule::{
+    CapsuleCipher, CapsuleServerError, RegisteredCapsuleAdmission, StaticCapsuleRegistry,
+};
 
 use async_nats::header::NATS_MESSAGE_ID;
 use async_nats::jetstream::stream;
@@ -51,8 +55,7 @@ use trogon_secrets_service::broker::store::RESTORE_FENCE_BUCKET;
 use trogon_secrets_service::broker::{BrokerStoreConfig, NativeBroker, NativeBrokerPorts, RestoreFence};
 use trogon_secrets_service::broker_credential_history::CredentialHistoryStoreConfig;
 use trogon_secrets_service::capsule::{
-    CAPSULE_BUCKET, CAPSULE_BUCKET_MIN_MAX_AGE, CapsuleCaller, CapsuleCipher, RegisteredCapsuleAdmission,
-    UnavailableCapsuleRegistry,
+    CAPSULE_BUCKET, CAPSULE_BUCKET_MIN_MAX_AGE, CapsuleCaller, UnavailableCapsuleRegistry,
 };
 use trogon_secrets_service::custody_startup::{NativeCustody, NativeCustodyError, NativeCustodyPorts};
 use trogon_secrets_service::provider_grants::{ProviderGrantError, ProviderTokens};
@@ -63,7 +66,7 @@ use trogon_secrets_service::stage_custody::{
 use trogon_secrets_service::{
     AdmissionLimit, ConfigSetting, INVALIDATION_PUBLISHER_DURABLE, INVALIDATION_STREAM, InvalidationStream,
     InvalidationStreamMismatchError, ReleaseSources, RequesterXkey, SecretsService, SecretsServiceError, ServiceArgs,
-    ServiceConfig, StaticTenantOwners, TenantAccount,
+    ServiceConfig, TenantAccount,
 };
 use trogon_std::SecretString;
 use trogon_std::env::InMemoryEnv;
@@ -745,14 +748,6 @@ async fn the_service_serves_releases_until_it_is_told_to_stop() {
 
 #[tokio::test]
 async fn a_missing_protected_capsule_bucket_prevents_native_startup() {
-    use trogon_secrets_service::StaticTenantOwners;
-    use trogon_secrets_service::broker::admission::{NativeAdmission, UnavailableFacts};
-    use trogon_secrets_service::broker::{BrokerStoreConfig, NativeBroker, NativeBrokerPorts, RestoreFence};
-    use trogon_secrets_service::capsule::{
-        CapsuleCipher, CapsuleServerError, RegisteredCapsuleAdmission, StaticCapsuleRegistry,
-    };
-    use trogon_std::SecretString;
-
     let server = JetStreamTestServer::start().await;
     let restore = JetStreamTestServer::start().await;
     create_streams(&server).await;

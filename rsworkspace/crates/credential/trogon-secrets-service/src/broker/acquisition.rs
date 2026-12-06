@@ -10,6 +10,7 @@ use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, St
 use trogonai_proto::secrets::broker::state::v1alpha1::{
     Acquisition, SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
 };
+use trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason;
 use trogonai_proto::secrets::broker::v1alpha1::{
     AcquiredAccessMetadata, AcquisitionAccepted, AcquisitionDispatched, AcquisitionFailed, AcquisitionFailure,
     AcquisitionFailureRecord, AcquisitionOutcomeUnknown, AcquisitionRef, AcquisitionReplyOutcomeUnknown,
@@ -25,8 +26,6 @@ pub(super) async fn read_acquisition<S: StreamRead<str>>(
     store: &S,
     stream_id: &str,
 ) -> Result<Option<AcquisitionState>, AcquisitionFailure> {
-    use trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason;
-
     let response = store
         .read_stream(ReadStreamRequest {
             stream_id,

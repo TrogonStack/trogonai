@@ -44,11 +44,6 @@ use crate::broker_material::{
     TokenSetSealer,
 };
 
-const STAGED_BUNDLE_GENERATION: u64 = 1;
-const FIRST_STORE_VERSION: u64 = 1;
-const STAGED_STORE_VERSION: u64 = FIRST_STORE_VERSION;
-const STAGE_DESTROY_REASON: &str = "staged token bundle closed";
-
 /// The durable create-only write required by ADR 0095.
 ///
 /// `Staged` requires `cas = 0` with `max_versions = 1`; `Live` requires
@@ -1073,3 +1068,9 @@ pub use attempt_dispatch::{
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::FIRST_STORE_VERSION;
+use constants::STAGE_DESTROY_REASON;
+use constants::STAGED_BUNDLE_GENERATION;
+use constants::STAGED_STORE_VERSION;

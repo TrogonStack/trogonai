@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use nkeys::{KeyPair, XKey};
 use sha2::Sha256;
@@ -89,7 +90,7 @@ impl ExecutorRegistrationOwner for FakeOwner {
 
 #[derive(Clone)]
 struct FakeTenants {
-    result: Result<NodeId, TenantUnavailable>,
+    result: Result<NodeId, TenantUnavailableError>,
 }
 
 impl FakeTenants {
@@ -106,17 +107,17 @@ impl FakeTenants {
 
     fn unavailable() -> Self {
         Self {
-            result: Err(TenantUnavailable),
+            result: Err(TenantUnavailableError),
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 #[error("tenant directory unavailable")]
-struct TenantUnavailable;
+struct TenantUnavailableError;
 
 impl TenantDirectory for FakeTenants {
-    type Error = TenantUnavailable;
+    type Error = TenantUnavailableError;
 
     async fn tenant_node(&self, _tenant: &TenantAccount) -> Result<NodeId, Self::Error> {
         self.result.clone()

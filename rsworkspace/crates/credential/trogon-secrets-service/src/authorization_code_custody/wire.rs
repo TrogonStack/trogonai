@@ -1,6 +1,5 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::time::Duration;
 
 use buffa::MessageField;
 use buffa_types::google::protobuf::Duration as ProtoDuration;
@@ -12,15 +11,6 @@ use trogonai_proto::secrets::exchange::v1alpha1::{
 use super::admission::{AdmissionDenial, ExchangeCaller, ExchangeCallerError};
 use super::custody::{AuthorizationCodeCustody, ExchangeFailure, ExchangeOutcome};
 use super::ports::StagedAuthorizationCode;
-
-/// The protected subject the connections service publishes to.
-pub const EXCHANGE_AUTHORIZATION_CODE_SUBSCRIPTION: &str =
-    "*.secrets.v1.service.*.SecretExchangeService.ExchangeAuthorizationCode";
-
-/// How long one exchange call may run before the caller sees an unknown
-/// outcome. The provider effect's own timeout is shorter; this only bounds
-/// queueing and staging.
-pub const EXCHANGE_DEADLINE: Duration = Duration::from_secs(30);
 
 pub struct ExchangeAuthorizationCodeReply(ExchangeAuthorizationCodeResponse);
 
@@ -140,3 +130,7 @@ impl From<AdmissionDenial> for ExchangeFailure {
         }
     }
 }
+
+mod constants;
+pub use constants::EXCHANGE_AUTHORIZATION_CODE_SUBSCRIPTION;
+pub use constants::EXCHANGE_DEADLINE;

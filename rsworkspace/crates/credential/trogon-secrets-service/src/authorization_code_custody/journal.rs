@@ -28,16 +28,6 @@ use super::ports::{
     RecordedExchangeFailure, StagedAuthorizationCode,
 };
 
-/// The operator-managed bucket holding exchange claims. It is never created by
-/// the service.
-pub const EXCHANGE_JOURNAL_BUCKET: &str = "SECRETS_AUTHORIZATION_CODE_EXCHANGES";
-
-/// The shortest bucket `max_age` accepted. Attempts live ten minutes; an hour
-/// leaves room for reconciliation and operator inspection.
-pub const EXCHANGE_JOURNAL_MIN_MAX_AGE: Duration = Duration::from_secs(3600);
-
-const SETTLE_ATTEMPTS: usize = 4;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum JournalStoreError {
     #[error("the exchange journal is unavailable")]
@@ -449,3 +439,8 @@ pub enum JetStreamExchangeJournalStoreError {
     #[error("the exchange journal bucket does not preserve claims safely")]
     UnsafeBucket,
 }
+
+mod constants;
+pub use constants::EXCHANGE_JOURNAL_BUCKET;
+pub use constants::EXCHANGE_JOURNAL_MIN_MAX_AGE;
+use constants::SETTLE_ATTEMPTS;

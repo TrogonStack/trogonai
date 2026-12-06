@@ -41,10 +41,6 @@ mod commit;
 mod provision;
 mod replace;
 
-const RESERVATION_LEASE_SECONDS: i64 = 30;
-const ISSUANCE_WINDOW_PAST_SECONDS: i64 = 600;
-const ISSUANCE_WINDOW_FUTURE_SECONDS: i64 = 30;
-
 /// The custody ports needed by the static-control service.
 pub struct StaticControlDependencies<E, O, T, X, K, S, M, H, R, C, Q, L> {
     pub edges: E,
@@ -771,3 +767,8 @@ fn unique_binding<'a>(bindings: &'a [CredentialBinding], role: &CredentialRoleNa
 fn binding_matches(bindings: &[CredentialBinding], role: &CredentialRoleName, candidate: &SecretRef) -> bool {
     unique_binding(bindings, role).is_some_and(|binding| binding.secret_ref.as_option() == Some(candidate))
 }
+
+mod constants;
+use constants::ISSUANCE_WINDOW_FUTURE_SECONDS;
+use constants::ISSUANCE_WINDOW_PAST_SECONDS;
+use constants::RESERVATION_LEASE_SECONDS;

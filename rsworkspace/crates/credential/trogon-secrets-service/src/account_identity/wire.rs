@@ -4,10 +4,6 @@ use trogonai_proto::secrets::exchange::v1alpha1::{
     AccountIdentityProbe, FingerprintAccountIdentityRequest, GetAccountIdentityReceiptRequest,
 };
 
-pub(crate) const MAX_IDENTITY_WIRE_BYTES: usize = 16 * 1024;
-const MAX_WIRE_DEPTH: usize = 32;
-const MAX_WIRE_FIELDS: usize = 4096;
-
 /// Strict protobuf decoding for the sealed request and probe. Preflight runs
 /// before the ordinary decoder can discard unknown fields or merge duplicates.
 #[derive(Clone, Debug)]
@@ -79,3 +75,8 @@ pub enum AccountIdentityWireError {
     #[error("account-identity protobuf could not be decoded")]
     Decode,
 }
+
+mod constants;
+pub(crate) use constants::MAX_IDENTITY_WIRE_BYTES;
+use constants::MAX_WIRE_DEPTH;
+use constants::MAX_WIRE_FIELDS;

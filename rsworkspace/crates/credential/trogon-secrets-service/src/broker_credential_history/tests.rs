@@ -1,5 +1,15 @@
+use crate::broker::custody_admission::ScopedCustodyCredentialHistory;
+use crate::provider_app_client_authentication::{AuthoritativeProviderAppCredentials, ProviderAppCredentialSource};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use trogon_decider_runtime::EventDecode as _;
+use trogon_decider_runtime::{Event, EventEncode, EventId, EventType};
+use trogonai_proto::connections::types::v1alpha1::{
+    ProviderAppId, ProviderAppParent, ProviderAppRef, provider_app_parent,
+};
+use trogonai_proto::secrets::credentials::v1alpha1::{
+    CredentialEstablished, CredentialMaterialRotated, CredentialSubject, credential_subject,
+};
 
 use buffa::MessageField;
 use trogon_decider_runtime::{
@@ -32,17 +42,6 @@ use super::*;
 
 #[tokio::test]
 async fn app_credentials_follow_their_project_or_platform_history() {
-    use trogon_decider_runtime::{Event, EventEncode, EventId, EventType};
-    use trogonai_proto::connections::types::v1alpha1::{
-        ProviderAppId, ProviderAppParent, ProviderAppRef, provider_app_parent,
-    };
-    use trogonai_proto::secrets::credentials::v1alpha1::{
-        CredentialEstablished, CredentialMaterialRotated, CredentialSubject, credential_subject,
-    };
-
-    use crate::broker::custody_admission::ScopedCustodyCredentialHistory;
-    use crate::provider_app_client_authentication::{AuthoritativeProviderAppCredentials, ProviderAppCredentialSource};
-
     let store = TestStore::default();
     let source = AuthoritativeProviderAppCredentials::new(ScopedCustodyCredentialHistory::new(store.clone()));
     let secret = secret_ref();
@@ -689,8 +688,6 @@ async fn recovery_dispatch_supersedes_an_unknown_outcome_on_provider_evidence() 
 
 #[test]
 fn codec_round_trips_the_emitted_events() {
-    use trogon_decider_runtime::{EventDecode as _, EventEncode as _, EventType as _};
-
     let events = [
         CredentialHistoryEvent::from(CredentialRefreshRejected {
             secret_ref: MessageField::some(secret_ref()),

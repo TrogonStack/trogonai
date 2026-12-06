@@ -6,18 +6,6 @@ use trogonai_proto::secrets::broker::material::v1alpha1::{
 
 use super::StaticControlError;
 
-/// The contract's outer ciphertext limit: 96 KiB.
-pub const MAX_SEALED_SUBMISSION_BYTES: usize = 96 * 1024;
-/// The typed intent is bounded separately so the outer ciphertext bound is
-/// not silently reduced by a large wrapper.
-pub const MAX_INTENT_BYTES: usize = 16 * 1024;
-/// Maximum encoded request accepted before protobuf decoding. The extra 1 KiB
-/// covers the outer protobuf framing around the bounded intent and ciphertext.
-pub const MAX_REQUEST_BYTES: usize = MAX_SEALED_SUBMISSION_BYTES + MAX_INTENT_BYTES + 1024;
-
-const WIRE_DEPTH: usize = 24;
-const WIRE_FIELDS: usize = 4096;
-
 pub struct StaticControlWire {
     provision: WireMessageDescriptor,
     replace: WireMessageDescriptor,
@@ -81,3 +69,10 @@ pub enum StaticControlWireError {
     #[error("static credential submission descriptor is missing")]
     MissingSubmissionDescriptor,
 }
+
+mod constants;
+pub use constants::MAX_INTENT_BYTES;
+pub use constants::MAX_REQUEST_BYTES;
+pub use constants::MAX_SEALED_SUBMISSION_BYTES;
+use constants::WIRE_DEPTH;
+use constants::WIRE_FIELDS;

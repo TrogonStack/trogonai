@@ -19,13 +19,6 @@ use super::codec::CredentialHistoryEvent;
 use super::error::CredentialHistoryStoreError;
 use super::state::{CredentialHistoryState, is_valid_resource_parent, is_valid_secret_ref};
 
-/// JetStream stream holding the native credential histories.
-pub const CREDENTIAL_HISTORY_STREAM: &str = "SECRETS_CREDENTIAL_HISTORY";
-/// Subject prefix for native credential history events.
-pub const CREDENTIAL_HISTORY_SUBJECT_PREFIX: &str = "secrets.credentials.v1";
-/// KV bucket holding credential history snapshots.
-pub const CREDENTIAL_HISTORY_SNAPSHOT_BUCKET: &str = "SECRETS_CREDENTIAL_HISTORY_SNAPSHOTS";
-
 /// Stream and bucket names plus the custody namespace of one history adapter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CredentialHistoryStoreConfig {
@@ -351,3 +344,8 @@ fn hex(bytes: &[u8]) -> String {
     }
     out
 }
+
+mod constants;
+pub use constants::CREDENTIAL_HISTORY_SNAPSHOT_BUCKET;
+pub use constants::CREDENTIAL_HISTORY_STREAM;
+pub use constants::CREDENTIAL_HISTORY_SUBJECT_PREFIX;

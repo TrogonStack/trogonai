@@ -577,6 +577,4 @@ fn map_admission(error: AdmissionError) -> BindingError {
 }
 
 #[cfg(test)]
-mod tests {
-    include!("oauth_binding/tests.rs");
-}
+mod tests;

@@ -16,10 +16,6 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use trogon_std::SecretString;
 use url::Url;
 
-pub(crate) const MAX_CONTROL_RESPONSE_BYTES: usize = 16 * 1024;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(15);
-
 #[derive(Debug, thiserror::Error)]
 pub enum EgressError {
     #[error("the provider endpoint must be an absolute HTTPS URL without userinfo, query, or fragment")]
@@ -408,6 +404,7 @@ fn embedded_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
     (is_mapped || is_compatible).then(|| Ipv4Addr::new(bytes[12], bytes[13], bytes[14], bytes[15]))
 }
 
+#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(inline_module_block))]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,3 +472,8 @@ mod tests {
         }
     }
 }
+
+mod constants;
+use constants::CONNECT_TIMEOUT;
+pub(crate) use constants::MAX_CONTROL_RESPONSE_BYTES;
+use constants::TOTAL_TIMEOUT;

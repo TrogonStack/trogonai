@@ -9,12 +9,6 @@ use super::{
     egress::{ProviderAuthorization, ProviderRequestBody, TokenEndpoint},
 };
 
-const TOKEN_EXCHANGE_GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
-const JWT_BEARER_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
-const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
-const ID_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:id_token";
-const JWT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:jwt";
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExchangeAssertionKind {
     Access,
@@ -183,3 +177,10 @@ fn basic_authorization(authentication: &ClientAuthentication) -> ProviderAuthori
         _ => ProviderAuthorization::None,
     }
 }
+
+mod constants;
+use constants::ACCESS_TOKEN_TYPE;
+use constants::ID_TOKEN_TYPE;
+use constants::JWT_BEARER_GRANT;
+use constants::JWT_TOKEN_TYPE;
+use constants::TOKEN_EXCHANGE_GRANT;

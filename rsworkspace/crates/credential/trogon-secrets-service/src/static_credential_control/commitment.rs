@@ -11,8 +11,6 @@ use trogonai_proto::secrets::broker::material::v1alpha1::{
 
 use super::StaticMaterial;
 
-const COMMITMENT_DOMAIN: &[u8] = b"trogonai/secrets/static-material-commitment/v1";
-
 /// The complete typed action sealed to one request.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StaticAction {
@@ -164,3 +162,6 @@ fn put(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
     out.extend_from_slice(bytes);
 }
+
+mod constants;
+use constants::COMMITMENT_DOMAIN;

@@ -7,7 +7,8 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use buffa::MessageField;
 use sha2::{Digest, Sha256};
@@ -36,9 +37,6 @@ use super::ports::{
 };
 use super::store::acquisition_stream_id;
 use crate::ReleaseCaller;
-
-const ACQUISITION_ID_CONTEXT: &str = "trogon/credential-broker/acquisition/v1";
-const CUSTODY_OPERATION_CONTEXT: &str = "trogon/credential-broker/custody-operation/v1";
 
 #[derive(Clone, Copy, Debug)]
 struct PublishRight {
@@ -877,3 +875,7 @@ fn timestamp_reached(timestamp: Option<&buffa_types::google::protobuf::Timestamp
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::ACQUISITION_ID_CONTEXT;
+use constants::CUSTODY_OPERATION_CONTEXT;

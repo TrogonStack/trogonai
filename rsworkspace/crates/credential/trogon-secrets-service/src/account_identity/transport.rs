@@ -22,13 +22,6 @@ use super::wire::MAX_IDENTITY_WIRE_BYTES;
 use crate::AdmissionLimit;
 use crate::release_server::respond;
 
-/// The registered probe worker's subject.
-pub const FINGERPRINT_ACCOUNT_IDENTITY_SUBSCRIPTION: &str =
-    "*.secrets.v1.service.*.SecretExchangeService.FingerprintAccountIdentity";
-/// The registered connections service's subject.
-pub const GET_ACCOUNT_IDENTITY_RECEIPT_SUBSCRIPTION: &str =
-    "*.secrets.v1.service.*.SecretExchangeService.GetAccountIdentityReceipt";
-
 pub struct AccountIdentityServer<S, A, K, X, C> {
     client: Client,
     service: Arc<AccountIdentityService<S, A, K, X, C>>,
@@ -251,3 +244,7 @@ impl EndpointHandler for Refusal {
         })
     }
 }
+
+mod constants;
+pub use constants::FINGERPRINT_ACCOUNT_IDENTITY_SUBSCRIPTION;
+pub use constants::GET_ACCOUNT_IDENTITY_RECEIPT_SUBSCRIPTION;

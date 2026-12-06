@@ -1,4 +1,5 @@
 use std::time::{Duration, SystemTime};
+use trogonai_proto::secrets::exchange::v1alpha1::TrustedAccessDeliveryProfile;
 
 use buffa::MessageField;
 use buffa_types::TimestampError;
@@ -38,8 +39,6 @@ fn refuses_an_empty_sealed_value() {
 
 #[test]
 fn refuses_a_profiled_reply_on_the_raw_release_path() {
-    use trogonai_proto::secrets::exchange::v1alpha1::TrustedAccessDeliveryProfile;
-
     let service = XKey::new();
     let requester = XKey::new();
     let mut access = sealed_access(&service, &requester, VALUE.as_bytes(), in_a_minute());

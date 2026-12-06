@@ -6,10 +6,6 @@ use sha2::{Digest as _, Sha256};
 use super::registry::{AccountIdentityStore, RegistryImage, RegistryStoreError, StoredRegistry};
 use super::scope::RegistryScope;
 
-/// Operator-managed, file-backed, non-expiring registry storage. The service
-/// never creates it: an empty bucket is not evidence that no claims exist.
-pub const ACCOUNT_IDENTITY_REGISTRY_BUCKET: &str = "SECRETS_ACCOUNT_IDENTITY_REGISTRY";
-
 /// A JetStream KV implementation of the atomic registry image. One key holds
 /// one parent's complete image, so every canonical/alias/receipt update is a
 /// single revision-checked operation rather than a set of independent puts.
@@ -134,3 +130,6 @@ pub enum JetStreamAccountIdentityStoreError {
     #[error("the account-identity registry bucket does not preserve durable custody state")]
     UnsafeBucket,
 }
+
+mod constants;
+pub use constants::ACCOUNT_IDENTITY_REGISTRY_BUCKET;

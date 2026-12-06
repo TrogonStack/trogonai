@@ -1,3 +1,4 @@
+use crate::broker_material::RefreshProfileError;
 use std::error::Error;
 use std::future::Future;
 
@@ -152,8 +153,6 @@ fn expected_client(
     app: &RefreshAppFacts,
     allow_grant_client: bool,
 ) -> Result<ExpectedClient, crate::broker_material::RefreshProfileError> {
-    use crate::broker_material::RefreshProfileError;
-
     let kind = app.kind.as_ref().ok_or(RefreshProfileError::Invalid)?;
     let (client_id, issuer, method, credential, discovery_digest) = match kind.kind.as_ref() {
         Some(provider_app_kind::Kind::OauthClient(client)) => {
@@ -257,8 +256,6 @@ fn client_credential(
     client_secret: Option<&SecretRef>,
     signing_key: Option<&SecretRef>,
 ) -> Result<Option<(SecretRef, CredentialKind)>, crate::broker_material::RefreshProfileError> {
-    use crate::broker_material::RefreshProfileError;
-
     match method {
         ClientAuthenticationMethod::None => {
             if client_secret.is_some() || signing_key.is_some() {

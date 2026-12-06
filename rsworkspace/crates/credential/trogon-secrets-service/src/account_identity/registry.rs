@@ -20,8 +20,6 @@ use super::keys::{AdmittedKeyRing, KeyError};
 use super::scope::RegistryScope;
 use crate::TenantAccount;
 
-pub const REGISTRY_FORMAT_VERSION: u8 = 1;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RegistryStatus {
@@ -767,3 +765,6 @@ pub(crate) fn receipt_key(
     }
     Ok(URL_SAFE_NO_PAD.encode(hash.finalize()))
 }
+
+mod constants;
+pub use constants::REGISTRY_FORMAT_VERSION;

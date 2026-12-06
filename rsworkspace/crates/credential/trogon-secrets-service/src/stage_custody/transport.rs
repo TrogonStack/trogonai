@@ -26,8 +26,6 @@ use super::{
 use crate::AdmissionLimit;
 use crate::release_server::respond;
 
-const MAX_REQUEST_BYTES: usize = 16 * 1024;
-
 /// Serves the four staged exchange operations in the platform account.
 ///
 /// The caller is the registered connections service. The service uses only
@@ -191,3 +189,6 @@ impl EndpointHandler for Refusal {
         })
     }
 }
+
+mod constants;
+use constants::MAX_REQUEST_BYTES;
