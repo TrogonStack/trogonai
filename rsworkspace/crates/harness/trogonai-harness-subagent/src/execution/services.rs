@@ -57,6 +57,9 @@ pub enum ServiceError {
     /// The turn spent every step its budget allows without finishing.
     #[error("that turn reached its step limit before finishing")]
     StepLimitReached,
+    /// The report the delegating agent was waiting on fell due before the turn finished.
+    #[error("that turn's report fell due before it finished")]
+    ReportDue,
 }
 
 /// Why starting a child could not be started.
@@ -127,6 +130,7 @@ pub fn service_failure_reason(error: ServiceError) -> &'static str {
         ServiceError::Cancelled => "cancelled",
         ServiceError::ToolProgressStalled => "tool_progress_stalled",
         ServiceError::StepLimitReached => "step_limit_reached",
+        ServiceError::ReportDue => "report_due",
     }
 }
 
