@@ -6,7 +6,7 @@ impl BrokerCore {
         &self,
         req: &LeaseRequest,
         ctx: &CreateCtx,
-    ) -> Result<Option<ProviderKind>, LeaseResponse> {
+    ) -> Result<Option<ProviderKind>, Box<LeaseResponse>> {
         let tenant = req.tenant.clone();
         let is_prewarm = req.prewarm.is_prewarm();
         let cpu_seconds = req.spec.cpu_seconds().get();
@@ -15,20 +15,21 @@ impl BrokerCore {
         {
             self.metrics
                 .record_dispatch(tenant.as_str(), ProviderKind::Mock, "denied_native");
-            return Err(LeaseResponse::Denied(denied));
+            return Err(LeaseResponse::Denied(denied).into());
         }
         if let Err(reason) = validate_regions(req) {
             warn!(tenant = %tenant, reason = %reason, "lease request denied: invalid region");
             return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
                 reason: reason.to_string(),
-            }));
+            })
+            .into());
         }
 
         let native_snapshot_provider = match &req.spec.image() {
             SandboxImage::NativeSnapshot { reference } => {
                 if let Err(denied) = self.check_native_snapshot(&tenant, reference, &req.provider_pref).await {
                     warn!(tenant = %tenant, "lease request denied: native snapshot not restorable");
-                    return Err(LeaseResponse::Denied(denied));
+                    return Err(LeaseResponse::Denied(denied).into());
                 }
                 Some(reference.provider)
             }
@@ -41,7 +42,7 @@ impl BrokerCore {
             match self.image_allowlist.allowed_for(&tenant).await {
                 Err(e) => {
                     warn!(error = %e, "lease request denied: image allow-list lookup failed");
-                    return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }));
+                    return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }).into());
                 }
                 Ok(None) => {
                     warn!(
@@ -55,7 +56,8 @@ impl BrokerCore {
                             req.spec.image().display_label(),
                             tenant.as_str()
                         ),
-                    }));
+                    })
+                    .into());
                 }
                 Ok(Some(policy)) => {
                     let allowed = req.spec.image().primary_oci_image_ref().map_or_else(
@@ -82,7 +84,8 @@ impl BrokerCore {
                                 req.spec.image().display_label(),
                                 tenant.as_str()
                             ),
-                        }));
+                        })
+                        .into());
                     }
                 }
             }
@@ -101,7 +104,8 @@ impl BrokerCore {
                     return Err(LeaseResponse::Denied(LeaseError::ImageNotReady {
                         image: req.spec.image().display_label(),
                         reason,
-                    }));
+                    })
+                    .into());
                 }
                 Err(e) => {
                     warn!(
@@ -123,13 +127,14 @@ impl BrokerCore {
             match self.host_mount_allowlist.allowed_for(&tenant).await {
                 Err(e) => {
                     warn!(error = %e, "lease request denied: host_mount allow-list lookup failed");
-                    return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }));
+                    return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }).into());
                 }
                 Ok(None) => {
                     warn!(tenant = %tenant, "lease request denied: no host_mount policy for tenant");
                     return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
                         reason: format!("host_mount workspace not permitted for tenant '{}'", tenant.as_str()),
-                    }));
+                    })
+                    .into());
                 }
                 Ok(Some(policy)) => {
                     if !policy.permits(mount_path) {
@@ -139,7 +144,8 @@ impl BrokerCore {
                                 "host_mount path '{path}' not under any allowed prefix for tenant '{}'",
                                 tenant.as_str()
                             ),
-                        }));
+                        })
+                        .into());
                     }
                 }
             }
@@ -148,7 +154,7 @@ impl BrokerCore {
         let (cpu_cap, mem_cap, per_tag_quota) = match self.tenant_limits.for_tenant(&tenant).await {
             Err(e) => {
                 warn!(error = %e, "lease request denied: tenant limits lookup failed");
-                return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }));
+                return Err(LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() }).into());
             }
             Ok(Some(limit)) => (
                 limit.max_cpu_seconds_per_request,
@@ -166,7 +172,8 @@ impl BrokerCore {
             warn!(tenant = %tenant, cpu_seconds, cap = cpu_cap, "lease request denied: cpu_seconds exceeds per-request cap");
             return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
                 reason: format!("cpu_seconds {} exceeds per-request cap {}", cpu_seconds, cpu_cap),
-            }));
+            })
+            .into());
         }
 
         if req.spec.memory_mib().get() > mem_cap {
@@ -177,14 +184,16 @@ impl BrokerCore {
                     req.spec.memory_mib().get(),
                     mem_cap
                 ),
-            }));
+            })
+            .into());
         }
 
         if req.spec.vcpu_millis() == Some(0) || req.spec.disk_mib() == Some(0) {
             warn!(tenant = %tenant, "lease request denied: zero vcpu_millis or disk_mib");
             return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
                 reason: "vcpu_millis and disk_mib must be greater than zero when set".to_string(),
-            }));
+            })
+            .into());
         }
 
         if !is_prewarm {
@@ -192,13 +201,13 @@ impl BrokerCore {
                 && let Err(e) = self.check_per_tag_quota(&tenant, policy, &req.tags).await
             {
                 warn!(tenant = %tenant, tag_key = %policy.tag_key, "lease request denied: per-tag lease cap exceeded");
-                return Err(LeaseResponse::Denied(e));
+                return Err(LeaseResponse::Denied(e).into());
             }
 
             if ctx.operation.is_none()
                 && let Err(e) = self.quota.check_active_lease_cap(&tenant, &self.quota_limits()).await
             {
-                return Err(LeaseResponse::Denied(e));
+                return Err(LeaseResponse::Denied(e).into());
             }
         } else if ctx.operation.is_none()
             && let Err(e) = self
@@ -206,7 +215,7 @@ impl BrokerCore {
                 .check_prewarm_dispatch(&tenant, cpu_seconds, &self.quota_limits())
                 .await
         {
-            return Err(LeaseResponse::Denied(e));
+            return Err(LeaseResponse::Denied(e).into());
         }
         Ok(native_snapshot_provider)
     }

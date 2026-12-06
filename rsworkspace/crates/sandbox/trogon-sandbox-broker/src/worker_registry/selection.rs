@@ -230,7 +230,9 @@ pub async fn select_provider_with_constraints(
     }
 
     if let Some(req) = requirements {
-        Err(ProviderSelectionError::NoWorkerSatisfiesCapabilities(req.clone()))
+        Err(ProviderSelectionError::NoWorkerSatisfiesCapabilities(Box::new(
+            req.clone(),
+        )))
     } else {
         Err(ProviderSelectionError::NoProviderAvailable)
     }

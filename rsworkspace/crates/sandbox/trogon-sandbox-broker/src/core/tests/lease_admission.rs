@@ -86,6 +86,11 @@ async fn same_idempotency_key_returns_cached_without_double_charge() -> TestResu
     assert_eq!(count.load(Ordering::SeqCst), 1, "quota charged once on first");
 
     let second = core.handle_lease_request(req).await;
+    let wire = serde_json::to_value(&second)?;
+    assert_eq!(wire["outcome"], "granted");
+    assert_eq!(wire["created"], false);
+    let decoded: LeaseResponse = serde_json::from_value(wire)?;
+    assert_eq!(decoded, second);
     assert!(matches!(second, LeaseResponse::Granted(_)));
     // Quota must NOT be called a second time
     assert_eq!(
@@ -164,7 +169,13 @@ async fn named_reconnect_reports_created_false() -> TestResult {
     assert!(first.created.is_created());
 
     request.idempotency_key = LeaseRequestKey::new("second-key")?;
-    let LeaseResponse::Granted(second) = core.handle_lease_request(request).await else {
+    let response = core.handle_lease_request(request).await;
+    let wire = serde_json::to_value(&response)?;
+    assert_eq!(wire["outcome"], "granted");
+    assert_eq!(wire["created"], false);
+    let decoded: LeaseResponse = serde_json::from_value(wire)?;
+    assert_eq!(decoded, response);
+    let LeaseResponse::Granted(second) = decoded else {
         return Err("named reconnect must be granted".into());
     };
     assert_eq!(second.lease_id, first.lease_id);
