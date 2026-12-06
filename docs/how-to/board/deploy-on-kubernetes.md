@@ -38,9 +38,9 @@ the chart version. [Canary container images](https://github.com/TrogonStack/trog
 export BOARD_CHART_VERSION="0.0.0-sha-${BOARD_RELEASE_COMMIT}"
 ```
 
-For a pull request preview, set `BOARD_CHART_VERSION` to `0.0.0-pr-<head-sha>`
-using the full pull request head SHA. The preview chart pins the image tagged
-`pr-<head-sha>` by digest.
+For a pull request preview, set `BOARD_CHART_VERSION` to `0.0.0-pr-<number>-<head-sha>`
+using the pull request number and full head SHA. The preview chart pins the image tagged
+`pr-<number>-<head-sha>` by digest.
 
 Set `BOARD_CHART_DIGEST` to the OCI manifest digest reported when that chart
 version was published. Use the version and digest together to select the chart

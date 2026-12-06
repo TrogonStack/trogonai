@@ -153,23 +153,23 @@ test('PR preview is same-repository, preview-labeled, and uses the PR head SHA',
   assert.equal(job.with.ref, '${{ github.event.pull_request.head.sha }}');
 });
 
-test('PR preview publishes only immutable tags derived from the head SHA', () => {
+test('PR preview publishes only immutable tags containing the PR number and head SHA', () => {
   const job = preview.jobs.preview;
   const number = '${{ github.event.pull_request.number }}';
   const sha = '${{ github.event.pull_request.head.sha }}';
-  const imageTag = `pr-${sha}`;
+  const imageTag = `pr-${number}-${sha}`;
   assert.equal(job.with.image_tag, imageTag);
   assert.equal(job.with.image_tags, `type=raw,value=${imageTag}`);
-  assert.equal(job.with.chart_version, `0.0.0-pr-${sha}`);
+  assert.equal(job.with.chart_version, `0.0.0-${imageTag}`);
   assert.equal(job.with.chart_image_tag, imageTag);
   assert.equal(job.with.cache_scope, `pr-${number}`);
   assert.doesNotMatch(JSON.stringify(job.with), /value=canary|0\.0\.0-sha-/);
 });
 
-test('PR preview serializes publication for the same head without cancelling an active run', () => {
+test('PR preview serializes publication for the same PR and head without cancelling an active run', () => {
   assert.equal(preview.concurrency, undefined);
   assert.deepEqual(preview.jobs.preview.concurrency, {
-    group: 'pr-preview-container-images-${{ github.event.pull_request.head.sha }}',
+    group: 'pr-preview-container-images-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}',
     'cancel-in-progress': false,
   });
   assert.equal(preview.permissions.statuses, undefined);

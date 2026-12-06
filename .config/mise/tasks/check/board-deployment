@@ -119,7 +119,8 @@ reject_values() {
 commit="$(yq eval '.serviceImage.tag' "${values}")"
 reject_values --set-string serviceImage.tag=canary
 reject_values --set-string serviceImage.tag=pr-1234
-reject_values --set-string "serviceImage.tag=pr-1234-${commit}"
+reject_values --set-string "serviceImage.tag=pr-0-${commit}"
+reject_values --set-string "serviceImage.tag=pr-01234-${commit}"
 reject_values --set-string serviceImage.digest=sha256:invalid
 reject_values --set-string serviceImage.tag=
 reject_values --set-string board.nats.url=nats://nats.example.invalid:4222
@@ -136,8 +137,9 @@ reject_values --set replicaCount=2
 reject_values --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=board.example.invalid
 reject_values --set serviceAccount.create=false
 
-preview_tag="pr-${commit}"
+preview_tag="pr-1234-${commit}"
 preview_version="0.0.0-${preview_tag}"
+helm template ci "${chart}" -f "${values}" --set-string "serviceImage.tag=pr-${commit}" >/dev/null
 helm package "${chart}" --version "${preview_version}" --destination "${work}" >/dev/null
 helm template ci "${work}/trogonai-board-${preview_version}.tgz" -f "${values}" \
   --set-string "serviceImage.tag=${preview_tag}" \
