@@ -75,7 +75,7 @@ where
 
 /// A stream that is already finished.
 ///
-/// `message/stream` may answer with a bare `Message` instead of a `Task`. There is
+/// `SendStreamingMessage` may answer with a bare `Message` instead of a `Task`. There is
 /// no task to scope a consumer to and no events will follow, so the caller gets a
 /// stream that ends immediately rather than a consumer on a subject nobody writes.
 pub fn empty_event_stream() -> TypedEventStream {
@@ -153,8 +153,8 @@ async fn pull_loop<C>(
 }
 
 /// Each task event on the wire is a full JSON-RPC success response repeating the
-/// request id, which is the shape the A2A spec puts on `message/stream` and
-/// `tasks/resubscribe`. The result member is the `StreamResponse` the reader wants.
+/// request id, which is the shape the A2A spec puts on `SendStreamingMessage` and
+/// `SubscribeToTask`. The result member is the `StreamResponse` the reader wants.
 ///
 /// A body that is not an envelope gets one more chance as a
 /// [`crate::task_event`] an older agent published, because refusing those would

@@ -57,7 +57,7 @@ async fn allowed_request_preserves_payload_headers_and_reply_route() -> TestResu
     assert_eq!(serde_json::from_slice::<Value>(&forwarded.payload)?, expected);
     let audit = fixture.audit("ok").await?;
     assert_eq!(audit["req_id"], "request-7");
-    assert_eq!(audit["method"], "message/send");
+    assert_eq!(audit["method"], "SendMessage");
     assert_eq!(audit["caller_id"], "person.alice");
     assert!(audit.get("caller_source").is_none());
     assert_eq!(
@@ -385,7 +385,7 @@ async fn declarative_policy_matches_ingress_identity_and_preserves_spicedb_snaps
             effect: Tier1DeclarativeEffect::Deny,
             matches: vec![
                 Tier1DeclarativeMatch::new(Tier1ResourceKind::CallerSubject, "user/alice", false)?,
-                Tier1DeclarativeMatch::new(Tier1ResourceKind::AgentMethod, "message/send", false)?,
+                Tier1DeclarativeMatch::new(Tier1ResourceKind::AgentMethod, "SendMessage", false)?,
                 Tier1DeclarativeMatch::new(
                     Tier1ResourceKind::NatsSubjectPattern,
                     "a2a.v1.gateway.bot.*.*.message.send",
@@ -497,7 +497,7 @@ async fn tier3_rewrites_forwarded_payload_and_records_redaction_with_route() -> 
         "gateway tier-3 redaction applied before forward",
         &[
             ("caller_id", "person.alice"),
-            ("method", "message/send"),
+            ("method", "SendMessage"),
             ("count", "1"),
         ],
     );
@@ -544,7 +544,7 @@ async fn tier3_refusal_and_engine_failure_fail_closed_with_distinct_protocol_err
         "gateway tier-3 skill refused part redaction",
         &[
             ("caller_id", "person.alice"),
-            ("method", "message/send"),
+            ("method", "SendMessage"),
             ("skill_id", "pii"),
         ],
     );
@@ -552,7 +552,7 @@ async fn tier3_refusal_and_engine_failure_fail_closed_with_distinct_protocol_err
         "gateway tier-3 redaction engine failed closed",
         &[
             ("caller_id", "person.alice"),
-            ("method", "message/send"),
+            ("method", "SendMessage"),
             ("skill_id", "pii"),
         ],
     );

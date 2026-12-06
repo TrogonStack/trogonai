@@ -13,7 +13,7 @@ fn agent() -> A2aAgentId {
 fn make_envelope(outcome: AuditOutcome) -> AuditEnvelope {
     AuditEnvelope::new(
         &agent(),
-        "message/send",
+        "SendMessage",
         Some("r1".into()),
         1000,
         5,
@@ -64,7 +64,7 @@ async fn nats_emitter_scopes_the_subject_to_the_agent_and_keeps_the_method_off_i
     assert_eq!(nats.published_messages(), vec!["a2a.v1.audit.planner.ok"]);
     let payloads = nats.published_payloads();
     let v: serde_json::Value = serde_json::from_slice(&payloads[0]).unwrap();
-    assert_eq!(v["method"], "message/send");
+    assert_eq!(v["method"], "SendMessage");
 }
 
 #[tokio::test]
@@ -77,7 +77,7 @@ async fn nats_emitter_payload_is_valid_json() {
     let payloads = nats.published_payloads();
     let v: serde_json::Value = serde_json::from_slice(&payloads[0]).unwrap();
     assert_eq!(v["agent_id"], "bot");
-    assert_eq!(v["method"], "message/send");
+    assert_eq!(v["method"], "SendMessage");
 }
 
 #[tokio::test]

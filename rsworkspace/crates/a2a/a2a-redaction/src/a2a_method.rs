@@ -4,49 +4,49 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 /// A2A wire methods. The serde wire form is the canonical slash-delimited
-/// string (e.g. `message/send`), matching `as_str` / `Display` / `FromStr`
+/// string (e.g. `SendMessage`), matching `as_str` / `Display` / `FromStr`
 /// so the same value round-trips across JSON and string parsing without
 /// silently switching representation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum A2aMethod {
-    #[serde(rename = "message/send")]
+    #[serde(rename = "SendMessage")]
     MessageSend,
-    #[serde(rename = "message/stream")]
+    #[serde(rename = "SendStreamingMessage")]
     MessageStream,
-    #[serde(rename = "tasks/get")]
+    #[serde(rename = "GetTask")]
     TasksGet,
-    #[serde(rename = "tasks/list")]
+    #[serde(rename = "ListTasks")]
     TasksList,
-    #[serde(rename = "tasks/cancel")]
+    #[serde(rename = "CancelTask")]
     TasksCancel,
-    #[serde(rename = "tasks/resubscribe")]
+    #[serde(rename = "SubscribeToTask")]
     TasksResubscribe,
-    #[serde(rename = "tasks/pushNotificationConfig/set")]
+    #[serde(rename = "CreateTaskPushNotificationConfig")]
     PushNotificationSet,
-    #[serde(rename = "tasks/pushNotificationConfig/get")]
+    #[serde(rename = "GetTaskPushNotificationConfig")]
     PushNotificationGet,
-    #[serde(rename = "tasks/pushNotificationConfig/list")]
+    #[serde(rename = "ListTaskPushNotificationConfigs")]
     PushNotificationList,
-    #[serde(rename = "tasks/pushNotificationConfig/delete")]
+    #[serde(rename = "DeleteTaskPushNotificationConfig")]
     PushNotificationDelete,
-    #[serde(rename = "agent/getAuthenticatedExtendedCard")]
+    #[serde(rename = "GetExtendedAgentCard")]
     AgentCard,
 }
 
 impl A2aMethod {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::MessageSend => "message/send",
-            Self::MessageStream => "message/stream",
-            Self::TasksGet => "tasks/get",
-            Self::TasksList => "tasks/list",
-            Self::TasksCancel => "tasks/cancel",
-            Self::TasksResubscribe => "tasks/resubscribe",
-            Self::PushNotificationSet => "tasks/pushNotificationConfig/set",
-            Self::PushNotificationGet => "tasks/pushNotificationConfig/get",
-            Self::PushNotificationList => "tasks/pushNotificationConfig/list",
-            Self::PushNotificationDelete => "tasks/pushNotificationConfig/delete",
-            Self::AgentCard => "agent/getAuthenticatedExtendedCard",
+            Self::MessageSend => "SendMessage",
+            Self::MessageStream => "SendStreamingMessage",
+            Self::TasksGet => "GetTask",
+            Self::TasksList => "ListTasks",
+            Self::TasksCancel => "CancelTask",
+            Self::TasksResubscribe => "SubscribeToTask",
+            Self::PushNotificationSet => "CreateTaskPushNotificationConfig",
+            Self::PushNotificationGet => "GetTaskPushNotificationConfig",
+            Self::PushNotificationList => "ListTaskPushNotificationConfigs",
+            Self::PushNotificationDelete => "DeleteTaskPushNotificationConfig",
+            Self::AgentCard => "GetExtendedAgentCard",
         }
     }
 

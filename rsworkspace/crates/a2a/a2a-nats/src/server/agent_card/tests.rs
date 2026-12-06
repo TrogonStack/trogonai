@@ -33,7 +33,7 @@ async fn success_publishes_agent_card() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     handler.lock().unwrap().agent_card_result = Some(Ok(minimal_valid_card("my-agent")));
-    let (headers, payload) = rpc_payload("agent/getAuthenticatedExtendedCard", 1);
+    let (headers, payload) = rpc_payload("GetExtendedAgentCard", 1);
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     let body = parse_published_response(&nats, 0);
     assert_eq!(body["result"]["name"], "my-agent");
@@ -44,7 +44,7 @@ async fn handler_error_response_uses_typed_code() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     handler.lock().unwrap().agent_card_result = Some(Err(A2aError::unsupported_operation("no card")));
-    let (headers, payload) = rpc_payload("agent/getAuthenticatedExtendedCard", 2);
+    let (headers, payload) = rpc_payload("GetExtendedAgentCard", 2);
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     let body = parse_published_response(&nats, 0);
     assert_eq!(body["error"]["code"], crate::error::UNSUPPORTED_OPERATION);
@@ -54,7 +54,7 @@ async fn handler_error_response_uses_typed_code() {
 async fn no_reply_drops_request() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
-    let (headers, payload) = rpc_payload("agent/getAuthenticatedExtendedCard", 3);
+    let (headers, payload) = rpc_payload("GetExtendedAgentCard", 3);
     handle(&handler, &headers, &payload, None, &nats).await;
     assert!(nats.published_messages().is_empty());
 }
@@ -79,7 +79,7 @@ async fn invalid_card_publishes_validation_error() {
         security_requirements: None,
         signatures: None,
     }));
-    let (headers, payload) = rpc_payload("agent/getAuthenticatedExtendedCard", 9);
+    let (headers, payload) = rpc_payload("GetExtendedAgentCard", 9);
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     let body = parse_published_response(&nats, 0);
     assert!(body.get("error").is_some());
@@ -91,7 +91,7 @@ async fn request_without_params_still_calls_handler() {
     let handler = stub();
     handler.lock().unwrap().agent_card_result = Some(Ok(minimal_valid_card("default-agent")));
     let (headers, payload) = wire_request(
-        "agent/getAuthenticatedExtendedCard",
+        "GetExtendedAgentCard",
         RequestId::Number(1),
         serde_json::Value::Null,
     );
@@ -105,7 +105,7 @@ async fn invalid_params_shape_returns_invalid_params_code() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     let (headers, payload) = wire_request(
-        "agent/getAuthenticatedExtendedCard",
+        "GetExtendedAgentCard",
         RequestId::Number(7),
         serde_json::json!({ "tenant": 42 }),
     );
@@ -132,7 +132,7 @@ async fn id_present_but_undecodable_still_publishes_error() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     let (headers, payload) = wire_request(
-        "agent/getAuthenticatedExtendedCard",
+        "GetExtendedAgentCard",
         RequestId::Number(5),
         serde_json::Value::Null,
     );
@@ -144,7 +144,7 @@ async fn id_present_but_undecodable_still_publishes_error() {
 async fn notification_without_id_is_dropped() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
-    let (headers, payload) = wire_notification("agent/getAuthenticatedExtendedCard", serde_json::json!({}));
+    let (headers, payload) = wire_notification("GetExtendedAgentCard", serde_json::json!({}));
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     assert!(nats.published_messages().is_empty());
 }
@@ -169,7 +169,7 @@ async fn invalid_card_uses_invalid_agent_response_code() {
         security_requirements: None,
         signatures: None,
     }));
-    let (headers, payload) = rpc_payload("agent/getAuthenticatedExtendedCard", 11);
+    let (headers, payload) = rpc_payload("GetExtendedAgentCard", 11);
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     let body = parse_published_response(&nats, 0);
     assert_eq!(body["error"]["code"], crate::error::INVALID_AGENT_RESPONSE);

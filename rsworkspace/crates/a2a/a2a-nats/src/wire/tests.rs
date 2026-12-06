@@ -30,18 +30,18 @@ fn decode_response_deserialize_error_when_result_type_mismatches() {
 #[test]
 fn decode_request_params_handles_notification_variant() {
     let encoded = encode(&Message::Notification {
-        method: "tasks/get".into(),
+        method: "GetTask".into(),
         params: serde_json::json!({"x": 42}),
     })
     .unwrap();
-    let params: Params = decode_request_params("tasks/get", &encoded.headers, &encoded.body).unwrap();
+    let params: Params = decode_request_params("GetTask", &encoded.headers, &encoded.body).unwrap();
     assert_eq!(params.x, 42);
 }
 
 #[test]
 fn encode_request_produces_valid_three_segment_jwt() {
     let encoded = encode_request(
-        "tasks/get",
+        "GetTask",
         RequestId::String("abc".into()),
         &serde_json::json!({"x": 1}),
     )
@@ -71,7 +71,7 @@ fn encode_error_sets_error_code_header() {
 fn is_notification_returns_false_when_id_header_present() {
     let encoded = encode(&Message::Request {
         id: RequestId::Number(1),
-        method: "tasks/get".into(),
+        method: "GetTask".into(),
         params: serde_json::json!({}),
     })
     .unwrap();

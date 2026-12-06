@@ -10,18 +10,18 @@ use crate::wire::{
 fn parse_request_params_decodes_wire_request() {
     let encoded = encode(&jsonrpc_nats::Message::Request {
         id: jsonrpc_nats::RequestId::Number(1),
-        method: "tasks/get".into(),
+        method: "GetTask".into(),
         params: serde_json::json!({"id": "t-1"}),
     })
     .unwrap();
-    let params: serde_json::Value = parse_request_params("tasks/get", &encoded.headers, &encoded.body).unwrap();
+    let params: serde_json::Value = parse_request_params("GetTask", &encoded.headers, &encoded.body).unwrap();
     assert_eq!(params["id"], "t-1");
 }
 
 #[test]
 fn is_notification_when_id_header_absent() {
     let encoded = encode(&jsonrpc_nats::Message::Notification {
-        method: "tasks/get".into(),
+        method: "GetTask".into(),
         params: serde_json::json!({}),
     })
     .unwrap();
@@ -64,7 +64,7 @@ fn optional_id_states_decode_from_headers() {
 fn malformed_body_still_allows_id_recovery_from_headers() {
     let mut headers = HeaderMap::new();
     headers.insert(jsonrpc_nats::HEADER_ID, "9");
-    let err = decode_request_params::<serde_json::Value>("tasks/get", &headers, b"{");
+    let err = decode_request_params::<serde_json::Value>("GetTask", &headers, b"{");
     assert!(err.is_err());
 }
 

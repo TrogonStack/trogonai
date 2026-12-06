@@ -24,7 +24,7 @@ pub async fn handle<H, N>(
     }
 
     let Some(reply) = reply_subject else {
-        warn!("agent/getAuthenticatedExtendedCard received without reply subject; dropping");
+        warn!("GetExtendedAgentCard received without reply subject; dropping");
         return;
     };
 

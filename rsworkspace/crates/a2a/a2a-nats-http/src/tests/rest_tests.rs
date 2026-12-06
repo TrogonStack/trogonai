@@ -42,13 +42,14 @@ fn push_list_response_bytes() -> (async_nats::HeaderMap, bytes::Bytes) {
     success_wire(resp)
 }
 
+/// A SubscribeToTask snapshot reply: a StreamResponse naming its `task` variant.
 fn task_snapshot_bytes(task_id: &str) -> (async_nats::HeaderMap, bytes::Bytes) {
     let task = json!({
         "id": task_id,
         "contextId": "",
         "status": { "state": "TASK_STATE_WORKING" },
     });
-    success_wire(task)
+    success_wire(json!({ "task": task }))
 }
 
 fn get_request(uri: &str) -> Request<Body> {
@@ -764,7 +765,7 @@ async fn jsonrpc_invalid_version_returns_invalid_request_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"1.0","id":1,"method":"message/send","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[]}}}"#,
+                    r#"{"jsonrpc":"1.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[]}}}"#,
                 ))
                 .unwrap(),
         )
@@ -805,7 +806,7 @@ async fn jsonrpc_tasks_resubscribe_returns_sse() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":10,"method":"tasks/resubscribe","params":{"id":"task-resub-jsonrpc","lastSeq":0}}"#,
+                    r#"{"jsonrpc":"2.0","id":10,"method":"SubscribeToTask","params":{"id":"task-resub-jsonrpc","lastSeq":0}}"#,
                 ))
                 .unwrap(),
         )
@@ -846,7 +847,7 @@ async fn jsonrpc_tasks_resubscribe_with_metadata_last_event_id() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":11,"method":"tasks/resubscribe","params":{"id":"task-meta-resub","metadata":{"lastEventId":"5"}}}"#,
+                    r#"{"jsonrpc":"2.0","id":11,"method":"SubscribeToTask","params":{"id":"task-meta-resub","metadata":{"lastEventId":"5"}}}"#,
                 ))
                 .unwrap(),
         )
@@ -879,7 +880,7 @@ async fn jsonrpc_tasks_resubscribe_bad_task_id_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":12,"method":"tasks/resubscribe","params":{"id":""}}"#,
+                    r#"{"jsonrpc":"2.0","id":12,"method":"SubscribeToTask","params":{"id":""}}"#,
                 ))
                 .unwrap(),
         )
@@ -920,7 +921,7 @@ async fn jsonrpc_tasks_resubscribe_error_returns_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":13,"method":"tasks/resubscribe","params":{"id":"task-404"}}"#,
+                    r#"{"jsonrpc":"2.0","id":13,"method":"SubscribeToTask","params":{"id":"task-404"}}"#,
                 ))
                 .unwrap(),
         )
@@ -949,7 +950,7 @@ async fn jsonrpc_push_notification_config_get_returns_result() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":14,"method":"tasks/pushNotificationConfig/get","params":{"taskId":"task-j-pg","id":"cfg-j-1"}}"#,
+                    r#"{"jsonrpc":"2.0","id":14,"method":"GetTaskPushNotificationConfig","params":{"taskId":"task-j-pg","id":"cfg-j-1"}}"#,
                 ))
                 .unwrap(),
         )
@@ -978,7 +979,7 @@ async fn jsonrpc_push_notification_config_list_returns_result() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":15,"method":"tasks/pushNotificationConfig/list","params":{"taskId":"task-j-pl"}}"#,
+                    r#"{"jsonrpc":"2.0","id":15,"method":"ListTaskPushNotificationConfigs","params":{"taskId":"task-j-pl"}}"#,
                 ))
                 .unwrap(),
         )
@@ -1008,7 +1009,7 @@ async fn jsonrpc_push_notification_config_delete_returns_null_result() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":16,"method":"tasks/pushNotificationConfig/delete","params":{"taskId":"task-j-pd","id":"cfg-j-del"}}"#,
+                    r#"{"jsonrpc":"2.0","id":16,"method":"DeleteTaskPushNotificationConfig","params":{"taskId":"task-j-pd","id":"cfg-j-del"}}"#,
                 ))
                 .unwrap(),
         )
@@ -1054,7 +1055,7 @@ async fn jsonrpc_agent_get_authenticated_extended_card_returns_result() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":17,"method":"agent/getAuthenticatedExtendedCard","params":{}}"#,
+                    r#"{"jsonrpc":"2.0","id":17,"method":"GetExtendedAgentCard","params":{}}"#,
                 ))
                 .unwrap(),
         )
@@ -1078,7 +1079,7 @@ async fn jsonrpc_message_send_invalid_params_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":18,"method":"message/send","params":"not-an-object"}"#,
+                    r#"{"jsonrpc":"2.0","id":18,"method":"SendMessage","params":"not-an-object"}"#,
                 ))
                 .unwrap(),
         )
@@ -1111,7 +1112,7 @@ async fn jsonrpc_message_stream_invalid_params_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":19,"method":"message/stream","params":"not-an-object"}"#,
+                    r#"{"jsonrpc":"2.0","id":19,"method":"SendStreamingMessage","params":"not-an-object"}"#,
                 ))
                 .unwrap(),
         )
@@ -1152,7 +1153,7 @@ async fn jsonrpc_message_stream_error_returns_jsonrpc_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":20,"method":"message/stream","params":{"message":{"messageId":"m-err","role":"ROLE_USER","parts":[]}}}"#,
+                    r#"{"jsonrpc":"2.0","id":20,"method":"SendStreamingMessage","params":{"message":{"messageId":"m-err","role":"ROLE_USER","parts":[]}}}"#,
                 ))
                 .unwrap(),
         )
@@ -1176,7 +1177,7 @@ async fn jsonrpc_tasks_get_invalid_params_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":21,"method":"tasks/get","params":"not-an-object"}"#,
+                    r#"{"jsonrpc":"2.0","id":21,"method":"GetTask","params":"not-an-object"}"#,
                 ))
                 .unwrap(),
         )
@@ -1205,7 +1206,7 @@ async fn jsonrpc_tasks_cancel_error_returns_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":22,"method":"tasks/cancel","params":{"id":"t-err","tenant":""}}"#,
+                    r#"{"jsonrpc":"2.0","id":22,"method":"CancelTask","params":{"id":"t-err","tenant":""}}"#,
                 ))
                 .unwrap(),
         )
@@ -1229,7 +1230,7 @@ async fn jsonrpc_tasks_list_invalid_params_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":23,"method":"tasks/list","params":"not-an-object"}"#,
+                    r#"{"jsonrpc":"2.0","id":23,"method":"ListTasks","params":"not-an-object"}"#,
                 ))
                 .unwrap(),
         )
@@ -1258,7 +1259,7 @@ async fn jsonrpc_tasks_list_error_returns_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":24,"method":"tasks/list","params":{}}"#,
+                    r#"{"jsonrpc":"2.0","id":24,"method":"ListTasks","params":{}}"#,
                 ))
                 .unwrap(),
         )
@@ -1282,7 +1283,7 @@ async fn jsonrpc_push_set_invalid_params_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":25,"method":"tasks/pushNotificationConfig/set","params":"not-an-object"}"#,
+                    r#"{"jsonrpc":"2.0","id":25,"method":"CreateTaskPushNotificationConfig","params":"not-an-object"}"#,
                 ))
                 .unwrap(),
         )
@@ -1306,7 +1307,7 @@ async fn jsonrpc_push_get_invalid_params_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":26,"method":"tasks/pushNotificationConfig/get","params":"not-an-object"}"#,
+                    r#"{"jsonrpc":"2.0","id":26,"method":"GetTaskPushNotificationConfig","params":"not-an-object"}"#,
                 ))
                 .unwrap(),
         )
@@ -1330,7 +1331,7 @@ async fn jsonrpc_push_list_invalid_params_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":27,"method":"tasks/pushNotificationConfig/list","params":"not-an-object"}"#,
+                    r#"{"jsonrpc":"2.0","id":27,"method":"ListTaskPushNotificationConfigs","params":"not-an-object"}"#,
                 ))
                 .unwrap(),
         )
@@ -1354,7 +1355,7 @@ async fn jsonrpc_push_delete_invalid_params_returns_invalid_params() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":28,"method":"tasks/pushNotificationConfig/delete","params":"not-an-object"}"#,
+                    r#"{"jsonrpc":"2.0","id":28,"method":"DeleteTaskPushNotificationConfig","params":"not-an-object"}"#,
                 ))
                 .unwrap(),
         )
@@ -1383,7 +1384,7 @@ async fn jsonrpc_push_delete_error_returns_jsonrpc_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":29,"method":"tasks/pushNotificationConfig/delete","params":{"taskId":"t-del","id":"cfg-del"}}"#,
+                    r#"{"jsonrpc":"2.0","id":29,"method":"DeleteTaskPushNotificationConfig","params":{"taskId":"t-del","id":"cfg-del"}}"#,
                 ))
                 .unwrap(),
         )
@@ -1412,7 +1413,7 @@ async fn jsonrpc_push_get_error_returns_jsonrpc_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":30,"method":"tasks/pushNotificationConfig/get","params":{"taskId":"t-pg","id":"cfg-404"}}"#,
+                    r#"{"jsonrpc":"2.0","id":30,"method":"GetTaskPushNotificationConfig","params":{"taskId":"t-pg","id":"cfg-404"}}"#,
                 ))
                 .unwrap(),
         )
@@ -1441,7 +1442,7 @@ async fn jsonrpc_push_list_error_returns_jsonrpc_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":31,"method":"tasks/pushNotificationConfig/list","params":{"taskId":"t-pl"}}"#,
+                    r#"{"jsonrpc":"2.0","id":31,"method":"ListTaskPushNotificationConfigs","params":{"taskId":"t-pl"}}"#,
                 ))
                 .unwrap(),
         )
@@ -1470,7 +1471,7 @@ async fn jsonrpc_agent_card_error_returns_jsonrpc_error() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":32,"method":"agent/getAuthenticatedExtendedCard","params":{}}"#,
+                    r#"{"jsonrpc":"2.0","id":32,"method":"GetExtendedAgentCard","params":{}}"#,
                 ))
                 .unwrap(),
         )
@@ -1499,7 +1500,7 @@ async fn jsonrpc_push_set_error_returns_jsonrpc_error_result() {
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    r#"{"jsonrpc":"2.0","id":33,"method":"tasks/pushNotificationConfig/set","params":{"taskId":"t-set-err","url":"https://example.com/hook"}}"#,
+                    r#"{"jsonrpc":"2.0","id":33,"method":"CreateTaskPushNotificationConfig","params":{"taskId":"t-set-err","url":"https://example.com/hook"}}"#,
                 ))
                 .unwrap(),
         )

@@ -87,7 +87,7 @@ async fn tasks_get_success() {
     let frame = dispatch(
         &client,
         RequestId::Number(1),
-        "tasks/get",
+        "GetTask",
         json!({"id": "t1", "tenant": ""}),
     )
     .await;
@@ -102,7 +102,7 @@ async fn tasks_get_error_maps_to_rpc_error() {
     let frame = dispatch(
         &client,
         RequestId::Number(2),
-        "tasks/get",
+        "GetTask",
         json!({"id": "t1", "tenant": ""}),
     )
     .await;
@@ -118,7 +118,7 @@ async fn tasks_cancel_success() {
     let frame = dispatch(
         &client,
         RequestId::String("x".into()),
-        "tasks/cancel",
+        "CancelTask",
         json!({"id": "tc", "tenant": ""}),
     )
     .await;
@@ -134,7 +134,7 @@ async fn message_send_success() {
     let frame = dispatch(
         &client,
         RequestId::Number(3),
-        "message/send",
+        "SendMessage",
         json!({"message": {"messageId": "m1", "role": "ROLE_USER", "parts": []}}),
     )
     .await;
@@ -169,7 +169,7 @@ async fn message_stream_returns_when_bootstrap_send_fails() {
         dispatch_request(
             &client,
             RequestId::Number(4),
-            "message/stream",
+            "SendStreamingMessage",
             json!({"message": {"messageId": "m-drop", "role": "ROLE_USER", "parts": []}}),
             &chan_tx,
         ),
@@ -181,7 +181,7 @@ async fn message_stream_returns_when_bootstrap_send_fails() {
 #[tokio::test]
 async fn tasks_resubscribe_returns_when_bootstrap_send_fails() {
     let nats = AdvancedMockNatsClient::new();
-    let (headers, body) = task_response("rsub-drop");
+    let (headers, body) = send_message_response("rsub-drop");
     nats.set_response_wire("a2a.v1.agents.bot.person.alice.tasks.resubscribe", headers, body);
 
     let js = MockJetStreamConsumerFactory::new();
@@ -197,7 +197,7 @@ async fn tasks_resubscribe_returns_when_bootstrap_send_fails() {
         dispatch_request(
             &client,
             RequestId::Number(5),
-            "tasks/resubscribe",
+            "SubscribeToTask",
             json!({"id": "rsub-drop", "lastSeq": 0}),
             &chan_tx,
         ),
@@ -222,7 +222,7 @@ async fn message_stream_emits_bootstrap_then_events() {
     dispatch_request(
         &client,
         RequestId::Number(4),
-        "message/stream",
+        "SendStreamingMessage",
         json!({"message": {"messageId": "m2", "role": "ROLE_USER", "parts": []}}),
         &chan_tx,
     )
@@ -236,7 +236,7 @@ async fn message_stream_emits_bootstrap_then_events() {
 #[tokio::test]
 async fn tasks_resubscribe_emits_snapshot_then_empty_stream() {
     let nats = AdvancedMockNatsClient::new();
-    let (headers, body) = task_response("task1");
+    let (headers, body) = send_message_response("task1");
     nats.set_response_wire("a2a.v1.agents.bot.person.alice.tasks.resubscribe", headers, body);
 
     let js = MockJetStreamConsumerFactory::new();
@@ -249,7 +249,7 @@ async fn tasks_resubscribe_emits_snapshot_then_empty_stream() {
     dispatch_request(
         &client,
         RequestId::Number(5),
-        "tasks/resubscribe",
+        "SubscribeToTask",
         json!({"id": "task1", "lastSeq": 0}),
         &chan_tx,
     )
@@ -290,7 +290,7 @@ async fn agent_card_success() {
     let frame = dispatch(
         &client,
         RequestId::Number(6),
-        "agent/getAuthenticatedExtendedCard",
+        "GetExtendedAgentCard",
         json!({}),
     )
     .await;
@@ -309,7 +309,7 @@ async fn unknown_method_returns_method_not_found() {
 async fn invalid_params_returns_error() {
     let nats = AdvancedMockNatsClient::new();
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
-    let frame = dispatch(&client, RequestId::Number(8), "tasks/get", json!("not an object")).await;
+    let frame = dispatch(&client, RequestId::Number(8), "GetTask", json!("not an object")).await;
     assert_eq!(frame.error_code(), Some(-32602));
 }
 
@@ -352,7 +352,7 @@ async fn tasks_list_success() {
         encoded.body,
     );
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
-    let frame = dispatch(&client, RequestId::Number(1), "tasks/list", json!({})).await;
+    let frame = dispatch(&client, RequestId::Number(1), "ListTasks", json!({})).await;
     assert!(matches!(frame, OutboundFrame::RawBody(_)));
 }
 
@@ -377,7 +377,7 @@ async fn push_set_success() {
     let frame = dispatch(
         &client,
         RequestId::Number(2),
-        "tasks/pushNotificationConfig/set",
+        "CreateTaskPushNotificationConfig",
         json!({"url":"https://example.com","id":"c","taskId":"t1"}),
     )
     .await;
@@ -405,7 +405,7 @@ async fn push_get_success() {
     let frame = dispatch(
         &client,
         RequestId::Number(3),
-        "tasks/pushNotificationConfig/get",
+        "GetTaskPushNotificationConfig",
         json!({"taskId":"t1","id":"c"}),
     )
     .await;
@@ -433,7 +433,7 @@ async fn push_list_success() {
     let frame = dispatch(
         &client,
         RequestId::Number(4),
-        "tasks/pushNotificationConfig/list",
+        "ListTaskPushNotificationConfigs",
         json!({"taskId":"t1"}),
     )
     .await;
@@ -457,7 +457,7 @@ async fn push_delete_success() {
     let frame = dispatch(
         &client,
         RequestId::Number(5),
-        "tasks/pushNotificationConfig/delete",
+        "DeleteTaskPushNotificationConfig",
         json!({"taskId":"t1","id":"c"}),
     )
     .await;
@@ -513,7 +513,7 @@ async fn client_err_to_frame_maps_every_typed_variant() {
         let frame = dispatch(
             &client,
             RequestId::Number(input as i64),
-            "tasks/get",
+            "GetTask",
             json!({"id":"t","tenant":""}),
         )
         .await;
@@ -529,7 +529,7 @@ async fn transport_error_falls_back_to_internal_code() {
     let frame = dispatch(
         &client,
         RequestId::Number(99),
-        "tasks/get",
+        "GetTask",
         json!({"id":"t","tenant":""}),
     )
     .await;
@@ -544,38 +544,38 @@ async fn agent_error_routes_to_outbound_error_for_every_typed_method() {
     let cases = [
         (
             "a2a.v1.agents.bot.person.alice.message.send",
-            "message/send",
+            "SendMessage",
             json!({"message": {"messageId": "m", "role": "ROLE_USER", "parts": []}}),
         ),
-        ("a2a.v1.agents.bot.person.alice.tasks.list", "tasks/list", json!({})),
+        ("a2a.v1.agents.bot.person.alice.tasks.list", "ListTasks", json!({})),
         (
             "a2a.v1.agents.bot.person.alice.tasks.cancel",
-            "tasks/cancel",
+            "CancelTask",
             json!({"id": "t", "tenant": ""}),
         ),
         (
             "a2a.v1.agents.bot.person.alice.push.set",
-            "tasks/pushNotificationConfig/set",
+            "CreateTaskPushNotificationConfig",
             json!({"url":"https://example.com","id":"c","taskId":"t1"}),
         ),
         (
             "a2a.v1.agents.bot.person.alice.push.get",
-            "tasks/pushNotificationConfig/get",
+            "GetTaskPushNotificationConfig",
             json!({"taskId":"t1","id":"c"}),
         ),
         (
             "a2a.v1.agents.bot.person.alice.push.list",
-            "tasks/pushNotificationConfig/list",
+            "ListTaskPushNotificationConfigs",
             json!({"taskId":"t1"}),
         ),
         (
             "a2a.v1.agents.bot.person.alice.push.delete",
-            "tasks/pushNotificationConfig/delete",
+            "DeleteTaskPushNotificationConfig",
             json!({"taskId":"t1","id":"c"}),
         ),
         (
             "a2a.v1.agents.bot.person.alice.card",
-            "agent/getAuthenticatedExtendedCard",
+            "GetExtendedAgentCard",
             json!({}),
         ),
     ];
@@ -601,7 +601,7 @@ async fn message_stream_error_at_bootstrap_routes_to_outbound_error() {
     let frame = dispatch(
         &client,
         RequestId::Number(1),
-        "message/stream",
+        "SendStreamingMessage",
         json!({"message": {"messageId": "m", "role": "ROLE_USER", "parts": []}}),
     )
     .await;
@@ -620,7 +620,7 @@ async fn tasks_resubscribe_error_at_snapshot_routes_to_outbound_error() {
     let frame = dispatch(
         &client,
         RequestId::Number(1),
-        "tasks/resubscribe",
+        "SubscribeToTask",
         json!({"id": "missing", "lastSeq": 0}),
     )
     .await;
@@ -632,15 +632,15 @@ async fn invalid_params_returned_for_every_typed_method() {
     let nats = AdvancedMockNatsClient::new();
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
     for method in [
-        "message/send",
-        "message/stream",
-        "tasks/list",
-        "tasks/cancel",
-        "tasks/resubscribe",
-        "tasks/pushNotificationConfig/set",
-        "tasks/pushNotificationConfig/get",
-        "tasks/pushNotificationConfig/list",
-        "tasks/pushNotificationConfig/delete",
+        "SendMessage",
+        "SendStreamingMessage",
+        "ListTasks",
+        "CancelTask",
+        "SubscribeToTask",
+        "CreateTaskPushNotificationConfig",
+        "GetTaskPushNotificationConfig",
+        "ListTaskPushNotificationConfigs",
+        "DeleteTaskPushNotificationConfig",
     ] {
         let frame = dispatch(&client, RequestId::Number(1), method, json!("not an object")).await;
         assert_err_code(frame, -32602);
@@ -727,7 +727,7 @@ async fn message_stream_forwards_status_events_as_responses() {
     dispatch_request(
         &client,
         RequestId::Number(10),
-        "message/stream",
+        "SendStreamingMessage",
         json!({"message": {"messageId": "m3", "role": "ROLE_USER", "parts": []}}),
         &chan_tx,
     )
@@ -745,7 +745,7 @@ async fn message_stream_forwards_status_events_as_responses() {
 #[tokio::test]
 async fn tasks_resubscribe_forwards_status_events_as_responses() {
     let nats = AdvancedMockNatsClient::new();
-    let (headers, body) = task_response("rsub");
+    let (headers, body) = send_message_response("rsub");
     nats.set_response_wire("a2a.v1.agents.bot.person.alice.tasks.resubscribe", headers, body);
     let js = MockJetStreamConsumerFactory::new();
     let (consumer, evt_tx) = MockJetStreamConsumer::new();
@@ -762,7 +762,7 @@ async fn tasks_resubscribe_forwards_status_events_as_responses() {
     dispatch_request(
         &client,
         RequestId::Number(11),
-        "tasks/resubscribe",
+        "SubscribeToTask",
         json!({"id": "rsub", "lastSeq": 0}),
         &chan_tx,
     )
@@ -783,7 +783,7 @@ async fn tasks_resubscribe_rejects_blank_id() {
     let frame = dispatch(
         &client,
         RequestId::Number(11),
-        "tasks/resubscribe",
+        "SubscribeToTask",
         json!({"id": "", "lastSeq": 0}),
     )
     .await;

@@ -23,7 +23,7 @@ pub async fn handle<H, N>(
     }
 
     let Some(reply) = reply_subject else {
-        warn!("tasks/get received without reply subject; dropping");
+        warn!("GetTask received without reply subject; dropping");
         return;
     };
 
@@ -39,7 +39,7 @@ pub async fn handle<H, N>(
         Ok(resp) => encode_success_reply(headers, &resp),
         Err(e) => encode_error_reply(headers, e.code, e.message, None),
     };
-    publish_reply(nats, &reply, encoded, "tasks/get reply").await;
+    publish_reply(nats, &reply, encoded, "GetTask reply").await;
 }
 
 #[cfg(test)]

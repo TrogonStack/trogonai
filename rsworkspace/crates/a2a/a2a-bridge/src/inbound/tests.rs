@@ -91,9 +91,9 @@ fn default_a2a_prefix_constructs() {
 
 #[test]
 fn is_sse_jsonrpc_method_recognizes_streaming_methods() {
-    assert!(is_sse_jsonrpc_method("message/stream"));
-    assert!(is_sse_jsonrpc_method("tasks/resubscribe"));
-    assert!(!is_sse_jsonrpc_method("message/send"));
+    assert!(is_sse_jsonrpc_method("SendStreamingMessage"));
+    assert!(is_sse_jsonrpc_method("SubscribeToTask"));
+    assert!(!is_sse_jsonrpc_method("SendMessage"));
 }
 
 #[test]
@@ -130,9 +130,9 @@ fn gateway_reply_is_jsonrpc_error_detects_error_envelope() {
 
 #[test]
 fn sse_plan_builds_message_stream_and_resubscribe_plans() {
-    let stream_body = json!({"method": "message/stream", "params": {}});
+    let stream_body = json!({"method": "SendStreamingMessage", "params": {}});
     let bootstrap = bootstrap_task("task-7");
-    let plan = sse_plan("message/stream", &stream_body, &bootstrap, &ReqId::from_header("req-9"))
+    let plan = sse_plan("SendStreamingMessage", &stream_body, &bootstrap, &ReqId::from_header("req-9"))
         .unwrap()
         .expect("a task means a consumer");
     match plan {
@@ -144,10 +144,10 @@ fn sse_plan_builds_message_stream_and_resubscribe_plans() {
     }
 
     let resub_body = json!({
-        "method": "tasks/resubscribe",
+        "method": "SubscribeToTask",
         "params": { "taskId": "task-1", "lastSequence": 3 }
     });
-    let plan = sse_plan("tasks/resubscribe", &resub_body, b"", &ReqId::from_header("req-9")).unwrap();
+    let plan = sse_plan("SubscribeToTask", &resub_body, b"", &ReqId::from_header("req-9")).unwrap();
     assert!(matches!(
         plan,
         Some(SseConsumePlan::TasksResubscribe { last_seq: 3, .. })
@@ -189,12 +189,12 @@ fn event_forwards_only_when_it_carries_the_subscriptions_req_id() {
 
 #[test]
 fn sse_plan_returns_no_consumer_when_the_reply_carries_no_task() {
-    // `message/stream` may answer with a bare `Message`; no task means no
+    // `SendStreamingMessage` may answer with a bare `Message`; no task means no
     // events, so opening a consumer would just leak one.
-    let body = json!({"method": "message/stream", "params": {}});
+    let body = json!({"method": "SendStreamingMessage", "params": {}});
     let bootstrap = bootstrap_bare_message();
     assert!(
-        sse_plan("message/stream", &body, &bootstrap, &ReqId::from_header("req-9"))
+        sse_plan("SendStreamingMessage", &body, &bootstrap, &ReqId::from_header("req-9"))
             .unwrap()
             .is_none()
     );
@@ -202,9 +202,9 @@ fn sse_plan_returns_no_consumer_when_the_reply_carries_no_task() {
 
 #[test]
 fn sse_plan_rejects_a_task_id_that_is_not_a_nats_token() {
-    let body = json!({"method": "message/stream", "params": {}});
+    let body = json!({"method": "SendStreamingMessage", "params": {}});
     let bootstrap = bootstrap_task("task.*");
-    let err = sse_plan("message/stream", &body, &bootstrap, &ReqId::from_header("req-9")).unwrap_err();
+    let err = sse_plan("SendStreamingMessage", &body, &bootstrap, &ReqId::from_header("req-9")).unwrap_err();
     assert!(matches!(err, BridgeError::StreamingParams(_)));
 }
 
@@ -305,14 +305,14 @@ async fn handle_jsonrpc_unary_publish_records_gateway_subject() {
         json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "tasks/get",
+            "method": "GetTask",
             "params": { "id": "task-1" }
         })
         .to_string(),
     );
     let response = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
         .await
-        .expect("tasks/get should succeed");
+        .expect("GetTask should succeed");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         publisher.peek_subject().as_deref(),
@@ -324,10 +324,10 @@ async fn handle_jsonrpc_unary_publish_records_gateway_subject() {
 async fn handle_jsonrpc_names_the_minted_principal_whatever_the_caller_id_header_claims() {
     let publisher = Arc::new(RecordingInboundPublisher::new());
     let state = test_state(publisher.clone());
-    let body = Bytes::from(json!({"jsonrpc": "2.0", "id": 1, "method": "tasks/get", "params": {}}).to_string());
+    let body = Bytes::from(json!({"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {}}).to_string());
     handle_jsonrpc(post(caller_headers("planner", Some("mallory")), body), &state)
         .await
-        .expect("tasks/get should succeed");
+        .expect("GetTask should succeed");
     assert_eq!(
         publisher.peek_subject().as_deref(),
         Some("a2a.v1.gateway.planner.person.harness.tasks.get")
@@ -337,14 +337,14 @@ async fn handle_jsonrpc_names_the_minted_principal_whatever_the_caller_id_header
 #[tokio::test]
 async fn handle_jsonrpc_routes_each_method_on_its_ingress_suffix() {
     for (method, expected) in [
-        ("message/send", "a2a.v1.gateway.planner.person.harness.message.send"),
-        ("agent/card", "a2a.v1.gateway.planner.person.harness.card"),
+        ("SendMessage", "a2a.v1.gateway.planner.person.harness.message.send"),
+        ("GetExtendedAgentCard", "a2a.v1.gateway.planner.person.harness.card"),
         (
-            "tasks/pushNotificationConfig/set",
+            "CreateTaskPushNotificationConfig",
             "a2a.v1.gateway.planner.person.harness.push.set",
         ),
         (
-            "tasks/pushNotificationConfig/delete",
+            "DeleteTaskPushNotificationConfig",
             "a2a.v1.gateway.planner.person.harness.push.delete",
         ),
     ] {
@@ -383,7 +383,7 @@ async fn handle_jsonrpc_refuses_a_minted_token_that_names_no_principal() {
         default_a2a_prefix(),
         Arc::new(BearerOnlyGuard),
     );
-    let body = Bytes::from(json!({"jsonrpc": "2.0", "id": 1, "method": "tasks/get", "params": {}}).to_string());
+    let body = Bytes::from(json!({"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {}}).to_string());
     let err = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
         .await
         .unwrap_err();
@@ -397,7 +397,7 @@ async fn handle_jsonrpc_rejects_a_streaming_request_without_a_usable_id() {
         let publisher = Arc::new(RecordingInboundPublisher::new());
         let state = test_state(publisher.clone());
         let body =
-            Bytes::from(json!({ "jsonrpc": "2.0", "id": id, "method": "message/stream", "params": {} }).to_string());
+            Bytes::from(json!({ "jsonrpc": "2.0", "id": id, "method": "SendStreamingMessage", "params": {} }).to_string());
         let err = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
             .await
             .unwrap_err();
@@ -539,7 +539,7 @@ async fn a_json_object_that_answers_nothing_leaves_as_an_error_frame() {
         Box::pin(stream::iter(vec![
             Ok(Bytes::from(serde_json::to_vec(&json!({})).unwrap())),
             Ok(Bytes::from(
-                serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"message/stream","params":{}})).unwrap(),
+                serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{}})).unwrap(),
             )),
         ])),
         json!("corr-1"),
@@ -668,7 +668,7 @@ async fn a_request_without_an_id_is_recorded_under_the_id_it_is_published_with()
     };
     let publisher = Arc::new(ReqIdRecordingPublisher::default());
     let state = test_state(publisher.clone());
-    let body = Bytes::from(json!({"jsonrpc": "2.0", "method": "tasks/get", "params": {}}).to_string());
+    let body = Bytes::from(json!({"jsonrpc": "2.0", "method": "GetTask", "params": {}}).to_string());
 
     handle_jsonrpc(post(caller_headers("planner", None), body), &state)
         .await

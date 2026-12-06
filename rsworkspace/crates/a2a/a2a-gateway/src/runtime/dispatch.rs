@@ -196,7 +196,7 @@ async fn dispatch_routed<E: ReadEnv>(
     let started_wall_ms = unix_epoch_ms();
     let trace_id = Uuid::now_v7().to_string();
     let audit_enabled = gateway_audit_publish_enabled(env);
-    let method_slashes = method_dots.replace('.', "/");
+    let method_name = method.as_str();
     let _unary_deadline_guard = unary_deadline_for_method(env, method_dots.as_str());
     let site = DecisionSite {
         audit: platform_audit,
@@ -230,7 +230,7 @@ async fn dispatch_routed<E: ReadEnv>(
             agent_id.clone(),
             AuditEnvelope::new(
                 &agent_id,
-                method_slashes.clone(),
+                method_name,
                 json_rpc_audit_req_id(payload.as_ref()),
                 started_wall_ms,
                 elapsed_ms(started_mono),
@@ -268,7 +268,7 @@ async fn dispatch_routed<E: ReadEnv>(
             tier1_owner,
             &agent_id,
             &method,
-            method_slashes.as_str(),
+            method_name,
             &headers_owned,
             payload.as_ref(),
             &caller,
@@ -322,7 +322,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -387,7 +387,7 @@ async fn dispatch_routed<E: ReadEnv>(
                     agent_id.clone(),
                     AuditEnvelope::new(
                         &agent_id,
-                        method_slashes.clone(),
+                        method_name,
                         json_rpc_audit_req_id(payload.as_ref()),
                         started_wall_ms,
                         elapsed_ms(started_mono),
@@ -415,7 +415,7 @@ async fn dispatch_routed<E: ReadEnv>(
 
     let mut tier3_rewrites = Vec::new();
     let mut tier3_ctx = match Tier3EvaluationContext::from_json_rpc_payload(
-        method_slashes.clone(),
+        method_name,
         Some(caller.to_string()),
         payload.as_ref(),
         policy.tier3_manifests.clone(),
@@ -446,7 +446,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 info!(
                     count = tier3_rewrites.len(),
                     caller_id = %caller,
-                    method = %method_slashes,
+                    method = %method_name,
                     "gateway tier-3 redaction applied before forward",
                 );
             }
@@ -457,7 +457,7 @@ async fn dispatch_routed<E: ReadEnv>(
             warn!(
                 skill_id = %rule,
                 caller_id = %caller,
-                method = %method_slashes,
+                method = %method_name,
                 reason = %reason.as_str(),
                 routing_outcome = "tier3_refused",
                 "gateway tier-3 skill refused part redaction",
@@ -476,7 +476,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -509,7 +509,7 @@ async fn dispatch_routed<E: ReadEnv>(
             error!(
                 skill_id = %rule,
                 caller_id = %caller,
-                method = %method_slashes,
+                method = %method_name,
                 kind = %kind.as_str(),
                 routing_outcome = "tier3_engine_error",
                 "gateway tier-3 redaction engine failed closed",
@@ -527,7 +527,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -592,7 +592,7 @@ async fn dispatch_routed<E: ReadEnv>(
             agent_id.clone(),
             AuditEnvelope::new(
                 &agent_id,
-                method_slashes.clone(),
+                method_name,
                 json_rpc_audit_req_id(payload.as_ref()),
                 started_wall_ms,
                 elapsed_ms(started_mono),
@@ -658,7 +658,7 @@ async fn dispatch_routed<E: ReadEnv>(
         let completion_agent = agent_id.clone();
         let mut completion_audit = AuditEnvelope::new(
             &agent_id,
-            method_slashes.clone(),
+            method_name,
             json_rpc_audit_req_id(payload.as_ref()),
             started_wall_ms,
             0,
@@ -763,7 +763,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -814,7 +814,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -849,7 +849,7 @@ async fn dispatch_routed<E: ReadEnv>(
             let body = ingress_gateway_deadline_exceeded_response_bytes(
                 &headers_owned,
                 payload.as_ref(),
-                "gateway publish deadline exceeded for message/send",
+                "gateway publish deadline exceeded for SendMessage",
             );
             reply_error(client, reply, HeaderMap::new(), body).await;
             spawn_gateway_audit_publish(
@@ -859,13 +859,13 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
                     AuditOutcome::Err {
                         code: -32_800,
-                        message: "gateway publish deadline exceeded for message/send".into(),
+                        message: "gateway publish deadline exceeded for SendMessage".into(),
                     },
                     Some(payload.as_ref()),
                     enrich_audit_caller(
@@ -910,7 +910,7 @@ async fn handle_ingress_routing_failure(
 enum Tier1SpiceDbStepOutcome {
     Allow {
         zed_token: Option<String>,
-        /// The ownership tuple a `message/send` creates. It is a policy change, so it
+        /// The ownership tuple a `SendMessage` creates. It is a policy change, so it
         /// is emitted only once the allow record is stored.
         owner: Option<Tier1OwnerTuple>,
     },
@@ -926,7 +926,7 @@ async fn run_tier1_spicedb<'a, E: ReadEnv>(
     tier1_owner: Option<&Arc<dyn OwnerTupleEmitter>>,
     agent_id: &'a a2a_nats::A2aAgentId,
     method: &A2aMethod,
-    method_slashes: &'a str,
+    method_name: &'a str,
     _headers_owned: &HeaderMap,
     payload: &'a [u8],
     caller: &'a SubjectPrincipal,
@@ -953,7 +953,7 @@ async fn run_tier1_spicedb<'a, E: ReadEnv>(
                 reply,
                 config,
                 agent_id,
-                method_slashes,
+                method_name,
                 &payload_bytes,
                 trace_id,
                 audit_enabled,
@@ -982,7 +982,7 @@ async fn run_tier1_spicedb<'a, E: ReadEnv>(
                 reply,
                 config,
                 agent_id,
-                method_slashes,
+                method_name,
                 &payload_bytes,
                 trace_id,
                 audit_enabled,
@@ -1001,7 +1001,7 @@ async fn run_tier1_spicedb<'a, E: ReadEnv>(
                 reply,
                 config,
                 agent_id,
-                method_slashes,
+                method_name,
                 &payload_bytes,
                 trace_id,
                 audit_enabled,
@@ -1023,7 +1023,7 @@ async fn run_tier1_deny<'a>(
     reply: async_nats::Subject,
     config: &'a Config,
     agent_id: &'a a2a_nats::A2aAgentId,
-    method_slashes: &'a str,
+    method_name: &'a str,
     payload: &'a Bytes,
     trace_id: &'a str,
     audit_enabled: bool,
@@ -1037,7 +1037,7 @@ async fn run_tier1_deny<'a>(
     let ctx = Tier1DenialCtx {
         a2a_prefix: &config.a2a_prefix,
         agent_id,
-        method_slashes,
+        method_name,
         payload,
         trace_id,
         audit_enabled,

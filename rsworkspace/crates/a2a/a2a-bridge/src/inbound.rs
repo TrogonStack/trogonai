@@ -28,6 +28,7 @@ use trogon_identity_types::constants::REQUIREMENT;
 use trogon_nats::{CredentialValue, NatsAuth, NatsConfig};
 use trogon_std::secret_string::{EmptySecretError, SecretString};
 
+use a2a::jsonrpc::methods;
 use a2a_nats::RequestId;
 use a2a_nats::constants::{GATEWAY_CALLER_ID_HEADER, GATEWAY_CALLER_ID_HTTP, REQ_ID_HEADER};
 use a2a_nats::jetstream::consumers::{PullConfig, resubscribe_consumer, stream_events_consumer};
@@ -57,7 +58,7 @@ pub fn default_a2a_prefix() -> A2aPrefix {
 }
 
 pub fn is_sse_jsonrpc_method(method: &str) -> bool {
-    matches!(method, "message/stream" | "tasks/resubscribe")
+    methods::is_streaming(method)
 }
 
 #[derive(Clone)]
@@ -742,20 +743,20 @@ fn read_u64_field(value: &Value, key: &str) -> Option<u64> {
 fn resub_task_and_seq(body: &Value) -> Result<(A2aTaskId, u64), BridgeError> {
     let params = body
         .get("params")
-        .ok_or_else(|| BridgeError::StreamingParams("tasks/resubscribe expects params envelope".into()))?;
+        .ok_or_else(|| BridgeError::StreamingParams("SubscribeToTask expects params envelope".into()))?;
     let tid = params
         .get("id")
         .and_then(Value::as_str)
         .or_else(|| params.get("task_id").and_then(Value::as_str))
         .or_else(|| params.get("taskId").and_then(Value::as_str))
-        .ok_or_else(|| BridgeError::StreamingParams("tasks/resubscribe missing task identifier".into()))?;
+        .ok_or_else(|| BridgeError::StreamingParams("SubscribeToTask missing task identifier".into()))?;
     let task_id = A2aTaskId::new(tid).map_err(|e| BridgeError::StreamingParams(e.to_string()))?;
     Ok((task_id, extract_last_sequence(params).unwrap_or(0)))
 }
 
 /// The consumer plan for a streaming method, or `None` when no events can follow.
 ///
-/// `message/stream` may answer with a bare `Message` instead of a `Task`. There is no
+/// `SendStreamingMessage` may answer with a bare `Message` instead of a `Task`. There is no
 /// task to scope a consumer to and nothing will be published, so the caller gets the
 /// bootstrap line alone rather than a consumer on a subject nobody writes.
 fn sse_plan(
@@ -765,7 +766,7 @@ fn sse_plan(
     req_id: &ReqId,
 ) -> Result<Option<SseConsumePlan>, BridgeError> {
     match method {
-        "message/stream" => {
+        methods::SEND_STREAMING_MESSAGE => {
             Ok(
                 bootstrap_task_id(bootstrap_reply)?.map(|task_id| SseConsumePlan::MessageStreamBootstrap {
                     task_id,
@@ -773,7 +774,7 @@ fn sse_plan(
                 }),
             )
         }
-        "tasks/resubscribe" => {
+        methods::SUBSCRIBE_TO_TASK => {
             let (task_id, last_seq) = resub_task_and_seq(body)?;
             Ok(Some(SseConsumePlan::TasksResubscribe { task_id, last_seq }))
         }
@@ -783,7 +784,7 @@ fn sse_plan(
     }
 }
 
-/// The task id carried by a `message/stream` bootstrap reply, if it carries one.
+/// The task id carried by a `SendStreamingMessage` bootstrap reply, if it carries one.
 ///
 /// `SendMessageResponse` serializes as a single-key map naming the variant, so a
 /// task-shaped reply nests the task one level under `result`. A `Message`-shaped

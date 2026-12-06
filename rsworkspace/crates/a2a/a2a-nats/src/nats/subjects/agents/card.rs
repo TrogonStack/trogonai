@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `agent/getAuthenticatedExtendedCard` — fetch agent card after authentication.
+/// `GetExtendedAgentCard` — fetch agent card after authentication.
 #[derive(Debug)]
 pub struct AgentCardSubject {
     prefix: A2aPrefix,

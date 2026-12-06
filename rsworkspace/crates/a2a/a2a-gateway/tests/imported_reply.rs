@@ -117,9 +117,9 @@ async fn imported_roundtrip(scenario: Scenario) -> Result<(), Box<dyn std::error
         scenario,
         Scenario::Bootstrap | Scenario::StreamingNoResponders | Scenario::StreamingDeadline
     ) {
-        "message/stream"
+        "SendStreamingMessage"
     } else {
-        "message/send"
+        "SendMessage"
     };
     let mut agent = platform
         .subscribe(format!("a2a.v1.agents.probe.person.*.{method_dots}"))
@@ -202,7 +202,7 @@ async fn imported_roundtrip(scenario: Scenario) -> Result<(), Box<dyn std::error
                         async_nats::Request::new()
                             .timeout(Some(Duration::from_secs(5)))
                             .payload(
-                                json!({"jsonrpc":"2.0","id":index,"method":"message/stream","params":{}})
+                                json!({"jsonrpc":"2.0","id":index,"method":"SendStreamingMessage","params":{}})
                                     .to_string()
                                     .into(),
                             ),
@@ -241,7 +241,7 @@ async fn imported_roundtrip(scenario: Scenario) -> Result<(), Box<dyn std::error
                 .publish_with_reply(
                     "a2a.v1.gateway.probe.person.alice.message.stream",
                     inbox,
-                    json!({"jsonrpc":"2.0","id":"recovered","method":"message/stream","params":{}})
+                    json!({"jsonrpc":"2.0","id":"recovered","method":"SendStreamingMessage","params":{}})
                         .to_string()
                         .into(),
                 )
@@ -308,7 +308,7 @@ async fn imported_roundtrip(scenario: Scenario) -> Result<(), Box<dyn std::error
                     async_nats::Request::new()
                         .timeout(Some(Duration::from_secs(5)))
                         .payload(
-                            json!({"jsonrpc":"2.0","id":"failure","method":"message/send","params":{}})
+                            json!({"jsonrpc":"2.0","id":"failure","method":"SendMessage","params":{}})
                                 .to_string()
                                 .into(),
                         ),
@@ -423,7 +423,7 @@ async fn imported_roundtrip(scenario: Scenario) -> Result<(), Box<dyn std::error
                 .publish_with_reply(
                     "a2a.v1.gateway.probe.person.alice.message.send",
                     inbox.clone(),
-                    json!({"jsonrpc":"2.0","id":index,"method":"message/send","params":{}})
+                    json!({"jsonrpc":"2.0","id":index,"method":"SendMessage","params":{}})
                         .to_string()
                         .into(),
                 )
@@ -437,7 +437,7 @@ async fn imported_roundtrip(scenario: Scenario) -> Result<(), Box<dyn std::error
             .publish_with_reply(
                 "a2a.v1.gateway.probe.person.alice.message.send",
                 inbox.clone(),
-                json!({"jsonrpc":"2.0","id":"capacity","method":"message/send","params":{}})
+                json!({"jsonrpc":"2.0","id":"capacity","method":"SendMessage","params":{}})
                     .to_string()
                     .into(),
             )
@@ -471,7 +471,7 @@ async fn imported_roundtrip(scenario: Scenario) -> Result<(), Box<dyn std::error
                 .publish_with_reply(
                     "a2a.v1.gateway.probe.person.bob.message.send",
                     inbox.clone(),
-                    json!({"jsonrpc":"2.0","id":index,"method":"message/send","params":{}})
+                    json!({"jsonrpc":"2.0","id":index,"method":"SendMessage","params":{}})
                         .to_string()
                         .into(),
                 )
@@ -485,7 +485,7 @@ async fn imported_roundtrip(scenario: Scenario) -> Result<(), Box<dyn std::error
             .publish_with_reply(
                 "a2a.v1.gateway.probe.person.carol.message.send",
                 inbox.clone(),
-                json!({"jsonrpc":"2.0","id":"global-capacity","method":"message/send","params":{}})
+                json!({"jsonrpc":"2.0","id":"global-capacity","method":"SendMessage","params":{}})
                     .to_string()
                     .into(),
             )

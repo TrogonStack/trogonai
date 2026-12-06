@@ -5,7 +5,7 @@ use crate::a2a_prefix::A2aPrefix;
 /// `{prefix}.v1.tasks.*.{kind}.{id}.events`: every task event of one caller.
 ///
 /// The filter of a consumer that serves one caller but cannot name the task yet,
-/// such as the gateway's `message/stream` pump, which never sees the bootstrap
+/// such as the gateway's `SendStreamingMessage` pump, which never sees the bootstrap
 /// reply that names it. Narrowing on the principal keeps another caller's events
 /// out of the consumer; concurrent streams of the same caller are still told apart
 /// by `Trogon-Req-Id`.

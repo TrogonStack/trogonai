@@ -15,7 +15,7 @@ fn inputs(method: &str, params: serde_json::Value) -> Tier1DeriveInputs {
 #[test]
 fn derive_message_send_uses_agent_invoke() {
     let tuple = table()
-        .derive(&inputs("message/send", serde_json::json!({})))
+        .derive(&inputs("SendMessage", serde_json::json!({})))
         .expect("derive ok");
     assert_eq!(tuple.resource_type.as_str(), "agent");
     assert_eq!(tuple.resource_id.as_str(), "planner");
@@ -25,7 +25,7 @@ fn derive_message_send_uses_agent_invoke() {
 #[test]
 fn derive_message_stream_also_uses_agent_invoke() {
     let tuple = table()
-        .derive(&inputs("message/stream", serde_json::json!({})))
+        .derive(&inputs("SendStreamingMessage", serde_json::json!({})))
         .expect("derive ok");
     assert_eq!(tuple.permission.as_str(), "invoke");
 }
@@ -33,7 +33,7 @@ fn derive_message_stream_also_uses_agent_invoke() {
 #[test]
 fn derive_tasks_list_uses_discover() {
     let tuple = table()
-        .derive(&inputs("tasks/list", serde_json::json!({})))
+        .derive(&inputs("ListTasks", serde_json::json!({})))
         .expect("derive ok");
     assert_eq!(tuple.permission.as_str(), "discover");
 }
@@ -41,7 +41,7 @@ fn derive_tasks_list_uses_discover() {
 #[test]
 fn derive_agent_card_uses_agent_card_resource() {
     let inputs =
-        Tier1DeriveInputs::from_jsonrpc_params(slug("agent/card"), "planner", "publisher", &serde_json::json!({}));
+        Tier1DeriveInputs::from_jsonrpc_params(slug("GetExtendedAgentCard"), "planner", "publisher", &serde_json::json!({}));
     let tuple = table().derive(&inputs).expect("derive ok");
     assert_eq!(tuple.resource_type.as_str(), "agent_card");
     assert_eq!(tuple.resource_id.as_str(), "publisher/planner");
@@ -50,7 +50,7 @@ fn derive_agent_card_uses_agent_card_resource() {
 #[test]
 fn derive_tasks_get_requires_task_id() {
     let err = table()
-        .derive(&inputs("tasks/get", serde_json::json!({})))
+        .derive(&inputs("GetTask", serde_json::json!({})))
         .expect_err("missing task_id must error");
     assert_eq!(err, Tier1DeriveError::MissingTaskId);
 }
@@ -58,7 +58,7 @@ fn derive_tasks_get_requires_task_id() {
 #[test]
 fn derive_tasks_get_reads_task_id_from_params() {
     let tuple = table()
-        .derive(&inputs("tasks/get", serde_json::json!({"id": "task-123"})))
+        .derive(&inputs("GetTask", serde_json::json!({"id": "task-123"})))
         .expect("derive ok");
     assert_eq!(tuple.resource_type.as_str(), "task");
     assert_eq!(tuple.resource_id.as_str(), "planner:task-123");
@@ -68,7 +68,7 @@ fn derive_tasks_get_reads_task_id_from_params() {
 #[test]
 fn derive_tasks_cancel_uses_cancel_permission() {
     let tuple = table()
-        .derive(&inputs("tasks/cancel", serde_json::json!({"taskId": "t-7"})))
+        .derive(&inputs("CancelTask", serde_json::json!({"taskId": "t-7"})))
         .expect("derive ok");
     assert_eq!(tuple.permission.as_str(), "cancel");
     assert_eq!(tuple.resource_id.as_str(), "planner:t-7");
@@ -78,7 +78,7 @@ fn derive_tasks_cancel_uses_cancel_permission() {
 fn derive_tasks_push_config_uses_configure_push() {
     let tuple = table()
         .derive(&inputs(
-            "tasks/pushNotificationConfig/set",
+            "CreateTaskPushNotificationConfig",
             serde_json::json!({"task_id": "t-9"}),
         ))
         .expect("derive ok");
@@ -93,7 +93,7 @@ fn push_notification_config_get_prefers_task_id_over_config_id() {
     // task-id helper used to) targeted the wrong resource at
     // SpiceDb. The boundary now prefers `taskId` for these methods.
     let inputs = Tier1DeriveInputs::from_jsonrpc_params(
-        slug("tasks/pushNotificationConfig/get"),
+        slug("GetTaskPushNotificationConfig"),
         "planner",
         "pub",
         &serde_json::json!({"taskId": "task-9", "id": "push-config-42"}),
@@ -107,7 +107,7 @@ fn push_notification_config_get_prefers_task_id_over_config_id() {
 #[test]
 fn push_notification_config_delete_prefers_task_id_over_config_id() {
     let inputs = Tier1DeriveInputs::from_jsonrpc_params(
-        slug("tasks/pushNotificationConfig/delete"),
+        slug("DeleteTaskPushNotificationConfig"),
         "planner",
         "pub",
         &serde_json::json!({"taskId": "task-9", "id": "push-config-42"}),
@@ -143,8 +143,8 @@ fn table_rows_expose_bundled_set() {
 
 #[test]
 fn method_slug_round_trips_through_as_str() {
-    let slug = slug("message/send");
-    assert_eq!(slug.as_str(), "message/send");
+    let slug = slug("SendMessage");
+    assert_eq!(slug.as_str(), "SendMessage");
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn empty_string_task_id_falls_through_to_missing() {
         serde_json::json!({"taskId": "\t\n"}),
     ] {
         let err = table()
-            .derive(&inputs("tasks/get", body.clone()))
+            .derive(&inputs("GetTask", body.clone()))
             .expect_err(&format!("blank task id must error, got body {body}"));
         assert_eq!(err, Tier1DeriveError::MissingTaskId);
     }
@@ -197,7 +197,7 @@ fn whitespace_in_task_id_is_trimmed() {
     // tuple matches the canonical task id rather than splitting on
     // the typo.
     let inputs = Tier1DeriveInputs::from_jsonrpc_params(
-        slug("tasks/get"),
+        slug("GetTask"),
         "planner",
         "pub",
         &serde_json::json!({"id": "  task-padded  "}),

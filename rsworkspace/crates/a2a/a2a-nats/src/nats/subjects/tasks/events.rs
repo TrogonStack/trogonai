@@ -6,7 +6,7 @@ use crate::task_id::{A2aTaskId, TaskIdError};
 
 /// `{prefix}.v1.tasks.{task_id}.{kind}.{id}.events`: JetStream-backed task event subject.
 ///
-/// Published by the agent for `message/stream` and `tasks/resubscribe`. Scoped to
+/// Published by the agent for `SendStreamingMessage` and `SubscribeToTask`. Scoped to
 /// the task, not the request (ADR#0055). Concurrent subscribers of the same task
 /// are told apart by the `Trogon-Req-Id` header, which every event carries.
 ///

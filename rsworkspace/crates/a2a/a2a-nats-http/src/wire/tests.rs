@@ -23,7 +23,7 @@ fn non_canonical_request_id_answers_with_null_rather_than_an_undecodable_envelop
     // A float id is neither a JSON-RPC string nor integer id. Echoing it back
     // would produce a response body the shared codec rejects, so the edge
     // answers with the spec's `null`.
-    let request = inbound(r#"{"jsonrpc":"2.0","id":1.5,"method":"tasks/get"}"#);
+    let request = inbound(r#"{"jsonrpc":"2.0","id":1.5,"method":"GetTask"}"#);
     assert_eq!(request.response_id(), ResponseId::Null);
 
     let envelope = error(&request.response_id(), jsonrpc_nats::INVALID_REQUEST, "nope");
@@ -34,25 +34,25 @@ fn non_canonical_request_id_answers_with_null_rather_than_an_undecodable_envelop
 #[test]
 fn canonical_request_ids_round_trip_onto_the_response() {
     assert_eq!(
-        inbound(r#"{"jsonrpc":"2.0","id":"my-string-id","method":"tasks/get"}"#).response_id(),
+        inbound(r#"{"jsonrpc":"2.0","id":"my-string-id","method":"GetTask"}"#).response_id(),
         ResponseId::String("my-string-id".to_string())
     );
     assert_eq!(
-        inbound(r#"{"jsonrpc":"2.0","id":7,"method":"tasks/get"}"#).response_id(),
+        inbound(r#"{"jsonrpc":"2.0","id":7,"method":"GetTask"}"#).response_id(),
         ResponseId::Number(7)
     );
     assert_eq!(
-        inbound(r#"{"jsonrpc":"2.0","method":"tasks/get"}"#).response_id(),
+        inbound(r#"{"jsonrpc":"2.0","method":"GetTask"}"#).response_id(),
         ResponseId::Null
     );
 }
 
 #[test]
 fn version_gate_accepts_only_jsonrpc_2_0() {
-    assert!(inbound(r#"{"jsonrpc":"2.0","id":1,"method":"tasks/get"}"#).has_supported_version());
-    assert!(!inbound(r#"{"jsonrpc":"1.0","id":1,"method":"tasks/get"}"#).has_supported_version());
-    assert!(!inbound(r#"{"id":1,"method":"tasks/get"}"#).has_supported_version());
-    assert!(!inbound(r#"{"jsonrpc":2.0,"id":1,"method":"tasks/get"}"#).has_supported_version());
+    assert!(inbound(r#"{"jsonrpc":"2.0","id":1,"method":"GetTask"}"#).has_supported_version());
+    assert!(!inbound(r#"{"jsonrpc":"1.0","id":1,"method":"GetTask"}"#).has_supported_version());
+    assert!(!inbound(r#"{"id":1,"method":"GetTask"}"#).has_supported_version());
+    assert!(!inbound(r#"{"jsonrpc":2.0,"id":1,"method":"GetTask"}"#).has_supported_version());
 }
 
 #[test]
@@ -61,14 +61,14 @@ fn malformed_members_parse_so_the_edge_can_answer_them_itself() {
     // layer, which has no id to correlate against and no JSON-RPC envelope to
     // put the failure in.
     assert_eq!(
-        inbound(r#"{"jsonrpc":"2.0","id":1,"method":"tasks/get"}"#).method(),
-        Some("tasks/get")
+        inbound(r#"{"jsonrpc":"2.0","id":1,"method":"GetTask"}"#).method(),
+        Some("GetTask")
     );
     assert_eq!(inbound(r#"{"jsonrpc":"2.0","id":1}"#).method(), None);
     assert_eq!(inbound(r#"{"jsonrpc":"2.0","id":1,"method":42}"#).method(), None);
     assert_eq!(inbound(r#"{"jsonrpc":"2.0","id":1,"method":null}"#).method(), None);
     assert_eq!(
-        inbound(r#"{"jsonrpc":2.0,"id":1,"method":"tasks/get"}"#).response_id(),
+        inbound(r#"{"jsonrpc":2.0,"id":1,"method":"GetTask"}"#).response_id(),
         ResponseId::Number(1)
     );
 }
@@ -76,11 +76,11 @@ fn malformed_members_parse_so_the_edge_can_answer_them_itself() {
 #[test]
 fn omitted_params_read_as_null() {
     assert_eq!(
-        inbound(r#"{"jsonrpc":"2.0","id":1,"method":"tasks/get"}"#).params(),
+        inbound(r#"{"jsonrpc":"2.0","id":1,"method":"GetTask"}"#).params(),
         Value::Null
     );
     assert_eq!(
-        inbound(r#"{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"id":"t1"}}"#).params(),
+        inbound(r#"{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"t1"}}"#).params(),
         serde_json::json!({ "id": "t1" })
     );
 }

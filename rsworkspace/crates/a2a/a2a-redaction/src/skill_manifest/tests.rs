@@ -22,7 +22,7 @@ fn write_manifest(dir: &TempDir, skill_id: &str, body: &str) -> PathBuf {
 const VALID_MANIFEST: &str = r#"
 skill_id = "pii.email_mask.v1"
 wasm_path = "skills/pii_email_mask.wasm"
-applies_to_method = { kind = "OneOf", methods = ["message/send", "message/stream"] }
+applies_to_method = { kind = "OneOf", methods = ["SendMessage", "SendStreamingMessage"] }
 applies_to_paths = ["$.message.parts[*].text"]
 category = "Pii"
 version = "1.0.0"
@@ -103,7 +103,7 @@ fn skills_for_method_filters_one_of() {
         r#"
 skill_id = "tasks.only.v1"
 wasm_path = "skills/tasks_only.wasm"
-applies_to_method = { kind = "OneOf", methods = ["tasks/get"] }
+applies_to_method = { kind = "OneOf", methods = ["GetTask"] }
 applies_to_paths = ["$.task.id"]
 category = { Custom = "tasks" }
 version = "1.0.0"
@@ -343,7 +343,7 @@ fn any_matcher_with_methods_list_errors() {
         r#"
 skill_id = "pii.email_mask.v1"
 wasm_path = "skills/pii_email_mask.wasm"
-applies_to_method = { kind = "Any", methods = ["message/send"] }
+applies_to_method = { kind = "Any", methods = ["SendMessage"] }
 applies_to_paths = ["$.message.parts[*].text"]
 category = "Pii"
 version = "1.0.0"
@@ -681,7 +681,7 @@ fn invalid_method_kind_errors() {
         r#"
 skill_id = "pii.email_mask.v1"
 wasm_path = "skills/pii_email_mask.wasm"
-applies_to_method = { kind = "Sometimes", methods = ["message/send"] }
+applies_to_method = { kind = "Sometimes", methods = ["SendMessage"] }
 applies_to_paths = ["$.message.parts[*].text"]
 category = "Pii"
 version = "1.0.0"
@@ -754,7 +754,7 @@ fn selection_plan_filters_by_method_and_paths() {
         r#"
 skill_id = "rate.limit.v1"
 wasm_path = "skills/rate_limit.wasm"
-applies_to_method = { kind = "OneOf", methods = ["tasks/get"] }
+applies_to_method = { kind = "OneOf", methods = ["GetTask"] }
 applies_to_paths = ["$.message.parts[*].text"]
 category = "RateLimit"
 version = "1.0.0"
@@ -766,7 +766,7 @@ version = "1.0.0"
         r#"
 skill_id = "custom.tag.v1"
 wasm_path = "skills/custom.wasm"
-applies_to_method = { kind = "OneOf", methods = ["message/send"] }
+applies_to_method = { kind = "OneOf", methods = ["SendMessage"] }
 applies_to_paths = ["$.message.parts[*].text"]
 category = { Custom = "tag" }
 version = "1.0.0"

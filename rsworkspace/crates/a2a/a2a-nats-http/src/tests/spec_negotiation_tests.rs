@@ -23,7 +23,7 @@ fn build_app_with_negotiation(config: SpecNegotiationConfig) -> axum::Router {
 }
 
 fn message_send_body() -> &'static str {
-    r#"{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[]}}}"#
+    r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[]}}}"#
 }
 
 #[tokio::test]

@@ -111,7 +111,7 @@ async fn message_send_returns_jsonrpc_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[]}}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[]}}}"#,
         ))
         .await
         .unwrap();
@@ -132,7 +132,7 @@ async fn tasks_get_returns_jsonrpc_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":2,"method":"tasks/get","params":{"id":"task-1","tenant":""}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{"id":"task-1","tenant":""}}"#,
         ))
         .await
         .unwrap();
@@ -152,7 +152,7 @@ async fn tasks_get_not_found_returns_jsonrpc_error() {
     let app = build_app(nats);
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":3,"method":"tasks/get","params":{"id":"missing","tenant":""}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"GetTask","params":{"id":"missing","tenant":""}}"#,
         ))
         .await
         .unwrap();
@@ -172,7 +172,7 @@ async fn tasks_cancel_returns_jsonrpc_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":4,"method":"tasks/cancel","params":{"id":"task-c","tenant":""}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"CancelTask","params":{"id":"task-c","tenant":""}}"#,
         ))
         .await
         .unwrap();
@@ -209,7 +209,7 @@ async fn malformed_request_members_return_invalid_request_with_the_callers_id() 
     for body in [
         r#"{"jsonrpc":"2.0","id":10,"params":{}}"#,
         r#"{"jsonrpc":"2.0","id":10,"method":42,"params":{}}"#,
-        r#"{"jsonrpc":2.0,"id":10,"method":"tasks/get","params":{}}"#,
+        r#"{"jsonrpc":2.0,"id":10,"method":"GetTask","params":{}}"#,
         r#"{"jsonrpc":"2.0","id":10,"method":null,"params":{}}"#,
     ] {
         let app = build_app(AdvancedMockNatsClient::new());
@@ -229,7 +229,7 @@ async fn invalid_params_returns_invalid_params_error() {
 
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":6,"method":"tasks/get","params":"not-an-object"}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"GetTask","params":"not-an-object"}"#,
         ))
         .await
         .unwrap();
@@ -262,7 +262,7 @@ async fn tasks_list_returns_jsonrpc_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":7,"method":"tasks/list","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"method":"ListTasks","params":{}}"#,
         ))
         .await
         .unwrap();
@@ -339,7 +339,7 @@ async fn message_stream_returns_sse_content_type() {
 
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":8,"method":"message/stream","params":{"message":{"messageId":"m2","role":"ROLE_USER","parts":[]}}}"#,
+            r#"{"jsonrpc":"2.0","id":8,"method":"SendStreamingMessage","params":{"message":{"messageId":"m2","role":"ROLE_USER","parts":[]}}}"#,
         ))
         .await
         .unwrap();
@@ -382,7 +382,7 @@ async fn jsonrpc_string_id_is_forwarded() {
     let app = build_app(nats);
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":"my-string-id","method":"tasks/get","params":{"id":"t99","tenant":""}}"#,
+            r#"{"jsonrpc":"2.0","id":"my-string-id","method":"GetTask","params":{"id":"t99","tenant":""}}"#,
         ))
         .await
         .unwrap();
@@ -400,7 +400,7 @@ async fn push_set_not_supported_maps_to_correct_error_code() {
     let app = build_app(nats);
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":9,"method":"tasks/pushNotificationConfig/set","params":{"taskId":"t1","url":"https://example.com/hook"}}"#,
+            r#"{"jsonrpc":"2.0","id":9,"method":"CreateTaskPushNotificationConfig","params":{"taskId":"t1","url":"https://example.com/hook"}}"#,
         ))
         .await
         .unwrap();
@@ -435,7 +435,7 @@ async fn gateway_routed_message_send_targets_gateway_subject() {
 
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[]}}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[]}}}"#,
         ))
         .await
         .unwrap();
@@ -458,7 +458,7 @@ async fn agent_routed_subject_unanswered_when_gateway_routing_enabled() {
 
     let response = app
         .oneshot(jsonrpc_request(
-            r#"{"jsonrpc":"2.0","id":3,"method":"tasks/get","params":{"id":"x","tenant":""}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"GetTask","params":{"id":"x","tenant":""}}"#,
         ))
         .await
         .unwrap();

@@ -1,7 +1,7 @@
 use a2a::event::StreamResponse;
 use a2a::types::TaskState;
 
-/// Terminal task state emitted on the `message/stream` status update path (`PushDispatcher` eligibility).
+/// Terminal task state emitted on the `SendStreamingMessage` status update path (`PushDispatcher` eligibility).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalPushTaskState {
     Completed,

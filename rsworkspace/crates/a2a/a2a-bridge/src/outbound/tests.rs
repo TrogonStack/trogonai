@@ -42,7 +42,7 @@ async fn mapped_https_upstream_hits_resolved_root() {
     let out = OutboundHttpsAgentUpstream::proxy_jsonrpc_post(
         &up,
         AgentRegistrationId::new("ext"),
-        MethodSegment::new("message/send"),
+        MethodSegment::new("SendMessage"),
         Bytes::from_static(br"{}"),
     )
     .await
@@ -97,9 +97,9 @@ fn identity_newtypes_roundtrip() {
 #[test]
 fn agent_and_method_segments_preserve_opaque_strings() {
     let aid = AgentRegistrationId::new("ext-support".to_owned());
-    let om = MethodSegment::new("message/send".to_owned());
+    let om = MethodSegment::new("SendMessage".to_owned());
     assert_eq!(aid.to_string(), "ext-support");
-    assert_eq!(om.to_string(), "message/send");
+    assert_eq!(om.to_string(), "SendMessage");
 }
 
 #[tokio::test]
@@ -107,7 +107,7 @@ async fn stub_outbound_forwarder_returns_upstream_error() {
     let err = StubOutboundForwarder
         .proxy_jsonrpc_post(
             AgentRegistrationId::new("agent"),
-            MethodSegment::new("message/send"),
+            MethodSegment::new("SendMessage"),
             Bytes::from_static(b"{}"),
         )
         .await
@@ -122,7 +122,7 @@ async fn forward_delegates_to_upstream() {
     let out = forward(
         &up,
         AgentRegistrationId::new("ext"),
-        MethodSegment::new("tasks/get"),
+        MethodSegment::new("GetTask"),
         Bytes::from_static(br#"{"id":1}"#),
     )
     .await
@@ -187,7 +187,7 @@ async fn mapped_https_upstream_surfaces_resolve_error() {
     let err = up
         .proxy_jsonrpc_post(
             AgentRegistrationId::new("ext"),
-            MethodSegment::new("message/send"),
+            MethodSegment::new("SendMessage"),
             Bytes::from_static(b"{}"),
         )
         .await
@@ -201,7 +201,7 @@ async fn mapped_https_upstream_surfaces_post_error() {
     let err = up
         .proxy_jsonrpc_post(
             AgentRegistrationId::new("ext"),
-            MethodSegment::new("message/send"),
+            MethodSegment::new("SendMessage"),
             Bytes::from_static(b"{}"),
         )
         .await
@@ -260,7 +260,7 @@ async fn reqwest_poster_rejects_non_success_status() {
 #[test]
 fn agent_and_method_segments_expose_as_str() {
     let aid = AgentRegistrationId::new("ext-support");
-    let method = MethodSegment::new("message/send");
+    let method = MethodSegment::new("SendMessage");
     assert_eq!(aid.as_str(), "ext-support");
-    assert_eq!(method.as_str(), "message/send");
+    assert_eq!(method.as_str(), "SendMessage");
 }

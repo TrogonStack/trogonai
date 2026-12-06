@@ -46,7 +46,7 @@ async fn nats_transport_callout_mint_per_request_and_jwt_caller_id() {
         json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "message/send",
+            "method": "SendMessage",
             "params": { "message": { "messageId": "m1", "role": 1, "parts": [] } }
         })
         .to_string(),
@@ -54,7 +54,7 @@ async fn nats_transport_callout_mint_per_request_and_jwt_caller_id() {
 
     let response = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
         .await
-        .expect("message/send should succeed");
+        .expect("SendMessage should succeed");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(mint_wire.mint_count(), 1);
     assert!(harness.last_caller_jwt_present());
@@ -80,7 +80,7 @@ async fn nats_transport_message_send_round_trips_caller_jwt_and_audit() {
         json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "message/send",
+            "method": "SendMessage",
             "params": { "message": { "messageId": "m1", "role": 1, "parts": [] } }
         })
         .to_string(),
@@ -88,7 +88,7 @@ async fn nats_transport_message_send_round_trips_caller_jwt_and_audit() {
 
     let response = handle_jsonrpc(post(caller_headers("planner", Some("caller-abc")), body), &state)
         .await
-        .expect("message/send should succeed");
+        .expect("SendMessage should succeed");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(mint_wire.mint_count(), 1);
 
@@ -117,7 +117,7 @@ async fn nats_transport_tasks_resubscribe_bootstraps_sse_stream() {
         json!({
             "jsonrpc": "2.0",
             "id": "corr-1",
-            "method": "tasks/resubscribe",
+            "method": "SubscribeToTask",
             "params": { "id": "task-sse-1", "last_seq": 0 }
         })
         .to_string(),
@@ -125,7 +125,7 @@ async fn nats_transport_tasks_resubscribe_bootstraps_sse_stream() {
 
     let response = handle_jsonrpc(post(caller_headers("planner", Some("caller-sse")), body), &state)
         .await
-        .expect("tasks/resubscribe should succeed");
+        .expect("SubscribeToTask should succeed");
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(mint_wire.mint_count(), 1);
     assert_eq!(

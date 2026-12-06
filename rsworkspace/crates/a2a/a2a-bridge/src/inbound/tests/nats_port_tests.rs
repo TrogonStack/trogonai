@@ -528,7 +528,7 @@ async fn router_returns_transport_failures_as_bad_gateway_json() {
     let app = gateway_router(test_state(Arc::new(StubInboundGatewayPublish)));
     let response = app
         .oneshot(http_request(Bytes::from_static(
-            br#"{"jsonrpc":"2.0","id":1,"method":"message/send","params":{}}"#,
+            br#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{}}"#,
         )))
         .await
         .unwrap();
@@ -544,7 +544,7 @@ async fn router_preserves_gateway_jsonrpc_errors_for_streaming_requests() {
     let app = gateway_router(test_state(Arc::new(FixedPublisher(reply.clone()))));
     let response = app
         .oneshot(http_request(Bytes::from_static(
-            br#"{"jsonrpc":"2.0","id":"caller-request","method":"message/stream","params":{}}"#,
+            br#"{"jsonrpc":"2.0","id":"caller-request","method":"SendStreamingMessage","params":{}}"#,
         )))
         .await
         .unwrap();
@@ -567,7 +567,7 @@ async fn router_finishes_a_message_only_stream_without_opening_a_task_consumer()
     );
     let response = gateway_router(state)
         .oneshot(http_request(Bytes::from_static(
-            br#"{"jsonrpc":"2.0","id":"caller-request","method":"message/stream","params":{}}"#,
+            br#"{"jsonrpc":"2.0","id":"caller-request","method":"SendStreamingMessage","params":{}}"#,
         )))
         .await
         .unwrap();

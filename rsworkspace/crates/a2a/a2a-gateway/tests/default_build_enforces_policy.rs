@@ -27,7 +27,7 @@ const AUDIT_STREAM: &str = "AUDIT";
 const AUDIT_STREAM_SUBJECTS: &str = "platform.v1.audit.>";
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Allow `message/send`; the catch-all denies every other method.
+/// Allow `SendMessage`; the catch-all denies every other method.
 const BUNDLE: &str = r#"
 [[rule]]
 id = "allow-message-send"
@@ -36,7 +36,7 @@ effect = "allow"
 
 [[rule.matches]]
 kind = "agent_method"
-pattern = "message/send"
+pattern = "SendMessage"
 
 [[rule]]
 id = "deny-other-methods"
@@ -119,9 +119,9 @@ async fn next_message(subscriber: &mut async_nats::Subscriber) -> Result<async_n
         .ok_or(FixtureError::SubscriptionClosed)
 }
 
-/// Send `message/send` through the gateway and return the caller-visible reply.
+/// Send `SendMessage` through the gateway and return the caller-visible reply.
 async fn send_allowed(client: async_nats::Client, id: &'static str) -> Result<serde_json::Value, FixtureError> {
-    let reply = client.request(ALLOWED_INGRESS, json_rpc(id, "message/send")).await?;
+    let reply = client.request(ALLOWED_INGRESS, json_rpc(id, "SendMessage")).await?;
     Ok(serde_json::from_slice(&reply.payload)?)
 }
 
@@ -206,7 +206,7 @@ async fn enforce_policy_end_to_end() -> Result<(), FixtureError> {
     assert_eq!(forwarded.subject.as_str(), FORWARDED_SUBJECT);
     let forwarded_body: serde_json::Value = serde_json::from_slice(&forwarded.payload)?;
     assert_eq!(forwarded_body["id"], "allow-1");
-    assert_eq!(forwarded_body["method"], "message/send");
+    assert_eq!(forwarded_body["method"], "SendMessage");
     answer_forwarded(&client, &forwarded).await?;
     let first = first.await??;
     assert_eq!(first["id"], "allow-1");
@@ -214,7 +214,7 @@ async fn enforce_policy_end_to_end() -> Result<(), FixtureError> {
 
     // Denied: JSON-RPC -32803 back to the caller, and an audit event follows.
     let denied = client
-        .request(DENIED_INGRESS, json_rpc("deny-1", "tasks/cancel"))
+        .request(DENIED_INGRESS, json_rpc("deny-1", "CancelTask"))
         .await?;
     let denied: serde_json::Value = serde_json::from_slice(&denied.payload)?;
     assert_eq!(denied["jsonrpc"], "2.0");
@@ -231,7 +231,7 @@ async fn enforce_policy_end_to_end() -> Result<(), FixtureError> {
 
     let audit_event: serde_json::Value = serde_json::from_slice(&next_message(&mut audit).await?.payload)?;
     assert_eq!(audit_event["agent_id"], "planner");
-    assert_eq!(audit_event["method"], "tasks/cancel");
+    assert_eq!(audit_event["method"], "CancelTask");
     assert_eq!(audit_event["req_id"], "deny-1");
     assert_eq!(audit_event["outcome"], "err");
     assert_eq!(audit_event["code"], -32_803);

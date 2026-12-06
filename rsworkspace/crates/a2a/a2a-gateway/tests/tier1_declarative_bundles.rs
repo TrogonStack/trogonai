@@ -93,7 +93,7 @@ fn per_method_allowlist_denies_other_methods() {
 #[test]
 fn per_method_allowlist_deny_emits_policy_denied_response_shape() {
     let gate = RealTier1DeclarativeGate::new(load_reference_bundle("per-method-allowlist.tier1.toml"));
-    let payload = br#"{"jsonrpc":"2.0","id":"1","method":"tasks/cancel","params":{}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"1","method":"CancelTask","params":{}}"#;
     let headers = async_nats::HeaderMap::new();
     let decision = gate.evaluate(&ctx(
         A2aMethod::TasksCancel,

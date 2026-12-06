@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use a2a::jsonrpc::methods;
+
 pub const DEFAULT_A2A_PREFIX: &str = "a2a";
 pub const ENV_A2A_PREFIX: &str = "A2A_PREFIX";
 pub const ENV_A2A_CALLER_JWT: &str = "A2A_CALLER_JWT";
@@ -13,16 +15,16 @@ pub const ENV_CONNECT_TIMEOUT_SECS: &str = "A2A_CONNECT_TIMEOUT_SECS";
 pub const MIN_TIMEOUT_SECS: u64 = 1;
 pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 10;
 
-/// JetStream retention window for task events (replay budget for `tasks/resubscribe`).
+/// JetStream retention window for task events (replay budget for `SubscribeToTask`).
 pub const DEFAULT_STREAM_MAX_AGE: Duration = Duration::from_hours(24);
 
 /// Per-Account override for [`DEFAULT_STREAM_MAX_AGE`] on **`A2A_EVENTS`** provisioning.
 pub const ENV_EVENTS_MAX_AGE_SECS: &str = "A2A_EVENTS_MAX_AGE_SECS";
 
-/// Default timeout for unary methods (message/send unary, tasks/get, etc).
+/// Default timeout for unary methods (SendMessage unary, GetTask, etc).
 pub const DEFAULT_OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Default timeout for streaming task completion (message/stream end-to-terminal-state).
+/// Default timeout for streaming task completion (SendStreamingMessage end-to-terminal-state).
 /// Two hours mirrors `acp-nats::DEFAULT_PROMPT_TIMEOUT`; long-running agent work is normal.
 pub const DEFAULT_TASK_TIMEOUT: Duration = Duration::from_secs(7200);
 
@@ -181,17 +183,17 @@ pub const PUSH_IDEMPOTENCY_JSON_FIELD: &str = "_a2aPushIdempotencyKey";
 
 // -- server::* (per-operation JSON-RPC method names) --
 
-pub(crate) const AGENT_CARD_METHOD: &str = "agent/getAuthenticatedExtendedCard";
-pub(crate) const MESSAGE_SEND_METHOD: &str = "message/send";
-pub(crate) const MESSAGE_STREAM_METHOD: &str = "message/stream";
-pub(crate) const PUSH_DELETE_METHOD: &str = "tasks/pushNotificationConfig/delete";
-pub(crate) const PUSH_GET_METHOD: &str = "tasks/pushNotificationConfig/get";
-pub(crate) const PUSH_LIST_METHOD: &str = "tasks/pushNotificationConfig/list";
-pub(crate) const PUSH_SET_METHOD: &str = "tasks/pushNotificationConfig/set";
-pub(crate) const TASKS_CANCEL_METHOD: &str = "tasks/cancel";
-pub(crate) const TASKS_GET_METHOD: &str = "tasks/get";
-pub(crate) const TASKS_LIST_METHOD: &str = "tasks/list";
-pub(crate) const TASKS_RESUBSCRIBE_METHOD: &str = "tasks/resubscribe";
+pub(crate) const AGENT_CARD_METHOD: &str = methods::GET_EXTENDED_AGENT_CARD;
+pub(crate) const MESSAGE_SEND_METHOD: &str = methods::SEND_MESSAGE;
+pub(crate) const MESSAGE_STREAM_METHOD: &str = methods::SEND_STREAMING_MESSAGE;
+pub(crate) const PUSH_DELETE_METHOD: &str = methods::DELETE_PUSH_CONFIG;
+pub(crate) const PUSH_GET_METHOD: &str = methods::GET_PUSH_CONFIG;
+pub(crate) const PUSH_LIST_METHOD: &str = methods::LIST_PUSH_CONFIGS;
+pub(crate) const PUSH_SET_METHOD: &str = methods::CREATE_PUSH_CONFIG;
+pub(crate) const TASKS_CANCEL_METHOD: &str = methods::CANCEL_TASK;
+pub(crate) const TASKS_GET_METHOD: &str = methods::GET_TASK;
+pub(crate) const TASKS_LIST_METHOD: &str = methods::LIST_TASKS;
+pub(crate) const TASKS_RESUBSCRIBE_METHOD: &str = methods::SUBSCRIBE_TO_TASK;
 
 #[cfg(test)]
 pub const TEST_TASK_TIMEOUT: Duration = Duration::from_secs(5);

@@ -7,7 +7,7 @@
 //! | caller principal (agent)           | `actor`, the agent arm                            |
 //! | caller principal (person)          | `actor`, a human session issued by the tenant     |
 //! | caller principal (service)         | `actor`, unattributed (no service arm exists)     |
-//! | method and agent                   | `gateway_decision.target`, `message/send@agent`   |
+//! | method and agent                   | `gateway_decision.target`, `SendMessage@agent`   |
 //! | deny or allow, always enforced     | `attribution.decision` and the subject terminal   |
 //! | refusing layer                     | `reason_code` and one layer verdict               |
 //! | `rules_fired`                      | rule ids                                          |

@@ -18,6 +18,7 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
+a2a = { workspace = true }
 a2a-auth-callout = { workspace = true }
 a2a-nats = { workspace = true }
 trogon-aauth-verify = { workspace = true, features = ["nats-kv"] }
@@ -42,7 +43,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["fmt", "env-filter"] }
 
 [dev-dependencies]
-a2a = { workspace = true }
 async-nats = { workspace = true, features = ["jetstream", "kv"] }
 futures-util = { workspace = true }
 nkeys = { workspace = true }

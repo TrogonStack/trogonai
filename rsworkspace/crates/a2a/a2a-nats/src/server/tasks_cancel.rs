@@ -26,7 +26,7 @@ pub async fn handle<H, N>(
     }
 
     let Some(reply) = reply_subject else {
-        warn!("tasks/cancel received without reply subject; dropping");
+        warn!("CancelTask received without reply subject; dropping");
         return;
     };
 
@@ -42,7 +42,7 @@ pub async fn handle<H, N>(
         Ok(resp) => encode_success_reply(headers, &resp),
         Err(e) => encode_error_reply(headers, e.code, e.message, None),
     };
-    publish_reply(nats, &reply, encoded, "tasks/cancel reply").await;
+    publish_reply(nats, &reply, encoded, "CancelTask reply").await;
 }
 
 #[cfg(test)]

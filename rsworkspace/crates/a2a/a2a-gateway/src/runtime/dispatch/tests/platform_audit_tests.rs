@@ -312,12 +312,12 @@ async fn a_decision_names_the_json_rpc_method_not_its_subject_terminal() -> Test
     let (sink, _writer) = fixture.enable_memory_audit();
     fixture.dispatch(request("push.set", json!({"taskId": "task-1"}))).await;
     receive(&mut fixture.agents).await?;
-    assert_eq!(target(&only(&sink)), "tasks/pushNotificationConfig/set@bot");
+    assert_eq!(target(&only(&sink)), "CreateTaskPushNotificationConfig@bot");
 
     let (sink, writer) = fixture.enable_memory_audit();
     fixture.dispatch(request("card", json!({}))).await;
     receive(&mut fixture.agents).await?;
     writer.drain_once().await;
-    assert_eq!(target(&only(&sink)), "agent/card@bot");
+    assert_eq!(target(&only(&sink)), "GetExtendedAgentCard@bot");
     Ok(())
 }
