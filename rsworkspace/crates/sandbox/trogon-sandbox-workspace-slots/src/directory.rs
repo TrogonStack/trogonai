@@ -4,13 +4,13 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-use crate::SlotError;
+use crate::{SlotError, constants};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub(crate) struct DirectoryIdentity {
@@ -132,14 +132,8 @@ pub(crate) fn open_lock(path: &Path) -> Result<File, SlotError> {
     Ok(file)
 }
 
-/// A child forked by another thread holds a copy of every open descriptor until it execs, so a
-/// lock that was just released can still look held for that instant. Only a conflict that
-/// outlasts this grace period means a real holder.
-const LOCK_GRACE: Duration = Duration::from_millis(500);
-const LOCK_RETRY: Duration = Duration::from_millis(5);
-
 pub(crate) fn nonblocking_lock(file: &File) -> Result<(), SlotError> {
-    let deadline = Instant::now() + LOCK_GRACE;
+    let deadline = Instant::now() + constants::LOCK_GRACE;
     loop {
         match FileExt::try_lock_exclusive(file) {
             Ok(()) => return Ok(()),
@@ -147,7 +141,7 @@ pub(crate) fn nonblocking_lock(file: &File) -> Result<(), SlotError> {
                 if Instant::now() >= deadline {
                     return Err(SlotError::Busy);
                 }
-                thread::sleep(LOCK_RETRY);
+                thread::sleep(constants::LOCK_RETRY);
             }
             Err(error) => return Err(error.into()),
         }
