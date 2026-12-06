@@ -100,6 +100,9 @@ fn lease_request(agent: &Path, workspace: &Path) -> Result<LeaseRequest, serde_j
     }))
 }
 
+/// Bazel names the worker binary relative to its runfiles root, and the port
+/// bridge starts it from inside the lease's namespaces, so the path is made
+/// absolute here.
 fn worker(root: &Path, agent: PathBuf, forwards: &PortForwardRegistry) -> Result<SubprocessWorker, Box<dyn Error>> {
     Ok(SubprocessWorker::new(WorkerConfig {
         agent_binary_default: agent,
@@ -117,7 +120,9 @@ fn worker(root: &Path, agent: PathBuf, forwards: &PortForwardRegistry) -> Result
         },
     })?
     .with_port_forwards(forwards.clone())
-    .with_port_bridge_binary(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))))
+    .with_port_bridge_binary(std::fs::canonicalize(env!(
+        "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+    ))?))
 }
 
 /// Writes the server script into a workspace directory and returns it.
