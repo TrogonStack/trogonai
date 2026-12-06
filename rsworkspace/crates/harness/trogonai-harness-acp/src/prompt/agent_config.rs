@@ -69,6 +69,7 @@ pub fn build_agent_config<Transport>(
         model_overlay: handles.cfg.prompt_policy.model_prompt_overlay(model).map(str::to_owned),
         explicit_skills_section: sections.explicit_skills_prompt_section,
         turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
+        definition: Some(handles.cfg.prompt_policy.digest()),
     };
     config.advertised_tools_json = sections.gateway_tools_json;
     config.steps = StepBudget::of(settings.agent_step_limit);

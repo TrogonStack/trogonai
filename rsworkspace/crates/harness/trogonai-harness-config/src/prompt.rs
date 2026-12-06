@@ -3,6 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use trogonai_harness_types::{ContentHash, ContentHasher};
+
 mod constants;
 pub use constants::{
     RESPONSE_LANGUAGE_CONTROL, RESPONSE_LANGUAGE_CORRECTION_CONTROL, RESPONSE_LANGUAGE_FAILURE_NOTICE,
@@ -74,6 +76,22 @@ impl PromptPolicy {
     #[must_use]
     pub fn model_prompt_overlay(&self, model: &str) -> Option<&str> {
         self.overlay.as_ref()?.overlay_for(model)
+    }
+
+    /// A digest of the system prompt and turn guidance, which names the
+    /// agent definition a turn ran under.
+    ///
+    /// Each text is length-prefixed, so moving words from one into the other
+    /// changes the digest. The per-model overlay is left out: it belongs to
+    /// the model, not to the definition a host serves.
+    #[must_use]
+    pub fn digest(&self) -> ContentHash {
+        let mut hasher = ContentHasher::new();
+        for text in [&*self.system_prompt, &*self.turn_guidance] {
+            hasher.update(&(text.len() as u64).to_be_bytes());
+            hasher.update(text.as_bytes());
+        }
+        hasher.finish()
     }
 }
 

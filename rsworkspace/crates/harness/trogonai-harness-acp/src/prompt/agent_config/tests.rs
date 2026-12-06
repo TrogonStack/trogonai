@@ -161,3 +161,12 @@ fn no_turn_is_sent_to_earlier_sessions_the_setting_or_the_clients_tools_leave_ou
         build_agent_config(&handles, "gpt", sections(), None).session_history
     );
 }
+
+#[test]
+fn the_preamble_names_the_definition_its_prompt_came_from() {
+    let handles = handles();
+
+    let config = build_agent_config(&handles, "gpt", sections(), None);
+
+    assert_eq!(config.preamble.definition, Some(handles.cfg.prompt_policy.digest()));
+}

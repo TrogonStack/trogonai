@@ -312,6 +312,7 @@ where
             skills_prompt_section: self.ctx.subagent_skills_prompt.clone(),
             explicit_skills_prompt_section: self.ctx.subagent_explicit_skills_prompt.clone(),
             turn_guidance: self.ctx.cfg.prompt_policy.turn_guidance().to_owned(),
+            definition: Some(self.ctx.cfg.prompt_policy.digest()),
             gateway_tools_json: trogonai_harness_gateway::tool_declarations_json(&child_projection.tools),
             custom_tool_guidance: child_projection.guidance,
             context_providers: &[],

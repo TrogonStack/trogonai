@@ -3409,6 +3409,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.permission_rules,
             ctx.permission_mode,
         );
+        // A replaced system prompt is no definition the host served, so the
+        // turn reports no definition digest for it.
+        let replaced = system_prompt_override.is_some();
         let system_prompt = system_prompt_override.unwrap_or_else(|| ctx.cfg.prompt_policy.system_prompt().to_owned());
         let mut tool_guidance = projection.guidance;
         if let Some(notice) = offered.notice(shell_offered) {
@@ -3426,6 +3429,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             trogonai_harness_gateway::tool_declarations_json(&projection.tools),
             startup_workspace.clone(),
         );
+        if replaced {
+            runtime.preamble.definition = None;
+        }
         let stored_contract = ctx
             .writable
             .lock()
@@ -3629,6 +3635,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
             .map(str::to_owned),
         explicit_skills_section: explicit_skills_prompt_section,
         turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
+        definition: Some(ctx.cfg.prompt_policy.digest()),
     };
     config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);

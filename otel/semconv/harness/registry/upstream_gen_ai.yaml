@@ -32,6 +32,11 @@ groups:
         stability: development
         brief: The agent's name.
         examples: ["trogonai"]
+      - id: gen_ai.agent.version
+        type: string
+        stability: development
+        brief: The version of the agent. The harness writes the digest of the agent definition a turn ran under.
+        examples: ["sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"]
       - id: gen_ai.conversation.id
         type: string
         stability: development
