@@ -140,7 +140,8 @@ async fn resolve_when_listening(
     // forward to a closed port resets. Probe errors only mean "not yet".
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
-        if probe_answers(&endpoint).await {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if matches!(tokio::time::timeout(remaining, probe_answers(&endpoint)).await, Ok(true)) {
             return Ok(forwards.resolve(lease, LEASE_PORT).await);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
