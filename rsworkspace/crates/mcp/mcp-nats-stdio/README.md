@@ -5,7 +5,7 @@ messages between stdio and [NATS](https://nats.io), letting local MCP clients
 talk to distributed MCP servers without a direct network connection from the
 client.
 
-For managed NATS infrastructure in production, we recommend <img src="../acp-nats-stdio/assets/synadia-icon.svg" alt="" width="20" align="absmiddle"> <a href="https://synadia.com/?utm_source=trogonai&utm_medium=referral&utm_campaign=trogonai&utm_content=mcp-nats-stdio" rel="noopener">Synadia</a>.
+For managed NATS infrastructure in production, we recommend <img src="../acp-nats-stdio/assets/synadia-icon.svg" alt="Synadia" width="20" align="absmiddle"> <a href="https://synadia.com/?utm_source=trogonai&utm_medium=referral&utm_campaign=trogonai&utm_content=mcp-nats-stdio" rel="noopener">Synadia</a>.
 
 ```mermaid
 graph LR

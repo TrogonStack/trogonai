@@ -4,7 +4,7 @@ Routes [Model Context Protocol](https://modelcontextprotocol.io) (MCP) JSON-RPC
 messages over [NATS](https://nats.io) using the official Rust MCP SDK (`rmcp`)
 model and transport traits.
 
-For managed NATS infrastructure in production, we recommend <img src="../acp-nats-stdio/assets/synadia-icon.svg" alt="" width="20" align="absmiddle"> <a href="https://synadia.com/?utm_source=trogonai&utm_medium=referral&utm_campaign=trogonai&utm_content=mcp-nats" rel="noopener">Synadia</a>.
+For managed NATS infrastructure in production, we recommend <img src="../acp-nats-stdio/assets/synadia-icon.svg" alt="Synadia" width="20" align="absmiddle"> <a href="https://synadia.com/?utm_source=trogonai&utm_medium=referral&utm_campaign=trogonai&utm_content=mcp-nats" rel="noopener">Synadia</a>.
 
 ## When to Use
 
