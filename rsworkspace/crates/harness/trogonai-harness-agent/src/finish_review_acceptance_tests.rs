@@ -6,7 +6,7 @@ use crate::constants::{FINISH_REVIEW_GUIDANCE, FINISH_REVIEW_LIMIT, FINISH_REVIE
 use trogonai_harness_types::{ToolActivityKind, ToolCall, ToolCallId};
 
 /// A step calling `tool` with `arguments`.
-fn tool_step(id: &str, tool: &str, arguments: String) -> ProviderCompletion {
+pub(super) fn tool_step(id: &str, tool: &str, arguments: String) -> ProviderCompletion {
     ProviderCompletion {
         tool_calls: vec![ToolCall::local(
             ToolCallId::new(id).expect("a call id"),

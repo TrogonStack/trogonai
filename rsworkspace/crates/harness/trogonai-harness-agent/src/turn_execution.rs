@@ -1733,7 +1733,7 @@ async fn run_step_loop(
                 )?;
                 state.finish_review.stepped(batch.had_writes());
                 if let Some(notes) = &mut state.project_notes {
-                    notes.stepped(batch.had_writes());
+                    notes.stepped(batch.had_writes(), &answer.tool_calls).await;
                 }
                 if let Some(ended) = stop_for_repeated_validation(
                     &mut state.terminal_validation_retry,
