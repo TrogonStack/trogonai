@@ -25,7 +25,11 @@ fn stream_params() -> serde_json::Value {
 }
 
 fn stream_payload(req_id: &str) -> (async_nats::HeaderMap, Vec<u8>) {
-    wire_request("SendStreamingMessage", RequestId::String(req_id.to_string()), stream_params())
+    wire_request(
+        "SendStreamingMessage",
+        RequestId::String(req_id.to_string()),
+        stream_params(),
+    )
 }
 
 fn stream_payload_numeric_id(req_id: i64) -> (async_nats::HeaderMap, Vec<u8>) {

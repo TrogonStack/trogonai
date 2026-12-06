@@ -56,8 +56,14 @@ pub(super) fn build_app(nats: AdvancedMockNatsClient) -> axum::Router {
     router::build(client)
 }
 
+/// A request that declares the A2A version this adapter speaks, as every v1.0
+/// client must (spec §3.6.1).
+pub(super) fn v1_request() -> axum::http::request::Builder {
+    Request::builder().header(crate::headers::A2A_VERSION_HEADER, crate::headers::DEFAULT_A2A_VERSION)
+}
+
 fn jsonrpc_request(body: &str) -> Request<Body> {
-    Request::builder()
+    v1_request()
         .method("POST")
         .uri("/")
         .header(CONTENT_TYPE, "application/json")
@@ -310,7 +316,7 @@ async fn agent_card_endpoint_returns_json() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("GET")
                 .uri("/.well-known/agent-card.json")
                 .body(Body::empty())
@@ -361,7 +367,7 @@ async fn agent_card_unavailable_returns_503() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("GET")
                 .uri("/.well-known/agent-card.json")
                 .body(Body::empty())

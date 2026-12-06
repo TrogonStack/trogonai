@@ -40,8 +40,12 @@ fn derive_tasks_list_uses_discover() {
 
 #[test]
 fn derive_agent_card_uses_agent_card_resource() {
-    let inputs =
-        Tier1DeriveInputs::from_jsonrpc_params(slug("GetExtendedAgentCard"), "planner", "publisher", &serde_json::json!({}));
+    let inputs = Tier1DeriveInputs::from_jsonrpc_params(
+        slug("GetExtendedAgentCard"),
+        "planner",
+        "publisher",
+        &serde_json::json!({}),
+    );
     let tuple = table().derive(&inputs).expect("derive ok");
     assert_eq!(tuple.resource_type.as_str(), "agent_card");
     assert_eq!(tuple.resource_id.as_str(), "publisher/planner");

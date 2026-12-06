@@ -186,7 +186,7 @@ async fn dispatch_routed<E: ReadEnv>(
     tracing::Span::current().record(ATTR_CALLER_ID, tracing::field::display(&caller));
     let agent_id = ingress.agent_id().clone();
     let method = ingress.method().clone();
-    let method_dots = method.as_dotted_suffix().to_owned();
+    let method_dots = method.as_dotted_suffix();
     let agent_subject = ingress.agent_delivery().to_string();
     let inbound_headers = msg.headers.clone().unwrap_or_default();
     tracing::Span::current().record(ATTR_AGENT_SUBJECT, tracing::field::display(&agent_subject));
@@ -197,7 +197,7 @@ async fn dispatch_routed<E: ReadEnv>(
     let trace_id = Uuid::now_v7().to_string();
     let audit_enabled = gateway_audit_publish_enabled(env);
     let method_name = method.as_str();
-    let _unary_deadline_guard = unary_deadline_for_method(env, method_dots.as_str());
+    let _unary_deadline_guard = unary_deadline_for_method(env, method_dots);
     let site = DecisionSite {
         audit: platform_audit,
         caller: &caller,
@@ -296,7 +296,7 @@ async fn dispatch_routed<E: ReadEnv>(
     let mut _tier1_declarative_audit: Option<String> = None;
     if tier1_declarative.is_enabled()
         && let Some(declarative_ctx) =
-            tier1_declarative_context_from_ingress(method_dots.as_str(), &agent_id, &caller_spicedb, ingress_subject)
+            tier1_declarative_context_from_ingress(method_dots, &agent_id, &caller_spicedb, ingress_subject)
     {
         let decision = tier1_declarative.evaluate(&declarative_ctx);
         _tier1_declarative_audit = Some(tier1_declarative_audit_rule_fired(&decision));
@@ -630,19 +630,14 @@ async fn dispatch_routed<E: ReadEnv>(
     // Anchor the streaming pump before the agent can publish anything: the pump is
     // spawned after the forward and creates its consumer asynchronously, so the
     // start position has to be read from this side of the publish.
-    let events_last_seq = if streaming_ingress_enabled && method_dots.as_str() == MESSAGE_STREAM_METHOD_DOTS {
+    let events_last_seq = if streaming_ingress_enabled && method_dots == MESSAGE_STREAM_METHOD_DOTS {
         events_stream_last_seq(client, &config.a2a_prefix).await
     } else {
         None
     };
 
-    let (rewrites, stream_consumer) = merge_forward_audit_rewrites(
-        &tier3_rewrites,
-        ingress_subject,
-        &agent_subject,
-        &agent_id,
-        method_dots.as_str(),
-    );
+    let (rewrites, stream_consumer) =
+        merge_forward_audit_rewrites(&tier3_rewrites, ingress_subject, &agent_subject, &agent_id, method_dots);
 
     let stream_shutdown = shutdown.child_token();
     let disposition = if reply.as_str().starts_with("_R_.") {
@@ -684,7 +679,7 @@ async fn dispatch_routed<E: ReadEnv>(
             agent_subject.clone().into(),
             reply.clone(),
             request,
-            unary_deadline_for_method(env, method_dots.as_str()).unwrap_or(config.non_unary_relay_timeout.duration()),
+            unary_deadline_for_method(env, method_dots).unwrap_or(config.non_unary_relay_timeout.duration()),
             shutdown.clone(),
             move |outcome| async move {
                 completion_audit.latency_ms = elapsed_ms(started_mono);
@@ -726,7 +721,7 @@ async fn dispatch_routed<E: ReadEnv>(
             client,
             env,
             &agent_subject,
-            method_dots.as_str(),
+            method_dots,
             reply.clone(),
             headers_owned.clone(),
             payload.clone(),
@@ -745,7 +740,7 @@ async fn dispatch_routed<E: ReadEnv>(
                     streaming_ingress_config,
                     streaming_ingress_gate,
                     stream_shutdown,
-                    method_dots.as_str(),
+                    method_dots,
                     &headers_owned,
                     payload.as_ref(),
                     reply.clone(),

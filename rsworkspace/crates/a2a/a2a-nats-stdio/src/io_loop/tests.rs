@@ -112,9 +112,11 @@ async fn io_loop_skips_blank_lines() {
     // Two blank lines, then a real request, then EOF.
     stdin_writer.write_all(b"\n   \n").await.unwrap();
     stdin_writer
-            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"t-blank\",\"tenant\":\"\"}}\n")
-            .await
-            .unwrap();
+        .write_all(
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"t-blank\",\"tenant\":\"\"}}\n",
+        )
+        .await
+        .unwrap();
     drop(stdin_writer);
 
     let _ = run_io_loop(client, stdin_reader, stdout_writer, std::future::pending::<()>()).await;
@@ -199,8 +201,7 @@ async fn io_loop_shutdown_preempts_blocking_dispatch_acquire() {
     let (stdin_reader, mut stdin_writer) = tokio::io::duplex(64 * 1024);
     let (_stdout_reader, stdout_writer) = tokio::io::duplex(64 * 1024);
 
-    let line =
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"never\",\"tenant\":\"\"}}\n";
+    let line = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"never\",\"tenant\":\"\"}}\n";
     for _ in 0..(MAX_INFLIGHT_DISPATCH + 4) {
         stdin_writer.write_all(line).await.unwrap();
     }

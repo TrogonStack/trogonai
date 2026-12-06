@@ -8,8 +8,10 @@ use tower::ServiceExt;
 use trogon_nats::AdvancedMockNatsClient;
 use trogon_nats::jetstream::mocks::{MockJetStreamConsumer, MockJetStreamConsumerFactory};
 
-use super::{build_app, error_response_bytes, response_json, send_message_response_bytes, task_response_bytes};
-use crate::rest::{http_status_for_jsonrpc_code, rest_error_response};
+use super::{
+    build_app, error_response_bytes, response_json, send_message_response_bytes, task_response_bytes, v1_request,
+};
+use crate::rest::rest_error_response;
 use crate::router;
 
 fn success_wire(result: Value) -> (async_nats::HeaderMap, bytes::Bytes) {
@@ -53,11 +55,11 @@ fn task_snapshot_bytes(task_id: &str) -> (async_nats::HeaderMap, bytes::Bytes) {
 }
 
 fn get_request(uri: &str) -> Request<Body> {
-    Request::builder().method("GET").uri(uri).body(Body::empty()).unwrap()
+    v1_request().method("GET").uri(uri).body(Body::empty()).unwrap()
 }
 
 fn post_json_request(uri: &str, body: &str) -> Request<Body> {
-    Request::builder()
+    v1_request()
         .method("POST")
         .uri(uri)
         .header(CONTENT_TYPE, "application/json")
@@ -66,11 +68,7 @@ fn post_json_request(uri: &str, body: &str) -> Request<Body> {
 }
 
 fn delete_request(uri: &str) -> Request<Body> {
-    Request::builder()
-        .method("DELETE")
-        .uri(uri)
-        .body(Body::empty())
-        .unwrap()
+    v1_request().method("DELETE").uri(uri).body(Body::empty()).unwrap()
 }
 
 #[tokio::test]
@@ -100,7 +98,7 @@ async fn rest_get_card_returns_200_and_agent_card() {
     );
 
     let app = build_app(nats);
-    let response = app.oneshot(get_request("/v1/card")).await.unwrap();
+    let response = app.oneshot(get_request("/extendedAgentCard")).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
     let body = response_json(response).await;
@@ -117,11 +115,12 @@ async fn rest_get_card_error_returns_503() {
     );
 
     let app = build_app(nats);
-    let response = app.oneshot(get_request("/v1/card")).await.unwrap();
+    let response = app.oneshot(get_request("/extendedAgentCard")).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = response_json(response).await;
-    assert_eq!(body["error"]["code"], -32050);
+    assert_eq!(body["error"]["code"], 503);
+    assert_eq!(body["error"]["status"], "UNAVAILABLE");
 }
 
 #[tokio::test]
@@ -135,7 +134,7 @@ async fn rest_message_send_returns_200_and_task() {
 
     let app = build_app(nats);
     let body = r#"{"message":{"messageId":"m1","role":"ROLE_USER","parts":[]}}"#;
-    let response = app.oneshot(post_json_request("/v1/message:send", body)).await.unwrap();
+    let response = app.oneshot(post_json_request("/message:send", body)).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
     let resp_body = response_json(response).await;
@@ -153,7 +152,7 @@ async fn rest_message_send_error_returns_error_status() {
 
     let app = build_app(nats);
     let body = r#"{"message":{"messageId":"m1","role":"ROLE_USER","parts":[]}}"#;
-    let response = app.oneshot(post_json_request("/v1/message:send", body)).await.unwrap();
+    let response = app.oneshot(post_json_request("/message:send", body)).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
@@ -181,10 +180,7 @@ async fn rest_message_stream_returns_sse_content_type() {
     let app = router::build(client);
 
     let body = r#"{"message":{"messageId":"m2","role":"ROLE_USER","parts":[]}}"#;
-    let response = app
-        .oneshot(post_json_request("/v1/message:stream", body))
-        .await
-        .unwrap();
+    let response = app.oneshot(post_json_request("/message:stream", body)).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
     let ct = response.headers().get(CONTENT_TYPE).unwrap().to_str().unwrap();
@@ -214,10 +210,7 @@ async fn rest_message_stream_error_returns_error_status() {
     let app = router::build(client);
 
     let body = r#"{"message":{"messageId":"m3","role":"ROLE_USER","parts":[]}}"#;
-    let response = app
-        .oneshot(post_json_request("/v1/message:stream", body))
-        .await
-        .unwrap();
+    let response = app.oneshot(post_json_request("/message:stream", body)).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
@@ -234,7 +227,7 @@ async fn rest_tasks_list_returns_200_and_tasks() {
     );
 
     let app = build_app(nats);
-    let response = app.oneshot(get_request("/v1/tasks")).await.unwrap();
+    let response = app.oneshot(get_request("/tasks")).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
     let body = response_json(response).await;
@@ -254,7 +247,7 @@ async fn rest_tasks_list_with_query_params_returns_200() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(get_request("/v1/tasks?tenant=t1&page_size=10&page_token=abc"))
+        .oneshot(get_request("/tasks?tenant=t1&pageSize=10&pageToken=abc"))
         .await
         .unwrap();
 
@@ -273,7 +266,7 @@ async fn rest_tasks_list_error_returns_error_status() {
     );
 
     let app = build_app(nats);
-    let response = app.oneshot(get_request("/v1/tasks")).await.unwrap();
+    let response = app.oneshot(get_request("/tasks")).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
@@ -288,7 +281,7 @@ async fn rest_tasks_get_returns_200_and_task() {
     );
 
     let app = build_app(nats);
-    let response = app.oneshot(get_request("/v1/tasks/task-rest-1")).await.unwrap();
+    let response = app.oneshot(get_request("/tasks/task-rest-1")).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
     let body = response_json(response).await;
@@ -306,7 +299,7 @@ async fn rest_tasks_get_with_history_length_param_returns_200() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(get_request("/v1/tasks/task-hist-1?historyLength=5"))
+        .oneshot(get_request("/tasks/task-hist-1?historyLength=5"))
         .await
         .unwrap();
 
@@ -325,11 +318,12 @@ async fn rest_tasks_get_not_found_returns_404() {
     );
 
     let app = build_app(nats);
-    let response = app.oneshot(get_request("/v1/tasks/missing-task")).await.unwrap();
+    let response = app.oneshot(get_request("/tasks/missing-task")).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let body = response_json(response).await;
-    assert_eq!(body["error"]["code"], -32001);
+    assert_eq!(body["error"]["code"], 404);
+    assert_eq!(body["error"]["details"][0]["reason"], "TASK_NOT_FOUND");
 }
 
 #[tokio::test]
@@ -343,7 +337,7 @@ async fn rest_tasks_cancel_returns_200_and_task() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(post_json_request("/v1/tasks/task-cancel-1/cancel", "{}"))
+        .oneshot(post_json_request("/tasks/task-cancel-1:cancel", "{}"))
         .await
         .unwrap();
 
@@ -363,7 +357,7 @@ async fn rest_tasks_cancel_via_slash_path_returns_200() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(post_json_request("/v1/tasks/task-slash-c/cancel", "{}"))
+        .oneshot(post_json_request("/tasks/task-slash-c/cancel", "{}"))
         .await
         .unwrap();
 
@@ -373,7 +367,7 @@ async fn rest_tasks_cancel_via_slash_path_returns_200() {
 }
 
 #[tokio::test]
-async fn rest_tasks_cancel_not_cancelable_returns_409() {
+async fn rest_tasks_cancel_not_cancelable_returns_400() {
     let nats = AdvancedMockNatsClient::new();
     respond(
         &nats,
@@ -383,11 +377,11 @@ async fn rest_tasks_cancel_not_cancelable_returns_409() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(post_json_request("/v1/tasks/some-task/cancel", "{}"))
+        .oneshot(post_json_request("/tasks/some-task/cancel", "{}"))
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -400,8 +394,9 @@ async fn rest_tasks_subscribe_returns_sse_content_type() {
     );
 
     let js = MockJetStreamConsumerFactory::new();
-    let (consumer, _tx) = MockJetStreamConsumer::new();
+    let (consumer, tx) = MockJetStreamConsumer::new();
     js.add_consumer(consumer);
+    drop(tx);
 
     let client = A2aClient::new(
         super::test_config(),
@@ -413,13 +408,25 @@ async fn rest_tasks_subscribe_returns_sse_content_type() {
     let app = router::build(client);
 
     let response = app
-        .oneshot(get_request("/v1/tasks/task-sub-1/subscribe"))
+        .oneshot(post_json_request("/tasks/task-sub-1:subscribe", "{}"))
         .await
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
     let ct = response.headers().get(CONTENT_TYPE).unwrap().to_str().unwrap();
     assert!(ct.starts_with("text/event-stream"), "expected SSE, got {ct}");
+
+    // §11.7: an HTTP+JSON stream carries bare StreamResponse objects, not
+    // JSON-RPC envelopes; the snapshot names its `task` variant.
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let first = text
+        .lines()
+        .find_map(|line| line.strip_prefix("data:"))
+        .expect("one data frame");
+    let frame: Value = serde_json::from_str(first.trim()).unwrap();
+    assert_eq!(frame["task"]["id"], "task-sub-1", "{frame}");
+    assert!(frame.get("jsonrpc").is_none(), "{frame}");
 }
 
 #[tokio::test]
@@ -445,7 +452,7 @@ async fn rest_tasks_subscribe_via_slash_path_returns_sse() {
     let app = router::build(client);
 
     let response = app
-        .oneshot(get_request("/v1/tasks/task-slash-sub/subscribe"))
+        .oneshot(post_json_request("/tasks/task-slash-sub/subscribe", "{}"))
         .await
         .unwrap();
 
@@ -477,7 +484,7 @@ async fn rest_tasks_subscribe_error_returns_error_status() {
     let app = router::build(client);
 
     let response = app
-        .oneshot(get_request("/v1/tasks/missing-task/subscribe"))
+        .oneshot(post_json_request("/tasks/missing-task/subscribe", "{}"))
         .await
         .unwrap();
 
@@ -499,13 +506,13 @@ async fn rest_tasks_subscribe_invalid_task_id_returns_400() {
     let app = router::build(client);
 
     let response = app
-        .oneshot(get_request("/v1/tasks/invalid.task.id/subscribe"))
+        .oneshot(post_json_request("/tasks/invalid.task.id/subscribe", "{}"))
         .await
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body = response_json(response).await;
-    assert_eq!(body["error"]["code"], -32602);
+    assert_eq!(body["error"]["status"], "INVALID_ARGUMENT");
 }
 
 #[tokio::test]
@@ -520,7 +527,7 @@ async fn rest_push_set_returns_200_and_config() {
     let app = build_app(nats);
     let body = r#"{"url":"https://example.com/webhook"}"#;
     let response = app
-        .oneshot(post_json_request("/v1/tasks/task-push-1/pushNotificationConfigs", body))
+        .oneshot(post_json_request("/tasks/task-push-1/pushNotificationConfigs", body))
         .await
         .unwrap();
 
@@ -536,17 +543,17 @@ async fn rest_push_set_body_task_id_mismatch_returns_400() {
     let app = build_app(nats);
     let body = r#"{"taskId":"wrong-task","url":"https://example.com/webhook"}"#;
     let response = app
-        .oneshot(post_json_request("/v1/tasks/task-push-2/pushNotificationConfigs", body))
+        .oneshot(post_json_request("/tasks/task-push-2/pushNotificationConfigs", body))
         .await
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let resp_body = response_json(response).await;
-    assert_eq!(resp_body["error"]["code"], -32602);
+    assert_eq!(resp_body["error"]["status"], "INVALID_ARGUMENT");
 }
 
 #[tokio::test]
-async fn rest_push_set_error_returns_501() {
+async fn rest_push_set_error_returns_400() {
     let nats = AdvancedMockNatsClient::new();
     respond(
         &nats,
@@ -557,11 +564,11 @@ async fn rest_push_set_error_returns_501() {
     let app = build_app(nats);
     let body = r#"{"url":"https://example.com/webhook"}"#;
     let response = app
-        .oneshot(post_json_request("/v1/tasks/task-err/pushNotificationConfigs", body))
+        .oneshot(post_json_request("/tasks/task-err/pushNotificationConfigs", body))
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -575,7 +582,7 @@ async fn rest_push_list_returns_200_and_empty_configs() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(get_request("/v1/tasks/task-list-1/pushNotificationConfigs"))
+        .oneshot(get_request("/tasks/task-list-1/pushNotificationConfigs"))
         .await
         .unwrap();
 
@@ -595,11 +602,11 @@ async fn rest_push_list_error_returns_error_status() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(get_request("/v1/tasks/task-list-err/pushNotificationConfigs"))
+        .oneshot(get_request("/tasks/task-list-err/pushNotificationConfigs"))
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -613,7 +620,7 @@ async fn rest_push_get_returns_200_and_config() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(get_request("/v1/tasks/task-pg-1/pushNotificationConfigs/cfg-get-1"))
+        .oneshot(get_request("/tasks/task-pg-1/pushNotificationConfigs/cfg-get-1"))
         .await
         .unwrap();
 
@@ -633,7 +640,7 @@ async fn rest_push_get_not_found_returns_404() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(get_request("/v1/tasks/task-pg-err/pushNotificationConfigs/missing-cfg"))
+        .oneshot(get_request("/tasks/task-pg-err/pushNotificationConfigs/missing-cfg"))
         .await
         .unwrap();
 
@@ -652,7 +659,7 @@ async fn rest_push_delete_returns_204() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(delete_request("/v1/tasks/task-del-1/pushNotificationConfigs/cfg-del-1"))
+        .oneshot(delete_request("/tasks/task-del-1/pushNotificationConfigs/cfg-del-1"))
         .await
         .unwrap();
 
@@ -671,28 +678,12 @@ async fn rest_push_delete_error_returns_error_status() {
     let app = build_app(nats);
     let response = app
         .oneshot(delete_request(
-            "/v1/tasks/task-del-err/pushNotificationConfigs/cfg-del-err",
+            "/tasks/task-del-err/pushNotificationConfigs/cfg-del-err",
         ))
         .await
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-}
-
-#[test]
-fn http_status_for_all_known_jsonrpc_codes() {
-    assert_eq!(http_status_for_jsonrpc_code(-32001), StatusCode::NOT_FOUND);
-    assert_eq!(http_status_for_jsonrpc_code(-32002), StatusCode::CONFLICT);
-    assert_eq!(http_status_for_jsonrpc_code(-32003), StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(http_status_for_jsonrpc_code(-32004), StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(http_status_for_jsonrpc_code(-32005), StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    assert_eq!(http_status_for_jsonrpc_code(-32006), StatusCode::BAD_GATEWAY);
-    assert_eq!(http_status_for_jsonrpc_code(-32007), StatusCode::NOT_FOUND);
-    assert_eq!(http_status_for_jsonrpc_code(-32008), StatusCode::BAD_REQUEST);
-    assert_eq!(http_status_for_jsonrpc_code(-32009), StatusCode::BAD_REQUEST);
-    assert_eq!(http_status_for_jsonrpc_code(-32050), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(http_status_for_jsonrpc_code(-32603), StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(http_status_for_jsonrpc_code(0), StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]
@@ -701,7 +692,21 @@ async fn rest_error_response_formats_json_body() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["error"]["code"], -32001);
+    assert_eq!(
+        body,
+        json!({
+            "error": {
+                "code": 404,
+                "status": "NOT_FOUND",
+                "message": ClientError::TaskNotFound.to_string(),
+                "details": [{
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": "TASK_NOT_FOUND",
+                    "domain": "a2a-protocol.org",
+                }],
+            }
+        })
+    );
 }
 
 #[tokio::test]
@@ -731,7 +736,7 @@ async fn router_rewrite_does_not_rewrite_unrelated_paths() {
     );
 
     let app = build_app(nats);
-    let response = app.oneshot(get_request("/v1/card")).await.unwrap();
+    let response = app.oneshot(get_request("/extendedAgentCard")).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 }
 
@@ -746,7 +751,7 @@ async fn router_cancel_with_query_param_returns_200() {
 
     let app = build_app(nats);
     let response = app
-        .oneshot(post_json_request("/v1/tasks/task-qp/cancel?tenant=t1", "{}"))
+        .oneshot(post_json_request("/tasks/task-qp/cancel?tenant=t1", "{}"))
         .await
         .unwrap();
 
@@ -760,7 +765,7 @@ async fn jsonrpc_invalid_version_returns_invalid_request_error() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -801,7 +806,7 @@ async fn jsonrpc_tasks_resubscribe_returns_sse() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -842,7 +847,7 @@ async fn jsonrpc_tasks_resubscribe_with_metadata_last_event_id() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -875,7 +880,7 @@ async fn jsonrpc_tasks_resubscribe_bad_task_id_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -916,7 +921,7 @@ async fn jsonrpc_tasks_resubscribe_error_returns_error() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -945,7 +950,7 @@ async fn jsonrpc_push_notification_config_get_returns_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -974,7 +979,7 @@ async fn jsonrpc_push_notification_config_list_returns_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1004,7 +1009,7 @@ async fn jsonrpc_push_notification_config_delete_returns_null_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1050,7 +1055,7 @@ async fn jsonrpc_agent_get_authenticated_extended_card_returns_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1074,7 +1079,7 @@ async fn jsonrpc_message_send_invalid_params_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1107,7 +1112,7 @@ async fn jsonrpc_message_stream_invalid_params_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1148,7 +1153,7 @@ async fn jsonrpc_message_stream_error_returns_jsonrpc_error() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1172,7 +1177,7 @@ async fn jsonrpc_tasks_get_invalid_params_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1201,7 +1206,7 @@ async fn jsonrpc_tasks_cancel_error_returns_error() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1225,7 +1230,7 @@ async fn jsonrpc_tasks_list_invalid_params_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1254,7 +1259,7 @@ async fn jsonrpc_tasks_list_error_returns_error() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1278,7 +1283,7 @@ async fn jsonrpc_push_set_invalid_params_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1302,7 +1307,7 @@ async fn jsonrpc_push_get_invalid_params_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1326,7 +1331,7 @@ async fn jsonrpc_push_list_invalid_params_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1350,7 +1355,7 @@ async fn jsonrpc_push_delete_invalid_params_returns_invalid_params() {
 
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1379,7 +1384,7 @@ async fn jsonrpc_push_delete_error_returns_jsonrpc_error() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1408,7 +1413,7 @@ async fn jsonrpc_push_get_error_returns_jsonrpc_error() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1437,7 +1442,7 @@ async fn jsonrpc_push_list_error_returns_jsonrpc_error() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1466,7 +1471,7 @@ async fn jsonrpc_agent_card_error_returns_jsonrpc_error() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1495,7 +1500,7 @@ async fn jsonrpc_push_set_error_returns_jsonrpc_error_result() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("POST")
                 .uri("/")
                 .header(CONTENT_TYPE, "application/json")
@@ -1524,7 +1529,7 @@ async fn well_known_agent_card_error_returns_proper_status() {
     let app = build_app(nats);
     let response = app
         .oneshot(
-            Request::builder()
+            v1_request()
                 .method("GET")
                 .uri("/.well-known/agent-card.json")
                 .body(Body::empty())
@@ -1533,8 +1538,8 @@ async fn well_known_agent_card_error_returns_proper_status() {
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["error"]["code"], -32006);
+    assert_eq!(body["error"]["details"][0]["reason"], "INVALID_AGENT_RESPONSE");
 }

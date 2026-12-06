@@ -21,7 +21,7 @@ use trogon_nats::RequestClient;
 use trogon_nats::jetstream::{JetStreamCreateConsumer, JetStreamGetStream, JsAck, JsMessageOf, JsMessageRef};
 
 use crate::sse::{client_error_to_jsonrpc_code, typed_event_stream_to_sse};
-use crate::wire::{self, InboundRequest, RestError};
+use crate::wire::{self, InboundRequest};
 
 pub async fn handle_jsonrpc<N, J>(
     State(client): State<Arc<A2aClient<N, J>>>,
@@ -234,13 +234,9 @@ where
     match client.agent_card().await {
         Ok(card) => Json(card).into_response(),
         Err(e) => {
-            // Share the REST status mapping so the well-known card and
-            // /v1/card return the same HTTP status + JSON shape for the same
-            // ClientError (extended card not configured → 404, invalid agent
-            // response → 502, etc.) instead of bucketing everything as 500.
-            let (code, message) = client_error_to_jsonrpc_code(&e);
-            let status = crate::rest::http_status_for_jsonrpc_code(code);
-            (status, Json(RestError::new(code, message))).into_response()
+            // The well-known card fails the way the REST routes do, so a
+            // client reads one error shape whichever card URL it asked.
+            crate::rest::rest_error_response(&e)
         }
     }
 }

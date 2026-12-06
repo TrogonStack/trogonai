@@ -224,6 +224,7 @@ async fn reqwest_poster_returns_success_body() {
     let server = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .and(wiremock::matchers::path("/jsonrpc"))
+        .and(wiremock::matchers::header("A2A-Version", "1.0"))
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(r#"{"ok":true}"#, "application/json"))
         .mount(&server)
         .await;

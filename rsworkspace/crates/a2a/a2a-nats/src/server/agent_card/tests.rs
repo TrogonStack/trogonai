@@ -90,11 +90,7 @@ async fn request_without_params_still_calls_handler() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     handler.lock().unwrap().agent_card_result = Some(Ok(minimal_valid_card("default-agent")));
-    let (headers, payload) = wire_request(
-        "GetExtendedAgentCard",
-        RequestId::Number(1),
-        serde_json::Value::Null,
-    );
+    let (headers, payload) = wire_request("GetExtendedAgentCard", RequestId::Number(1), serde_json::Value::Null);
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     let body = parse_published_response(&nats, 0);
     assert!(body.get("result").is_some());
@@ -131,11 +127,7 @@ async fn malformed_json_still_publishes_parse_error_with_null_id() {
 async fn id_present_but_undecodable_still_publishes_error() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
-    let (headers, payload) = wire_request(
-        "GetExtendedAgentCard",
-        RequestId::Number(5),
-        serde_json::Value::Null,
-    );
+    let (headers, payload) = wire_request("GetExtendedAgentCard", RequestId::Number(5), serde_json::Value::Null);
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     assert!(!nats.published_payloads().is_empty());
 }

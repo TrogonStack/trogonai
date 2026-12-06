@@ -213,9 +213,7 @@ async fn enforce_policy_end_to_end() -> Result<(), FixtureError> {
     assert_eq!(first["result"]["handled_by"], "fake-agent");
 
     // Denied: JSON-RPC -32803 back to the caller, and an audit event follows.
-    let denied = client
-        .request(DENIED_INGRESS, json_rpc("deny-1", "CancelTask"))
-        .await?;
+    let denied = client.request(DENIED_INGRESS, json_rpc("deny-1", "CancelTask")).await?;
     let denied: serde_json::Value = serde_json::from_slice(&denied.payload)?;
     assert_eq!(denied["jsonrpc"], "2.0");
     assert_eq!(denied["id"], "deny-1");

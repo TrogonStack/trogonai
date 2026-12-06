@@ -247,14 +247,7 @@ fn the_gateways_trace_id_and_the_request_id_correlate_the_record() {
 fn a_trace_id_or_request_id_a_record_cannot_carry_is_left_off() {
     let caller = person("alice");
     let agent = agent();
-    let mut event = event(
-        &caller,
-        &agent,
-        "SendMessage",
-        ReadOnly::Undeclared,
-        &[],
-        allowed(None),
-    );
+    let mut event = event(&caller, &agent, "SendMessage", ReadOnly::Undeclared, &[], allowed(None));
     event.trace_id = "not-a-uuid";
     event.request_id = Some("has space");
     let record = build(&event);

@@ -287,13 +287,7 @@ async fn agent_card_success() {
     .unwrap();
     nats.set_response_wire("a2a.v1.agents.bot.person.alice.card", encoded.headers, encoded.body);
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
-    let frame = dispatch(
-        &client,
-        RequestId::Number(6),
-        "GetExtendedAgentCard",
-        json!({}),
-    )
-    .await;
+    let frame = dispatch(&client, RequestId::Number(6), "GetExtendedAgentCard", json!({})).await;
     assert!(matches!(frame, OutboundFrame::RawBody(_)));
 }
 
@@ -526,13 +520,7 @@ async fn transport_error_falls_back_to_internal_code() {
     let nats = AdvancedMockNatsClient::new();
     nats.fail_next_request();
     let client = make_client(nats, MockJetStreamConsumerFactory::new());
-    let frame = dispatch(
-        &client,
-        RequestId::Number(99),
-        "GetTask",
-        json!({"id":"t","tenant":""}),
-    )
-    .await;
+    let frame = dispatch(&client, RequestId::Number(99), "GetTask", json!({"id":"t","tenant":""})).await;
     assert_err_code(frame, -32603);
 }
 
@@ -573,11 +561,7 @@ async fn agent_error_routes_to_outbound_error_for_every_typed_method() {
             "DeleteTaskPushNotificationConfig",
             json!({"taskId":"t1","id":"c"}),
         ),
-        (
-            "a2a.v1.agents.bot.person.alice.card",
-            "GetExtendedAgentCard",
-            json!({}),
-        ),
+        ("a2a.v1.agents.bot.person.alice.card", "GetExtendedAgentCard", json!({})),
     ];
     for (subject, method, params) in cases {
         let nats = AdvancedMockNatsClient::new();

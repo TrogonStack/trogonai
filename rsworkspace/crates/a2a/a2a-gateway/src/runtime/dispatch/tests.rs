@@ -495,11 +495,7 @@ async fn tier3_rewrites_forwarded_payload_and_records_redaction_with_route() -> 
     assert!(!serde_json::to_string(&audit)?.contains("confidential"));
     diagnostics.assert_event(
         "gateway tier-3 redaction applied before forward",
-        &[
-            ("caller_id", "person.alice"),
-            ("method", "SendMessage"),
-            ("count", "1"),
-        ],
+        &[("caller_id", "person.alice"), ("method", "SendMessage"), ("count", "1")],
     );
     Ok(())
 }

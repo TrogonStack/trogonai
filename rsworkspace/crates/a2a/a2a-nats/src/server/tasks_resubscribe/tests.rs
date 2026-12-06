@@ -75,11 +75,7 @@ async fn missing_params_returns_invalid_params_error() {
 async fn invalid_params_shape_returns_invalid_params_code() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
-    let (headers, payload) = wire_request(
-        "SubscribeToTask",
-        RequestId::Number(6),
-        serde_json::json!({ "id": 42 }),
-    );
+    let (headers, payload) = wire_request("SubscribeToTask", RequestId::Number(6), serde_json::json!({ "id": 42 }));
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;
     let body = parse_published_response(&nats, 0);
     assert_eq!(body["error"]["code"], -32602);

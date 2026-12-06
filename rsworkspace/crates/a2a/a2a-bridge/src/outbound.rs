@@ -111,6 +111,9 @@ impl JsonHttpPost for ReqwestJsonHttpPoster {
             .client
             .post(url)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
+            // A v1.0 client names its version on every request (spec §3.6.1);
+            // without it the agent must read the call as 0.3.
+            .header(a2a::SVC_PARAM_VERSION, a2a::VERSION)
             .body(body.to_vec())
             .send()
             .await

@@ -132,9 +132,14 @@ fn gateway_reply_is_jsonrpc_error_detects_error_envelope() {
 fn sse_plan_builds_message_stream_and_resubscribe_plans() {
     let stream_body = json!({"method": "SendStreamingMessage", "params": {}});
     let bootstrap = bootstrap_task("task-7");
-    let plan = sse_plan("SendStreamingMessage", &stream_body, &bootstrap, &ReqId::from_header("req-9"))
-        .unwrap()
-        .expect("a task means a consumer");
+    let plan = sse_plan(
+        "SendStreamingMessage",
+        &stream_body,
+        &bootstrap,
+        &ReqId::from_header("req-9"),
+    )
+    .unwrap()
+    .expect("a task means a consumer");
     match plan {
         SseConsumePlan::MessageStreamBootstrap { task_id, req_id } => {
             assert_eq!(task_id.as_str(), "task-7");
@@ -396,8 +401,9 @@ async fn handle_jsonrpc_rejects_a_streaming_request_without_a_usable_id() {
     for id in [json!(null), json!({})] {
         let publisher = Arc::new(RecordingInboundPublisher::new());
         let state = test_state(publisher.clone());
-        let body =
-            Bytes::from(json!({ "jsonrpc": "2.0", "id": id, "method": "SendStreamingMessage", "params": {} }).to_string());
+        let body = Bytes::from(
+            json!({ "jsonrpc": "2.0", "id": id, "method": "SendStreamingMessage", "params": {} }).to_string(),
+        );
         let err = handle_jsonrpc(post(caller_headers("planner", None), body), &state)
             .await
             .unwrap_err();
@@ -539,7 +545,8 @@ async fn a_json_object_that_answers_nothing_leaves_as_an_error_frame() {
         Box::pin(stream::iter(vec![
             Ok(Bytes::from(serde_json::to_vec(&json!({})).unwrap())),
             Ok(Bytes::from(
-                serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{}})).unwrap(),
+                serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{}}))
+                    .unwrap(),
             )),
         ])),
         json!("corr-1"),
