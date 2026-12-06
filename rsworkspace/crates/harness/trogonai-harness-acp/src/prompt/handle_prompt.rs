@@ -975,6 +975,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             (connection.context_enabled, connection.host_instructions.clone())
         };
 
+        crate::prompt::session_history::read_earlier_sessions(&handles).await;
         let active_tools =
             match crate::prompt::host_tools::ActiveToolSet::for_turn(&handles, Some(&handles.subagent_provider)) {
                 Ok(active_tools) => active_tools,

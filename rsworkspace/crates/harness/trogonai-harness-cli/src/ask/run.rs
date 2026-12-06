@@ -1062,6 +1062,10 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
     pub(crate) project_notes: bool,
+    /// Whether the agent searches the transcripts of the project's earlier sessions.
+    pub(crate) session_history: bool,
+    /// How many earlier sessions the search tool was given, once it is registered.
+    pub(crate) session_history_earlier: Option<usize>,
     pub(crate) max_tool_result_bytes: usize,
     pub(crate) context_limits: context_limits::Limits,
     pub(crate) fast_mode: bool,
@@ -1304,6 +1308,8 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
             project_notes: false,
+            session_history: false,
+            session_history_earlier: None,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
             fast_mode: false,
@@ -2969,6 +2975,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.running_subagent_limit = startup.running_subagent_limit;
         ctx.subagent_worktrees = startup.subagent_worktrees;
         ctx.project_notes = startup.project_notes;
+        ctx.session_history = startup.session_history;
         ctx.max_tool_result_bytes = startup.max_tool_result_bytes.max_bytes;
         ctx.context_limits = startup.context_limits;
         ctx.context_limits.apply_command_line(&ctx.cfg.context_limit_overrides);
@@ -3639,6 +3646,12 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
             ctx.deps.host.file_system(),
             workspace_root.as_path(),
         )
+    });
+    // A `--tools` list can take the search away again, and a note sending the
+    // agent to a tool it does not have would cost it a call every turn.
+    config.session_history = ctx.session_history_earlier.filter(|_| {
+        trogonai_harness_types::ToolName::new("search_session_history")
+            .is_ok_and(|name| ctx.deps.tool_registry.get(&name).is_some())
     });
     config.workspace_root = Some(workspace_root.clone());
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));

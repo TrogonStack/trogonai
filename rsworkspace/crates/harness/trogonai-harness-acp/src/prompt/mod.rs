@@ -39,6 +39,7 @@ pub mod reasoning;
 pub mod recovery_checkpoint;
 pub mod runtime_deps;
 mod session_event;
+pub mod session_history;
 pub mod skill_call;
 pub mod subagent_child;
 pub mod subagent_host;

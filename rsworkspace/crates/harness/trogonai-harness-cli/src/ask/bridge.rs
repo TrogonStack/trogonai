@@ -819,6 +819,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         self.register_shell_tool(Some(sessions_root)).await;
         self.register_mcp_catalog_tools();
         self.register_task_contract_tool();
+        self.register_session_history_tool().await;
         self.remember_tool_session_id_from_writable();
         super::subagent_host::recover_managed_children_after_parent_open(self)
             .await
@@ -884,6 +885,41 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
                 "trogonai-agent ask: the task_contract tool was not registered: {error}\n"
             ));
         }
+    }
+
+    /// Offers the transcripts of the project's earlier sessions to search, when
+    /// the `session_history` setting asks for it.
+    ///
+    /// They are read once here: an earlier session does not change while this
+    /// one runs. How many there were is kept for the note each turn opens with.
+    pub(crate) async fn register_session_history_tool(&mut self) {
+        if !self.session_history {
+            return;
+        }
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let current = self
+            .writable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|writable| writable.active_id().clone());
+        let transcripts = trogonai_harness_session::project_transcripts::earlier_transcripts(
+            &store,
+            &self.session_host(),
+            current.as_ref(),
+        )
+        .await;
+        let earlier = transcripts.len();
+        let tool = trogonai_harness_tools::SessionHistoryTool::new(transcripts);
+        if let Err(error) = self.deps.tool_registry.register(Arc::new(tool)) {
+            let _ = self.write_stderr(&format!(
+                "trogonai-agent ask: the search_session_history tool was not registered: {error}\n"
+            ));
+            return;
+        }
+        self.session_history_earlier = Some(earlier);
     }
 
     /// Registers the `shell` tool on the headless path.

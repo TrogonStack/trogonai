@@ -122,3 +122,42 @@ fn the_cancel_token_reads_the_sessions_own_flag() {
         "the runtime has to hear the same cancellation the session does"
     );
 }
+
+fn read_two_earlier_sessions(handles: &PromptHandles<trogonai_harness_host::memory::OfflineTransport>) {
+    let transcript = |id: &str| trogonai_harness_session::project_transcripts::ProjectTranscript {
+        id: trogonai_harness_types::SessionId::new(id).expect("a session name"),
+        created_at: trogonai_harness_types::UnixMillis::new(1),
+        turns: Vec::new(),
+    };
+    *handles.session.earlier_sessions.borrow_mut() = Some(vec![transcript("a"), transcript("b")].into());
+}
+
+#[test]
+fn a_session_that_searches_earlier_ones_tells_each_turn_how_many_there_are() {
+    let handles = handles();
+    read_two_earlier_sessions(&handles);
+    handles.connection.borrow_mut().session_history = true;
+
+    assert_eq!(
+        Some(2),
+        build_agent_config(&handles, "gpt", sections(), None).session_history
+    );
+}
+
+#[test]
+fn no_turn_is_sent_to_earlier_sessions_the_setting_or_the_clients_tools_leave_out() {
+    let handles = handles();
+    read_two_earlier_sessions(&handles);
+
+    assert_eq!(
+        None,
+        build_agent_config(&handles, "gpt", sections(), None).session_history
+    );
+
+    handles.connection.borrow_mut().session_history = true;
+    handles.connection.borrow_mut().host_tools_manifest = Some(serde_json::json!({"tools": []}));
+    assert_eq!(
+        None,
+        build_agent_config(&handles, "gpt", sections(), None).session_history
+    );
+}

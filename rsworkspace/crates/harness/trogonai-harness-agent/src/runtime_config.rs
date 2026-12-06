@@ -258,6 +258,10 @@ pub struct RuntimeConfig {
     /// turn is shown them and asked to update them before a turn that changed
     /// files ends.
     pub project_notes: Option<crate::project_notes::ProjectNotes>,
+    /// How many of the project's earlier sessions the agent can search, when
+    /// it searches them: each turn is told to before it starts and to check
+    /// its work against what the user said there.
+    pub session_history: Option<usize>,
     /// The project, when the run has one.
     pub workspace_root: Option<WorkspaceRoot>,
     /// The directories this run may reach, when the run is scoped.
@@ -293,6 +297,7 @@ impl RuntimeConfig {
             review_enabled: false,
             finish_review: false,
             project_notes: None,
+            session_history: None,
             workspace_root: None,
             access_scope: None,
             authority: RootAuthority::root(),

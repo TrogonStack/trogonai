@@ -96,6 +96,11 @@ impl ActiveToolSet {
                 registry.register(search).map_err(|_| ParseError::InvalidHostTool)?;
                 registry.register(select).map_err(|_| ParseError::InvalidHostTool)?;
             }
+            if let Some(earlier) = crate::prompt::session_history::offered(handles) {
+                registry
+                    .register(Arc::new(trogonai_harness_tools::SessionHistoryTool::new(earlier)))
+                    .map_err(|_| ParseError::InvalidHostTool)?;
+            }
             // Code mode reaches MCP through the session's own runtime or its
             // broker alike, and the session's language servers through `lsp`.
             // Advertised only when the host has a script sandbox, because the

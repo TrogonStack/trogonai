@@ -1298,6 +1298,8 @@ pub struct Connection {
     pub subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
     pub project_notes: bool,
+    /// Whether the agent searches the transcripts of the project's earlier sessions.
+    pub session_history: bool,
     /// How much of a tool's result the model is shown.
     pub max_tool_result_bytes: OutputLimit,
     /// How much context the model is given.
@@ -1396,6 +1398,7 @@ impl Connection {
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
             project_notes: false,
+            session_history: false,
             max_tool_result_bytes: OutputLimit::DEFAULT,
             context_limits: Limits::default(),
             fast_mode: false,
@@ -2269,6 +2272,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         connection.running_subagent_limit = startup.running_subagent_limit;
         connection.subagent_worktrees = startup.subagent_worktrees;
         connection.project_notes = startup.project_notes;
+        connection.session_history = startup.session_history;
         connection.max_tool_result_bytes = startup.max_tool_result_bytes;
         connection.context_limits = startup.context_limits;
         connection
