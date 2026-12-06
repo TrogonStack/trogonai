@@ -27,6 +27,7 @@ async fn exports_registry_counters_with_only_closed_attributes() {
     let mut observed = BTreeMap::<String, Vec<Vec<(String, String)>>>::new();
     for resource in exporter.get_finished_metrics().unwrap() {
         for scope in resource.scope_metrics() {
+            assert_eq!(scope.scope().name(), "trogonai-board");
             for metric in scope.metrics() {
                 let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
                     panic!("expected a counter");

@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+#MISE description="Validate Board Helm manifests and deployment configuration boundaries"
+set -euo pipefail
+
+cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+chart="$(pwd)/devops/helm/charts/trogonai-board"
+values="${chart}/ci/render-values.yaml"
+work="$(mktemp -d "${TMPDIR:-/tmp}/board-deployment.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+
+helm lint --strict "${chart}" -f "${values}"
+helm template ci "${chart}" -f "${values}" > "${work}/default.yaml"
+kubeconform -strict -summary "${work}/default.yaml"
+
+assert_manifest() {
+  yq eval --exit-status "$1" "$2" >/dev/null
+}
+
+assert_manifest '
+  select(.kind == "Deployment") | (
+  .metadata.name == "ci-trogonai-board" and
+  .metadata.labels["app.kubernetes.io/name"] == "trogonai-board" and
+  .spec.selector.matchLabels["app.kubernetes.io/name"] == "trogonai-board" and
+  .spec.template.metadata.labels["app.kubernetes.io/name"] == "trogonai-board" and
+  .spec.template.spec.containers[0].name == "trogonai-board")
+' "${work}/default.yaml"
+
+assert_manifest '
+  select(.kind == "Deployment") | .spec | (
+  .replicas == 1 and .strategy.type == "Recreate" and
+  .template.spec.automountServiceAccountToken == false and
+  .template.spec.securityContext.runAsNonRoot == true and
+  .template.spec.securityContext.runAsUser == 65532 and
+  .template.spec.securityContext.fsGroup == 65532 and
+  .template.spec.securityContext.seccompProfile.type == "RuntimeDefault" and
+  .template.spec.containers[0].securityContext.allowPrivilegeEscalation == false and
+  .template.spec.containers[0].securityContext.readOnlyRootFilesystem == true and
+  .template.spec.containers[0].securityContext.capabilities.drop[0] == "ALL" and
+  (.template.spec.containers[0].securityContext.capabilities.drop | length) == 1 and
+  .template.spec.containers[0].startupProbe.httpGet.path == "/board" and
+  .template.spec.containers[0].livenessProbe.httpGet.path == "/board" and
+  .template.spec.containers[0].readinessProbe.httpGet.path == "/board")
+' "${work}/default.yaml"
+
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  (.volumes[] | select(.name == "nats-credentials") |
+    (.secret.secretName == "existing-board-nats" and .secret.defaultMode == 288 and
+    .secret.items[0].key == "service.creds" and .secret.items[0].path == "credentials.creds")) and
+  (.containers[0].volumeMounts[] | select(.name == "nats-credentials") |
+    (.mountPath == "/var/run/board/nats" and .readOnly == true)) and
+  (.containers[0].env[] | select(.name == "BOARD_SPICEDB_TOKEN") |
+    (.valueFrom.secretKeyRef.name == "existing-board-spicedb" and
+    .valueFrom.secretKeyRef.key == "service-token")))
+' "${work}/default.yaml"
+
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | (
+  .BOARD_LISTEN == "0.0.0.0:8080" and
+  .BOARD_NATS_CREDS == "/var/run/board/nats/credentials.creds" and
+  .BOARD_NATS_URL == "tls://nats.example.invalid:4222" and
+  .BOARD_OIDC_ISSUER == "https://id.example.invalid" and
+  .BOARD_SPICEDB_ENDPOINT == "https://permissions.example.invalid" and
+  has("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == false and
+  has("BOARD_SPICEDB_TOKEN") == false)
+' "${work}/default.yaml"
+
+helm template ci "${chart}" -f "${values}" --set board.telemetry=null > "${work}/without-telemetry.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data | has("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") == false
+' "${work}/without-telemetry.yaml"
+
+assert_manifest 'select(.kind == "Service") | (.spec.type == "ClusterIP" and .spec.ports[0].targetPort == "http")' "${work}/default.yaml"
+assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${work}/default.yaml"
+if yq eval --exit-status 'select(.kind == "Secret" or .kind == "Job" or .kind == "ClusterRole" or .kind == "ClusterRoleBinding")' "${work}/default.yaml" >/dev/null 2>&1; then
+  echo "Board must consume existing credentials and authorization, without provisioning cluster access" >&2
+  exit 1
+fi
+image="$(yq eval 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "${work}/default.yaml")"
+if ! [[ "${image}" =~ ^ghcr\.io/trogonstack/images/trogonai/trogonai-board:[0-9a-f]{40}@sha256:[0-9a-f]{64}$ ]]; then
+  echo "Board image must be pinned by full commit and digest" >&2
+  exit 1
+fi
+
+helm template ci "${chart}" -f "${values}" \
+  --set ingress.enabled=true --set ingress.className=nginx \
+  --set ingress.host=board.example.invalid --set ingress.tlsSecretName=existing-board-tls \
+  --set containerPort=9090 --set service.port=80 \
+  --set serviceAccount.create=false --set serviceAccount.name=existing-board \
+  --set-string board.telemetry.otlpMetricsEndpoint=http://otel-collector.observability.svc:4318/v1/metrics \
+  > "${work}/ingress.yaml"
+kubeconform -strict -summary "${work}/ingress.yaml"
+assert_manifest '
+  select(.kind == "Ingress") | .spec | (
+  .tls[0].secretName == "existing-board-tls" and .tls[0].hosts[0] == "board.example.invalid" and
+  .rules[0].http.paths[0].backend.service.port.name == "http")
+' "${work}/ingress.yaml"
+assert_manifest 'select(.kind == "ConfigMap") | .data.BOARD_LISTEN == "0.0.0.0:9090"' "${work}/ingress.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ==
+  "http://otel-collector.observability.svc:4318/v1/metrics"
+' "${work}/ingress.yaml"
+assert_manifest 'select(.kind == "Deployment") | (.spec.template.spec.serviceAccountName == "existing-board" and .spec.template.spec.containers[0].ports[0].containerPort == 9090)' "${work}/ingress.yaml"
+assert_manifest 'select(.kind == "Service") | (.spec.ports[0].port == 80 and .spec.ports[0].targetPort == "http")' "${work}/ingress.yaml"
+if yq eval --exit-status 'select(.kind == "ServiceAccount")' "${work}/ingress.yaml" >/dev/null 2>&1; then
+  echo "An existing service account must not be replaced" >&2
+  exit 1
+fi
+
+reject_values() {
+  if helm template ci "${chart}" -f "${values}" "$@" > "${work}/invalid.yaml" 2> "${work}/invalid.log"; then
+    echo "Board unexpectedly accepted: $*" >&2
+    exit 1
+  fi
+  # A tooling failure must not masquerade as the expected configuration rejection.
+  grep -Eq 'values don.t meet|values do not meet|execution error|schema' "${work}/invalid.log"
+}
+
+commit="$(yq eval '.serviceImage.tag' "${values}")"
+reject_values --set-string serviceImage.tag=canary
+reject_values --set-string serviceImage.tag=pr-1234
+reject_values --set-string "serviceImage.tag=pr-0-${commit}"
+reject_values --set-string "serviceImage.tag=pr-01234-${commit}"
+reject_values --set-string serviceImage.digest=sha256:invalid
+reject_values --set-string serviceImage.tag=
+reject_values --set-string board.nats.url=nats://nats.example.invalid:4222
+reject_values --set-string board.oidc.issuer=http://id.example.invalid
+reject_values --set-string board.spicedb.endpoint=http://permissions.example.invalid
+reject_values --set-string board.oidc.issuer=https://user@id.example.invalid
+reject_values --set-string board.nats.credentialsSecret.name=
+reject_values --set-string board.spicedb.tokenSecret.name=
+reject_values --set-string board.spicedb.token=inline-value
+reject_values --set-string board.telemetry.otlpMetricsEndpoint=grpc://otel-collector:4317/v1/metrics
+reject_values --set-string board.telemetry.otlpMetricsEndpoint=https:///v1/metrics
+reject_values --set-string board.telemetry.otlpMetricsEndpoint=https://user@otel-collector/v1/metrics
+reject_values --set replicaCount=2
+reject_values --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=board.example.invalid
+reject_values --set serviceAccount.create=false
+
+preview_tag="pr-1234-${commit}"
+preview_version="0.0.0-${preview_tag}"
+helm template ci "${chart}" -f "${values}" --set-string "serviceImage.tag=pr-${commit}" >/dev/null
+helm package "${chart}" --version "${preview_version}" --destination "${work}" >/dev/null
+helm template ci "${work}/trogonai-board-${preview_version}.tgz" -f "${values}" \
+  --set-string "serviceImage.tag=${preview_tag}" \
+  --set-string board.telemetry.otlpMetricsEndpoint=https://otel-collector.example.invalid/otlp/metrics \
+  > "${work}/preview.yaml"
+PREVIEW_IMAGE="${image/:${commit}@/:${preview_tag}@}" assert_manifest '
+  select(.kind == "Deployment") | (
+  (.metadata.labels["helm.sh/chart"] | length) <= 63 and
+  .spec.template.spec.containers[0].image == strenv(PREVIEW_IMAGE))
+' "${work}/preview.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT ==
+  "https://otel-collector.example.invalid/otlp/metrics"
+' "${work}/preview.yaml"
+echo "Board deployment checks passed"
