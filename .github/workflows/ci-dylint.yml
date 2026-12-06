@@ -95,7 +95,7 @@ jobs:
           CI_REF: ${{ github.ref }}
           CI_EVENT_NAME: ${{ github.event_name }}
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: mise run --skip-tools github:actions:rust-cache-writer:decide
+        run: mise run --skip-tools github:workflows:ci-dylint:cache-writer
 
       - name: Cache dependencies
         if: ${{ needs.scope.outputs.packages != '' }}
