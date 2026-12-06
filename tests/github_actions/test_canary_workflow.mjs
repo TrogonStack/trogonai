@@ -101,16 +101,22 @@ test('the reusable publisher checks out and builds only its input ref', () => {
   }
 });
 
-test('the reusable publisher keeps the InstaBox worker from main', () => {
-  for (const id of ['binary', 'build-and-push']) {
-    assert.ok(artifacts.jobs[id].strategy.matrix.service.includes('trogon-sandbox-instabox-worker'), id);
-  }
-});
-
-test('the reusable publisher builds and packages the Celesto worker', () => {
-  for (const id of ['binary', 'build-and-push']) {
-    assert.ok(artifacts.jobs[id].strategy.matrix.service.includes('trogon-sandbox-celesto-worker'), id);
-  }
+test('both publisher matrices come from one read-only catalog job', () => {
+  const plan = artifacts.jobs.plan;
+  assert.deepEqual(plan.permissions, { contents: 'read' });
+  assert.equal(checkout(plan).with.ref, '${{ github.workflow_sha }}');
+  assert.equal(checkout(plan).with['persist-credentials'], false);
+  assert.deepEqual(plan.outputs, {
+    binary: '${{ steps.matrix.outputs.binary }}',
+    images: '${{ steps.matrix.outputs.images }}',
+  });
+  assert.equal(plan.steps.at(-1).run, 'mise run --skip-tools github:workflows:container-artifacts:image-matrices');
+  assert.equal(artifacts.jobs.binary.needs, 'plan');
+  assert.equal(artifacts.jobs.binary.strategy.matrix, '${{ fromJSON(needs.plan.outputs.binary) }}');
+  const publish = artifacts.jobs['build-and-push'];
+  assert.deepEqual(publish.needs, ['plan', 'binary']);
+  assert.equal(publish.if, "${{ !cancelled() && needs.plan.result == 'success' }}");
+  assert.equal(publish.strategy.matrix, '${{ fromJSON(needs.plan.outputs.images) }}');
 });
 
 test('the reusable publisher parameterizes caches and chart image versions', () => {
