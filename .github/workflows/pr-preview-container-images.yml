@@ -24,16 +24,14 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'preview') &&
       (github.event.action != 'labeled' || github.event.label.name == 'preview')
     concurrency:
-      group: pr-preview-container-images-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+      group: pr-preview-container-images-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
     uses: ./.github/workflows/container-artifacts.yml
     secrets: inherit
     with:
       ref: ${{ github.event.pull_request.head.sha }}
       image_tag: pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-      image_tags: |
-        type=raw,value=pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-        type=raw,value=pr-${{ github.event.pull_request.number }}
+      image_tags: type=raw,value=pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
       chart_version: 0.0.0-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
       chart_image_tag: pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
       cache_scope: pr-${{ github.event.pull_request.number }}

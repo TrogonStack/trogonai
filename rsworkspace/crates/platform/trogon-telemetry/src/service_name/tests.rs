@@ -7,7 +7,7 @@ fn as_str_returns_expected_values() {
     assert_eq!(ServiceName::AcpNatsServer.as_str(), "acp-nats-server");
     assert_eq!(ServiceName::McpNatsStdio.as_str(), "mcp-nats-stdio");
     assert_eq!(ServiceName::McpNatsServer.as_str(), "mcp-nats-server");
-    assert_eq!(ServiceName::TrogonGateway.as_str(), "trogon-gateway");
+    assert_eq!(ServiceName::TrogonGateway.as_str(), "trogonai-gateway");
     assert_eq!(ServiceName::TrogonProviderGateway.as_str(), "trogon-provider-gateway");
     assert_eq!(ServiceName::TrogonSourceDiscord.as_str(), "trogon-source-discord");
     assert_eq!(ServiceName::TrogonSourceGithub.as_str(), "trogon-source-github");
@@ -41,7 +41,7 @@ fn display_delegates_to_as_str() {
     assert_eq!(format!("{}", ServiceName::AcpNatsServer), "acp-nats-server");
     assert_eq!(format!("{}", ServiceName::McpNatsStdio), "mcp-nats-stdio");
     assert_eq!(format!("{}", ServiceName::McpNatsServer), "mcp-nats-server");
-    assert_eq!(format!("{}", ServiceName::TrogonGateway), "trogon-gateway");
+    assert_eq!(format!("{}", ServiceName::TrogonGateway), "trogonai-gateway");
     assert_eq!(
         format!("{}", ServiceName::TrogonProviderGateway),
         "trogon-provider-gateway"
