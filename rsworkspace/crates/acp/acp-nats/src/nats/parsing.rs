@@ -5,7 +5,7 @@
 use crate::acp_prefix::AcpPrefix;
 use crate::constants::{EXT_SUBJECT_PREFIX, SESSION_AGENT_MARKER, SESSION_CLIENT_MARKER, SESSION_PREFIX};
 use crate::ext_method_name::ExtMethodName;
-use crate::nats::{AcpStream, StreamAssignment, client_ops};
+use crate::nats::{AcpStream, StreamAssignment, client_ops, commands, global};
 use crate::session_id::AcpSessionId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,12 +99,17 @@ impl GlobalAgentMethod {
     /// This method's subject. The [`global`](crate::nats::global) subject types format the same.
     pub fn subject(&self, prefix: &AcpPrefix) -> String {
         match self {
-            Self::Ext(name) => format!(
-                "{}.v1.global.agent.{EXT_SUBJECT_PREFIX}{}",
-                prefix.as_str(),
-                name.as_str()
-            ),
-            named => format!("{}.v1.global.agent.{}", prefix.as_str(), named.terminal()),
+            Self::Initialize => global::InitializeSubject::new(prefix).to_string(),
+            Self::Authenticate => global::AuthenticateSubject::new(prefix).to_string(),
+            Self::AuthStatus => global::AuthStatusSubject::new(prefix).to_string(),
+            Self::Logout => global::LogoutSubject::new(prefix).to_string(),
+            Self::SessionNew => global::SessionNewSubject::new(prefix).to_string(),
+            Self::SessionList => global::SessionListSubject::new(prefix).to_string(),
+            Self::SessionOptions => global::SessionOptionsSubject::new(prefix).to_string(),
+            Self::ProvidersList => global::ProvidersListSubject::new(prefix).to_string(),
+            Self::ProvidersSet => global::ProvidersSetSubject::new(prefix).to_string(),
+            Self::ProvidersDisable => global::ProvidersDisableSubject::new(prefix).to_string(),
+            Self::Ext(name) => global::ExtSubject::new(prefix, name).to_string(),
         }
     }
 
@@ -166,12 +171,21 @@ impl SessionAgentMethod {
     /// The command's subject for `session_id`, the one its
     /// [`commands`](crate::nats::commands) subject type formats.
     pub fn subject(&self, prefix: &AcpPrefix, session_id: &AcpSessionId) -> String {
-        format!(
-            "{}.v1.session.{}.agent.{}",
-            prefix.as_str(),
-            session_id.as_str(),
-            self.wire_method()
-        )
+        match self {
+            Self::Load => commands::LoadSubject::new(prefix, session_id).to_string(),
+            Self::Prompt => commands::PromptSubject::new(prefix, session_id).to_string(),
+            Self::Cancel => commands::CancelSubject::new(prefix, session_id).to_string(),
+            Self::SetMode => commands::SetModeSubject::new(prefix, session_id).to_string(),
+            Self::SetConfigOption => commands::SetConfigOptionSubject::new(prefix, session_id).to_string(),
+            Self::Fork => commands::ForkSubject::new(prefix, session_id).to_string(),
+            Self::Resume => commands::ResumeSubject::new(prefix, session_id).to_string(),
+            Self::Close => commands::CloseSubject::new(prefix, session_id).to_string(),
+            Self::Delete => commands::DeleteSubject::new(prefix, session_id).to_string(),
+            Self::Archive => commands::ArchiveSubject::new(prefix, session_id).to_string(),
+            Self::Unarchive => commands::UnarchiveSubject::new(prefix, session_id).to_string(),
+            Self::Status => commands::StatusSubject::new(prefix, session_id).to_string(),
+            Self::SetTitle => commands::SetTitleSubject::new(prefix, session_id).to_string(),
+        }
     }
 
     fn from_suffix(suffix: &str) -> Option<Self> {
@@ -300,10 +314,21 @@ impl ClientMethod {
     /// This method's subject for `session_id`: the dotted protocol method, or
     /// `ext.{name}`. The [`client_ops`] subject types format the same.
     pub fn subject(&self, prefix: &AcpPrefix, session_id: &AcpSessionId) -> String {
-        let (prefix, session_id, terminal) = (prefix.as_str(), session_id.as_str(), self.terminal());
         match self {
-            Self::Ext(name) => format!("{prefix}.v1.session.{session_id}.client.{terminal}{}", name.as_str()),
-            _ => format!("{prefix}.v1.session.{session_id}.client.{terminal}"),
+            Self::FsReadTextFile => client_ops::FsReadTextFileSubject::new(prefix, session_id).to_string(),
+            Self::FsWriteTextFile => client_ops::FsWriteTextFileSubject::new(prefix, session_id).to_string(),
+            Self::SessionRequestPermission => {
+                client_ops::SessionRequestPermissionSubject::new(prefix, session_id).to_string()
+            }
+            Self::SessionUpdate => client_ops::SessionUpdateSubject::new(prefix, session_id).to_string(),
+            Self::TerminalCreate => client_ops::TerminalCreateSubject::new(prefix, session_id).to_string(),
+            Self::TerminalKill => client_ops::TerminalKillSubject::new(prefix, session_id).to_string(),
+            Self::TerminalOutput => client_ops::TerminalOutputSubject::new(prefix, session_id).to_string(),
+            Self::TerminalRelease => client_ops::TerminalReleaseSubject::new(prefix, session_id).to_string(),
+            Self::TerminalWaitForExit => client_ops::TerminalWaitForExitSubject::new(prefix, session_id).to_string(),
+            Self::ElicitationCreate => client_ops::ElicitationCreateSubject::new(prefix, session_id).to_string(),
+            Self::ElicitationComplete => client_ops::ElicitationCompleteSubject::new(prefix, session_id).to_string(),
+            Self::Ext(name) => client_ops::ExtSubject::new(prefix, session_id, name).to_string(),
         }
     }
 

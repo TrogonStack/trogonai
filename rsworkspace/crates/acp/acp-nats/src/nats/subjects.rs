@@ -9,7 +9,10 @@
 //! [`SessionAgentMethod`]: crate::nats::SessionAgentMethod
 //! [`ClientMethod`]: crate::nats::ClientMethod
 
+mod acp_subject_namespace;
 mod stream;
+
+pub(crate) use acp_subject_namespace::AcpSubjectNamespace;
 
 pub use stream::{AcpStream, StreamAssignment, retired_stream_names};
 
