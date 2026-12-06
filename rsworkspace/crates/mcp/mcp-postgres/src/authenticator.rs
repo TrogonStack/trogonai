@@ -122,8 +122,13 @@ impl Authenticator {
                         cache.keys = keys;
                         cache.fetched = Instant::now();
                     }
-                    Err(_) if stale_usable => {}
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        if missing
+                            || cache.fetched.elapsed() >= Duration::from_secs(crate::constants::JWKS_MAX_STALE_SECONDS)
+                        {
+                            return Err(error);
+                        }
+                    }
                 }
             }
         }
