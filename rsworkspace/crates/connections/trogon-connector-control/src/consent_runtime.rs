@@ -8,6 +8,7 @@
 //! acknowledgement is recovered only when the recorded event is exactly the
 //! event the original command decides.
 
+mod constants;
 use async_nats::jetstream::{self, kv, stream};
 use async_trait::async_trait;
 use trogon_decider_nats::{
@@ -35,7 +36,7 @@ use crate::consent_control::ConsentCatalogSource;
 use crate::consent_redirect::ConsentRedirectAuthority;
 use crate::runtime::{ConnectorRuntime, RuntimeError};
 
-const PROJECT_SCOPE_PROBE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+use self::constants::PROJECT_SCOPE_PROBE;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConsentRuntimeError {
@@ -410,21 +411,7 @@ fn subject_tokens_overlap(left: &[&str], right: &[&str]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::subject_patterns_overlap;
-
-    #[test]
-    fn subject_overlap_respects_nats_wildcards() {
-        assert!(subject_patterns_overlap("a.b.>", "a.b.>"));
-        assert!(subject_patterns_overlap("a.b.>", "a.b.c"));
-        assert!(subject_patterns_overlap("a.*.>", "a.b.c"));
-        assert!(subject_patterns_overlap("a.>", "a.*"));
-        assert!(!subject_patterns_overlap("a.b.>", "a.c.>"));
-        assert!(!subject_patterns_overlap("a.b", "a.b.c"));
-        assert!(!subject_patterns_overlap("a.>", "a"));
-        assert!(!subject_patterns_overlap("a.*.c", "a.b.d"));
-    }
-}
+mod tests;
 
 #[async_trait]
 impl ConsentCatalogSource for ConsentRuntime {

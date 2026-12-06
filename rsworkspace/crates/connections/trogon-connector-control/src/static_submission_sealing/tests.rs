@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use buffa::Message as _;
 use nkeys::XKey;
 use trogonai_proto::connections::control::v1alpha1 as control_v1;
 use trogonai_proto::connections::resources::v1alpha1 as resources_v1;

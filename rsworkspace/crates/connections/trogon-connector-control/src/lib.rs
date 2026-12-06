@@ -1,4 +1,11 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "the connector control plane is one cohesive aggregate: admin page cursors share admin scope, and authorization attempts, consent, runtime, provisioning, and admission share their authoritative records and route types"
+    )
+)]
 
 //! Native Connector catalog, provider administration, and onboarding control.
 //!

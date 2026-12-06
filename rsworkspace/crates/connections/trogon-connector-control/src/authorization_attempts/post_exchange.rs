@@ -43,8 +43,9 @@ use crate::provider_account_claims::{
 };
 use crate::runtime::{ConnectorRuntime, RuntimeError};
 
-const POST_EXCHANGE_COMMAND_NAMESPACE: &str = "7a1c9f2e-5d4b-4e8a-9c3f-2b6d8e0a1f95";
+use self::constants::POST_EXCHANGE_COMMAND_NAMESPACE;
 
+mod constants;
 mod custody;
 #[cfg(test)]
 mod tests;

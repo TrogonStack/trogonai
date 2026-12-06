@@ -1,3 +1,5 @@
+use attempts_v1::AuthorizationAttemptPhase as Phase;
+
 use std::collections::BTreeSet;
 
 use buffa_types::google::protobuf::Timestamp;
@@ -1068,7 +1070,6 @@ enum ReconnectResume {
 }
 
 fn terminal(phase: Option<attempts_v1::AuthorizationAttemptPhase>) -> bool {
-    use attempts_v1::AuthorizationAttemptPhase as Phase;
     matches!(
         phase,
         Some(Phase::Cancelled | Phase::Completed | Phase::Expired | Phase::Failed)

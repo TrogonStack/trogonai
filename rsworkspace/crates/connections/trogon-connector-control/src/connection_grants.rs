@@ -6,6 +6,7 @@
 //! Connection custody project. This module folds that history for callers; it
 //! never issues, renews, revokes, or otherwise writes a grant.
 
+mod constants;
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve};
@@ -22,8 +23,7 @@ use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 #[cfg(test)]
 mod tests;
 
-/// Upper bound on events read from one grant stream.
-pub const DEFAULT_MAX_GRANT_EVENTS: u64 = 1024;
+pub use self::constants::DEFAULT_MAX_GRANT_EVENTS;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionGrantSubjectError {

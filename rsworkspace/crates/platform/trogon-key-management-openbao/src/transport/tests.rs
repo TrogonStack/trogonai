@@ -74,7 +74,7 @@ fn public_egress_rejects_loopback_private_and_metadata_addresses() {
         .expect("destination");
         assert!(matches!(
             PublicEgress.authorize(&destination),
-            Err(EgressDenial::AddressNotAllowed(_))
+            Err(EgressDenialError::AddressNotAllowed(_))
         ));
     }
 }
@@ -90,7 +90,7 @@ fn declared_egress_requires_the_exact_registered_destination() {
     let denied = DeclaredEgress::new("openbao.example.com", 443);
     assert!(matches!(
         denied.authorize(&destination),
-        Err(EgressDenial::AddressNotAllowed(_))
+        Err(EgressDenialError::AddressNotAllowed(_))
     ));
     let allowed = DeclaredEgress::new("openbao.example.com", 443).allow_non_public();
     assert_eq!(allowed.authorize(&destination), Ok(()));
@@ -101,7 +101,7 @@ fn declared_egress_requires_the_exact_registered_destination() {
         vec!["10.0.0.8".parse::<IpAddr>().expect("address")],
     )
     .expect("destination");
-    assert_eq!(allowed.authorize(&other), Err(EgressDenial::NotDeclared));
+    assert_eq!(allowed.authorize(&other), Err(EgressDenialError::NotDeclared));
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn declared_egress_never_allows_metadata_or_loopback() {
         let egress = DeclaredEgress::new("openbao.example.com", 443).allow_non_public();
         assert!(matches!(
             egress.authorize(&destination),
-            Err(EgressDenial::AddressNotAllowed(_))
+            Err(EgressDenialError::AddressNotAllowed(_))
         ));
     }
 }
@@ -171,6 +171,6 @@ async fn client_refuses_a_destination_that_egress_rejects() {
             Duration::from_secs(1),
         )
         .await,
-        Err(OpenBaoTransportError::Egress(EgressDenial::AddressNotAllowed(_)))
+        Err(OpenBaoTransportError::Egress(EgressDenialError::AddressNotAllowed(_)))
     ));
 }

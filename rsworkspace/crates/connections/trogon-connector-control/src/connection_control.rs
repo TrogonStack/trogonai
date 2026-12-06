@@ -6,6 +6,10 @@
 //! and profile purge remain lifecycle-worker obligations recorded on the
 //! Connection; this module never performs a synchronous provider cleanup.
 
+use control_v1::ControlFailureReason as Reason;
+use std::fmt::Write as _;
+use trogonai_proto::google::rpc::Code;
+
 use std::str::FromStr as _;
 
 use buffa::Message as _;
@@ -432,7 +436,6 @@ impl From<crate::PageCursorError> for ConnectionControlError {
 
 impl ConnectionControlError {
     pub fn failure_reason(&self) -> control_v1::ControlFailureReason {
-        use control_v1::ControlFailureReason as Reason;
         match self {
             ConnectionControlError::InvalidArgument(_) => Reason::InvalidArgument,
             ConnectionControlError::ResourceNotAvailable => Reason::ResourceNotAvailable,
@@ -459,8 +462,6 @@ impl ConnectionControlError {
     }
 
     pub fn canonical_code(&self) -> trogonai_proto::google::rpc::Code {
-        use trogonai_proto::google::rpc::Code;
-
         match self {
             ConnectionControlError::InvalidArgument(_) => Code::INVALID_ARGUMENT,
             ConnectionControlError::ResourceNotAvailable => Code::NOT_FOUND,
@@ -1579,8 +1580,6 @@ fn intent_digest(intent: &DisconnectIntent) -> Result<[u8; 32], ConnectionContro
 }
 
 fn encode_segment(value: &str) -> String {
-    use std::fmt::Write as _;
-
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {

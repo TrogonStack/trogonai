@@ -20,12 +20,9 @@ use super::binding::{BROWSER_COOKIE_MAX_AGE_SECONDS, BrowserCookie};
 use super::directory::AttemptProjectDirectory;
 use super::state::CallbackStateAuthority;
 
-const MAX_QUERY_LEN: usize = 8 * 1024;
-const MAX_STATE_LEN: usize = 4096;
-const MAX_CODE_LEN: usize = 4096;
-const MAX_ERROR_LEN: usize = 256;
-const MAX_ISSUER_LEN: usize = 2048;
-const MAX_SESSION_COMPONENT_LEN: usize = 256;
+use super::constants::{
+    MAX_CODE_LEN, MAX_ERROR_LEN, MAX_ISSUER_LEN, MAX_QUERY_LEN, MAX_SESSION_COMPONENT_LEN, MAX_STATE_LEN,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GatewaySessionError {

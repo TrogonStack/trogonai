@@ -7,6 +7,8 @@
 //! carries no authority. The code and state are sealed to the secrets service
 //! xkey by the registered connections-service xkey.
 
+use exchange_v1::__buffa::oneof::exchange_authorization_code_response::Result as ExchangeResult;
+
 use std::time::Duration;
 
 use grpc_nats_micro::client::{self, RequestError};
@@ -24,13 +26,8 @@ use trogonai_proto::secrets::exchange::v1alpha1 as exchange_v1;
 use super::super::callback::{AuthorizationCodeExchanger, CallbackSealer, SealedCallbackMaterial};
 use super::super::store::AttemptStore;
 
-const SUBJECT_DOMAIN: &str = "secrets.v1";
-const SERVICE_NAME: &str = "SecretExchangeService";
-const EXCHANGE_METHOD: &str = "ExchangeAuthorizationCode";
-const MAX_SEALED_MATERIAL_LEN: usize = 64 * 1024;
-const CAPSULE_REF_LEN: usize = 43;
-
-pub const DEFAULT_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
+pub use super::constants::DEFAULT_EXCHANGE_TIMEOUT;
+use super::constants::{CAPSULE_REF_LEN, EXCHANGE_METHOD, MAX_SEALED_MATERIAL_LEN, SERVICE_NAME, SUBJECT_DOMAIN};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ExchangeRouteError {
@@ -482,8 +479,6 @@ fn validate_redirect_uri(redirect_uri: &str) -> Result<(), ExchangeClientError> 
 fn validate_exchange_response(
     response: &exchange_v1::ExchangeAuthorizationCodeResponse,
 ) -> Result<(), ExchangeClientError> {
-    use exchange_v1::__buffa::oneof::exchange_authorization_code_response::Result as ExchangeResult;
-
     match response.result.as_ref() {
         Some(ExchangeResult::Staged(staged)) => {
             let staged_secret = staged.staged_secret_ref.as_option();

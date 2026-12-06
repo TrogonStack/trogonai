@@ -1,14 +1,14 @@
+use testcontainers_modules::testcontainers::{
+    GenericImage, ImageExt,
+    core::{IntoContainerPort, WaitFor},
+    runners::AsyncRunner,
+};
+
 use super::*;
 use trogon_key_management::test_support::check_wrapping_conformance;
 
 #[tokio::test]
 async fn real_openbao_conformance() -> Result<(), Box<dyn std::error::Error>> {
-    use testcontainers_modules::testcontainers::{
-        GenericImage, ImageExt,
-        core::{IntoContainerPort, WaitFor},
-        runners::AsyncRunner,
-    };
-
     let container = GenericImage::new("openbao/openbao", "2.6.2")
         .with_exposed_port(8200.tcp())
         .with_wait_for(WaitFor::message_on_stdout("Root Token:"))

@@ -20,6 +20,7 @@
 //! material to JetStream. The gateway's HTTP route and platform session store
 //! remain outside this module.
 
+mod constants;
 mod edge;
 mod keys;
 mod receiver;

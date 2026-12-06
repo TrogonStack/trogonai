@@ -1,3 +1,5 @@
+use control_v1::ControlFailureReason as Reason;
+
 use std::collections::{BTreeMap, HashMap};
 use std::str::FromStr as _;
 use std::sync::Arc;
@@ -76,7 +78,6 @@ pub enum ConsentError {
 
 impl ConsentError {
     pub fn failure_reason(&self) -> control_v1::ControlFailureReason {
-        use control_v1::ControlFailureReason as Reason;
         match self {
             Self::InvalidArgument(_) => Reason::InvalidArgument,
             Self::PermissionDenied => Reason::PermissionDenied,

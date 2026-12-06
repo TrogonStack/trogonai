@@ -18,11 +18,8 @@ use trogonai_proto::connections::types::v1alpha1 as types;
 
 use super::super::callback::{CallbackBindings, CallbackSession};
 
-/// `__Host-` requires Secure, Path=/ and no Domain.
-pub const BROWSER_COOKIE_NAME: &str = "__Host-trogon_connector_oauth";
-pub const BROWSER_COOKIE_MAX_AGE_SECONDS: u32 = 600;
-const BROWSER_COOKIE_BYTES: usize = 32;
-const INITIATOR_DOMAIN: &[u8] = b"connection-oauth-initiator-v1";
+use super::constants::{BROWSER_COOKIE_BYTES, INITIATOR_DOMAIN};
+pub use super::constants::{BROWSER_COOKIE_MAX_AGE_SECONDS, BROWSER_COOKIE_NAME};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BindingKeyError {

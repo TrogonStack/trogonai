@@ -12,8 +12,7 @@ use async_nats::jetstream::kv;
 use trogonai_proto::connections::types::v1alpha1 as types;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
-const MAX_ATTEMPT_ID_LEN: usize = 256;
-const MAX_PROJECT_ID_LEN: usize = 256;
+use super::constants::{MAX_ATTEMPT_ID_LEN, MAX_PROJECT_ID_LEN};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AttemptDirectoryError {

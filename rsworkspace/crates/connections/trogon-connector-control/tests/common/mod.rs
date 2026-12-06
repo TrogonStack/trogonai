@@ -840,7 +840,6 @@ pub fn resolver(
 }
 
 pub fn stable_id(key: &trogon_connector_control::authorization_attempts::ConsentMutationKey, domain: &[u8]) -> String {
-    use sha2::Digest as _;
     let mut digest = Sha256::new();
     digest.update(domain);
     digest.update((key.storage_key().len() as u64).to_be_bytes());
