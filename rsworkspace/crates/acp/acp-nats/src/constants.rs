@@ -51,10 +51,8 @@ pub const SESSION_CLIENT_MARKER: &str = ".client.";
 pub const EXT_SUBJECT_PREFIX: &str = "ext.";
 
 pub const CONTENT_TYPE_JSON: &str = "application/json";
-pub const CONTENT_TYPE_PLAIN: &str = "text/plain";
 
 pub const SESSION_ID_HEADER: &str = "X-Session-Id";
-pub const CAUSATION_ID_HEADER: &str = "X-Causation-Id";
 
 /// Stream suffixes this crate used to provision and no longer does.
 ///

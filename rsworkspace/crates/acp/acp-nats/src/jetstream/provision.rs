@@ -8,7 +8,7 @@ use trogon_nats::jetstream::{
 };
 
 use crate::acp_prefix::AcpPrefix;
-use crate::nats::{AcpStream, AcpSubjectNamespace};
+use crate::nats::AcpStream;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProvisionError<Source> {
@@ -66,7 +66,7 @@ where
     <J as JetStreamGetStream>::Stream: JetStreamGetStreamInfo,
 {
     let configs: Vec<_> = streams.into_iter().map(|stream| stream.config(prefix)).collect();
-    let namespace = AcpSubjectNamespace::new(prefix);
+    let namespace = format!("{}.v1.", prefix.as_str());
     let mut retention_mismatch = None;
     // Stream names normalize distinct prefixes, so check every owner before any write.
     for config in &configs {
@@ -84,7 +84,13 @@ where
             stream: config.name.clone(),
             source,
         })?;
-        if info.config.subjects.is_empty() || !info.config.subjects.iter().all(|subject| namespace.contains(subject)) {
+        if info.config.subjects.is_empty()
+            || !info
+                .config
+                .subjects
+                .iter()
+                .all(|subject| subject.starts_with(&namespace))
+        {
             return Err(ProvisionError::OwnershipMismatch {
                 stream: config.name.clone(),
                 prefix: prefix.clone(),
@@ -105,7 +111,7 @@ where
     for config in configs {
         let name = config.name.clone();
         let owned = js
-            .create_or_reconcile_stream_if_owned(config, &[ProvisionedStreamField::Subjects], namespace.as_str())
+            .create_or_reconcile_stream_if_owned(config, &[ProvisionedStreamField::Subjects], &namespace)
             .await
             .map_err(|source| ProvisionError::Reconcile {
                 stream: name.clone(),
