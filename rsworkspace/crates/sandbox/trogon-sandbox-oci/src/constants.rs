@@ -5,6 +5,9 @@ use trogon_sandbox_contract::ArtifactType;
 use crate::metric::Metric;
 
 pub(crate) const REPO_ANNOTATION: &str = "org.opencontainers.image.ref.name";
+/// How long a manifest delete may take before it is abandoned as unanswered. A delete still pending after this is
+/// never sent again by this client, so a caller can wait it out before acting on the delete's outcome.
+pub const MANIFEST_DELETE_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const EXPORT_DEADLINE: Duration = Duration::from_secs(120);
 pub(crate) const LAYOUT_MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 pub(crate) const METADATA_DEADLINE: Duration = Duration::from_secs(120);
