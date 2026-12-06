@@ -14,6 +14,8 @@ it, deny it, or rewrite it.
 - Credentials come from the credential broker through `BrokerCredentialSource`, which wraps
   `trogon-sandbox-credential-client`. AWS requests are re-signed with SigV4 and OIDC tokens are minted for the
   sandbox identity.
+- On a host where the proxy injects a credential, the sandbox cannot authenticate as an identity it brings (see
+  below).
 - Refused requests are reported to a `ViolationSink`, allowed ones to an `EgressRecorder` (see below), and a
   `Decider` can judge requests the static policy leaves open, over NATS or in process. A decider can be shown
   what the lease did recently and can hold a request to settle it later (see below).
@@ -21,6 +23,22 @@ it, deny it, or rewrite it.
   configured from the environment.
 
 TLS uses `rustls` with the `aws-lc-rs` provider.
+
+## Credentials the sandbox brings
+
+An allowed host is a capability: a sandbox that can reach it can also log in there as an account it controls and
+upload to it. Where the proxy injects a credential, it keeps the sandbox from doing that:
+
+- A transform rule's host gets no `Authorization`, `Proxy-Authorization`, `Cookie` or `X-Api-Key` header from the
+  sandbox on any request, matched by the rule or not, and no copy of the rule's own injection header or query key.
+  A header the proxy substituted a sentinel into is kept, since that credential is the operator's.
+- A host where an AWS pair injects refuses a request signed in its headers (plain, streaming or SigV4A) with any
+  access key other than the pair's sentinel, with the `secret_sigv4_foreign_key` violation.
+
+What it does not stop: credentials in other headers, in other query parameters or in the body;
+presigned URLs signed elsewhere, which stay allowed so downloads keep working; and any host where the sandbox's
+placeholder is substituted without a transform rule, since the proxy cannot tell which value there is a credential.
+Allow only the hosts a task needs, and use a `Decider` to judge uploads on hosts that accept arbitrary accounts.
 
 ## Records of allowed traffic
 

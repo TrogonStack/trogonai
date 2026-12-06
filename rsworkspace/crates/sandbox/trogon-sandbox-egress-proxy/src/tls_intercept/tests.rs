@@ -1442,4 +1442,5 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCertificate {
     }
 }
 
+mod foreign_credential_tests;
 mod naming_tests;

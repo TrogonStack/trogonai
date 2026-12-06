@@ -129,6 +129,10 @@ pub enum Sigv4RefusalError {
         .0.bytes()
     )]
     BodyTooLarge(Sigv4BodyLimit),
+    #[error(
+        "AWS SigV4 request is signed with an access key the sandbox was not given, on a host where the proxy injects an AWS credential; denied so the sandbox cannot act as an account it brings. Sign with the masked credential instead."
+    )]
+    ForeignAccessKey,
 }
 
 impl Sigv4RefusalError {
@@ -146,6 +150,7 @@ impl Sigv4RefusalError {
             | Self::MissingSignedHeader(_)
             | Self::ResignFailed(_)
             | Self::BodyTooLarge(_) => EgressViolationReason::SecretSigv4Unsignable,
+            Self::ForeignAccessKey => EgressViolationReason::SecretSigv4ForeignKey,
         }
     }
 
@@ -204,13 +209,14 @@ impl AwsPairs {
     }
 
     /// Decides what to do with a request as the client sent it. `None` means it
-    /// is not this module's to handle: no SigV4 signature, an access key id
-    /// that is not a linked sentinel (a real, unmasked credential included), or
-    /// a passthrough policy.
+    /// is not this module's to handle: no SigV4 signature, a presigned URL
+    /// signed by someone else, or a passthrough policy. A request signed in
+    /// its headers with any other access key is refused: on a host where the
+    /// proxy injects an AWS identity, the sandbox may not act as one it brings.
     pub(crate) fn plan(&self, headers: &[(String, String)], target: &str) -> Result<Option<ResignPlan>, PairRefusal> {
-        if self.entries.is_empty() {
+        let Some(first) = self.entries.first() else {
             return Ok(None);
-        }
+        };
         let Some(detected) = detect(headers, target) else {
             return Ok(None);
         };
@@ -219,7 +225,14 @@ impl AwsPairs {
             .iter()
             .find(|pair| pair.access_key_id_sentinel.as_str() == detected.access_key_id)
         else {
-            return Ok(None);
+            return match detected.kind {
+                Sigv4Kind::Presigned => Ok(None),
+                // No pair matched, so the refusal names the host's first one.
+                Sigv4Kind::Header | Sigv4Kind::Streaming | Sigv4Kind::Sigv4a => Err(PairRefusal {
+                    refusal: Sigv4RefusalError::ForeignAccessKey,
+                    binding: first.binding.clone(),
+                }),
+            };
         };
         let refuse = |refusal| PairRefusal {
             refusal,

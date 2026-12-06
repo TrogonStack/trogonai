@@ -56,7 +56,8 @@ use crate::early_answer::{QuietReads, UntilAnswered, UpstreamAfter};
 use crate::egress_record::FlowRecords;
 use crate::framed_head::{AnsweredRequest, FramedAnswer};
 use crate::header_mutator::mutated;
-use crate::header_syntax::is_header_value;
+use crate::header_syntax::{fold_header_name, is_header_value};
+use crate::request_decider::CREDENTIAL_HEADERS;
 use crate::request_decision::{RequestAllow, RequestDenial, ResponseHook};
 use crate::request_filter::{RequestChecks, TargetForms, without_hop_by_hop};
 use crate::request_line::{LineEnd, PRI, Preface, RequestLine};
@@ -615,13 +616,17 @@ where
                     .fetch(&injection.transform.credential)
                     .await?;
                 (
-                    inject(to_upstream, &injection.transform.injection, &token),
+                    inject(&request, to_upstream, &injection.transform.injection, Some(&token)),
                     Some(EgressCredential::Transform {
                         pull_secret_id: injection.transform.credential.pull_secret_id.clone(),
                     }),
                 )
             }
-            _ => (to_upstream.raw.clone(), None),
+            Some(injection) => (
+                inject(&request, to_upstream, &injection.transform.injection, None),
+                None,
+            ),
+            None => (to_upstream.raw.clone(), None),
         };
 
         let (upstream_stream, stream_use) = match upstream.stream().await {
@@ -2777,28 +2782,37 @@ fn target_with_query(path: &str, query: &[(String, String)]) -> String {
     format!("{path}?{query_string}")
 }
 
-/// Rebuilds the request line + headers + body with the broker-issued token
-/// injected per `injection`, overwriting any existing header/query value of
-/// the same name. The token value itself is never logged: this function's
-/// only output is the byte buffer handed directly to the upstream write.
+/// Rebuilds the request line + headers + body for a host whose rule injects a
+/// credential. The sandbox's own credentials never go upstream there, matched
+/// or not: a [`CREDENTIAL_HEADERS`] header that `sent` carried unchanged is
+/// dropped, as is the injection target, so the sandbox cannot use the host as
+/// an account it brings. A header whose sentinel was substituted stays. `token`
+/// is then added at the target when the request matched the rule. The token
+/// value itself is never logged: this function's only output is the byte
+/// buffer handed directly to the upstream write.
 fn inject(
+    sent: &ParsedRequest,
     request: &ParsedRequest,
     injection: &CredentialInjection,
-    token: &trogon_sandbox_contract::ShortLivedToken,
+    token: Option<&trogon_sandbox_contract::ShortLivedToken>,
 ) -> Vec<u8> {
     let body = &request.raw[request.header_block_len..];
+    let value = token.map(|token| token.expose_secret().to_string());
 
     let mut query = request.query.clone();
     let mut headers = request.headers.clone();
+    headers.retain(|header| {
+        !CREDENTIAL_HEADERS.contains(&fold_header_name(&header.0).as_str()) || !sent.headers.contains(header)
+    });
 
     match injection {
         CredentialInjection::Header(name) => {
             headers.retain(|(existing_name, _)| !existing_name.eq_ignore_ascii_case(name.as_str()));
-            headers.push((name.as_str().to_string(), token.expose_secret().to_string()));
+            headers.extend(value.map(|value| (name.as_str().to_string(), value)));
         }
         CredentialInjection::Query(key) => {
             query.retain(|(existing_key, _)| existing_key != key);
-            query.push((key.clone(), token.expose_secret().to_string()));
+            query.extend(value.map(|value| (key.clone(), value)));
         }
     }
 

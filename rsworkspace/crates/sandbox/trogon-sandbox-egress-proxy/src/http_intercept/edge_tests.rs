@@ -673,8 +673,9 @@ async fn a_query_credential_is_added_to_the_forwarded_target() -> TestResult<()>
     let request = parsed(&get("/x?a=1&api_key=old")).await?;
     let injected = inject(
         &request,
+        &request,
         &CredentialInjection::Query("api_key".to_string()),
-        &ShortLivedToken::new("tok"),
+        Some(&ShortLivedToken::new("tok")),
     );
     let text = String::from_utf8(injected)?;
     assert!(text.starts_with("GET /x?a=1&api_key=tok HTTP/1.1\r\n"), "{text}");
