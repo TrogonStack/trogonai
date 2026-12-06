@@ -50,7 +50,11 @@ jobs:
 
       - name: Choose the cache writer
         id: cache-writer
-        uses: ./.github/actions/rust-cache-writer
+        env:
+          CI_REF: ${{ github.ref }}
+          CI_EVENT_NAME: ${{ github.event_name }}
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: mise run --skip-tools github:actions:rust-cache-writer:decide
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
