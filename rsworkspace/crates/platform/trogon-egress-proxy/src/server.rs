@@ -201,6 +201,9 @@ async fn accept_loop<L: Accept>(
                         drop(stream);
                         continue;
                     }
+                    // Tunnels carry request/response traffic: with Nagle's algorithm a
+                    // write's last partial segment waits for the peer's delayed ACK.
+                    let _ = stream.set_nodelay(true);
                     connections.spawn(serve_connection(
                         acceptor.clone(),
                         Arc::clone(proxy),

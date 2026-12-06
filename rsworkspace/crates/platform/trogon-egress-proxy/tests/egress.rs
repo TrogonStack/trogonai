@@ -366,6 +366,39 @@ async fn configured_non_tls_ports_tunnel_without_a_client_hello() {
     harness.stop().await;
 }
 
+/// A write larger than one segment leaves a partial segment behind. With
+/// Nagle's algorithm on, the proxy holds it until the receiver's delayed ACK,
+/// about 40 ms per round trip on Linux; the tunnel must forward it at once.
+#[tokio::test]
+async fn round_trips_larger_than_a_segment_do_not_wait_for_delayed_acks() {
+    const ROUND_TRIPS: u32 = 20;
+    let upstream = Upstream::start().await;
+    let harness = Harness::start(Setup {
+        policy: &policy(&[format!("127.0.0.1:{0}", upstream.port)]),
+        names: &[],
+        non_tls_ports: &[upstream.port],
+    })
+    .await;
+    let identity = harness.pki.agent("agent-1");
+    let mut stream = harness.connect(Some(&identity)).await.expect("mtls");
+    let request = format!("CONNECT 127.0.0.1:{} HTTP/1.1\r\n\r\n", upstream.port);
+    stream.write_all(request.as_bytes()).await.expect("write");
+    assert_eq!(read_head(&mut stream).await, ESTABLISHED);
+
+    let payload = vec![7u8; 16 * 1024];
+    let started = std::time::Instant::now();
+    for _ in 0..ROUND_TRIPS {
+        stream.write_all(&payload).await.expect("write");
+        assert_eq!(read_exactly(&mut stream, payload.len()).await, payload);
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_millis(20) * ROUND_TRIPS,
+        "{ROUND_TRIPS} round trips took {elapsed:?}"
+    );
+    harness.stop().await;
+}
+
 #[tokio::test]
 async fn an_oversized_head_is_refused_without_buffering_it() {
     let upstream = Upstream::start().await;

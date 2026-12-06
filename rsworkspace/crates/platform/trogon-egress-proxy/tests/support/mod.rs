@@ -258,6 +258,8 @@ impl Harness {
             None => builder.with_no_client_auth(),
         };
         let tcp = TcpStream::connect(self.address).await?;
+        // The harness never delays small writes, so a round-trip stall can only be the proxy's.
+        tcp.set_nodelay(true)?;
         let name = ServerName::try_from("localhost").expect("name");
         TlsConnector::from(Arc::new(config)).connect(name, tcp).await
     }
@@ -282,6 +284,7 @@ impl Upstream {
         let sink = Arc::clone(&received);
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
+                stream.set_nodelay(true).expect("nodelay");
                 let sink = Arc::clone(&sink);
                 tokio::spawn(async move {
                     let mut buffer = [0u8; 4096];
