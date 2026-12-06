@@ -17,6 +17,10 @@ mod streams;
 mod supervision;
 mod webhooks;
 
+#[cfg(feature = "jemalloc")]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 use std::error::Error;
 use std::io::Write;
 use std::net::SocketAddr;
