@@ -48,16 +48,16 @@ jobs:
         with:
           install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
 
+      - name: Choose the cache writer
+        id: cache-writer
+        uses: ./.github/actions/rust-cache-writer
+
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: v1-cargo
           workspaces: rsworkspace -> target
-          # A self-hosted run does not save. Each sunny-go runner has its own home
-          # directory, which is part of the key, so one runner's cache missed on
-          # the next and its saves pushed the hosted jobs' caches out of the
-          # repository's 10 GB.
-          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
+          save-if: ${{ steps.cache-writer.outputs.save }}
 
       - name: Build the Wasm components
         run: mise run github:workflows:ci-cargo:wasm-components
