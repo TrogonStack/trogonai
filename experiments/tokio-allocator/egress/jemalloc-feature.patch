@@ -1,0 +1,50 @@
+diff --git a/rsworkspace/Cargo.lock b/rsworkspace/Cargo.lock
+index 5431f58b6..4c0c80e6d 100644
+--- a/rsworkspace/Cargo.lock
++++ b/rsworkspace/Cargo.lock
+@@ -12110,6 +12110,7 @@ dependencies = [
+  "spiffe",
+  "tempfile",
+  "thiserror 2.0.21",
++ "tikv-jemallocator",
+  "tokio",
+  "tokio-rustls",
+  "tokio-util",
+diff --git a/rsworkspace/crates/platform/trogon-egress-proxy/Cargo.toml b/rsworkspace/crates/platform/trogon-egress-proxy/Cargo.toml
+index 5f0fa5d44..2340acbb2 100644
+--- a/rsworkspace/crates/platform/trogon-egress-proxy/Cargo.toml
++++ b/rsworkspace/crates/platform/trogon-egress-proxy/Cargo.toml
+@@ -17,6 +17,10 @@ path = "src/main.rs"
+ [lints]
+ workspace = true
+ 
++[features]
++# jemalloc as the global allocator (benchmark arm only; see experiments/tokio-allocator/egress).
++jemalloc = ["dep:tikv-jemallocator"]
++
+ [dependencies]
+ async-nats = { workspace = true, features = ["jetstream"] }
+ async-trait = { workspace = true }
+@@ -31,6 +35,7 @@ serde = { workspace = true }
+ serde_json = { workspace = true }
+ spiffe = { workspace = true }
+ thiserror = { workspace = true }
++tikv-jemallocator = { workspace = true, optional = true }
+ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+ tokio-rustls = { workspace = true }
+ tokio-util = { workspace = true, features = ["rt"] }
+diff --git a/rsworkspace/crates/platform/trogon-egress-proxy/src/main.rs b/rsworkspace/crates/platform/trogon-egress-proxy/src/main.rs
+index d97cde39d..4ac3f1e56 100644
+--- a/rsworkspace/crates/platform/trogon-egress-proxy/src/main.rs
++++ b/rsworkspace/crates/platform/trogon-egress-proxy/src/main.rs
+@@ -2,6 +2,10 @@
+ 
+ //! `trogon-egress-proxy` binary.
+ 
++#[cfg(feature = "jemalloc")]
++#[global_allocator]
++static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
++
+ use std::error::Error;
+ use std::process::ExitCode;
+ 

@@ -129,3 +129,38 @@ about 40). Raw rows: `results/omarchy1-20261206-gateway-final.tsv`.
 | 100 kB | jemalloc | 726 (1.61x) | 57.0 | 439.6 | 2,688 (−32%) | 147 |
 
 jemalloc had higher throughput and lower CPU per request in 10 of 10 paired runs.
+
+## Real service: trogon-egress-proxy, 2026-12-06
+
+`egress/run.sh` builds `trogon-egress-proxy` with glibc and, with
+`egress/jemalloc-feature.patch` applied for that one build, with jemalloc. It runs the
+proxy with a static policy file, cert files and audit records on a local JetStream
+(`egress/loadgen` creates fresh certificates and the `AUDIT` streams per run), in
+front of an echo upstream on a non-TLS port. 64 closed-loop workers:
+
+- `connect 1 KiB`: a fresh mTLS connection per operation (full handshake, no
+  resumption), CONNECT, policy check, permit audit record, 1 KiB echoed, close.
+- `stream 1 KiB` / `stream 16 KiB`: one tunnel per worker, timing echo round trips.
+
+Proxy pinned to 4 cores with 4 Tokio workers, as for the gateway. 5 repeats with
+alternating order; load average 8 to 17. Medians; raw rows:
+`results/omarchy1-20261206-egress.tsv`.
+
+| case | allocator | ops/s | p50 ms | p99 ms | proxy CPU ms per 1k ops | peak RSS MB |
+|---|---|---:|---:|---:|---:|---:|
+| connect 1 KiB | glibc | 3,344 | 16.1 | 70.4 | 862 | 22 |
+| connect 1 KiB | jemalloc | 3,246 (0.97x) | 15.8 | 79.7 | 813 (−6%) | 47 |
+| stream 1 KiB | glibc | 78,966 | 0.61 | 3.6 | 24.7 | 19 |
+| stream 1 KiB | jemalloc | 91,014 (1.15x) | 0.51 | 3.1 | 23.5 (−5%) | 32 |
+| stream 16 KiB | glibc | 42,096 | 1.21 | 6.7 | 67.5 | 21 |
+| stream 16 KiB | jemalloc | 38,805 (0.92x) | 1.27 | 7.4 | 76.1 (+13%) | 27 |
+
+No consistent win: paired wins on throughput were 3/5, 4/5 and 1/5, and on CPU
+3/5, 3/5 and 0/5. Connection setup is dominated by the TLS handshake and the audit
+publish, and a tunnel copies through fixed buffers, so the proxy allocates little
+per operation. jemalloc stays off for this crate.
+
+The first smoke run found something bigger than the allocator: the proxy set no
+`TCP_NODELAY`, so a 16 KiB round trip waited about 40 ms for a delayed ACK (1,557
+round trips/s at p50 41 ms; about 45,000/s at p50 1.2 ms with it set). The table
+above was measured with that fix (`fix/egress-proxy-nodelay`).
