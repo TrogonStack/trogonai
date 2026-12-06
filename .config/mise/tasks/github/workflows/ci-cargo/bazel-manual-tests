@@ -96,7 +96,10 @@ def cargo_test(*arguments, live_stack=False):
     if any("pty" in argument for argument in arguments):
         # PTY-backed suites are timing-sensitive; parallel test binaries
         # contend for the terminal and make sentinel/pid waits flaky.
-        command += ["--", "--test-threads=1"]
+        if "--" in command:
+            command.insert(command.index("--") + 1, "--test-threads=1")
+        else:
+            command += ["--", "--test-threads=1"]
     for attempt in (1, 2):
         print("+ " + " ".join(command), flush=True)
         completed = subprocess.run(command, cwd=WORKSPACE, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
