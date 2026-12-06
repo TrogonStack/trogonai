@@ -5,6 +5,7 @@ package trogonai.connections.admission.v1alpha1;
 import "buf/validate/validate.proto";
 import "google/protobuf/empty.proto";
 import "trogonai/connections/types/v1alpha1/authority.proto";
+import "trogonai/connections/types/v1alpha1/mcp_execution_binding.proto";
 import "trogonai/connections/types/v1alpha1/operation.proto";
 import "trogonai/connections/types/v1alpha1/proxy.proto";
 import "trogonai/connections/types/v1alpha1/reference.proto";
@@ -68,6 +69,11 @@ message ResolvedConnectionUse {
   reserved operations;
 
   option (buf.validate.message).cel = {
+    id: "resolved_connection_use.mcp_binding"
+    message: "only MCP_SESSION resolutions carry an MCP binding"
+    expression: "has(this.mcp_binding) == (this.mode == 4)"
+  };
+  option (buf.validate.message).cel = {
     id: "resolved_connection_use.proxy_binding"
     message: "only HTTP_PROXY resolutions carry a proxy binding"
     expression: "has(this.proxy_binding) == (this.mode == 3)"
@@ -126,6 +132,9 @@ message ResolvedConnectionUse {
   // and grants; a request cannot switch hosts or roles within one binding.
   // A grant copies this binding exactly from the immutable plan.
   trogonai.connections.types.v1alpha1.ProxyBinding proxy_binding = 8;
+  // Server-derived immutable execution contract. Historical mode-4 plans that
+  // lack it cannot execute or activate; admission must create a new plan.
+  trogonai.connections.types.v1alpha1.McpExecutionBinding mcp_binding = 9;
 }
 
 // The outcome of one declaration, keyed by its binding name.

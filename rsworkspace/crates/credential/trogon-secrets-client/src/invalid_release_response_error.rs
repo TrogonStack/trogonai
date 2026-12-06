@@ -23,6 +23,8 @@ pub enum InvalidReleaseResponseError {
     RetryAfter(#[source] DurationError),
     #[error("sealed access carries no sealed value")]
     EmptySealedValue,
+    #[error("sealed access carries a delivery profile unsupported by credential release")]
+    UnsupportedDeliveryProfile,
     #[error("sealed access carries no valid_until")]
     MissingValidUntil,
     #[error("sealed access valid_until is not after the epoch")]

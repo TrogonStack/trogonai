@@ -6,6 +6,10 @@
 //! Each operation is its own trait ([`SecretStorePut`], [`SecretStoreGet`],
 //! [`SecretStoreRotate`], [`SecretStoreRevoke`], [`SecretStoreMetadata`], and
 //! [`SecretStoreDestroy`]), so a caller depends only on the operations it uses.
+//! ADR 0095 token sets use a separate locator and ports
+//! ([`SecretStoreCreateTokenSet`], [`SecretStoreTokenSetGet`],
+//! [`SecretStoreTokenSetCompareAndSet`], and [`SecretStoreTokenSetDestroy`]),
+//! so a create can never fall back to the legacy `credentials/{uuid}` path.
 //! [`OpenBaoSecretStore`] implements every port against an OpenBao KV v2 mount
 //! with a token it is handed. [`OpenBaoReleaseReader`] implements
 //! [`SecretStoreCorrelatedGet`] for the secrets service: it logs in with an
@@ -50,8 +54,10 @@ mod openbao_token_role;
 mod openbao_token_source;
 mod secret_destroy_reason;
 mod secret_material;
+mod secret_store_cas_error;
 mod secret_store_error;
 mod secret_verifier;
+mod token_set;
 mod traits;
 
 pub use generated_value_error::GeneratedValueError;
@@ -70,11 +76,17 @@ pub use openbao_secret_store_config_error::OpenBaoSecretStoreConfigError;
 pub use openbao_token_role::OpenBaoTokenRole;
 pub use secret_destroy_reason::{SecretDestroyReason, SecretDestroyReasonError};
 pub use secret_material::SecretMaterial;
+pub use secret_store_cas_error::SecretStoreCasError;
 pub use secret_store_error::SecretStoreError;
 pub use secret_verifier::{SecretVerifier, SecretVerifierError};
+pub use token_set::{
+    TokenSetCreateError, TokenSetCreatePolicy, TokenSetId, TokenSetIdError, TokenSetLocator, TokenSetRef,
+    TokenSetStoreError,
+};
 pub use traits::{
-    SecretStoreCorrelatedGet, SecretStoreDestroy, SecretStoreGet, SecretStoreMetadata, SecretStorePut,
-    SecretStoreRevoke, SecretStoreRotate,
+    SecretStoreCompareAndSet, SecretStoreCorrelatedGet, SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreGet,
+    SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate, SecretStoreTokenSetCompareAndSet,
+    SecretStoreTokenSetDestroy, SecretStoreTokenSetGet,
 };
 
 use openbao_app_role_session::OpenBaoAppRoleSession;

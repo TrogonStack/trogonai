@@ -1,0 +1,24 @@
+ [package]
+name = "trogon-key-management-openbao"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+trogon-key-management.workspace = true
+reqwest.workspace = true
+base64.workspace = true
+bytes.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+testcontainers-modules.workspace = true
+trogon-key-management = { workspace = true, features = ["test-support"] }
+wiremock.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }

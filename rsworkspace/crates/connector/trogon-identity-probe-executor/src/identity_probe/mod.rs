@@ -1,0 +1,34 @@
+//! Trusted executor for the release-reviewed Linear account identity probe.
+//!
+//! The executor is deliberately not a general provider HTTP client. It admits
+//! one registered worker and one exact attempt/stage/release, waits for durable
+//! audit acceptance, resolves only the staged access credential, and makes one
+//! bounded call to Linear's fixed GraphQL identity document. Raw provider
+//! identity exists only long enough to seal it to custody.
+
+mod composition;
+mod executor;
+mod http;
+mod nats;
+mod ports;
+mod profile;
+mod response;
+mod worker;
+
+pub use composition::{ConnectionsServiceIdentityReceipts, NatsIdentityProbeExecutor};
+pub use executor::LinearIdentityProbeExecutor;
+pub use http::{LINEAR_IDENTITY_CONNECT_TIMEOUT, LINEAR_IDENTITY_TOTAL_TIMEOUT, ReqwestLinearIdentityTransport};
+pub use nats::{NatsIdentityProbeConnectError, NatsIdentityProbeExchange, NatsIdentityProbeRoute};
+pub use ports::{
+    AuditAcceptanceState, AuthorizedIdentityProbe, IdentityCustody, IdentityProbeAudit, IdentityProbeAuditAcceptance,
+    IdentityProbeAuditRequest, IdentityProbeAuthority, IdentityProviderTransport, IdentityReceiptReader,
+    ProviderIdentityResponse, StagedAccessResolver,
+};
+pub use profile::{
+    LINEAR_ACCOUNT_ID_POINTER, LINEAR_GRAPHQL_HOST, LINEAR_GRAPHQL_PATH, LINEAR_GRAPHQL_PORT, LINEAR_IDENTITY_QUERY,
+    LINEAR_ISSUER, LINEAR_ORGANIZATION_ID_POINTER, LinearIdentityQuery, REVIEWED_LINEAR_IDENTITY_QUERY,
+};
+pub use worker::{IdentityProbeWorker, IdentityProbeWorkerKey, OpenedStagedAccess, PinnedCustodyXkey, WorkerKeyError};
+
+#[cfg(test)]
+mod tests;

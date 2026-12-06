@@ -4,7 +4,7 @@ use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{Method, StatusCode, Uri};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use testcontainers_modules::testcontainers::{
@@ -63,15 +63,23 @@ struct FakeOpenBao {
     address: SocketAddr,
     metadata: Option<Value>,
     metadata_failure: Option<(StatusCode, &'static str)>,
+    metadata_after_config: Option<Value>,
+    metadata_after_data_write: Option<Value>,
+    metadata_write_failure: Option<(StatusCode, &'static str)>,
+    read_response: Option<Value>,
     write_response: Option<Value>,
     write_failure: Option<(StatusCode, &'static str)>,
     custom_metadata_failure: Option<StatusCode>,
+    metadata_config_written: Arc<Mutex<bool>>,
+    data_write_seen: Arc<Mutex<bool>>,
     requests: Arc<Mutex<Vec<FakeOpenBaoRequest>>>,
 }
 
 struct FakeOpenBaoRequest {
     method: Method,
     path: String,
+    query: Option<String>,
+    headers: HeaderMap,
     body: Value,
 }
 
@@ -100,6 +108,33 @@ impl FakeOpenBao {
         .await
     }
 
+    async fn start_for_token_set(
+        metadata: Option<Value>,
+        metadata_after_config: Option<Value>,
+        metadata_after_data_write: Option<Value>,
+        write_response: Option<Value>,
+        write_failure: Option<(StatusCode, &'static str)>,
+        metadata_write_failure: Option<(StatusCode, &'static str)>,
+        read_response: Option<Value>,
+    ) -> Self {
+        Self::serve(Self {
+            address: SocketAddr::from(([127, 0, 0, 1], 0)),
+            metadata,
+            metadata_failure: None,
+            metadata_after_config,
+            metadata_after_data_write,
+            metadata_write_failure,
+            read_response,
+            write_response,
+            write_failure,
+            custom_metadata_failure: None,
+            metadata_config_written: Arc::default(),
+            data_write_seen: Arc::default(),
+            requests: Arc::default(),
+        })
+        .await
+    }
+
     async fn start_with(
         metadata: Option<Value>,
         metadata_failure: Option<(StatusCode, &'static str)>,
@@ -110,9 +145,15 @@ impl FakeOpenBao {
             address: SocketAddr::from(([127, 0, 0, 1], 0)),
             metadata,
             metadata_failure,
+            metadata_after_config: None,
+            metadata_after_data_write: None,
+            metadata_write_failure: None,
+            read_response: None,
             write_response,
             write_failure,
             custom_metadata_failure: None,
+            metadata_config_written: Arc::default(),
+            data_write_seen: Arc::default(),
             requests: Arc::default(),
         })
         .await
@@ -148,26 +189,65 @@ impl FakeOpenBao {
             .map(|request| request.body.clone())
             .collect()
     }
+
+    async fn requests_to(&self, prefix: &str) -> Vec<(Method, Value)> {
+        self.requests
+            .lock()
+            .await
+            .iter()
+            .filter(|request| request.method == Method::POST && request.path.starts_with(prefix))
+            .map(|request| (request.method.clone(), request.body.clone()))
+            .collect()
+    }
 }
 
-async fn answer_as_openbao(State(openbao): State<FakeOpenBao>, method: Method, uri: Uri, body: Bytes) -> Response {
+async fn answer_as_openbao(
+    State(openbao): State<FakeOpenBao>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let metadata_path = uri.path().starts_with("/v1/secret/metadata/");
+    let data_path = uri.path().starts_with("/v1/secret/data/");
     let response = match (&method, &openbao.metadata) {
         (&Method::GET, _) if openbao.metadata_failure.is_some() => {
             let (status, body) = openbao.metadata_failure.unwrap();
             (status, body).into_response()
         }
+        (&Method::GET, _) if data_path && openbao.read_response.is_some() => {
+            Json(json!({ "data": { "data": openbao.read_response.clone().unwrap() } })).into_response()
+        }
+        (&Method::GET, _) if *openbao.data_write_seen.lock().await && openbao.metadata_after_data_write.is_some() => {
+            Json(json!({ "data": openbao.metadata_after_data_write.clone().unwrap() })).into_response()
+        }
+        (&Method::GET, _)
+            if *openbao.metadata_config_written.lock().await && openbao.metadata_after_config.is_some() =>
+        {
+            Json(json!({ "data": openbao.metadata_after_config.clone().unwrap() })).into_response()
+        }
         (&Method::GET, Some(metadata)) => Json(json!({ "data": metadata })).into_response(),
         (&Method::GET, None) => (StatusCode::NOT_FOUND, Json(json!({ "errors": [] }))).into_response(),
+        (&Method::POST, _) if metadata_path && openbao.custom_metadata_failure.is_some() => {
+            openbao.custom_metadata_failure.unwrap().into_response()
+        }
+        (&Method::POST, _) if metadata_path && openbao.metadata_write_failure.is_some() => {
+            let (status, body) = openbao.metadata_write_failure.unwrap();
+            (status, body).into_response()
+        }
+        (&Method::POST, _) if metadata_path => {
+            *openbao.metadata_config_written.lock().await = true;
+            StatusCode::NO_CONTENT.into_response()
+        }
         _ if openbao.write_failure.is_some() => {
+            if data_path {
+                *openbao.data_write_seen.lock().await = true;
+            }
             let (status, body) = openbao.write_failure.unwrap();
             (status, body).into_response()
         }
-        (&Method::POST, _)
-            if openbao.custom_metadata_failure.is_some() && uri.path().starts_with("/v1/secret/metadata/") =>
-        {
-            openbao.custom_metadata_failure.unwrap().into_response()
-        }
-        _ if openbao.write_response.is_some() && uri.path().starts_with("/v1/secret/data/") => {
+        (&Method::POST, _) if data_path && openbao.write_response.is_some() => {
+            *openbao.data_write_seen.lock().await = true;
             Json(json!({ "data": openbao.write_response.clone().unwrap() })).into_response()
         }
         _ => StatusCode::NO_CONTENT.into_response(),
@@ -175,6 +255,8 @@ async fn answer_as_openbao(State(openbao): State<FakeOpenBao>, method: Method, u
     openbao.requests.lock().await.push(FakeOpenBaoRequest {
         method,
         path: uri.path().to_string(),
+        query: uri.query().map(str::to_owned),
+        headers,
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
     });
     response
@@ -673,6 +755,160 @@ async fn openbao_testcontainer_roundtrips_precise_value() {
 }
 
 #[tokio::test]
+async fn openbao_version_compare_and_set_allows_only_one_writer() {
+    let server = OpenBaoServer::start().await;
+    let store = server.store();
+    let original = assert_roundtrip(&store).await;
+    let audit = AuditCorrelationId::new("fixture-cas").unwrap();
+    assert_eq!(
+        store
+            .compare_and_set(&original, SecretString::new("initial check").unwrap(), &audit)
+            .await,
+        Err(SecretStoreCasError::StoragePolicy)
+    );
+
+    let endpoint = store.endpoint(OpenBaoEndpoint::Metadata, &original.key()).unwrap();
+    let caller = store.caller().await.unwrap();
+    send_empty(caller.authorize(store.http.post(endpoint)).json(&json!({
+        "cas_required": true,
+        "max_versions": 2
+    })))
+    .await
+    .unwrap();
+
+    let (first, second) = tokio::join!(
+        store.compare_and_set(&original, SecretString::new("candidate one").unwrap(), &audit),
+        store.compare_and_set(&original, SecretString::new("candidate two").unwrap(), &audit),
+    );
+    let current = match (first, second) {
+        (Ok(current), Err(SecretStoreCasError::VersionConflict))
+        | (Err(SecretStoreCasError::VersionConflict), Ok(current)) => current,
+        _ => panic!("expected one conditional write and one version conflict"),
+    };
+    assert_eq!(current.version().get(), 2);
+    assert_eq!(
+        store.metadata(&current).await.unwrap().status(),
+        CredentialStatus::Active
+    );
+}
+
+async fn write_create_only(client: &reqwest::Client, url: &str, value: &str) -> reqwest::Response {
+    client
+        .post(url)
+        .header("X-Vault-Token", OPENBAO_DEV_ROOT_TOKEN)
+        .json(&json!({
+            "options": { "cas": 0 },
+            "data": { "value": value },
+        }))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn openbao_token_set_storage_is_create_only_and_retains_two_versions() {
+    let server = OpenBaoServer::start().await;
+    let store = server.store();
+    let scope = CredentialScope::integration(
+        CredentialOwnerId::new("tenant-e2e").unwrap(),
+        SourceKind::GitHub,
+        SourceIntegrationId::new("token-set").unwrap(),
+    );
+    let identity = CredentialIdentity::derive(scope, CredentialKind::SecretToken);
+    let client = reqwest::Client::new();
+
+    let metadata_url = format!("{}/v1/{}", server.address, store.metadata_path(&identity.key()));
+    let configured = client
+        .post(metadata_url)
+        .header("X-Vault-Token", OPENBAO_DEV_ROOT_TOKEN)
+        .json(&json!({ "cas_required": true, "max_versions": 2 }))
+        .send()
+        .await
+        .unwrap();
+    assert!(configured.status().is_success());
+
+    let data_url = format!("{}/v1/{}", server.address, store.data_path(&identity.key()));
+    assert!(
+        write_create_only(&client, &data_url, "first")
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        write_create_only(&client, &data_url, "second").await.status(),
+        StatusCode::BAD_REQUEST,
+        "a create-only write must not replace the existing value"
+    );
+
+    let original = CredentialRef::new(identity, CredentialVersion::initial());
+    let audit = AuditCorrelationId::new("fixture-cas").unwrap();
+    let current = store
+        .compare_and_set(&original, SecretString::new("second").unwrap(), &audit)
+        .await
+        .unwrap();
+    assert_eq!(current.version().get(), 2);
+    assert_eq!(
+        store.get(&original).await.unwrap().as_plaintext().unwrap().as_str(),
+        "first"
+    );
+    assert_eq!(
+        store.get(&current).await.unwrap().as_plaintext().unwrap().as_str(),
+        "second"
+    );
+    assert_custom_metadata(&store, &current).await;
+
+    let third = store
+        .compare_and_set(&current, SecretString::new("third").unwrap(), &audit)
+        .await
+        .unwrap();
+    assert_eq!(third.version().get(), 3);
+    assert!(
+        store.get(&original).await.is_err(),
+        "max_versions=2 must prune the oldest version"
+    );
+}
+
+#[tokio::test]
+async fn openbao_compare_and_set_sends_the_audit_correlation_header() {
+    let openbao = FakeOpenBao::start_with(
+        Some(json!({
+            "current_version": 1,
+            "cas_required": true,
+            "max_versions": 2,
+            "versions": {
+                "1": { "deletion_time": "", "destroyed": false },
+            },
+        })),
+        None,
+        Some(json!({ "version": 2 })),
+        None,
+    )
+    .await;
+    let credential = discord_bot_token(CredentialVersion::initial());
+    let audit = AuditCorrelationId::new("fixture-cas").unwrap();
+
+    let written = openbao
+        .store()
+        .compare_and_set(&credential, SecretString::new("next").unwrap(), &audit)
+        .await
+        .unwrap();
+
+    assert_eq!(written.version().get(), 2);
+    let requests = openbao.requests.lock().await;
+    let write = requests
+        .iter()
+        .find(|request| request.method == Method::POST && request.path.starts_with("/v1/secret/data/"))
+        .expect("conditional data write");
+    assert_eq!(
+        write
+            .headers
+            .get(super::super::constants::CORRELATION_ID_HEADER)
+            .expect("correlation header"),
+        "fixture-cas"
+    );
+}
+
+#[tokio::test]
 async fn openbao_testcontainer_destroys_credential_version() {
     let server = OpenBaoServer::start().await;
     let store = server.store();
@@ -862,4 +1098,722 @@ async fn rotate_returns_the_stored_version_when_custom_metadata_cannot_be_record
 fn mount_rejects_dot_path_segments() {
     assert_eq!(OpenBaoMount::new("."), Err(OpenBaoMountError::DotSegment));
     assert_eq!(OpenBaoMount::new(".."), Err(OpenBaoMountError::DotSegment));
+}
+
+fn token_set_owner() -> CredentialOwnerId {
+    CredentialOwnerId::new("tenant-1").unwrap()
+}
+
+fn live_locator() -> TokenSetLocator {
+    TokenSetLocator::live(token_set_owner(), crate::TokenSetId::new("live-ref-1").unwrap())
+}
+
+fn staged_locator() -> TokenSetLocator {
+    TokenSetLocator::staged(token_set_owner(), crate::TokenSetId::new("attempt-1").unwrap())
+}
+
+fn token_set_audit() -> AuditCorrelationId {
+    AuditCorrelationId::new("fixture-token-set").unwrap()
+}
+
+fn token_set_metadata(current_version: u64, cas_required: bool, max_versions: u64, versions: Value) -> Value {
+    json!({
+        "current_version": current_version,
+        "cas_required": cas_required,
+        "max_versions": max_versions,
+        "versions": versions,
+    })
+}
+
+fn active_version() -> Value {
+    json!({ "deletion_time": "", "destroyed": false })
+}
+
+#[test]
+fn token_set_paths_stay_on_the_adr_0095_subtree() {
+    let store = OpenBaoSecretStore::new(
+        "http://openbao.example:8200",
+        OPENBAO_DEV_ROOT_TOKEN,
+        OpenBaoTransport::PlaintextAllowed,
+    )
+    .unwrap();
+    let live = live_locator();
+    let staged = staged_locator();
+
+    assert_eq!(
+        store.token_set_data_path(&live),
+        "secret/data/trogonai/tenant-1/token-sets/live-ref-1"
+    );
+    assert_eq!(
+        store.token_set_metadata_path(&live),
+        "secret/metadata/trogonai/tenant-1/token-sets/live-ref-1"
+    );
+    assert_eq!(
+        store.token_set_data_path(&staged),
+        "secret/data/trogonai/tenant-1/token-sets/staged/attempt-1"
+    );
+
+    let legacy = discord_bot_token(CredentialVersion::initial());
+    assert_eq!(
+        store.data_path(&legacy.key()),
+        format!("secret/data/trogonai/tenant-1/credentials/{}", legacy.id())
+    );
+}
+
+#[tokio::test]
+async fn staged_create_provisions_max_versions_one_and_writes_cas_zero() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        None,
+        Some(token_set_metadata(0, false, 1, json!({}))),
+        None,
+        Some(json!({ "version": 1 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+    let locator = staged_locator();
+
+    let written = openbao
+        .store()
+        .create_token_set(
+            &locator,
+            SecretString::new("staged-envelope").unwrap(),
+            TokenSetCreatePolicy::Staged,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(written, TokenSetRef::new(locator.clone(), CredentialVersion::initial()));
+    assert_eq!(
+        openbao
+            .requests_to("/v1/secret/metadata/trogonai/tenant-1/token-sets/staged/attempt-1")
+            .await,
+        vec![(Method::POST, json!({ "max_versions": 1 }))]
+    );
+    assert_eq!(
+        openbao
+            .requests_to("/v1/secret/data/trogonai/tenant-1/token-sets/staged/attempt-1")
+            .await,
+        vec![(
+            Method::POST,
+            json!({ "options": { "cas": 0 }, "data": { "value": "staged-envelope" } })
+        )]
+    );
+}
+
+#[tokio::test]
+async fn live_create_provisions_cas_required_and_two_versions() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        None,
+        Some(token_set_metadata(0, true, 2, json!({}))),
+        None,
+        Some(json!({ "version": 1 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+    let locator = live_locator();
+
+    let written = openbao
+        .store()
+        .create_token_set(
+            &locator,
+            SecretString::new("live-envelope").unwrap(),
+            TokenSetCreatePolicy::Live,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(written.version(), CredentialVersion::initial());
+    assert_eq!(
+        openbao
+            .requests_to("/v1/secret/metadata/trogonai/tenant-1/token-sets/live-ref-1")
+            .await,
+        vec![(Method::POST, json!({ "cas_required": true, "max_versions": 2 }))]
+    );
+    assert_eq!(
+        openbao
+            .requests_to("/v1/secret/data/trogonai/tenant-1/token-sets/live-ref-1")
+            .await,
+        vec![(
+            Method::POST,
+            json!({ "options": { "cas": 0 }, "data": { "value": "live-envelope" } })
+        )]
+    );
+}
+
+#[tokio::test]
+async fn create_refuses_a_policy_that_does_not_match_the_locator() {
+    let openbao =
+        FakeOpenBao::start_for_token_set(None, None, None, Some(json!({ "version": 1 })), None, None, None).await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &staged_locator(),
+            SecretString::new("staged-envelope").unwrap(),
+            TokenSetCreatePolicy::Live,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        TokenSetCreateError::StoragePolicy {
+            policy: TokenSetCreatePolicy::Staged
+        }
+    );
+    assert!(openbao.requests.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn staged_create_rejects_conflicting_metadata_without_writing_data() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(0, false, 2, json!({}))),
+        None,
+        None,
+        Some(json!({ "version": 1 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &staged_locator(),
+            SecretString::new("staged-envelope").unwrap(),
+            TokenSetCreatePolicy::Staged,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        TokenSetCreateError::StoragePolicy {
+            policy: TokenSetCreatePolicy::Staged
+        }
+    );
+    assert!(openbao.requests_to("/v1/secret/data/").await.is_empty());
+}
+
+#[tokio::test]
+async fn live_create_rejects_metadata_without_cas_required() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(0, false, 2, json!({}))),
+        None,
+        None,
+        Some(json!({ "version": 1 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &live_locator(),
+            SecretString::new("live-envelope").unwrap(),
+            TokenSetCreatePolicy::Live,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        TokenSetCreateError::StoragePolicy {
+            policy: TokenSetCreatePolicy::Live
+        }
+    );
+    assert!(openbao.requests_to("/v1/secret/data/").await.is_empty());
+}
+
+#[tokio::test]
+async fn create_reports_already_exists_only_from_metadata_evidence() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(1, false, 1, json!({ "1": active_version() }))),
+        None,
+        None,
+        Some(json!({ "version": 1 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &staged_locator(),
+            SecretString::new("staged-envelope").unwrap(),
+            TokenSetCreatePolicy::Staged,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, TokenSetCreateError::AlreadyExists);
+    assert!(openbao.requests_to("/v1/secret/data/").await.is_empty());
+}
+
+#[tokio::test]
+async fn create_treats_versionless_metadata_with_versions_as_conflicting() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(0, false, 1, json!({ "1": active_version() }))),
+        None,
+        None,
+        Some(json!({ "version": 1 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &staged_locator(),
+            SecretString::new("staged-envelope").unwrap(),
+            TokenSetCreatePolicy::Staged,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        TokenSetCreateError::StoragePolicy {
+            policy: TokenSetCreatePolicy::Staged
+        }
+    );
+    assert!(openbao.requests_to("/v1/secret/data/").await.is_empty());
+}
+
+#[tokio::test]
+async fn create_reports_already_exists_after_an_authoritative_cas_conflict() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(0, false, 1, json!({}))),
+        None,
+        Some(token_set_metadata(1, false, 1, json!({ "1": active_version() }))),
+        None,
+        Some((StatusCode::BAD_REQUEST, "check-and-set parameter did not match")),
+        None,
+        None,
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &staged_locator(),
+            SecretString::new("staged-envelope").unwrap(),
+            TokenSetCreatePolicy::Staged,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, TokenSetCreateError::AlreadyExists);
+}
+
+#[tokio::test]
+async fn create_does_not_call_a_bare_bad_request_already_exists() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(0, false, 1, json!({}))),
+        None,
+        Some(token_set_metadata(0, false, 1, json!({}))),
+        None,
+        Some((StatusCode::BAD_REQUEST, "malformed request")),
+        None,
+        None,
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &staged_locator(),
+            SecretString::new("staged-envelope").unwrap(),
+            TokenSetCreatePolicy::Staged,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, TokenSetCreateError::OutcomeUnknown);
+}
+
+#[tokio::test]
+async fn create_requires_the_exact_version_one_acknowledgement() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(0, false, 1, json!({}))),
+        None,
+        None,
+        Some(json!({ "version": 2 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &staged_locator(),
+            SecretString::new("staged-envelope").unwrap(),
+            TokenSetCreatePolicy::Staged,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, TokenSetCreateError::OutcomeUnknown);
+}
+
+#[tokio::test]
+async fn create_stops_when_metadata_cannot_be_provisioned() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        None,
+        None,
+        None,
+        Some(json!({ "version": 1 })),
+        None,
+        Some((StatusCode::FORBIDDEN, "permission denied")),
+        None,
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .create_token_set(
+            &live_locator(),
+            SecretString::new("live-envelope").unwrap(),
+            TokenSetCreatePolicy::Live,
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, TokenSetCreateError::Unavailable);
+    assert!(openbao.requests_to("/v1/secret/data/").await.is_empty());
+}
+
+#[tokio::test]
+async fn token_set_cas_writes_the_same_token_set_path() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(1, true, 2, json!({ "1": active_version() }))),
+        None,
+        None,
+        Some(json!({ "version": 2 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+    let locator = live_locator();
+    let expected = TokenSetRef::new(locator.clone(), CredentialVersion::initial());
+
+    let written = openbao
+        .store()
+        .compare_and_set_token_set(
+            &expected,
+            SecretString::new("next-envelope").unwrap(),
+            &token_set_audit(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(written, TokenSetRef::new(locator, CredentialVersion::new(2).unwrap()));
+    assert_eq!(
+        openbao
+            .requests_to("/v1/secret/data/trogonai/tenant-1/token-sets/live-ref-1")
+            .await,
+        vec![(
+            Method::POST,
+            json!({ "options": { "cas": 1 }, "data": { "value": "next-envelope" } })
+        )]
+    );
+}
+
+#[tokio::test]
+async fn token_set_cas_refuses_a_staged_locator() {
+    let openbao =
+        FakeOpenBao::start_for_token_set(None, None, None, Some(json!({ "version": 2 })), None, None, None).await;
+    let expected = TokenSetRef::new(staged_locator(), CredentialVersion::initial());
+
+    let error = openbao
+        .store()
+        .compare_and_set_token_set(
+            &expected,
+            SecretString::new("next-envelope").unwrap(),
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, SecretStoreCasError::StoragePolicy);
+    assert!(openbao.requests.lock().await.is_empty());
+}
+
+#[tokio::test]
+async fn token_set_cas_requires_the_live_storage_policy() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(1, false, 2, json!({ "1": active_version() }))),
+        None,
+        None,
+        Some(json!({ "version": 2 })),
+        None,
+        None,
+        None,
+    )
+    .await;
+    let expected = TokenSetRef::new(live_locator(), CredentialVersion::initial());
+
+    let error = openbao
+        .store()
+        .compare_and_set_token_set(
+            &expected,
+            SecretString::new("next-envelope").unwrap(),
+            &token_set_audit(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, SecretStoreCasError::StoragePolicy);
+    assert!(openbao.requests_to("/v1/secret/data/").await.is_empty());
+}
+
+#[tokio::test]
+async fn token_set_read_uses_the_exact_path_and_version() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(1, true, 2, json!({ "1": active_version() }))),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(json!({ "value": "live-token" })),
+    )
+    .await;
+    let token_set = TokenSetRef::new(live_locator(), CredentialVersion::initial());
+
+    let material = openbao
+        .store()
+        .get_token_set(&token_set, &token_set_audit())
+        .await
+        .unwrap();
+
+    assert_eq!(material.as_plaintext().unwrap().as_str(), "live-token");
+    let requests = openbao.requests.lock().await;
+    let read = requests
+        .iter()
+        .find(|request| {
+            request.method == Method::GET && request.path == "/v1/secret/data/trogonai/tenant-1/token-sets/live-ref-1"
+        })
+        .expect("token-set data read");
+    assert_eq!(read.query.as_deref(), Some("version=1"));
+}
+
+#[tokio::test]
+async fn token_set_read_of_a_destroyed_version_is_unreadable() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(
+            2,
+            true,
+            2,
+            json!({
+                "1": { "deletion_time": "", "destroyed": true },
+                "2": active_version(),
+            }),
+        )),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(json!({ "value": "live-token" })),
+    )
+    .await;
+    let token_set = TokenSetRef::new(live_locator(), CredentialVersion::initial());
+
+    let error = openbao
+        .store()
+        .get_token_set(&token_set, &token_set_audit())
+        .await
+        .unwrap_err();
+
+    assert!(matches!(
+        error,
+        TokenSetStoreError::Unreadable {
+            status: CredentialStatus::Destroyed,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn token_set_destroy_uses_the_token_set_path() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(1, false, 1, json!({ "1": active_version() }))),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    let token_set = TokenSetRef::new(staged_locator(), CredentialVersion::initial());
+
+    openbao
+        .store()
+        .destroy_token_set(&token_set, &SecretDestroyReason::new("stage discarded").unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        openbao
+            .requests_to("/v1/secret/destroy/trogonai/tenant-1/token-sets/staged/attempt-1")
+            .await,
+        vec![(Method::POST, json!({ "versions": [1] }))]
+    );
+}
+
+#[tokio::test]
+async fn token_set_destroy_requires_the_exact_version() {
+    let openbao = FakeOpenBao::start_for_token_set(
+        Some(token_set_metadata(2, false, 1, json!({ "2": active_version() }))),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await;
+    let token_set = TokenSetRef::new(staged_locator(), CredentialVersion::initial());
+
+    let error = openbao
+        .store()
+        .destroy_token_set(&token_set, &SecretDestroyReason::new("stage discarded").unwrap())
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, TokenSetStoreError::VersionMissing { .. }));
+    assert!(openbao.requests_to("/v1/secret/destroy/").await.is_empty());
+}
+
+#[tokio::test]
+async fn openbao_token_set_create_and_cas_use_the_same_subtree() {
+    let server = OpenBaoServer::start().await;
+    let store = server.store();
+    let audit = token_set_audit();
+    let client = reqwest::Client::new();
+
+    let staged = staged_locator();
+    let staged_ref = store
+        .create_token_set(
+            &staged,
+            SecretString::new("staged-one").unwrap(),
+            TokenSetCreatePolicy::Staged,
+            &audit,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        staged_ref,
+        TokenSetRef::new(staged.clone(), CredentialVersion::initial())
+    );
+    assert_eq!(
+        store
+            .create_token_set(
+                &staged,
+                SecretString::new("staged-two").unwrap(),
+                TokenSetCreatePolicy::Staged,
+                &audit,
+            )
+            .await
+            .unwrap_err(),
+        TokenSetCreateError::AlreadyExists
+    );
+    assert_eq!(
+        store
+            .get_token_set(&staged_ref, &audit)
+            .await
+            .unwrap()
+            .as_plaintext()
+            .unwrap()
+            .as_str(),
+        "staged-one"
+    );
+
+    let live = live_locator();
+    let live_ref = store
+        .create_token_set(
+            &live,
+            SecretString::new("live-one").unwrap(),
+            TokenSetCreatePolicy::Live,
+            &audit,
+        )
+        .await
+        .unwrap();
+    let next = store
+        .compare_and_set_token_set(&live_ref, SecretString::new("live-two").unwrap(), &audit)
+        .await
+        .unwrap();
+    assert_eq!(next.version().get(), 2);
+    assert_eq!(
+        store
+            .get_token_set(&live_ref, &audit)
+            .await
+            .unwrap()
+            .as_plaintext()
+            .unwrap()
+            .as_str(),
+        "live-one"
+    );
+    assert_eq!(
+        store
+            .get_token_set(&next, &audit)
+            .await
+            .unwrap()
+            .as_plaintext()
+            .unwrap()
+            .as_str(),
+        "live-two"
+    );
+
+    let live_metadata_url = format!("{}/v1/{}", server.address, store.token_set_metadata_path(&live));
+    let live_metadata: Value = client
+        .get(live_metadata_url)
+        .header("X-Vault-Token", OPENBAO_DEV_ROOT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(live_metadata["data"]["cas_required"], true);
+    assert_eq!(live_metadata["data"]["max_versions"], 2);
+
+    let staged_metadata_url = format!("{}/v1/{}", server.address, store.token_set_metadata_path(&staged));
+    let staged_metadata: Value = client
+        .get(staged_metadata_url)
+        .header("X-Vault-Token", OPENBAO_DEV_ROOT_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(staged_metadata["data"]["max_versions"], 1);
 }

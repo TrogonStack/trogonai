@@ -1,0 +1,22 @@
+edition = "2024";
+
+package trogonai.connections.authorization_attempts.v1alpha1;
+
+import "trogon/nats/micro/v1alpha1/options.proto";
+import "trogonai/connections/authorization_attempts/v1alpha1/callback_transport.proto";
+
+// The connections service's protected callback receiver. The console gateway
+// is the only registered caller. Its subject is
+// {tenant}.connections.v1.service.{gateway}.CallbackHandoffService.DeliverCallback
+// and its reply is confined to _INBOX.{tenant}.service.{gateway}. The service
+// authenticates the caller xkey from its registry, binds the exact registered
+// tenant, and never takes a principal from the subject or a header.
+service CallbackHandoffService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Sealed OAuth callback handoff from the trusted console edge"
+    content_type: CONTENT_TYPE_PROTOBUF
+  };
+
+  rpc DeliverCallback(DeliverCallbackRequest) returns (DeliverCallbackResponse);
+}

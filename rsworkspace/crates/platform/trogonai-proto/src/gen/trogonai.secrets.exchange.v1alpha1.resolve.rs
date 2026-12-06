@@ -66,6 +66,36 @@ pub struct ResolveForTrustedUseRequest {
         RequesterXkey,
         ::buffa::Inline<RequesterXkey>,
     >,
+    /// New participants require the explicit authenticated profile. Omission is
+    /// historical-only for that path; no implicit raw-token fallback is allowed.
+    ///
+    /// Field 11: `delivery_profile`
+    #[serde(
+        rename = "deliveryProfile",
+        alias = "delivery_profile",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub delivery_profile: ::core::option::Option<
+        ::buffa::EnumValue<TrustedAccessDeliveryProfile>,
+    >,
+    /// Field 12: `execution_ref`
+    #[serde(
+        rename = "executionRef",
+        alias = "execution_ref",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub execution_ref: ::buffa::MessageField<
+        TrustedUseExecutionRef,
+        ::buffa::Inline<TrustedUseExecutionRef>,
+    >,
+    /// Field 13: `resolve_request_id`
+    #[serde(
+        rename = "resolveRequestId",
+        alias = "resolve_request_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub resolve_request_id: ::core::option::Option<::buffa::alloc::string::String>,
     #[serde(flatten)]
     pub authorization: ::core::option::Option<
         __buffa::oneof::resolve_for_trusted_use_request::Authorization,
@@ -78,6 +108,9 @@ impl ::core::fmt::Debug for ResolveForTrustedUseRequest {
             .field("force_refresh", &self.force_refresh)
             .field("correlation_id", &self.correlation_id)
             .field("requester_xkey", &self.requester_xkey)
+            .field("delivery_profile", &self.delivery_profile)
+            .field("execution_ref", &self.execution_ref)
+            .field("resolve_request_id", &self.resolve_request_id)
             .field("authorization", &self.authorization)
             .finish()
     }
@@ -88,6 +121,28 @@ impl ResolveForTrustedUseRequest {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.exchange.v1alpha1.ResolveForTrustedUseRequest";
+}
+impl ResolveForTrustedUseRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::delivery_profile`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_delivery_profile(
+        mut self,
+        value: impl Into<::buffa::EnumValue<TrustedAccessDeliveryProfile>>,
+    ) -> Self {
+        self.delivery_profile = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::resolve_request_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_resolve_request_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.resolve_request_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(ResolveForTrustedUseRequest);
 impl ::buffa::MessageName for ResolveForTrustedUseRequest {
@@ -163,6 +218,20 @@ impl ::buffa::Message for ResolveForTrustedUseRequest {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.delivery_profile {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
+        if self.execution_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.execution_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.resolve_request_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -223,6 +292,20 @@ impl ::buffa::Message for ResolveForTrustedUseRequest {
                 buf,
             );
             self.requester_xkey.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.delivery_profile {
+            ::buffa::types::put_int32_field(11u32, v.to_i32(), buf);
+        }
+        if self.execution_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                12u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.execution_ref.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.resolve_request_id {
+            ::buffa::types::put_string_field(13u32, v, buf);
         }
     }
     fn merge_field(
@@ -338,6 +421,38 @@ impl ::buffa::Message for ResolveForTrustedUseRequest {
                     ctx,
                 )?;
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.delivery_profile = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.execution_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .resolve_request_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -350,6 +465,9 @@ impl ::buffa::Message for ResolveForTrustedUseRequest {
         self.force_refresh = false;
         self.correlation_id = ::buffa::MessageField::none();
         self.requester_xkey = ::buffa::MessageField::none();
+        self.delivery_profile = ::core::option::Option::None;
+        self.execution_ref = ::buffa::MessageField::none();
+        self.resolve_request_id = ::core::option::Option::None;
     }
 }
 impl<'de> ::serde::Deserialize<'de> for ResolveForTrustedUseRequest {
@@ -382,6 +500,20 @@ impl<'de> ::serde::Deserialize<'de> for ResolveForTrustedUseRequest {
                 > = None;
                 let mut __f_requester_xkey: ::core::option::Option<
                     ::buffa::MessageField<RequesterXkey, ::buffa::Inline<RequesterXkey>>,
+                > = None;
+                let mut __f_delivery_profile: ::core::option::Option<
+                    ::core::option::Option<
+                        ::buffa::EnumValue<TrustedAccessDeliveryProfile>,
+                    >,
+                > = None;
+                let mut __f_execution_ref: ::core::option::Option<
+                    ::buffa::MessageField<
+                        TrustedUseExecutionRef,
+                        ::buffa::Inline<TrustedUseExecutionRef>,
+                    >,
+                > = None;
+                let mut __f_resolve_request_id: ::core::option::Option<
+                    ::core::option::Option<::buffa::alloc::string::String>,
                 > = None;
                 let mut __oneof_authorization: ::core::option::Option<
                     __buffa::oneof::resolve_for_trusted_use_request::Authorization,
@@ -439,6 +571,47 @@ impl<'de> ::serde::Deserialize<'de> for ResolveForTrustedUseRequest {
                                             RequesterXkey,
                                             ::buffa::Inline<RequesterXkey>,
                                         >,
+                                    >()?,
+                            );
+                        }
+                        "deliveryProfile" | "delivery_profile" => {
+                            __f_delivery_profile = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = ::core::option::Option<
+                                        ::buffa::EnumValue<TrustedAccessDeliveryProfile>,
+                                    >;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<
+                                        ::core::option::Option<
+                                            ::buffa::EnumValue<TrustedAccessDeliveryProfile>,
+                                        >,
+                                        D::Error,
+                                    > {
+                                        ::buffa::json_helpers::opt_enum::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
+                        "executionRef" | "execution_ref" => {
+                            __f_execution_ref = Some(
+                                map
+                                    .next_value::<
+                                        ::buffa::MessageField<
+                                            TrustedUseExecutionRef,
+                                            ::buffa::Inline<TrustedUseExecutionRef>,
+                                        >,
+                                    >()?,
+                            );
+                        }
+                        "resolveRequestId" | "resolve_request_id" => {
+                            __f_resolve_request_id = Some(
+                                map
+                                    .next_value::<
+                                        ::core::option::Option<::buffa::alloc::string::String>,
                                     >()?,
                             );
                         }
@@ -533,6 +706,15 @@ impl<'de> ::serde::Deserialize<'de> for ResolveForTrustedUseRequest {
                 }
                 if let ::core::option::Option::Some(v) = __f_requester_xkey {
                     __r.requester_xkey = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_delivery_profile {
+                    __r.delivery_profile = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_execution_ref {
+                    __r.execution_ref = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_resolve_request_id {
+                    __r.resolve_request_id = v;
                 }
                 __r.authorization = __oneof_authorization;
                 Ok(__r)
@@ -733,9 +915,12 @@ pub const __ATTEMPT_REF_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa
     from_json: ::buffa::type_registry::any_from_json::<AttemptRef>,
     is_wkt: false,
 };
-/// Protocol-specific authorization for one role of a live MCP_SESSION grant.
-/// Custody checks the role against the connection's pinned authentication and
-/// resource before resolving; app registration material is never an access role.
+/// Custody loads a live mode-4/audience-3 grant, requires exact binding identity,
+/// and derives role/resource from its stored MCP binding. The retained caller
+/// role is an equality assertion, never authority to select another valid role.
+/// Missing bindings refuse, including historical requests. Tenant, attempt,
+/// generation, live policy, acknowledged audit and registered caller/xkey checks
+/// precede resolution. App material is never an access role.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -756,12 +941,23 @@ pub struct McpGrantRef {
             super::super::super::connections::types::v1alpha1::CredentialRoleName,
         >,
     >,
+    /// Field 3: `binding_id`
+    #[serde(
+        rename = "bindingId",
+        alias = "binding_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub binding_id: ::buffa::MessageField<
+        super::super::super::connections::types::v1alpha1::McpBindingId,
+        ::buffa::Inline<super::super::super::connections::types::v1alpha1::McpBindingId>,
+    >,
 }
 impl ::core::fmt::Debug for McpGrantRef {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("McpGrantRef")
             .field("grant_ref", &self.grant_ref)
             .field("credential_role", &self.credential_role)
+            .field("binding_id", &self.binding_id)
             .finish()
     }
 }
@@ -808,6 +1004,14 @@ impl ::buffa::Message for McpGrantRef {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.binding_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.binding_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -832,6 +1036,14 @@ impl ::buffa::Message for McpGrantRef {
                 buf,
             );
             self.credential_role.write_to(__cache, buf);
+        }
+        if self.binding_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.binding_id.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -867,6 +1079,17 @@ impl ::buffa::Message for McpGrantRef {
                     ctx,
                 )?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.binding_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -876,6 +1099,7 @@ impl ::buffa::Message for McpGrantRef {
     fn clear(&mut self) {
         self.grant_ref = ::buffa::MessageField::none();
         self.credential_role = ::buffa::MessageField::none();
+        self.binding_id = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for McpGrantRef {

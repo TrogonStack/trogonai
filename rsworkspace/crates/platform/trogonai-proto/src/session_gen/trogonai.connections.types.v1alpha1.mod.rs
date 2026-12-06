@@ -6,6 +6,12 @@ include!("trogonai.connections.types.v1alpha1.resource_parent.rs");
 include!("trogonai.connections.types.v1alpha1.reference.rs");
 include!("trogonai.connections.types.v1alpha1.proxy.rs");
 include!("trogonai.connections.types.v1alpha1.authority.rs");
+include!("trogonai.connections.types.v1alpha1.discovery.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_binding_id.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_executor_profile.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_tool.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_tool_definition_pin.rs");
+include!("trogonai.connections.types.v1alpha1.mcp_execution_binding.rs");
 include!("trogonai.connections.types.v1alpha1.operation.rs");
 #[allow(
     non_camel_case_types,
@@ -30,6 +36,13 @@ pub mod __buffa {
         include!("trogonai.connections.types.v1alpha1.reference.__view.rs");
         include!("trogonai.connections.types.v1alpha1.proxy.__view.rs");
         include!("trogonai.connections.types.v1alpha1.authority.__view.rs");
+        include!("trogonai.connections.types.v1alpha1.discovery.__view.rs");
+        include!("trogonai.connections.types.v1alpha1.mcp_binding_id.__view.rs");
+        include!("trogonai.connections.types.v1alpha1.mcp_tool.__view.rs");
+        include!(
+            "trogonai.connections.types.v1alpha1.mcp_tool_definition_pin.__view.rs"
+        );
+        include!("trogonai.connections.types.v1alpha1.mcp_execution_binding.__view.rs");
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
@@ -78,6 +91,13 @@ pub mod __buffa {
         reg.register_json_any(super::__PROVIDER_RESOURCE_REF_JSON_ANY);
         reg.register_json_any(super::__GRANTED_AUTHORITY_JSON_ANY);
         reg.register_json_any(super::__AUTHORITY_CEILING_JSON_ANY);
+        reg.register_json_any(super::__CANONICAL_RESOURCE_URI_JSON_ANY);
+        reg.register_json_any(super::__MCP_SPECIFICATION_REVISION_JSON_ANY);
+        reg.register_json_any(super::__DISCOVERY_SNAPSHOT_JSON_ANY);
+        reg.register_json_any(super::__MCP_BINDING_ID_JSON_ANY);
+        reg.register_json_any(super::__MCP_TOOL_NAME_JSON_ANY);
+        reg.register_json_any(super::__MCP_TOOL_DEFINITION_PIN_JSON_ANY);
+        reg.register_json_any(super::__MCP_EXECUTION_BINDING_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -212,5 +232,33 @@ pub use self::__buffa::view::GrantedAuthorityOwnedView;
 pub use self::__buffa::view::AuthorityCeilingView;
 #[doc(inline)]
 pub use self::__buffa::view::AuthorityCeilingOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::CanonicalResourceUriView;
+#[doc(inline)]
+pub use self::__buffa::view::CanonicalResourceUriOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::McpSpecificationRevisionView;
+#[doc(inline)]
+pub use self::__buffa::view::McpSpecificationRevisionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::DiscoverySnapshotView;
+#[doc(inline)]
+pub use self::__buffa::view::DiscoverySnapshotOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::McpBindingIdView;
+#[doc(inline)]
+pub use self::__buffa::view::McpBindingIdOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::McpToolNameView;
+#[doc(inline)]
+pub use self::__buffa::view::McpToolNameOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::McpToolDefinitionPinView;
+#[doc(inline)]
+pub use self::__buffa::view::McpToolDefinitionPinOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::McpExecutionBindingView;
+#[doc(inline)]
+pub use self::__buffa::view::McpExecutionBindingOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;
