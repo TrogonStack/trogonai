@@ -9,7 +9,7 @@ use trogon_std::{GetNow, SecretString};
 use url::Url;
 
 use super::constants::{APPROLE_LOGIN_PATH, TOKEN_HEADER, TOKEN_RENEW_SELF_PATH};
-use super::openbao_http::send_token_json;
+use super::openbao_http::{api_url, send_json};
 use super::{OpenBaoAppRole, OpenBaoAuthResponse, OpenBaoCallError, OpenBaoLease, SecretStoreError};
 
 /// The clock a session measures its lease against.
@@ -96,9 +96,7 @@ impl OpenBaoAppRoleSession {
     }
 
     async fn login(&self, http: &reqwest::Client, address: &Url) -> Result<OpenBaoLease, OpenBaoCallError> {
-        let url = address
-            .join(APPROLE_LOGIN_PATH)
-            .map_err(OpenBaoCallError::InvalidEndpoint)?;
+        let url = api_url(address, APPROLE_LOGIN_PATH).map_err(OpenBaoCallError::InvalidEndpoint)?;
         let request = {
             let secret_id = self.approle.read_secret_id()?;
             http.post(url).json(&OpenBaoLoginRequest {
@@ -107,7 +105,7 @@ impl OpenBaoAppRoleSession {
             })
         };
         let obtained_at = self.clock.now();
-        let response: OpenBaoAuthResponse = send_token_json(request).await?;
+        let response: OpenBaoAuthResponse = send_json(request).await?;
         self.admit(response.into_lease(obtained_at))
     }
 
@@ -117,11 +115,9 @@ impl OpenBaoAppRoleSession {
         http: &reqwest::Client,
         address: &Url,
     ) -> Result<OpenBaoLease, OpenBaoCallError> {
-        let url = address
-            .join(TOKEN_RENEW_SELF_PATH)
-            .map_err(OpenBaoCallError::InvalidEndpoint)?;
+        let url = api_url(address, TOKEN_RENEW_SELF_PATH).map_err(OpenBaoCallError::InvalidEndpoint)?;
         let obtained_at = self.clock.now();
-        let response: OpenBaoAuthResponse = send_token_json(
+        let response: OpenBaoAuthResponse = send_json(
             http.post(url)
                 .header(TOKEN_HEADER, lease.token().as_str())
                 .json(&OpenBaoRenewRequest {

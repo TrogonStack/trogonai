@@ -2,23 +2,33 @@ use serde::Deserialize;
 
 use super::OpenBaoCallError;
 
+/// Sends a call and decodes its successful answer.
+///
+/// An answer can carry a secret: a token from a login, the material from a
+/// data read. serde's own error text quotes the value it choked on, so a
+/// decoding failure reports only where and what kind of error it was.
 pub(crate) async fn send_json<T: for<'de> Deserialize<'de>>(
     request: reqwest::RequestBuilder,
 ) -> Result<T, OpenBaoCallError> {
     let body = send_for_body(request).await?;
-    serde_json::from_str(&body).map_err(|error| OpenBaoCallError::Backend(error.to_string()))
+    serde_json::from_str(&body).map_err(|error| {
+        OpenBaoCallError::Backend(format!(
+            "OpenBao answered with a malformed response ({:?} error at line {}, column {})",
+            error.classify(),
+            error.line(),
+            error.column()
+        ))
+    })
 }
 
-/// Sends a call whose successful answer carries a token.
-///
-/// A decoding error can quote the value it choked on, so it is replaced with a
-/// fixed message rather than risk the token reaching an error or a log.
-pub(crate) async fn send_token_json<T: for<'de> Deserialize<'de>>(
-    request: reqwest::RequestBuilder,
-) -> Result<T, OpenBaoCallError> {
-    let body = send_for_body(request).await?;
-    serde_json::from_str(&body)
-        .map_err(|_| OpenBaoCallError::Backend("OpenBao answered with a malformed token response".to_string()))
+/// Joins an absolute API `path` onto `address`, keeping any path prefix the
+/// address carries, such as one a reverse proxy serves OpenBao under.
+pub(crate) fn api_url(address: &url::Url, path: &str) -> Result<url::Url, url::ParseError> {
+    let mut base = address.clone();
+    if !base.path().ends_with('/') {
+        base.set_path(&format!("{}/", base.path()));
+    }
+    base.join(path.trim_start_matches('/'))
 }
 
 pub(crate) async fn send_empty(request: reqwest::RequestBuilder) -> Result<(), OpenBaoCallError> {

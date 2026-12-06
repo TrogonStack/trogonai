@@ -863,3 +863,136 @@ fn mount_rejects_dot_path_segments() {
     assert_eq!(OpenBaoMount::new("."), Err(OpenBaoMountError::DotSegment));
     assert_eq!(OpenBaoMount::new(".."), Err(OpenBaoMountError::DotSegment));
 }
+
+/// Answers metadata reads with `metadata` and data reads with `data`, the way
+/// a KV v2 mount does, so a read reaches the decoding of the secret itself.
+async fn openbao_answering_reads(metadata: Value, data: Value) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new().fallback(move |uri: Uri| {
+        let body = if uri.path().starts_with("/v1/secret/metadata/") {
+            json!({ "data": metadata })
+        } else {
+            json!({ "data": data })
+        };
+        async move { Json(body) }
+    });
+    tokio::spawn(axum::serve(listener, app).into_future());
+    format!("http://{address}")
+}
+
+fn metadata_with_one_active_version() -> Value {
+    json!({
+        "current_version": 1,
+        "versions": { "1": { "deletion_time": "", "destroyed": false } },
+    })
+}
+
+#[tokio::test]
+async fn a_malformed_read_never_quotes_the_secret_in_its_error() {
+    // A value stored with the wrong type still holds the secret; serde's own
+    // message for it is "invalid type: integer `739182465`, expected a string".
+    let secret = 739_182_465_u64;
+    let address = openbao_answering_reads(
+        metadata_with_one_active_version(),
+        json!({ "data": { "value": secret } }),
+    )
+    .await;
+    let store = OpenBaoSecretStore::new(address, OPENBAO_DEV_ROOT_TOKEN, OpenBaoTransport::PlaintextAllowed).unwrap();
+
+    let error = store
+        .get(&discord_bot_token(CredentialVersion::initial()))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, SecretStoreError::BackendUnavailable { .. }));
+    assert!(!error.to_string().contains(&secret.to_string()), "{error}");
+    assert!(!format!("{error:?}").contains(&secret.to_string()), "{error:?}");
+}
+
+#[tokio::test]
+async fn rotate_writes_with_check_and_set_on_the_version_it_checked() {
+    let openbao = FakeOpenBao::start_with(
+        Some(json!({
+            "current_version": 3,
+            "versions": {
+                "1": { "deletion_time": "", "destroyed": false },
+                "2": { "deletion_time": "", "destroyed": false },
+                "3": { "deletion_time": "", "destroyed": false },
+            },
+        })),
+        None,
+        Some(json!({ "version": 4 })),
+        None,
+    )
+    .await;
+    let credential = discord_bot_token(CredentialVersion::new(3).unwrap());
+
+    let rotated = openbao
+        .store()
+        .rotate(&credential, SecretString::new("Bot new-token").unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(rotated.version().get(), 4);
+    let writes = openbao.posted_to(OpenBaoEndpoint::Data).await;
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0]["options"]["cas"], json!(3), "{}", writes[0]);
+}
+
+#[tokio::test]
+async fn a_path_prefix_in_the_address_is_kept() {
+    let openbao = FakeOpenBao::start(Some(metadata_with_one_active_version())).await;
+    let store = OpenBaoSecretStore::new(
+        format!("http://{}/openbao/", openbao.address),
+        OPENBAO_DEV_ROOT_TOKEN,
+        OpenBaoTransport::PlaintextAllowed,
+    )
+    .unwrap();
+
+    let metadata = store.metadata(&discord_bot_token(CredentialVersion::initial())).await;
+
+    let paths: Vec<String> = openbao.requests.lock().await.iter().map(|r| r.path.clone()).collect();
+    assert!(!paths.is_empty());
+    assert!(paths.iter().all(|path| path.starts_with("/openbao/v1/")), "{paths:?}");
+    assert!(metadata.is_ok(), "{metadata:?}");
+}
+
+/// Concurrent rotations of the same active version: without check-and-set
+/// every one of them writes a new version and reports success, so all but the
+/// last caller hold a version that is already superseded.
+#[tokio::test]
+async fn openbao_testcontainer_admits_one_of_several_concurrent_rotations() {
+    const ROTATIONS: usize = 8;
+    let server = OpenBaoServer::start().await;
+    let store = Arc::new(server.store());
+    let credential = assert_roundtrip(&store).await;
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(ROTATIONS));
+    let rotations: Vec<_> = (0..ROTATIONS)
+        .map(|n| {
+            let (store, barrier, credential) = (store.clone(), barrier.clone(), credential.clone());
+            tokio::spawn(async move {
+                barrier.wait().await;
+                store
+                    .rotate(&credential, SecretString::new(format!("rotated-{n}")).unwrap())
+                    .await
+            })
+        })
+        .collect();
+    let mut admitted = Vec::new();
+    for rotation in rotations {
+        match rotation.await.unwrap() {
+            Ok(rotated) => admitted.push(rotated),
+            Err(SecretStoreError::Unwritable {
+                status: CredentialStatus::Previous,
+                ..
+            }) => {}
+            Err(other) => panic!("a refused rotation must report a superseded version, got {other}"),
+        }
+    }
+
+    assert_eq!(admitted.len(), 1, "admitted {admitted:?}");
+    let current = store.openbao_metadata(&credential).await.unwrap().data.current_version;
+    assert_eq!(admitted[0].version().get(), current);
+}
