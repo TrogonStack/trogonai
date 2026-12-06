@@ -1,4 +1,4 @@
-mod celesto;
+mod celesto_tests;
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;

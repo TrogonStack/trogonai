@@ -6,7 +6,7 @@ use trogon_sandbox_celesto_worker::{CelestoConfig, CelestoSize, serve};
 use trogon_sandbox_contract::WorkerId;
 use trogon_sandbox_observability::{CELESTO_WORKER, ObservabilityArgs, bootstrap};
 use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, nats_connect};
-use trogon_std::env::SystemEnv;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[derive(Parser)]
 struct Args {
@@ -35,7 +35,9 @@ struct Args {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let key = std::env::var("CELESTO_API_KEY").context("CELESTO_API_KEY is required")?;
+    let key = SystemEnv
+        .var("CELESTO_API_KEY")
+        .context("CELESTO_API_KEY is required")?;
     let config = CelestoConfig {
         template: args.template,
         template_version: args.template_version,

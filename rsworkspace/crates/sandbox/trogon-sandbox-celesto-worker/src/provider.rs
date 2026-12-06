@@ -1,3 +1,4 @@
+mod constants;
 pub(crate) mod evidence;
 #[cfg(test)]
 mod tests;
@@ -5,109 +6,26 @@ mod validation;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use reqwest::StatusCode;
 use tokio::sync::{Mutex, RwLock, watch};
 use trogon_sandbox_contract::{
-    CancelIntent, CommandOutput, LeaseAttemptIdentity, LeaseError, LeaseId, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderLease, RunCommandRequest, SandboxId, SandboxIdError,
-    TenantId,
+    CancelIntent, CommandOutput, LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse,
+    ProviderDispatchPayload, ProviderLease, RunCommandRequest, SandboxId, TenantId,
 };
-use trogon_sandbox_protocol::{AttemptLedger, AttemptLedgerError, AttemptPhase, LedgerFailure, VerbScope, subjects};
+use trogon_sandbox_protocol::{AttemptLedger, AttemptLedgerError, AttemptPhase, VerbScope, subjects};
 
+use self::constants::{LIFECYCLE_TIMEOUT, POLL_INTERVAL};
 use crate::api::{ApiError, CelestoApi, Computer, ComputerId, ComputerStatus};
+pub(crate) use crate::provider_error::ProviderError;
 use crate::{CelestoConfig, PROVIDER, exec};
-use evidence::{EvidenceError, EvidenceStore, request_json};
-
-const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(90);
-const POLL_INTERVAL: Duration = Duration::from_millis(750);
+use evidence::{EvidenceStore, request_json};
 
 fn transition_confirmation_error(effect_observed: bool, error: ProviderError) -> ProviderError {
     if effect_observed && matches!(&error, ProviderError::Api(_) | ProviderError::Deadline) {
         return ProviderError::TransitionUnconfirmed;
     }
     error
-}
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum ProviderError {
-    #[error(transparent)]
-    Api(#[from] ApiError),
-    #[error(transparent)]
-    Ledger(#[from] AttemptLedgerError),
-    #[error(transparent)]
-    Evidence(#[from] EvidenceError),
-    #[error("invalid Celesto sandbox ID")]
-    SandboxId(#[from] SandboxIdError),
-    #[error("{0}")]
-    Rejected(&'static str),
-    #[error("lease is not held by the Celesto worker")]
-    NotHeld,
-    #[error("provider receipt belongs to a different assignment")]
-    AssignmentMismatch,
-    #[error("Celesto returned a computer with different launch settings")]
-    WrongSettings,
-    #[error("Celesto computer did not reach the requested state")]
-    Lifecycle,
-    #[error("Celesto allocation has no exact computer receipt and needs operator reconciliation")]
-    UnboundAllocation,
-    #[error(
-        "Celesto create outcome is unconfirmed for idempotency key {idempotency_key}; exact computer ownership needs operator reconciliation using the worker's durable evidence"
-    )]
-    UnconfirmedCreate { idempotency_key: String },
-    #[error("Celesto hid the exact computer without confirming deletion")]
-    UnconfirmedDeletion,
-    #[allow(dead_code)]
-    #[error("Celesto accepted the lifecycle transition but its resulting state was not confirmed")]
-    TransitionUnconfirmed,
-    #[error("Celesto worker is shutting down and no longer accepts placements")]
-    PlacementClosed,
-    #[error("lease already has an active Celesto placement")]
-    LeaseAlreadyActive,
-    #[error("Celesto worker capacity is full")]
-    Capacity,
-    #[error("Celesto worker requires targeted dispatch")]
-    Untargeted,
-    #[error("Celesto operation is not signed for the held assignment")]
-    Unauthorized,
-    #[error("Celesto lifecycle operation did not settle before its deadline")]
-    Deadline,
-}
-
-impl LedgerFailure for ProviderError {
-    fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
-        match self {
-            Self::Ledger(error) => Some(error),
-            _ => None,
-        }
-    }
-}
-
-impl ProviderError {
-    pub(crate) fn is_transition_unconfirmed(&self) -> bool {
-        matches!(self, Self::TransitionUnconfirmed)
-    }
-
-    pub(crate) fn denial(&self, lease: &LeaseId) -> LeaseError {
-        match self {
-            Self::Rejected(reason) => LeaseError::InvalidSpec {
-                reason: (*reason).to_owned(),
-            },
-            Self::NotHeld => LeaseError::LeaseNotFound {
-                lease_id: lease.clone(),
-            },
-            Self::Unauthorized => LeaseError::Unauthorized {
-                reason: self.to_string(),
-            },
-            Self::TransitionUnconfirmed => LeaseError::Backend {
-                message: self.to_string(),
-            },
-            _ => LeaseError::Backend {
-                message: self.to_string(),
-            },
-        }
-    }
 }
 
 struct ActiveLease {

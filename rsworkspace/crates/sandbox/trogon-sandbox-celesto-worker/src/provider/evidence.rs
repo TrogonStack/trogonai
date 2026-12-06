@@ -1,28 +1,15 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use trogon_sandbox_contract::LeaseAttemptIdentity;
 
-const VERSION: u32 = 1;
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum EvidenceError {
-    #[error("Celesto evidence store I/O failed: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("Celesto evidence store is unreadable: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("Celesto evidence store format is unsupported")]
-    Version,
-    #[error("Celesto evidence record belongs to another attempt")]
-    IdentityMismatch,
-    #[error("Celesto create was already recorded for this attempt")]
-    CreateAlreadyRecorded,
-    #[error("Celesto evidence record is missing")]
-    Missing,
-}
+use super::constants::VERSION;
+use crate::evidence_error::EvidenceError;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,7 +55,6 @@ impl EvidenceStore {
         if !directory.exists() {
             #[cfg(unix)]
             {
-                use std::os::unix::fs::DirBuilderExt;
                 std::fs::DirBuilder::new()
                     .recursive(true)
                     .mode(0o700)
@@ -269,7 +255,6 @@ impl EvidenceStore {
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
         let mut file = options.open(temporary)?;

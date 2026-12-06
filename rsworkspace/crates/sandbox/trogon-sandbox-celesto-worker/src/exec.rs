@@ -5,11 +5,8 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{DEFAULT_MAX_OUTPUT_BYTES, cap_buffered, effective_max_output_bytes, resolve_exec_cwd};
 
 use crate::api::ExecReceipt;
-use crate::provider::ProviderError;
-
-pub(crate) fn validate_cwd(cwd: &str) -> bool {
-    !cwd.is_empty() && cwd.len() <= 4096 && !cwd.contains('\0')
-}
+use crate::cwd;
+use crate::provider_error::ProviderError;
 
 pub(crate) fn command(request: &RunCommandRequest, default_cwd: Option<&str>) -> Result<String, ProviderError> {
     if !matches!(request.execution, CommandExecution::Attached)
@@ -30,7 +27,7 @@ pub(crate) fn command(request: &RunCommandRequest, default_cwd: Option<&str>) ->
         .is_none_or(|program| program.is_empty() || program.starts_with('-'))
         || request.command.iter().any(|arg| arg.contains('\0'))
         || !(1..=300).contains(&request.timeout_seconds)
-        || request.cwd.as_deref().is_some_and(|cwd| !validate_cwd(cwd))
+        || request.cwd.as_deref().is_some_and(|cwd| !cwd::validate(cwd))
     {
         return Err(ProviderError::Rejected("invalid command, working directory or timeout"));
     }
@@ -43,7 +40,7 @@ pub(crate) fn command(request: &RunCommandRequest, default_cwd: Option<&str>) ->
         (None, None) => None,
     };
     if let Some(cwd) = cwd {
-        if !validate_cwd(&cwd) {
+        if !cwd::validate(&cwd) {
             return Err(ProviderError::Rejected("resolved working directory exceeds its limit"));
         }
         script.push_str("cd ");

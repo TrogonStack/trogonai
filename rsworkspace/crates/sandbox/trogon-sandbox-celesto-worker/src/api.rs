@@ -1,3 +1,5 @@
+mod constants;
+
 use std::time::Duration;
 
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
@@ -5,11 +7,8 @@ use reqwest::{Client, Method, Response, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
+use self::constants::{BASE, MAX_RESPONSE, REQUEST_TIMEOUT};
 use crate::CelestoConfig;
-
-const BASE: &str = "https://api.celesto.ai/v1/computers";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_RESPONSE: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct ComputerId(String);
@@ -96,6 +95,12 @@ pub(crate) struct CreateComputer<'a> {
     template_version: Option<&'a str>,
     external_volume_enabled: bool,
     network_policy: NetworkPolicy,
+}
+
+#[derive(Serialize)]
+struct ExecRequest<'a> {
+    command: &'a str,
+    timeout: u32,
 }
 
 #[derive(Deserialize)]
@@ -253,7 +258,7 @@ impl CelestoApi {
         let response = self
             .request(Method::POST, id, "/exec")
             .timeout(Duration::from_secs(u64::from(timeout)) + REQUEST_TIMEOUT)
-            .json(&serde_json::json!({"command": command, "timeout": timeout}))
+            .json(&ExecRequest { command, timeout })
             .send()
             .await;
         json(success(response)?).await

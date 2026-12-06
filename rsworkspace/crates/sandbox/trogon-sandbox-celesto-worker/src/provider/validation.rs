@@ -5,8 +5,9 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{options_for, reject_unknown_keys};
 
 use crate::PROVIDER;
-use crate::exec::validate_cwd;
-use crate::provider::{Provider, ProviderError};
+use crate::cwd;
+use crate::provider::Provider;
+use crate::provider_error::ProviderError;
 
 impl Provider {
     pub(super) fn validate(&self, dispatch: &ProviderDispatchPayload) -> Result<(), ProviderError> {
@@ -82,7 +83,7 @@ impl Provider {
             || request.ttl_seconds == 0
             || spec
                 .working_dir()
-                .is_some_and(|dir| !dir.starts_with('/') || !validate_cwd(dir))
+                .is_some_and(|dir| !dir.starts_with('/') || !cwd::validate(dir))
         {
             return Err(ProviderError::Rejected(
                 "Celesto requires an unnamed lease with a TTL and an absolute working directory",

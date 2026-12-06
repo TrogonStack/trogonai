@@ -101,15 +101,4 @@ pub fn capability_profile(size: CelestoSize, template: &str, max_leases: u32) ->
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn profile_advertises_the_configured_memory_and_template() -> Result<(), Box<dyn std::error::Error>> {
-        let profile = capability_profile(CelestoSize::Small, "scratch", 4);
-
-        assert_eq!(profile.resources.memory_mib, Some(ResourceRange::new(3815, 3815)?));
-        assert_eq!(profile.placement.template.as_deref(), Some("scratch"));
-        Ok(())
-    }
-}
+mod tests;
