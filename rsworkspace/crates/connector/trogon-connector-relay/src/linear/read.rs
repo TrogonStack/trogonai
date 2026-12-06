@@ -3,8 +3,6 @@ use serde::Deserialize;
 use super::{LINEAR_IDENTITY_QUERY, LinearProviderTransport};
 use crate::acquisition::{CredentialMaterial, VerifiedCredential};
 
-const MAX_IDENTITY_RESPONSE_BYTES: usize = 64 * 1024;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LinearIdentity {
     viewer_id: String,
@@ -125,3 +123,6 @@ where
     #[error("provider response is missing the declared identity fields")]
     MissingIdentity,
 }
+
+mod constants;
+use constants::MAX_IDENTITY_RESPONSE_BYTES;

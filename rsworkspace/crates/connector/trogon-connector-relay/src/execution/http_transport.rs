@@ -30,29 +30,6 @@ use super::http_admission::HttpAdmissionRequest;
 use super::journaled_http::AdmittedHttpBinding;
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError};
 
-pub(crate) const RELAY_PATH_PREFIX: &str = "/v1/connection-proxy";
-
-pub const DEFAULT_MAX_REQUEST_CONTENT: usize = 256 * 1024;
-pub const DEFAULT_MAX_RESPONSE_CONTENT: usize = 2 * 1024 * 1024;
-pub const DEFAULT_MAX_HEADER_SECTION: usize = 16 * 1024;
-pub const DEFAULT_MAX_HEADER_FIELDS: usize = 128;
-pub const DEFAULT_MAX_REQUEST_TARGET: usize = 8 * 1024;
-pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-pub const DEFAULT_TOTAL_DEADLINE: Duration = Duration::from_secs(30);
-pub const DEFAULT_MAX_IN_FLIGHT_PER_GRANT: usize = 4;
-
-pub const ABSOLUTE_MAX_REQUEST_CONTENT: usize = 1024 * 1024;
-pub const ABSOLUTE_MAX_RESPONSE_CONTENT: usize = 8 * 1024 * 1024;
-pub const ABSOLUTE_MAX_HEADER_SECTION: usize = 16 * 1024;
-pub const ABSOLUTE_MAX_HEADER_FIELDS: usize = 128;
-pub const ABSOLUTE_MAX_REQUEST_TARGET: usize = 8 * 1024;
-pub const ABSOLUTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-pub const ABSOLUTE_TOTAL_DEADLINE: Duration = Duration::from_secs(30);
-pub const ABSOLUTE_MAX_IN_FLIGHT_PER_GRANT: usize = 4;
-
-const MAX_DNS_NAME_BYTES: usize = 253;
-const MAX_DNS_LABEL_BYTES: usize = 63;
-
 /// Effective finite bounds for one relay operation.
 ///
 /// Platform defaults may be lowered by the release profile. Values above the
@@ -1439,3 +1416,24 @@ fn embedded_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+pub use constants::ABSOLUTE_CONNECT_TIMEOUT;
+pub use constants::ABSOLUTE_MAX_HEADER_FIELDS;
+pub use constants::ABSOLUTE_MAX_HEADER_SECTION;
+pub use constants::ABSOLUTE_MAX_IN_FLIGHT_PER_GRANT;
+pub use constants::ABSOLUTE_MAX_REQUEST_CONTENT;
+pub use constants::ABSOLUTE_MAX_REQUEST_TARGET;
+pub use constants::ABSOLUTE_MAX_RESPONSE_CONTENT;
+pub use constants::ABSOLUTE_TOTAL_DEADLINE;
+pub use constants::DEFAULT_CONNECT_TIMEOUT;
+pub use constants::DEFAULT_MAX_HEADER_FIELDS;
+pub use constants::DEFAULT_MAX_HEADER_SECTION;
+pub use constants::DEFAULT_MAX_IN_FLIGHT_PER_GRANT;
+pub use constants::DEFAULT_MAX_REQUEST_CONTENT;
+pub use constants::DEFAULT_MAX_REQUEST_TARGET;
+pub use constants::DEFAULT_MAX_RESPONSE_CONTENT;
+pub use constants::DEFAULT_TOTAL_DEADLINE;
+use constants::MAX_DNS_LABEL_BYTES;
+use constants::MAX_DNS_NAME_BYTES;
+pub(crate) use constants::RELAY_PATH_PREFIX;

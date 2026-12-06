@@ -10,10 +10,10 @@ use trogonai_proto::connections::types::v1alpha1::{ProviderAccountIdentityInput,
 use super::ports::ProviderIdentityResponse;
 use trogon_connector_control::authorization_attempts::IdentityError;
 
-pub(super) const MAX_IDENTITY_PROVIDER_RESPONSE_BYTES: usize = 64 * 1024;
-const MAX_JSON_DEPTH: usize = 32;
-const MAX_IDENTITY_COMPONENT_CHARS: usize = 512;
-const MAX_IDENTITY_COMPONENT_BYTES: usize = 2048;
+mod constants;
+
+pub(crate) use constants::MAX_IDENTITY_PROVIDER_RESPONSE_BYTES;
+use constants::{MAX_IDENTITY_COMPONENT_BYTES, MAX_IDENTITY_COMPONENT_CHARS, MAX_JSON_DEPTH};
 
 pub(super) fn parse_identity(
     response: &ProviderIdentityResponse,

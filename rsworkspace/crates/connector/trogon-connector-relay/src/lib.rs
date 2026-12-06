@@ -1,4 +1,11 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "Relay execution and journaling form one invocation lifecycle; shared admission, journal, and egress types keep the signed-request and durable-settlement invariants together."
+    )
+)]
 
 //! Protected Connector relay and MCP execution.
 //!

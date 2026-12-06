@@ -6,11 +6,6 @@
 
 use async_nats::jetstream::{self, kv};
 
-/// KV bucket holding the relay restore fence.
-pub const RESTORE_FENCE_BUCKET: &str = "CONNECTOR_RELAY_RESTORE_FENCE";
-/// Key of the restore fence inside its bucket.
-pub const RESTORE_FENCE_KEY: &str = "restore-fence";
-
 /// Monotonic epoch used to fence journal state restored from an older
 /// snapshot.
 #[derive(Clone, Debug)]
@@ -148,3 +143,7 @@ pub enum RestoreFenceError {
     #[error("the restore fence stayed contended")]
     Contended,
 }
+
+mod constants;
+pub use constants::RESTORE_FENCE_BUCKET;
+pub use constants::RESTORE_FENCE_KEY;

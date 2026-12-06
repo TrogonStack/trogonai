@@ -30,8 +30,6 @@ use super::journaled_http::{
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError, requires_linear_policy};
 use crate::acquisition::VerifiedCredential;
 
-pub const DEFAULT_PROCESS_CONCURRENCY: usize = 64;
-
 #[derive(Debug, thiserror::Error)]
 pub enum HttpEffectError {
     #[error("the effect binding does not match the pinned request")]
@@ -536,3 +534,6 @@ fn validate_basic_part(value: &[u8], username: bool) -> Result<&[u8], HttpEffect
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+pub use constants::DEFAULT_PROCESS_CONCURRENCY;

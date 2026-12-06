@@ -6,10 +6,7 @@
 //! flight, no possible renewal, durably accepted completion facts, and a
 //! synchronized clock.
 
-use std::time::{Duration, SystemTime};
-
-/// Safety margin added to the maximum acknowledged grant expiry.
-pub const NONCE_RETENTION_SAFETY_MARGIN: Duration = Duration::from_secs(60);
+use std::time::SystemTime;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum NonceRetentionError {
@@ -20,7 +17,7 @@ pub enum NonceRetentionError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum NoncePruneRefusal {
+pub enum NoncePruneRefusalError {
     #[error("service clock is not synchronized")]
     ClockUncertain,
     #[error("maximum acknowledged grant expiry is unknown")]
@@ -36,6 +33,8 @@ pub enum NoncePruneRefusal {
     #[error("required completion facts are not durably accepted")]
     CompletionNotAccepted,
 }
+
+pub use NoncePruneRefusalError as NoncePruneRefusal;
 
 /// Retention state for one grant's consumed invocation nonces.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -142,3 +141,6 @@ impl NonceRetention {
         Ok(())
     }
 }
+
+mod constants;
+pub use constants::NONCE_RETENTION_SAFETY_MARGIN;

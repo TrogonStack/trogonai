@@ -3,9 +3,6 @@ use std::fmt;
 use serde_json::{Map, Value};
 use trogonai_proto::connections::types::v1alpha1::McpToolName;
 
-pub(crate) const MAX_ADMITTED_TOOLS: usize = 128;
-pub(crate) const MAX_TOOL_NAME_CHARS: usize = 128;
-
 pub(crate) fn validate_tool_name(tool: &McpToolName) -> Result<(), McpRequestError> {
     if tool.value.is_empty() {
         return Err(McpRequestError::EmptyToolName);
@@ -132,3 +129,7 @@ pub enum McpResponseError {
     #[error("MCP tool result isError must be a boolean")]
     InvalidIsError,
 }
+
+mod constants;
+pub(crate) use constants::MAX_ADMITTED_TOOLS;
+pub(crate) use constants::MAX_TOOL_NAME_CHARS;

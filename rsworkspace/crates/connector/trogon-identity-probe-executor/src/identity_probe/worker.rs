@@ -8,8 +8,9 @@ use zeroize::Zeroizing;
 
 use trogon_connector_control::authorization_attempts::IdentityError;
 
-const MAX_SEALED_ACCESS_BYTES: usize = 16 * 1024;
-const MAX_BEARER_BYTES: usize = 8 * 1024;
+mod constants;
+
+use constants::{MAX_BEARER_BYTES, MAX_SEALED_ACCESS_BYTES};
 
 /// The registered probe worker's private curve key.
 ///

@@ -1,18 +1,22 @@
 //! The single bounded HTTPS transport for the reviewed Linear identity query.
 
-use std::time::Duration;
-
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue};
-use serde_json::json;
+use serde::Serialize;
 
 use super::ports::{IdentityProviderTransport, ProviderIdentityResponse};
 use super::profile::{LinearIdentityQuery, REVIEWED_LINEAR_IDENTITY_QUERY};
 use super::response::MAX_IDENTITY_PROVIDER_RESPONSE_BYTES;
 use trogon_connector_control::authorization_attempts::IdentityError;
 
-pub const LINEAR_IDENTITY_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-pub const LINEAR_IDENTITY_TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
-const LINEAR_IDENTITY_URL: &str = "https://api.linear.app/graphql";
+mod constants;
+
+use constants::LINEAR_IDENTITY_URL;
+pub use constants::{LINEAR_IDENTITY_CONNECT_TIMEOUT, LINEAR_IDENTITY_TOTAL_TIMEOUT};
+
+#[derive(Serialize)]
+struct GraphqlRequest {
+    query: &'static str,
+}
 
 pub struct ReqwestLinearIdentityTransport {
     client: reqwest::Client,
@@ -49,7 +53,7 @@ impl IdentityProviderTransport for ReqwestLinearIdentityTransport {
         authorization.extend_from_slice(bearer);
         let authorization = HeaderValue::from_bytes(&authorization)
             .map_err(|_| probe_failed("staged access could not form an Authorization header"))?;
-        let body = serde_json::to_vec(&json!({ "query": query.document }))
+        let body = serde_json::to_vec(&GraphqlRequest { query: query.document })
             .map_err(|_| probe_failed("Linear identity query could not be encoded"))?;
         let response = self
             .client

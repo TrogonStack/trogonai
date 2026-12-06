@@ -8,10 +8,6 @@ use trogonai_proto::connections::access::v1alpha1::ProxyRequestContext;
 
 use super::error::HttpProofError;
 
-pub(crate) const MAX_CONTEXT_BYTES: usize = 4096;
-const MAX_CONTEXT_DEPTH: usize = 8;
-const MAX_CONTEXT_FIELDS: usize = 64;
-
 /// Descriptor-backed strict decoder for the exact context bytes.
 ///
 /// A normal protobuf decoder discards unknown fields and merges duplicate
@@ -105,3 +101,8 @@ pub enum ContextDecoderError {
     #[error("proxy context wire limits are invalid")]
     Limits(#[from] WireLimitsError),
 }
+
+mod constants;
+pub(crate) use constants::MAX_CONTEXT_BYTES;
+use constants::MAX_CONTEXT_DEPTH;
+use constants::MAX_CONTEXT_FIELDS;

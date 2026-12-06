@@ -153,15 +153,15 @@ where
         E: McpEgressPort,
     {
         if let Err(error) = self.grant.authorize(invocation) {
-            return McpToolOutcome::Denied(McpToolDenial::Admission(error));
+            return McpToolOutcome::Denied(McpToolDenialError::Admission(error));
         }
         if !self.admitted_tools.iter().any(|tool| tool == request.tool()) {
-            return McpToolOutcome::Denied(McpToolDenial::ToolNotAdmitted);
+            return McpToolOutcome::Denied(McpToolDenialError::ToolNotAdmitted);
         }
         let credential = match self.acquisition.acquire(invocation).await {
             Ok(credential) => credential,
             Err(BrokerOnlyAcquisitionError::Admission(error)) => {
-                return McpToolOutcome::Denied(McpToolDenial::Admission(error));
+                return McpToolOutcome::Denied(McpToolDenialError::Admission(error));
             }
             Err(BrokerOnlyAcquisitionError::NoCredential(AcquisitionRefusal::Pending(_))) => {
                 return McpToolOutcome::NotSent(McpNotSentReason::Pending);
@@ -204,7 +204,7 @@ enum McpSetupError {
 
 #[cfg(test)]
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-enum McpToolDenial {
+enum McpToolDenialError {
     #[error(transparent)]
     Admission(#[from] AdmissionError),
     #[error("tool is not in the admitted MCP allowlist")]
@@ -227,7 +227,7 @@ enum McpNotSentReason {
 #[derive(Clone, Debug, PartialEq)]
 enum McpToolOutcome {
     Completed(McpToolResponse),
-    Denied(McpToolDenial),
+    Denied(McpToolDenialError),
     NotSent(McpNotSentReason),
     OutcomeUnknown,
 }

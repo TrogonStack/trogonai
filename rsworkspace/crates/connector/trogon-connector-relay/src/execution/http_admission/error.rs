@@ -116,7 +116,7 @@ pub enum HttpAdmissionSetupError {
 
 /// Failure to admit one signed HTTP invocation.
 #[derive(Debug, thiserror::Error)]
-pub enum HttpAdmissionFailure<E>
+pub enum HttpAdmissionFailureError<E>
 where
     E: std::error::Error + 'static,
 {
@@ -131,3 +131,5 @@ where
     #[error("relay journal failed")]
     Journal(#[source] E),
 }
+
+pub use HttpAdmissionFailureError as HttpAdmissionFailure;

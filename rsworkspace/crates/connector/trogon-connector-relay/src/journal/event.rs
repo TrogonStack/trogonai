@@ -3,12 +3,6 @@ use std::convert::Infallible;
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType};
 
-pub(crate) const CLAIMED: &str = "trogonai.connector.relay.v1alpha1.InvocationClaimed";
-pub(crate) const ACCEPTANCE_RECORDED: &str = "trogonai.connector.relay.v1alpha1.AcceptanceRecorded";
-pub(crate) const SEND_INTENT: &str = "trogonai.connector.relay.v1alpha1.SendIntent";
-pub(crate) const OWNER_FENCED: &str = "trogonai.connector.relay.v1alpha1.OwnerFenced";
-pub(crate) const TERMINAL: &str = "trogonai.connector.relay.v1alpha1.InvocationTerminal";
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Claimed {
     pub tenant: String,
@@ -140,3 +134,10 @@ impl EventDecode for RelayInvocationEvent {
         serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
     }
 }
+
+mod constants;
+pub(crate) use constants::ACCEPTANCE_RECORDED;
+pub(crate) use constants::CLAIMED;
+pub(crate) use constants::OWNER_FENCED;
+pub(crate) use constants::SEND_INTENT;
+pub(crate) use constants::TERMINAL;

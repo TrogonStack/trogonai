@@ -9,9 +9,6 @@
 use super::super::http_transport::{is_field_name, is_valid_field_value};
 use super::{IngressError, IngressLimits, TrustedHttpsEndpoint};
 
-const MAX_CHUNK_LINE_BYTES: usize = 128;
-const MAX_METHOD_BYTES: usize = 32;
-
 /// The body framing declared by a parsed request head.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BodyFraming {
@@ -515,3 +512,7 @@ fn parse_chunk_size(line: &[u8]) -> Result<usize, IngressError> {
     }
     Ok(value)
 }
+
+mod constants;
+use constants::MAX_CHUNK_LINE_BYTES;
+use constants::MAX_METHOD_BYTES;
