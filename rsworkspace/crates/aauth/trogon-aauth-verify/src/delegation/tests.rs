@@ -59,6 +59,12 @@ fn is_valid_agent_identifier_rejects_local_over_255_bytes() {
 }
 
 #[test]
+fn is_valid_agent_identifier_accepts_a_local_of_exactly_255_bytes() {
+    let id = format!("aauth:{}@agent.example", "a".repeat(255));
+    assert!(is_valid_agent_identifier(&id));
+}
+
+#[test]
 fn verify_act_chain_accepts_single_hop() {
     let a = act("aauth:asst@agent.example", None);
     verify_act_chain(&a).expect("single hop is valid");
