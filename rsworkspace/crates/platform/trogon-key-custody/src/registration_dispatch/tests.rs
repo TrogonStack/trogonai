@@ -3,9 +3,12 @@ use std::convert::Infallible;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
+use async_nats::jetstream::kv;
 use buffa::MessageField;
+use trogon_decider_nats::ensure_bucket;
 use trogon_decider_runtime::{CommandId, InMemoryStore, StreamPosition};
 use trogon_key_management::{KeyCapability, KeyPurpose, KeyRef, KeyState, TenantId};
+use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 
 use super::*;
@@ -678,10 +681,6 @@ async fn concurrent_duplicate_key_refs_commit_only_one_backend() {
 
 #[tokio::test]
 async fn kv_claims_allow_only_one_concurrent_claimant() {
-    use async_nats::jetstream::kv;
-    use trogon_decider_nats::ensure_bucket;
-    use trogon_nats::test_support::JetStreamTestServer;
-
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let bucket = ensure_bucket(

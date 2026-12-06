@@ -7,7 +7,9 @@ use zeroize::Zeroizing;
 
 use trogon_key_management_openbao::ExecuteHttp;
 
-const MAX_PROBE_RESPONSE_BYTES: usize = 65_536;
+mod constants;
+
+use constants::MAX_PROBE_RESPONSE_BYTES;
 
 #[derive(Clone)]
 pub(crate) struct NamespacedHttp<H> {

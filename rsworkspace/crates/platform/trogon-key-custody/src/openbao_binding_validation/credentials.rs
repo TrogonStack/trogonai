@@ -29,7 +29,9 @@ use zeroize::Zeroizing;
 
 use super::{OpenBaoTokenScope, OpenBaoTokenSource};
 
-pub const DEFAULT_OPENBAO_TOKEN_LEASE: Duration = Duration::from_secs(15 * 60);
+mod constants;
+
+pub use constants::DEFAULT_OPENBAO_TOKEN_LEASE;
 
 type TokenWithIdentity = (Zeroizing<String>, Option<ClientIdentity>);
 type TokenError<P, F> = OpenBaoRegistrationTokenError<

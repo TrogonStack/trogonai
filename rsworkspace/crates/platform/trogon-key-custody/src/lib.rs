@@ -48,20 +48,20 @@ pub use openbao_binding_validation::{
 #[cfg(any(test, feature = "test-support"))]
 pub use openbao_binding_validation::{InMemoryProtectedBindingRecords, InMemoryProtectedBindingRecordsError};
 pub use openbao_key_state::{
-    InvalidKeyStateObservationSchedule, KeyStateObservationFailure, KeyStateObservationPass, KeyStateObservationReport,
-    KeyStateObservationSchedule, ObservationTime, OpenBaoKeyStateObservationError, OpenBaoKeyStateObserver,
-    SystemObservationTime,
+    InvalidKeyStateObservationScheduleError, KeyStateObservationFailure, KeyStateObservationPass,
+    KeyStateObservationReport, KeyStateObservationSchedule, ObservationTime, OpenBaoKeyStateObservationError,
+    OpenBaoKeyStateObserver, SystemObservationTime,
 };
 pub use projection::{
     AdmissionView, AuthoritativeBinding, AuthoritativeRegistration, AuthoritativeRegistrationReader,
     InMemoryProjection, InMemoryProjectionError, KeyCustodyProjection, KvProjection, KvProjectionError, ObservedAt,
     ProjectedAdmission, ProjectedBinding, ProjectedCapability, ProjectedKeyState, ProjectedKeyStateObservation,
-    ProjectedLifecycle, ProjectedRegistration, ProjectionApplyError, RepositoryRegistrationReader, RoutedKey,
+    ProjectedLifecycle, ProjectedRegistration, ProjectionApplyError, RoutedKey,
 };
 pub use reconciliation::{AuditedKeyRef, KeyRefEnumerationError, KeyStateReconciler, KeyStateReconciliationError};
 pub use repository::{
     CustodyCommandError, CustodyExecution, KeyCustodyRepository, LoadError, LoadedRegistration, RepositoryError,
-    apply_events,
+    RepositoryRegistrationReader, apply_events,
 };
 pub use routing::{DefaultKeyRouter, DefaultKeyRoutingError, OpenBaoKeyManagement};
 pub use state::{BoundKey, EvolveError, KeyCustodyState, RegistrationState};

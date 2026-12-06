@@ -39,26 +39,22 @@ use crate::openbao_key_state::{
 };
 use crate::projection::{
     AdmissionView, AuthoritativeRegistrationReader, KeyCustodyProjection, KvProjection, KvProjectionError,
-    ProjectedKeyStateObservation, RepositoryRegistrationReader,
+    ProjectedKeyStateObservation,
 };
 use crate::reconciliation::{AuditedKeyRef, KeyRefEnumerationError, KeyStateReconciler, KeyStateReconciliationError};
 use crate::registration_dispatch::{AuthenticatedTenant, RegistrationDispatch, ServiceKeyRefMinter};
-use crate::repository::KeyCustodyRepository;
+use crate::repository::{KeyCustodyRepository, RepositoryRegistrationReader};
 use crate::routing::{DefaultKeyRouter, OpenBaoKeyManagement};
 use crate::subject::{
     EnsureKeyCustodyStreamError, KEY_CUSTODY_EVENT_SUBJECT_PREFIX, KEY_CUSTODY_PROJECTION_BUCKET,
     KEY_CUSTODY_SNAPSHOT_BUCKET, KeyCustodySubjectResolver, ensure_key_custody_stream,
 };
 
-/// Durable bucket for service-minted KeyRef claims.
-pub const KEY_CUSTODY_KEY_REF_CLAIMS_BUCKET: &str = "key_custody_key_ref_claims";
-/// Durable bucket for service-private binding validation and locator records.
-pub const KEY_CUSTODY_BINDING_RECORDS_BUCKET: &str = "key_custody_binding_records";
-/// Durable bucket for observed provider key state.
-///
-/// This is deliberately distinct from the rebuildable projection bucket so
-/// rebuilding the index cannot drop a live provider veto.
-pub const KEY_CUSTODY_KEY_STATE_OBSERVATIONS_BUCKET: &str = "key_custody_key_state_observations";
+mod constants;
+
+pub use constants::{
+    KEY_CUSTODY_BINDING_RECORDS_BUCKET, KEY_CUSTODY_KEY_REF_CLAIMS_BUCKET, KEY_CUSTODY_KEY_STATE_OBSERVATIONS_BUCKET,
+};
 
 /// Names for the non-authoritative and service-private KV buckets.
 #[derive(Clone, Debug, PartialEq, Eq)]

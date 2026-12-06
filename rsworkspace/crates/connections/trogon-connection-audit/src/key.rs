@@ -4,8 +4,9 @@ use trogonai_proto::connections::types::v1alpha1::{
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 
-/// Namespace used by the relay's deterministic acceptance/completion ids.
-pub const AUDIT_EVENT_NAMESPACE: &str = "connection-proxy-audit-v1";
+mod constants;
+
+pub use constants::AUDIT_EVENT_NAMESPACE;
 
 /// Which fact of an invocation a deterministic id names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

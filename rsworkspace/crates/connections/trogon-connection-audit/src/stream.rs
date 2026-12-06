@@ -9,12 +9,9 @@ use async_nats::jetstream::{self, stream::Stream};
 use trogon_decider_nats::{ProtectedHistoryError, require_protected_history};
 use trogon_nats::jetstream::{is_create_stream_already_exists, is_get_stream_not_found};
 
-/// The connection audit stream. One stream holds the sensitive facts; the
-/// Connection is the subject key.
-pub const CONNECTION_AUDIT_STREAM_NAME: &str = "CONNECTION_AUDIT";
-pub const CONNECTION_AUDIT_SUBJECT_PREFIX: &str = "connection-audit";
-/// Lost acknowledgements are retried inside this window.
-pub const CONNECTION_AUDIT_DUPLICATE_WINDOW: Duration = Duration::from_secs(120);
+mod constants;
+
+pub use constants::{CONNECTION_AUDIT_DUPLICATE_WINDOW, CONNECTION_AUDIT_STREAM_NAME, CONNECTION_AUDIT_SUBJECT_PREFIX};
 
 /// Protected stream shape for authoritative connection audit facts.
 pub fn connection_audit_stream_config(replicas: NonZeroUsize) -> StreamConfig {

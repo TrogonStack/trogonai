@@ -8,6 +8,7 @@
 //! Only then does it write the immutable validation receipt and owner-only
 //! locator read-back records to protected custody storage.
 
+mod constants;
 mod credentials;
 mod preflight;
 mod records;
@@ -54,9 +55,7 @@ use crate::registration_dispatch::{
 };
 use crate::repository::{KeyCustodyRepository, LoadError};
 
-const CHALLENGE_NAMESPACE: &str = "7c0f4b5e-2d9f-4f2f-9a1b-0b7e2a4c9d10";
-const RECEIPT_NAMESPACE: &str = "b2e7c0a4-5f3d-4a1e-8c9b-6d2f0a7e4b31";
-const VALIDATION_RESOURCE_TYPE: &str = "trogon.key-custody/binding-validation";
+use constants::{CHALLENGE_NAMESPACE, RECEIPT_NAMESPACE, VALIDATION_RESOURCE_TYPE};
 
 /// Owned authoritative registration facts needed to validate an OpenBao key.
 #[derive(Clone, Debug, PartialEq)]

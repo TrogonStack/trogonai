@@ -12,7 +12,9 @@ use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, connecti
 use crate::key::{AuditAuthorization, AuditFactKey, AuditFactKeyError};
 use crate::stream::{ConnectionAuditStreamError, open_connection_audit_stream};
 
-pub const DEFAULT_AUDIT_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+mod constants;
+
+pub use constants::DEFAULT_AUDIT_ACK_TIMEOUT;
 
 /// The durable acknowledgement of one stored audit fact.
 #[derive(Clone, Debug, PartialEq)]

@@ -19,10 +19,10 @@ use crate::commands::{
 };
 use crate::projection::{
     AdmissionView, InMemoryProjection, KeyCustodyProjection, ObservedAt, ProjectedKeyState,
-    ProjectedKeyStateObservation, RepositoryRegistrationReader,
+    ProjectedKeyStateObservation,
 };
 use crate::registration_dispatch::AuthenticatedTenant;
-use crate::repository::{KeyCustodyRepository, apply_events};
+use crate::repository::{KeyCustodyRepository, RepositoryRegistrationReader, apply_events};
 use crate::routing::DefaultKeyRouter;
 use crate::test_support::{
     binding_validation, connected_validation, openbao_locator, platform_configuration, tenant_configuration,

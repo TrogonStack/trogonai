@@ -12,7 +12,7 @@ use async_nats::SubjectError;
 use async_nats::jetstream;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use buffa::{Message as _, MessageField, MessageName as _};
+use buffa::{Message as _, MessageField};
 use trogon_decider::{
     Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve,
     WritePrecondition,
@@ -34,16 +34,13 @@ use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 use crate::projection::AuthoritativeRegistrationReader;
 use crate::registration_dispatch::AuthenticatedTenant;
 
-/// The event type persisted for every tenant default-key stream event.
-pub const DEFAULT_KEY_EVENT_TYPE: &str = pb::DefaultKeyEvent::FULL_NAME;
-/// The JetStream stream that records every tenant default-key stream.
-pub const KEY_CUSTODY_DEFAULT_KEY_STREAM: &str = "KEY_CUSTODY_DEFAULT_KEY_EVENTS";
-/// Subject prefix for tenant default-key streams.
-pub const KEY_CUSTODY_DEFAULT_KEY_SUBJECT_PREFIX: &str = "trogon.key_custody.default_key";
-/// KV bucket required by the default-key decider store for snapshots.
-pub const KEY_CUSTODY_DEFAULT_KEY_SNAPSHOT_BUCKET: &str = "key_custody_default_key_snapshots";
+mod constants;
 
-const DEFAULT_KEY_STREAM_ID_PREFIX: &str = "default-key:v1:";
+use constants::DEFAULT_KEY_STREAM_ID_PREFIX;
+pub use constants::{
+    DEFAULT_KEY_EVENT_TYPE, KEY_CUSTODY_DEFAULT_KEY_SNAPSHOT_BUCKET, KEY_CUSTODY_DEFAULT_KEY_STREAM,
+    KEY_CUSTODY_DEFAULT_KEY_SUBJECT_PREFIX,
+};
 
 /// Builds the one stream identity for an exact tenant and key purpose.
 ///
