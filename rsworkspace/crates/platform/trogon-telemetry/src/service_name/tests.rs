@@ -31,6 +31,7 @@ fn as_str_returns_expected_values() {
         ServiceName::ChannelDownloaderDiscord.as_str(),
         "channel-downloader-discord"
     );
+    assert_eq!(ServiceName::ChannelDownloaderSlack.as_str(), "channel-downloader-slack");
     assert_eq!(ServiceName::TrogonEgressProxy.as_str(), "trogon-egress-proxy");
 }
 

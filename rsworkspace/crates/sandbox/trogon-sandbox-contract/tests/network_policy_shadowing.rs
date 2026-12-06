@@ -1,6 +1,6 @@
 use trogon_sandbox_contract::{
-    AllowRange, DeniedDomain, DomainPattern, DomainRule, DomainRuleAction, IpRange, NetworkPolicy, OpaqueTunnelPolicy,
-    ShadowedRule,
+    AllowRange, DeniedDomain, DomainPattern, DomainRule, DomainRuleAction, HeaderCondition, HeaderName, HeaderValue,
+    HttpMethod, IpRange, NetworkPolicy, OpaqueTunnelPolicy, PathPrefix, RequestRule, RequestRuleAction, ShadowedRule,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -187,5 +187,129 @@ fn a_mapped_deny_range_shadows_what_its_ipv4_range_holds() -> TestResult {
     assert!(matches!(rule, Some(ShadowedRule::DeniedAddress { .. })));
     let range = ranged(&[], &["203.0.113.0/25"], &["::ffff:203.0.113.0/120"])?.first_shadowed_rule();
     assert!(matches!(range, Some(ShadowedRule::AllowRangeDenied { .. })));
+    Ok(())
+}
+
+fn request_rule(
+    domains: &[&str],
+    methods: &[&str],
+    path: Option<&str>,
+    headers: &[(&str, Option<&str>)],
+) -> Result<RequestRule, Box<dyn std::error::Error>> {
+    Ok(RequestRule {
+        action: RequestRuleAction::Deny,
+        domains: domains
+            .iter()
+            .copied()
+            .map(DomainPattern::new)
+            .collect::<Result<_, _>>()?,
+        methods: methods.iter().copied().map(HttpMethod::new).collect::<Result<_, _>>()?,
+        path_prefix: path.map(PathPrefix::new).transpose()?,
+        headers: headers
+            .iter()
+            .map(|(name, value)| {
+                Ok(HeaderCondition {
+                    name: HeaderName::new(*name)?,
+                    value: value.map(HeaderValue::new).transpose()?,
+                })
+            })
+            .collect::<Result<_, Box<dyn std::error::Error>>>()?,
+    })
+}
+
+fn with_request_rules(request_rules: Vec<RequestRule>) -> Result<NetworkPolicy, Box<dyn std::error::Error>> {
+    Ok(NetworkPolicy::UserDefined {
+        rules: vec![],
+        allow_ranges: vec![],
+        deny_ranges: vec![],
+        denied_domains: vec![],
+        opaque_tunnels: OpaqueTunnelPolicy::Refuse,
+        request_rules,
+    })
+}
+
+#[test]
+fn a_request_rule_an_earlier_one_covers_never_applies() -> TestResult {
+    let shadowed = with_request_rules(vec![
+        request_rule(&["*.example.com"], &[], Some("/api"), &[])?,
+        request_rule(
+            &["api.example.com"],
+            &["post"],
+            Some("/api/v1/"),
+            &[("x-team", Some("a"))],
+        )?,
+    ])?
+    .first_shadowed_rule()
+    .ok_or("expected a shadowed request rule")?;
+    assert_eq!(shadowed, ShadowedRule::RequestRule { covered: 1, by: 0 });
+    assert_eq!(
+        shadowed.to_string(),
+        "request_rules[1] never applies: the earlier request_rules[0] matches every request it matches"
+    );
+    let catch_all = with_request_rules(vec![
+        request_rule(&[], &[], None, &[])?,
+        request_rule(&["api.example.com"], &[], None, &[])?,
+    ])?
+    .first_shadowed_rule();
+    assert_eq!(catch_all, Some(ShadowedRule::RequestRule { covered: 1, by: 0 }));
+    Ok(())
+}
+
+#[test]
+fn a_narrower_earlier_request_rule_shadows_nothing() -> TestResult {
+    let pairs = [
+        // Narrower domains, methods, path, or an extra header on the earlier rule.
+        (
+            request_rule(&["api.example.com"], &[], None, &[])?,
+            request_rule(&["*.example.com"], &[], None, &[])?,
+        ),
+        (
+            request_rule(&["api.example.com"], &[], None, &[])?,
+            request_rule(&[], &[], None, &[])?,
+        ),
+        (
+            request_rule(&[], &["GET"], None, &[])?,
+            request_rule(&[], &["GET", "POST"], None, &[])?,
+        ),
+        (
+            request_rule(&[], &["GET"], None, &[])?,
+            request_rule(&[], &[], None, &[])?,
+        ),
+        (
+            request_rule(&[], &[], Some("/api/v1"), &[])?,
+            request_rule(&[], &[], Some("/api"), &[])?,
+        ),
+        (
+            request_rule(&[], &[], Some("/api"), &[])?,
+            request_rule(&[], &[], Some("/apiary"), &[])?,
+        ),
+        (
+            request_rule(&[], &[], Some("/api"), &[])?,
+            request_rule(&[], &[], None, &[])?,
+        ),
+        (
+            request_rule(&[], &[], None, &[("x-team", None)])?,
+            request_rule(&[], &[], None, &[])?,
+        ),
+        (
+            request_rule(&[], &[], None, &[("x-team", Some("a"))])?,
+            request_rule(&[], &[], None, &[("x-team", Some("b"))])?,
+        ),
+    ];
+    for (earlier, later) in pairs {
+        let policy = with_request_rules(vec![earlier.clone(), later.clone()])?;
+        assert_eq!(policy.first_shadowed_rule(), None, "{earlier:?} shadowed {later:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_root_path_and_a_bare_header_cover_everything_of_theirs() -> TestResult {
+    let shadowed = with_request_rules(vec![
+        request_rule(&[], &[], Some("/"), &[("X-Team", None)])?,
+        request_rule(&[], &["DELETE"], None, &[("x-team", Some("a")), ("x-other", None)])?,
+    ])?
+    .first_shadowed_rule();
+    assert_eq!(shadowed, Some(ShadowedRule::RequestRule { covered: 1, by: 0 }));
     Ok(())
 }

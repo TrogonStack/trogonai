@@ -91,6 +91,11 @@ jobs:
     # bottleneck on the Free plan.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 90
+    # Like ci-bazel's verify job: only a push to main declares the environment.
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'bazel-writer' || '' }}
+    permissions:
+      contents: read
+      id-token: write
     env:
       # Keep the tests off the network upgrade check and the OS keychain the
       # hosted runner does not have.
@@ -111,8 +116,16 @@ jobs:
           install_args: bazel go node rust python github:bytecodealliance/wasm-tools
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      # Same remote cache as ci-bazel's verify job; only pushes to main receive
-      # the write password.
+      # Same as ci-bazel's verify job.
+      - name: Join tailnet as cache writer
+        id: tailnet-writer
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.environment == 'self-hosted' }}
+        run: mise run --skip-tools github:workflows:ci-cargo:bazel-tailnet-writer
+        env:
+          TS_BAZEL_WRITER_CLIENT_ID: ${{ secrets.TS_BAZEL_WRITER_CARGO_CLIENT_ID }}
+          TS_BAZEL_WRITER_AUDIENCE: ${{ secrets.TS_BAZEL_WRITER_CARGO_AUDIENCE }}
+          TS_BAZEL_WRITER_ENDPOINT: ${{ secrets.TS_BAZEL_WRITER_ENDPOINT }}
+
       - name: Configure Bazel cache
         run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-config
         env:
@@ -123,9 +136,17 @@ jobs:
         env:
           RUST_MIN_STACK: '67108864'
 
+      - name: Report Bazel cache health
+        if: ${{ always() }}
+        run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-report
+
       - name: Remove Bazel cache config
         if: ${{ always() }}
         run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-config-cleanup
+
+      - name: Leave tailnet
+        if: ${{ always() && steps.tailnet-writer.outcome != 'skipped' }}
+        run: mise run --skip-tools github:workflows:ci-cargo:bazel-tailnet-writer-cleanup
 
   docker-execution:
     name: Docker execution tests

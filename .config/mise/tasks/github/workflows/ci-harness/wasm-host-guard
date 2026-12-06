@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#MISE description="Fail when a host-independent harness crate reaches the OS, the std clock or an async runtime"
+set -euo pipefail
+
+ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+# shellcheck source=../../../../lib/harness-host-independent.sh
+source "$ROOT/.config/mise/lib/harness-host-independent.sh"
+cd "$ROOT/rsworkspace"
+
+packages=("${HARNESS_HOST_INDEPENDENT_PACKAGES[@]}")
+banned='tokio|reqwest|ureq|hyper|isahc'
+
+# A runtime or HTTP client belongs to binaries and native hosts. wasm32 builds
+# of tokio and reqwest succeed, so the build alone does not keep them out.
+status=0
+found="$(cargo tree --locked --target wasm32-unknown-unknown -e normal --all-features --prefix none "${packages[@]}" \
+  | awk '{print $1}' | grep -Ex "$banned" | sort -u || true)"
+for crate in $found; do
+  echo "::error::a host-independent harness crate depends on $crate for wasm32; reach it through a trogonai-harness-host trait instead:"
+  cargo tree --locked --target wasm32-unknown-unknown -e normal --all-features -i "$crate" --depth 4 "${packages[@]}"
+  status=1
+done
+
+# Only the disallowed lints are on, configured by .config/clippy-wasm to reject
+# the std file system, process, socket and clock calls, which compile on
+# wasm32-unknown-unknown and then fail or panic at run time.
+CLIPPY_CONF_DIR="$PWD/.config/clippy-wasm" cargo clippy --locked \
+  --target wasm32-unknown-unknown --lib --all-features "${packages[@]}" \
+  -- -A clippy::all -D clippy::disallowed_methods -D clippy::disallowed_types || status=1
+
+exit "$status"

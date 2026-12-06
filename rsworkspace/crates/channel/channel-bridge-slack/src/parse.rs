@@ -2,15 +2,11 @@
 mod tests;
 
 use channel_acp_port::DecodeInbound;
+use channel_slack::{SlackChannelId, SlackEvent, SlackTs, files_of};
 use serde::Deserialize;
 use tracing::warn;
-use trogon_channel::{
-    ChannelAccount, CommandTriggers, Endpoint, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender,
-};
+use trogon_channel::{ChannelAccount, CommandTriggers, Endpoint, InboundEvent, MessageRef, PlatformUserId, Sender};
 use trogon_std::EpochClock;
-
-use crate::slack_channel_id::SlackChannelId;
-use crate::slack_ts::SlackTs;
 
 /// Where a reply goes: the conversation, and the thread within it when there
 /// is one. `Copy` because the pipeline hands it to every send.
@@ -18,31 +14,6 @@ use crate::slack_ts::SlackTs;
 pub struct SlackTarget {
     pub channel: SlackChannelId,
     pub thread: Option<SlackTs>,
-}
-
-/// The `event_callback` envelope as the gateway stores it: the bytes Slack
-/// sent, over HTTP or Socket Mode alike. Only the fields the bridge reads.
-#[derive(Deserialize)]
-struct EventCallbackWire {
-    #[serde(rename = "type")]
-    kind: String,
-    event: EventWire,
-}
-
-#[derive(Deserialize)]
-struct EventWire {
-    #[serde(rename = "type")]
-    kind: String,
-    /// Set on every message that is not a plain user message: edits,
-    /// deletions, joins, bot posts.
-    subtype: Option<String>,
-    bot_id: Option<String>,
-    user: Option<String>,
-    text: Option<String>,
-    channel: Option<String>,
-    channel_type: Option<String>,
-    ts: Option<String>,
-    thread_ts: Option<String>,
 }
 
 /// A slash command as the gateway stores it: form-encoded over HTTP, JSON over
@@ -67,67 +38,65 @@ pub struct SlackInbound {
 /// Normalize one Slack event into the channel-neutral event, or `None` for what
 /// the bridge does not carry:
 ///
-/// - anything but a direct message (`message` in an `im`) or a mention of the
-///   bot in a channel (`app_mention`), so a bot added to a channel speaks when
-///   spoken to. A channel message that mentions the bot arrives as both events
-///   when the app subscribes to both; only the mention is answered;
-/// - edits, deletions and other message subtypes, and anything a bot posted,
-///   this one included, so the bridge never answers itself into a loop;
-/// - messages with no words left once the mention is removed.
+/// - anything that does not speak to the bot ([`SlackEvent::addressed`]): only
+///   a direct message or a mention of the bot in a channel, never an edit or
+///   a deletion, never anything a bot posted;
+/// - messages with no words left once the mention is removed and no file.
 ///
 /// In a direct message the conversation is keyed on the user, not on the DM
 /// channel: Slack gives a DM its own id, and a seeded principal is linked by
 /// user. In a channel it is keyed on the channel, and the reply goes in the
 /// thread of the message that asked, so a channel is not filled with answers.
 fn inbound(
-    wire: EventCallbackWire,
+    event: SlackEvent,
     bot: &PlatformUserId,
     account: &ChannelAccount,
     triggers: &CommandTriggers,
 ) -> Option<SlackInbound> {
-    if wire.kind != "event_callback" {
+    let addressed = event.addressed(bot)?;
+    let text = Some(unescape(&strip_mentions_of(
+        event.text.as_deref().unwrap_or_default(),
+        bot,
+    )))
+    .filter(|text| !text.is_empty());
+    let attachments: Vec<_> = files_of(&event).into_iter().map(|file| file.attachment).collect();
+    // Words or a file, as sent, the same as Telegram and Discord: a file with
+    // no message is still something said to the bot.
+    if text.is_none() && attachments.is_empty() {
         return None;
     }
-    let event = wire.event;
-    if event.subtype.is_some() || event.bot_id.is_some() {
-        return None;
-    }
-    let in_channel = match (event.kind.as_str(), event.channel_type.as_deref()) {
-        ("message", Some("im")) => false,
-        ("app_mention", _) => true,
-        _ => return None,
-    };
-    let user = PlatformUserId::new(event.user?).ok()?;
-    if &user == bot {
-        return None;
-    }
-
-    let text = unescape(&strip_mentions_of(event.text.as_deref().unwrap_or_default(), bot));
-    if text.is_empty() {
-        return None;
-    }
-    let parsed = triggers.parse(&text, account.account());
-    let channel = SlackChannelId::new(&event.channel?).ok()?;
+    let (body, command) = text
+        .map(|text| triggers.parse(&text, account.account()))
+        .map_or((None, None), |parsed| (parsed.body, parsed.command));
     let ts = SlackTs::new(event.ts.as_deref()?).ok()?;
     let thread = event.thread_ts.as_deref().and_then(|raw| SlackTs::new(raw).ok());
 
     // A channel mention is answered in a thread, rooted at the message that
     // asked when it was not in one yet, and that thread is the conversation;
     // a direct message is one conversation unless the user opened a thread.
-    let root = if in_channel { Some(thread.unwrap_or(ts)) } else { thread };
+    let root = if addressed.in_channel {
+        Some(thread.unwrap_or(ts))
+    } else {
+        thread
+    };
     Some(SlackInbound {
         event: InboundEvent {
-            endpoint: endpoint(account, &user, channel, !in_channel)?,
+            endpoint: account.endpoint_for(&addressed.peer()?),
             thread: root.map(SlackTs::thread_ref),
-            sender: sender(user),
-            text: parsed.body,
-            command: parsed.command,
-            attachments: Vec::new(),
+            sender: sender(addressed.user),
+            text: body,
+            command,
+            // Fetched out of band by channel-downloader-slack (ADR#0044),
+            // under the same handles.
+            attachments,
             album: None,
             message_ref: MessageRef::new(ts.to_string()).ok()?,
             occurred_at: i64::try_from(ts.seconds()).ok()?,
         },
-        reply_to: SlackTarget { channel, thread: root },
+        reply_to: SlackTarget {
+            channel: addressed.channel,
+            thread: root,
+        },
     })
 }
 
@@ -192,20 +161,14 @@ fn slash_command(
     })
 }
 
-/// Where a conversation lives: with the user in a direct message, since Slack
-/// gives a DM its own id and a seeded principal is linked by user; with the
-/// channel anywhere else.
+/// Where a conversation lives (see [`channel_slack::peer`]).
 fn endpoint(
     account: &ChannelAccount,
     user: &PlatformUserId,
     channel: SlackChannelId,
     direct: bool,
 ) -> Option<Endpoint> {
-    if direct {
-        Some(account.endpoint_for(user.token()))
-    } else {
-        Some(account.endpoint_for(&SafeToken::new(channel.as_str()).ok()?))
-    }
+    Some(account.endpoint_for(&channel_slack::peer(user, channel, direct)?))
 }
 
 /// Events and commands carry only the user's id; a name would cost an API
@@ -296,8 +259,9 @@ impl<C: EpochClock> SlackDecoder<'_, C> {
         // command over Socket Mode, is JSON. An event is the common case, so it
         // is tried first.
         let decoded = if body.trim_ascii_start().starts_with(b"{") {
-            match serde_json::from_slice::<EventCallbackWire>(body) {
-                Ok(wire) => inbound(wire, &self.bot, self.account, self.triggers),
+            match SlackEvent::from_callback(body) {
+                Ok(Some(event)) => inbound(event, &self.bot, self.account, self.triggers),
+                Ok(None) => None,
                 Err(event_error) => match serde_json::from_slice::<SlashCommandWire>(body) {
                     Ok(command) => slash_command(command, self.account, self.triggers, self.now()),
                     Err(command_error) => {

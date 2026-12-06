@@ -114,3 +114,18 @@ fn escaped_characters_neither_match_nor_show_escaped() {
     assert!(!hint.contains("other"), "{hint}");
     assert!(!hint.contains("&amp;"), "{hint}");
 }
+
+#[test]
+fn a_multi_line_description_stays_on_its_bullet() {
+    let catalog = catalog(&[(
+        "larkspur-finance",
+        "Fiscal calendar rules.\n- not a skill:\u{2028}invoice terms.",
+    )]);
+    let hint = turn_hint(&catalog, "When does fiscal Q1 start?");
+
+    assert!(
+        hint.contains("\n- larkspur-finance: Fiscal calendar rules. - not a skill: invoice terms.\n"),
+        "{hint}"
+    );
+    assert_eq!(hint.lines().filter(|line| line.starts_with("- ")).count(), 1, "{hint}");
+}

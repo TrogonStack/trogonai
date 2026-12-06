@@ -104,6 +104,7 @@ trogon-sandbox-firecracker-worker = { path = "crates/sandbox/trogon-sandbox-fire
 trogon-sandbox-fly-worker = { path = "crates/sandbox/trogon-sandbox-fly-worker" }
 trogon-sandbox-guest-init = { path = "crates/sandbox/trogon-sandbox-guest-init" }
 trogon-sandbox-hyperlight-worker = { path = "crates/sandbox/trogon-sandbox-hyperlight-worker" }
+trogon-sandbox-instabox-worker = { path = "crates/sandbox/trogon-sandbox-instabox-worker" }
 trogon-sandbox-kubevirt-worker = { path = "crates/sandbox/trogon-sandbox-kubevirt-worker" }
 trogon-sandbox-k8s-worker = { path = "crates/sandbox/trogon-sandbox-k8s-worker" }
 trogon-sandbox-lsp = { path = "crates/sandbox/trogon-sandbox-lsp" }
@@ -141,6 +142,7 @@ channel-bridge-telegram = { path = "crates/channel/channel-bridge-telegram" }
 channel-downloader = { path = "crates/channel/channel-downloader" }
 channel-discord = { path = "crates/channel/channel-discord" }
 channel-downloader-discord = { path = "crates/channel/channel-downloader-discord" }
+channel-slack = { path = "crates/channel/channel-slack" }
 channel-telegram = { path = "crates/channel/channel-telegram" }
 slack-nats = { path = "crates/channel/slack-nats" }
 slack-types = { path = "crates/channel/slack-types" }
@@ -538,6 +540,39 @@ opt-level = 3
 [profile.dev.package.num-bigint-dig]
 opt-level = 3
 
+# The harness archive tests hash, parse and re-encode a 64 MiB checkpoint
+# several times over. Unoptimized, one test took minutes, past the ten minutes
+# Bazel allows a test.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.serde_core]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.bytes]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+[profile.dev.package.tar]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = "symbols"
@@ -545,3 +580,10 @@ codegen-units = 1
 # Note: panic = "abort" removed because Cargo doesn't support per-package panic overrides.
 # Bridge crates use catch_unwind for panic isolation, which requires panic = "unwind".
 # All workspace crates will use unwinding in release builds for this reason.
+
+# Own crates on the same path: base64 and journal encoding of the checkpoint.
+[profile.dev.package.trogonai-harness-text]
+opt-level = 3
+
+[profile.dev.package.trogonai-harness-session]
+opt-level = 3

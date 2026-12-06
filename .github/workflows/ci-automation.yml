@@ -60,7 +60,7 @@ jobs:
           packages: pycobertura==3.0.0
 
       # actionlint runs in Bazel.
-      - name: Validate workflow selection and canary helpers
+      - name: Validate workflow selection and container artifact helpers
         run: mise run --skip-tools github:workflows:ci-automation:verify
         env:
           COVERAGE_TOOLS: .coverage-tools/actions/coverage-report

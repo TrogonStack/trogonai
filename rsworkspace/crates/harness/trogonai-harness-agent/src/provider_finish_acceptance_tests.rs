@@ -31,6 +31,11 @@ impl StreamProvider for Finishing {
     }
 }
 
+/// A child started after its parent's run entered the wind-down: its report is already due.
+fn report_already_due() -> crate::run_clock::RunClock {
+    crate::run_clock::RunClock::new(std::time::Duration::ZERO, std::time::Duration::ZERO).for_subagent()
+}
+
 fn finished(content: Option<&str>, reason: FinishReason) -> StreamEvent {
     StreamEvent::Finished(Box::new(answering(content, reason)))
 }
@@ -628,12 +633,15 @@ fn provider_step(id: &str) -> Vec<StreamEvent> {
     }))]
 }
 
+fn told(request: &ProviderRequest, text: &str) -> bool {
+    request
+        .messages
+        .iter()
+        .any(|message| message.content().is_some_and(|content| content.contains(text)))
+}
+
 fn told_to_wrap_up(request: &ProviderRequest) -> bool {
-    request.messages.iter().any(|message| {
-        message
-            .content()
-            .is_some_and(|content| content.contains(crate::runtime_config::STEP_LIMIT_WRAP_UP_GUIDANCE))
-    })
+    told(request, crate::runtime_config::STEP_LIMIT_WRAP_UP_GUIDANCE)
 }
 
 /// Runs a turn offered the rig's real registry, so a request that withholds
@@ -686,6 +694,46 @@ fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_complet
 }
 
 #[test]
+fn a_subagent_whose_report_is_due_summarizes_without_tools_and_completes() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2, "the step after the first is the report");
+    assert!(!requests[0].tools.is_empty());
+    assert!(requests[1].tools.is_empty());
+    assert!(told(&requests[1], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
+    let time_notes = |request: &ProviderRequest| {
+        request
+            .messages
+            .iter()
+            .filter(|message| {
+                message
+                    .content()
+                    .is_some_and(|content| content.contains("Your report is due in"))
+            })
+            .count()
+    };
+    assert_eq!(
+        time_notes(&requests[1]),
+        time_notes(&requests[0]),
+        "the last word adds no time note of its own"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(kept.starts_with(WRAP_UP_SUMMARY), "{kept}");
+    assert!(kept.ends_with(crate::runtime_config::REPORT_DUE_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
 fn a_turn_that_fails_at_its_limit_still_fails_with_its_tools_offered_to_the_end() {
     let rig = Rig::new();
     let mut config = a_config();
@@ -701,6 +749,135 @@ fn a_turn_that_fails_at_its_limit_still_fails_with_its_tools_offered_to_the_end(
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
     assert!(rig.said.text().contains(&config.steps.notice));
     assert!(rig.traced().contains("step_limit_reached"), "{}", rig.traced());
+}
+
+#[test]
+fn a_subagent_that_calls_a_tool_when_its_report_is_due_ends_saying_so() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![local_call()],
+            ..answering(None, FinishReason::ToolCalls)
+        }))],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains(crate::constants::REPORT_DUE_FALLBACK),
+        "{}",
+        rig.said.text()
+    );
+    assert!(!rig.said.text().contains(&config.steps.notice));
+    assert!(rig.traced().contains("report_due_tool_rejected"), "{}", rig.traced());
+}
+
+#[test]
+fn a_subagent_whose_due_report_comes_back_empty_is_asked_for_it_once_more() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3, "one more ask after the empty report");
+    assert!(requests[2].tools.is_empty());
+    assert!(told(&requests[2], crate::constants::REPORT_DUE_SILENT_RETRY));
+    assert!(told(&requests[2], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
+    assert!(
+        !requests[2].messages.iter().any(
+            |message| matches!(message, Message::Assistant { content: None, tool_calls, .. } if tool_calls.is_empty())
+        ),
+        "the empty reply is not sent back"
+    );
+    assert!(rig.traced().contains("last_word_asked_again"), "{}", rig.traced());
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(kept.starts_with(WRAP_UP_SUMMARY), "{kept}");
+    assert!(kept.ends_with(crate::runtime_config::REPORT_DUE_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_due_report_asked_again_on_the_wrap_up_step_keeps_its_own_mark() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(3)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(told(&requests[2], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
+    assert!(!told_to_wrap_up(&requests[2]));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(kept.ends_with(crate::runtime_config::REPORT_DUE_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_due_report_on_the_last_step_that_comes_back_empty_ends_saying_so() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    config.steps = crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(2));
+    let provider = Finishing::with(vec![provider_step("p-1"), vec![finished(None, FinishReason::Stop)]]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(
+        provider.requests.lock().unwrap().len(),
+        2,
+        "no step is left to ask again"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains(crate::constants::REPORT_DUE_FALLBACK),
+        "{}",
+        rig.said.text()
+    );
+    assert!(!rig.said.text().contains(&config.steps.notice));
+}
+
+#[test]
+fn a_subagent_whose_due_report_comes_back_empty_twice_ends_saying_so() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.run_clock = Some(report_already_due());
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(None, FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 3, "asked once more, not again");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains(crate::constants::REPORT_DUE_FALLBACK),
+        "{}",
+        rig.said.text()
+    );
 }
 
 #[test]

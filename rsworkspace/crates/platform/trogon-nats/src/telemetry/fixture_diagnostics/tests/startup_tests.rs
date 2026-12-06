@@ -159,6 +159,8 @@ async fn sdk_error_categories_retain_only_the_static_startup_contract() {
         diagnostics.record(FixtureObservation::StartupResult {
             startup_result: startup_error(&error),
             client_phase: "connection_not_attempted",
+            client_operation: None,
+            docker_status: None,
         });
         let report = diagnostics.report();
         assert!(report.contains(&format!("\"startup_result\":\"{expected}\"")));

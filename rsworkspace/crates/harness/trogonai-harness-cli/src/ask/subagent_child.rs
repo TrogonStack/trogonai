@@ -363,6 +363,7 @@ where
                     &self.ctx.entropy,
                 )
             }),
+            run_clock: self.ctx.run_clock,
         };
 
         // No prompter: a parent's answer cannot be delivered back to a managed

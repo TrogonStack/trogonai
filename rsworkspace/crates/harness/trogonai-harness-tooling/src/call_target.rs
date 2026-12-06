@@ -1,6 +1,6 @@
 //! What the rules are matched against, for any call at all.
 
-use trogonai_harness_contracts::PermissionTarget;
+use trogonai_harness_contracts::{PermissionTarget, is_explicit_permission_identity};
 use trogonai_harness_host::fs::FsError;
 use trogonai_harness_mcp::runtime::{DynamicToolAvailability, RuntimeCapabilities, ToolSchemaResult};
 use trogonai_harness_permissions::target::{
@@ -122,6 +122,9 @@ pub enum CallTargetError {
     /// The call names paths, and they could not be resolved.
     #[error(transparent)]
     Target(#[from] TargetError),
+    /// The command's target would not read back as the command that runs.
+    #[error("the command cannot be judged: {0}")]
+    AmbiguousCommand(&'static str),
 }
 
 /// Everything needed to say what one call is judged against.
@@ -285,6 +288,19 @@ impl CallJudgement<'_> {
                 RunCommandError::Resolve(failure) => CallTargetError::Target(failure.into()),
                 other => CallTargetError::Command(other),
             })?;
+        // The target is read back by splitting at its first `::` and then
+        // stripping an encoded environment from what follows, so a directory
+        // holding `::` or a command spelled like an encoded environment would
+        // be matched against the rules as some other command than the one that
+        // runs. Neither can be written unambiguously, so neither is judged.
+        if context.resolved_cwd.contains("::") {
+            return Err(CallTargetError::AmbiguousCommand("its directory contains `::`"));
+        }
+        if is_explicit_permission_identity(&context.command) {
+            return Err(CallTargetError::AmbiguousCommand(
+                "it starts like an encoded shell environment",
+            ));
+        }
         let identity = crate::run_command::command_permission_identity(&context);
         Ok(CallTarget::new(format!(
             "{}::{}",

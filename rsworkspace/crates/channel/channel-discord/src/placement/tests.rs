@@ -1,7 +1,7 @@
 use twilight_model::id::Id;
 
 use super::{Place, addressed, place};
-use crate::constants::{BOT, DM_CHANNEL, GUILD_CHANNEL, USER};
+use crate::test_message::constants::{BOT, DM_CHANNEL, GUILD_CHANNEL, USER};
 use crate::test_message::{Shape, plain};
 use trogon_channel::{SafeToken, ThreadRef};
 

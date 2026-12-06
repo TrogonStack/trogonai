@@ -700,6 +700,10 @@ secret_token = "zoom-secret-token"
 client_id = "plaid-client-id"
 secret = "plaid-secret"
 environment = "sandbox"
+
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "livekit-api-secret"
 "#;
 
 async fn serve_every_webhook_source(env: &trogon_std::env::InMemoryEnv) {
@@ -719,7 +723,13 @@ async fn serve_every_webhook_source(env: &trogon_std::env::InMemoryEnv) {
     .unwrap();
 
     let js = server.jetstream().await;
-    for stream in ["GITHUB_PRIMARY", "SLACK_PRIMARY", "ZOOM_PRIMARY", "PLAID_PRIMARY"] {
+    for stream in [
+        "GITHUB_PRIMARY",
+        "SLACK_PRIMARY",
+        "ZOOM_PRIMARY",
+        "PLAID_PRIMARY",
+        "LIVEKIT_PRIMARY",
+    ] {
         js.get_stream(stream).await.unwrap();
     }
 }

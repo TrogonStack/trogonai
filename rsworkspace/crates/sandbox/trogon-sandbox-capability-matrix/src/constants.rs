@@ -74,6 +74,18 @@ pub(crate) const AGENT37_STATE_DIR: &str = "/var/lib/trogon-sandbox-agent37";
 /// `--template` has no default, so agent37 is rendered with this template. It does not reach the profile.
 pub(crate) const AGENT37_TEMPLATE: &str = "agent37-base";
 
+/// The instabox worker's default lease capacity (`--max-leases`).
+pub(crate) const INSTABOX_MAX_LEASES: usize = 4;
+
+/// The instabox worker's default boot timeout (`--boot-timeout-seconds`).
+pub(crate) const INSTABOX_BOOT_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The instabox worker's default state directory (`--state-dir`). Only named, never opened, while rendering.
+pub(crate) const INSTABOX_STATE_DIR: &str = "/var/lib/trogon-sandbox-instabox";
+
+/// `--template` has no default, so instabox is rendered with this template. It does not reach the profile.
+pub(crate) const INSTABOX_TEMPLATE: &str = "agent-browser";
+
 /// The fly worker's default lease capacity (`--max-leases`).
 pub(crate) const FLY_MAX_LEASES: usize = 4;
 

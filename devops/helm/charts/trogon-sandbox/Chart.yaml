@@ -64,6 +64,10 @@ dependencies:
     repository: file://../trogon-sandbox-daytona-worker
     version: 0.1.0
     condition: trogon-sandbox-daytona-worker.enabled
+  - name: trogon-sandbox-instabox-worker
+    repository: file://../trogon-sandbox-instabox-worker
+    version: 0.1.0
+    condition: trogon-sandbox-instabox-worker.enabled
   - name: trogon-sandbox-aca-worker
     repository: file://../trogon-sandbox-aca-worker
     version: 0.1.0

@@ -18,8 +18,8 @@ mod reviewed_programs_tests;
 mod constants;
 pub use constants::MAX_DIRECT_PIPELINE_STAGES;
 use constants::{
-    BUILTIN_GIT_URL_SCHEMES, MAX_COMMAND_BYTES, MAX_GIT_LOG_COUNT, MAX_GIT_PATHSPECS, MAX_LINE_COUNT, MAX_LS_OPERANDS,
-    REVERSIBLE_GIT_FETCH_FLAGS, REVERSIBLE_GIT_FETCH_VALUE_OPTIONS,
+    BUILTIN_GIT_URL_SCHEMES, DIRECT_GIT_TRANSPORTS_OFF, MAX_COMMAND_BYTES, MAX_GIT_LOG_COUNT, MAX_GIT_PATHSPECS,
+    MAX_LINE_COUNT, MAX_LS_OPERANDS, REVERSIBLE_GIT_FETCH_FLAGS, REVERSIBLE_GIT_FETCH_VALUE_OPTIONS,
 };
 
 /// The operating system a plan is being built for.
@@ -878,6 +878,7 @@ fn append_git_prelude(argv: &mut Vec<String>, subcommand: GitSubcommand) {
     argv.extend(
         REPOSITORY_PROGRAMS_OFF
             .iter()
+            .chain(DIRECT_GIT_TRANSPORTS_OFF)
             .chain(subcommand.hardened())
             .map(|argument| (*argument).to_owned()),
     );

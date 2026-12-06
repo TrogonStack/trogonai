@@ -201,6 +201,15 @@ pub const GEN_AI_USAGE_REASONING_OUTPUT_TOKENS: &str = "gen_ai.usage.reasoning.o
 /// The HTTP status a request was answered with.
 pub const HTTP_RESPONSE_STATUS_CODE: &str = "http.response.status_code";
 
+/// The ID of the instance of the service; the harness generates one per process.
+pub const SERVICE_INSTANCE_ID: &str = "service.instance.id";
+
+/// Logical name of the service. `trogonai` unless `OTEL_SERVICE_NAME` or `OTEL_RESOURCE_ATTRIBUTES` names another.
+pub const SERVICE_NAME: &str = "service.name";
+
+/// The version of the agent that exported.
+pub const SERVICE_VERSION: &str = "service.version";
+
 // Metrics.
 
 /// Prompt tokens the provider served from its cache.

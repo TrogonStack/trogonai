@@ -31,6 +31,7 @@ trogon-sandbox-e2b-worker = { workspace = true }
 trogon-sandbox-firecracker-worker = { workspace = true }
 trogon-sandbox-fly-worker = { workspace = true }
 trogon-sandbox-hyperlight-worker = { workspace = true }
+trogon-sandbox-instabox-worker = { workspace = true }
 trogon-sandbox-k8s-worker = { workspace = true }
 trogon-sandbox-kubevirt-worker = { workspace = true }
 trogon-sandbox-memory-worker = { workspace = true }

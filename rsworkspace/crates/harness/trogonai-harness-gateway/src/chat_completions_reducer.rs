@@ -318,6 +318,9 @@ impl Reducer {
         let Value::Object(delta) = choice.get("delta").ok_or(ReducerError::InvalidChunk)? else {
             return Err(ReducerError::InvalidChunk);
         };
+        if self.phase == Phase::Finished && non_null(choice, "finish_reason").is_none() {
+            return self.accept_late_content(&root, delta);
+        }
         if self.phase == Phase::Finished {
             let reason = string(non_null(choice, "finish_reason").ok_or(ReducerError::InconsistentFinishReason)?)?;
             // Compare parsed values: `FinishReason::label` is the internal
@@ -390,6 +393,42 @@ impl Reducer {
                     .to_owned()
             }),
             reasoning: reasoning_delta,
+        })
+    }
+
+    /// Text a server streams after the finish chunk, without a finish reason of
+    /// its own. NVIDIA-served models send the words that led up to a tool call
+    /// this way. The text still belongs to the turn; anything else after the
+    /// finish is refused.
+    fn accept_late_content(
+        &mut self,
+        root: &Map<String, Value>,
+        delta: &Map<String, Value>,
+    ) -> Result<Deltas, ReducerError> {
+        let content_start = self.content.len();
+        for (key, value) in delta {
+            match (key.as_str(), value) {
+                (_, Value::Null) => {}
+                ("role", Value::String(role)) if role == "assistant" => {}
+                ("content", Value::String(text)) => append_bounded(
+                    &mut self.content,
+                    text.as_bytes(),
+                    self.limits.content_bytes,
+                    ReducerError::ContentTooLarge,
+                )?,
+                _ => return Err(ReducerError::InconsistentFinishReason),
+            }
+        }
+        if let Some(usage) = non_null(root, "usage") {
+            self.accept_usage(usage, true)?;
+        }
+        Ok(Deltas {
+            content: (self.content.len() > content_start).then(|| {
+                std::str::from_utf8(&self.content[content_start..])
+                    .expect("utf-8")
+                    .to_owned()
+            }),
+            reasoning: [None, None],
         })
     }
 
@@ -712,6 +751,13 @@ impl Reducer {
         if self.refusal_seen {
             return Err(ReducerError::Refused);
         }
+        // NVIDIA-served models finish a turn that called tools with `stop`. The
+        // calls are complete, so settle the turn as the tool turn it is.
+        let reason = if reason == FinishReason::Stop && !self.tools.is_empty() {
+            FinishReason::ToolCalls
+        } else {
+            reason
+        };
         if reason != FinishReason::Length && (reason == FinishReason::ToolCalls) == self.tools.is_empty() {
             return Err(ReducerError::InconsistentFinishReason);
         }

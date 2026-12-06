@@ -105,6 +105,7 @@ export default async () => {
             collapsed: true,
             items: [
               { text: "Product Overview", link: "/product/board" },
+              { text: "Hand an Issue to a Worker", link: "/get-started/board/first-worker-handoff" },
               { text: "Architecture", link: "/architecture/board" },
               { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
               { text: "Package and Verify Board", link: "/how-to/board/package-and-verify" },
@@ -140,6 +141,7 @@ export default async () => {
                   { text: "Firecracker Worker", link: "/how-to/sandbox/firecracker-worker" },
                   { text: "Daytona Worker", link: "/how-to/sandbox/daytona-worker" },
                   { text: "E2B Worker", link: "/how-to/sandbox/e2b-worker" },
+                  { text: "InstaBox Worker", link: "/how-to/sandbox/instabox-worker" },
                   { text: "Modal Worker", link: "/how-to/sandbox/modal-worker" },
                   { text: "SPACE Worker", link: "/how-to/sandbox/space-worker" },
                   { text: "V8 and Wasm Worker", link: "/how-to/sandbox/v8-wasm-worker" },

@@ -75,7 +75,7 @@ pub const OPEN_FILE_SCHEMA: &str = concat!(
 );
 
 /// `workspace_execute`: what the model is told the tool does.
-pub const WORKSPACE_EXECUTE_DESCRIPTION: &str = "Execute a command in the host workspace";
+pub const WORKSPACE_EXECUTE_DESCRIPTION: &str = "Run one shell command in the host workspace and return its exit status and output. Calls go through approval, and the host bounds the command's time and output and replaces its environment. timeoutMs is an optional time limit in milliseconds; the host may apply a shorter one. When NOT to use: reading, writing or editing files when file tools are offered.";
 
 /// `workspace_execute`: the argument schema.
 pub const WORKSPACE_EXECUTE_SCHEMA: &str = concat!(

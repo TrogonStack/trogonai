@@ -36,12 +36,14 @@ pub(crate) fn bridge_command(port: u16) -> Vec<String> {
 /// accepting; bridges already open end when either side closes.
 pub(crate) struct PortForward {
     pub(crate) endpoint: String,
-    accept_loop: JoinHandle<()>,
+    accept_loop: Option<JoinHandle<()>>,
 }
 
 impl Drop for PortForward {
     fn drop(&mut self) {
-        self.accept_loop.abort();
+        if let Some(accept_loop) = &self.accept_loop {
+            accept_loop.abort();
+        }
     }
 }
 
@@ -68,7 +70,20 @@ impl PortForward {
                 });
             }
         });
-        Ok(Self { endpoint, accept_loop })
+        Ok(Self {
+            endpoint,
+            accept_loop: Some(accept_loop),
+        })
+    }
+
+    /// Stops accepting and returns once the listener is closed. Dropping only
+    /// asks the accept loop to stop, so a connection made right after the drop
+    /// can still be accepted; a released lease must not keep its port open.
+    pub(crate) async fn stop(mut self) {
+        if let Some(accept_loop) = self.accept_loop.take() {
+            accept_loop.abort();
+            let _ = accept_loop.await;
+        }
     }
 }
 

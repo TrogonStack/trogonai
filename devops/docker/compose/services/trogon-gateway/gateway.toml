@@ -109,6 +109,17 @@ webhook_secret = { env = "TROGON_GATEWAY_LOCAL_GITHUB_WEBHOOK_SECRET" }
 # secret_token = { env = "ZOOM_PRIMARY_SECRET_TOKEN" }
 # timestamp_tolerance_secs = 300  # optional; max drift of x-zm-request-timestamp
 #
+# [sources.livekit.integrations.primary]
+# subject_prefix = "livekit-primary"
+# stream_name = "LIVEKIT_PRIMARY"
+# stream_max_age_secs = 604800
+# nats_ack_timeout_secs = 10
+#
+# [sources.livekit.integrations.primary.webhook]
+# api_key = "APIxxxxxxxxxxxx"  # LiveKit API key; must match the token issuer
+# api_secret = { env = "LIVEKIT_PRIMARY_API_SECRET" }
+# token_leeway_secs = 60  # optional; clock skew allowed on the token exp and nbf
+#
 # [sources.plaid.integrations.primary]
 # subject_prefix = "plaid-primary"
 # stream_name = "PLAID_PRIMARY"

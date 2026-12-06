@@ -7,6 +7,7 @@ pub fn requires_targeted_dispatch(provider: ProviderKind) -> bool {
             | ProviderKind::DarwinVm
             | ProviderKind::Firecracker
             | ProviderKind::Fly
+            | ProviderKind::Instabox
             | ProviderKind::Proxmox
             | ProviderKind::Wasmcloud
     )

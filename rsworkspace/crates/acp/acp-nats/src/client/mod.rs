@@ -20,8 +20,8 @@ use crate::agent::Bridge;
 use crate::client_handler::ClientHandler;
 use crate::error::AGENT_UNAVAILABLE;
 use crate::in_flight_slot_guard::InFlightSlotGuard;
-use crate::update_feed_handle::UpdateFeedHandle;
 use crate::nats::{ClientMethod, FlushClient, PublishClient, RequestClient, SubscribeClient, parse_client_subject};
+use crate::update_feed_handle::UpdateFeedHandle;
 use crate::wire::{encode_agent_error, merge_jsonrpc_headers, response_id_from_request_headers};
 use agent_client_protocol::ErrorCode;
 use async_nats::Message;
@@ -134,10 +134,7 @@ pub async fn run<
 struct FeedRegistration<'a>(&'a std::sync::Mutex<Option<UpdateFeedHandle>>);
 
 impl<'a> FeedRegistration<'a> {
-    fn new(
-        slot: &'a std::sync::Mutex<Option<UpdateFeedHandle>>,
-        feed: UpdateFeedHandle,
-    ) -> Self {
+    fn new(slot: &'a std::sync::Mutex<Option<UpdateFeedHandle>>, feed: UpdateFeedHandle) -> Self {
         *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(feed);
         Self(slot)
     }

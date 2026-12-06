@@ -12,7 +12,7 @@ workspace_crate(
         },
         "prompt_hook": {"compile_data": ["//plugins/claude/peer:hooks/hooks.json"]},
         # Ignored: only the delegation replay suite starts it.
-        "replay_peer_backend": {"tags": ["manual"]},
+        "replay_peer_backend": {"tags": ["manual", "live-stack"]},
         "rpc_backend_contract": {},
         "runtime_config": {},
         "runtime_diagnostics": {
