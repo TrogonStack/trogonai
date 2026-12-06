@@ -15,6 +15,8 @@
 //! or more of them than the runtime ever writes, all mean the directory is not the runtime's, and
 //! the whole index is refused rather than partly believed.
 
+use crate::profile::constants::MARKER_PREFIX;
+pub use crate::profile::constants::{MAX_USAGE_RECOVERY_MARKER_BYTES, MAX_USAGE_RECOVERY_SESSIONS};
 use crate::session::usage::{Snapshot, needs_profile_recovery};
 use trogonai_harness_host::private_state::{PrivateStore, Stat};
 use trogonai_harness_host::{Clock, DurableError, HostFailureError, LeafName};
@@ -29,10 +31,6 @@ pub struct SessionUsageState {
     /// What it had spent, or `None` for a session written before the runtime kept count.
     pub usage: Option<Snapshot>,
 }
-
-mod constants;
-use constants::MARKER_PREFIX;
-pub use constants::{MAX_USAGE_RECOVERY_MARKER_BYTES, MAX_USAGE_RECOVERY_SESSIONS};
 
 /// Why the recovery index could not be believed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

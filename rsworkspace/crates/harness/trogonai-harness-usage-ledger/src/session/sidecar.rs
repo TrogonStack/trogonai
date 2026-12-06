@@ -20,20 +20,19 @@
 //! all. The agreement itself stays pure, so it can be tested without a
 //! filesystem.
 
-use crate::report::{Incident, IncidentKind, UsageTokens};
-use crate::session::usage::{
-    Availability, Sequence, Snapshot, SnapshotError, append_incident, billing_projection_eql, parse_snapshot_value,
-    rollback_projection_eql, write_rich_snapshot,
-};
+pub use crate::session::constants::{MAX_SIDECAR_BYTES, SIDECAR_FILE};
+use serde_json::Value;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_host::trace_log;
 use trogonai_harness_host::{DurableError, HostFailureError, LeafName, PrivateStore};
-use trogonai_harness_types::GenerationCost;
 use trogonai_harness_types::time::UnixMillis;
 
-mod constants;
-use constants::TRACE_SCOPE;
-pub use constants::{MAX_SIDECAR_BYTES, SIDECAR_FILE};
+use super::TRACE_SCOPE;
+use crate::report::{Incident, IncidentKind};
+use crate::session::usage::{
+    Shape, Snapshot, SnapshotError, append_incident, billing_projection_eql, parse_snapshot_value,
+    rollback_projection_eql, write_snapshot,
+};
 
 /// What happened when the sidecar was consulted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,10 +52,47 @@ pub enum RestoreOutcome {
 pub enum Captured {
     /// No file was there.
     Missing,
-    /// A file was there and could not be trusted, in one word for the trace.
-    Invalid(String),
+    /// A file was there and could not be trusted.
+    Invalid(Unreadable),
     /// The bytes that were read.
     Encoded(Vec<u8>),
+}
+
+/// Why a sidecar's file could not be trusted enough to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unreadable {
+    /// The host refused to look.
+    Host(HostFailureError),
+    /// The name was not a lone private file.
+    UnsafeInitialShape,
+    /// The file was empty.
+    Empty,
+    /// The file was larger than a sidecar may be.
+    Oversized,
+    /// The opened handle was not a lone private file.
+    UnsafeVerifiedShape,
+    /// The file changed size between being looked at and being opened.
+    ChangedDuringOpen,
+}
+
+impl Unreadable {
+    /// The one word a trace line calls this by.
+    #[must_use]
+    pub const fn reason(&self) -> &'static str {
+        match self {
+            Self::Host(failure) => failure.name(),
+            Self::UnsafeInitialShape => "unsafe_initial_shape",
+            Self::Empty => "empty",
+            Self::Oversized => "oversized",
+            Self::UnsafeVerifiedShape => "unsafe_verified_shape",
+            Self::ChangedDuringOpen => "changed_during_open",
+        }
+    }
+
+    /// Whether what is there is damaged accounting rather than storage that is not safe to read.
+    const fn is_recoverable(&self) -> bool {
+        matches!(self, Self::Empty | Self::Oversized)
+    }
 }
 
 /// Why a sidecar is not one.
@@ -167,9 +203,9 @@ struct Decoded {
 /// may be.
 pub fn encode(session_id: &str, snapshot: &Snapshot) -> Result<String, SidecarError> {
     let mut encoded = String::from("{\"schema_version\":1,\"session_id\":");
-    encoded.push_str(&serde_json::Value::String(session_id.to_owned()).to_string());
+    encoded.push_str(&Value::String(session_id.to_owned()).to_string());
     encoded.push_str(",\"snapshot\":");
-    write_rich_snapshot(&mut encoded, snapshot)?;
+    write_snapshot(&mut encoded, snapshot, Shape::Rich)?;
     encoded.push('}');
     if encoded.len() > MAX_SIDECAR_BYTES {
         return Err(SidecarError::WrongSize);
@@ -206,37 +242,40 @@ pub fn restore_captured(
     continuity_at_ms: i64,
     durable: &mut Snapshot,
 ) -> Result<RestoreOutcome, SnapshotError> {
-    let bytes = match captured {
-        Captured::Missing => {
-            mark_continuity_gap_if_needed(durable, continuity_at_ms)?;
-            return Ok(RestoreOutcome::Missing);
+    let read = match captured {
+        Captured::Missing => Err(RestoreOutcome::Missing),
+        Captured::Invalid(unreadable) => {
+            trace_log!(
+                tracer,
+                TRACE_SCOPE,
+                "event=usage_sidecar_invalid reason={}",
+                unreadable.reason()
+            );
+            Err(RestoreOutcome::Invalid)
         }
-        Captured::Invalid(reason) => {
-            trace_log!(tracer, TRACE_SCOPE, "event=usage_sidecar_invalid reason={reason}");
-            mark_continuity_gap_if_needed(durable, continuity_at_ms)?;
-            return Ok(RestoreOutcome::Invalid);
+        Captured::Encoded(bytes) => match decode(bytes) {
+            Err(error) => {
+                trace_invalid(tracer, error.label());
+                Err(RestoreOutcome::Invalid)
+            }
+            Ok(decoded) if decoded.session_id != session_id => {
+                trace_invalid(tracer, LoadCapturedError::UsageSidecarSessionMismatch.label());
+                Err(RestoreOutcome::Invalid)
+            }
+            Ok(decoded) => Ok(decoded.snapshot),
+        },
+    };
+    let mut rich = match read {
+        Ok(rich) => rich,
+        Err(outcome) => {
+            mark_continuity_gap(durable, continuity_at_ms)?;
+            return Ok(outcome);
         }
-        Captured::Encoded(bytes) => bytes,
     };
 
-    let mut decoded = match decode(bytes) {
-        Ok(decoded) => decoded,
-        Err(error) => {
-            trace_invalid(tracer, error.label());
-            mark_continuity_gap_if_needed(durable, continuity_at_ms)?;
-            return Ok(RestoreOutcome::Invalid);
-        }
-    };
-
-    if decoded.session_id != session_id {
-        trace_invalid(tracer, "UsageSidecarSessionMismatch");
-        mark_continuity_gap_if_needed(durable, continuity_at_ms)?;
-        return Ok(RestoreOutcome::Invalid);
-    }
-
-    if !billing_projection_eql(durable, &decoded.snapshot) {
-        carry_recovery_state(durable, &mut decoded.snapshot);
-        mark_continuity_gap_if_needed(durable, continuity_at_ms)?;
+    if !billing_projection_eql(durable, &rich) {
+        carry_recovery_state(durable, &mut rich);
+        mark_continuity_gap(durable, continuity_at_ms)?;
         trace_log!(
             tracer,
             TRACE_SCOPE,
@@ -245,16 +284,11 @@ pub fn restore_captured(
         return Ok(RestoreOutcome::Mismatched);
     }
 
-    if rollback_projection_eql(durable, &decoded.snapshot) {
-        *durable = decoded.snapshot;
-    } else {
-        merge_rich_extensions(durable, &mut decoded.snapshot);
+    if rollback_projection_eql(durable, &rich) {
+        *durable = rich;
+        return Ok(RestoreOutcome::Restored);
     }
-    Ok(RestoreOutcome::Restored)
-}
-
-/// Takes from the sidecar only what the frozen shape cannot carry.
-fn merge_rich_extensions(durable: &mut Snapshot, rich: &mut Snapshot) {
+    // Take from the sidecar only what the frozen shape cannot carry.
     if let Some(tokens) = durable.tokens.with_reasoning(rich.tokens.reasoning()) {
         durable.tokens = tokens;
     }
@@ -268,29 +302,32 @@ fn merge_rich_extensions(durable: &mut Snapshot, rich: &mut Snapshot) {
     for (target, source) in durable.pending.iter_mut().zip(&rich.pending) {
         target.observed_at = source.observed_at;
     }
-    carry_recovery_state(durable, rich);
+    carry_recovery_state(durable, &mut rich);
+    Ok(RestoreOutcome::Restored)
 }
 
-/// Records that part of this session's account cannot be vouched for.
-fn mark_continuity_gap_if_needed(durable: &mut Snapshot, continuity_at_ms: i64) -> Result<(), SnapshotError> {
+/// Records that part of this session's account cannot be vouched for, once it has billed anything.
+fn mark_continuity_gap(durable: &mut Snapshot, continuity_at_ms: i64) -> Result<(), SnapshotError> {
     if durable.next_sequence.get() <= 1 {
         return Ok(());
     }
-    append_incident(
-        &mut durable.incidents,
-        Incident {
-            occurred_at: UnixMillis::new(continuity_at_ms.max(0)),
-            kind: IncidentKind::Incomplete,
-        },
-    )
+    append_continuity_gap(&mut durable.incidents, continuity_at_ms)
+}
+
+fn append_continuity_gap(incidents: &mut Vec<Incident>, continuity_at_ms: i64) -> Result<(), SnapshotError> {
+    let incident = Incident {
+        occurred_at: UnixMillis::new(continuity_at_ms.max(0)),
+        kind: IncidentKind::Incomplete,
+    };
+    append_incident(incidents, incident)
 }
 
 /// Moves across what says something is still owed, when nothing here says so.
 fn carry_recovery_state(durable: &mut Snapshot, rich: &mut Snapshot) {
-    if durable.publication_backlog.is_empty() && !rich.publication_backlog.is_empty() {
+    if durable.publication_backlog.is_empty() {
         durable.publication_backlog = std::mem::take(&mut rich.publication_backlog);
     }
-    if durable.incidents.is_empty() && !rich.incidents.is_empty() {
+    if durable.incidents.is_empty() {
         durable.incidents = std::mem::take(&mut rich.incidents);
     }
 }
@@ -300,30 +337,30 @@ fn decode(bytes: &[u8]) -> Result<Decoded, SidecarError> {
     if bytes.is_empty() || bytes.len() > MAX_SIDECAR_BYTES {
         return Err(SidecarError::WrongSize);
     }
-    let parsed: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| SidecarError::Invalid)?;
-    let object = parsed.as_object().ok_or(SidecarError::Invalid)?;
-    if object.len() != 3 {
-        return Err(SidecarError::Invalid);
-    }
-    if object.get("schema_version").and_then(serde_json::Value::as_i64) != Some(1) {
-        return Err(SidecarError::Invalid);
-    }
+    let parsed: Value = serde_json::from_slice(bytes).map_err(|_| SidecarError::Invalid)?;
+    let object = parsed
+        .as_object()
+        .filter(|object| object.len() == 3)
+        .ok_or(SidecarError::Invalid)?;
     let session_id = object
         .get("session_id")
-        .and_then(serde_json::Value::as_str)
-        .filter(|value| !value.is_empty())
-        .ok_or(SidecarError::Invalid)?;
-    let snapshot_value = object.get("snapshot").ok_or(SidecarError::Invalid)?;
-    if !snapshot_value
-        .as_object()
-        .is_some_and(|snapshot| snapshot.contains_key("schema_version"))
-    {
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty());
+    let snapshot = object.get("snapshot").filter(|snapshot| {
+        snapshot
+            .as_object()
+            .is_some_and(|fields| fields.contains_key("schema_version"))
+    });
+    let (Some(1), Some(session_id), Some(snapshot)) = (
+        object.get("schema_version").and_then(Value::as_i64),
+        session_id,
+        snapshot,
+    ) else {
         return Err(SidecarError::Invalid);
-    }
-
+    };
     Ok(Decoded {
         session_id: session_id.to_owned(),
-        snapshot: parse_snapshot_value(snapshot_value)?,
+        snapshot: parse_snapshot_value(snapshot)?,
     })
 }
 
@@ -338,8 +375,7 @@ fn trace_invalid(tracer: &Tracer, error: &str) {
 /// [`WriteError::Sidecar`] when the snapshot does not encode to a sidecar, and
 /// [`WriteError::Durable`] when the session directory would not take it.
 pub async fn write(session_dir: &PrivateStore, session_id: &str, snapshot: &Snapshot) -> Result<(), WriteError> {
-    let encoded = encode(session_id, snapshot)?;
-    write_encoded(session_dir, &encoded).await
+    write_encoded(session_dir, &encode(session_id, snapshot)?).await
 }
 
 /// Writes an already-encoded sidecar, all of it or none of it.
@@ -353,7 +389,7 @@ pub async fn write_encoded(session_dir: &PrivateStore, encoded: &str) -> Result<
     Ok(())
 }
 
-/// Reads the sidecar's bytes, or says in one word why they are not believed.
+/// Reads the sidecar's bytes, or says why they are not believed.
 ///
 /// The file is looked at twice: once by name and once through the open handle,
 /// and both times it has to be a file, answering to one name, that nobody else
@@ -364,37 +400,35 @@ pub async fn capture(session_dir: &PrivateStore) -> Captured {
     let initial = match session_dir.handle().stat_child(&name).await {
         Ok(Some(stat)) => stat,
         Ok(None) | Err(HostFailureError::NotFound) => return Captured::Missing,
-        Err(failure) => return Captured::Invalid(failure.name().to_owned()),
+        Err(failure) => return Captured::Invalid(Unreadable::Host(failure)),
     };
-    if !initial.is_private_file() {
-        return Captured::Invalid("unsafe_initial_shape".to_owned());
+    let refused = if !initial.is_private_file() {
+        Some(Unreadable::UnsafeInitialShape)
+    } else if initial.size == 0 {
+        Some(Unreadable::Empty)
+    } else if initial.size > MAX_SIDECAR_BYTES as u64 {
+        Some(Unreadable::Oversized)
+    } else {
+        None
+    };
+    if let Some(unreadable) = refused {
+        return Captured::Invalid(unreadable);
     }
-    if initial.size == 0 {
-        return Captured::Invalid("empty".to_owned());
-    }
-    if initial.size > MAX_SIDECAR_BYTES as u64 {
-        return Captured::Invalid("oversized".to_owned());
-    }
-
     let file = match session_dir.handle().open_child_file(&name).await {
         Ok(Some(file)) => file,
         Ok(None) | Err(HostFailureError::NotFound) => return Captured::Missing,
-        Err(failure) => return Captured::Invalid(failure.name().to_owned()),
+        Err(failure) => return Captured::Invalid(Unreadable::Host(failure)),
     };
-    let verified = match file.stat().await {
-        Ok(stat) => stat,
-        Err(failure) => return Captured::Invalid(failure.name().to_owned()),
+    let read = match file.stat().await {
+        Ok(stat) if !stat.is_private_file() => return Captured::Invalid(Unreadable::UnsafeVerifiedShape),
+        Ok(stat) if stat.size != initial.size => return Captured::Invalid(Unreadable::ChangedDuringOpen),
+        Ok(_) => file.read_all(MAX_SIDECAR_BYTES).await,
+        Err(failure) => Err(failure),
     };
-    if !verified.is_private_file() {
-        return Captured::Invalid("unsafe_verified_shape".to_owned());
-    }
-    if verified.size != initial.size {
-        return Captured::Invalid("changed_during_open".to_owned());
-    }
-    match file.read_all(MAX_SIDECAR_BYTES).await {
-        Ok(bytes) => Captured::Encoded(bytes),
-        Err(failure) => Captured::Invalid(failure.name().to_owned()),
-    }
+    read.map_or_else(
+        |failure| Captured::Invalid(Unreadable::Host(failure)),
+        Captured::Encoded,
+    )
 }
 
 /// Reads a sidecar's bytes into a snapshot when they are whole.
@@ -410,7 +444,7 @@ pub fn load_captured(captured: &Captured, session_id: &str) -> Result<Option<Sna
     let bytes = match captured {
         Captured::Missing => return Ok(None),
         Captured::Invalid(_) => return Err(LoadCapturedError::InvalidUsageSidecar),
-        Captured::Encoded(bytes) => bytes.as_slice(),
+        Captured::Encoded(bytes) => bytes,
     };
     let decoded = decode(bytes).map_err(|_| LoadCapturedError::InvalidUsageSidecar)?;
     if decoded.session_id != session_id {
@@ -436,27 +470,18 @@ pub async fn has_recoverable_corruption(
     session_id: &str,
 ) -> Result<bool, RecoverableCorruptionError> {
     let captured = capture(session_dir).await;
-    match &captured {
+    let bytes = match &captured {
         Captured::Missing => return Ok(false),
-        Captured::Invalid(reason) => {
-            if reason == "empty" || reason == "oversized" {
-                return Ok(true);
-            }
-            return Err(RecoverableCorruptionError::InvalidUsageSidecar);
-        }
-        Captured::Encoded(_) => {}
-    }
+        Captured::Invalid(unreadable) if unreadable.is_recoverable() => return Ok(true),
+        Captured::Invalid(_) => return Err(RecoverableCorruptionError::InvalidUsageSidecar),
+        Captured::Encoded(bytes) => bytes,
+    };
     match load_captured(&captured, session_id) {
-        Ok(Some(_)) | Ok(None) => Ok(false),
+        Ok(_) => Ok(false),
         Err(LoadCapturedError::UsageSidecarSessionMismatch) => {
             Err(RecoverableCorruptionError::UsageSidecarSessionMismatch)
         }
-        Err(LoadCapturedError::InvalidUsageSidecar) => {
-            let Captured::Encoded(bytes) = captured else {
-                return Ok(true);
-            };
-            sidecar_corruption_is_recoverable(&bytes, session_id)
-        }
+        Err(LoadCapturedError::InvalidUsageSidecar) => sidecar_corruption_is_recoverable(bytes, session_id),
     }
 }
 
@@ -478,16 +503,15 @@ pub async fn load_conversation(
     continuity_at_ms: i64,
 ) -> Result<Snapshot, LoadConversationError> {
     let captured = capture(session_dir).await;
-    if let Captured::Invalid(reason) = &captured
-        && reason != "empty"
-        && reason != "oversized"
+    if let Captured::Invalid(unreadable) = &captured
+        && !unreadable.is_recoverable()
     {
         return Err(LoadConversationError::InvalidUsageSidecar);
     }
     match load_captured(&captured, session_id) {
-        Ok(Some(snapshot)) => Ok(snapshot),
-        Ok(None) => incomplete_conversation_snapshot(continuity_at_ms).map_err(Into::into),
-        Err(LoadCapturedError::UsageSidecarSessionMismatch) => Err(LoadConversationError::InvalidUsageSidecar),
+        Ok(Some(snapshot)) => return Ok(snapshot),
+        Ok(None) => {}
+        Err(LoadCapturedError::UsageSidecarSessionMismatch) => return Err(LoadConversationError::InvalidUsageSidecar),
         Err(LoadCapturedError::InvalidUsageSidecar) => {
             trace_invalid(tracer, LoadCapturedError::InvalidUsageSidecar.label());
             trace_log!(
@@ -495,72 +519,37 @@ pub async fn load_conversation(
                 TRACE_SCOPE,
                 "conversation accounting unavailable session={session_id} completeness=incomplete"
             );
-            incomplete_conversation_snapshot(continuity_at_ms).map_err(Into::into)
         }
     }
+    let mut snapshot = Snapshot::incomplete();
+    append_continuity_gap(&mut snapshot.incidents, continuity_at_ms)?;
+    Ok(snapshot)
 }
 
-fn supports_sidecar_snapshot_schema(version: i64) -> bool {
-    version == 2 || version == 3
-}
-
+/// Whether a sidecar that does not parse is damage rather than a format this runtime refuses.
 fn sidecar_corruption_is_recoverable(bytes: &[u8], session_id: &str) -> Result<bool, RecoverableCorruptionError> {
-    let parsed: serde_json::Value = match serde_json::from_slice(bytes) {
-        Ok(value) => value,
-        Err(_) => return Ok(true),
-    };
-    let Some(object) = parsed.as_object() else {
+    let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(bytes) else {
         return Ok(true);
     };
-    if let Some(id) = object.get("session_id").and_then(serde_json::Value::as_str)
-        && !id.is_empty()
-        && id != session_id
+    if object
+        .get("session_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty() && id != session_id)
     {
         return Err(RecoverableCorruptionError::UsageSidecarSessionMismatch);
     }
-    if let Some(version) = object.get("schema_version").and_then(serde_json::Value::as_i64)
-        && version != 1
-    {
-        return Err(RecoverableCorruptionError::UnsupportedUsageSidecar);
-    }
-    if let Some(snapshot) = object.get("snapshot").and_then(serde_json::Value::as_object)
-        && let Some(version) = snapshot.get("schema_version").and_then(serde_json::Value::as_i64)
-        && (version < 0 || !supports_sidecar_snapshot_schema(version))
+    let envelope_version = object.get("schema_version").and_then(Value::as_i64);
+    let snapshot_version = object
+        .get("snapshot")
+        .and_then(Value::as_object)
+        .and_then(|snapshot| snapshot.get("schema_version"))
+        .and_then(Value::as_i64);
+    if envelope_version.is_some_and(|version| version != 1)
+        || snapshot_version.is_some_and(|version| version != 2 && version != 3)
     {
         return Err(RecoverableCorruptionError::UnsupportedUsageSidecar);
     }
     Ok(true)
-}
-
-fn incomplete_conversation_snapshot(continuity_at_ms: i64) -> Result<Snapshot, SnapshotError> {
-    let mut snapshot = Snapshot {
-        billing: Availability::Incomplete,
-        api_duration_complete: false,
-        wall_duration_complete: false,
-        code_complete: false,
-        next_sequence: Sequence::FIRST,
-        settled_through_sequence: 0,
-        api_duration: std::time::Duration::ZERO,
-        wall_duration: std::time::Duration::ZERO,
-        cost: GenerationCost::new(0.0).expect("zero is a cost"),
-        tokens: UsageTokens::new(0, 0, 0, 0, None).expect("zero counts fit"),
-        request_count: None,
-        billable_web_search_calls: 0,
-        lines_added: 0,
-        lines_removed: 0,
-        models: Vec::new(),
-        pending: Vec::new(),
-        publication_backlog: Vec::new(),
-        incidents: Vec::new(),
-    };
-    append_incident(
-        &mut snapshot.incidents,
-        Incident {
-            occurred_at: UnixMillis::new(continuity_at_ms.max(0)),
-            kind: IncidentKind::Incomplete,
-        },
-    )?;
-    Ok(snapshot)
 }
 
 /// Agrees a session's frozen ledger with the sidecar written beside it.
@@ -575,8 +564,13 @@ pub async fn restore_if_matching(
     continuity_at_ms: i64,
     durable: &mut Snapshot,
 ) -> Result<RestoreOutcome, SnapshotError> {
-    let captured = capture(session_dir).await;
-    restore_captured(tracer, &captured, session_id, continuity_at_ms, durable)
+    restore_captured(
+        tracer,
+        &capture(session_dir).await,
+        session_id,
+        continuity_at_ms,
+        durable,
+    )
 }
 
 /// The sidecar's name, which the runtime chose, and which is therefore a name.

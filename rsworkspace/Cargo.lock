@@ -15956,7 +15956,6 @@ dependencies = [
  "trogonai-harness-gateway",
  "trogonai-harness-host",
  "trogonai-harness-host-native",
- "trogonai-harness-session",
  "trogonai-harness-text",
  "trogonai-harness-types",
  "trogonai-harness-usage",

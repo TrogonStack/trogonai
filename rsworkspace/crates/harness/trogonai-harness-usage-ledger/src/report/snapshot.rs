@@ -11,11 +11,9 @@ use std::fmt::Write as _;
 use trogonai_harness_text::TerminalSafe;
 use trogonai_harness_types::OutputFormat;
 
+use crate::WRITE_CANNOT_FAIL;
 use crate::generation::record_codec::push_json_string;
 use crate::report::{Completeness, Coverage, Snapshot, Totals, UNKNOWN_DATE, utc_date_label};
-
-mod constants;
-use constants::WRITE_CANNOT_FAIL;
 
 /// A usage report, ready to be rendered.
 ///
@@ -94,7 +92,7 @@ impl<'a> UsageSnapshot<'a> {
             report.window_start.as_millis()
         )
         .expect(WRITE_CANNOT_FAIL);
-        push_json_string(&mut out, coverage_status(report.coverage));
+        push_json_string(&mut out, report.coverage.label());
         out.push_str(",\"started_at_ms\":");
         match report.coverage_started_at {
             Some(started_at) => {
@@ -108,7 +106,7 @@ impl<'a> UsageSnapshot<'a> {
             report.coverage == Coverage::Full
         )
         .expect(WRITE_CANNOT_FAIL);
-        push_json_string(&mut out, completeness_status(report.completeness));
+        push_json_string(&mut out, report.completeness.label());
 
         out.push_str(",\"totals\":");
         match report.totals {
@@ -138,7 +136,7 @@ impl<'a> UsageSnapshot<'a> {
     /// report a builder produces carries one whenever it says partial; a report
     /// assembled by hand that does not is missing the fact, not printing a
     /// wrong one, so the sentence is left out rather than guessed at.
-    fn write_coverage_caveat(&self, out: &mut String) {
+    fn write_coverage_caveat(self, out: &mut String) {
         match (self.report.coverage, self.report.coverage_started_at) {
             (Coverage::NotStarted, _) => out.push_str("Tracking has not started.\n"),
             (Coverage::Partial, Some(started_at)) => {
@@ -211,27 +209,6 @@ fn write_totals_json(out: &mut String, totals: &Totals) {
         None => out.push_str("null"),
     }
     write!(out, ",\"spend\":{}}}", totals.cost.amount()).expect(WRITE_CANNOT_FAIL);
-}
-
-/// How much of the window the runtime was watching, as a script reads it.
-#[must_use]
-pub const fn coverage_status(coverage: Coverage) -> &'static str {
-    match coverage {
-        Coverage::NotStarted => "not_started",
-        Coverage::Partial => "partial",
-        Coverage::Full => "full",
-    }
-}
-
-/// How much of what the runtime watched it can account for, as a script reads it.
-#[must_use]
-pub const fn completeness_status(completeness: Completeness) -> &'static str {
-    match completeness {
-        Completeness::Complete => "complete",
-        Completeness::Pending => "pending",
-        Completeness::Incomplete => "incomplete",
-        Completeness::Legacy => "legacy",
-    }
 }
 
 #[cfg(test)]

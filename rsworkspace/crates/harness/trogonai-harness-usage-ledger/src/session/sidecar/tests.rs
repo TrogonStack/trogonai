@@ -1,10 +1,10 @@
 use super::{
-    Availability, Captured, LoadCapturedError, LoadConversationError, MAX_SIDECAR_BYTES, PrivateStore,
-    RecoverableCorruptionError, RestoreOutcome, SIDECAR_FILE, SidecarError, WriteError, capture, check_encoded, decode,
-    encode, has_recoverable_corruption, load_captured, load_conversation, restore_captured, restore_if_matching, write,
+    Captured, LoadCapturedError, LoadConversationError, MAX_SIDECAR_BYTES, PrivateStore, RecoverableCorruptionError,
+    RestoreOutcome, SIDECAR_FILE, SidecarError, Unreadable, WriteError, capture, check_encoded, decode, encode,
+    has_recoverable_corruption, load_captured, load_conversation, restore_captured, restore_if_matching, write,
     write_encoded,
 };
-use crate::report::{Incident, IncidentKind, UsageTokens};
+use crate::report::{Completeness, Incident, IncidentKind, UsageTokens};
 use crate::session::usage::{ModelAggregate, PendingGeneration, Sequence, Snapshot};
 use futures_executor::block_on;
 use std::sync::Arc;
@@ -23,7 +23,7 @@ fn tokens(reasoning: Option<u64>) -> UsageTokens {
 
 fn snapshot() -> Snapshot {
     Snapshot {
-        billing: Availability::Pending,
+        billing: Completeness::Pending,
         api_duration_complete: true,
         wall_duration_complete: true,
         code_complete: true,
@@ -144,7 +144,7 @@ fn a_sidecar_that_bills_differently_is_set_aside_and_the_window_marked() {
 fn rich_state_that_is_not_there_is_a_gap_rather_than_a_silence() {
     for captured in [
         Captured::Missing,
-        Captured::Invalid("oversized".to_owned()),
+        Captured::Invalid(Unreadable::Oversized),
         Captured::Encoded(b"{".to_vec()),
         captured_from("another-session", &rich()),
     ] {
@@ -246,15 +246,22 @@ fn a_session_that_never_wrote_a_sidecar_is_told_apart_from_one_that_wrote_a_bad_
     assert!(matches!(block_on(capture(&store)), Captured::Encoded(_)));
 }
 
+/// The one word a trace line carries for a sidecar that was not believed.
+fn reason(captured: &Captured) -> Option<&'static str> {
+    match captured {
+        Captured::Invalid(unreadable) => Some(unreadable.reason()),
+        Captured::Missing | Captured::Encoded(_) => None,
+    }
+}
+
 #[test]
 fn a_sidecar_anybody_could_have_written_is_not_read() {
     let (dir, store) = session_dir();
     dir.put_file(SIDECAR_FILE, b"{}".to_vec(), Mode::new(0o644));
 
-    assert_eq!(
-        block_on(capture(&store)),
-        Captured::Invalid("unsafe_initial_shape".to_owned())
-    );
+    let captured = block_on(capture(&store));
+    assert_eq!(captured, Captured::Invalid(Unreadable::UnsafeInitialShape));
+    assert_eq!(reason(&captured), Some("unsafe_initial_shape"));
 }
 
 #[test]
@@ -262,10 +269,9 @@ fn a_sidecar_answering_to_a_second_name_is_not_read() {
     let (dir, store) = session_dir();
     dir.put_linked_file(SIDECAR_FILE, b"{}".to_vec(), Mode::PRIVATE_FILE, 2);
 
-    assert_eq!(
-        block_on(capture(&store)),
-        Captured::Invalid("unsafe_initial_shape".to_owned())
-    );
+    let captured = block_on(capture(&store));
+    assert_eq!(captured, Captured::Invalid(Unreadable::UnsafeInitialShape));
+    assert_eq!(reason(&captured), Some("unsafe_initial_shape"));
 }
 
 #[test]
@@ -273,10 +279,9 @@ fn a_link_standing_where_the_sidecar_should_be_is_not_followed() {
     let (dir, store) = session_dir();
     dir.put_symlink(SIDECAR_FILE);
 
-    assert_eq!(
-        block_on(capture(&store)),
-        Captured::Invalid("unsafe_initial_shape".to_owned())
-    );
+    let captured = block_on(capture(&store));
+    assert_eq!(captured, Captured::Invalid(Unreadable::UnsafeInitialShape));
+    assert_eq!(reason(&captured), Some("unsafe_initial_shape"));
 }
 
 #[test]
@@ -284,7 +289,9 @@ fn a_sidecar_of_no_bytes_at_all_is_not_read() {
     let (dir, store) = session_dir();
     dir.put_file(SIDECAR_FILE, Vec::new(), Mode::PRIVATE_FILE);
 
-    assert_eq!(block_on(capture(&store)), Captured::Invalid("empty".to_owned()));
+    let captured = block_on(capture(&store));
+    assert_eq!(captured, Captured::Invalid(Unreadable::Empty));
+    assert_eq!(reason(&captured), Some("empty"));
 }
 
 #[test]
@@ -292,7 +299,9 @@ fn more_than_a_sidecar_may_hold_is_refused_before_it_is_read() {
     let (dir, store) = session_dir();
     dir.put_file(SIDECAR_FILE, vec![b' '; MAX_SIDECAR_BYTES + 1], Mode::PRIVATE_FILE);
 
-    assert_eq!(block_on(capture(&store)), Captured::Invalid("oversized".to_owned()));
+    let captured = block_on(capture(&store));
+    assert_eq!(captured, Captured::Invalid(Unreadable::Oversized));
+    assert_eq!(reason(&captured), Some("oversized"));
 }
 
 #[test]
@@ -352,7 +361,7 @@ fn recovery_classifies_accounting_without_changing_normal_resume() {
 
     let resumed = block_on(load_conversation(&Tracer::disabled(), &store, SESSION, 10))
         .expect("a conversation stays open with incomplete accounting");
-    assert_eq!(resumed.billing, Availability::Incomplete);
+    assert_eq!(resumed.billing, Completeness::Incomplete);
     assert_eq!(block_on(capture(&store)), Captured::Encoded(b"{broken".to_vec()));
 
     block_on(write(&store, "foreign", &snapshot())).expect("another session's sidecar");
@@ -425,4 +434,10 @@ fn load_captured_reads_a_whole_sidecar_or_names_the_mismatch() {
         Err(LoadCapturedError::UsageSidecarSessionMismatch)
     );
     assert_eq!(load_captured(&Captured::Missing, SESSION), Ok(None));
+}
+
+#[test]
+fn a_sidecar_that_moved_under_the_open_is_traced_by_its_own_word() {
+    assert_eq!(Unreadable::UnsafeVerifiedShape.reason(), "unsafe_verified_shape");
+    assert_eq!(Unreadable::ChangedDuringOpen.reason(), "changed_during_open");
 }

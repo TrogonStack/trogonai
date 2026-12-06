@@ -8,6 +8,9 @@
 //! the ledger stops vouching for the total, which is a smaller lie than a total
 //! that quietly omits it.
 
+use crate::session::constants::RETRY_SLICE;
+pub use crate::session::constants::{MAX_ATTEMPTS, RETRY_WAIT, SHUTDOWN_BUDGET};
+use std::cell::RefCell;
 use std::fmt;
 use std::future::Future;
 use std::pin::pin;
@@ -17,18 +20,15 @@ use sha2::{Digest as _, Sha256};
 use trogonai_harness_host::{CancelToken, Timer, Tracer, trace_log};
 use trogonai_harness_types::Credential;
 
+use super::TRACE_SCOPE;
 use crate::generation::lookup::LookupOutcome;
 use crate::generation::provider::{GenerationUsageProvider, LookupError, LookupRequest};
-use crate::session::ledger::LedgerAccess;
+use crate::session::ledger::Ledger;
 use crate::session::usage::PendingGeneration;
-
-mod constants;
-pub use constants::{MAX_ATTEMPTS, RETRY_WAIT, SHUTDOWN_BUDGET};
-use constants::{RETRY_SLICE, TRACE_SCOPE};
 
 /// Asks a gateway what a session's outstanding generations cost.
 pub struct Reconciler<'a> {
-    ledger: &'a dyn LedgerAccess,
+    ledger: &'a RefCell<Ledger>,
     provider: &'a dyn GenerationUsageProvider,
     timer: &'a dyn Timer,
     tracer: Tracer,
@@ -37,7 +37,7 @@ pub struct Reconciler<'a> {
 impl<'a> Reconciler<'a> {
     /// Builds a reconciler that settles `ledger` by asking `provider`.
     #[must_use]
-    pub fn new(ledger: &'a dyn LedgerAccess, provider: &'a dyn GenerationUsageProvider, timer: &'a dyn Timer) -> Self {
+    pub fn new(ledger: &'a RefCell<Ledger>, provider: &'a dyn GenerationUsageProvider, timer: &'a dyn Timer) -> Self {
         Self {
             ledger,
             provider,
@@ -142,11 +142,11 @@ impl<'a> Reconciler<'a> {
                     TRACE_SCOPE,
                     "usage generation lookup rejected attempt={round}"
                 );
-                self.ledger.ledger().reject_pending_generation(&entry.id);
+                self.ledger.borrow_mut().reject_pending_generation(&entry.id);
                 Settled::Done
             }
             LookupOutcome::Found(record) => {
-                let mut ledger = self.ledger.ledger();
+                let mut ledger = self.ledger.borrow_mut();
                 if let Err(error) = ledger.apply_generation(&record) {
                     trace_log!(self.tracer, TRACE_SCOPE, "usage generation apply failed reason={error}");
                     ledger.mark_billing_incomplete();
@@ -158,7 +158,7 @@ impl<'a> Reconciler<'a> {
 
     /// The generations the ledger is still waiting on.
     fn pending(&self) -> Vec<PendingGeneration> {
-        self.ledger.ledger().pending().to_vec()
+        self.ledger.borrow_mut().pending().to_vec()
     }
 
     /// Waits before the next round, and reports whether it is still worth having.

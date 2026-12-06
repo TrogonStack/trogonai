@@ -8,6 +8,8 @@
     )
 )]
 
+mod constants;
+
 pub mod lookup;
 pub mod provider;
 pub mod record_codec;

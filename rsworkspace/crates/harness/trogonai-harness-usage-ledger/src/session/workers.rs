@@ -12,19 +12,17 @@ use std::task::{Context, Poll, Waker};
 use trogonai_harness_host::{CancelToken, Timer, Tracer, trace_log};
 use trogonai_harness_types::Credential;
 
+use super::TRACE_SCOPE;
 use crate::generation::provider::GenerationUsageProvider;
 use crate::session::checkpoint::CheckpointWriter;
-use crate::session::ledger::LedgerAccess;
+use crate::session::ledger::Ledger;
 use crate::session::publication::{ProfilePublisher, Publisher};
 use crate::session::reconciliation::{
     MAX_ATTEMPTS, Reconciler, ReconciliationOrder, ReconciliationSupervisor, WorkerState,
 };
 
 /// A ledger shared between the session that owns it and the worker settling it.
-pub type SharedLedger = Rc<dyn LedgerAccess>;
-
-mod constants;
-use constants::TRACE_SCOPE;
+pub type SharedLedger = Rc<RefCell<Ledger>>;
 
 /// A worker settling pending generations, and the flag that stops it.
 struct ReconciliationWorker {
@@ -85,7 +83,7 @@ impl SessionUsageWorkers {
                 self.worker.borrow_mut().take();
             }
         }
-        if runtime.ledger().pending().is_empty() {
+        if runtime.borrow_mut().pending().is_empty() {
             return;
         }
         let cancel = CancelToken::new();
@@ -162,9 +160,9 @@ impl SessionUsageWorkers {
 
     /// `finishProfilePublicationsBeforeShutdown`: hands the profile what it
     /// still owes it, and says so when something is left behind.
-    pub async fn finish_profile_publications_before_shutdown(&self, runtime: &dyn LedgerAccess, tracer: &Tracer) {
+    pub async fn finish_profile_publications_before_shutdown(&self, runtime: &RefCell<Ledger>, tracer: &Tracer) {
         self.flush_profile_publications(runtime).await;
-        let left_behind = runtime.ledger().publication_backlog().len();
+        let left_behind = runtime.borrow_mut().publication_backlog().len();
         if left_behind > 0 {
             trace_log!(
                 tracer,
@@ -176,7 +174,7 @@ impl SessionUsageWorkers {
 
     /// `configurePublicationSink`: where profile facts go from now on, flushed
     /// to right away when there is somewhere.
-    pub async fn configure_publication_sink(&self, sink: Option<Rc<dyn ProfilePublisher>>, runtime: &dyn LedgerAccess) {
+    pub async fn configure_publication_sink(&self, sink: Option<Rc<dyn ProfilePublisher>>, runtime: &RefCell<Ledger>) {
         let flush = sink.is_some();
         *self.publication_sink.borrow_mut() = sink;
         if flush {
@@ -202,7 +200,7 @@ impl SessionUsageWorkers {
     }
 
     /// `flushProfilePublications`: a no-op without a sink.
-    async fn flush_profile_publications(&self, runtime: &dyn LedgerAccess) {
+    async fn flush_profile_publications(&self, runtime: &RefCell<Ledger>) {
         let sink = self.publication_sink.borrow().clone();
         if let Some(sink) = sink {
             Publisher::new(runtime, sink.as_ref()).flush().await;

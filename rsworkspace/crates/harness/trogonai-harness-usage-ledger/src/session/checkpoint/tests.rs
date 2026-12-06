@@ -7,10 +7,10 @@ use trogonai_harness_host::Clock;
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_types::{GatewayTimestamp, GenerationCost, GenerationTokens, ModelId};
 
+use crate::report::Completeness;
 use crate::report::ProfileEvent;
 use crate::session::ledger::Ledger;
 use crate::session::publication::{ProfilePublisher, PublishError};
-use crate::session::usage::Availability;
 
 use super::*;
 
@@ -189,7 +189,7 @@ fn a_store_that_stops_working_costs_the_session_its_whole_total() {
 
     assert_eq!(
         ledger.borrow_mut().billing(),
-        Availability::Incomplete,
+        Completeness::Incomplete,
         "an account that could not be written down is no longer one to stand behind"
     );
 }
@@ -221,7 +221,7 @@ fn a_generation_the_ledger_cannot_take_is_still_reported_as_a_gap() {
 
     assert_eq!(
         ledger.borrow_mut().billing(),
-        Availability::Incomplete,
+        Completeness::Incomplete,
         "a generation two invocations both claim is a gap the report has to admit"
     );
 }
