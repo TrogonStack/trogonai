@@ -2,10 +2,27 @@
 #MISE description="Run the Bazel lint aspects over every target using the runner's Bazel cache"
 set -euo pipefail
 
+# Output base sizes show which command fills a runner's disk; the base is
+# deleted with the job's HOME, so this is the only record of it.
+record_disk() {
+  local base
+  base=$(bazel info output_base 2>/dev/null) || return 0
+  echo "::group::Bazel output base after $1"
+  du -sh "$base"/execroot/_main "$base"/external 2>/dev/null || true
+  df -h "$base" 2>/dev/null || true
+  echo "::endgroup::"
+}
+
 mkdir -p "${RUNNER_TEMP:?}/bazel-profiles"
 # The build event file and console copy feed ci-bazel:cache-report.
 health="$RUNNER_TEMP/bazel-cache-health"
 mkdir -p "$health"
+
+# The coverage command's outputs are not inputs of the lint aspects, which
+# build with other flags, and on a cold cache they fill most of the runner's
+# disk. Everything later steps read from them was copied out already, and the
+# downloaded external repositories stay.
+bazel clean
 
 # --keep_going so one target's findings do not hide the findings of all others.
 bazel build \
@@ -15,3 +32,5 @@ bazel build \
   --profile="$RUNNER_TEMP/bazel-profiles/lint.profile.gz" \
   --build_event_json_file="$health/lint.bep.json" \
   //... 2>&1 | tee "$health/lint.log"
+
+record_disk lint
