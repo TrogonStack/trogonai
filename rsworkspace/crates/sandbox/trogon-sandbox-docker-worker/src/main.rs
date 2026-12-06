@@ -31,6 +31,10 @@ use trogon_std::env::{ReadEnv, SystemEnv};
     about = "Sandbox Docker worker: serves sandbox lease requests via local Docker"
 )]
 struct Args {
+    /// Remove containers belonging to the locked state directory, then exit.
+    #[arg(long, conflicts_with = "owner", requires = "state_dir")]
+    cleanup_owned_containers: bool,
+
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     nats_url: String,
 
@@ -243,6 +247,17 @@ fn hardening_from_args(args: &Args) -> ContainerHardening {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+    if args.cleanup_owned_containers {
+        let owner = trogon_sandbox_docker_worker::owner_store::load_or_create(&args.state_dir)?;
+        let engine = trogon_sandbox_providers::BollardEngine::connect()?;
+        let provider = trogon_sandbox_providers::LocalDockerProvider::new(Arc::new(engine), args.egress_proxy_image)
+            .with_owner(owner.owner.clone());
+        provider
+            .sweep_owned()
+            .await
+            .context("remove development worker containers")?;
+        return Ok(());
+    }
     let (_tracing, _registry) = trogon_sandbox_observability::bootstrap(
         "trogon-sandbox-docker-worker",
         trogon_sandbox_observability::DOCKER_WORKER,
