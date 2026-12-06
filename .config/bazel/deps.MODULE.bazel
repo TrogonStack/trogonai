@@ -183,6 +183,18 @@ crate.annotation(
     repositories = ["crates"],
 )
 
+# tikv-jemalloc-sys runs jemalloc's autoconf configure, which links test programs.
+# Its build script replaces LDFLAGS with its C flags, dropping the toolchain linker
+# rules_rust passes there, so clang falls back to the host's ld, which mixes the
+# Debian sysroot's libc with the host's loader and fails ("C compiler cannot create
+# executables"). The patch appends the environment's LDFLAGS instead.
+crate.annotation(
+    crate = "tikv-jemalloc-sys",
+    patch_args = ["-p1"],
+    patches = ["@@//.config/bazel:patches/tikv-jemalloc-sys-ldflags.patch"],
+    repositories = ["crates"],
+)
+
 # The v8 build script downloads its prebuilt static library into a directory
 # above OUT_DIR, which a sandboxed Bazel action does not keep, and points rustc
 # at bindings under its own runfiles, which rustc never sees. Bazel fetches the

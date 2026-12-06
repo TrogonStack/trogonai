@@ -113,3 +113,19 @@ jemalloc used less CPU per request in 10 of 10 paired runs, and had higher
 throughput in 9 of 10. The gateway was CPU-bound on its 4 cores, so the CPU
 saving shows up as throughput. Peak RSS rose by 31 to 41 MB. The OTel span queue
 overflowed at these rates in both builds (the SDK drops spans by default).
+
+### Rerun with the final load generator
+
+Same setup, after the load generator began sampling gateway CPU exactly at the
+measured window's edges and draining response bodies. This run used the default
+`jemalloc` feature and `--no-default-features`, under heavier load (load average
+about 40). Raw rows: `results/omarchy1-20261206-gateway-final.tsv`.
+
+| body | allocator | req/s | p50 ms | p99 ms | gateway CPU ms per 1k req | peak RSS MB |
+|---|---|---:|---:|---:|---:|---:|
+| 6 kB | glibc | 2,442 | 17.6 | 126.9 | 645 | 37 |
+| 6 kB | jemalloc | 3,714 (1.52x) | 11.6 | 83.2 | 487 (−25%) | 78 |
+| 100 kB | glibc | 451 | 95.5 | 587.8 | 3,929 | 119 |
+| 100 kB | jemalloc | 726 (1.61x) | 57.0 | 439.6 | 2,688 (−32%) | 147 |
+
+jemalloc had higher throughput and lower CPU per request in 10 of 10 paired runs.
