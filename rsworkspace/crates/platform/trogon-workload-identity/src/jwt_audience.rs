@@ -8,7 +8,7 @@ use crate::constants::MAX_JWT_AUDIENCE_BYTES;
 ///
 /// A bare trust domain (`example.org`, `spiffe://example.org`,
 /// `spiffe://example.org/`), a bare word such as `production` and anything
-/// without a scheme and a non-empty authority cannot be built, nor can a
+/// without a scheme and an authority naming a host cannot be built, nor can a
 /// `spiffe` audience with a query or fragment, so a verifier can never be
 /// configured with an audience broad enough to be replayed elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,13 +37,14 @@ impl JwtAudience {
             if authority_and_path.contains(['?', '#']) {
                 return Err(JwtVerifierError::AudienceNotSpecific);
             }
-            let Some((authority, _)) = authority_and_path.split_once('/') else {
+            if !authority_and_path.contains('/') {
                 return Err(JwtVerifierError::AudienceIsTrustDomain);
-            };
-            if authority.is_empty() {
-                return Err(JwtVerifierError::AudienceNotSpecific);
             }
-        } else if authority_and_path.is_empty() || authority_and_path.starts_with('/') {
+        }
+        let authority = authority_and_path
+            .split_once(['/', '?', '#'])
+            .map_or(authority_and_path, |(authority, _)| authority);
+        if host(authority).is_empty() {
             return Err(JwtVerifierError::AudienceNotSpecific);
         }
         Ok(Self(value.to_owned()))
@@ -51,6 +52,16 @@ impl JwtAudience {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// The host of a URI authority, without the user information before it and
+/// the port after it.
+fn host(authority: &str) -> &str {
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    match host.strip_prefix('[') {
+        Some(literal) => literal.split_once(']').map_or("", |(address, _)| address),
+        None => host.split_once(':').map_or(host, |(name, _)| name),
     }
 }
 

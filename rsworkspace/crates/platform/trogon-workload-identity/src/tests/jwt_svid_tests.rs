@@ -1168,6 +1168,26 @@ fn a_spiffe_audience_needs_an_authority_and_carries_no_query_or_fragment() {
     }
 }
 
+#[test]
+fn an_audience_whose_authority_names_no_host_cannot_be_built() {
+    for value in [
+        "https://?service=gateway",
+        "https://#gateway",
+        "https://@/gateway",
+        "https://:443/gateway",
+        "https://user@:443/gateway",
+        "https://[]/gateway",
+        "spiffe://@/reports",
+        "spiffe://:443/reports",
+    ] {
+        assert_eq!(
+            JwtAudience::new(value).unwrap_err(),
+            JwtVerifierError::AudienceNotSpecific,
+            "{value}"
+        );
+    }
+}
+
 fn rsa_modulus_jwk(first: u8, length: usize, padding: usize) -> Value {
     let mut modulus = vec![0; padding];
     modulus.push(first);
