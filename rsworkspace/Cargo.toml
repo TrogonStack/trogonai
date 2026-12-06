@@ -144,6 +144,9 @@ channel-discord = { path = "crates/channel/channel-discord" }
 channel-downloader-discord = { path = "crates/channel/channel-downloader-discord" }
 channel-slack = { path = "crates/channel/channel-slack" }
 channel-telegram = { path = "crates/channel/channel-telegram" }
+slack-nats = { path = "crates/channel/slack-nats" }
+slack-types = { path = "crates/channel/slack-types" }
+llm-types = { path = "crates/llm/llm-types" }
 trogon-credential-aggregate = { path = "crates/credential/trogon-credential-aggregate" }
 trogon-credential-domain = { path = "crates/credential/trogon-credential-domain" }
 trogon-secret-store = { path = "crates/credential/trogon-secret-store" }

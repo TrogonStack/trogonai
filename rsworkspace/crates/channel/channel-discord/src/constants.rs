@@ -23,3 +23,6 @@ pub const THREAD_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from
 /// How long no lookup is attempted after one failed, so an unreachable Discord
 /// costs each message a quick failure rather than a timeout.
 pub const THREAD_LOOKUP_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The media type of an attachment Discord gives none.
+pub const UNTYPED: &str = "application/octet-stream";

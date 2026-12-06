@@ -1,0 +1,23 @@
+[package]
+name = "slack-nats"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-nats = { workspace = true, features = ["jetstream"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+slack-types = { workspace = true }
+trogon-nats = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+trogon-nats = { workspace = true, features = ["test-support"] }
+
+[features]
+default = []
+test-support = []
