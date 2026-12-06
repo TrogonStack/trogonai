@@ -160,6 +160,90 @@ describe('sandbox create', () => {
     });
   });
 
+  it('sends a Celesto configured template with the Micro memory default', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'celesto-test',
+        provider: 'celesto',
+        sandbox_id: 'celesto-test',
+        evidence_subject: 'sandbox.evidence.celesto-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'scratch', '--provider', 'celesto', '--json']),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({
+      provider_pref: ['celesto'],
+      persistent: false,
+      spec: {
+        image: { kind: 'registry', reference: { registry: '', repository: 'scratch' } },
+        memory_mib: 1908,
+      },
+    });
+  });
+
+  it.each([3815, 7630, 15259, 30518])('passes explicit Celesto memory %i MiB', async (memoryMib) => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'celesto-test',
+        provider: 'celesto',
+        sandbox_id: 'celesto-test',
+        evidence_subject: 'sandbox.evidence.celesto-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, [
+        'create',
+        '--image',
+        'scratch',
+        '--provider',
+        'celesto',
+        '--memory-mib',
+        String(memoryMib),
+        '--json',
+      ]),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({ provider_pref: ['celesto'], spec: { memory_mib: memoryMib } });
+  });
+
+  it('refuses Celesto as an implicit alternate provider', async () => {
+    const requested = vi.fn();
+    onRequest(gateway, 'sandbox_lease', requested);
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'scratch', '--provider', 'celesto', '--provider', 'local_docker']),
+    );
+
+    expect(exitCode).toBe(1);
+    expect(requested).not.toHaveBeenCalled();
+    expect(stderrSpy.mock.calls.flat().join('')).toContain('--provider celesto cannot be combined');
+  });
+
+  it('rejects memory that does not match a configured Celesto size', async () => {
+    const requested = vi.fn();
+    onRequest(gateway, 'sandbox_lease', requested);
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'scratch', '--provider', 'celesto', '--memory-mib', '2048']),
+    );
+
+    expect(exitCode).toBe(1);
+    expect(requested).not.toHaveBeenCalled();
+    expect(stderrSpy.mock.calls.flat().join('')).toContain('expected one of 1908, 3815, 7630, 15259, 30518');
+  });
+
   it.each([
     {
       name: 'networking denied',

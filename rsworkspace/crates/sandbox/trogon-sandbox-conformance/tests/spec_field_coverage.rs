@@ -257,6 +257,10 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "trogon-sandbox-celesto-worker",
+        &["cpu_seconds", "idle_timeout_seconds", "idle_policy", "retention"],
+    ),
+    (
         "trogon-sandbox-k8s-worker",
         &[
             "cpu_seconds",

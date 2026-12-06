@@ -149,6 +149,10 @@ exit $found"#;
 /// worker must finish its cleanup, including any wait for the container to
 /// disappear, inside this window or the broker gives up on the reply.
 pub const WORKER_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Allows Celesto's 90-second deletion confirmation plus worker reply overhead.
+pub const CELESTO_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(100);
+/// Wait for ordinary lease deletion, including the broker's cleanup and settlement steps.
+pub const LEASE_DELETE_REPLY_TIMEOUT: Duration = Duration::from_secs(110);
 /// How often workers publish a heartbeat unless they have a reason to differ.
 pub const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 /// The port an omitted port means under `InjectScopeVersion::V2`.

@@ -79,6 +79,27 @@ async fn candidate(
         let mut workers = registry.eligible_for(provider, requirements).await;
         workers.retain(|worker| {
             worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
+                && (provider != ProviderKind::Celesto
+                    || (worker.profile.provider == ProviderKind::Celesto
+                        && constraints.guest_spec.is_none_or(|(_, spec)| {
+                            let memory_mib = spec.memory_mib().get();
+                            let memory_matches = worker
+                                .profile
+                                .resources
+                                .memory_mib
+                                .is_some_and(|range| range.min() == memory_mib && range.max() == memory_mib);
+                            let template_matches =
+                                worker.profile.placement.template.as_deref().is_some_and(|template| {
+                                    matches!(
+                                        spec.image(),
+                                        trogon_sandbox_contract::SandboxImage::Registry {
+                                            reference,
+                                            pull_secret: None
+                                        } if reference.allowlist_string() == template
+                                    )
+                                });
+                            memory_matches && template_matches
+                        })))
                 && constraints.guest.is_none_or(|target| {
                     constraints.guest_spec.is_none_or(|(tenant, spec)| {
                         match worker.profile.placement.guest_boot.as_ref() {

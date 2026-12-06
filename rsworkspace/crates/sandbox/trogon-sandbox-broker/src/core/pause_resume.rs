@@ -1,6 +1,15 @@
 use super::*;
 use trogon_sandbox_contract::SandboxPauseObservation;
 
+#[derive(Debug)]
+enum FreezeFailure {
+    /// No trustworthy answer arrived, so the worker may have applied the
+    /// transition. The durable marker must remain for reconciliation.
+    Pending(LeaseError),
+    Unsupported,
+    Denied(LeaseError),
+}
+
 impl BrokerCore {
     /// Sends a freeze (`pause`) or thaw (`resume`) to the worker holding the
     /// lease and folds the reply into a typed outcome.
@@ -9,13 +18,13 @@ impl BrokerCore {
         provider: ProviderKind,
         lease_id: &LeaseId,
         action: FreezeAction,
-    ) -> Result<(), SandboxFreezeResponse> {
+    ) -> Result<(), FreezeFailure> {
         let thaw = action.resumes();
         let body = serde_json::to_vec(&SandboxFreezeRequest {
             lease_id: lease_id.clone(),
         })
         .map(Bytes::from)
-        .map_err(|e| SandboxFreezeResponse::Denied(LeaseError::Backend { message: e.to_string() }))?;
+        .map_err(|e| FreezeFailure::Denied(LeaseError::Backend { message: e.to_string() }))?;
         let subject = if thaw {
             subjects::provider_resume(provider, lease_id)
         } else {
@@ -23,15 +32,16 @@ impl BrokerCore {
         };
         super::operation_fence::ensure_claim_held()
             .await
-            .map_err(SandboxFreezeResponse::Denied)?;
+            .map_err(FreezeFailure::Denied)?;
         let reply = self.bus.request(&subject, body).await.map_err(|e| {
             warn!(error = %e, lease_id = %lease_id, thaw, "freeze dispatch failed");
-            SandboxFreezeResponse::Denied(LeaseError::Backend { message: e.to_string() })
+            FreezeFailure::Pending(LeaseError::Backend { message: e.to_string() })
         })?;
         match serde_json::from_slice::<SandboxFreezeResponse>(&reply) {
             Ok(SandboxFreezeResponse::Done) => Ok(()),
-            Ok(other) => Err(other),
-            Err(e) => Err(SandboxFreezeResponse::Denied(LeaseError::Backend {
+            Ok(SandboxFreezeResponse::Unsupported) => Err(FreezeFailure::Unsupported),
+            Ok(SandboxFreezeResponse::Denied(error)) => Err(FreezeFailure::Denied(error)),
+            Err(e) => Err(FreezeFailure::Pending(LeaseError::Backend {
                 message: format!("freeze reply decode failed: {e}"),
             })),
         }
@@ -152,17 +162,21 @@ impl BrokerCore {
             .dispatch_freeze(record.provider, &req.lease_id, FreezeAction::Pause)
             .await
         {
-            Ok(()) | Err(SandboxFreezeResponse::Done) => {}
-            Err(SandboxFreezeResponse::Unsupported) => {
+            Ok(()) => {}
+            Err(FreezeFailure::Unsupported) => {
                 self.clear_freeze_in_flight(&record).await;
                 return PauseLeaseResponse::Unsupported;
             }
-            Err(SandboxFreezeResponse::Denied(e)) => {
+            Err(FreezeFailure::Denied(e)) => {
                 // An E2B conflict inspection or its reply can time out while the native
                 // transition continues. Keep the durable marker for a read-only check.
                 if record.provider != ProviderKind::E2b || !matches!(e, LeaseError::Backend { .. }) {
                     self.clear_freeze_in_flight(&record).await;
                 }
+                return PauseLeaseResponse::Denied(e);
+            }
+            Err(FreezeFailure::Pending(e)) => {
+                // No trustworthy reply arrived; reconciliation settles the marker.
                 return PauseLeaseResponse::Denied(e);
             }
         }
@@ -232,9 +246,9 @@ impl BrokerCore {
             Err(e) => return ResumeLeaseResponse::Denied(e),
         };
         match record.status {
-            LeaseStatus::Running if record.provider == ProviderKind::E2b && record.freeze_in_flight.is_some() => {
+            LeaseStatus::Running if record.freeze_in_flight.is_some() => {
                 return ResumeLeaseResponse::Denied(LeaseError::Backend {
-                    message: "the E2B freeze outcome is still pending".into(),
+                    message: "the worker's freeze outcome is still pending".into(),
                 });
             }
             LeaseStatus::Running => {
@@ -276,13 +290,17 @@ impl BrokerCore {
             .dispatch_freeze(record.provider, &req.lease_id, FreezeAction::Resume)
             .await
         {
-            Ok(()) | Err(SandboxFreezeResponse::Done) => {}
-            Err(SandboxFreezeResponse::Unsupported) => {
+            Ok(()) => {}
+            Err(FreezeFailure::Unsupported) => {
                 self.clear_freeze_in_flight(&record).await;
                 return ResumeLeaseResponse::Unsupported;
             }
-            Err(SandboxFreezeResponse::Denied(e)) => {
+            Err(FreezeFailure::Denied(e)) => {
                 self.clear_freeze_in_flight(&record).await;
+                return ResumeLeaseResponse::Denied(e);
+            }
+            Err(FreezeFailure::Pending(e)) => {
+                // The worker may have applied the start. Keep the marker.
                 return ResumeLeaseResponse::Denied(e);
             }
         }
@@ -460,21 +478,19 @@ impl BrokerCore {
                 match self.request_exact_pause(&record, &subject).await {
                     Ok(reply) => match serde_json::from_slice(&reply) {
                         Ok(SandboxFreezeResponse::Done) => Ok(()),
-                        Ok(SandboxFreezeResponse::Unsupported) => {
-                            Err(SandboxFreezeResponse::Denied(LeaseError::Backend {
-                                message: "worker cannot settle the interrupted E2B pause".into(),
-                            }))
-                        }
-                        Ok(other) => Err(other),
-                        Err(error) => Err(SandboxFreezeResponse::Denied(backend(error))),
+                        Ok(SandboxFreezeResponse::Unsupported) => Err(FreezeFailure::Denied(LeaseError::Backend {
+                            message: "worker cannot settle the interrupted E2B pause".into(),
+                        })),
+                        Ok(SandboxFreezeResponse::Denied(error)) => Err(FreezeFailure::Denied(error)),
+                        Err(error) => Err(FreezeFailure::Pending(backend(error))),
                     },
-                    Err(error) => Err(SandboxFreezeResponse::Denied(backend(error))),
+                    Err(error) => Err(FreezeFailure::Pending(backend(error))),
                 }
             } else {
                 self.dispatch_freeze(record.provider, &record.lease_id, action).await
             };
             match settlement {
-                Ok(()) | Err(SandboxFreezeResponse::Unsupported) => {
+                Ok(()) | Err(FreezeFailure::Unsupported) => {
                     info!(lease_id = %record.lease_id, thaw = action.resumes(), "stalled pause/resume settled on the recorded status");
                     self.clear_freeze_in_flight(&record).await;
                 }

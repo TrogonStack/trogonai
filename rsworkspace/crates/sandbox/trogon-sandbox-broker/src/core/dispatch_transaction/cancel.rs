@@ -90,12 +90,16 @@ impl BrokerCore {
             intent,
         };
         let payload = Bytes::from(serde_json::to_vec(&request)?);
+        let timeout = match record.provider {
+            ProviderKind::Celesto => trogon_sandbox_protocol::CELESTO_CLEANUP_REPLY_TIMEOUT,
+            _ => trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT,
+        };
         let reply = self
             .bus
             .request_with_timeout(
                 &subjects::worker_cleanup(record.provider, &identity.target.worker_id),
                 payload,
-                trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT,
+                timeout,
             )
             .await
             .map_err(DispatchTransactionError::bus)?;

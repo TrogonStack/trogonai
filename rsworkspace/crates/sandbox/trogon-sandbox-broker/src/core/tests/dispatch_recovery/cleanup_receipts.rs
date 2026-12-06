@@ -72,6 +72,41 @@ fn managed_workspace_record(tenant: &TenantId, id: &LeaseId, key: &LeaseRequestK
 }
 
 #[tokio::test]
+async fn ordinary_delete_gives_only_celesto_the_longer_worker_cleanup_deadline() -> TestResult {
+    let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
+    let core = make_core_with_bus(bus.clone())?;
+    let tenant = TenantId::new("delete-deadline")?;
+    for (provider, label, seconds) in [(ProviderKind::Celesto, "celesto", 100), (ProviderKind::Fly, "fly", 30)] {
+        let lease_id = LeaseId::new(label);
+        let key = LeaseRequestKey::new(label)?;
+        let mut running = managed_workspace_record(&tenant, &lease_id, &key)?;
+        running.provider = provider;
+        running.spec = with_spec_parts(running.spec, |parts| parts.workspace = WorkspaceSource::empty())?;
+        let mut pending = running.clone();
+        pending.status = LeaseStatus::Pending;
+        pending.sandbox_id.clear();
+        assert!(core.idempotency.begin_attempt(&tenant, &key, &pending).await?);
+        assert!(
+            core.idempotency
+                .replace_attempt(&tenant, &key, &pending, &running)
+                .await?
+        );
+        core.active_leases.put(&running).await?;
+
+        let response = core
+            .handle_delete_lease(DeleteLeaseRequest {
+                tenant: tenant.clone(),
+                lease_id,
+                operation_id: None,
+            })
+            .await;
+        assert!(matches!(response, DeleteLeaseResponse::Deleted { .. }), "{response:?}");
+        assert_eq!(*locked(&bus.last_request_timeout)?, Some(Duration::from_secs(seconds)));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn managed_workspace_delete_replays_durable_teardown_after_broker_restart() -> TestResult {
     let server = crate::test_support::LocalNats::start().await;
     let jetstream = async_nats::jetstream::new(server.client.clone());

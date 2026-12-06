@@ -35,6 +35,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 |---|---|
 | [Run a native Darwin worker on macOS](../../how-to/sandbox/run-a-darwin-worker.md) | Run ARM64 Darwin guests on Apple Silicon |
 | [Run the Firecracker worker](../../how-to/sandbox/firecracker-worker.md) | Run leases in Firecracker microVMs |
+| [Run the Celesto worker](../../how-to/sandbox/celesto-worker.md) | Run template-based leases on Celesto Cloud computers |
 | [Run the Daytona worker](../../how-to/sandbox/daytona-worker.md) | Run leases on Daytona |
 | [Run the E2B worker](../../how-to/sandbox/e2b-worker.md) | Run leases on E2B |
 | [Run the InstaBox worker](../../how-to/sandbox/instabox-worker.md) | Run leases on InstaBox |

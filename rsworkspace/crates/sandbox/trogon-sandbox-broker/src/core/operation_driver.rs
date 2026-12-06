@@ -335,6 +335,14 @@ impl BrokerCore {
             }));
         };
         let result = super::operation_fence::fenced(operations, token.clone(), self.execute_verb(record)).await;
+        // A freeze request can be accepted by the worker and lose its reply.
+        // The durable marker distinguishes that uncertain outcome from a
+        // definite refusal, which clears the marker.
+        let unconfirmed_freeze = matches!(
+            record.request,
+            Some(OperationRequest::Pause { .. } | OperationRequest::Resume)
+        ) && matches!(&result, Err(LeaseError::Backend { .. }))
+            && self.freeze_marker_pending(record).await;
         // A dormancy dispatch that got no usable reply may have reached the
         // worker; the lease is left mid-transition and the retry finishes it.
         let dormancy_verb = matches!(
@@ -342,9 +350,20 @@ impl BrokerCore {
             Some(OperationRequest::Suspend { .. } | OperationRequest::Wake | OperationRequest::Rollback { .. })
         );
         match result {
+            Err(error) if unconfirmed_freeze => Outcome::Unsettled(error),
             Err(error @ LeaseError::Backend { .. }) if dormancy_verb => Outcome::Retry(error),
             other => Outcome::Done(other),
         }
+    }
+
+    async fn freeze_marker_pending(&self, record: &OperationRecord) -> bool {
+        let Some(lease_id) = record.target.as_ref() else {
+            return false;
+        };
+        self.active_leases
+            .get(lease_id)
+            .await
+            .is_ok_and(|current| current.is_some_and(|lease| lease.freeze_in_flight.is_some()))
     }
 
     async fn execute_verb(&self, record: &OperationRecord) -> Result<OperationResult, LeaseError> {
