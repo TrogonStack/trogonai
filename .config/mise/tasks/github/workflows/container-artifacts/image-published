@@ -11,7 +11,7 @@ if output="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$
         echo "digest=${output}"
     } >>"$GITHUB_OUTPUT"
     echo "::notice title=Image already published::${IMAGE_REF} is ${output}; skipping the build"
-elif [[ "$output" =~ ": not found"|"403 Forbidden"|"denied"|"NAME_UNKNOWN"|"MANIFEST_UNKNOWN" ]]; then
+elif [[ "$output" == *"$IMAGE_REF: not found" ]]; then
     echo "published=false" >>"$GITHUB_OUTPUT"
     echo "::notice title=Image not published yet::${IMAGE_REF}: ${output}"
 else

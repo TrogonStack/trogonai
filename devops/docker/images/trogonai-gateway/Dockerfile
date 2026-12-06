@@ -37,15 +37,15 @@ EXPOSE 8080
 
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["/usr/local/bin/trogon-gateway", "serve"]
+ENTRYPOINT ["/usr/local/bin/trogonai-gateway", "serve"]
 
 # CI compiles each architecture natively with a warm cache; compiling inside
 # an emulated arm64 build took over an hour.
 FROM base AS prebuilt
 
 ARG TARGETARCH
-COPY --from=binaries --chmod=0755 ${TARGETARCH}/trogon-gateway /usr/local/bin/trogon-gateway
+COPY --from=binaries --chmod=0755 ${TARGETARCH}/trogon-gateway /usr/local/bin/trogonai-gateway
 
 FROM base AS runtime
 
-COPY --from=builder /out/trogon-gateway /usr/local/bin/trogon-gateway
+COPY --from=builder /out/trogon-gateway /usr/local/bin/trogonai-gateway
