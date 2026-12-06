@@ -3,6 +3,8 @@ use std::{
     io::{self, ErrorKind},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
 use fs2::FileExt;
@@ -130,10 +132,24 @@ pub(crate) fn open_lock(path: &Path) -> Result<File, SlotError> {
     Ok(file)
 }
 
+/// A child forked by another thread holds a copy of every open descriptor until it execs, so a
+/// lock that was just released can still look held for that instant. Only a conflict that
+/// outlasts this grace period means a real holder.
+const LOCK_GRACE: Duration = Duration::from_millis(500);
+const LOCK_RETRY: Duration = Duration::from_millis(5);
+
 pub(crate) fn nonblocking_lock(file: &File) -> Result<(), SlotError> {
-    match FileExt::try_lock_exclusive(file) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(SlotError::Busy),
-        Err(error) => Err(error.into()),
+    let deadline = Instant::now() + LOCK_GRACE;
+    loop {
+        match FileExt::try_lock_exclusive(file) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(SlotError::Busy);
+                }
+                thread::sleep(LOCK_RETRY);
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
 }
