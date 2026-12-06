@@ -1,16 +1,23 @@
+mod constants;
+
+use self::constants::SERVICE_NAME;
 use connectrpc::ConnectError;
 use opentelemetry::{KeyValue, global, metrics::Counter};
-use opentelemetry_sdk::{Resource, metrics::SdkMeterProvider};
+use opentelemetry_sdk::{
+    Resource,
+    metrics::SdkMeterProvider,
+    resource::{EnvResourceDetector, TelemetryResourceDetector},
+};
 use std::{future::Future, sync::LazyLock};
-use trogon_semconv::attribute::{OPERATION, OUTCOME};
+use trogon_semconv::attribute::{OPERATION, OUTCOME, SERVICE_NAMESPACE};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use trogon_semconv::metric::{build_board_authentication_attempts, build_board_rpc_requests, build_board_tail_errors};
 
-static RPC: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_rpc_requests(&global::meter("board-server")));
+static RPC: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_rpc_requests(&global::meter(SERVICE_NAME)));
 static AUTH: LazyLock<Counter<u64>> =
-    LazyLock::new(|| build_board_authentication_attempts(&global::meter("board-server")));
-static TAIL: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_tail_errors(&global::meter("board-server")));
+    LazyLock::new(|| build_board_authentication_attempts(&global::meter(SERVICE_NAME)));
+static TAIL: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_tail_errors(&global::meter(SERVICE_NAME)));
 
 pub fn init_metrics() -> anyhow::Result<Option<SdkMeterProvider>> {
     init_metrics_with_env(&SystemEnv)
@@ -24,9 +31,17 @@ pub fn init_metrics_with_env(env: &impl ReadEnv) -> anyhow::Result<Option<SdkMet
         return Ok(None);
     }
     let exporter = opentelemetry_otlp::MetricExporter::builder().with_http().build()?;
+    let resource = Resource::builder_empty()
+        .with_attribute(KeyValue::new(SERVICE_NAMESPACE, "trogonai"))
+        .with_detectors(&[
+            Box::new(TelemetryResourceDetector),
+            Box::new(EnvResourceDetector::new()),
+        ])
+        .with_service_name(SERVICE_NAME)
+        .build();
     let provider = SdkMeterProvider::builder()
         .with_periodic_exporter(exporter)
-        .with_resource(Resource::builder().with_service_name("board-server").build())
+        .with_resource(resource)
         .build();
     global::set_meter_provider(provider.clone());
     Ok(Some(provider))

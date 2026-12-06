@@ -3,8 +3,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -18,16 +18,41 @@ use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::EncodePrivateKey;
 use rand_core::OsRng;
 use trogon_aauth_verify::{
-    InMemoryReplayStore, NatsHeaders, NatsPopVerifier, NatsRequest, StaticJwks, SystemTimeSource, TimeSource,
+    InMemoryReplayStore, NatsHeaders, NatsPopVerifier, NatsRequest, ReplayError, ReplayStore, StaticJwks,
+    SystemTimeSource, TimeSource,
     nats_pop::{NatsPopError, content_digest_sha256},
 };
 use trogon_identity_types::aauth::{Cnf, DWK_AGENT, NatsSignatureEnvelope, TYP_AGENT, headers};
+use trogon_nats::jetstream::NativeKvKey;
 
 #[derive(Clone)]
 struct FixedClock(Arc<AtomicI64>);
 impl TimeSource for FixedClock {
     fn now(&self) -> i64 {
         self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Refuses keys the `AAUTH_REPLAY` NATS KV bucket would refuse, so the
+/// in-memory store cannot hide a key only the shared store rejects.
+#[derive(Default)]
+struct NatsKvKeyStore {
+    inner: InMemoryReplayStore,
+    keys: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl ReplayStore for NatsKvKeyStore {
+    async fn check_and_insert(&self, key: &str, ttl_secs: u32) -> Result<bool, ReplayError> {
+        if NativeKvKey::new(key).is_err() {
+            return Err(ReplayError::Backend(format!("invalid NATS KV key {key:?}").into()));
+        }
+        self.keys.lock().unwrap().push(key.to_string());
+        self.inner.check_and_insert(key, ttl_secs).await
+    }
+
+    async fn contains(&self, key: &str) -> Result<bool, ReplayError> {
+        self.inner.contains(key).await
     }
 }
 
@@ -133,9 +158,16 @@ async fn end_to_end_nats_pop_verifies() {
     };
 
     let resolver = StaticJwks::new().with(ap_iss.clone(), ap_set);
-    let verifier = NatsPopVerifier::new(resolver, clock.clone(), InMemoryReplayStore::new());
+    let verifier = NatsPopVerifier::new(resolver, clock.clone(), NatsKvKeyStore::default());
     let verified = verifier.verify(&req).await.expect("pop verifies");
     assert_eq!(verified.claims.sub, agent_sub);
+    let keys = verifier.replay.keys.lock().unwrap().clone();
+    assert_eq!(keys.len(), 1);
+    assert!(
+        keys[0].starts_with(&format!("nats-pop.{jkt}.")),
+        "replay key {:?} is not scoped to the signing key",
+        keys[0]
+    );
 
     // 5) Replay must fail.
     let err = verifier.verify(&req).await.expect_err("replay");

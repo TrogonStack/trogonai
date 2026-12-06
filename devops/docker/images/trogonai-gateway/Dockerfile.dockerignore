@@ -4,9 +4,9 @@
 !devops/
 !devops/docker/
 !devops/docker/images/
-!devops/docker/images/trogon-gateway/
-!devops/docker/images/trogon-gateway/Dockerfile
-!devops/docker/images/trogon-gateway/Dockerfile.dockerignore
+!devops/docker/images/trogonai-gateway/
+!devops/docker/images/trogonai-gateway/Dockerfile
+!devops/docker/images/trogonai-gateway/Dockerfile.dockerignore
 **/target
 **/.git
 **/.trogonai

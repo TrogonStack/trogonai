@@ -61,6 +61,7 @@ signal-hook = { workspace = true, features = ["iterator"] }
 [dev-dependencies]
 rcgen = { workspace = true }
 rustls = { workspace = true, features = ["ring", "tls12"] }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "time", "io-util"] }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }

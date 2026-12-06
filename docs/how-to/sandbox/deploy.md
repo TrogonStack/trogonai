@@ -25,13 +25,15 @@ helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
 
 ### From a PR preview chart
 
-For an open, same-repository pull request, add the `preview` label. The PR preview workflow builds the pull request head SHA and publishes images tagged `pr-<number>-<sha>` and `pr-<number>`, plus charts versioned `0.0.0-pr-<number>-<sha>`. It runs when the label is added and on later synchronize or reopened events while the label remains:
+For an open, same-repository pull request, add the `preview` label. The PR preview workflow builds the pull request head SHA and publishes images tagged `pr-<number>-<head-sha>` and charts versioned `0.0.0-pr-<number>-<head-sha>`. It runs when the label is added and on later synchronize or reopened events while the label remains.
 
 ```bash
+: "${PR_NUMBER:?Set the pull request number}"
+: "${PR_HEAD_SHA:?Set the full pull request head SHA}"
 kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
 
 helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
-  --version 0.0.0-pr-<number>-<full head commit> \
+  --version "0.0.0-pr-${PR_NUMBER}-${PR_HEAD_SHA}" \
   --namespace sandbox
 ```
 

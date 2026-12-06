@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "trogonai-board.fullname" . }}
+  labels:
+    {{- include "trogonai-board.labels" . | nindent 4 }}
+data:
+  BOARD_LISTEN: {{ printf "0.0.0.0:%v" .Values.containerPort | quote }}
+  BOARD_TENANT: {{ required "board.tenant is required" .Values.board.tenant | quote }}
+  BOARD_NATS_URL: {{ required "board.nats.url is required" .Values.board.nats.url | quote }}
+  BOARD_NATS_CREDS: /var/run/board/nats/credentials.creds
+  BOARD_OIDC_ISSUER: {{ required "board.oidc.issuer is required" .Values.board.oidc.issuer | quote }}
+  BOARD_OIDC_AUDIENCE: {{ required "board.oidc.audience is required" .Values.board.oidc.audience | quote }}
+  BOARD_SPICEDB_ENDPOINT: {{ required "board.spicedb.endpoint is required" .Values.board.spicedb.endpoint | quote }}
+  BOARD_WATCHER_NATS_PREFIXES: {{ join "," .Values.board.watcherNatsPrefixes | quote }}
+  BOARD_WATCHER_PRIVATE_HTTP_ORIGINS: {{ join "," .Values.board.watcherPrivateHttpOrigins | quote }}
+  {{- with .Values.board.auditProject }}
+  BOARD_AUDIT_PROJECT: {{ . | quote }}
+  {{- end }}
+  {{- with (.Values.board.telemetry | default dict).otlpMetricsEndpoint }}
+  OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: {{ . | quote }}
+  {{- end }}
+  RUST_LOG: {{ .Values.logFilter | quote }}

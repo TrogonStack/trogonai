@@ -826,12 +826,12 @@ impl Reducer {
             ModelFailureDiagnostic::new(message).as_str()
         ));
         self.provider_failure_detail = Some(detail.as_str().to_owned());
-        self.provider_failure_cause = if code == "server_error" {
-            None
-        } else if code == "rate_limit_exceeded" {
-            Some(ProviderFailureCause::RateLimited)
-        } else {
-            Some(ProviderFailureCause::NonRetryable)
+        // A provider that is busy or briefly down answers differently when asked
+        // again; every other named failure is about this request.
+        self.provider_failure_cause = match code {
+            "server_error" | "capacity_exceeded" | "overloaded" | "overloaded_error" | "service_unavailable" => None,
+            "rate_limit_exceeded" => Some(ProviderFailureCause::RateLimited),
+            _ => Some(ProviderFailureCause::NonRetryable),
         };
     }
 

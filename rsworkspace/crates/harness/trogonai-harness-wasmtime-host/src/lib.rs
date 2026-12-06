@@ -51,6 +51,8 @@ mod authority_reads;
 /// Executable optional component roles with explicit host grants.
 pub mod component_roles;
 mod context_service;
+mod definitions;
+pub use definitions::{BuiltinDefinitions, DefinitionSource, DirectoryDefinitions, NoDefinitions};
 pub mod durable_journal;
 pub mod guest_journal;
 pub mod headless;
@@ -189,6 +191,7 @@ pub struct HostState {
     available_capabilities: BTreeSet<Capability>,
     clipboard: Option<String>,
     telemetry: Option<Arc<dyn trogonai_harness_telemetry::TelemetrySink>>,
+    definitions: Arc<dyn DefinitionSource>,
     limits: StoreLimits,
     interruption: Interruption,
 }
@@ -1441,6 +1444,7 @@ impl HostState {
             available_capabilities: BTreeSet::new(),
             clipboard: None,
             telemetry: None,
+            definitions: Arc::new(NoDefinitions),
             limits: ResourceBudget::default().store_limits(),
             interruption: Interruption::default(),
         }
@@ -1454,6 +1458,14 @@ impl HostState {
     #[must_use]
     pub fn with_telemetry_sink(mut self, sink: Arc<dyn trogonai_harness_telemetry::TelemetrySink>) -> Self {
         self.telemetry = Some(sink);
+        self
+    }
+
+    /// Serves the guest's agent definition from `source`. Without one the
+    /// guest runs with no system prompt and no turn guidance.
+    #[must_use]
+    pub fn with_definitions(mut self, source: Arc<dyn DefinitionSource>) -> Self {
+        self.definitions = source;
         self
     }
 

@@ -40,8 +40,36 @@ while True:
 '
 "#;
 
-fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+fn tools_available() -> Result<bool, Box<dyn Error>> {
+    if which::which("bwrap").is_err() || which::which("python3").is_err() {
+        return Ok(false);
+    }
+    bwrap_can_sandbox()
+}
+
+/// A host can ship `bwrap` and still forbid the user namespaces it needs. Only
+/// that refusal skips the test; any other probe failure is a real failure.
+fn bwrap_can_sandbox() -> Result<bool, Box<dyn Error>> {
+    let output = std::process::Command::new("bwrap")
+        .args(["--unshare-net", "--ro-bind", "/", "/", "true"])
+        .output()
+        .map_err(|e| format!("bwrap was found but could not be run: {e}"))?;
+    if output.status.success() {
+        return Ok(true);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lowered = stderr.to_lowercase();
+    // bubblewrap words this as "No permissions to creating new namespace, likely
+    // because the kernel does not allow non-privileged user namespaces", or as the
+    // generic "Creating new namespace failed: Operation not permitted".
+    let refused = lowered.contains("no permissions to creat")
+        || (lowered.contains("creating new namespace")
+            && (lowered.contains("operation not permitted") || lowered.contains("permission denied")));
+    if refused {
+        eprintln!("skipping: bwrap may not create user namespaces here: {stderr}");
+        return Ok(false);
+    }
+    Err(format!("the bwrap probe failed for a reason other than namespace permission: {stderr}").into())
 }
 
 fn lease_request(agent: &Path, workspace: &Path) -> Result<LeaseRequest, serde_json::Error> {
@@ -122,7 +150,7 @@ async fn resolve_when_listening(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_in_a_bubblewrap_lease_is_reached_through_the_forward() -> TestResult {
-    if !tools_available() {
+    if !tools_available()? {
         return Ok(());
     }
     let root = tempfile::TempDir::new()?;

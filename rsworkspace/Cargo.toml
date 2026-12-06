@@ -358,7 +358,7 @@ djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs",
 toml = "=1.2.0"
 # Off by default: each user names the features it needs, so a crate that
 # wants a lean runtime, such as a decider, can have one.
-wasmtime = { version = "=51.0.0", default-features = false }
+wasmtime = { version = "=51.0.1", default-features = false }
 http = "=1.5.0"
 regex = "=1.12.3"
 http-auth = { version = "=0.1.10", default-features = false }
@@ -428,8 +428,8 @@ prost-reflect = "=0.14.7"
 prost-types = "=0.14.3"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
-wasmtime-wasi = "=51.0.0"
-wasmtime-wasi-http = "=51.0.0"
+wasmtime-wasi = "=51.0.1"
+wasmtime-wasi-http = "=51.0.1"
 wat = "=1.263.0"
 wasmparser = "=0.263.0"
 wasm-encoder = { version = "=0.263.0", features = ["wasmparser", "component-model"] }
