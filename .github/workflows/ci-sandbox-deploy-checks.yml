@@ -10,6 +10,7 @@ on:
       - 'devops/helm/**'
       - '.config/mise/tasks/github/workflows/ci-sandbox-deploy-checks/**'
       - '.config/mise/tasks/check/board-deployment'
+      - '.config/mise/tasks/check/gateway-deployment'
       - '.github/workflows/ci-sandbox-deploy-checks.yml'
   pull_request:
     types: [opened, synchronize, reopened]
@@ -17,6 +18,7 @@ on:
       - 'devops/helm/**'
       - '.config/mise/tasks/github/workflows/ci-sandbox-deploy-checks/**'
       - '.config/mise/tasks/check/board-deployment'
+      - '.config/mise/tasks/check/gateway-deployment'
       - '.github/workflows/ci-sandbox-deploy-checks.yml'
 
 concurrency:

@@ -289,6 +289,7 @@ export default async () => {
               {
                 text: "How-to",
                 items: [
+                  { text: "Deploy Gateway on Kubernetes", link: "/how-to/gateway/deploy-on-kubernetes" },
                   {
                     text: "Receive Meeting Transcript Notifications",
                     link: "/how-to/receive-meeting-transcript-notifications",
