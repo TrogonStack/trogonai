@@ -8,6 +8,8 @@ on:
       - '.config/mise/tasks/**'
       - '.config/mise/lib/**'
       - 'tests/github_actions/**'
+      - 'devops/docker/images/**/image.json'
+      - 'devops/docker/images/**/Dockerfile'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
   pull_request:
@@ -17,6 +19,8 @@ on:
       - '.config/mise/tasks/**'
       - '.config/mise/lib/**'
       - 'tests/github_actions/**'
+      - 'devops/docker/images/**/image.json'
+      - 'devops/docker/images/**/Dockerfile'
       - '.config/mise/config.toml'
       - '.config/mise/mise.lock'
 

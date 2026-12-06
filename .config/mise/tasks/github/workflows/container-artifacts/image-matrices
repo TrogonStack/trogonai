@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+#MISE description="Generate the native binary and publishing matrices from the container image descriptors"
+
+import json
+import os
+from pathlib import Path
+import re
+
+
+RUNNERS = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
+SERVICE_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+BINARY_PAIR = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*:[A-Za-z0-9_][A-Za-z0-9_-]*")
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
+def configure_image(path):
+    service = path.parent.name
+    if not SERVICE_NAME.fullmatch(service):
+        raise ValueError("invalid image directory name")
+    if not path.with_name("Dockerfile").is_file():
+        raise ValueError("missing Dockerfile")
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    if not isinstance(data, dict) or data.get("kind") not in ("rust", "tooling"):
+        raise ValueError("kind must be rust or tooling")
+    if data["kind"] == "tooling":
+        if set(data) != {"kind"}:
+            raise ValueError("tooling images accept only kind")
+        return {"service": service, "tooling": True}, []
+
+    if set(data) - {"kind", "binaries", "tools"}:
+        raise ValueError("unexpected field in Rust image descriptor")
+
+    binaries = data.get("binaries", [f"{service}:{service}"])
+    if not isinstance(binaries, list) or not binaries or not all(
+        isinstance(pair, str) and BINARY_PAIR.fullmatch(pair) for pair in binaries
+    ):
+        raise ValueError("binaries must contain package:binary pairs")
+    binary_names = {pair.split(":", 1)[1] for pair in binaries}
+    if len(binary_names) != len(binaries):
+        raise ValueError("binaries must have distinct output names")
+
+    tools = data.get("tools", ["rust"])
+    if tools not in (["rust"], ["rust", "buf"]):
+        raise ValueError("tools must be [rust] or [rust, buf]")
+
+    return {"service": service, "tooling": False}, [
+        {
+            "service": service,
+            "arch": arch,
+            "runner": runner,
+            "binaries": " ".join(binaries),
+            "tools": " ".join(tools),
+        }
+        for arch, runner in RUNNERS.items()
+    ]
+
+
+def main():
+    root = Path(os.environ["MISE_PROJECT_ROOT"])
+    images = []
+    binaries = []
+    for descriptor in sorted((root / "devops/docker/images").glob("*/image.json")):
+        try:
+            image, native = configure_image(descriptor)
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"{descriptor.relative_to(root)}: {error}") from error
+        images.append(image)
+        binaries.extend(native)
+
+    if not binaries:
+        raise SystemExit("the image catalog must contain a Rust image")
+
+    matrices = {"binary": {"include": binaries}, "images": {"include": images}}
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with Path(output).open("a", encoding="utf-8") as stream:
+            for name, matrix in matrices.items():
+                stream.write(f"{name}={json.dumps(matrix, separators=(',', ':'))}\n")
+    else:
+        print(json.dumps(matrices, indent=2))
+
+
+if __name__ == "__main__":
+    main()

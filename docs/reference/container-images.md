@@ -3,11 +3,14 @@
 Images follow the
 [OCI artifact paths and tags ADR](https://github.com/straw-hat-team/adr/blob/main/src/adrs/6497710059/README.md).
 
-The publisher builds Linux AMD64 and ARM64 images. Each service in the
-`build-and-push` matrix publishes to
-`ghcr.io/trogonstack/images/trogonai/<service>` and uses
-`devops/docker/images/<service>/Dockerfile`.
-[Published services](https://github.com/TrogonStack/trogonai/blob/main/.github/workflows/container-artifacts.yml)
+The publisher builds Linux AMD64 and ARM64 images. Each published service has
+an `image.json` alongside its Dockerfile under `devops/docker/images/<service>/`.
+Its repository is `ghcr.io/trogonstack/images/trogonai/<service>`.
+[Image descriptors and Dockerfiles](https://github.com/TrogonStack/trogonai/tree/main/devops/docker/images)
+
+The publishing workflow generates both job matrices from the descriptors in
+the workflow revision. The build jobs use the selected artifact commit.
+[Container artifacts workflow](https://github.com/TrogonStack/trogonai/blob/main/.github/workflows/container-artifacts.yml)
 
 | Tag | Points at |
 |---|---|
@@ -17,6 +20,17 @@ The publisher builds Linux AMD64 and ARM64 images. Each service in the
 Every deployment references an image by tag and digest, `<repository>:<tag>@sha256:<digest>`.
 Each image is a multi-platform index, and its SBOM and provenance attestations stay attached to that digest in the same repository.
 The image workflow does not publish `latest`.
+
+## Image descriptors
+
+| Field | Value |
+|---|---|
+| `kind` | `rust` builds native binaries and packages them with the Dockerfile's `prebuilt` target. `tooling` builds from the Dockerfile and runs the service's tooling check. |
+| `binaries` | Optional for Rust images. List Cargo selectors as `package:binary`. Defaults to `<service>:<service>`. |
+| `tools` | Optional for Rust images. Defaults to `["rust"]`. Use `["rust", "buf"]` when the build also needs Buf. |
+
+Run `mise run --skip-tools github:workflows:container-artifacts:image-matrices`
+from the repository root to inspect the generated matrices.
 
 ## Artifact paths
 

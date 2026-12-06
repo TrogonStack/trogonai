@@ -1,0 +1,7 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker",
+    "trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd"
+  ]
+}
