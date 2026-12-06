@@ -114,3 +114,13 @@ fn a_request_expires_with_the_first_of_its_tokens() {
 
     assert_eq!(verified.expires_at(), 2000);
 }
+
+#[test]
+fn a_request_expiring_at_the_moment_of_parking_is_dropped() {
+    let store = PendingRequestStore::new();
+    let expiring = parked(&store, "expires-at-2000", 2000, 0);
+
+    parked(&store, "parked-at-2000", 9000, 2000);
+
+    assert!(store.take(&expiring).is_none());
+}
