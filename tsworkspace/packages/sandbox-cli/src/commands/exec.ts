@@ -1,10 +1,11 @@
 import { writeFile } from 'node:fs/promises';
 
-import { leaseId, Sandbox, type UnixSignal } from '@trogonai/sandbox-ws-client';
+import { guestTargetSchema, providerKindSchema, leaseId, Sandbox, type UnixSignal } from '@trogonai/sandbox-ws-client';
 import { Command, Option } from 'commander';
 
 import { connectClient, requireTenant, type GlobalOptions } from '../context.js';
 import { parseImageReference, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import { parsePorts } from '../ports.js';
 import { execStdio, stdioTimeout } from './exec-stdio.js';
 
 interface ExecOptions extends GlobalOptions {
@@ -100,6 +101,14 @@ function collectFlag(value: string, previous: string[]): string[] {
 
 interface RunOptions extends GlobalOptions {
   image: string;
+  guest?: string;
+  executionMode?: string;
+  accelerator?: string;
+  provider: string[];
+  port: string[];
+  cpuSeconds?: string;
+  memoryMib?: string;
+  workingDir?: string;
   name?: string;
   tag: string[];
   env: string[];
@@ -112,6 +121,14 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
   program
     .command('run')
     .description('Create a sandbox, run a command, then stop it (usage: sandbox run --image <ref> -- <cmd> [args...])')
+    .option('--guest <os/arch>', 'guest platform, e.g. darwin/arm64')
+    .option('--execution-mode <mode>', 'guest execution mode (native, wasm, or emulated)')
+    .option('--accelerator <kind>', 'guest accelerator (metal)')
+    .option('--provider <kind>', 'preferred provider kind (repeatable)', collectFlag, [])
+    .option('--port <number>', 'expose a guest port (repeatable, distinct ports from 1 to 65535)', collectFlag, [])
+    .option('--cpu-seconds <n>', 'CPU seconds quota')
+    .option('--memory-mib <n>', 'memory quota in MiB')
+    .option('--working-dir <path>', 'default working directory inside the guest')
     .requiredOption('--image <ref>', 'OCI image reference, e.g. docker.io/library/alpine:latest')
     .option('--name <name>', 'sandbox name')
     .option('--tag <k=v>', 'sandbox tag (repeatable, max 5)', collectFlag, [])
@@ -124,20 +141,57 @@ export function registerRunCommand(program: Command, remoteArgv: string[]): void
         throw new Error('missing remote command: usage `sandbox run --image <ref> -- <cmd> [args...]`');
       }
       const [cmd, ...args] = remoteArgv;
+      if (opts.guest === undefined && (opts.executionMode !== undefined || opts.accelerator !== undefined)) {
+        throw new Error('--execution-mode and --accelerator require --guest');
+      }
+      const parts = opts.guest?.split('/');
+      if (parts !== undefined && parts.length !== 2) throw new Error('--guest requires os/architecture');
+      const guest =
+        parts === undefined
+          ? undefined
+          : guestTargetSchema.parse({
+              os: parts[0],
+              architecture: parts[1],
+              execution_mode: opts.executionMode,
+              accelerator: opts.accelerator,
+            });
+      const ports = parsePorts(opts.port);
+      const providers = opts.provider.map((value) => providerKindSchema.parse(value));
+      const resource = (value: string | undefined, name: string, fallback: number): number => {
+        const parsed = value === undefined ? fallback : Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error(`--${name} requires a positive integer`);
+        return parsed;
+      };
+      const cpu = resource(opts.cpuSeconds, 'cpu-seconds', 3600);
+      const memory = resource(opts.memoryMib, 'memory-mib', 512);
+      const tags = parseKeyValueFlags(opts.tag, '--tag');
+      validateTagCount(tags);
+      const env = parseKeyValueFlags(opts.env, '--env');
+      const reference = parseImageReference(opts.image);
+      const spec =
+        opts.cpuSeconds === undefined && opts.memoryMib === undefined && opts.workingDir === undefined
+          ? undefined
+          : {
+              image: { kind: 'registry' as const, reference },
+              workspace: { empty: {} },
+              env,
+              cpu_seconds: cpu,
+              memory_mib: memory,
+              working_dir: opts.workingDir,
+            };
       const global = command.optsWithGlobals() as GlobalOptions;
       const { client, tenant } = await connectClient(global);
       try {
-        const tags = parseKeyValueFlags(opts.tag, '--tag');
-        validateTagCount(tags);
-        const env = parseKeyValueFlags(opts.env, '--env');
-        const reference = parseImageReference(opts.image);
-
         const sandbox = await Sandbox.create(client, {
           tenant: requireTenant(tenant),
-          image: { kind: 'registry', reference },
+          image: spec === undefined ? { kind: 'registry', reference } : undefined,
+          spec,
+          ports,
+          guest,
+          providerPref: providers.length === 0 ? undefined : providers,
           name: opts.name,
           tags: Object.keys(tags).length > 0 ? tags : undefined,
-          env: Object.keys(env).length > 0 ? env : undefined,
+          env: spec === undefined && Object.keys(env).length > 0 ? env : undefined,
           timeoutMs: opts.timeout !== undefined ? Number(opts.timeout) : undefined,
           networkPolicy: opts.networkPolicy,
         });

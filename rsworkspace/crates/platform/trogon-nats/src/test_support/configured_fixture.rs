@@ -24,6 +24,43 @@ use super::{CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NA
 
 const LABEL: &str = "trogonai.fixture";
 
+struct PasswordEnvironmentValue {
+    password: SecretString,
+    configuration: SecretString,
+}
+
+impl PasswordEnvironmentValue {
+    fn new(password: SecretString) -> Result<Self, ConfiguredFixtureError> {
+        let mut configuration = String::with_capacity(password.as_str().len() + 2);
+        configuration.push('"');
+        for character in password.as_str().chars() {
+            match character {
+                '"' => configuration.push_str("\\\""),
+                '\\' => configuration.push_str("\\\\"),
+                '\t' => configuration.push_str("\\t"),
+                '\n' => configuration.push_str("\\n"),
+                '\r' => configuration.push_str("\\r"),
+                value if value.is_ascii_control() => {
+                    const HEX: &[u8; 16] = b"0123456789abcdef";
+                    let value = value as u8;
+                    configuration.push_str("\\x");
+                    configuration.push(char::from(HEX[usize::from(value >> 4)]));
+                    configuration.push(char::from(HEX[usize::from(value & 15)]));
+                }
+                value => configuration.push(value),
+            }
+        }
+        configuration.push('"');
+        Ok(Self {
+            password,
+            configuration: SecretString::new(configuration).map_err(|_| ConfiguredFixtureError::Configuration)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfiguredFixtureError {
     #[error("invalid configured NATS fixture inputs")]
@@ -85,6 +122,10 @@ pub(super) async fn start(
             return Err(ConfiguredFixtureError::Configuration);
         }
     }
+    let environment = environment
+        .into_iter()
+        .map(|(name, password)| PasswordEnvironmentValue::new(password).map(|value| (name, value)))
+        .collect::<Result<Vec<_>, _>>()?;
     let diagnostic_path = SystemEnv
         .var_os("TROGON_SANDBOX_TEST_NATS_STARTUP_DIAGNOSTIC_PATH")
         .map(PathBuf::from);
@@ -107,7 +148,10 @@ pub(super) async fn start(
         }
     }
     let diagnostic_secrets = if diagnostic_path.is_some() {
-        environment.iter().map(|(_, value)| value.clone()).collect::<Vec<_>>()
+        environment
+            .iter()
+            .map(|(_, value)| value.password.clone())
+            .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
@@ -136,7 +180,7 @@ pub(super) async fn start(
             }
         });
     for (name, value) in environment {
-        request = request.with_env_var(name, value.as_str());
+        request = request.with_env_var(name, value.configuration.as_str());
     }
     let container = match request.start().await {
         Ok(container) => container,

@@ -1,15 +1,18 @@
 use std::fs;
-#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
 use anyhow::Result;
 use serde_json::{Value, json};
-#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-use trogon_sandbox_darwin_runtime::DarwinRuntime;
+use trogon_sandbox_contract::{Digest, GuestExecutionMode};
+use trogon_sandbox_darwin_runtime::{DarwinRuntime, digest_boot_file};
 
 fn image_command(dir: &Path) -> Result<Command> {
+    image_command_with_limits(dir, 1, 16)
+}
+
+fn image_command_with_limits(dir: &Path, cpus: u32, memory_mib: u32) -> Result<Command> {
     let artifact = dir.join("asset");
     fs::write(&artifact, b"local image test")?;
     // Bazel bakes the binary in relative to the runfiles root, and the child
@@ -25,17 +28,178 @@ fn image_command(dir: &Path) -> Result<Command> {
     for flag in ["--kernel", "--initrd", "--disk"] {
         command.arg(flag).arg(&artifact);
     }
-    command.args([
-        "--max-cpus",
-        "1",
-        "--max-memory-mib",
-        "16",
-        "--startup-seconds",
-        "30",
-        "--output",
-        "worker.json",
-    ]);
+    command
+        .arg("--max-cpus")
+        .arg(cpus.to_string())
+        .arg("--max-memory-mib")
+        .arg(memory_mib.to_string())
+        .args(["--startup-seconds", "30", "--output", "worker.json"]);
     Ok(command)
+}
+
+fn wasm_assets(dir: &Path) -> Result<Digest> {
+    fs::write(dir.join("core.wasm"), b"\0asm\x01\0\0\0")?;
+    fs::write(
+        dir.join("asset"),
+        serde_json::to_vec(&json!({"totalBytes":64 * (1 << 20)}))?,
+    )?;
+    Ok(Digest::from_sha256([0x42; 32]))
+}
+
+#[tokio::test]
+async fn wasm_manifest_builder_pins_assets_and_round_trips_the_runtime_contract() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut command = image_command_with_limits(dir.path(), 1, 2048)?;
+    let packed = wasm_assets(dir.path())?;
+    command
+        .args(["--module", "core.wasm", "--packed-disk-digest"])
+        .arg(packed.as_str())
+        .args([
+            "--boot-args",
+            "console=synthetic single argument",
+            "--structured-file-ops",
+            "--application-preview",
+            "--cold-snapshot-retention-seconds",
+            "300",
+            "--snapshot-max-count-per-tenant",
+            "0",
+            "--snapshot-max-bytes-per-tenant",
+            "0",
+        ]);
+    let output = command.output()?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let file = dir.path().join("worker.json");
+    let original = fs::read(&file)?;
+    let manifest: Value = serde_json::from_slice(&original)?;
+    assert_eq!(
+        manifest["module"],
+        json!({
+            "path":dir.path().join("core.wasm").canonicalize()?,
+            "digest":digest_boot_file(&dir.path().join("core.wasm"))?,
+        })
+    );
+    assert_eq!(manifest["packed_disk_digest"], serde_json::to_value(&packed)?);
+    assert_ne!(manifest["packed_disk_digest"], manifest["disk"]["digest"]);
+    for (field, path) in [
+        ("host", "host"),
+        ("kernel", "asset"),
+        ("initrd", "asset"),
+        ("disk", "asset"),
+    ] {
+        assert_eq!(
+            manifest[field],
+            json!({
+                "path":dir.path().join(path).canonicalize()?,
+                "digest":digest_boot_file(&dir.path().join(path))?,
+            })
+        );
+    }
+    assert_eq!(manifest["boot_args"], "console=synthetic single argument");
+    assert_eq!(manifest["max_cpus"], 1);
+    assert_eq!(manifest["max_memory_mib"], 2048);
+    assert_eq!(manifest["startup_seconds"], 30);
+    assert_eq!(manifest["structured_file_ops"], true);
+    assert_eq!(manifest["application_preview"], true);
+    assert_eq!(
+        manifest["cold_disk_snapshots"],
+        json!({
+            "retention_seconds":300, "max_snapshots_per_tenant":0, "max_bytes_per_tenant":0,
+        })
+    );
+    for field in ["shares", "metal", "model_relay", "git_relay", "qemu_accelerator"] {
+        assert!(
+            manifest.get(field).is_none(),
+            "Wasm manifest unexpectedly included {field}"
+        );
+    }
+    let runtime = DarwinRuntime::from_manifest(&file, &dir.path().join("state")).await?;
+    assert_eq!(runtime.guest().execution_mode, GuestExecutionMode::Wasm);
+    assert_eq!(runtime.boot_profile().max_cpus.get(), 1);
+    assert_eq!(runtime.boot_profile().max_memory_mib.get(), 2048);
+    assert_eq!(runtime.boot_profile().disk_mib.map(std::num::NonZeroU32::get), Some(64));
+    assert!(!command.output()?.status.success());
+    assert_eq!(fs::read(&file)?, original);
+    fs::write(dir.path().join("core.wasm"), b"changed after manifest creation")?;
+    let refused_state = dir.path().join("refused-state");
+    assert!(DarwinRuntime::from_manifest(&file, &refused_state).await.is_err());
+    assert!(!refused_state.exists());
+    Ok(())
+}
+
+#[test]
+fn wasm_builder_refuses_unsupported_resources_and_native_features_before_output() -> Result<()> {
+    for (cpus, memory, options) in [
+        (2, 16, vec![]),
+        (1, 2049, vec![]),
+        (1, 16, vec!["--metal"]),
+        (1, 16, vec!["--workspace-shares", "shares.json"]),
+        (
+            1,
+            16,
+            vec!["--model-relay-tenant", "team", "--model-relay-host-port", "18080"],
+        ),
+        (
+            1,
+            16,
+            vec!["--git-relay-tenant", "team", "--git-relay-socket-root", "git"],
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let mut command = image_command_with_limits(dir.path(), cpus, memory)?;
+        let packed = wasm_assets(dir.path())?;
+        fs::create_dir(dir.path().join("workspace"))?;
+        fs::create_dir(dir.path().join("git"))?;
+        fs::set_permissions(dir.path().join("git"), fs::Permissions::from_mode(0o700))?;
+        fs::write(
+            dir.path().join("shares.json"),
+            serde_json::to_vec(&json!([
+                {"tenant":"team", "directory":"workspace"},
+            ]))?,
+        )?;
+        let output = command
+            .args(["--module", "core.wasm", "--packed-disk-digest"])
+            .arg(packed.as_str())
+            .args(&options)
+            .output()?;
+        assert!(
+            !output.status.success(),
+            "accepted Wasm {cpus} CPU/{memory} MiB/{options:?}"
+        );
+        assert!(!dir.path().join("worker.json").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn wasm_builder_requires_paired_typed_digest_and_regular_module_inputs() -> Result<()> {
+    for options in [
+        vec!["--module", "core.wasm"],
+        vec![
+            "--packed-disk-digest",
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ],
+        vec!["--module", "core.wasm", "--packed-disk-digest", "not-a-digest"],
+        vec![
+            "--module",
+            "missing",
+            "--packed-disk-digest",
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ],
+        vec![
+            "--module",
+            ".",
+            "--packed-disk-digest",
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ],
+    ] {
+        let dir = tempfile::tempdir()?;
+        let mut command = image_command(dir.path())?;
+        wasm_assets(dir.path())?;
+        let output = command.args(&options).output()?;
+        assert!(!output.status.success(), "accepted invalid Wasm inputs {options:?}");
+        assert!(!dir.path().join("worker.json").exists());
+    }
+    Ok(())
 }
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
@@ -188,14 +352,7 @@ fn incompatible_or_invalid_operator_settings_leave_no_manifest() -> Result<()> {
         vec!["--qemu-accelerator", "hvf", "--snapshot-max-count-per-tenant", "1"],
         vec!["--qemu-accelerator", "hvf", "--workspace-shares", "shares.json"],
         vec!["--qemu-accelerator", "tcg", "--workspace-shares", "shares.json"],
-        vec![
-            "--module",
-            "asset",
-            "--packed-disk-digest",
-            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "--snapshot-max-bytes-per-tenant",
-            "0",
-        ],
+        vec!["--module", "asset"],
         vec!["--qemu-accelerator", "unknown"],
     ] {
         let dir = tempfile::tempdir()?;
@@ -248,6 +405,7 @@ fn defaults_keep_snapshot_limits_absent_and_preserve_explicit_zero() -> Result<(
             assert!(spec.get(field).is_none(), "default manifest included {field}");
         }
         assert!(spec.get("qemu_accelerator").is_none());
+        assert!(spec.get("packed_disk_digest").is_none());
         assert_eq!(spec.get("module").is_some(), options.contains(&"--module"));
     }
     Ok(())

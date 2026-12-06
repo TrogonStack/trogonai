@@ -411,6 +411,55 @@ describe('sandbox create', () => {
     },
   );
 
+  it.each(['wasm', 'native', 'emulated'] as const)(
+    'routes Darwin %s with the pinned image and requested acceleration',
+    async (mode) => {
+      let payload: unknown;
+      onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+        payload = frame.payload;
+        sendResult(socket, frame.id, {
+          lease_id: 'darwin-test',
+          capabilities: mode === 'wasm' ? ['cpu_time_limit'] : [],
+          provider: 'darwin_vm',
+          sandbox_id: 'darwin-test',
+          evidence_subject: 'sandbox.evidence.darwin-test.>',
+          deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+        });
+      });
+      const digest = 'sha256:' + 'ab'.repeat(32);
+      const code = await runCli(
+        baseArgv(gateway, [
+          'create',
+          '--image',
+          'images.example/guest:test@' + digest,
+          '--guest',
+          'darwin/arm64',
+          '--execution-mode',
+          mode,
+          ...(mode === 'native' ? ['--accelerator', 'metal'] : []),
+          ...(mode === 'wasm' ? ['--require-cpu-time-limit'] : []),
+          '--json',
+        ]),
+      );
+      expect(code).toBe(0);
+      expect(payload).toMatchObject({
+        provider_pref: ['darwin_vm'],
+        ...(mode === 'wasm' ? { required_capabilities: { needs_cpu_time_limit: true } } : {}),
+        spec: {
+          image: { reference: { registry: 'images.example', repository: 'guest', tag: 'test', digest } },
+          platform: {
+            guest: {
+              os: 'darwin',
+              architecture: 'arm64',
+              execution_mode: mode,
+              ...(mode === 'native' ? { accelerator: 'metal' } : {}),
+            },
+          },
+        },
+      });
+    },
+  );
+
   it('sends retention toggles for --no-monitoring and --no-snapshots', async () => {
     const specs: unknown[] = [];
     onRequest(gateway, 'sandbox_lease', (frame, socket) => {

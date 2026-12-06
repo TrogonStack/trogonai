@@ -10,7 +10,7 @@ mod image_artifact;
 mod image_manifest;
 use image_artifact::ImageArtifact;
 use image_manifest::ImageManifest;
-use trogon_sandbox_contract::{OciImageRef, TenantId};
+use trogon_sandbox_contract::{Digest, OciImageRef, TenantId};
 use trogon_sandbox_darwin_runtime::{
     ColdDiskSnapshots, GitRelay, MAX_MANIFEST_BYTES, ModelRelay, WorkspaceShare, digest_boot_file,
 };
@@ -30,6 +30,12 @@ struct Args {
     initrd: PathBuf,
     #[arg(long)]
     disk: PathBuf,
+    /// WebAssembly core module used by the configured host.
+    #[arg(long, requires = "packed_disk_digest")]
+    module: Option<PathBuf>,
+    /// SHA-256 content digest of the packed disk's expanded bytes.
+    #[arg(long, requires = "module")]
+    packed_disk_digest: Option<Digest>,
     /// JSON array of native tenant directory grants, with paths relative to the grant file.
     #[arg(long)]
     workspace_shares: Option<PathBuf>,
@@ -100,6 +106,8 @@ fn main() -> Result<()> {
         disk: artifact(&args.disk)?,
         kernel: artifact(&args.kernel)?,
         initrd: artifact(&args.initrd)?,
+        module: args.module.as_deref().map(artifact).transpose()?,
+        packed_disk_digest: args.packed_disk_digest,
         boot_args: args.boot_args,
         max_cpus: args.max_cpus,
         max_memory_mib: args.max_memory_mib,
@@ -133,6 +141,7 @@ fn main() -> Result<()> {
             max_bytes_per_tenant: args.snapshot_max_bytes_per_tenant,
         }),
     };
+    manifest.validate_wasm()?;
     let parent = args
         .output
         .parent()

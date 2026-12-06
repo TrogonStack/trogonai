@@ -28,7 +28,14 @@ export const providerKindSchema = z.enum([
 
 export type ProviderKind = z.infer<typeof providerKindSchema>;
 
-export type IsolationTier = 'container' | 'bwrap' | 'user_space_kernel' | 'micro_vm' | 'full_vm' | 'wasm_micro_vm';
+export type IsolationTier =
+  | 'container'
+  | 'bwrap'
+  | 'user_space_kernel'
+  | 'micro_vm'
+  | 'full_vm'
+  | 'wasm_micro_vm'
+  | 'emulated_vm';
 
 export type LeaseStatus =
   | 'pending'
@@ -296,7 +303,7 @@ export const guestTargetSchema = z
   .strictObject({
     os: z.enum(['darwin', 'linux']),
     architecture: z.enum(['arm64', 'amd64']),
-    execution_mode: z.enum(['native']).optional(),
+    execution_mode: z.enum(['native', 'wasm', 'emulated']).optional(),
     accelerator: z.literal('metal').optional(),
   })
   .refine(
@@ -376,7 +383,7 @@ export const capabilityRequirementsSchema = z.strictObject({
   needs_checkpoint_running: z.boolean().default(false),
   needs_restore: z.boolean().default(false),
   min_isolation_tier: z
-    .enum(['container', 'bwrap', 'user_space_kernel', 'micro_vm', 'full_vm', 'wasm_micro_vm'])
+    .enum(['container', 'bwrap', 'user_space_kernel', 'micro_vm', 'full_vm', 'wasm_micro_vm', 'emulated_vm'])
     .optional(),
   max_cold_restore_p50_ms: capabilityU32.optional(),
   needs_warm_pool: z.boolean().default(false),

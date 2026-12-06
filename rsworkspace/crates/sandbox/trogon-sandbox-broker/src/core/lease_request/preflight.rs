@@ -31,15 +31,12 @@ impl BrokerCore {
                 Err(error) => return Err(LeaseResponse::Denied(backend(error))),
             }
         }
-        if record.provider == ProviderKind::DarwinVm
-            && let Some(requirements) = req
-                .required_capabilities
-                .as_ref()
-                .filter(|r| r.needs_cpu_time_limit.is_required())
+        if let Some(requirements) = req
+            .required_capabilities
+            .as_ref()
+            .filter(|requirements| requirements.needs_cpu_time_limit.is_required())
         {
-            return Err(LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
-                requirements: Box::new(requirements.clone()),
-            }));
+            self.current_cpu_admission_record(req, record, requirements).await?;
         }
         let previous = record.spec.platform().guest;
         let desired = req.spec.platform().guest;
@@ -48,6 +45,12 @@ impl BrokerCore {
                 reason: "existing lease does not satisfy the requested guest platform".into(),
             })
         };
+        let emulated = |guest: Option<trogon_sandbox_contract::GuestTarget>| {
+            guest.is_some_and(|g| g.execution_mode == Some(trogon_sandbox_contract::GuestExecutionMode::Emulated))
+        };
+        if emulated(previous) != emulated(desired) {
+            return Err(incompatible());
+        }
         let Some(requested) = desired else {
             return Ok(());
         };
@@ -82,6 +85,68 @@ impl BrokerCore {
         }
     }
 
+    async fn current_cpu_admission_record(
+        &self,
+        req: &LeaseRequest,
+        record: &LeaseRecord,
+        requirements: &CapabilityRequirements,
+    ) -> Result<LeaseRecord, LeaseResponse> {
+        let denied = || {
+            LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements.clone()),
+            })
+        };
+        if record.tenant != req.tenant
+            || !req.provider_pref.contains(&record.provider)
+            || !super::has_cpu_admission(record)
+        {
+            return Err(denied());
+        }
+        let current = self
+            .active_leases
+            .get(&record.lease_id)
+            .await
+            .map_err(|error| LeaseResponse::Denied(backend(error)))?
+            .ok_or_else(denied)?;
+        if !super::has_cpu_admission(&current)
+            || !super::super::dispatch_transaction::same_assignment(record, &current)
+            || current.spec != record.spec
+            || current.sandbox_id != record.sandbox_id
+        {
+            return Err(denied());
+        }
+        Ok(current)
+    }
+
+    pub(in crate::core) async fn reuse_attempt_response(
+        &self,
+        req: &LeaseRequest,
+        record: LeaseRecord,
+    ) -> LeaseResponse {
+        let Some(requirements) = req
+            .required_capabilities
+            .as_ref()
+            .filter(|requirements| requirements.needs_cpu_time_limit.is_required())
+        else {
+            return self.attempt_response(record).await;
+        };
+        let record = match self.current_cpu_admission_record(req, &record, requirements).await {
+            Ok(record) => record,
+            Err(denied) => return denied,
+        };
+        LeaseResponse::Granted(LeaseGranted {
+            entity_id: record.entity_id,
+            operation_id: None,
+            lease_id: record.lease_id.clone(),
+            provider: record.provider,
+            sandbox_id: record.sandbox_id,
+            evidence_subject: subjects::evidence_subject(&record.lease_id),
+            deadline: record.deadline,
+            created: LeaseCreation::Existing,
+            capabilities: Vec::new(),
+        })
+    }
+
     pub(super) async fn preflight_lease_request(
         &self,
         req: &mut LeaseRequest,
@@ -110,7 +175,7 @@ impl BrokerCore {
         match self.idempotency.get_attempt(&req.tenant, &request_key).await {
             Ok(Some(record)) => {
                 self.check_existing_guest(req, &record).await?;
-                return Err(self.attempt_response(record).await);
+                return Err(self.reuse_attempt_response(req, record).await);
             }
             Ok(None) => (),
             Err(error) => {

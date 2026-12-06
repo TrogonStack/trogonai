@@ -20,6 +20,7 @@ import {
 } from './commands/lease.js';
 import { registerSessionsCommand } from './commands/sessions.js';
 import { registerSnapshotsCommand, registerTagsCommand } from './commands/snapshots.js';
+import { registerUsageCommands } from './commands/usage.js';
 import { DEFAULT_PROFILE_NAME } from './config.js';
 
 function splitOnDoubleDash(argv: string[]): { before: string[]; after: string[] } {
@@ -83,6 +84,7 @@ export async function runCli(argv: string[]): Promise<number> {
   registerCopyCommand(program);
   registerDrivesCommand(program);
   registerSnapshotsCommand(program);
+  registerUsageCommands(program);
   registerTagsCommand(program);
   registerSessionsCommand(program);
   registerUserCommand(program);

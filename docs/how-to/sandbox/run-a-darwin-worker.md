@@ -2,6 +2,8 @@
 
 Run ARM64 Darwin guests on Apple Silicon using Virtualization.framework. The worker advertises Darwin/ARM64 native placement and requires signed broker dispatches. See [native Darwin capabilities and acceptance status](../../reference/sandbox/native-darwin-macos.md) before offering an image to tenants.
 
+For Darwin guests executed by Wasmtime, follow [Configure a Darwin worker with Wasmtime](./run-a-wasm-darwin-worker.md). That backend uses its own guest startup helper and control transport.
+
 ## Prepare the host and guest
 
 Use an Apple Silicon Mac with virtualization available, a dedicated worker account, a private persistent state directory and operator-approved kernel, initrd and writable root-disk inputs. Obtain guest assets separately from worker executables. The guest must support the selected kernel arguments, VirtIO devices, and the guest agent's dynamic libraries and system calls.
@@ -55,15 +57,15 @@ The tool pins local inputs by digest and preserves an existing output file. Choo
 
 Enable optional features only when the image supports them:
 
-| Image-tool option | Requirement |
-|---|---|
-| `--structured-file-ops` | Compatible guest filesystem API and an existing workspace root |
-| `--application-preview` | Compatible guest HTTP forwarding and gateway preview configuration |
-| `--model-relay-tenant "$TENANT" --model-relay-host-port "$RELAY_PORT"` | A dedicated model relay listening on the Mac at `127.0.0.1:$RELAY_PORT` |
-| `--metal` | Host doctor confirms Metal and the guest includes compatible compute support |
-| `--workspace-shares "$SHARE_GRANTS"` | Tenant grants and guest VirtIO-FS support |
-| `--cold-snapshot-retention-seconds 3600` | Eligible CPU-only disk captures retained for one hour |
-| `--snapshot-max-count-per-tenant`, `--snapshot-max-bytes-per-tenant` | Snapshot quota bounds; zero disables new captures |
+| Image-tool option                                                      | Requirement                                                                  |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `--structured-file-ops`                                                | Compatible guest filesystem API and an existing workspace root               |
+| `--application-preview`                                                | Compatible guest HTTP forwarding and gateway preview configuration           |
+| `--model-relay-tenant "$TENANT" --model-relay-host-port "$RELAY_PORT"` | A dedicated model relay listening on the Mac at `127.0.0.1:$RELAY_PORT`      |
+| `--metal`                                                              | Host doctor confirms Metal and the guest includes compatible compute support |
+| `--workspace-shares "$SHARE_GRANTS"`                                   | Tenant grants and guest VirtIO-FS support                                    |
+| `--cold-snapshot-retention-seconds 3600`                               | Eligible CPU-only disk captures retained for one hour                        |
+| `--snapshot-max-count-per-tenant`, `--snapshot-max-bytes-per-tenant`   | Snapshot quota bounds; zero disables new captures                            |
 
 ### Enable a tenant model relay
 
