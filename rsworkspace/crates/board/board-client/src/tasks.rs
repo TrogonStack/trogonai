@@ -20,7 +20,7 @@ use tokio::process::{Child, Command};
 #[cfg(unix)]
 use tokio::signal::unix::{SignalKind, signal};
 
-use crate::{BoardClient, board::v1 as api};
+use crate::{BoardClient, trogonai::board::v1 as api};
 use api::change_task_request::Action;
 
 #[derive(Deserialize)]

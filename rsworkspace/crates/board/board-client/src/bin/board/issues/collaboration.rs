@@ -1,6 +1,6 @@
 use anyhow::Result;
 use api::change_issue_collaboration_request::Action;
-use board_client::{BoardClient, board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1 as api};
 use clap::Subcommand;
 use serde_json::Value;
 

@@ -56,6 +56,6 @@ source reads and typing callbacks require that configured mount and current
 native authorization.
 [Mount the native backend](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
 
-- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/board/v1/board.proto)
+- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)
 - [Run Board for a tenant](/how-to/board/run-for-a-tenant)

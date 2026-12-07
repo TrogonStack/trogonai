@@ -24,7 +24,7 @@ mod views;
 use std::{collections::BTreeSet, time::Duration};
 
 use crate::Gateway;
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1 as api;
 use board_domain::{board as b, filter::LabelFilter, task as t, thread as th};
 use board_runtime::{
     access::{AccessError, WriteReceipt, can_edit_message, can_label_message},

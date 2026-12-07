@@ -25,7 +25,7 @@ use a2a_auth_callout::{
 };
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1 as api;
 use board_runtime::Store;
 use board_server::{
     Gateway,
@@ -1309,7 +1309,7 @@ async fn signed_identity_and_current_graph_control_connect_http_and_nats_access(
     headers.insert("Authorization", format!("Bearer {token}").as_str());
     headers.insert("Content-Type", "application/json");
     let micro = nats
-        .request_with_headers("board.v1.GetBoard", headers, serde_json::to_vec(&get)?.into())
+        .request_with_headers("trogonai.board.v1.GetBoard", headers, serde_json::to_vec(&get)?.into())
         .await?;
     let doc: Value = serde_json::from_slice(&micro.payload).context("NATS get board returned JSON")?;
     assert_eq!(doc["name"], "Access");

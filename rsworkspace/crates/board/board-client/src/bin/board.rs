@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail, ensure};
-use board_client::board::v1::{change_task_request::Action, *};
+use board_client::trogonai::board::v1::{change_task_request::Action, *};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use connectrpc::Protocol;
 use serde::Serialize;
