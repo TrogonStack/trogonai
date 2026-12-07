@@ -13,7 +13,9 @@ use trogonai_proto::connections::catalog::v1alpha1::{
     IdentityProbe, ProxyProfile, credential_injection,
 };
 use trogonai_proto::connections::connections::v1alpha1::AuthorizationRecord;
-use trogonai_proto::connections::control::v1alpha1::{ControlMutation, ControlRequestPhase};
+use trogonai_proto::connections::control::v1alpha1::{
+    ControlAction, ControlMutation, ControlRequestId, ControlRequestPhase, ControlRequestRecord,
+};
 use trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName;
 use trogonai_proto::connections::types::v1alpha1::{
     ConnectionId, ConnectionOwner, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef,
@@ -582,8 +584,6 @@ async fn api_key_provisioning_commits_and_exact_retry_does_not_write_again() {
 
 #[tokio::test]
 async fn legacy_static_receipt_is_imported_on_authenticated_retry_without_writing_material() {
-    use trogonai_proto::connections::control::v1alpha1::{ControlAction, ControlRequestId, ControlRequestRecord};
-
     let material = StaticMaterial::api_key(b"fixture-legacy-material".to_vec()).expect("material");
     let harness = harness(StaticCredentialKind::ApiKey, material.clone());
     let intent = harness.request.intent.as_option().cloned().expect("intent");
