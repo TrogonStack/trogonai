@@ -108,7 +108,7 @@ fn alive(pid: i32) -> bool {
 
 #[test]
 fn never_hands_out_more_cpu_than_it_has() {
-    let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "4", "--mem-mb", "1000"]);
     let start = Instant::now();
     let kids: Vec<_> = (0..6).map(|_| d.run(&["--cpu", "2"], &["sleep", "0.4"])).collect();
     for mut k in kids {
@@ -141,7 +141,7 @@ fn never_hands_out_more_cpu_than_it_has() {
 
 #[test]
 fn a_killed_client_frees_its_budget_and_its_command() {
-    let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "4", "--mem-mb", "1000"]);
     let mut holder = d.run(&["--cpu", "4"], &["sleep", "30"]);
     let mut pid = None;
     wait_until(Duration::from_secs(5), || {
@@ -167,7 +167,7 @@ fn a_killed_client_frees_its_budget_and_its_command() {
 
 #[test]
 fn a_second_holder_of_a_work_key_is_refused() {
-    let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "4", "--mem-mb", "1000"]);
     let mut first = d.run(&["--key", "issue-42"], &["sleep", "1"]);
     d.wait_for_lease();
     let second = d.run(&["--key", "issue-42"], &["true"]).wait().unwrap();
@@ -182,6 +182,8 @@ fn work_waits_for_the_os_to_free_memory() {
     let avail = dir.path().join("avail");
     std::fs::write(&avail, "1000").unwrap();
     let d = Daemon::start(&[
+        "--lane",
+        "all=slots",
         "--cpu",
         "8",
         "--mem-mb",
@@ -217,7 +219,7 @@ fn fake_target(root: &Path, checkout: &str) -> PathBuf {
 
 #[test]
 fn gc_spares_the_checkout_a_lease_is_working_in() {
-    let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "4", "--mem-mb", "1000"]);
     let root = tempfile::tempdir().unwrap();
     let busy = fake_target(root.path(), "wt-busy");
     let idle = fake_target(root.path(), "wt-idle");
@@ -247,7 +249,7 @@ fn gc_spares_the_checkout_a_lease_is_working_in() {
 #[test]
 fn command_keeps_stdio_environment_directory_and_exit_code() {
     use std::io::Write;
-    let d = Daemon::start(&["--cpu", "2"]);
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "2"]);
     use std::os::unix::{fs::PermissionsExt, process::CommandExt};
     let mut cmd = d.cmd();
     // Set the caller's mask independently of the daemon.
@@ -285,7 +287,7 @@ fn command_keeps_stdio_environment_directory_and_exit_code() {
 #[cfg(target_os = "linux")]
 #[test]
 fn released_budget_means_detached_descendants_are_gone() {
-    let d = Daemon::start(&["--cpu", "1"]);
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "1"]);
     let mut holder = d
         .cmd()
         .current_dir(d.dir.path())
@@ -318,8 +320,8 @@ fn released_budget_means_detached_descendants_are_gone() {
 }
 
 #[test]
-fn jobserver_mode_shares_one_pool_instead_of_reserving_cpu() {
-    let d = Daemon::start(&["--cpu", "3", "--jobserver"]);
+fn a_pool_lane_shares_one_jobserver_instead_of_reserving_cpu() {
+    let d = Daemon::start(&["--lane", "all=pool:3"]);
     // Three 2-cpu leases on a 3-token host all run at once: each lease costs one slot
     // (its implicit job) and the pool shares the rest.
     let mut kids: Vec<_> = (0..3).map(|_| d.run(&["--cpu", "2"], &["sleep", "1"])).collect();
@@ -348,7 +350,7 @@ fn jobserver_mode_shares_one_pool_instead_of_reserving_cpu() {
 
 #[test]
 fn small_work_takes_the_small_pool_while_big_builds_hold_every_slot() {
-    let d = Daemon::start(&["--cpu", "4", "--small-pool", "2", "--large-cpu", "4"]);
+    let d = Daemon::start(&["--cpu", "4", "--lane", "big=slots,min-cpu=4", "--lane", "small=pool:2"]);
     let mut big = d.run(&["--cpu", "4"], &["sleep", "2"]);
     d.wait_for_lease();
     let env = |cpu: &str| {
@@ -378,7 +380,14 @@ fn memory_pressure_holds_new_work_until_it_eases() {
     let dir = tempfile::tempdir().unwrap();
     let psi = dir.path().join("psi");
     std::fs::write(&psi, "55.0").unwrap();
-    let d = Daemon::start(&["--cpu", "8", "--pressure-from", psi.to_str().unwrap()]);
+    let d = Daemon::start(&[
+        "--lane",
+        "all=slots",
+        "--cpu",
+        "8",
+        "--pressure-from",
+        psi.to_str().unwrap(),
+    ]);
     let mut first = d.run(&[], &["sleep", "10"]);
     d.wait_for_lease(); // an idle host always admits its first lease
     let mut second = d.run(&[], &["true"]);
@@ -396,7 +405,15 @@ fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
     if std::env::var("HOSTBUDGET_TEST_ISOLATION").is_ok_and(|v| v != "cgroup") {
         return;
     }
-    let d = Daemon::start(&["--cpu", "1", "--isolation", "cgroup", "--memory-high"]);
+    let d = Daemon::start(&[
+        "--lane",
+        "all=slots",
+        "--cpu",
+        "1",
+        "--isolation",
+        "cgroup",
+        "--memory-high",
+    ]);
     let mut lease = d.run(
         &["--mem-mb", "300"],
         &["sh", "-c", "head -c 50000000 /dev/zero | tail -c 1 >/dev/null; sleep 1"],
@@ -425,7 +442,7 @@ fn leases_still_start_after_the_daemon_binary_is_deleted() {
     let copy = tempfile::tempdir().unwrap();
     let exe = copy.path().join("host-budget");
     std::fs::copy(BIN, &exe).unwrap();
-    let d = Daemon::start_exe(&exe, &["--cpu", "2"]);
+    let d = Daemon::start_exe(&exe, &["--lane", "all=slots", "--cpu", "2"]);
     std::fs::remove_file(&exe).unwrap();
     let status = d.run(&["--cpu", "1"], &["true"]).wait().unwrap();
     assert!(status.success(), "lease after deletion: {status}");

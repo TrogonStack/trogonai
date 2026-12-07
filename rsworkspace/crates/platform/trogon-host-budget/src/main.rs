@@ -10,6 +10,7 @@ mod client;
 mod gc;
 mod host;
 mod jobserver;
+mod lane;
 mod ledger;
 mod lifecycle;
 mod protocol;
@@ -47,23 +48,12 @@ enum Cmd {
         /// Read the PSI percentage from this file instead of /proc/pressure/memory. For tests.
         #[arg(long)]
         pressure_from: Option<PathBuf>,
-        /// How many times later work may start ahead of a queue head that does not fit.
-        #[arg(long, default_value_t = 0)]
-        max_bypass: u32,
-        /// Share CPU through one host jobserver (--cpu tokens) instead of reserving slots.
-        #[arg(long)]
-        jobserver: bool,
-        /// At most this many large leases (see --large-cpu) run at once; smaller work
-        /// is not held behind them.
-        #[arg(long)]
-        max_large: Option<u32>,
-        /// Leases smaller than --large-cpu share a jobserver of this many tokens on top
-        /// of --cpu; larger leases reserve slots. Small work never waits for big builds.
-        #[arg(long, conflicts_with = "jobserver")]
-        small_pool: Option<u32>,
-        /// A lease asking for at least this many CPUs counts as large.
-        #[arg(long, default_value_t = 4)]
-        large_cpu: u32,
+        /// A CPU lane (repeatable): NAME=slots[:SIZE] or NAME=pool[:SIZE], then
+        /// ,min-cpu=N (default 1) and ,max=N. A lane with no SIZE gets --cpu. A request
+        /// goes to the lane with the highest min-cpu at or below what it asks for.
+        /// Slots only: --lane all=slots
+        #[arg(long = "lane", default_values_t = lane::DEFAULT_LANES.map(String::from))]
+        lanes: Vec<String>,
         #[arg(long, value_enum, default_value_t = lifecycle::Isolation::Auto)]
         isolation: lifecycle::Isolation,
         /// Linux cgroup leases: throttle each lease at its declared memory (memory.high).
@@ -156,32 +146,26 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             available_from,
             max_memory_pressure,
             pressure_from,
-            max_bypass,
-            jobserver,
-            max_large,
-            small_pool,
-            large_cpu,
+            lanes,
             isolation,
             memory_high,
             log,
             tick_ms,
         } => {
             let cpu = cpu.unwrap_or_else(host::cpu_count);
+            let lanes = lanes
+                .iter()
+                .map(|s| s.parse::<lane::LaneSpec>().map(|spec| spec.resolve(cpu)))
+                .collect::<Result<_, _>>()
+                .map_err(anyhow::Error::msg)?;
             server::serve(server::Config {
                 socket: cli.socket,
-                cpu,
+                lanes,
                 mem_mb: mem_mb.unwrap_or_else(|| host::total_mb() * 8 / 10),
                 reserve_mb,
                 memory: available_from.map_or(host::MemorySource::Os, host::MemorySource::File),
                 pressure: pressure_from.map_or(host::PressureSource::Os, host::PressureSource::File),
                 max_memory_pressure,
-                max_bypass,
-                max_large: max_large.map(|n| (n, large_cpu)),
-                small_pool: if jobserver {
-                    Some((cpu, u32::MAX))
-                } else {
-                    small_pool.map(|n| (n, large_cpu))
-                },
                 isolation: isolation.resolve()?,
                 memory_high,
                 log,

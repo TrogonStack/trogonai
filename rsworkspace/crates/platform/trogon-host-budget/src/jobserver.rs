@@ -12,7 +12,7 @@
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub struct Pool {
     _dir: tempfile::TempDir,
@@ -50,10 +50,6 @@ impl Pool {
             debt: 0,
             held: 0,
         })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     /// `CARGO_MAKEFLAGS` for a client of this pool. Not `MAKEFLAGS`: make older than
@@ -141,6 +137,7 @@ fn drain(r: &mut impl Read) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     /// Yields each scripted result in turn, then reports an empty pipe.
     struct Script(Vec<std::io::Result<usize>>);
@@ -186,38 +183,38 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert_eq!(pool.free(), Some(1));
         }
-        assert_eq!(take(pool.path()), Some(b'+'));
-        assert_eq!(take(pool.path()), None, "two leases + one token = three jobs");
+        assert_eq!(take(&pool.path), Some(b'+'));
+        assert_eq!(take(&pool.path), None, "two leases + one token = three jobs");
         pool.lease_ended();
-        assert_eq!(take(pool.path()), Some(b'+'), "an ended lease gave its slot back");
+        assert_eq!(take(&pool.path), Some(b'+'), "an ended lease gave its slot back");
     }
 
     #[test]
     fn a_grant_with_no_free_token_collects_it_when_one_returns() {
         let mut pool = Pool::new(1).unwrap();
-        let client = take(pool.path());
+        let client = take(&pool.path);
         assert!(client.is_some());
         pool.lease_started();
         assert_eq!(pool.debt(), 1);
         std::fs::OpenOptions::new()
             .write(true)
-            .open(pool.path())
+            .open(&pool.path)
             .unwrap()
             .write_all(b"+")
             .unwrap();
         pool.collect();
         assert_eq!(pool.debt(), 0);
-        assert_eq!(take(pool.path()), None);
+        assert_eq!(take(&pool.path), None);
     }
 
     #[test]
     fn an_idle_refill_restores_tokens_a_killed_build_kept() {
         let mut pool = Pool::new(2).unwrap();
-        assert!(take(pool.path()).is_some()); // a build took one and was killed
+        assert!(take(&pool.path).is_some()); // a build took one and was killed
         pool.refill();
-        assert!(take(pool.path()).is_some());
-        assert!(take(pool.path()).is_some());
-        assert_eq!(take(pool.path()), None, "refill must not mint extra tokens");
+        assert!(take(&pool.path).is_some());
+        assert!(take(&pool.path).is_some());
+        assert_eq!(take(&pool.path), None, "refill must not mint extra tokens");
     }
 
     #[test]
@@ -225,7 +222,7 @@ mod tests {
         let pool = Pool::new(1).unwrap();
         assert_eq!(
             pool.makeflags(),
-            format!("-j --jobserver-auth=fifo:{}", pool.path().display())
+            format!("-j --jobserver-auth=fifo:{}", pool.path.display())
         );
     }
 }

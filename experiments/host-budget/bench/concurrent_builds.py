@@ -9,8 +9,8 @@ Scenarios:
   own warm checkout (touch, build one crate, pause) until the cold builds finish. The
   question is the small-job latency over the whole run and what it costs the big builds.
 
-Arms: no daemon; reserved CPU slots (strict FIFO); slots with bounded backfill; one
-host jobserver. Peak RSS and the peak number of running rustc processes are sampled
+Arms: no daemon; reserved CPU slots only; slots for big builds plus a small jobserver
+pool for small work (the default, 2/4/8 tokens); one host jobserver for everything. Peak RSS and the peak number of running rustc processes are sampled
 every 0.2 s over the benchmark's own process tree plus the daemon's lease scopes
 (cgroup isolation runs commands outside this process tree).
 """
@@ -226,13 +226,11 @@ def mixed(args, arm, sock, builds, quick_srcs, small):
 
 ARMS = {
     "free": {"name": "free-for-all", "serve": None},
-    "slots": {"name": "slots fifo", "serve": []},
-    "backfill": {"name": "slots backfill", "serve": ["--max-bypass", "4"]},
-    "jobserver": {"name": "jobserver", "serve": ["--jobserver"]},
-    "split": {"name": "slots + small pool 4", "serve": ["--small-pool", "4"]},
-    "split2": {"name": "slots + small pool 2", "serve": ["--small-pool", "2"]},
-    "split8": {"name": "slots + small pool 8", "serve": ["--small-pool", "8"]},
-    "hybrid": {"name": "jobserver + 2 large", "serve": ["--jobserver", "--max-large", "2"]},
+    "slots": {"name": "slots fifo", "serve": ["--lane", "all=slots"]},
+    "split": {"name": "slots + small pool 4", "serve": []},  # the daemon's default lanes
+    "split2": {"name": "slots + small pool 2", "serve": ["--lane", "big=slots,min-cpu=4", "--lane", "small=pool:2"]},
+    "split8": {"name": "slots + small pool 8", "serve": ["--lane", "big=slots,min-cpu=4", "--lane", "small=pool:8"]},
+    "jobserver": {"name": "jobserver", "serve": ["--lane", "all=pool"]},
 }
 
 

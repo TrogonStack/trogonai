@@ -1,48 +1,22 @@
-# Host budget
+# Host budget benchmark
 
-A standalone experiment in sharing one machine's CPU and memory among concurrent agent commands. A daemon admits work and owns each command's process family; the client keeps the caller's working directory, environment, file creation mask, stdin, stdout and stderr, and exits with the command's status.
+The benchmark rig and results behind
+[ADR#0102](../../docs/adr/0102-one-host-budget-admits-builds-and-agent-commands.md).
+The daemon itself graduated to
+[`trogon-host-budget`](../../rsworkspace/crates/platform/trogon-host-budget/README.md).
 
-```sh
-cargo build --locked --release
-target/release/host-budget serve --cpu 16 --reserve-mb 2048 &             # reserved CPU slots
-target/release/host-budget serve --cpu 16 --jobserver &                    # or: one shared jobserver
-target/release/host-budget serve --cpu 16 --jobserver --max-large 2 &      # or: jobserver, 2 big builds at once
-target/release/host-budget serve --cpu 16 --small-pool 4 &                 # or: slots, plus a 4-token pool for small work
-target/release/host-budget run --cpu 8 --mem-mb 3000 --key pr-2049 -- cargo nextest run
-target/release/host-budget status
-target/release/host-budget release --force 7                               # a lease kept after uncertain cleanup
-target/release/host-budget gc --root ~/work --max-total-gb 200
-```
-
-## Admission
-
-- **CPU, two modes.** With reserved slots, a lease holds `--cpu` slots and the command gets `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS` and `MAKEFLAGS=-jN`. With `--jobserver`, the daemon runs one GNU make 4.4 `fifo:` jobserver with `--cpu` tokens and commands get `CARGO_MAKEFLAGS`; Cargo, rustc and build scripts take a token per extra job, so idle capacity flows to whoever needs it. Each lease costs one slot in that mode (its implicit job, held out of the pool by the daemon), so leases never outnumber tokens. When no lease runs the pool is refilled to exactly `--cpu` tokens, restoring any that a killed build took with it. `NEXTEST_TEST_THREADS` stays per lease: nextest does not use the jobserver.
-- **Large-lease cap.** `--max-large N` lets at most N leases asking for `--large-cpu` (default 4) or more CPUs run at once. A request held back only by this cap waits in its own lane and does not block the queue, so smaller work starts past it; large requests keep their order. With `--jobserver` this is the hybrid: big builds run in waves, quick jobs start at once.
-- **Small pool.** `--small-pool N` keeps reserved slots for leases asking for `--large-cpu` or more CPUs and puts smaller leases in their own lane: one shared jobserver of N tokens on top of `--cpu`, each lease costing one token. Each lane keeps its own FIFO head, so a waiting big build never holds back a small job. Small work can overcommit the host by up to N jobs. `--jobserver` is the same mechanism with every lease in the pool and the pool sized to `--cpu`.
-- **Memory.** A request must fit the declared budget, and OS-reported free memory less the reserve. Each running lease holds `declared − measured use` (cgroup `memory.current`, else its process group's RSS), so a build that has not ramped up yet keeps its claim however many samples pass. On Linux the queue also holds while PSI memory `some avg10` exceeds `--max-memory-pressure` (10%). An idle host always admits its head, so the queue cannot stall forever.
-- **Order.** FIFO. `--max-bypass N` allows bounded backfill: when the head does not fit, later work that fits may start, at most N times per head.
-- **Work keys** are unique across queued and running leases; a duplicate exits 75.
-
-## Process ownership
-
-- **Linux, `cgroup` (default when `systemd-run --user` works).** The command runs in its own systemd user scope. `cgroup.kill` stops every descendant, including ones that `setsid`, and the budget returns once `cgroup.events` reports `populated 0`. No `/proc` lookups, so it works on hosts that mount `/proc` with `hidepid`. `--memory-high` sets each scope's `memory.high` to its declared memory (off by default: an underestimate would slow the build rather than be noticed). Peak memory comes from `memory.peak`.
-- **Linux, `supervisor`.** The repository's command supervisor holds the root before it executes and reports `family_absent`. It verifies the held child through `/proc`, so under `hidepid` it needs a private procfs (`unshare --user --map-current-user --pid --fork --mount-proc`).
-- **macOS, `process-group`.** The daemon owns the command's process group; descendants that start their own session escape.
-- If cleanup cannot be confirmed the lease stays reserved, shows `"retained": true` in `status`, and `release --force` frees it. Lease state lives in memory only.
-
-## Target GC
-
-GC plans from a status snapshot, then takes an exclusive lock on each target's owner before deleting it; queued and running leases hold a shared lock on theirs. One rule decides the owner of a build and of a target dir: the Git checkout root, else the highest ancestor with a `Cargo.toml` (a member builds into its workspace's target), else the directory itself. A build therefore never locks `$HOME` or `/`. `--apply` deletes; only Cargo-marked `target/` dirs are candidates. The free-space goal uses the first root's filesystem.
-
-## Verification
+Rounds 1–8 below ran the experiment's own build, before it graduated. Its modes map
+onto the crate's lanes as follows: "16 slots" is `--lane all=slots`, "slots + small
+pool N" is `--lane big=slots,min-cpu=4 --lane small=pool:N` (N = 4 is the default),
+and "jobserver" is `--lane all=pool`. The crate no longer has the hybrid
+(`--jobserver --max-large 2`) or backfill (`--max-bypass`), which the ADR rejected.
 
 ```sh
-cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && cargo fmt --check
+bash bench/linux-check.sh omarchy1-r9                  # Linux: crate tests on both backends, then the benchmarks
+ARMS="slots split" SCENARIOS=mixed REPEAT=3 bash bench/linux-check.sh omarchy1-r9
+SCENARIOS= bash bench/linux-check.sh check             # tests only
 python3 -B bench/test_concurrent_builds.py
-bash bench/linux-check.sh omarchy1-r3     # Linux: both backends, then both benchmarks
 ```
-
-macOS: 33 unit and 9 end-to-end tests. Linux (omarchy1, release, round 7): 33 and 12 on cgroup scopes, and again with `HOSTBUDGET_TEST_ISOLATION=supervisor` inside `unshare`. Six mutation checks, each undoing one change, fail the matching test: lease memory held until used, a build not locking its parents, backfill, the PSI gate, one jobserver slot per lease, and the idle pool refill.
 
 ## Benchmark
 

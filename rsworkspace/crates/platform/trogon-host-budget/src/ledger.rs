@@ -1,14 +1,15 @@
 //! The host's budget, with no I/O: who holds what, who waits, and who goes next.
 //!
-//! Admission is FIFO with bounded backfill: when the head of the queue does not fit, a
-//! later request that fits now may start, but only `max_bypass` times per head, so a
-//! large build cannot starve behind a stream of small checks (EASY-style backfill
-//! without runtime estimates; the bypass count stands in for the reservation).
+//! CPU is split into lanes ([`Lane`]). Each lane keeps its own first-in, first-out
+//! queue, so a full lane never holds up another: a waiting big build cannot delay a
+//! small check. Memory is one budget for the whole host.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use crate::lane::{self, Lane};
 
 pub type LeaseId = u64;
 
@@ -36,103 +37,65 @@ pub struct HostSignal {
     pub pressured: bool,
 }
 
+/// A lane's load right now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaneUse {
+    /// Slots reserved, or tokens charged (one per lease).
+    pub used: u32,
+    pub running: u32,
+}
+
 #[derive(Debug)]
 struct Waiting {
     id: LeaseId,
     req: Request,
-    bypassed: u32,
 }
 
 #[derive(Debug)]
 pub struct Ledger {
-    cpu_total: u32,
+    /// Highest `min_cpu` first, so the first lane that takes a request is its lane.
+    lanes: Vec<Lane>,
     mem_total_mb: u64,
     reserve_mb: u64,
-    max_bypass: u32,
-    /// At most this many leases asking for `large_cpu` or more run at once. A request
-    /// held back only by this cap does not block the queue: smaller work goes past it.
-    max_large: Option<(u32, u32)>,
-    /// `(tokens, large_cpu)`: leases asking for fewer than `large_cpu` CPUs share a
-    /// jobserver of `tokens`, one slot each, on top of `cpu_total`; larger leases reserve
-    /// slots from `cpu_total`. Small work never waits for big builds to finish. With
-    /// `large_cpu = u32::MAX` every lease shares the jobserver (one slot each, so running
-    /// leases never outnumber its tokens).
-    small_pool: Option<(u32, u32)>,
     next_id: LeaseId,
     leases: BTreeMap<LeaseId, Request>,
     queue: VecDeque<Waiting>,
 }
 
 impl Ledger {
-    pub fn new(cpu_total: u32, mem_total_mb: u64, reserve_mb: u64) -> Self {
-        Self {
-            cpu_total,
+    pub fn new(lanes: Vec<Lane>, mem_total_mb: u64, reserve_mb: u64) -> Result<Self, String> {
+        Ok(Self {
+            lanes: lane::validate(lanes)?,
             mem_total_mb,
             reserve_mb,
-            max_bypass: 0,
-            max_large: None,
-            small_pool: None,
             next_id: 1,
             leases: BTreeMap::new(),
             queue: VecDeque::new(),
-        }
-    }
-
-    pub fn with_max_bypass(mut self, n: u32) -> Self {
-        self.max_bypass = n;
-        self
-    }
-
-    /// `Some((n, large_cpu))` caps concurrent leases asking for at least `large_cpu` CPUs at `n`.
-    pub fn with_max_large(mut self, cap: Option<(u32, u32)>) -> Self {
-        self.max_large = cap;
-        self
-    }
-
-    /// `Some((tokens, large_cpu))` gives smaller leases their own jobserver lane.
-    pub fn with_small_pool(mut self, lane: Option<(u32, u32)>) -> Self {
-        self.small_pool = lane;
-        self
-    }
-
-    fn in_small_lane(&self, req: &Request) -> bool {
-        self.small_pool.is_some_and(|(_, large)| req.cpu < large)
-    }
-
-    /// The lease draws CPU from a jobserver rather than reserved slots.
-    pub fn pooled(&self, req: &Request) -> bool {
-        self.in_small_lane(req)
-    }
-
-    /// CPU `req`'s lane holds now, and the lane's size.
-    fn lane(&self, req: &Request) -> (u32, u32) {
-        let small = self.in_small_lane(req);
-        let used = self
-            .leases
-            .values()
-            .filter(|r| self.in_small_lane(r) == small)
-            .map(|r| self.cost(r))
-            .sum();
-        let size = match self.small_pool {
-            Some((tokens, _)) if small => tokens,
-            _ => self.cpu_total,
-        };
-        (used, size)
-    }
-
-    /// `req` is large and the large-lease cap is already reached.
-    fn capped(&self, req: &Request) -> bool {
-        self.max_large.is_some_and(|(n, large)| {
-            req.cpu >= large && self.leases.values().filter(|r| r.cpu >= large).count() as u32 >= n
         })
     }
 
-    fn cost(&self, req: &Request) -> u32 {
-        if self.pooled(req) { 1 } else { req.cpu }
+    pub fn lanes(&self) -> &[Lane] {
+        &self.lanes
     }
 
-    pub fn cpu_total(&self) -> u32 {
-        self.cpu_total
+    /// Index into [`Ledger::lanes`] of the lane that serves `req`.
+    pub fn lane_of(&self, req: &Request) -> usize {
+        let cpu = req.cpu.max(1);
+        // `validate` guarantees the last lane takes 1 cpu, so the fallback is never used.
+        self.lanes
+            .iter()
+            .position(|l| l.min_cpu <= cpu)
+            .unwrap_or(self.lanes.len().saturating_sub(1))
+    }
+
+    pub fn lane_use(&self, lane: usize) -> LaneUse {
+        self.leases
+            .values()
+            .filter(|r| self.lane_of(r) == lane)
+            .fold(LaneUse::default(), |u, r| LaneUse {
+                used: u.used + self.lanes[lane].cost(r.cpu),
+                running: u.running + 1,
+            })
     }
 
     pub fn mem_total_mb(&self) -> u64 {
@@ -155,20 +118,24 @@ impl Ledger {
         self.queue.iter().map(|w| (w.id, &w.req))
     }
 
-    pub fn used(&self) -> (u32, u64) {
-        self.leases
-            .values()
-            .fold((0, 0), |(c, m), r| (c + self.cost(r), m + r.mem_mb))
+    pub fn mem_used_mb(&self) -> u64 {
+        self.leases.values().map(|r| r.mem_mb).sum()
     }
 
     /// Queues `req`; the caller runs [`Ledger::pump`] to grant it, so there is one grant path.
     pub fn submit(&mut self, mut req: Request) -> Admit {
         req.cpu = req.cpu.max(1);
-        let cpu_too_big = self.cost(&req) > self.lane(&req).1;
-        if cpu_too_big || req.mem_mb > self.mem_total_mb {
+        let lane = &self.lanes[self.lane_of(&req)];
+        if lane.cost(req.cpu) > lane.size {
             return Admit::Refused(format!(
-                "asks for {} cpu / {} MB but the host budget is {} cpu / {} MB",
-                req.cpu, req.mem_mb, self.cpu_total, self.mem_total_mb
+                "asks for {} cpu but lane {} has {} slots",
+                req.cpu, lane.name, lane.size
+            ));
+        }
+        if req.mem_mb > self.mem_total_mb {
+            return Admit::Refused(format!(
+                "asks for {} MB but the host budget is {} MB",
+                req.mem_mb, self.mem_total_mb
             ));
         }
         if let Some(key) = &req.key {
@@ -186,7 +153,7 @@ impl Ledger {
         }
         let id = self.next_id;
         self.next_id += 1;
-        self.queue.push_back(Waiting { id, req, bypassed: 0 });
+        self.queue.push_back(Waiting { id, req });
         Admit::Queued {
             id,
             position: self.queue.len(),
@@ -202,40 +169,20 @@ impl Ledger {
         })
     }
 
-    /// Grants the head while it fits, then backfills behind a blocked head.
+    /// Grants each lane's head while it fits. Nothing passes the head of its own lane.
     pub fn pump(&mut self, host: HostSignal) -> Vec<LeaseId> {
         let mut granted = Vec::new();
         // Memory the OS reported free has not yet been touched by leases granted in this pass.
         let mut avail = host.available_mb;
         loop {
-            // Each lane (small pool, reserved slots) keeps its own FIFO head, so one lane
-            // being full never holds up the other. Work held back only by the large-lease
-            // cap is skipped: it waits in order for the cap, not in front of others.
-            let mut heads = Vec::new();
-            for i in 0..self.queue.len() {
-                let req = &self.queue[i].req;
-                let lane = self.in_small_lane(req);
-                if !self.capped(req) && !heads.iter().any(|&(_, l)| l == lane) {
-                    heads.push((i, lane));
-                }
-            }
-            let Some(&(h, _)) = heads.first() else { break };
-            let pick = heads
-                .iter()
-                .map(|&(i, _)| i)
-                .find(|&i| self.fits(&self.queue[i].req, avail, host.pressured))
-                .or_else(|| {
-                    (self.queue[h].bypassed < self.max_bypass)
-                        .then(|| {
-                            (h + 1..self.queue.len()).find(|&i| self.fits(&self.queue[i].req, avail, host.pressured))
-                        })
-                        .flatten()
-                });
-            let Some(at) = pick else { break };
-            if !heads.iter().any(|&(i, _)| i == at) {
-                self.queue[h].bypassed += 1;
-            }
-            let Some(w) = self.queue.remove(at) else { break };
+            let mut seen = vec![false; self.lanes.len()];
+            let pick = (0..self.queue.len()).find(|&i| {
+                let lane = self.lane_of(&self.queue[i].req);
+                !std::mem::replace(&mut seen[lane], true) && self.fits(&self.queue[i].req, avail, host.pressured)
+            });
+            let Some(w) = pick.and_then(|at| self.queue.remove(at)) else {
+                break;
+            };
             avail = avail.map(|a| a.saturating_sub(w.req.mem_mb));
             self.leases.insert(w.id, w.req);
             granted.push(w.id);
@@ -244,10 +191,11 @@ impl Ledger {
     }
 
     fn fits(&self, req: &Request, available_mb: Option<u64>, pressured: bool) -> bool {
-        let mem = self.used().1;
-        let (lane_used, lane_size) = self.lane(req);
-        let cpu_ok = lane_used + self.cost(req) <= lane_size;
-        let declared = cpu_ok && !self.capped(req) && mem + req.mem_mb <= self.mem_total_mb;
+        let index = self.lane_of(req);
+        let lane = &self.lanes[index];
+        let now = self.lane_use(index);
+        let cpu_ok = now.used + lane.cost(req.cpu) <= lane.size && lane.max_running.is_none_or(|m| now.running < m);
+        let declared = cpu_ok && self.mem_used_mb() + req.mem_mb <= self.mem_total_mb;
         // With nothing running, waiting on the OS can only wait forever, so admit anyway.
         let real = self.leases.is_empty()
             || (!pressured && available_mb.is_none_or(|a| a.saturating_sub(self.reserve_mb) >= req.mem_mb));
@@ -258,6 +206,7 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lane::{LaneKind, lane};
 
     fn req(cpu: u32, mem_mb: u64) -> Request {
         Request {
@@ -274,6 +223,10 @@ mod tests {
             key: Some(key.into()),
             ..req(1, 0)
         }
+    }
+
+    fn slots(cpu: u32, mem_mb: u64, reserve_mb: u64) -> Ledger {
+        Ledger::new(vec![lane(&format!("slots=slots:{cpu}"))], mem_mb, reserve_mb).unwrap()
     }
 
     fn free(mb: u64) -> HostSignal {
@@ -299,7 +252,7 @@ mod tests {
 
     #[test]
     fn grants_until_cpu_is_spent_then_queues() {
-        let mut l = Ledger::new(4, 1000, 0);
+        let mut l = slots(4, 1000, 0);
         assert!(admit(&mut l, req(2, 0), ANY));
         assert!(admit(&mut l, req(2, 0), ANY));
         assert!(!admit(&mut l, req(2, 0), ANY));
@@ -309,14 +262,14 @@ mod tests {
 
     #[test]
     fn declared_memory_is_a_budget_too() {
-        let mut l = Ledger::new(16, 1000, 0);
+        let mut l = slots(16, 1000, 0);
         assert!(admit(&mut l, req(1, 800), ANY));
         assert!(!admit(&mut l, req(1, 300), ANY));
     }
 
     #[test]
-    fn strict_fifo_without_backfill() {
-        let mut l = Ledger::new(4, 1000, 0);
+    fn strict_fifo_within_a_lane() {
+        let mut l = slots(4, 1000, 0);
         admit(&mut l, req(3, 0), ANY);
         assert!(!admit(&mut l, req(4, 0), ANY));
         // Fits right now, but the 4-cpu request is ahead of it.
@@ -328,22 +281,8 @@ mod tests {
     }
 
     #[test]
-    fn backfill_lets_small_work_past_a_blocked_head_a_bounded_number_of_times() {
-        let mut l = Ledger::new(4, 1000, 0).with_max_bypass(2);
-        admit(&mut l, req(3, 0), ANY); // 1 runs
-        assert!(!admit(&mut l, req(4, 0), ANY)); // 2 head, blocked
-        assert!(admit(&mut l, req(1, 0), ANY)); // 3 backfills (bypass 1)
-        l.release(3);
-        assert!(admit(&mut l, req(1, 0), ANY)); // 4 backfills (bypass 2)
-        l.release(4);
-        assert!(!admit(&mut l, req(1, 0), ANY), "head was bypassed enough");
-        l.release(1);
-        assert_eq!(l.pump(ANY), vec![2]);
-    }
-
-    #[test]
     fn real_memory_pressure_holds_the_queue() {
-        let mut l = Ledger::new(16, 100_000, 1000);
+        let mut l = slots(16, 100_000, 1000);
         assert!(admit(&mut l, req(1, 2000), free(10_000)));
         // The OS says 2.5 GB free, 1 GB is reserve: a 2 GB job waits.
         assert!(!admit(&mut l, req(1, 2000), free(2500)));
@@ -357,7 +296,7 @@ mod tests {
             available_mb: Some(100_000),
             pressured: true,
         };
-        let mut l = Ledger::new(16, 100_000, 0);
+        let mut l = slots(16, 100_000, 0);
         assert!(admit(&mut l, req(1, 0), pressured), "idle host must make progress");
         assert!(!admit(&mut l, req(1, 0), pressured));
         assert_eq!(l.pump(free(100_000)), vec![2]);
@@ -365,7 +304,7 @@ mod tests {
 
     #[test]
     fn one_pump_does_not_spend_the_same_free_memory_twice() {
-        let mut l = Ledger::new(24, 100_000, 0);
+        let mut l = slots(24, 100_000, 0);
         admit(&mut l, req(8, 0), ANY);
         admit(&mut l, req(16, 0), ANY);
         assert!(!admit(&mut l, req(8, 3000), ANY));
@@ -376,8 +315,8 @@ mod tests {
     }
 
     #[test]
-    fn jobserver_mode_charges_one_slot_per_lease() {
-        let mut l = Ledger::new(4, 10_000, 0).with_small_pool(Some((4, u32::MAX)));
+    fn a_pool_lane_charges_one_token_per_lease() {
+        let mut l = Ledger::new(vec![lane("all=pool:4")], 10_000, 0).unwrap();
         for _ in 0..4 {
             assert!(admit(&mut l, req(8, 1000), ANY), "cpu is the pool's to share");
         }
@@ -385,58 +324,63 @@ mod tests {
     }
 
     #[test]
-    fn large_cap_runs_big_builds_in_waves_while_small_work_starts() {
-        let mut l = Ledger::new(16, 100_000, 0)
-            .with_small_pool(Some((16, u32::MAX)))
-            .with_max_large(Some((2, 4)));
-        assert!(admit(&mut l, req(8, 1000), ANY));
-        assert!(admit(&mut l, req(8, 1000), ANY));
-        assert!(!admit(&mut l, req(8, 1000), ANY), "third large waits");
-        assert!(!admit(&mut l, req(8, 1000), ANY));
-        assert!(admit(&mut l, req(2, 500), ANY), "small work is not stuck behind it");
-        l.release(1);
-        assert_eq!(l.pump(ANY), vec![3], "larges keep their order");
-    }
-
-    #[test]
-    fn backfill_cannot_start_a_large_lease_past_the_cap() {
-        let mut l = Ledger::new(4, 100_000, 0)
-            .with_max_bypass(4)
-            .with_max_large(Some((1, 2)));
-        assert!(admit(&mut l, req(2, 0), ANY));
-        assert!(!admit(&mut l, req(3, 0), ANY), "head: too big for the slots left");
-        assert!(!admit(&mut l, req(2, 0), ANY), "fits the slots, but the cap is full");
-        assert!(admit(&mut l, req(1, 0), ANY), "small work still backfills");
-    }
-
-    #[test]
-    fn small_pool_lets_small_work_start_beside_full_slots() {
-        let mut l = Ledger::new(16, 100_000, 0).with_small_pool(Some((2, 4)));
+    fn small_work_starts_beside_big_builds_holding_every_slot() {
+        let mut l = Ledger::new(vec![lane("big=slots:16,min-cpu=4"), lane("small=pool:2")], 100_000, 0).unwrap();
         assert!(admit(&mut l, req(8, 1000), ANY));
         assert!(admit(&mut l, req(8, 1000), ANY));
         assert!(!admit(&mut l, req(8, 1000), ANY), "big builds hold slots");
-        assert!(l.pooled(&req(2, 0)) && !l.pooled(&req(8, 0)));
+        let kind = |cpu| l.lanes()[l.lane_of(&req(cpu, 0))].kind;
+        assert_eq!((kind(2), kind(8)), (LaneKind::Pool, LaneKind::Slots));
         assert!(admit(&mut l, req(2, 500), ANY), "small work has its own lane");
         assert!(admit(&mut l, req(3, 500), ANY));
         assert!(!admit(&mut l, req(1, 0), ANY), "the small lane is full too");
+        l.release(1);
+        assert_eq!(l.pump(ANY), vec![3], "big builds keep their order");
+    }
+
+    #[test]
+    fn a_lane_cap_holds_its_own_work_and_nobody_else() {
+        let lanes = vec![lane("big=slots:32,min-cpu=4,max=2"), lane("small=pool:4")];
+        let mut l = Ledger::new(lanes, 100_000, 0).unwrap();
+        assert!(admit(&mut l, req(8, 0), ANY));
+        assert!(admit(&mut l, req(8, 0), ANY));
+        assert!(!admit(&mut l, req(8, 0), ANY), "slots are free but the cap is reached");
+        assert!(admit(&mut l, req(2, 0), ANY), "the small lane is not held up");
+        l.release(2);
+        assert_eq!(l.pump(ANY), vec![3]);
+    }
+
+    #[test]
+    fn a_request_goes_to_the_highest_threshold_that_takes_it() {
+        let lanes = vec![
+            lane("huge=slots,min-cpu=12"),
+            lane("big=slots,min-cpu=4"),
+            lane("small=pool:4"),
+        ];
+        let l = Ledger::new(lanes, 1000, 0).unwrap();
+        let name = |cpu| l.lanes()[l.lane_of(&req(cpu, 0))].name.clone();
+        assert_eq!(
+            [name(0), name(3), name(4), name(11), name(16)],
+            ["small", "small", "big", "big", "huge"]
+        );
     }
 
     #[test]
     fn empty_host_admits_even_under_os_pressure() {
-        let mut l = Ledger::new(4, 10_000, 1000);
+        let mut l = slots(4, 10_000, 1000);
         assert!(admit(&mut l, req(1, 4000), free(100)));
     }
 
     #[test]
     fn oversized_request_is_refused_not_queued_forever() {
-        let mut l = Ledger::new(4, 1000, 0);
+        let mut l = slots(4, 1000, 0);
         assert!(matches!(l.submit(req(5, 0)), Admit::Refused(_)));
         assert!(matches!(l.submit(req(1, 1001)), Admit::Refused(_)));
     }
 
     #[test]
     fn duplicate_key_is_refused_while_held_or_queued() {
-        let mut l = Ledger::new(1, 1000, 0);
+        let mut l = slots(1, 1000, 0);
         assert!(admit(&mut l, keyed("pr-1"), ANY));
         assert!(matches!(l.submit(keyed("pr-1")), Admit::Refused(m) if m.contains("lease 1")));
         assert!(!admit(&mut l, keyed("pr-2"), ANY));
@@ -448,7 +392,7 @@ mod tests {
 
     #[test]
     fn releasing_a_queued_request_unblocks_those_behind_it() {
-        let mut l = Ledger::new(2, 1000, 0);
+        let mut l = slots(2, 1000, 0);
         admit(&mut l, req(1, 0), ANY);
         admit(&mut l, req(2, 0), ANY); // queued head
         admit(&mut l, req(1, 0), ANY); // behind it
@@ -459,8 +403,8 @@ mod tests {
 
     #[test]
     fn zero_cpu_counts_as_one() {
-        let mut l = Ledger::new(1, 1000, 0);
+        let mut l = slots(1, 1000, 0);
         admit(&mut l, req(0, 0), ANY);
-        assert_eq!(l.used().0, 1);
+        assert_eq!(l.lane_use(0), LaneUse { used: 1, running: 1 });
     }
 }

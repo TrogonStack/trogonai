@@ -9,7 +9,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
-use crate::ledger::{LeaseId, Request};
+use crate::lane::Lane;
+use crate::ledger::{LaneUse, LeaseId, Request};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -57,15 +58,23 @@ pub enum ServerMsg {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Status {
-    pub cpu_total: u32,
+    pub lanes: Vec<LaneView>,
     pub mem_total_mb: u64,
-    pub cpu_used: u32,
     pub mem_used_mb: u64,
     pub available_mb: Option<u64>,
     pub memory_pressure_avg10: Option<f64>,
-    pub jobserver_free_tokens: Option<u32>,
     pub leases: Vec<LeaseView>,
     pub queued: Vec<LeaseView>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct LaneView {
+    #[serde(flatten)]
+    pub lane: Lane,
+    #[serde(flatten)]
+    pub usage: LaneUse,
+    /// Tokens sitting in a pool lane's jobserver (Linux only).
+    pub free_tokens: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

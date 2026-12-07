@@ -13,26 +13,21 @@ use tokio::sync::oneshot;
 
 use crate::host::{self, MemorySource, PressureSource, ProcessTable};
 use crate::jobserver::Pool;
+use crate::lane::{Lane, LaneKind};
 use crate::ledger::{Admit, HostSignal, LeaseId, Ledger, Request};
 use crate::lifecycle::Isolation;
-use crate::protocol::{self, ClientMsg, LeaseView, ServerMsg, Status};
+use crate::protocol::{self, ClientMsg, LaneView, LeaseView, ServerMsg, Status};
 
 pub struct Config {
     pub socket: PathBuf,
-    pub cpu: u32,
+    /// The CPU lanes; [`crate::lane::DEFAULT_LANES`] is the usual split.
+    pub lanes: Vec<Lane>,
     pub mem_mb: u64,
     pub reserve_mb: u64,
     pub memory: MemorySource,
     pub pressure: PressureSource,
     /// Hold the queue while PSI memory `some avg10` is above this percentage.
     pub max_memory_pressure: f64,
-    /// How many times later requests may start ahead of a blocked queue head.
-    pub max_bypass: u32,
-    /// (n, large_cpu): at most n leases asking for large_cpu or more run at once.
-    pub max_large: Option<(u32, u32)>,
-    /// (tokens, large_cpu): leases below large_cpu share a jobserver of this many tokens;
-    /// large_cpu = u32::MAX puts every lease on it.
-    pub small_pool: Option<(u32, u32)>,
     pub isolation: Isolation,
     /// Linux cgroup leases: set `memory.high` to the declared memory.
     pub memory_high: bool,
@@ -61,7 +56,8 @@ struct State {
     available_mb: Option<u64>,
     pressure: Option<f64>,
     max_pressure: f64,
-    pool: Option<Pool>,
+    /// One jobserver per pool lane, indexed like [`Ledger::lanes`].
+    pools: Vec<Option<Pool>>,
     isolation: Isolation,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     memory_high: bool,
@@ -114,9 +110,7 @@ impl State {
         let t = now();
         let granted = self.ledger.pump(self.signal());
         for id in granted {
-            if self.pooled(id)
-                && let Some(pool) = self.pool.as_mut()
-            {
+            if let Some(pool) = self.pool_of(id) {
                 pool.lease_started();
             }
             if let Some(tr) = self.track.get_mut(&id) {
@@ -128,34 +122,33 @@ impl State {
         }
     }
 
-    fn pooled(&self, id: LeaseId) -> bool {
-        self.ledger.get(id).is_some_and(|r| self.ledger.pooled(r))
+    /// The jobserver of the lane lease `id` runs in, when that lane is a pool.
+    fn pool_of(&mut self, id: LeaseId) -> Option<&mut Pool> {
+        let lane = self.ledger.lane_of(self.ledger.get(id)?);
+        self.pools.get_mut(lane)?.as_mut()
     }
 
     /// Return the reservation after cleanup or a canceled acquisition.
     fn release(&mut self, id: LeaseId, clean: bool) {
-        let pooled = self.pooled(id);
+        if self.ledger.is_leased(id)
+            && let Some(pool) = self.pool_of(id)
+        {
+            pool.lease_ended();
+        }
         let request = self.ledger.release(id);
-        if let Some(tr) = self.track.remove(&id) {
-            if tr.granted_at.is_some()
-                && pooled
-                && let Some(pool) = self.pool.as_mut()
-            {
-                pool.lease_ended();
-            }
-            if let (Some(log), Some(request)) = (self.log.as_mut(), request.as_ref()) {
-                let line = LogLine {
-                    lease: id,
-                    request,
-                    queued_at: tr.queued_at,
-                    granted_at: tr.granted_at,
-                    released_at: now(),
-                    peak_rss_mb: tr.peak_rss_mb,
-                    clean,
-                };
-                let _ =
-                    serde_json::to_writer(&mut *log, &line).and_then(|_| writeln!(log).map_err(serde_json::Error::io));
-            }
+        if let Some(tr) = self.track.remove(&id)
+            && let (Some(log), Some(request)) = (self.log.as_mut(), request.as_ref())
+        {
+            let line = LogLine {
+                lease: id,
+                request,
+                queued_at: tr.queued_at,
+                granted_at: tr.granted_at,
+                released_at: now(),
+                peak_rss_mb: tr.peak_rss_mb,
+                clean,
+            };
+            let _ = serde_json::to_writer(&mut *log, &line).and_then(|_| writeln!(log).map_err(serde_json::Error::io));
         }
         self.pump();
     }
@@ -172,15 +165,23 @@ impl State {
                 retained: tr.is_some_and(|t| t.retained),
             }
         };
-        let (cpu_used, mem_used_mb) = self.ledger.used();
+        let lanes = self
+            .ledger
+            .lanes()
+            .iter()
+            .enumerate()
+            .map(|(i, lane)| LaneView {
+                lane: lane.clone(),
+                usage: self.ledger.lane_use(i),
+                free_tokens: self.pools.get(i).and_then(Option::as_ref).and_then(Pool::free),
+            })
+            .collect();
         Status {
-            cpu_total: self.ledger.cpu_total(),
+            lanes,
             mem_total_mb: self.ledger.mem_total_mb(),
-            cpu_used,
-            mem_used_mb,
+            mem_used_mb: self.ledger.mem_used_mb(),
             available_mb: self.available_mb,
             memory_pressure_avg10: self.pressure,
-            jobserver_free_tokens: self.pool.as_ref().and_then(Pool::free),
             leases: self.ledger.leases().map(view).collect(),
             queued: self.ledger.queued().map(view).collect(),
         }
@@ -257,6 +258,13 @@ impl Drop for Lease {
 }
 
 pub async fn serve(cfg: Config) -> anyhow::Result<()> {
+    // A bad lane set fails before the socket exists, so it leaves nothing behind.
+    let ledger = Ledger::new(cfg.lanes, cfg.mem_mb, cfg.reserve_mb).map_err(anyhow::Error::msg)?;
+    let pools = ledger
+        .lanes()
+        .iter()
+        .map(|l| (l.kind == LaneKind::Pool).then(|| Pool::new(l.size)).transpose())
+        .collect::<anyhow::Result<Vec<_>>>()?;
     if cfg.socket.exists() {
         if UnixStream::connect(&cfg.socket).await.is_ok() {
             anyhow::bail!("a daemon is already listening on {}", cfg.socket.display());
@@ -269,28 +277,12 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
         .as_ref()
         .map(|p| std::fs::OpenOptions::new().create(true).append(true).open(p))
         .transpose()?;
-    let pool = cfg.small_pool.map(|(tokens, _)| Pool::new(tokens)).transpose()?;
-    let ledger = Ledger::new(cfg.cpu, cfg.mem_mb, cfg.reserve_mb)
-        .with_max_bypass(cfg.max_bypass)
-        .with_small_pool(cfg.small_pool)
-        .with_max_large(cfg.max_large);
+    let lanes: Vec<String> = ledger.lanes().iter().map(ToString::to_string).collect();
     eprintln!(
-        "host-budget: {} cpu ({}), {} MB, reserve {} MB, bypass {}, large cap {:?}, {:?} isolation, on {}",
-        cfg.cpu,
-        match &pool {
-            Some(p) => match cfg.small_pool.unwrap_or_default() {
-                (tokens, u32::MAX) => format!("{tokens}-token jobserver at {}", p.path().display()),
-                (tokens, large) => format!(
-                    "reserved slots from {large} cpu, below that a {tokens}-token jobserver at {}",
-                    p.path().display()
-                ),
-            },
-            None => "reserved slots".into(),
-        },
+        "host-budget: lanes {}, {} MB, reserve {} MB, {:?} isolation, on {}",
+        lanes.join(" "),
         cfg.mem_mb,
         cfg.reserve_mb,
-        cfg.max_bypass,
-        cfg.max_large,
         cfg.isolation,
         cfg.socket.display()
     );
@@ -300,7 +292,7 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
         available_mb: cfg.memory.available_mb(),
         pressure: cfg.pressure.memory_some_avg10(),
         max_pressure: cfg.max_memory_pressure,
-        pool,
+        pools,
         isolation: cfg.isolation,
         memory_high: cfg.memory_high,
         log,
@@ -359,9 +351,10 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
                 tr.peak_rss_mb = tr.peak_rss_mb.max(mb);
             }
         }
-        let idle = !st.ledger.leases().any(|(_, r)| st.ledger.pooled(r));
-        if let Some(pool) = st.pool.as_mut() {
-            if idle {
+        let State { ledger, pools, .. } = &mut *st;
+        for (i, pool) in pools.iter_mut().enumerate() {
+            let Some(pool) = pool else { continue };
+            if ledger.lane_use(i).running == 0 {
                 // Tokens held by a build that was killed never come back on their own.
                 pool.refill();
             }
@@ -406,7 +399,7 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
     let (tx, rx) = oneshot::channel();
     let admitted = {
         let mut st = lock(&state);
-        let pooled = st.ledger.pooled(&req);
+        let lane = st.ledger.lane_of(&req);
         match st.ledger.submit(req) {
             Admit::Refused(reason) => Err(reason),
             Admit::Queued { id, position } => {
@@ -420,7 +413,7 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
                     },
                 );
                 st.pump();
-                let jobserver = st.pool.as_ref().filter(|_| pooled).map(Pool::makeflags);
+                let jobserver = st.pools.get(lane).and_then(Option::as_ref).map(Pool::makeflags);
                 Ok((id, position, st.ledger.is_leased(id), jobserver))
             }
         }
@@ -485,12 +478,12 @@ mod tests {
 
     fn state(cpu: u32) -> Shared {
         Arc::new(Mutex::new(State {
-            ledger: Ledger::new(cpu, 32_000, 0),
+            ledger: Ledger::new(vec![crate::lane::lane(&format!("slots=slots:{cpu}"))], 32_000, 0).unwrap(),
             track: HashMap::new(),
             available_mb: Some(5_000),
             pressure: None,
             max_pressure: 10.0,
-            pool: None,
+            pools: vec![None],
             isolation: Isolation::default(),
             memory_high: false,
             log: None,
@@ -613,7 +606,7 @@ mod tests {
         };
         lease.retain_on_failure();
         drop(lease);
-        assert_eq!(lock(&state).ledger.used().0, 1, "retained lease kept its cpu");
+        assert_eq!(lock(&state).ledger.lane_use(0).used, 1, "retained lease kept its cpu");
 
         let ask = |lease| {
             let state = state.clone();
@@ -629,6 +622,6 @@ mod tests {
         };
         assert!(matches!(ask(7).await, ServerMsg::Refused { .. }));
         assert!(matches!(ask(1).await, ServerMsg::Released));
-        assert_eq!(lock(&state).ledger.used().0, 0);
+        assert_eq!(lock(&state).ledger.lane_use(0).used, 0);
     }
 }
