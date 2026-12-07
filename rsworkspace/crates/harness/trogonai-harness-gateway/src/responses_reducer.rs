@@ -10,6 +10,8 @@ use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_text::{serialized_equal, values_equal};
 use trogonai_harness_types::ModelFailureDiagnostic;
 use trogonai_harness_types::completion::ProviderFailureCause;
+
+use crate::responses_stream::{StreamFailureKind, named_failure_kind};
 use trogonai_harness_types::{
     FinishReason, GenerationId, ProviderCompletion, ProviderReplay, ProviderUsage, ToolCall, ToolCallId, ToolName,
 };
@@ -827,11 +829,13 @@ impl Reducer {
         ));
         self.provider_failure_detail = Some(detail.as_str().to_owned());
         // A provider that is busy or briefly down answers differently when asked
-        // again; every other named failure is about this request.
-        self.provider_failure_cause = match code {
-            "server_error" | "capacity_exceeded" | "overloaded" | "overloaded_error" | "service_unavailable" => None,
-            "rate_limit_exceeded" => Some(ProviderFailureCause::RateLimited),
-            _ => Some(ProviderFailureCause::NonRetryable),
+        // again, so a known busy or server-side code leaves the cause unset and
+        // the runtime retries. Any code `named_failure_kind` does not know is
+        // about this request, so the turn ends.
+        self.provider_failure_cause = match named_failure_kind(code) {
+            Some(StreamFailureKind::RateLimited) => Some(ProviderFailureCause::RateLimited),
+            Some(_) => None,
+            None => Some(ProviderFailureCause::NonRetryable),
         };
     }
 
