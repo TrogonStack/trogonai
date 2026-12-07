@@ -9,10 +9,11 @@ trap 'rm -rf "${work}"' EXIT
 
 render() {
   local case_name="$1"
+  local release_name="$2"
   local values="${chart}/ci/${case_name}-values.yaml"
   local manifest="${work}/${case_name}.yaml"
   helm lint --strict "${chart}" -f "${values}"
-  helm template ci "${chart}" -f "${values}" > "${manifest}"
+  helm template "${release_name}" "${chart}" -f "${values}" > "${manifest}"
   kubeconform -strict -summary "${manifest}"
 
   local tag digest
@@ -38,7 +39,7 @@ render() {
   ' "${manifest}" >/dev/null
 }
 
-render env-from
+render env-from true
 yq --exit-status '
   select(.kind == "Deployment") | .spec |
   (.replicas == 3 and
@@ -47,7 +48,7 @@ yq --exit-status '
    ([.template.spec.volumes[] | select(has("secret"))] | length) == 0)
 ' "${work}/env-from.yaml" >/dev/null
 
-render secret-mount
+render secret-mount ci
 yq --exit-status '
   select(.kind == "Deployment") | (.metadata.name == "gateway-dev" and .spec.replicas == 2)
 ' "${work}/secret-mount.yaml" >/dev/null
