@@ -1,5 +1,5 @@
 use clap::Parser;
-use clap::error::ErrorKind;
+use clap::error::{ContextKind, ErrorKind};
 
 use super::*;
 
@@ -96,6 +96,13 @@ fn credentials_are_required_and_validated() {
 }
 
 #[test]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        error_string_comparison,
+        reason = "the property under test is that the rendered message omits the secret"
+    )
+)]
 fn a_rejected_token_is_not_echoed_in_the_error() -> Result<(), &'static str> {
     let near_miss = "vcp_live_0123456789\u{1}";
 
@@ -111,8 +118,19 @@ fn a_rejected_token_is_not_echoed_in_the_error() -> Result<(), &'static str> {
 
     let error = rejected.err().ok_or("a token with a control character was accepted")?;
     assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    assert!(error.get(ContextKind::InvalidValue).is_none());
+    assert!(
+        error
+            .get(ContextKind::InvalidArg)
+            .is_some_and(|arg| arg.to_string().contains("--token")),
+        "the rejection names the argument"
+    );
+    assert!(
+        error
+            .context()
+            .all(|(_, value)| !value.to_string().contains("vcp_live_0123456789"))
+    );
     let rendered = error.to_string();
     assert!(!rendered.contains("vcp_live_0123456789"), "{rendered}");
-    assert!(rendered.contains("--token"), "{rendered}");
     Ok(())
 }
