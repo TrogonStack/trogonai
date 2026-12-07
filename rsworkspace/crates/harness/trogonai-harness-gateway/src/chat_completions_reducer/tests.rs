@@ -342,6 +342,7 @@ fn an_error_chunk_with_a_server_status_is_retryable_upstream_trouble() {
 fn an_error_chunk_naming_a_busy_provider_is_retryable_unavailability() {
     for code in [
         "capacity_exceeded",
+        "model_backend_error",
         "overloaded",
         "overloaded_error",
         "service_unavailable",
