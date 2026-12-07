@@ -12,6 +12,7 @@ mod constants;
 mod cursor;
 mod dependency_action;
 mod projection;
+mod relationship_graph;
 mod relationship_scope;
 mod schedule_occurrence;
 mod slack_import;
