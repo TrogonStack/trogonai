@@ -20,11 +20,419 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use board_domain::issue_catalog::{Catalog, CatalogKind, Definition};
 use board_domain::{
-    board::{AccessContext, Board, ChannelPath, Permission},
-    issue::{Issue, IssueChange, IssueError, IssueStatus, NewIssue},
+    board::{AccessContext, Board, ChannelPath, Permission, Principal},
+    issue::{FieldValue, Issue, IssueChange, IssueError, IssueStatus, NewIssue},
+    issue_catalog::CatalogEntry,
+    issue_form::Upload,
     thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
 };
 pub(crate) use trogonai_proto::issues::LedgerEvent;
+
+#[derive(Clone, Debug)]
+pub(crate) struct DeletedThread {
+    pub(crate) board: String,
+    pub(crate) channel: ChannelPath,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeletedIssue {
+    pub id: String,
+    pub number: u64,
+    pub revision: u64,
+    pub channel: ChannelPath,
+    pub actor: String,
+    pub principal: Principal,
+    pub deleted_at_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CatalogEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    pub id: String,
+    pub revision: u64,
+    pub entry: Option<CatalogEntry>,
+    pub at_ms: u64,
+}
+
+impl CatalogEvent {
+    fn migrate_issue(&self, issue: &mut Issue, old: Option<&CatalogEntry>) -> Result<(), IssueError> {
+        if let Some(old) = old
+            && board_domain::issue_catalog::migrate(&mut issue.data, old, self.entry.as_ref())?
+        {
+            issue.revision = issue
+                .revision
+                .checked_add(1)
+                .ok_or(IssueError::Invalid("issue revision overflow"))?;
+            issue.updated_at_ms = issue.updated_at_ms.max(self.at_ms);
+        }
+        Ok(())
+    }
+
+    fn apply_def(&self, catalog: &mut Catalog) {
+        catalog.revisions.insert(self.id.clone(), self.revision);
+        match &self.entry {
+            Some(entry) => {
+                catalog.managed.insert(entry.definition.kind());
+                catalog.entries.insert(self.id.clone(), entry.clone());
+            }
+            None => {
+                catalog.entries.remove(&self.id);
+            }
+        }
+    }
+
+    fn apply(&self, book: &mut Book) -> Result<(), IssueError> {
+        let old = book.catalog.entries.get(&self.id);
+        for issue in book.issues.values_mut() {
+            self.migrate_issue(issue, old)?;
+        }
+        self.apply_def(&mut book.catalog);
+        if let Some(actor) = &self.actor {
+            book.suggestions
+                .on_catalog(&book.catalog, &book.issues, actor, self.at_ms);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueLocation {
+    pub board: String,
+    pub id: String,
+    pub number: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferReceipt {
+    pub source: IssueLocation,
+    pub destination: IssueLocation,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Transfer {
+    pub receipt: TransferReceipt,
+    pub home: String,
+    pub home_number: u64,
+    pub channel: ChannelPath,
+    pub(crate) actor: String,
+    pub(crate) key: String,
+    pub(crate) expected: Option<u64>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Transfers {
+    pub(crate) aliases: BTreeMap<u64, String>,
+    pub(crate) moved: BTreeMap<String, Transfer>,
+    pub(crate) receipts: BTreeMap<String, BTreeMap<String, Transfer>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) enum TransferEvent {
+    Suggestion(Box<TransferredSuggestion>),
+    Departed(Transfer),
+    Arrived { transfer: Transfer, issue: Box<Issue> },
+}
+
+impl TransferEvent {
+    fn apply(&self, book: &mut Book) {
+        match self {
+            Self::Suggestion(item) => item.apply(&mut book.suggestions),
+            Self::Departed(t) => {
+                let source = &t.receipt.source;
+                book.suggestions.remove(&source.id);
+                book.issues.remove(&source.id);
+                book.numbers.remove(&source.number);
+                book.transfers.aliases.insert(source.number, source.id.clone());
+                book.transfers.moved.insert(source.id.clone(), t.clone());
+                book.transfers
+                    .receipts
+                    .entry(t.actor.clone())
+                    .or_default()
+                    .insert(t.key.clone(), t.clone());
+            }
+            Self::Arrived { issue, .. } => {
+                book.numbers.insert(issue.number, issue.id.clone());
+                book.issues.insert(issue.id.clone(), (**issue).clone());
+                book.transfers.moved.remove(&issue.id);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkKind {
+    Execution,
+    Review,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkState {
+    Active,
+    Completed,
+    Accepted,
+    Closed,
+    Failed,
+    Canceled,
+    Superseded,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedWork {
+    pub issue_id: String,
+    pub task_id: String,
+    pub kind: WorkKind,
+    pub closes_issue: bool,
+    pub assignee: Principal,
+    pub assignee_actor: String,
+    pub state: WorkState,
+    pub requested_by: String,
+    pub issue_revision: u64,
+    pub completed_epoch: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LinkRequest<'a> {
+    pub issue_id: &'a str,
+    pub task_id: &'a str,
+    pub kind: WorkKind,
+    pub closes_issue: bool,
+    pub if_revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    SetType(String),
+    AddLabel(String),
+    AddField { name: String, value: FieldValue },
+    AddAssignee(String),
+    CloseIssue(CloseReason),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseReason {
+    Completed,
+    NotPlanned,
+    Duplicate(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Pending,
+    Approved,
+    Applied,
+    Dismissed,
+    Replaced,
+    Invalidated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Proposal {
+    pub action: Action,
+    pub confidence: Option<Confidence>,
+    pub rationale: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Suggestion {
+    pub id: String,
+    pub issue_id: String,
+    pub actor_id: String,
+    pub proposal: Proposal,
+    pub created_at_ms: u64,
+    pub state: State,
+    pub resolved_by: Option<String>,
+    pub resolved_at_ms: Option<u64>,
+    pub issue_event_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct SuggestionEvent {
+    pub(crate) suggestion: Suggestion,
+    pub(crate) receipt: Option<Receipt>,
+}
+
+pub(crate) type ActorReceipts = BTreeMap<String, BTreeMap<String, (Receipt, Suggestion)>>;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Suggestions {
+    pub(crate) by_issue: BTreeMap<String, BTreeMap<String, Suggestion>>,
+    pub(crate) receipts: BTreeMap<String, ActorReceipts>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct TransferredSuggestion {
+    pub(crate) item: Suggestion,
+    pub(crate) retry: Option<(String, Receipt)>,
+}
+
+impl TransferredSuggestion {
+    fn apply(&self, suggestions: &mut Suggestions) {
+        let item = &self.item;
+        if let Some((actor, receipt)) = &self.retry {
+            suggestions
+                .receipts
+                .entry(item.issue_id.clone())
+                .or_default()
+                .entry(actor.clone())
+                .or_default()
+                .insert(receipt.key.clone(), (receipt.clone(), item.clone()));
+        } else {
+            suggestions
+                .by_issue
+                .entry(item.issue_id.clone())
+                .or_default()
+                .insert(item.id.clone(), item.clone());
+        }
+    }
+}
+
+impl Suggestions {
+    fn remove(&mut self, issue: &str) {
+        self.by_issue.remove(issue);
+        self.receipts.remove(issue);
+    }
+
+    fn transfer(
+        &self,
+        from: &str,
+        to: &str,
+        issue: &Issue,
+        catalog: &board_domain::issue_catalog::Catalog,
+        actor: &str,
+    ) -> Result<Vec<TransferredSuggestion>> {
+        let current = self
+            .by_issue
+            .get(&issue.id)
+            .into_iter()
+            .flat_map(|m| m.values())
+            .map(|item| (item, None));
+        let retries = self
+            .receipts
+            .get(&issue.id)
+            .into_iter()
+            .flat_map(|m| m.iter())
+            .flat_map(|(actor, receipts)| {
+                receipts
+                    .values()
+                    .map(move |(receipt, item)| (item, Some((actor.clone(), receipt.clone()))))
+            });
+        current
+            .chain(retries)
+            .map(|(item, retry)| {
+                let mut item = item.clone();
+                if let Action::CloseIssue(CloseReason::Duplicate(id)) = &mut item.proposal.action {
+                    *id = crate::issue_relationships::IssueRef::parse(from, id)?.relative(to);
+                }
+                if retry.is_none()
+                    && item.state == State::Pending
+                    && item.proposal.action.validate(issue, catalog).is_err()
+                {
+                    item.resolve(State::Invalidated, actor, issue.updated_at_ms, Some(issue.revision));
+                }
+                Ok(TransferredSuggestion { item, retry })
+            })
+            .collect()
+    }
+
+    fn apply(&mut self, event: &SuggestionEvent) {
+        let item = &event.suggestion;
+        let records = self.by_issue.entry(item.issue_id.clone()).or_default();
+        let actor = item.resolved_by.as_ref().unwrap_or(&item.actor_id);
+        if let Some(receipt) = &event.receipt {
+            self.receipts
+                .entry(item.issue_id.clone())
+                .or_default()
+                .entry(actor.clone())
+                .or_default()
+                .insert(receipt.key.clone(), (receipt.clone(), item.clone()));
+        }
+        for other in records.values_mut().filter(|other| {
+            other.id != item.id
+                && other.state == State::Pending
+                && other.proposal.action.competes(&item.proposal.action)
+        }) {
+            match item.state {
+                State::Pending if other.actor_id == item.actor_id => {
+                    other.resolve(State::Replaced, actor, item.created_at_ms, None)
+                }
+                State::Approved => other.resolve(
+                    State::Dismissed,
+                    actor,
+                    item.resolved_at_ms.unwrap_or(item.created_at_ms),
+                    None,
+                ),
+                _ => {}
+            }
+        }
+        records.insert(item.id.clone(), item.clone());
+    }
+
+    fn on_issue(&mut self, before: Option<&Issue>, event: &IssueEvent) {
+        if let Some(approval) = &event.approval {
+            self.apply(approval);
+        }
+        if let Some(records) = self.by_issue.get_mut(&event.issue.id) {
+            for item in records.values_mut().filter(|s| s.state == State::Pending) {
+                let action = &item.proposal.action;
+                if action.satisfied(&event.issue) && before.is_some_and(|i| !action.satisfied(i)) {
+                    item.resolve(
+                        State::Applied,
+                        &event.actor,
+                        event.issue.updated_at_ms,
+                        Some(event.issue.revision),
+                    );
+                } else if matches!(action, Action::CloseIssue(_)) && !event.issue.is_open() {
+                    item.resolve(
+                        State::Invalidated,
+                        &event.actor,
+                        event.issue.updated_at_ms,
+                        Some(event.issue.revision),
+                    );
+                }
+            }
+        }
+    }
+
+    fn on_catalog(
+        &mut self,
+        catalog: &board_domain::issue_catalog::Catalog,
+        issues: &BTreeMap<String, Issue>,
+        actor: &str,
+        at_ms: u64,
+    ) {
+        for (issue_id, records) in &mut self.by_issue {
+            if let Some(issue) = issues.get(issue_id) {
+                for item in records.values_mut().filter(|s| s.state == State::Pending) {
+                    if item.proposal.action.validate(issue, catalog).is_err() {
+                        item.resolve(State::Invalidated, actor, at_ms, None);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub enum Command {
+    Propose(Proposal),
+    Approve(String),
+    Dismiss(String),
+}
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -39,7 +447,7 @@ mod constants;
 use constants::STREAM;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Receipt {
+pub(crate) struct Receipt {
     key: String,
     fingerprint: [u8; 32],
 }

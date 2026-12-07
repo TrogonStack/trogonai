@@ -1,25 +1,20 @@
 use super::*;
-use crate::issues::{
-    catalog::CatalogEvent,
-    deletion::{DeletedIssue, DeletedThread},
-    suggestions::{
-        Action, CloseReason, Confidence, Proposal, State, Suggestion, SuggestionEvent, TransferredSuggestion,
-    },
-    transfers::{IssueLocation, Transfer, TransferEvent, TransferReceipt},
-    work::{LinkedWork, WorkKind, WorkState},
-};
 use board_domain::{
     Assignments,
-    board::Principal,
-    issue::FieldValue,
-    issue_catalog::{Catalog, CatalogEntry, CatalogKind, Definition, FieldRule},
-    issue_form::Upload,
+    issue_catalog::FieldRule,
     issue_status::{PreviousReason, StatusChange, StatusDescriptor},
 };
+use board_v1::__buffa::oneof::principal::Kind as PrincipalKind;
 use buffa::Message;
 use trogon_decider::{EventEncode, Evolve, StateSnapshot};
 use trogonai_proto::board::v1 as board_v1;
 use trogonai_proto::issues::{IssueBookEventCase, state_v1, v1};
+use v1::__buffa::oneof::close_reason::Reason as CloseReasonKind;
+use v1::__buffa::oneof::definition::Definition as ProtoDefinition;
+use v1::__buffa::oneof::field_rule::Rule as FieldRuleKind;
+use v1::__buffa::oneof::field_value::Value as FieldValueKind;
+use v1::__buffa::oneof::issue_status::Status as IssueStatusKind;
+use v1::__buffa::oneof::suggestion_action::Action as ProtoAction;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum IssueCodecError {
@@ -73,16 +68,14 @@ fn principal_to_proto(value: &Principal) -> board_v1::Principal {
 }
 
 fn principal_from_proto(value: &board_v1::Principal) -> Result<Principal, IssueCodecError> {
-    use board_v1::__buffa::oneof::principal::Kind;
-
     match required(value.kind.as_ref(), "principal.kind")? {
-        Kind::Person(id) => Ok(Principal::Person(
+        PrincipalKind::Person(id) => Ok(Principal::Person(
             id.value
                 .clone()
                 .try_into()
                 .map_err(|_| IssueCodecError::Invalid("principal id"))?,
         )),
-        Kind::Workload(id) => Ok(Principal::Workload(
+        PrincipalKind::Workload(id) => Ok(Principal::Workload(
             id.value
                 .clone()
                 .try_into()
@@ -92,14 +85,12 @@ fn principal_from_proto(value: &board_v1::Principal) -> Result<Principal, IssueC
 }
 
 fn field_value_to_proto(value: &FieldValue) -> v1::FieldValue {
-    use v1::__buffa::oneof::field_value::Value;
-
     let value = match value {
-        FieldValue::Text(text) => Value::Text(text.clone()),
-        FieldValue::Number(number) => Value::Number(*number),
-        FieldValue::Date(date) => Value::Date(date.clone()),
-        FieldValue::SingleSelect(option) => Value::SingleSelect(option.clone()),
-        FieldValue::MultiSelect(values) => Value::MultiSelect(Box::new(v1::StringList {
+        FieldValue::Text(text) => FieldValueKind::Text(text.clone()),
+        FieldValue::Number(number) => FieldValueKind::Number(*number),
+        FieldValue::Date(date) => FieldValueKind::Date(date.clone()),
+        FieldValue::SingleSelect(option) => FieldValueKind::SingleSelect(option.clone()),
+        FieldValue::MultiSelect(values) => FieldValueKind::MultiSelect(Box::new(v1::StringList {
             values: values.iter().cloned().collect(),
         })),
     };
@@ -107,28 +98,24 @@ fn field_value_to_proto(value: &FieldValue) -> v1::FieldValue {
 }
 
 fn field_value_from_proto(value: &v1::FieldValue) -> Result<FieldValue, IssueCodecError> {
-    use v1::__buffa::oneof::field_value::Value;
-
     Ok(match required(value.value.as_ref(), "field value")? {
-        Value::Text(text) => FieldValue::Text(text.clone()),
-        Value::Number(number) => FieldValue::Number(*number),
-        Value::Date(date) => FieldValue::Date(date.clone()),
-        Value::SingleSelect(option) => FieldValue::SingleSelect(option.clone()),
-        Value::MultiSelect(values) => FieldValue::MultiSelect(values.values.iter().cloned().collect()),
+        FieldValueKind::Text(text) => FieldValue::Text(text.clone()),
+        FieldValueKind::Number(number) => FieldValue::Number(*number),
+        FieldValueKind::Date(date) => FieldValue::Date(date.clone()),
+        FieldValueKind::SingleSelect(option) => FieldValue::SingleSelect(option.clone()),
+        FieldValueKind::MultiSelect(values) => FieldValue::MultiSelect(values.values.iter().cloned().collect()),
     })
 }
 
 fn status_to_proto(value: &IssueStatus) -> v1::IssueStatus {
-    use v1::__buffa::oneof::issue_status::Status;
-
     let status = match value {
-        IssueStatus::Backlog => Status::Backlog(Box::default()),
-        IssueStatus::Todo => Status::Todo(Box::default()),
-        IssueStatus::InProgress => Status::InProgress(Box::default()),
-        IssueStatus::InReview => Status::InReview(Box::default()),
-        IssueStatus::Done => Status::Done(Box::default()),
-        IssueStatus::NotPlanned => Status::NotPlanned(Box::default()),
-        IssueStatus::Duplicate { canonical } => Status::Duplicate(Box::new(v1::issue_status::Duplicate {
+        IssueStatus::Backlog => IssueStatusKind::Backlog(Box::default()),
+        IssueStatus::Todo => IssueStatusKind::Todo(Box::default()),
+        IssueStatus::InProgress => IssueStatusKind::InProgress(Box::default()),
+        IssueStatus::InReview => IssueStatusKind::InReview(Box::default()),
+        IssueStatus::Done => IssueStatusKind::Done(Box::default()),
+        IssueStatus::NotPlanned => IssueStatusKind::NotPlanned(Box::default()),
+        IssueStatus::Duplicate { canonical } => IssueStatusKind::Duplicate(Box::new(v1::issue_status::Duplicate {
             canonical: canonical.clone(),
         })),
     };
@@ -136,16 +123,14 @@ fn status_to_proto(value: &IssueStatus) -> v1::IssueStatus {
 }
 
 fn status_from_proto(value: &v1::IssueStatus) -> Result<IssueStatus, IssueCodecError> {
-    use v1::__buffa::oneof::issue_status::Status;
-
     Ok(match required(value.status.as_ref(), "issue status")? {
-        Status::Backlog(_) => IssueStatus::Backlog,
-        Status::Todo(_) => IssueStatus::Todo,
-        Status::InProgress(_) => IssueStatus::InProgress,
-        Status::InReview(_) => IssueStatus::InReview,
-        Status::Done(_) => IssueStatus::Done,
-        Status::NotPlanned(_) => IssueStatus::NotPlanned,
-        Status::Duplicate(duplicate) => IssueStatus::Duplicate {
+        IssueStatusKind::Backlog(_) => IssueStatus::Backlog,
+        IssueStatusKind::Todo(_) => IssueStatus::Todo,
+        IssueStatusKind::InProgress(_) => IssueStatus::InProgress,
+        IssueStatusKind::InReview(_) => IssueStatus::InReview,
+        IssueStatusKind::Done(_) => IssueStatus::Done,
+        IssueStatusKind::NotPlanned(_) => IssueStatus::NotPlanned,
+        IssueStatusKind::Duplicate(duplicate) => IssueStatus::Duplicate {
             canonical: duplicate.canonical.clone(),
         },
     })
@@ -532,8 +517,6 @@ fn catalog_kind_from_proto(value: &buffa::EnumValue<v1::CatalogKind>) -> Result<
 }
 
 fn definition_to_proto(value: &Definition) -> v1::Definition {
-    use v1::__buffa::oneof::definition::Definition as ProtoDefinition;
-
     let definition = match value {
         Definition::Label { color } => ProtoDefinition::Label(Box::new(v1::LabelDefinition { color: color.clone() })),
         Definition::IssueType { color } => {
@@ -553,8 +536,6 @@ fn definition_to_proto(value: &Definition) -> v1::Definition {
 }
 
 fn definition_from_proto(value: &v1::Definition) -> Result<Definition, IssueCodecError> {
-    use v1::__buffa::oneof::definition::Definition as ProtoDefinition;
-
     Ok(match required(value.definition.as_ref(), "definition")? {
         ProtoDefinition::Label(value) => Definition::Label {
             color: value.color.clone(),
@@ -574,21 +555,19 @@ fn definition_from_proto(value: &v1::Definition) -> Result<Definition, IssueCode
 }
 
 fn field_rule_to_proto(value: &FieldRule) -> v1::FieldRule {
-    use v1::__buffa::oneof::field_rule::Rule;
-
     let rule = match value {
-        FieldRule::Text { max_length } => Rule::Text(Box::new(v1::TextRule {
+        FieldRule::Text { max_length } => FieldRuleKind::Text(Box::new(v1::TextRule {
             max_length: *max_length,
         })),
-        FieldRule::Number { minimum, maximum } => Rule::Number(Box::new(v1::NumberRule {
+        FieldRule::Number { minimum, maximum } => FieldRuleKind::Number(Box::new(v1::NumberRule {
             minimum: *minimum,
             maximum: *maximum,
         })),
-        FieldRule::Date => Rule::Date(Box::default()),
-        FieldRule::SingleSelect { options } => Rule::SingleSelect(Box::new(v1::OptionsRule {
+        FieldRule::Date => FieldRuleKind::Date(Box::default()),
+        FieldRule::SingleSelect { options } => FieldRuleKind::SingleSelect(Box::new(v1::OptionsRule {
             options: options.clone(),
         })),
-        FieldRule::MultiSelect { options } => Rule::MultiSelect(Box::new(v1::OptionsRule {
+        FieldRule::MultiSelect { options } => FieldRuleKind::MultiSelect(Box::new(v1::OptionsRule {
             options: options.clone(),
         })),
     };
@@ -596,21 +575,19 @@ fn field_rule_to_proto(value: &FieldRule) -> v1::FieldRule {
 }
 
 fn field_rule_from_proto(value: &v1::FieldRule) -> Result<FieldRule, IssueCodecError> {
-    use v1::__buffa::oneof::field_rule::Rule;
-
     Ok(match required(value.rule.as_ref(), "field rule")? {
-        Rule::Text(value) => FieldRule::Text {
+        FieldRuleKind::Text(value) => FieldRule::Text {
             max_length: value.max_length,
         },
-        Rule::Number(value) => FieldRule::Number {
+        FieldRuleKind::Number(value) => FieldRule::Number {
             minimum: value.minimum,
             maximum: value.maximum,
         },
-        Rule::Date(_) => FieldRule::Date,
-        Rule::SingleSelect(value) => FieldRule::SingleSelect {
+        FieldRuleKind::Date(_) => FieldRule::Date,
+        FieldRuleKind::SingleSelect(value) => FieldRule::SingleSelect {
             options: value.options.clone(),
         },
-        Rule::MultiSelect(value) => FieldRule::MultiSelect {
+        FieldRuleKind::MultiSelect(value) => FieldRule::MultiSelect {
             options: value.options.clone(),
         },
     })
@@ -732,29 +709,23 @@ fn confidence_from_proto(
 }
 
 fn close_reason_to_proto(value: &CloseReason) -> v1::CloseReason {
-    use v1::__buffa::oneof::close_reason::Reason;
-
     let reason = match value {
-        CloseReason::Completed => Reason::Completed(Box::default()),
-        CloseReason::NotPlanned => Reason::NotPlanned(Box::default()),
-        CloseReason::Duplicate(id) => Reason::Duplicate(id.clone()),
+        CloseReason::Completed => CloseReasonKind::Completed(Box::default()),
+        CloseReason::NotPlanned => CloseReasonKind::NotPlanned(Box::default()),
+        CloseReason::Duplicate(id) => CloseReasonKind::Duplicate(id.clone()),
     };
     v1::CloseReason { reason: Some(reason) }
 }
 
 fn close_reason_from_proto(value: &v1::CloseReason) -> Result<CloseReason, IssueCodecError> {
-    use v1::__buffa::oneof::close_reason::Reason;
-
     Ok(match required(value.reason.as_ref(), "close reason")? {
-        Reason::Completed(_) => CloseReason::Completed,
-        Reason::NotPlanned(_) => CloseReason::NotPlanned,
-        Reason::Duplicate(id) => CloseReason::Duplicate(id.clone()),
+        CloseReasonKind::Completed(_) => CloseReason::Completed,
+        CloseReasonKind::NotPlanned(_) => CloseReason::NotPlanned,
+        CloseReasonKind::Duplicate(id) => CloseReason::Duplicate(id.clone()),
     })
 }
 
 fn action_to_proto(value: &Action) -> v1::SuggestionAction {
-    use v1::__buffa::oneof::suggestion_action::Action as ProtoAction;
-
     let action = match value {
         Action::SetType(name) => ProtoAction::SetType(Box::new(v1::suggestion_action::SetType { name: name.clone() })),
         Action::AddLabel(label) => {
@@ -775,8 +746,6 @@ fn action_to_proto(value: &Action) -> v1::SuggestionAction {
 }
 
 fn action_from_proto(value: &v1::SuggestionAction) -> Result<Action, IssueCodecError> {
-    use v1::__buffa::oneof::suggestion_action::Action as ProtoAction;
-
     Ok(match required(value.action.as_ref(), "suggestion action")? {
         ProtoAction::SetType(value) => Action::SetType(value.name.clone()),
         ProtoAction::AddLabel(value) => Action::AddLabel(value.label.clone()),
@@ -1244,11 +1213,11 @@ impl Book {
     }
 }
 
-fn transfers_from_state(state: Option<&state_v1::TransferState>) -> Result<transfers::Transfers, IssueCodecError> {
+fn transfers_from_state(state: Option<&state_v1::TransferState>) -> Result<Transfers, IssueCodecError> {
     let Some(state) = state else {
-        return Ok(transfers::Transfers::default());
+        return Ok(Transfers::default());
     };
-    Ok(transfers::Transfers {
+    Ok(Transfers {
         aliases: state
             .aliases
             .iter()
@@ -1286,7 +1255,7 @@ fn transfers_from_state(state: Option<&state_v1::TransferState>) -> Result<trans
     })
 }
 
-fn transfers_to_state(value: &transfers::Transfers) -> state_v1::TransferState {
+fn transfers_to_state(value: &Transfers) -> state_v1::TransferState {
     state_v1::TransferState {
         aliases: value
             .aliases
@@ -1321,13 +1290,11 @@ fn transfers_to_state(value: &transfers::Transfers) -> state_v1::TransferState {
     }
 }
 
-fn suggestions_from_state(
-    state: Option<&state_v1::SuggestionState>,
-) -> Result<suggestions::Suggestions, IssueCodecError> {
+fn suggestions_from_state(state: Option<&state_v1::SuggestionState>) -> Result<Suggestions, IssueCodecError> {
     let Some(state) = state else {
-        return Ok(suggestions::Suggestions::default());
+        return Ok(Suggestions::default());
     };
-    Ok(suggestions::Suggestions {
+    Ok(Suggestions {
         by_issue: state
             .by_issue
             .iter()
@@ -1391,7 +1358,7 @@ fn suggestions_from_state(
     })
 }
 
-fn suggestions_to_state(value: &suggestions::Suggestions) -> state_v1::SuggestionState {
+fn suggestions_to_state(value: &Suggestions) -> state_v1::SuggestionState {
     state_v1::SuggestionState {
         by_issue: value
             .by_issue

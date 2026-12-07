@@ -1,28 +1,13 @@
 use super::*;
 use crate::batch::Append;
-use board_domain::board::Principal;
 use buffa::Message;
 use trogonai_proto::issues::v1;
 
+pub use super::DeletedIssue;
+pub(crate) use super::DeletedThread;
+
 pub(crate) fn is_issue_fence(kind: &str) -> bool {
     matches!(kind, "issue.transfer_fence" | "issue.deletion_fence")
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct DeletedThread {
-    pub(crate) board: String,
-    pub(crate) channel: ChannelPath,
-}
-
-#[derive(Clone, Debug)]
-pub struct DeletedIssue {
-    pub id: String,
-    pub number: u64,
-    pub revision: u64,
-    pub channel: ChannelPath,
-    pub actor: String,
-    pub principal: Principal,
-    pub deleted_at_ms: u64,
 }
 
 pub(crate) async fn deleted(stream: &async_nats::jetstream::stream::Stream, home: &str, id: &str) -> Result<bool> {

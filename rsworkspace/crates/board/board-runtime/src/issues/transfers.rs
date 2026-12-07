@@ -8,6 +8,9 @@ use buffa::Message;
 use trogon_decider::{EventEncode, EventType};
 use trogonai_proto::issues::v1;
 
+pub use super::{IssueLocation, TransferReceipt};
+pub(crate) use super::{Transfer, TransferEvent, Transfers};
+
 #[derive(Debug, thiserror::Error)]
 pub enum TransferError {
     #[error("this issue is enrolled in the board's worker queue")]
@@ -20,74 +23,12 @@ pub enum TransferError {
     MessageConflict,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IssueLocation {
-    pub board: String,
-    pub id: String,
-    pub number: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TransferReceipt {
-    pub source: IssueLocation,
-    pub destination: IssueLocation,
-    pub revision: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Transfer {
-    pub receipt: TransferReceipt,
-    pub home: String,
-    pub home_number: u64,
-    pub channel: ChannelPath,
-    pub(super) actor: String,
-    pub(super) key: String,
-    pub(super) expected: Option<u64>,
-}
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub(super) struct Transfers {
-    pub(super) aliases: BTreeMap<u64, String>,
-    pub(super) moved: BTreeMap<String, Transfer>,
-    pub(super) receipts: BTreeMap<String, BTreeMap<String, Transfer>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) enum TransferEvent {
-    Suggestion(Box<super::suggestions::TransferredSuggestion>),
-    Departed(Transfer),
-    Arrived { transfer: Transfer, issue: Box<Issue> },
-}
-
 impl TransferEvent {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Suggestion(_) => "issue.suggestion_transferred",
             Self::Departed(_) => "issue.transferred_out",
             Self::Arrived { .. } => "issue.transferred_in",
-        }
-    }
-    pub(super) fn apply(&self, book: &mut Book) {
-        match self {
-            Self::Suggestion(item) => item.apply(&mut book.suggestions),
-            Self::Departed(t) => {
-                let source = &t.receipt.source;
-                book.suggestions.remove(&source.id);
-                book.issues.remove(&source.id);
-                book.numbers.remove(&source.number);
-                book.transfers.aliases.insert(source.number, source.id.clone());
-                book.transfers.moved.insert(source.id.clone(), t.clone());
-                book.transfers
-                    .receipts
-                    .entry(t.actor.clone())
-                    .or_default()
-                    .insert(t.key.clone(), t.clone());
-            }
-            Self::Arrived { issue, .. } => {
-                book.numbers.insert(issue.number, issue.id.clone());
-                book.issues.insert(issue.id.clone(), (**issue).clone());
-                book.transfers.moved.remove(&issue.id);
-            }
         }
     }
 }
