@@ -1,0 +1,27 @@
+[package]
+name = "trogon-host-budget"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "One host-wide CPU and memory budget that admits every build and test an agent runs (ADR#0102)."
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+libc = { workspace = true }
+rustix = { workspace = true, features = ["net", "process"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sandbox-command-supervisor = { path = "../sandbox-command-supervisor" }
+
+[[bin]]
+name = "trogon-host-budget"
+path = "src/main.rs"

@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -132,8 +134,7 @@ fn main() -> anyhow::Result<()> {
         Some("--execution-id") => std::process::exit(sandbox_command_supervisor::run()),
         Some("--attach-stdio") => {
             return attachment::exec(&PathBuf::from(
-                args.next()
-                    .ok_or_else(|| anyhow::anyhow!("missing endpoint"))?,
+                args.next().ok_or_else(|| anyhow::anyhow!("missing endpoint"))?,
             ));
         }
         _ => {}
@@ -172,8 +173,7 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
                 mem_mb: mem_mb.unwrap_or_else(|| host::total_mb() * 8 / 10),
                 reserve_mb,
                 memory: available_from.map_or(host::MemorySource::Os, host::MemorySource::File),
-                pressure: pressure_from
-                    .map_or(host::PressureSource::Os, host::PressureSource::File),
+                pressure: pressure_from.map_or(host::PressureSource::Os, host::PressureSource::File),
                 max_memory_pressure,
                 max_bypass,
                 max_large: max_large.map(|n| (n, large_cpu)),
@@ -210,10 +210,7 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
         }
         Cmd::Release { lease, force: _ } => client::force_release(&cli.socket, lease).await,
         Cmd::Status => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&client::status(&cli.socket).await?)?
-            );
+            println!("{}", serde_json::to_string_pretty(&client::status(&cli.socket).await?)?);
             Ok(())
         }
         Cmd::Gc {
@@ -228,11 +225,7 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
                 Vec::new()
             } else {
                 let s = client::status(&cli.socket).await?;
-                s.leases
-                    .into_iter()
-                    .chain(s.queued)
-                    .map(|l| l.request.cwd)
-                    .collect()
+                s.leases.into_iter().chain(s.queued).map(|l| l.request.cwd).collect()
             };
             let targets: Vec<_> = root
                 .iter()
@@ -243,12 +236,7 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
                 max_total_bytes: max_total_gb.map(gb),
                 min_free_bytes: min_free_gb.map(gb),
             };
-            let plan = gc::plan(
-                targets,
-                &busy,
-                host::free_bytes(&root[0]).unwrap_or(u64::MAX),
-                &limits,
-            );
+            let plan = gc::plan(targets, &busy, host::free_bytes(&root[0]).unwrap_or(u64::MAX), &limits);
             let show = |verb: &str, t: &gc::TargetDir| {
                 println!(
                     "{verb:9} {:8.2} GB  {}",

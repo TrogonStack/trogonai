@@ -1,10 +1,12 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 //! Drives the real binary: a daemon plus several `run` clients.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_host-budget");
+const BIN: &str = env!("CARGO_BIN_EXE_trogon-host-budget");
 
 struct Daemon {
     child: Child,
@@ -17,10 +19,7 @@ impl Daemon {
     }
 
     fn start_exe(exe: &Path, args: &[&str]) -> Self {
-        let dir = tempfile::Builder::new()
-            .prefix("hb")
-            .tempdir_in("/tmp")
-            .unwrap();
+        let dir = tempfile::Builder::new().prefix("hb").tempdir_in("/tmp").unwrap();
         let sock = dir.path().join("s");
         let log = dir.path().join("leases.jsonl");
         let child = Command::new(exe)
@@ -98,10 +97,7 @@ fn isolation_override() -> Vec<String> {
 fn wait_until(limit: Duration, mut f: impl FnMut() -> bool) {
     let start = Instant::now();
     while !f() {
-        assert!(
-            start.elapsed() < limit,
-            "condition not met within {limit:?}"
-        );
+        assert!(start.elapsed() < limit, "condition not met within {limit:?}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -114,18 +110,12 @@ fn alive(pid: i32) -> bool {
 fn never_hands_out_more_cpu_than_it_has() {
     let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
     let start = Instant::now();
-    let kids: Vec<_> = (0..6)
-        .map(|_| d.run(&["--cpu", "2"], &["sleep", "0.4"]))
-        .collect();
+    let kids: Vec<_> = (0..6).map(|_| d.run(&["--cpu", "2"], &["sleep", "0.4"])).collect();
     for mut k in kids {
         assert!(k.wait().unwrap().success());
     }
     // 6 jobs, 2 at a time, 0.4 s each: at least 3 rounds.
-    assert!(
-        start.elapsed() >= Duration::from_millis(1200),
-        "{:?}",
-        start.elapsed()
-    );
+    assert!(start.elapsed() >= Duration::from_millis(1200), "{:?}", start.elapsed());
 
     // A client exits only after the daemon released and logged its lease.
     let log = d.log();
@@ -183,12 +173,7 @@ fn a_second_holder_of_a_work_key_is_refused() {
     let second = d.run(&["--key", "issue-42"], &["true"]).wait().unwrap();
     assert_eq!(second.code(), Some(75));
     assert!(first.wait().unwrap().success());
-    assert!(
-        d.run(&["--key", "issue-42"], &["true"])
-            .wait()
-            .unwrap()
-            .success()
-    );
+    assert!(d.run(&["--key", "issue-42"], &["true"]).wait().unwrap().success());
 }
 
 #[test]
@@ -211,10 +196,7 @@ fn work_waits_for_the_os_to_free_memory() {
 
     let mut big = d.run(&["--cpu", "1", "--mem-mb", "3000"], &["true"]);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(
-        big.try_wait().unwrap().is_none(),
-        "3 GB job started with 1 GB free"
-    );
+    assert!(big.try_wait().unwrap().is_none(), "3 GB job started with 1 GB free");
     assert_eq!(d.status()["queued"].as_array().unwrap().len(), 1);
 
     std::fs::write(&avail, "5000").unwrap();
@@ -228,11 +210,7 @@ fn work_waits_for_the_os_to_free_memory() {
 fn fake_target(root: &Path, checkout: &str) -> PathBuf {
     let t = root.join(checkout).join("target");
     std::fs::create_dir_all(t.join("debug")).unwrap();
-    std::fs::write(
-        t.join("CACHEDIR.TAG"),
-        "Signature: 8a477f597d28d172789f06886806bc55",
-    )
-    .unwrap();
+    std::fs::write(t.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
     std::fs::write(t.join("debug/blob"), vec![0u8; 1 << 20]).unwrap();
     t
 }
@@ -259,11 +237,7 @@ fn gc_spares_the_checkout_a_lease_is_working_in() {
         .arg(root.path())
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(busy.exists(), "deleted a target dir under a live lease");
     assert!(!idle.exists());
     lease.kill().unwrap();
@@ -338,9 +312,7 @@ fn released_budget_means_detached_descendants_are_gone() {
     });
     holder.kill().unwrap();
     holder.wait().unwrap();
-    wait_until(Duration::from_secs(3), || {
-        next.try_wait().unwrap().is_some()
-    });
+    wait_until(Duration::from_secs(3), || next.try_wait().unwrap().is_some());
     assert!(next.wait().unwrap().success());
     assert!(!alive(pid.unwrap()), "detached child outlived its lease");
 }
@@ -350,9 +322,7 @@ fn jobserver_mode_shares_one_pool_instead_of_reserving_cpu() {
     let d = Daemon::start(&["--cpu", "3", "--jobserver"]);
     // Three 2-cpu leases on a 3-token host all run at once: each lease costs one slot
     // (its implicit job) and the pool shares the rest.
-    let mut kids: Vec<_> = (0..3)
-        .map(|_| d.run(&["--cpu", "2"], &["sleep", "1"]))
-        .collect();
+    let mut kids: Vec<_> = (0..3).map(|_| d.run(&["--cpu", "2"], &["sleep", "1"])).collect();
     wait_until(Duration::from_secs(5), || {
         d.status()["leases"].as_array().unwrap().len() == 3
     });
@@ -373,10 +343,7 @@ fn jobserver_mode_shares_one_pool_instead_of_reserving_cpu() {
     let text = String::from_utf8(out.stdout).unwrap();
     let (flags, jobs) = text.split_once('|').unwrap();
     assert!(flags.starts_with("-j --jobserver-auth=fifo:"), "{flags}");
-    assert_eq!(
-        jobs, "unset",
-        "cargo must take its parallelism from the pool"
-    );
+    assert_eq!(jobs, "unset", "cargo must take its parallelism from the pool");
 }
 
 #[test]
@@ -416,10 +383,7 @@ fn memory_pressure_holds_new_work_until_it_eases() {
     d.wait_for_lease(); // an idle host always admits its first lease
     let mut second = d.run(&[], &["true"]);
     std::thread::sleep(Duration::from_millis(300));
-    assert!(
-        second.try_wait().unwrap().is_none(),
-        "admitted under 55% memory stall"
-    );
+    assert!(second.try_wait().unwrap().is_none(), "admitted under 55% memory stall");
     std::fs::write(&psi, "0.5").unwrap();
     assert!(second.wait().unwrap().success());
     first.kill().unwrap();
@@ -435,17 +399,11 @@ fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
     let d = Daemon::start(&["--cpu", "1", "--isolation", "cgroup", "--memory-high"]);
     let mut lease = d.run(
         &["--mem-mb", "300"],
-        &[
-            "sh",
-            "-c",
-            "head -c 50000000 /dev/zero | tail -c 1 >/dev/null; sleep 1",
-        ],
+        &["sh", "-c", "head -c 50000000 /dev/zero | tail -c 1 >/dev/null; sleep 1"],
     );
     let mut cgroup = None;
     wait_until(Duration::from_secs(5), || {
-        cgroup = d.status()["leases"][0]["cgroup"]
-            .as_str()
-            .map(PathBuf::from);
+        cgroup = d.status()["leases"][0]["cgroup"].as_str().map(PathBuf::from);
         cgroup.is_some()
     });
     let cgroup = cgroup.unwrap();
@@ -454,8 +412,8 @@ fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
     assert!(lease.wait().unwrap().success());
     // The budget comes back once the scope is empty; systemd removes the empty
     // scope's directory a moment later.
-    let empty = std::fs::read_to_string(cgroup.join("cgroup.events"))
-        .map_or(true, |e| e.lines().any(|l| l == "populated 0"));
+    let empty =
+        std::fs::read_to_string(cgroup.join("cgroup.events")).map_or(true, |e| e.lines().any(|l| l == "populated 0"));
     assert!(empty, "a process outlived its lease");
     assert!(d.log()[0]["peak_rss_mb"].as_u64().unwrap() > 0);
 }

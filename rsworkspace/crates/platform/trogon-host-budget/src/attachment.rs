@@ -10,9 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, ensure};
-use rustix::net::{
-    self, RecvAncillaryBuffer, RecvAncillaryMessage, SendAncillaryBuffer, SendAncillaryMessage,
-};
+use rustix::net::{self, RecvAncillaryBuffer, RecvAncillaryMessage, SendAncillaryBuffer, SendAncillaryMessage};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -57,12 +55,7 @@ pub fn send(stream: UnixStream, spec: CommandSpec) -> anyhow::Result<()> {
         control.push(SendAncillaryMessage::ScmRights(&fds)),
         "stdio control frame too small"
     );
-    net::sendmsg(
-        &stream,
-        &[IoSlice::new(b"I")],
-        &mut control,
-        net::SendFlags::empty(),
-    )?;
+    net::sendmsg(&stream, &[IoSlice::new(b"I")], &mut control, net::SendFlags::empty())?;
     let mut writer = std::io::BufWriter::new(&stream);
     serde_json::to_writer(&mut writer, &spec)?;
     writer.flush()?;
@@ -108,9 +101,7 @@ pub fn exec(endpoint: &Path) -> anyhow::Result<()> {
     match &spec.jobserver {
         // Cargo prefers an inherited jobserver over -j, and hands it to rustc and build
         // scripts. Plain MAKEFLAGS stays as the caller set it: make < 4.4 rejects `fifo:`.
-        Some(flags) => command
-            .env("CARGO_MAKEFLAGS", flags)
-            .env_remove("CARGO_BUILD_JOBS"),
+        Some(flags) => command.env("CARGO_MAKEFLAGS", flags).env_remove("CARGO_BUILD_JOBS"),
         None => command
             .env("CARGO_BUILD_JOBS", spec.cpu.to_string())
             .env("MAKEFLAGS", format!("-j{}", spec.cpu)),

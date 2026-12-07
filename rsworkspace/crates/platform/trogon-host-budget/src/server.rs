@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
@@ -153,8 +153,8 @@ impl State {
                     peak_rss_mb: tr.peak_rss_mb,
                     clean,
                 };
-                let _ = serde_json::to_writer(&mut *log, &line)
-                    .and_then(|_| writeln!(log).map_err(serde_json::Error::io));
+                let _ =
+                    serde_json::to_writer(&mut *log, &line).and_then(|_| writeln!(log).map_err(serde_json::Error::io));
             }
         }
         self.pump();
@@ -189,6 +189,12 @@ impl State {
 
 type Shared = Arc<Mutex<State>>;
 
+/// The daemon keeps serving after a client handler panics: the ledger is updated in
+/// whole steps under the lock, so the state a panic leaves behind is still usable.
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A granted lease while its command runs. Dropping it returns the budget, unless
 /// cleanup could not be confirmed: then the lease stays reserved and is shown as
 /// retained until `release --force`.
@@ -201,7 +207,7 @@ pub(crate) struct Lease {
 
 impl Lease {
     fn with_track<T>(&self, f: impl FnOnce(&mut Track) -> T) -> Option<T> {
-        self.state.lock().unwrap().track.get_mut(&self.id).map(f)
+        lock(&self.state).track.get_mut(&self.id).map(f)
     }
     pub(crate) fn started(&self, pid: u32) {
         self.with_track(|t| t.pid = Some(pid));
@@ -215,17 +221,17 @@ impl Lease {
         self.with_track(|t| t.peak_rss_mb = t.peak_rss_mb.max(mb));
     }
     fn request<T>(&self, f: impl FnOnce(&Request) -> T) -> Option<T> {
-        let st = self.state.lock().unwrap();
+        let st = lock(&self.state);
         st.ledger.get(self.id).map(f)
     }
     pub(crate) fn isolation(&self) -> Isolation {
-        self.state.lock().unwrap().isolation
+        lock(&self.state).isolation
     }
     /// `memory.high` for this lease, when the daemon enforces declarations.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn memory_high_mb(&self) -> Option<u64> {
         let declared = self.request(|r| r.mem_mb)?;
-        (self.state.lock().unwrap().memory_high && declared > 0).then_some(declared)
+        (lock(&self.state).memory_high && declared > 0).then_some(declared)
     }
     pub(crate) fn retain_on_failure(&mut self) {
         self.can_release = false;
@@ -237,7 +243,7 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = lock(&self.state);
         if self.can_release {
             st.release(self.id, self.clean);
         } else if let Some(tr) = st.track.get_mut(&self.id) {
@@ -257,22 +263,13 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
         }
         std::fs::remove_file(&cfg.socket)?;
     }
-    let listener = UnixListener::bind(&cfg.socket)
-        .with_context(|| format!("bind {}", cfg.socket.display()))?;
+    let listener = UnixListener::bind(&cfg.socket).with_context(|| format!("bind {}", cfg.socket.display()))?;
     let log = cfg
         .log
         .as_ref()
-        .map(|p| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)
-        })
+        .map(|p| std::fs::OpenOptions::new().create(true).append(true).open(p))
         .transpose()?;
-    let pool = cfg
-        .small_pool
-        .map(|(tokens, _)| Pool::new(tokens))
-        .transpose()?;
+    let pool = cfg.small_pool.map(|(tokens, _)| Pool::new(tokens)).transpose()?;
     let ledger = Ledger::new(cfg.cpu, cfg.mem_mb, cfg.reserve_mb)
         .with_max_bypass(cfg.max_bypass)
         .with_small_pool(cfg.small_pool)
@@ -327,9 +324,7 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
     let mut interval = tokio::time::interval(every);
     loop {
         interval.tick().await;
-        let leases: Vec<(LeaseId, Option<u32>, Option<PathBuf>)> = state
-            .lock()
-            .unwrap()
+        let leases: Vec<(LeaseId, Option<u32>, Option<PathBuf>)> = lock(&state)
             .track
             .iter()
             .filter(|(_, t)| t.granted_at.is_some())
@@ -337,9 +332,7 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
             .collect();
         let (memory, pressure) = (memory.clone(), pressure.clone());
         let Ok((avail, psi, usage)) = tokio::task::spawn_blocking(move || {
-            let needs_ps = leases
-                .iter()
-                .any(|(_, pid, cg)| pid.is_some() && cg.is_none());
+            let needs_ps = leases.iter().any(|(_, pid, cg)| pid.is_some() && cg.is_none());
             let table = needs_ps.then(ProcessTable::snapshot);
             let usage: Vec<(LeaseId, u64)> = leases
                 .iter()
@@ -357,7 +350,7 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
         else {
             continue;
         };
-        let mut st = state.lock().unwrap();
+        let mut st = lock(&state);
         st.available_mb = avail;
         st.pressure = psi;
         for (id, mb) in usage {
@@ -387,12 +380,12 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
     let req = match protocol::recv::<ClientMsg>(&mut lines).await? {
         None => return Ok(()),
         Some(ClientMsg::Status) => {
-            let status = state.lock().unwrap().status();
+            let status = lock(&state).status();
             return protocol::send(&mut w, &ServerMsg::Status(status)).await;
         }
         Some(ClientMsg::ForceRelease { lease }) => {
             let reply = {
-                let mut st = state.lock().unwrap();
+                let mut st = lock(&state);
                 if st.track.get(&lease).is_some_and(|t| t.retained) {
                     st.release(lease, false);
                     ServerMsg::Released
@@ -412,7 +405,7 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
     let locks = tokio::task::spawn_blocking(move || crate::gc::build_locks(&cwd)).await??;
     let (tx, rx) = oneshot::channel();
     let admitted = {
-        let mut st = state.lock().unwrap();
+        let mut st = lock(&state);
         let pooled = st.ledger.pooled(&req);
         match st.ledger.submit(req) {
             Admit::Refused(reason) => Err(reason),
@@ -443,14 +436,7 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
         clean: false,
     };
     if !granted_now {
-        protocol::send(
-            &mut w,
-            &ServerMsg::Queued {
-                lease: id,
-                position,
-            },
-        )
-        .await?;
+        protocol::send(&mut w, &ServerMsg::Queued { lease: id, position }).await?;
         tokio::select! {
             result = rx => result?,
             _ = lines.next_line() => return Ok(()),
@@ -542,13 +528,11 @@ mod tests {
         server.shutdown().await.unwrap();
         let error = handle(server, state.clone()).await.unwrap_err();
         assert_eq!(
-            error
-                .downcast_ref::<std::io::Error>()
-                .map(std::io::Error::kind),
+            error.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
             Some(std::io::ErrorKind::BrokenPipe)
         );
         assert_eq!(
-            state.lock().unwrap().ledger.queued().count(),
+            lock(&state).ledger.queued().count(),
             0,
             "abandoned request kept its key"
         );
@@ -581,7 +565,7 @@ mod tests {
     #[test]
     fn a_lease_holds_its_declared_memory_until_it_uses_it() {
         let state = state(4);
-        let mut st = state.lock().unwrap();
+        let mut st = lock(&state);
         let Admit::Queued { id, .. } = st.ledger.submit(Request {
             cpu: 1,
             mem_mb: 3000,
@@ -608,7 +592,7 @@ mod tests {
     async fn only_a_retained_lease_can_be_force_released() {
         let state = state(1);
         {
-            let mut st = state.lock().unwrap();
+            let mut st = lock(&state);
             let Admit::Queued { id, .. } = st.ledger.submit(Request {
                 cpu: 1,
                 mem_mb: 0,
@@ -629,11 +613,7 @@ mod tests {
         };
         lease.retain_on_failure();
         drop(lease);
-        assert_eq!(
-            state.lock().unwrap().ledger.used().0,
-            1,
-            "retained lease kept its cpu"
-        );
+        assert_eq!(lock(&state).ledger.used().0, 1, "retained lease kept its cpu");
 
         let ask = |lease| {
             let state = state.clone();
@@ -644,14 +624,11 @@ mod tests {
                     .unwrap();
                 handle(server, state).await.unwrap();
                 let (mut read, _w) = protocol::split(client);
-                protocol::recv::<ServerMsg>(&mut read)
-                    .await
-                    .unwrap()
-                    .unwrap()
+                protocol::recv::<ServerMsg>(&mut read).await.unwrap().unwrap()
             }
         };
         assert!(matches!(ask(7).await, ServerMsg::Refused { .. }));
         assert!(matches!(ask(1).await, ServerMsg::Released));
-        assert_eq!(state.lock().unwrap().ledger.used().0, 0);
+        assert_eq!(lock(&state).ledger.used().0, 0);
     }
 }

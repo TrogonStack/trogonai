@@ -60,9 +60,7 @@ pub fn find_targets(root: &Path, max_depth: usize) -> Vec<PathBuf> {
 /// rewriting a file does not change its parent directories' mtimes.
 pub fn measure(path: PathBuf) -> TargetDir {
     let mut bytes = 0;
-    let mut newest = path
-        .metadata()
-        .map_or(SystemTime::UNIX_EPOCH, |m| mtime(&m));
+    let mut newest = path.metadata().map_or(SystemTime::UNIX_EPOCH, |m| mtime(&m));
     let mut stack = vec![path.clone()];
     while let Some(d) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else {
@@ -150,8 +148,7 @@ pub fn plan(mut targets: Vec<TargetDir>, busy: &[PathBuf], free_now: u64, limits
     let mut total: u64 = targets.iter().map(|t| t.bytes).sum();
     let mut free = free_now;
     let over = |total: u64, free: u64| {
-        limits.max_total_bytes.is_some_and(|m| total > m)
-            || limits.min_free_bytes.is_some_and(|m| free < m)
+        limits.max_total_bytes.is_some_and(|m| total > m) || limits.min_free_bytes.is_some_and(|m| free < m)
     };
     let mut p = Plan::default();
     for t in targets {
@@ -177,8 +174,7 @@ mod tests {
         TargetDir {
             path: path.into(),
             bytes: gb << 30,
-            last_build: SystemTime::UNIX_EPOCH
-                + Duration::from_secs(1_000_000_000 - age_days * 86_400),
+            last_build: SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000 - age_days * 86_400),
         }
     }
 
@@ -262,10 +258,7 @@ mod tests {
         );
         let target = &plan.delete[0].path;
         let locks = build_locks(dir.path()).unwrap();
-        assert!(
-            !delete_if_idle(target).unwrap(),
-            "late build lost its target"
-        );
+        assert!(!delete_if_idle(target).unwrap(), "late build lost its target");
         assert!(target.exists());
         drop(locks);
         assert!(delete_if_idle(target).unwrap());
@@ -301,10 +294,7 @@ mod tests {
         std::fs::create_dir_all(&member).unwrap();
         std::fs::write(member.join("Cargo.toml"), "[package]").unwrap();
         let locks = build_locks(&member).unwrap();
-        assert!(
-            !delete_if_idle(&target).unwrap(),
-            "deleted a workspace's live target"
-        );
+        assert!(!delete_if_idle(&target).unwrap(), "deleted a workspace's live target");
         drop(locks);
         assert!(delete_if_idle(&target).unwrap());
     }
@@ -332,11 +322,7 @@ mod tests {
         let out = deps.join("libfoo.rlib");
         std::fs::write(&out, b"old").unwrap();
         let old = SystemTime::now() - Duration::from_secs(86_400);
-        for p in [
-            dir.path().join("target"),
-            dir.path().join("target/debug"),
-            deps.clone(),
-        ] {
+        for p in [dir.path().join("target"), dir.path().join("target/debug"), deps.clone()] {
             std::fs::File::open(&p).unwrap().set_modified(old).unwrap();
         }
         // Rewriting an existing output leaves every directory mtime alone.
@@ -351,11 +337,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let real = d.path().join("wt1/rsworkspace/target");
         std::fs::create_dir_all(real.join("debug")).unwrap();
-        std::fs::write(
-            real.join("CACHEDIR.TAG"),
-            "Signature: 8a477f597d28d172789f06886806bc55",
-        )
-        .unwrap();
+        std::fs::write(real.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
         std::fs::create_dir_all(d.path().join("wt2/target")).unwrap(); // not Cargo's
         std::fs::create_dir_all(d.path().join("wt3/node_modules/x/target")).unwrap();
         assert_eq!(find_targets(d.path(), 4), vec![real]);

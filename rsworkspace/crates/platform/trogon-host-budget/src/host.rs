@@ -52,11 +52,7 @@ fn parse_psi_some_avg10(text: &str) -> Option<f64> {
 
 /// Bytes in a cgroup v2 file such as `memory.current` or `memory.peak`, in MB.
 pub fn cgroup_mb(cgroup: &Path, file: &str) -> Option<u64> {
-    let bytes: u64 = std::fs::read_to_string(cgroup.join(file))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
+    let bytes: u64 = std::fs::read_to_string(cgroup.join(file)).ok()?.trim().parse().ok()?;
     Some(bytes / (1024 * 1024))
 }
 
@@ -89,10 +85,7 @@ fn os_available_mb() -> Option<u64> {
             .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
             .unwrap_or(0)
     };
-    let free = pages("Pages free")
-        + pages("Pages inactive")
-        + pages("Pages speculative")
-        + pages("Pages purgeable");
+    let free = pages("Pages free") + pages("Pages inactive") + pages("Pages speculative") + pages("Pages purgeable");
     Some(free * page / (1024 * 1024))
 }
 
@@ -104,12 +97,7 @@ fn os_available_mb() -> Option<u64> {
 /// Total memory in MB.
 pub fn total_mb() -> u64 {
     // SAFETY: sysconf has no preconditions.
-    let (pages, size) = unsafe {
-        (
-            libc::sysconf(libc::_SC_PHYS_PAGES),
-            libc::sysconf(libc::_SC_PAGESIZE),
-        )
-    };
+    let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
     (pages.max(0) as u64) * (size.max(0) as u64) / (1024 * 1024)
 }
 

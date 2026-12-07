@@ -27,9 +27,7 @@ async fn connect(socket: &Path) -> anyhow::Result<(Reader, OwnedWriteHalf)> {
 }
 
 async fn reply(lines: &mut Reader) -> anyhow::Result<ServerMsg> {
-    protocol::recv(lines)
-        .await?
-        .context("daemon closed the connection")
+    protocol::recv(lines).await?.context("daemon closed the connection")
 }
 
 pub async fn force_release(socket: &Path, lease: u64) -> anyhow::Result<()> {
@@ -52,22 +50,13 @@ pub async fn status(socket: &Path) -> anyhow::Result<Status> {
 }
 
 /// Runs `argv` once the daemon grants `req`; returns the command's exit code.
-pub async fn run(
-    socket: &Path,
-    req: Request,
-    argv: &[String],
-    mask: libc::mode_t,
-) -> anyhow::Result<i32> {
+pub async fn run(socket: &Path, req: Request, argv: &[String], mask: libc::mode_t) -> anyhow::Result<i32> {
     let label = req.label.clone();
     let (mut lines, mut w) = connect(socket).await?;
     protocol::send(&mut w, &ClientMsg::Acquire(req)).await?;
     let (lease, cpu, jobserver) = loop {
         match reply(&mut lines).await? {
-            ServerMsg::Granted {
-                lease,
-                cpu,
-                jobserver,
-            } => break (lease, cpu, jobserver),
+            ServerMsg::Granted { lease, cpu, jobserver } => break (lease, cpu, jobserver),
             ServerMsg::Queued { lease, position } => {
                 eprintln!("host-budget: {label}: lease {lease} queued at position {position}");
             }

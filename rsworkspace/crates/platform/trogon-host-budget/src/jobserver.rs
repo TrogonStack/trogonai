@@ -187,17 +187,9 @@ mod tests {
             assert_eq!(pool.free(), Some(1));
         }
         assert_eq!(take(pool.path()), Some(b'+'));
-        assert_eq!(
-            take(pool.path()),
-            None,
-            "two leases + one token = three jobs"
-        );
+        assert_eq!(take(pool.path()), None, "two leases + one token = three jobs");
         pool.lease_ended();
-        assert_eq!(
-            take(pool.path()),
-            Some(b'+'),
-            "an ended lease gave its slot back"
-        );
+        assert_eq!(take(pool.path()), Some(b'+'), "an ended lease gave its slot back");
     }
 
     #[test]

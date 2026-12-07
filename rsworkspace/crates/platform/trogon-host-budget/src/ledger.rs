@@ -186,11 +186,7 @@ impl Ledger {
         }
         let id = self.next_id;
         self.next_id += 1;
-        self.queue.push_back(Waiting {
-            id,
-            req,
-            bypassed: 0,
-        });
+        self.queue.push_back(Waiting { id, req, bypassed: 0 });
         Admit::Queued {
             id,
             position: self.queue.len(),
@@ -231,8 +227,7 @@ impl Ledger {
                 .or_else(|| {
                     (self.queue[h].bypassed < self.max_bypass)
                         .then(|| {
-                            (h + 1..self.queue.len())
-                                .find(|&i| self.fits(&self.queue[i].req, avail, host.pressured))
+                            (h + 1..self.queue.len()).find(|&i| self.fits(&self.queue[i].req, avail, host.pressured))
                         })
                         .flatten()
                 });
@@ -240,7 +235,7 @@ impl Ledger {
             if !heads.iter().any(|&(i, _)| i == at) {
                 self.queue[h].bypassed += 1;
             }
-            let w = self.queue.remove(at).expect("index in range");
+            let Some(w) = self.queue.remove(at) else { break };
             avail = avail.map(|a| a.saturating_sub(w.req.mem_mb));
             self.leases.insert(w.id, w.req);
             granted.push(w.id);
@@ -255,8 +250,7 @@ impl Ledger {
         let declared = cpu_ok && !self.capped(req) && mem + req.mem_mb <= self.mem_total_mb;
         // With nothing running, waiting on the OS can only wait forever, so admit anyway.
         let real = self.leases.is_empty()
-            || (!pressured
-                && available_mb.is_none_or(|a| a.saturating_sub(self.reserve_mb) >= req.mem_mb));
+            || (!pressured && available_mb.is_none_or(|a| a.saturating_sub(self.reserve_mb) >= req.mem_mb));
         declared && real
     }
 }
@@ -364,10 +358,7 @@ mod tests {
             pressured: true,
         };
         let mut l = Ledger::new(16, 100_000, 0);
-        assert!(
-            admit(&mut l, req(1, 0), pressured),
-            "idle host must make progress"
-        );
+        assert!(admit(&mut l, req(1, 0), pressured), "idle host must make progress");
         assert!(!admit(&mut l, req(1, 0), pressured));
         assert_eq!(l.pump(free(100_000)), vec![2]);
     }
@@ -388,10 +379,7 @@ mod tests {
     fn jobserver_mode_charges_one_slot_per_lease() {
         let mut l = Ledger::new(4, 10_000, 0).with_small_pool(Some((4, u32::MAX)));
         for _ in 0..4 {
-            assert!(
-                admit(&mut l, req(8, 1000), ANY),
-                "cpu is the pool's to share"
-            );
+            assert!(admit(&mut l, req(8, 1000), ANY), "cpu is the pool's to share");
         }
         assert!(!admit(&mut l, req(1, 0), ANY), "more leases than tokens");
     }
@@ -405,10 +393,7 @@ mod tests {
         assert!(admit(&mut l, req(8, 1000), ANY));
         assert!(!admit(&mut l, req(8, 1000), ANY), "third large waits");
         assert!(!admit(&mut l, req(8, 1000), ANY));
-        assert!(
-            admit(&mut l, req(2, 500), ANY),
-            "small work is not stuck behind it"
-        );
+        assert!(admit(&mut l, req(2, 500), ANY), "small work is not stuck behind it");
         l.release(1);
         assert_eq!(l.pump(ANY), vec![3], "larges keep their order");
     }
@@ -419,14 +404,8 @@ mod tests {
             .with_max_bypass(4)
             .with_max_large(Some((1, 2)));
         assert!(admit(&mut l, req(2, 0), ANY));
-        assert!(
-            !admit(&mut l, req(3, 0), ANY),
-            "head: too big for the slots left"
-        );
-        assert!(
-            !admit(&mut l, req(2, 0), ANY),
-            "fits the slots, but the cap is full"
-        );
+        assert!(!admit(&mut l, req(3, 0), ANY), "head: too big for the slots left");
+        assert!(!admit(&mut l, req(2, 0), ANY), "fits the slots, but the cap is full");
         assert!(admit(&mut l, req(1, 0), ANY), "small work still backfills");
     }
 
@@ -437,10 +416,7 @@ mod tests {
         assert!(admit(&mut l, req(8, 1000), ANY));
         assert!(!admit(&mut l, req(8, 1000), ANY), "big builds hold slots");
         assert!(l.pooled(&req(2, 0)) && !l.pooled(&req(8, 0)));
-        assert!(
-            admit(&mut l, req(2, 500), ANY),
-            "small work has its own lane"
-        );
+        assert!(admit(&mut l, req(2, 500), ANY), "small work has its own lane");
         assert!(admit(&mut l, req(3, 500), ANY));
         assert!(!admit(&mut l, req(1, 0), ANY), "the small lane is full too");
     }

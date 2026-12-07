@@ -12313,6 +12313,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-host-budget"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "rustix 1.1.6",
+ "sandbox-command-supervisor",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "trogon-identity-probe-executor"
 version = "0.1.0"
 dependencies = [

@@ -53,16 +53,10 @@ fn systemd_scopes_work() -> bool {
 /// A shell's view of how the command ended: its code, or 128 + the signal.
 fn exit_code(status: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
-pub async fn run(
-    lease: &mut Lease,
-    endpoint: &Path,
-    client: &mut Reader,
-) -> anyhow::Result<(i32, bool)> {
+pub async fn run(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
     match lease.isolation() {
         #[cfg(target_os = "linux")]
         Isolation::Cgroup => run_cgroup(lease, endpoint, client).await,
@@ -95,11 +89,7 @@ fn cgroup_gone(cgroup: &Path) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-async fn run_cgroup(
-    lease: &mut Lease,
-    endpoint: &Path,
-    client: &mut Reader,
-) -> anyhow::Result<(i32, bool)> {
+async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
     use std::time::{Duration, Instant};
     let unit = format!("host-budget-{}-{}", std::process::id(), lease.id);
     let mut cmd = tokio::process::Command::new("systemd-run");
@@ -162,10 +152,7 @@ async fn run_cgroup(
     kill_all();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !cgroup_gone(&cgroup) {
-        anyhow::ensure!(
-            Instant::now() < deadline,
-            "scope {unit} still populated after 30 s"
-        );
+        anyhow::ensure!(Instant::now() < deadline, "scope {unit} still populated after 30 s");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     lease.confirm_absent();
@@ -174,24 +161,14 @@ async fn run_cgroup(
 
 async fn client_signal(client: &mut Reader) -> Option<i32> {
     match protocol::recv(client).await {
-        Ok(Some(ClientMsg::Signal { signal }))
-            if matches!(signal, libc::SIGINT | libc::SIGTERM) =>
-        {
-            Some(signal)
-        }
+        Ok(Some(ClientMsg::Signal { signal })) if matches!(signal, libc::SIGINT | libc::SIGTERM) => Some(signal),
         _ => None,
     }
 }
 
 #[cfg(target_os = "linux")]
-async fn run_supervisor(
-    lease: &mut Lease,
-    endpoint: &Path,
-    client: &mut Reader,
-) -> anyhow::Result<(i32, bool)> {
-    use sandbox_command_supervisor::protocol::{
-        self as supervisor, CommandWire, EventWire, ExecutionId,
-    };
+async fn run_supervisor(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
+    use sandbox_command_supervisor::protocol::{self as supervisor, CommandWire, EventWire, ExecutionId};
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::process::Command;
@@ -209,8 +186,7 @@ async fn run_supervisor(
         .stdout(Stdio::piped())
         .spawn()?;
     let mut input = helper.stdin.take();
-    let mut events =
-        BufReader::new(helper.stdout.take().context("missing supervisor output")?).lines();
+    let mut events = BufReader::new(helper.stdout.take().context("missing supervisor output")?).lines();
     let mut sequence = 0;
     let mut connected = true;
     let mut released = false;
@@ -343,11 +319,7 @@ async fn write_control(
 }
 
 #[cfg(not(target_os = "linux"))]
-async fn run_process_group(
-    lease: &mut Lease,
-    endpoint: &Path,
-    client: &mut Reader,
-) -> anyhow::Result<(i32, bool)> {
+async fn run_process_group(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
     let mut child = tokio::process::Command::new(self_exe()?)
         .arg("--attach-stdio")
         .arg(endpoint)
@@ -362,12 +334,7 @@ async fn run_process_group(
     let mut exited = tokio::task::spawn_blocking(move || {
         use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
         let leader = Pid::from_raw(pid as i32).context("invalid child pid")?;
-        rustix::io::retry_on_intr(|| {
-            waitid(
-                WaitId::Pid(leader),
-                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-            )
-        })?;
+        rustix::io::retry_on_intr(|| waitid(WaitId::Pid(leader), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT))?;
         anyhow::Ok(())
     });
     loop {
