@@ -96,8 +96,12 @@ async fn a_tcp_listener_binds_and_accepts() -> Result<(), Box<dyn std::error::Er
         Listener::Unix(_) => return Err("expected a tcp listener".into()),
     };
     let client = tokio::spawn(async move { TcpStream::connect(addr).await });
-    let (_, peer) = listener.accept().await?;
+    let (stream, peer) = listener.accept().await?;
     assert!(matches!(peer, PeerAddr::Tcp(_)));
+    let AcceptedStream::Tcp(stream) = stream else {
+        return Err("expected a tcp stream".into());
+    };
+    assert!(stream.nodelay()?, "the client leg must not wait on delayed ACKs");
     client.await??;
     Ok(())
 }

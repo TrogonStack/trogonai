@@ -317,7 +317,13 @@ fn in_stream_failure(data: &str) -> (StreamFailureKind, String) {
 
 #[test]
 fn an_error_chunk_with_code_429_is_a_rate_limit() {
-    for code in ["429", r#""429""#, r#""rate_limit_exceeded""#] {
+    for code in [
+        "429",
+        r#""429""#,
+        r#""rate_limit_exceeded""#,
+        r#""rate_limited""#,
+        r#""rate_limit_error""#,
+    ] {
         let (kind, detail) = in_stream_failure(&format!(
             r#"{{"error":{{"code":{code},"message":"upstream is throttled"}},"choices":[{{"index":0,"delta":{{}},"finish_reason":"error"}}]}}"#
         ));
@@ -330,6 +336,21 @@ fn an_error_chunk_with_code_429_is_a_rate_limit() {
 fn an_error_chunk_with_a_server_status_is_retryable_upstream_trouble() {
     let (kind, _) = in_stream_failure(r#"{"error":{"code":502,"message":"bad gateway"}}"#);
     assert_eq!(kind, StreamFailureKind::BadGateway);
+}
+
+#[test]
+fn an_error_chunk_naming_a_busy_provider_is_retryable_unavailability() {
+    for code in [
+        "capacity_exceeded",
+        "overloaded",
+        "overloaded_error",
+        "service_unavailable",
+    ] {
+        let (kind, _) = in_stream_failure(&format!(
+            r#"{{"error":{{"code":"{code}","message":"Model capacity is unavailable."}}}}"#
+        ));
+        assert_eq!(kind, StreamFailureKind::Unavailable, "code {code}");
+    }
 }
 
 #[test]

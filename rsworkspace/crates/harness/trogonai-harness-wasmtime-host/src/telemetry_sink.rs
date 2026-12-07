@@ -141,6 +141,7 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
             started_at: unix(started.started_at),
             trace_state: started.trace_state.as_deref().and_then(TraceState::new),
             previous_turn: started.previous_turn.and_then(context_in),
+            agent_version: started.agent_version,
         }),
         types::TelemetryRecord::TurnFinished(finished) => TelemetryRecord::TurnFinished(TurnFinishedRecord {
             span: position_in(finished.span)?,
@@ -148,6 +149,7 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
             started_at: unix(finished.started_at),
             duration: Duration::from_nanos(finished.duration_nanos),
             outcome: outcome_in(finished.outcome),
+            agent_version: finished.agent_version,
         }),
         types::TelemetryRecord::ModelCall(call) => TelemetryRecord::ModelCall(Box::new(ModelCallRecord {
             span: position_in(call.span)?,

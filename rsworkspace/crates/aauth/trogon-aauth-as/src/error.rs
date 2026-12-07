@@ -5,6 +5,7 @@
 //! [`crate::http`] via "Token Endpoint Error Codes".
 
 use trogon_aauth_verify::TokenError;
+use trogon_aauth_verify::delegation::DelegationError;
 
 use crate::subagent::ParentAgentError;
 use crate::trust::TrustRegistryError;
@@ -59,10 +60,10 @@ pub enum RequestVerificationError {
     /// verify just because the key matches.
     #[error("resource_token agent does not name the presenting agent")]
     ResourceTokenAgentIdentifierMismatch,
-    /// "Single-Level Depth": a sub-agent token itself carrying `parent_agent`
-    /// cannot be re-delegated.
-    #[error("subagent_token must not itself be a sub-agent (single-level depth)")]
-    SubagentTokenIsItselfSubagent,
+    /// "Parent-Mediated Authorization": a `subagent_token` must carry
+    /// `parent_agent`; one without it is not a sub-agent token.
+    #[error("subagent_token carries no parent_agent")]
+    SubagentTokenWithoutParentAgent,
     /// "Single-Level Depth": a request signed by a sub-agent's own token
     /// (`agent_token` carries `parent_agent`) must be rejected -- only the
     /// parent may request authorization.
@@ -73,6 +74,11 @@ pub enum RequestVerificationError {
     /// "Upstream Token Verification" step 2: `iss` must be a trusted issuer.
     #[error("upstream_token issuer is not trusted: {0}")]
     UpstreamUntrustedIssuer(#[source] TrustRegistryError),
+    /// "Delegation Chain": the chain the minted token would carry -- the
+    /// intermediary nesting the upstream token's `act` -- must name valid
+    /// agents and stay within the supported depth.
+    #[error("upstream_token act chain cannot be extended: {0}")]
+    UpstreamActChain(#[source] DelegationError),
 }
 
 /// Failures while minting an auth token, per "Auth Token Structure".
@@ -98,6 +104,22 @@ pub enum AccessServerError {
     Denied { reason: String },
     #[error("no pending claims-required request for id {0}")]
     UnknownPendingRequest(String),
+}
+
+impl AccessServerError {
+    /// Client-safe `detail` for the HTTP error body. The wire code already
+    /// classifies the failure; the full `Display` chain of a verification or
+    /// mint failure carries comparison values and backend state, such as the
+    /// JWKS endpoint that failed, which the caller must not see.
+    #[must_use]
+    pub fn client_detail(&self) -> Option<String> {
+        match self {
+            Self::Verification(_) => Some("request verification failed".to_string()),
+            Self::Mint(_) => None,
+            Self::Denied { reason } => Some(reason.clone()),
+            Self::UnknownPendingRequest(_) => Some(self.to_string()),
+        }
+    }
 }
 
 #[cfg(test)]

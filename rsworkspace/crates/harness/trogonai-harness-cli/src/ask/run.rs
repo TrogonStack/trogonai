@@ -1062,6 +1062,10 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
     pub(crate) project_notes: bool,
+    /// Whether the agent searches the transcripts of the project's earlier sessions.
+    pub(crate) session_history: bool,
+    /// How many earlier sessions the search tool was given, once it is registered.
+    pub(crate) session_history_earlier: Option<usize>,
     pub(crate) max_tool_result_bytes: usize,
     pub(crate) context_limits: context_limits::Limits,
     pub(crate) fast_mode: bool,
@@ -1304,6 +1308,8 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
             project_notes: false,
+            session_history: false,
+            session_history_earlier: None,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
             fast_mode: false,
@@ -2969,6 +2975,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.running_subagent_limit = startup.running_subagent_limit;
         ctx.subagent_worktrees = startup.subagent_worktrees;
         ctx.project_notes = startup.project_notes;
+        ctx.session_history = startup.session_history;
         ctx.max_tool_result_bytes = startup.max_tool_result_bytes.max_bytes;
         ctx.context_limits = startup.context_limits;
         ctx.context_limits.apply_command_line(&ctx.cfg.context_limit_overrides);
@@ -3402,6 +3409,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.permission_rules,
             ctx.permission_mode,
         );
+        // A replaced system prompt is no definition the host served, so the
+        // turn reports no definition digest for it.
+        let replaced = system_prompt_override.is_some();
         let system_prompt = system_prompt_override.unwrap_or_else(|| ctx.cfg.prompt_policy.system_prompt().to_owned());
         let mut tool_guidance = projection.guidance;
         if let Some(notice) = offered.notice(shell_offered) {
@@ -3419,6 +3429,9 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             trogonai_harness_gateway::tool_declarations_json(&projection.tools),
             startup_workspace.clone(),
         );
+        if replaced {
+            runtime.preamble.definition = None;
+        }
         let stored_contract = ctx
             .writable
             .lock()
@@ -3622,6 +3635,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
             .map(str::to_owned),
         explicit_skills_section: explicit_skills_prompt_section,
         turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
+        definition: Some(ctx.cfg.prompt_policy.digest()),
     };
     config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);
@@ -3639,6 +3653,12 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
             ctx.deps.host.file_system(),
             workspace_root.as_path(),
         )
+    });
+    // A `--tools` list can take the search away again, and a note sending the
+    // agent to a tool it does not have would cost it a call every turn.
+    config.session_history = ctx.session_history_earlier.filter(|_| {
+        trogonai_harness_types::ToolName::new("search_session_history")
+            .is_ok_and(|name| ctx.deps.tool_registry.get(&name).is_some())
     });
     config.workspace_root = Some(workspace_root.clone());
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));

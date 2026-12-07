@@ -56,7 +56,6 @@ use trogonai_harness_acp::resolved_credential::ResolvedCredential;
 use trogonai_harness_acp::server::{ProfileHome, ServerHost, ServerState};
 use trogonai_harness_acp::session_backend::SessionBackend;
 use trogonai_harness_acp::stdio::StandardOutput;
-use trogonai_harness_agent::builtin_prompt;
 use trogonai_harness_agent::context_contract::Registry as ContextRegistry;
 use trogonai_harness_agent::launch_config::LaunchConfig;
 use trogonai_harness_agent::project_context::DefaultContextProvider;
@@ -250,7 +249,7 @@ impl EntryConfigKind {
 
     fn prompt_policy(self) -> PromptPolicy {
         match self {
-            Self::Full => builtin_prompt::policy(),
+            Self::Full => crate::definitions_selection::policy(),
             Self::Local | Self::Empty => PromptPolicy::new(""),
         }
     }
@@ -2559,6 +2558,10 @@ fn run_with_interactive(
         Err(std::env::VarError::NotUnicode(_))
     ) {
         let _ = write_real_stderr("trogonai-agent: TROGONAI_AGENT_EGRESS_POLICY must be valid UTF-8\n");
+        return 1;
+    }
+    if let Err(error) = crate::definitions_selection::select(machine.environment.as_ref()) {
+        let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
         return 1;
     }
     if let Err(error) = crate::script_sandbox_selection::select(machine.environment.as_ref()) {

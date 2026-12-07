@@ -765,6 +765,7 @@ pub async fn run_with_permission_dispatch(
             model_overlay: context.config().model_prompt_overlay.clone(),
             explicit_skills_section: context.config().explicit_skills_prompt_section.clone(),
             turn_guidance: context.config().turn_guidance.clone(),
+            definition: context.config().definition,
         },
         gateway: GatewayTarget::new(
             context.config().gateway_chat_url.clone(),
@@ -783,6 +784,7 @@ pub async fn run_with_permission_dispatch(
         review_enabled: false,
         finish_review: false,
         project_notes: None,
+        session_history: None,
         workspace_root: context.config().workspace_root.clone(),
         access_scope: context.config().access_scope.clone(),
         authority,

@@ -33,12 +33,20 @@ fn session(rig: &Rig, sink: &Arc<CapturingTelemetrySink>) -> SessionTelemetry {
 }
 
 fn run(rig: &Rig, attempts: Vec<Vec<Result<StreamEvent, ProviderError>>>, telemetry: &TurnTelemetry) {
-    let config = a_config();
-    let storage = StoredTurn::new(rig, &config);
+    run_under(rig, &a_config(), attempts, telemetry);
+}
+
+fn run_under(
+    rig: &Rig,
+    config: &RuntimeConfig,
+    attempts: Vec<Vec<Result<StreamEvent, ProviderError>>>,
+    telemetry: &TurnTelemetry,
+) {
+    let storage = StoredTurn::new(rig, config);
     let provider = ScriptedRecovery::with(attempts);
     run_recording_with_controls(
         rig,
-        &config,
+        config,
         &a_named_job(),
         &provider,
         &storage,
@@ -153,6 +161,29 @@ impl crate::runtime_deps::ToolExecutor for LoadsSkill {
     fn format_error(&self, _tool_name: &ToolName, error: &crate::parallel_execution::ToolRunError) -> String {
         error.label().to_owned()
     }
+}
+
+#[test]
+fn a_turn_reports_the_definition_its_preamble_came_from_at_both_ends() {
+    let rig = Rig::new();
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let turn = session(&rig, &sink).turn(NonZeroU64::MIN, None);
+    let definition = trogonai_harness_config::PromptPolicy::new("system").digest();
+    let mut config = a_config();
+    config.preamble.definition = Some(definition);
+
+    run_under(&rig, &config, vec![terminal("Done.")], &turn);
+
+    let version = Some(format!("sha256:{definition}"));
+    let records = sink.records();
+    let Some(TelemetryRecord::TurnStarted(started)) = records.first() else {
+        unreachable!("the first record opens the turn");
+    };
+    let Some(TelemetryRecord::TurnFinished(finished)) = records.last() else {
+        unreachable!("the last record closes the turn");
+    };
+    assert_eq!(started.agent_version, version);
+    assert_eq!(finished.agent_version, version);
 }
 
 #[test]

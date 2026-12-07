@@ -341,7 +341,7 @@ impl WorkspaceFiles {
         {
             return Err(WorkspaceFileError::LimitExceeded.into());
         }
-        let mut components = relative_components(&input.relative_path)?;
+        let mut components = self.rooted_components(&input.workspace_id, &input.relative_path)?;
         let (target, access, root_path) = match self.search_reach(&input.workspace_id)? {
             SearchReach::Root => {
                 let target = target_of(self.search_target_kind(&input.workspace_id, &components)?)?;

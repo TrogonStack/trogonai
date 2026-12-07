@@ -2,11 +2,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use bytes::Bytes;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
-use trogon_sandbox_contract::{Digest, SnapshotDeleted, SnapshotKvRecord, TenantId};
-use trogon_sandbox_protocol::subjects::SNAPSHOT_DELETED;
+use trogon_sandbox_contract::{Digest, SnapshotKvRecord, TenantId};
 
 use super::artifact_deleter::ArtifactDeleter;
 use super::artifact_lister::ArtifactLister;
@@ -142,16 +140,20 @@ impl CatalogSweeper {
     }
 
     /// Deletes the artifact, then its record. The record stays when the
-    /// registry delete fails, so the next pass tries again.
+    /// registry delete fails, so the next pass tries again. A record whose
+    /// deletion already finished elsewhere, such as by the stale deletion
+    /// sweep, is dropped without a second delete.
     async fn prune(&self, record: &SnapshotKvRecord) -> bool {
         let claim = match self.remove_owned(&record.tenant, &record.digest).await {
-            Ok(Some(claim)) => claim,
-            Ok(None) => return false,
+            Ok(claim) => claim,
             Err(error) => {
                 warn!(tenant = %record.tenant.as_str(), digest = %record.digest, %error, "snapshot catalog deletion remains pending");
                 return false;
             }
         };
+        if claim.is_none() && !self.deletion_finished(record).await {
+            return false;
+        }
         if let Err(e) = self.catalog.remove(record).await {
             warn!(
                 tenant = %record.tenant.as_str(),
@@ -160,24 +162,25 @@ impl CatalogSweeper {
                 "snapshot catalog sweep: artifact deleted but its record was not removed"
             );
         }
+        let Some(claim) = claim else {
+            return false;
+        };
         self.publish_deleted(&claim).await;
         true
     }
 
+    /// Whether accounting holds a completed deletion of the record's snapshot.
+    async fn deletion_finished(&self, record: &SnapshotKvRecord) -> bool {
+        let Some(accounting) = &self.accounting else {
+            return false;
+        };
+        matches!(
+            accounting.projection(&record.tenant, &record.digest).await,
+            Ok(Some((_, _, true)))
+        )
+    }
+
     async fn publish_deleted(&self, claim: &crate::snapshot_accounting::SnapshotDeletionClaim) {
-        let tenant = &claim.tenant;
-        let digest = &claim.reference.digest;
-        let event = SnapshotDeleted {
-            digest: digest.clone(),
-            tenant: tenant.clone(),
-            bytes: claim.entry.bytes,
-            generation: Some(claim.generation.clone()),
-        };
-        let Ok(payload) = serde_json::to_vec(&event) else {
-            return;
-        };
-        if let Err(e) = self.bus.publish(SNAPSHOT_DELETED, Bytes::from(payload)).await {
-            warn!(tenant = %tenant.as_str(), digest = %digest, error = %e, "snapshot catalog sweep: failed to publish snapshot_deleted");
-        }
+        crate::snapshot_tracker::publish_snapshot_deleted(self.bus.as_ref(), claim).await;
     }
 }

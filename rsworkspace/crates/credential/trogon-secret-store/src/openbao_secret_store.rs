@@ -14,9 +14,9 @@ use trogon_credential_domain::{
 use trogon_std::SecretString;
 use url::Url;
 
-use super::constants::{RELEASE_REQUEST_TIMEOUT, STATIC_TOKEN_REQUEST_TIMEOUT};
+use super::constants::{CAS_MISMATCH, RELEASE_REQUEST_TIMEOUT, STATIC_TOKEN_REQUEST_TIMEOUT};
 use super::openbao_app_role_session::OpenBaoClock;
-use super::openbao_http::{send_empty, send_json};
+use super::openbao_http::{api_url, send_empty, send_json};
 use super::{
     OpenBaoAppRole, OpenBaoAppRoleSession, OpenBaoCallError, OpenBaoCaller, OpenBaoLoginError,
     OpenBaoSecretStoreConfigError, OpenBaoTokenSource, SecretDestroyReason, SecretMaterial, SecretStoreDestroy,
@@ -106,14 +106,11 @@ impl OpenBaoSecretStore {
     }
 
     fn endpoint(&self, kind: OpenBaoEndpoint, key: &CredentialKey) -> Result<Url, SecretStoreError> {
-        self.address
-            .join(&format!(
-                "/v1/{}/{}/{}",
-                self.mount,
-                kind.as_str(),
-                credential_path(key)
-            ))
-            .map_err(|error| OpenBaoCallError::InvalidEndpoint(error).into_store_error())
+        api_url(
+            &self.address,
+            &format!("/v1/{}/{}/{}", self.mount, kind.as_str(), credential_path(key)),
+        )
+        .map_err(|error| OpenBaoCallError::InvalidEndpoint(error).into_store_error())
     }
 
     fn backend_error(&self, message: String) -> SecretStoreError {
@@ -121,9 +118,29 @@ impl OpenBaoSecretStore {
     }
 }
 
+/// Whether a refused write is OpenBao refusing a stale check-and-set. It has
+/// no error code for that, only this entry in its `errors` list.
+fn is_cas_mismatch(body: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Refusal {
+        errors: Vec<String>,
+    }
+    serde_json::from_str::<Refusal>(body).is_ok_and(|refusal| refusal.errors.iter().any(|error| error == CAS_MISMATCH))
+}
+
 fn parse_address(address: impl AsRef<str>, transport: OpenBaoTransport) -> Result<Url, OpenBaoSecretStoreConfigError> {
-    let address =
-        Url::parse(address.as_ref().trim_end_matches('/')).map_err(OpenBaoSecretStoreConfigError::InvalidAddress)?;
+    let mut address = Url::parse(address.as_ref()).map_err(OpenBaoSecretStoreConfigError::InvalidAddress)?;
+    // Every API path is joined onto the address, which drops its query and
+    // fragment, so an address carrying either would not be the one called.
+    if address.query().is_some() || address.fragment().is_some() {
+        return Err(OpenBaoSecretStoreConfigError::AddressQueryOrFragment);
+    }
+    // A trailing slash keeps a path prefix (OpenBao behind a reverse proxy)
+    // when an API path is joined onto the address.
+    if !address.path().ends_with('/') {
+        let path = format!("{}/", address.path());
+        address.set_path(&path);
+    }
     transport.admit(&address)?;
     Ok(address)
 }
@@ -252,13 +269,28 @@ impl SecretStoreRotate for OpenBaoSecretStore {
             });
         }
 
-        let response: OpenBaoWriteResponse = send_json(
+        // Only the current version is writable, so check-and-set on it: of
+        // concurrent rotations of the same version, OpenBao admits the first
+        // and refuses the rest, whose version is then no longer current.
+        let response: OpenBaoWriteResponse = match send_json(
             caller
                 .authorize(self.http.post(self.endpoint(OpenBaoEndpoint::Data, &credential.key())?))
-                .json(&OpenBaoWriteRequest::new(&value)),
+                .json(&OpenBaoWriteRequest::new(&value).check_and_set(credential.version())),
         )
         .await
-        .map_err(OpenBaoCallError::into_store_error)?;
+        {
+            Ok(response) => response,
+            Err(OpenBaoCallError::Status {
+                status: StatusCode::BAD_REQUEST,
+                body,
+            }) if is_cas_mismatch(&body) => {
+                return Err(SecretStoreError::Unwritable {
+                    credential: credential.clone(),
+                    status: CredentialStatus::Previous,
+                });
+            }
+            Err(error) => return Err(error.into_store_error()),
+        };
 
         let rotated = credential.with_version(response.data.version()?);
         self.describe_stored(&rotated, &caller).await;
@@ -468,14 +500,30 @@ impl OpenBaoEndpoint {
 #[derive(Serialize)]
 struct OpenBaoWriteRequest<'a> {
     data: OpenBaoWriteRequestData<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    options: Option<OpenBaoWriteOptions>,
 }
 
 impl<'a> OpenBaoWriteRequest<'a> {
     fn new(value: &'a SecretString) -> Self {
         Self {
             data: OpenBaoWriteRequestData { value: value.as_str() },
+            options: None,
         }
     }
+
+    /// Writes only while `version` is still the current one.
+    fn check_and_set(self, version: CredentialVersion) -> Self {
+        Self {
+            options: Some(OpenBaoWriteOptions { cas: version.get() }),
+            ..self
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OpenBaoWriteOptions {
+    cas: u64,
 }
 
 #[derive(Serialize)]

@@ -1,3 +1,5 @@
+use std::time::{Duration, SystemTime};
+
 use trogon_sandbox_contract::{
     Digest, LiveSnapshotEntry, SnapshotAccountingRefusal as Refusal, SnapshotDeleted, TenantId,
 };
@@ -72,6 +74,7 @@ impl SnapshotAccountingStore {
                 generation: capture.reservation.generation.clone(),
                 lease_id: capture.reservation.lease_id.clone(),
                 claim_id: claim_id.clone(),
+                claimed_at: SystemTime::now(),
                 sequence: row.next()?,
                 entry,
                 charged,
@@ -123,6 +126,7 @@ impl SnapshotAccountingStore {
             fence.pending_delete = None;
             let completed = row.deletions.get_mut(&claim.claim_id).ok_or(Refusal::Backend)?;
             completed.completed = true;
+            completed.claimed_at = SystemTime::UNIX_EPOCH;
             completed.projection_revision = revision;
             Ok(completed.clone())
         })
@@ -130,16 +134,38 @@ impl SnapshotAccountingStore {
     }
 
     /// Gives up a deletion claim whose registry delete failed, so the digest can be claimed again and the tenant can
-    /// capture again. The manifest may or may not be gone; the next deletion finds out.
+    /// capture again. The manifest may or may not be gone; the next deletion finds out. Only the claim as its holder
+    /// holds it is released: once another broker has taken it over, the old holder's copy no longer matches.
     pub async fn release_delete(&self, claim: &SnapshotDeletionClaim) -> Result<()> {
         self.mutate(&claim.tenant, |row| {
-            if let Some(fence) = row.fences.get_mut(&claim.reference.digest)
+            if row.deletions.get(&claim.claim_id) == Some(claim)
+                && let Some(fence) = row.fences.get_mut(&claim.reference.digest)
                 && fence.pending_delete.as_deref() == Some(claim.claim_id.as_str())
             {
                 fence.pending_delete = None;
                 row.deletions.remove(&claim.claim_id);
             }
             Ok(())
+        })
+        .await
+    }
+
+    /// Takes over a stale deletion claim by restamping it with `now`, so exactly one caller resumes it and every other
+    /// caller waits out a fresh stale window. `None` when the claim was finished, released or taken over meanwhile.
+    pub async fn take_over_deletion(
+        &self,
+        claim: &SnapshotDeletionClaim,
+        now: SystemTime,
+    ) -> Result<Option<SnapshotDeletionClaim>> {
+        self.mutate(&claim.tenant, |row| {
+            let Some(stored) = row.deletions.get_mut(&claim.claim_id) else {
+                return Ok(None);
+            };
+            if *stored != *claim {
+                return Ok(None);
+            }
+            stored.claimed_at = now;
+            Ok(Some(stored.clone()))
         })
         .await
     }
@@ -162,12 +188,19 @@ impl SnapshotAccountingStore {
         Ok(claim)
     }
 
-    pub async fn pending_deletions(&self, tenant: &TenantId) -> Result<Vec<SnapshotDeletionClaim>> {
-        Ok(self
-            .read(tenant)
-            .await?
-            .map(|row| row.deletions.into_values().filter(|claim| !claim.completed).collect())
-            .unwrap_or_default())
+    /// Every tenant's deletion claims still pending `stale_after` past when they were claimed: their holder crashed,
+    /// or its registry delete got no answer, and nothing else will finish them.
+    pub async fn stale_deletions(&self, now: SystemTime, stale_after: Duration) -> Result<Vec<SnapshotDeletionClaim>> {
+        let mut stale = Vec::new();
+        for tenant in self.tenants().await? {
+            let Some(row) = self.read(&tenant).await? else {
+                continue;
+            };
+            stale.extend(row.deletions.into_values().filter(|claim| {
+                !claim.completed && now.duration_since(claim.claimed_at).is_ok_and(|age| age >= stale_after)
+            }));
+        }
+        Ok(stale)
     }
 
     pub async fn projection(

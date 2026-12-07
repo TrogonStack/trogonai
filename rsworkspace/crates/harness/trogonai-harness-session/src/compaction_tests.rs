@@ -1,3 +1,4 @@
+use trogonai_harness_types::chat::ToolCall;
 use trogonai_harness_types::execution::{FileEvidence, FileEvidenceAction, ToolExecutionStep, UserTurn};
 use trogonai_harness_types::history::{AssistantHistoryTurn, InterruptedHistoryTurn, InterruptedTerminalReason};
 use trogonai_harness_types::id::{ToolCallId, ToolName};
@@ -337,4 +338,49 @@ fn a_long_line_is_cut_without_breaking_a_character() {
     assert_eq!(compact_line_text(text, 3), "aa");
     assert_eq!(compact_line_text(text, 4), "aaé");
     assert_eq!(compact_line_text("hello world", 5), "hello");
+}
+
+#[test]
+fn budget_trimming_names_the_call_behind_each_handle_and_how_to_open_it() {
+    let wrapper = "{\"session_id\":null,\"state\":\"completed\",\"stdout\":\"...\"}";
+    let stored = |id: &str, handle: &str| {
+        PersistedToolResult::new(call(id), tool("shell"), PersistedToolStatus::Success, "")
+            .remembering(ToolResultMemory::inline(9000, 9000, true).stored(handle, wrapper))
+    };
+    let calls = vec![
+        ToolCall::local(call("c-1"), tool("shell"), r#"{"command":"./reveal"}"#.to_owned()),
+        ToolCall::local(call("c-2"), tool("shell"), r#"{"command":"cat big.txt"}"#.to_owned()),
+    ];
+    let mut execution = ExecutionMemory::default();
+    execution.tool_steps.push(ToolExecutionStep::new(
+        calls,
+        vec![stored("c-1", "h-1"), stored("c-2", "h-2")],
+    ));
+    let history = vec![worked("go", execution), said("two", "second")];
+
+    let context = format_budget_trimmed_history_context(&history, &[false, true]);
+
+    assert!(
+        context.contains(r#"- shell {"command":"./reveal"} success (9000 stored bytes, handle=h-1,"#),
+        "{context}"
+    );
+    assert!(
+        context.contains(r#"- shell {"command":"cat big.txt"} success (9000 stored bytes, handle=h-2,"#),
+        "{context}"
+    );
+    assert!(context.contains("call read_tool_result with its handle"), "{context}");
+}
+
+#[test]
+fn budget_trimming_without_handles_does_not_mention_opening_them() {
+    let mut execution = ExecutionMemory::default();
+    execution.files.push(FileEvidence::new(
+        "src/lib.rs".to_owned(),
+        call("q-call"),
+        tool("edit_file"),
+        FileEvidenceAction::Edit,
+    ));
+    let context = format_budget_trimmed_history_context(&[worked("go", execution)], &[false]);
+
+    assert!(!context.contains("read_tool_result"), "{context}");
 }

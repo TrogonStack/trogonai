@@ -285,7 +285,11 @@ impl Tier1DeriveInputs {
     }
 }
 
-fn task_id_from_params(method: &str, params: &Value) -> Option<String> {
+/// The task a JSON-RPC request acts on, read from its `params`.
+///
+/// Tier-1 and tier-2 policy both call this so they judge the same task.
+#[must_use]
+pub fn task_id_from_params(method: &str, params: &Value) -> Option<String> {
     // Push-notification-config methods bind `taskId` to the task and
     // `id` to the push config row. Other task methods use `id` (or
     // `task_id` snake_case) for the task itself.
