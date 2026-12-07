@@ -417,10 +417,10 @@ fn a_long_carried_summary_does_not_crowd_out_the_handles_or_how_to_open_them() {
 
 #[test]
 fn a_carried_evidence_line_keeps_its_whole_handle_however_long_the_tool_name() {
-    let handle = "result-mcp-381bf649-1f204cb00a3ce5a8.txt";
-    let name = "mcp__a_rather_long_server_name__and_a_long_tool_name";
+    let name = "mcp__a_rather_long_server_name__and_an_even_longer_tool_name_here";
+    let handle = format!("result-{}-1705079ba6e278c4-553514ccf082aeb9.txt", &name[..48]);
     let result = PersistedToolResult::new(call("c-1"), tool(name), PersistedToolStatus::Success, "")
-        .remembering(ToolResultMemory::inline(9000, 9000, true).stored(handle, "preview text"));
+        .remembering(ToolResultMemory::inline(9000, 9000, true).stored(&handle, "preview text"));
     let query = ToolCall::local(call("c-1"), tool(name), format!("{{\"query\":\"{}\"}}", "q".repeat(80)));
     let carried = format_tool_result_evidence_line(&result, Some(&query));
     let history = vec![
@@ -430,5 +430,6 @@ fn a_carried_evidence_line_keeps_its_whole_handle_however_long_the_tool_name() {
 
     let context = format_budget_trimmed_history_context(&history, &[false, true]);
 
-    assert!(context.contains(&format!("handle={handle} ")), "{context}");
+    let whole = format!("handle={handle}");
+    assert!(context.split_whitespace().any(|word| word == whole), "{context}");
 }
