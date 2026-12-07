@@ -1,0 +1,78 @@
+edition = "2024";
+
+package trogonai.board.issues.v1;
+
+import "trogonai/board/issues/v1/values.proto";
+
+// IssueBookEvent is the IssueBook aggregate's persisted event stream.
+message IssueBookEvent {
+  oneof event {
+    IssueCreated created = 1;
+    IssueUpdated updated = 2;
+    IssueClosed closed = 3;
+    IssueReopened reopened = 4;
+    IssueStatusChanged status_changed = 5;
+    IssueDeleted deleted = 6;
+    SuggestionChanged suggestion_changed = 7;
+    SuggestionTransferred suggestion_transferred = 8;
+    IssueTransferredOut transferred_out = 9;
+    IssueTransferredIn transferred_in = 10;
+    IssueMetadataChanged metadata_changed = 11;
+  }
+}
+
+message IssueMutation {
+  StatusChange status_change = 1;
+  LinkedWork work = 2;
+  SuggestionEvent approval = 3;
+  DuplicateChange duplicate_change = 4;
+  repeated Upload uploads = 5;
+  Issue issue = 6 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 7 [features.field_presence = LEGACY_REQUIRED];
+  Receipt receipt = 8;
+}
+
+message IssueCreated {
+  IssueMutation event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueUpdated {
+  IssueMutation event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueClosed {
+  IssueMutation event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueReopened {
+  IssueMutation event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueStatusChanged {
+  IssueMutation event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueDeleted {
+  DeletedIssue deleted = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message SuggestionChanged {
+  SuggestionEvent event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message SuggestionTransferred {
+  TransferredSuggestion suggestion = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueTransferredOut {
+  Transfer transfer = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueTransferredIn {
+  Transfer transfer = 1 [features.field_presence = LEGACY_REQUIRED];
+  Issue issue = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueMetadataChanged {
+  CatalogEvent event = 1 [features.field_presence = LEGACY_REQUIRED];
+}

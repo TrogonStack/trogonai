@@ -1,0 +1,355 @@
+edition = "2024";
+
+package trogonai.board.issues.v1;
+
+import "trogonai/board/board/v1/values.proto";
+
+message Empty {}
+
+message StringList {
+  repeated string values = 1;
+}
+
+message FieldValue {
+  oneof value {
+    string text = 1;
+    double number = 2;
+    string date = 3;
+    string single_select = 4;
+    StringList multi_select = 5;
+  }
+}
+
+message FieldEntry {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  FieldValue value = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Assignments {
+  string issue_type = 1;
+  repeated FieldEntry fields = 2;
+}
+
+message IssueStatus {
+  message Duplicate {
+    string canonical = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  oneof status {
+    Empty backlog = 1;
+    Empty todo = 2;
+    Empty in_progress = 3;
+    Empty in_review = 4;
+    Empty done = 5;
+    Empty not_planned = 6;
+    Duplicate duplicate = 7;
+  }
+}
+
+message Attachment {
+  uint32 number = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 size = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueData {
+  Assignments tenant = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.ChannelPath channel = 2 [features.field_presence = LEGACY_REQUIRED];
+  string title = 3 [features.field_presence = LEGACY_REQUIRED];
+  string body = 4 [features.field_presence = LEGACY_REQUIRED];
+  IssueStatus status = 5 [features.field_presence = LEGACY_REQUIRED];
+  repeated string assignees = 6;
+  repeated string labels = 7;
+  string issue_type = 8;
+  string milestone = 9;
+  repeated FieldEntry fields = 10;
+}
+
+message Issue {
+  repeated string silent_mentions = 1;
+  repeated Attachment attachments = 2;
+  string attachment_origin = 3;
+  string id = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 number = 5 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 6 [features.field_presence = LEGACY_REQUIRED];
+  bool pinned = 7 [features.field_presence = LEGACY_REQUIRED];
+  string author = 8 [features.field_presence = LEGACY_REQUIRED];
+  uint64 created_at_ms = 9 [features.field_presence = LEGACY_REQUIRED];
+  uint64 updated_at_ms = 10 [features.field_presence = LEGACY_REQUIRED];
+  uint64 reopened_at_ms = 11;
+  IssueData data = 12 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Receipt {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes fingerprint = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Applied {
+  bytes fingerprint = 1 [features.field_presence = LEGACY_REQUIRED];
+  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message StatusDescriptor {
+  uint32 id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string category = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message PreviousReason {
+  string from = 1;
+}
+
+message StatusChange {
+  StatusDescriptor from = 1;
+  StatusDescriptor to = 2 [features.field_presence = LEGACY_REQUIRED];
+  string previous_state = 3;
+  PreviousReason previous_state_reason = 4;
+}
+
+message DuplicateChange {
+  string previous = 1;
+  string current = 2;
+}
+
+message Upload {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes content = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum WorkKind {
+  WORK_KIND_UNSPECIFIED = 0;
+  WORK_KIND_EXECUTION = 1;
+  WORK_KIND_REVIEW = 2;
+}
+
+enum WorkState {
+  WORK_STATE_UNSPECIFIED = 0;
+  WORK_STATE_ACTIVE = 1;
+  WORK_STATE_COMPLETED = 2;
+  WORK_STATE_ACCEPTED = 3;
+  WORK_STATE_CLOSED = 4;
+  WORK_STATE_FAILED = 5;
+  WORK_STATE_CANCELED = 6;
+  WORK_STATE_SUPERSEDED = 7;
+}
+
+message LinkedWork {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string task_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  WorkKind kind = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool closes_issue = 4 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Principal assignee = 5 [features.field_presence = LEGACY_REQUIRED];
+  string assignee_actor = 6 [features.field_presence = LEGACY_REQUIRED];
+  WorkState state = 7 [features.field_presence = LEGACY_REQUIRED];
+  string requested_by = 8 [features.field_presence = LEGACY_REQUIRED];
+  uint64 issue_revision = 9 [features.field_presence = LEGACY_REQUIRED];
+  uint64 completed_epoch = 10;
+}
+
+message IssueLocation {
+  string board = 1 [features.field_presence = LEGACY_REQUIRED];
+  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 number = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferReceipt {
+  IssueLocation source = 1 [features.field_presence = LEGACY_REQUIRED];
+  IssueLocation destination = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Transfer {
+  TransferReceipt receipt = 1 [features.field_presence = LEGACY_REQUIRED];
+  string home = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 home_number = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.ChannelPath channel = 4 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 5 [features.field_presence = LEGACY_REQUIRED];
+  string key = 6 [features.field_presence = LEGACY_REQUIRED];
+  uint64 expected = 7;
+}
+
+message DeletedIssue {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 number = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.ChannelPath channel = 4 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 5 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Principal principal = 6 [features.field_presence = LEGACY_REQUIRED];
+  uint64 deleted_at_ms = 7 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum CatalogKind {
+  CATALOG_KIND_UNSPECIFIED = 0;
+  CATALOG_KIND_LABEL = 1;
+  CATALOG_KIND_ISSUE_TYPE = 2;
+  CATALOG_KIND_MILESTONE = 3;
+  CATALOG_KIND_FIELD = 4;
+}
+
+message LabelDefinition {
+  string color = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueTypeDefinition {
+  string color = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message MilestoneDefinition {
+  bool closed = 1 [features.field_presence = LEGACY_REQUIRED];
+  string due_on = 2;
+}
+
+message TextRule {
+  uint32 max_length = 1;
+}
+
+message NumberRule {
+  double minimum = 1;
+  double maximum = 2;
+}
+
+message OptionsRule {
+  repeated string options = 1;
+}
+
+message FieldRule {
+  oneof rule {
+    TextRule text = 1;
+    NumberRule number = 2;
+    Empty date = 3;
+    OptionsRule single_select = 4;
+    OptionsRule multi_select = 5;
+  }
+}
+
+message FieldDefinition {
+  FieldRule rule = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Definition {
+  oneof definition {
+    LabelDefinition label = 1;
+    IssueTypeDefinition issue_type = 2;
+    MilestoneDefinition milestone = 3;
+    FieldDefinition field = 4;
+  }
+}
+
+message CatalogEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string description = 3 [features.field_presence = LEGACY_REQUIRED];
+  Definition definition = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Catalog {
+  repeated CatalogEntryEntry entries = 1;
+  repeated CatalogKind managed = 2;
+  repeated CatalogRevisionEntry revisions = 3;
+}
+
+message CatalogEntryEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  CatalogEntry entry = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message CatalogRevisionEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message CatalogEvent {
+  string actor = 1;
+  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  CatalogEntry entry = 4;
+  uint64 at_ms = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum SuggestionState {
+  SUGGESTION_STATE_UNSPECIFIED = 0;
+  SUGGESTION_STATE_PENDING = 1;
+  SUGGESTION_STATE_APPROVED = 2;
+  SUGGESTION_STATE_APPLIED = 3;
+  SUGGESTION_STATE_DISMISSED = 4;
+  SUGGESTION_STATE_REPLACED = 5;
+  SUGGESTION_STATE_INVALIDATED = 6;
+}
+
+enum SuggestionConfidence {
+  SUGGESTION_CONFIDENCE_UNSPECIFIED = 0;
+  SUGGESTION_CONFIDENCE_LOW = 1;
+  SUGGESTION_CONFIDENCE_MEDIUM = 2;
+  SUGGESTION_CONFIDENCE_HIGH = 3;
+}
+
+message CloseReason {
+  oneof reason {
+    Empty completed = 1;
+    Empty not_planned = 2;
+    string duplicate = 3;
+  }
+}
+
+message SuggestionAction {
+  message SetType {
+    string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+  message AddLabel {
+    string label = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+  message AddField {
+    string name = 1 [features.field_presence = LEGACY_REQUIRED];
+    FieldValue value = 2 [features.field_presence = LEGACY_REQUIRED];
+  }
+  message AddAssignee {
+    string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+  message CloseIssue {
+    CloseReason reason = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  oneof action {
+    SetType set_type = 1;
+    AddLabel add_label = 2;
+    AddField add_field = 3;
+    AddAssignee add_assignee = 4;
+    CloseIssue close_issue = 5;
+  }
+}
+
+message Proposal {
+  SuggestionAction action = 1 [features.field_presence = LEGACY_REQUIRED];
+  SuggestionConfidence confidence = 2;
+  string rationale = 3;
+}
+
+message Suggestion {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string actor_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  Proposal proposal = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 created_at_ms = 5 [features.field_presence = LEGACY_REQUIRED];
+  SuggestionState state = 6 [features.field_presence = LEGACY_REQUIRED];
+  string resolved_by = 7;
+  uint64 resolved_at_ms = 8;
+  uint64 issue_event_revision = 9;
+}
+
+message SuggestionEvent {
+  Suggestion suggestion = 1 [features.field_presence = LEGACY_REQUIRED];
+  Receipt receipt = 2;
+}
+
+message SuggestionRetry {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  Receipt receipt = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferredSuggestion {
+  Suggestion suggestion = 1 [features.field_presence = LEGACY_REQUIRED];
+  SuggestionRetry retry = 2;
+}

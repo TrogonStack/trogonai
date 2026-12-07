@@ -1,0 +1,114 @@
+edition = "2024";
+
+package trogonai.board.issues.state.v1;
+
+import "trogonai/board/issues/v1/values.proto";
+
+// IssueBookState is the complete rebuildable IssueBook aggregate state.
+// Entries are stored in key order so snapshot encoding stays deterministic.
+message IssueBookState {
+  repeated IssueEntry issues = 1;
+  repeated NumberEntry numbers = 2;
+  repeated DeletedIssueEntry deleted = 3;
+  repeated WorkEntry work = 4;
+  TransferState transfers = 5;
+  SuggestionState suggestions = 6;
+  trogonai.board.issues.v1.Catalog catalog = 7;
+  repeated ActorReceiptsEntry receipts = 8;
+}
+
+message IssueEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.Issue issue = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message NumberEntry {
+  uint64 number = 1 [features.field_presence = LEGACY_REQUIRED];
+  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message DeletedIssueEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.DeletedIssue deleted = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message WorkEntry {
+  string task_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated WorkLinkEntry links = 2;
+}
+
+message WorkLinkEntry {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.LinkedWork work = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferState {
+  repeated AliasEntry aliases = 1;
+  repeated TransferEntry moved = 2;
+  repeated ActorTransfersEntry receipts = 3;
+}
+
+message AliasEntry {
+  uint64 number = 1 [features.field_presence = LEGACY_REQUIRED];
+  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.Transfer transfer = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ActorTransfersEntry {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated TransferReceiptEntry receipts = 2;
+}
+
+message TransferReceiptEntry {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.Transfer transfer = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message SuggestionState {
+  repeated IssueSuggestionsEntry by_issue = 1;
+  repeated IssueSuggestionReceiptsEntry receipts = 2;
+}
+
+message IssueSuggestionsEntry {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated SuggestionEntry suggestions = 2;
+}
+
+message SuggestionEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.Suggestion suggestion = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueSuggestionReceiptsEntry {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated ActorSuggestionReceiptsEntry actors = 2;
+}
+
+message ActorSuggestionReceiptsEntry {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated SuggestionReceiptEntry receipts = 2;
+}
+
+message SuggestionReceiptEntry {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  SuggestionReceipt receipt = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message SuggestionReceipt {
+  trogonai.board.issues.v1.Receipt receipt = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.Suggestion suggestion = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ActorReceiptsEntry {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated AppliedReceiptEntry receipts = 2;
+}
+
+message AppliedReceiptEntry {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.Applied applied = 2 [features.field_presence = LEGACY_REQUIRED];
+}

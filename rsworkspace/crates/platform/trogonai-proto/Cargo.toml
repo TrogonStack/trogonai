@@ -18,6 +18,7 @@ session-contracts = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "de
 chrono = ["dep:buffa-types", "dep:chrono"]
 gateway = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
 board = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
+board-issues = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "dep:trogon-decider-runtime"]
 schedules = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde", "dep:trogon-decider", "chrono"]
 # Generated types for the grpc-nats-micro binding (ADR 0016): google.rpc.Status/Code,
 # the trogon.nats.micro.v1alpha1 options, and the echo conformance fixture. Deliberately
