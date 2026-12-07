@@ -79,7 +79,7 @@ pub use crate::r#gen::trogonai::model_access;
 #[cfg(feature = "audit")]
 pub use crate::r#gen::trogonai::platform;
 
-#[cfg(any(feature = "audit", feature = "evaluation"))]
+#[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::session;
 
 #[cfg(feature = "secrets-exchange")]
@@ -90,6 +90,9 @@ pub mod evaluation;
 
 #[cfg(any(feature = "policy", feature = "model-access"))]
 pub use crate::r#gen::trogonai::connections;
+
+#[cfg(feature = "credential-broker")]
+pub use crate::r#gen::trogonai::tools;
 
 #[cfg(any(feature = "policy", feature = "model-access"))]
 pub use crate::r#gen::trogonai::projects;

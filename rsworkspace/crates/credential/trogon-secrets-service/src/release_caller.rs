@@ -35,6 +35,10 @@ impl ReleaseCaller {
         else {
             return Err(ReleaseCallerError::OutsideEndpoint);
         };
+        Self::from_route_tokens(tenant, kind, id)
+    }
+
+    pub(crate) fn from_route_tokens(tenant: &str, kind: &str, id: &str) -> Result<Self, ReleaseCallerError> {
         let tenant = TenantAccount::parse(tenant).map_err(ReleaseCallerError::Tenant)?;
         let principal = SubjectPrincipal::from_tokens(kind, id).map_err(ReleaseCallerError::Principal)?;
         if principal.kind() != PrincipalKind::Service {

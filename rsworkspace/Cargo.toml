@@ -147,6 +147,13 @@ channel-slack = { path = "crates/channel/channel-slack" }
 channel-telegram = { path = "crates/channel/channel-telegram" }
 trogon-credential-aggregate = { path = "crates/credential/trogon-credential-aggregate" }
 trogon-credential-domain = { path = "crates/credential/trogon-credential-domain" }
+trogon-connection-audit = { path = "crates/connections/trogon-connection-audit" }
+trogon-connector-control = { path = "crates/connections/trogon-connector-control" }
+trogon-connector-relay = { path = "crates/connector/trogon-connector-relay" }
+trogon-identity-probe-executor = { path = "crates/connector/trogon-identity-probe-executor" }
+trogon-key-custody = { path = "crates/platform/trogon-key-custody" }
+trogon-key-management = { path = "crates/platform/trogon-key-management" }
+trogon-key-management-openbao = { path = "crates/platform/trogon-key-management-openbao" }
 trogon-secret-store = { path = "crates/credential/trogon-secret-store" }
 trogon-secrets-client = { path = "crates/credential/trogon-secrets-client" }
 trogon-secrets-service = { path = "crates/credential/trogon-secrets-service" }

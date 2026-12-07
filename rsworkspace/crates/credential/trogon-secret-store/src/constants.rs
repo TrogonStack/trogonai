@@ -63,3 +63,11 @@ pub(super) const TOKEN_CREATE_PATH: &str = "/v1/auth/token/create";
 
 /// The header OpenBao reads a request's token from.
 pub(super) const TOKEN_HEADER: &str = "X-Vault-Token";
+
+/// The managed subtree root shared with credential records.
+pub(crate) const TOKEN_SET_ROOT_SEGMENT: &str = "trogonai";
+/// The sibling collection ADR 0095 Decision 6 gives token sets.
+pub(crate) const TOKEN_SET_COLLECTION_SEGMENT: &str = "token-sets";
+/// The collection segment that separates staged attempts from live sets.
+pub(crate) const STAGED_SEGMENT: &str = "staged";
+pub(super) const MAX_TOKEN_SET_ID_LEN: usize = 256;

@@ -61,6 +61,7 @@ fn released(
         result: SealedAccess {
             xkey_sealed_value: service.seal(value.as_str().as_bytes(), &requester).unwrap_or_default(),
             bundle_generation,
+            delivery_profile: None,
             valid_until: MessageField::some(Timestamp::from(valid_until)),
         }
         .into(),

@@ -8,10 +8,10 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use trogon_credential_domain::{
-    CredentialIdentity, CredentialKey, CredentialMetadata, CredentialPath, CredentialRef, CredentialStatus,
-    CredentialVersion,
+    AuditCorrelationId, CredentialIdentity, CredentialKey, CredentialMetadata, CredentialPath, CredentialRef,
+    CredentialStatus, CredentialVersion,
 };
-use trogon_std::SecretString;
+use trogon_std::{SecretString, SystemClock};
 use url::Url;
 
 use super::constants::{CAS_MISMATCH, RELEASE_REQUEST_TIMEOUT, STATIC_TOKEN_REQUEST_TIMEOUT};
@@ -19,9 +19,11 @@ use super::openbao_app_role_session::OpenBaoClock;
 use super::openbao_http::{api_url, send_empty, send_json};
 use super::{
     OpenBaoAppRole, OpenBaoAppRoleSession, OpenBaoCallError, OpenBaoCaller, OpenBaoLoginError,
-    OpenBaoSecretStoreConfigError, OpenBaoTokenSource, SecretDestroyReason, SecretMaterial, SecretStoreDestroy,
-    SecretStoreError, SecretStoreGet, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate,
-    fingerprint,
+    OpenBaoSecretStoreConfigError, OpenBaoTokenSource, SecretDestroyReason, SecretMaterial, SecretStoreCasError,
+    SecretStoreCompareAndSet, SecretStoreCreateTokenSet, SecretStoreDestroy, SecretStoreError, SecretStoreGet,
+    SecretStoreMetadata, SecretStorePut, SecretStoreRevoke, SecretStoreRotate, SecretStoreTokenSetCompareAndSet,
+    SecretStoreTokenSetDestroy, SecretStoreTokenSetGet, TokenSetCreateError, TokenSetCreatePolicy, TokenSetLocator,
+    TokenSetRef, TokenSetStoreError, fingerprint,
 };
 
 #[derive(Clone)]
@@ -58,8 +60,20 @@ impl OpenBaoSecretStore {
     }
 
     /// Logs in with `approle` before returning, so a store that cannot
-    /// authenticate is never built.
-    pub(crate) async fn login(
+    /// authenticate is never built. The returned store performs custody
+    /// writes, including the token-set compare-and-set; release reads use
+    /// [`OpenBaoReleaseReader`](super::OpenBaoReleaseReader), which mints a
+    /// child token per read.
+    pub async fn login(
+        address: impl AsRef<str>,
+        transport: OpenBaoTransport,
+        mount: OpenBaoMount,
+        approle: OpenBaoAppRole,
+    ) -> Result<Self, OpenBaoLoginError> {
+        Self::login_with_clock(address, transport, mount, approle, Arc::new(SystemClock)).await
+    }
+
+    pub(crate) async fn login_with_clock(
         address: impl AsRef<str>,
         transport: OpenBaoTransport,
         mount: OpenBaoMount,
@@ -87,6 +101,24 @@ impl OpenBaoSecretStore {
         format!("{}/metadata/{}", self.mount, credential_path(key))
     }
 
+    /// Where one ADR 0095 token-set envelope's data lives.
+    pub fn token_set_data_path(&self, locator: &TokenSetLocator) -> String {
+        format!(
+            "{}/data/{}",
+            self.mount,
+            OpenBaoSecretPath::TokenSet(locator.clone()).encoded()
+        )
+    }
+
+    /// Where one ADR 0095 token-set envelope's metadata lives.
+    pub fn token_set_metadata_path(&self, locator: &TokenSetLocator) -> String {
+        format!(
+            "{}/metadata/{}",
+            self.mount,
+            OpenBaoSecretPath::TokenSet(locator.clone()).encoded()
+        )
+    }
+
     pub(crate) fn address(&self) -> &Url {
         &self.address
     }
@@ -106,11 +138,16 @@ impl OpenBaoSecretStore {
     }
 
     fn endpoint(&self, kind: OpenBaoEndpoint, key: &CredentialKey) -> Result<Url, SecretStoreError> {
+        self.endpoint_for(kind, &OpenBaoSecretPath::Credential(key.clone()))
+            .map_err(OpenBaoCallError::into_store_error)
+    }
+
+    fn endpoint_for(&self, kind: OpenBaoEndpoint, path: &OpenBaoSecretPath) -> Result<Url, OpenBaoCallError> {
         api_url(
             &self.address,
-            &format!("/v1/{}/{}/{}", self.mount, kind.as_str(), credential_path(key)),
+            &format!("/v1/{}/{}/{}", self.mount, kind.as_str(), path.encoded()),
         )
-        .map_err(|error| OpenBaoCallError::InvalidEndpoint(error).into_store_error())
+        .map_err(OpenBaoCallError::InvalidEndpoint)
     }
 
     fn backend_error(&self, message: String) -> SecretStoreError {
@@ -298,6 +335,208 @@ impl SecretStoreRotate for OpenBaoSecretStore {
     }
 }
 
+impl SecretStoreCompareAndSet for OpenBaoSecretStore {
+    async fn compare_and_set(
+        &self,
+        expected: &CredentialRef,
+        value: SecretString,
+        correlation_id: &AuditCorrelationId,
+    ) -> Result<CredentialRef, SecretStoreCasError> {
+        let token = self.token().await.map_err(|_| SecretStoreCasError::Unavailable)?;
+        let caller = OpenBaoCaller::correlated(token, correlation_id.clone());
+        let path = OpenBaoSecretPath::Credential(expected.key());
+        let version = self
+            .compare_and_set_at(&path, expected.version(), &value, &caller)
+            .await?;
+        let written = expected.with_version(version);
+        self.describe_stored(&written, &caller).await;
+        Ok(written)
+    }
+}
+
+impl SecretStoreCreateTokenSet for OpenBaoSecretStore {
+    async fn create_token_set(
+        &self,
+        locator: &TokenSetLocator,
+        value: SecretString,
+        policy: TokenSetCreatePolicy,
+        correlation_id: &AuditCorrelationId,
+    ) -> Result<TokenSetRef, TokenSetCreateError> {
+        let required = locator.create_policy();
+        if policy != required {
+            return Err(TokenSetCreateError::StoragePolicy { policy: required });
+        }
+        let token = self.token().await.map_err(|_| TokenSetCreateError::Unavailable)?;
+        let caller = OpenBaoCaller::correlated(token, correlation_id.clone());
+        let path = OpenBaoSecretPath::TokenSet(locator.clone());
+
+        match self
+            .openbao_metadata_at(&path, &caller)
+            .await
+            .map_err(|_| TokenSetCreateError::Unavailable)?
+        {
+            Some(metadata) => admit_create_metadata(&metadata, required)?,
+            None => {
+                self.provision_token_set_metadata(&path, &caller, required).await?;
+                let observed = self
+                    .openbao_metadata_at(&path, &caller)
+                    .await
+                    .map_err(|_| TokenSetCreateError::Unavailable)?
+                    .ok_or(TokenSetCreateError::Unavailable)?;
+                admit_create_metadata(&observed, required)?;
+            }
+        }
+
+        let endpoint = self
+            .endpoint_for(OpenBaoEndpoint::Data, &path)
+            .map_err(|_| TokenSetCreateError::Unavailable)?;
+        let request = OpenBaoConditionalWrite {
+            options: OpenBaoWriteOptions { cas: 0 },
+            data: OpenBaoWriteRequestData { value: value.as_str() },
+        };
+        match send_json::<OpenBaoWriteResponse>(caller.authorize(self.http.post(endpoint)).json(&request)).await {
+            Ok(response) if response.data.version == 1 => {
+                Ok(TokenSetRef::new(locator.clone(), CredentialVersion::initial()))
+            }
+            Ok(_) => Err(TokenSetCreateError::OutcomeUnknown),
+            Err(OpenBaoCallError::Status {
+                status: StatusCode::BAD_REQUEST,
+                ..
+            }) => match self.openbao_metadata_at(&path, &caller).await {
+                Ok(Some(observed)) if observed.data.current_version > 0 => Err(TokenSetCreateError::AlreadyExists),
+                _ => Err(TokenSetCreateError::OutcomeUnknown),
+            },
+            Err(OpenBaoCallError::Status {
+                status: StatusCode::FORBIDDEN | StatusCode::NOT_FOUND,
+                ..
+            }) => Err(TokenSetCreateError::Unavailable),
+            Err(_) => Err(TokenSetCreateError::OutcomeUnknown),
+        }
+    }
+}
+
+impl SecretStoreTokenSetGet for OpenBaoSecretStore {
+    async fn get_token_set(
+        &self,
+        token_set: &TokenSetRef,
+        correlation_id: &AuditCorrelationId,
+    ) -> Result<SecretMaterial, TokenSetStoreError> {
+        let token = self
+            .token()
+            .await
+            .map_err(|error| TokenSetStoreError::BackendUnavailable {
+                message: error.to_string(),
+            })?;
+        let caller = OpenBaoCaller::correlated(token, correlation_id.clone());
+        let path = OpenBaoSecretPath::TokenSet(token_set.locator().clone());
+        let metadata = self
+            .openbao_metadata_at(&path, &caller)
+            .await
+            .map_err(|error| TokenSetStoreError::BackendUnavailable {
+                message: error.to_string(),
+            })?
+            .ok_or_else(|| TokenSetStoreError::Missing {
+                token_set: token_set.clone(),
+            })?;
+        let status = metadata.data.status(token_set.version(), Utc::now()).ok_or_else(|| {
+            TokenSetStoreError::VersionMissing {
+                token_set: token_set.clone(),
+            }
+        })?;
+        if !status.is_readable() {
+            return Err(TokenSetStoreError::Unreadable {
+                token_set: token_set.clone(),
+                status,
+            });
+        }
+
+        let mut url = self.endpoint_for(OpenBaoEndpoint::Data, &path).map_err(|error| {
+            TokenSetStoreError::BackendUnavailable {
+                message: error.to_string(),
+            }
+        })?;
+        url.query_pairs_mut()
+            .append_pair("version", &token_set.version().get().to_string());
+        let response: OpenBaoReadResponse = send_json(caller.authorize(self.http.get(url))).await.map_err(|error| {
+            TokenSetStoreError::BackendUnavailable {
+                message: error.to_string(),
+            }
+        })?;
+        let value =
+            SecretString::new(response.data.data.value).map_err(|error| TokenSetStoreError::BackendUnavailable {
+                message: error.to_string(),
+            })?;
+        Ok(SecretMaterial::plaintext(value))
+    }
+}
+
+impl SecretStoreTokenSetCompareAndSet for OpenBaoSecretStore {
+    async fn compare_and_set_token_set(
+        &self,
+        expected: &TokenSetRef,
+        value: SecretString,
+        correlation_id: &AuditCorrelationId,
+    ) -> Result<TokenSetRef, SecretStoreCasError> {
+        if expected.locator().create_policy() != TokenSetCreatePolicy::Live {
+            return Err(SecretStoreCasError::StoragePolicy);
+        }
+        let token = self.token().await.map_err(|_| SecretStoreCasError::Unavailable)?;
+        let caller = OpenBaoCaller::correlated(token, correlation_id.clone());
+        let path = OpenBaoSecretPath::TokenSet(expected.locator().clone());
+        let version = self
+            .compare_and_set_at(&path, expected.version(), &value, &caller)
+            .await?;
+        Ok(TokenSetRef::new(expected.locator().clone(), version))
+    }
+}
+
+impl SecretStoreTokenSetDestroy for OpenBaoSecretStore {
+    async fn destroy_token_set(
+        &self,
+        token_set: &TokenSetRef,
+        reason: &SecretDestroyReason,
+    ) -> Result<(), TokenSetStoreError> {
+        let caller = self
+            .caller()
+            .await
+            .map_err(|error| TokenSetStoreError::BackendUnavailable {
+                message: error.to_string(),
+            })?;
+        let path = OpenBaoSecretPath::TokenSet(token_set.locator().clone());
+        let metadata = self
+            .openbao_metadata_at(&path, &caller)
+            .await
+            .map_err(|error| TokenSetStoreError::BackendUnavailable {
+                message: error.to_string(),
+            })?
+            .ok_or_else(|| TokenSetStoreError::Missing {
+                token_set: token_set.clone(),
+            })?;
+        if metadata.data.status(token_set.version(), Utc::now()).is_none() {
+            return Err(TokenSetStoreError::VersionMissing {
+                token_set: token_set.clone(),
+            });
+        }
+        info!(token_set = %token_set, reason = %reason, "destroying token-set material in OpenBao");
+
+        let versions: Vec<u64> = (1..=metadata.data.current_version).collect();
+        let endpoint = self.endpoint_for(OpenBaoEndpoint::Destroy, &path).map_err(|error| {
+            TokenSetStoreError::BackendUnavailable {
+                message: error.to_string(),
+            }
+        })?;
+        send_empty(
+            caller
+                .authorize(self.http.post(endpoint))
+                .json(&OpenBaoVersionsRequest { versions: &versions }),
+        )
+        .await
+        .map_err(|error| TokenSetStoreError::BackendUnavailable {
+            message: error.to_string(),
+        })
+    }
+}
+
 impl SecretStoreRevoke for OpenBaoSecretStore {
     type Error = SecretStoreError;
 
@@ -371,6 +610,61 @@ impl SecretStoreMetadata for OpenBaoSecretStore {
 }
 
 impl OpenBaoSecretStore {
+    /// The single CAS write path for credentials and token sets.
+    ///
+    /// Both ports must reach OpenBao the same way: read the exact path's
+    /// metadata, require the caller's version to be the active one under
+    /// `cas_required` with two retained versions, then send that version in
+    /// `options.cas`. Only the path and the returned reference differ.
+    async fn compare_and_set_at(
+        &self,
+        path: &OpenBaoSecretPath,
+        expected: CredentialVersion,
+        value: &SecretString,
+        caller: &OpenBaoCaller,
+    ) -> Result<CredentialVersion, SecretStoreCasError> {
+        let metadata = self
+            .openbao_metadata_at(path, caller)
+            .await
+            .map_err(|_| SecretStoreCasError::Unavailable)?
+            .ok_or(SecretStoreCasError::VersionConflict)?;
+        let expected_version = expected.get();
+        if metadata.data.current_version != expected_version {
+            return Err(SecretStoreCasError::VersionConflict);
+        }
+        if metadata.data.status(expected, Utc::now()) != Some(CredentialStatus::Active) {
+            return Err(SecretStoreCasError::NotWritable);
+        }
+        if !metadata.data.cas_required || metadata.data.max_versions != 2 {
+            return Err(SecretStoreCasError::StoragePolicy);
+        }
+        let next = expected_version
+            .checked_add(1)
+            .ok_or(SecretStoreCasError::NotWritable)?;
+        let endpoint = self
+            .endpoint_for(OpenBaoEndpoint::Data, path)
+            .map_err(|_| SecretStoreCasError::Unavailable)?;
+        let request = OpenBaoConditionalWrite {
+            options: OpenBaoWriteOptions { cas: expected_version },
+            data: OpenBaoWriteRequestData { value: value.as_str() },
+        };
+        match send_json::<OpenBaoWriteResponse>(caller.authorize(self.http.post(endpoint)).json(&request)).await {
+            Ok(response) if response.data.version == next => {
+                CredentialVersion::new(next).map_err(|_| SecretStoreCasError::OutcomeUnknown)
+            }
+            Err(OpenBaoCallError::Status {
+                status: StatusCode::BAD_REQUEST,
+                ..
+            }) => match self.openbao_metadata_at(path, caller).await {
+                Ok(Some(observed)) if observed.data.current_version != expected_version => {
+                    Err(SecretStoreCasError::VersionConflict)
+                }
+                _ => Err(SecretStoreCasError::OutcomeUnknown),
+            },
+            _ => Err(SecretStoreCasError::OutcomeUnknown),
+        }
+    }
+
     /// Reads a credential's material as `caller`, refusing a version that is
     /// no longer readable before the material is ever fetched.
     pub(crate) async fn read_material(
@@ -435,23 +729,54 @@ impl OpenBaoSecretStore {
         credential: &CredentialRef,
         caller: &OpenBaoCaller,
     ) -> Result<OpenBaoMetadataResponse, SecretStoreError> {
-        match send_json(
-            caller.authorize(
-                self.http
-                    .get(self.endpoint(OpenBaoEndpoint::Metadata, &credential.key())?),
-            ),
-        )
-        .await
-        {
-            Ok(metadata) => Ok(metadata),
+        self.openbao_metadata_at(&OpenBaoSecretPath::Credential(credential.key()), caller)
+            .await
+            .map_err(OpenBaoCallError::into_store_error)?
+            .ok_or_else(|| SecretStoreError::Missing {
+                credential: credential.clone(),
+            })
+    }
+
+    /// Reads metadata at one exact path. `Ok(None)` is an authoritative
+    /// absence: the caller decides whether that means "not created yet" or a
+    /// conflict, rather than inferring it from a failed write.
+    async fn openbao_metadata_at(
+        &self,
+        path: &OpenBaoSecretPath,
+        caller: &OpenBaoCaller,
+    ) -> Result<Option<OpenBaoMetadataResponse>, OpenBaoCallError> {
+        let endpoint = self.endpoint_for(OpenBaoEndpoint::Metadata, path)?;
+        match send_json(caller.authorize(self.http.get(endpoint))).await {
+            Ok(metadata) => Ok(Some(metadata)),
             Err(OpenBaoCallError::Status {
                 status: StatusCode::NOT_FOUND,
                 ..
-            }) => Err(SecretStoreError::Missing {
-                credential: credential.clone(),
-            }),
-            Err(error) => Err(error.into_store_error()),
+            }) => Ok(None),
+            Err(error) => Err(error),
         }
+    }
+
+    /// Provisions a fresh token-set key's KV v2 policy before its first write.
+    ///
+    /// A policy cannot provision metadata, so the runtime writes it once when
+    /// the metadata read proves the key has no configuration yet. Existing
+    /// conflicting metadata is never rewritten.
+    async fn provision_token_set_metadata(
+        &self,
+        path: &OpenBaoSecretPath,
+        caller: &OpenBaoCaller,
+        policy: TokenSetCreatePolicy,
+    ) -> Result<(), TokenSetCreateError> {
+        let endpoint = self
+            .endpoint_for(OpenBaoEndpoint::Metadata, path)
+            .map_err(|_| TokenSetCreateError::Unavailable)?;
+        let request = OpenBaoMetadataPolicyRequest {
+            cas_required: policy.cas_required().then_some(true),
+            max_versions: policy.max_versions(),
+        };
+        send_empty(caller.authorize(self.http.post(endpoint)).json(&request))
+            .await
+            .map_err(|_| TokenSetCreateError::Unavailable)
     }
 
     async fn describe_stored(&self, credential: &CredentialRef, caller: &OpenBaoCaller) {
@@ -497,6 +822,30 @@ impl OpenBaoEndpoint {
     }
 }
 
+/// The exact managed path one operation addresses.
+///
+/// Credential operations keep the legacy `credentials/{uuid}` shape. Token-set
+/// operations carry their own locator so they can never fall back to it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum OpenBaoSecretPath {
+    Credential(CredentialKey),
+    TokenSet(TokenSetLocator),
+}
+
+impl OpenBaoSecretPath {
+    fn encoded(&self) -> String {
+        let segments = match self {
+            Self::Credential(key) => CredentialPath::new(key.clone()).segments().to_vec(),
+            Self::TokenSet(locator) => locator.segments(),
+        };
+        segments
+            .iter()
+            .map(|segment| encode_path_segment(segment))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+}
+
 #[derive(Serialize)]
 struct OpenBaoWriteRequest<'a> {
     data: OpenBaoWriteRequestData<'a>,
@@ -529,6 +878,19 @@ struct OpenBaoWriteOptions {
 #[derive(Serialize)]
 struct OpenBaoWriteRequestData<'a> {
     value: &'a str,
+}
+
+#[derive(Serialize)]
+struct OpenBaoConditionalWrite<'a> {
+    options: OpenBaoWriteOptions,
+    data: OpenBaoWriteRequestData<'a>,
+}
+
+#[derive(Serialize)]
+struct OpenBaoMetadataPolicyRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cas_required: Option<bool>,
+    max_versions: u64,
 }
 
 #[derive(Serialize)]
@@ -604,14 +966,37 @@ struct OpenBaoMetadataResponse {
 
 #[derive(Deserialize)]
 struct OpenBaoMetadata {
+    #[serde(default)]
     current_version: u64,
+    #[serde(default)]
+    cas_required: bool,
+    #[serde(default)]
+    max_versions: u64,
+    #[serde(default)]
     versions: BTreeMap<String, OpenBaoVersionMetadata>,
     #[serde(default)]
     #[allow(dead_code, reason = "populated for reconciliation tooling; read from tests today")]
     custom_metadata: Option<BTreeMap<String, String>>,
 }
 
+fn admit_create_metadata(
+    metadata: &OpenBaoMetadataResponse,
+    policy: TokenSetCreatePolicy,
+) -> Result<(), TokenSetCreateError> {
+    if metadata.data.current_version > 0 {
+        return Err(TokenSetCreateError::AlreadyExists);
+    }
+    if !metadata.data.versions.is_empty() || !metadata.data.satisfies(policy) {
+        return Err(TokenSetCreateError::StoragePolicy { policy });
+    }
+    Ok(())
+}
+
 impl OpenBaoMetadata {
+    fn satisfies(&self, policy: TokenSetCreatePolicy) -> bool {
+        self.max_versions == policy.max_versions() && (!policy.cas_required() || self.cas_required)
+    }
+
     fn status(&self, version: CredentialVersion, now: DateTime<Utc>) -> Option<CredentialStatus> {
         let metadata = self.versions.get(&version.get().to_string())?;
         let status = if metadata.destroyed {
