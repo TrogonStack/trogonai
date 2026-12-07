@@ -62,6 +62,22 @@ note, opencode and pi. Median input tokens were 43,221 without the note and
 reaches for skills on its own, so the selection loss above depends on the
 model, and the note did not cost it anything here.
 
+### A stronger hosted model
+
+On `global.amazon.ergo-1.0` (same suite, 4 attempts per task, 2026-12-06,
+`main` at `a08aa50af` with an experiment-only switch that drops the note):
+
+| Arm | Passed | Loaded | Median input tokens |
+| --- | ---: | ---: | ---: |
+| trogonai-agent, note listing matching skills (shipped) | 16/16 | 16 | 33,525 |
+| trogonai-agent, no note | 15/16 | 15 | 32,453 |
+| opencode | 14/16 | 14 | not reported |
+| pi | 16/16 | 16 | not reported |
+
+ergo loads the skill on its own, like inkling: the one miss without the note
+is within noise, and the note costs about 3% more input. It is redundant on
+this model but harmless, so it stays for every model. [Per-run records](results-ergo.jsonl)
+
 ## Caveats
 
 - One skill. Two models, with 8 attempts per cell on qwen and 4 on inkling.
