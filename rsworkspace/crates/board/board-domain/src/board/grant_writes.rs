@@ -256,7 +256,7 @@ impl BoardView {
             })
         });
         self.grant_entries()
-            .filter(|grant| &grant.pattern == winner)
+            .filter(|grant| grant.pattern == winner)
             .any(|grant| {
                 let can = grant.permissions();
                 if can.is_subset(own) && can.is_subset(effective) {
@@ -266,10 +266,10 @@ impl BoardView {
                     return former.rank_at(target) > winner.rank_at(target);
                 }
                 removed.clone().any(|removed| {
-                    may_inherit(removed, &grant.grantee)
+                    may_inherit(removed, grant.grantee)
                         && !self
                             .grant_entries()
-                            .any(|remaining| &remaining.pattern == winner && &remaining.grantee == removed)
+                            .any(|remaining| remaining.pattern == winner && remaining.grantee == removed)
                 })
             })
     }

@@ -51,6 +51,32 @@ fn grant(board: &mut Board, id: &str, pattern: &str, grantee: Grantee, permissio
 }
 
 #[test]
+fn grant_entries_borrow_ids_from_native_and_bundled_grants() {
+    let mut board = board();
+    grant(&mut board, "native", "*", Grantee::Everyone, &[Read]);
+    let bundle = GrantBundle {
+        id: "bundle".into(),
+        grantees: vec![Grantee::AllPeople, Grantee::AllWorkloads],
+        can: BTreeMap::from([(ChannelPattern::Everywhere, GrantCan::All)]),
+        match_subject_first: true,
+    };
+    board
+        .apply(&board_event(v1::GrantBundleCreated {
+            grant: grant_bundle_to_proto(&bundle).into(),
+            ..Default::default()
+        }))
+        .unwrap();
+
+    let native_id = board.grants().next().unwrap().id.as_ptr();
+    let bundle_id = board.grant_bundles().next().unwrap().id.as_ptr();
+    let mut entries = board.view.grant_entries();
+    for expected in [native_id, bundle_id, bundle_id] {
+        assert_eq!(entries.next().unwrap().id.as_ptr(), expected);
+    }
+    assert!(entries.next().is_none());
+}
+
+#[test]
 fn a_private_pattern_without_a_caller_grant_never_falls_back_to_wildcard() {
     let mut board = board();
     grant(&mut board, "global", "*", Grantee::Everyone, &[Read, Post]);
