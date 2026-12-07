@@ -829,7 +829,9 @@ impl Reducer {
         ));
         self.provider_failure_detail = Some(detail.as_str().to_owned());
         // A provider that is busy or briefly down answers differently when asked
-        // again; every other named failure is about this request.
+        // again, so a known busy or server-side code leaves the cause unset and
+        // the runtime retries. Any code `named_failure_kind` does not know is
+        // about this request, so the turn ends.
         self.provider_failure_cause = match named_failure_kind(code) {
             Some(StreamFailureKind::RateLimited) => Some(ProviderFailureCause::RateLimited),
             Some(_) => None,

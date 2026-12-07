@@ -317,7 +317,13 @@ fn in_stream_failure(data: &str) -> (StreamFailureKind, String) {
 
 #[test]
 fn an_error_chunk_with_code_429_is_a_rate_limit() {
-    for code in ["429", r#""429""#, r#""rate_limit_exceeded""#] {
+    for code in [
+        "429",
+        r#""429""#,
+        r#""rate_limit_exceeded""#,
+        r#""rate_limited""#,
+        r#""rate_limit_error""#,
+    ] {
         let (kind, detail) = in_stream_failure(&format!(
             r#"{{"error":{{"code":{code},"message":"upstream is throttled"}},"choices":[{{"index":0,"delta":{{}},"finish_reason":"error"}}]}}"#
         ));

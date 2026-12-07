@@ -34,6 +34,17 @@ pub enum StreamFailureKind {
 
 /// The failure a provider names with a code string instead of a status, when it
 /// is one of the few names whose meaning is unambiguous.
+///
+/// Every `Some` is a failure that may pass if the request is sent again:
+///
+/// - `rate_limit_exceeded`, `rate_limited`, `rate_limit_error` →
+///   [`StreamFailureKind::RateLimited`]
+/// - `server_error` → [`StreamFailureKind::ServerError`]
+/// - `capacity_exceeded`, `overloaded`, `overloaded_error`,
+///   `service_unavailable` → [`StreamFailureKind::Unavailable`]
+///
+/// `None` means the code is not one of these. Callers treat it as a problem with
+/// the request itself (for example `invalid_prompt`), so it is not retried.
 #[must_use]
 pub(crate) fn named_failure_kind(code: &str) -> Option<StreamFailureKind> {
     match code {
