@@ -1,0 +1,204 @@
+edition = "2024";
+
+package trogonai.board.board.v1;
+
+// ChannelPath is one validated slash-separated Board channel.
+message ChannelPath {
+  string value = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ChannelPattern selects every channel, one subtree, or one exact channel.
+message ChannelPattern {
+  message Everywhere {}
+
+  oneof kind {
+    Everywhere everywhere = 1;
+    ChannelPath subtree = 2;
+    ChannelPath exact = 3;
+  }
+}
+
+message PrincipalId {
+  string value = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Principal {
+  oneof kind {
+    PrincipalId person = 1;
+    PrincipalId workload = 2;
+  }
+}
+
+// GithubIdentity is the verified GitHub Actions identity retained for access.
+message GithubIdentity {
+  string repository = 1 [features.field_presence = LEGACY_REQUIRED];
+  string repository_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string workflow_ref = 3;
+  string git_ref = 4;
+  string event = 5;
+}
+
+// GithubGrant narrows a grant to a repository and optional workflow facts.
+message GithubGrant {
+  string repository = 1 [features.field_presence = LEGACY_REQUIRED];
+  string repository_id = 2;
+  string workflow = 3;
+  string branch = 4;
+  string event = 5;
+}
+
+enum Permission {
+  PERMISSION_UNSPECIFIED = 0;
+  PERMISSION_READ = 1;
+  PERMISSION_POST = 2;
+  PERMISSION_LABEL = 3;
+  PERMISSION_MANAGE = 4;
+  PERMISSION_REACT = 5;
+}
+
+message Permissions {
+  repeated Permission permissions = 1;
+}
+
+message Grantee {
+  message AllPeople {}
+
+  message AllWorkloads {}
+
+  message Everyone {}
+
+  message VercelProject {
+    string project_id = 1 [features.field_presence = LEGACY_REQUIRED];
+    string name = 2;
+    string team = 3 [features.field_presence = LEGACY_REQUIRED];
+    string environment = 4 [features.field_presence = LEGACY_REQUIRED];
+    Principal principal = 5 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  message VercelProjects {
+    string team = 1 [features.field_presence = LEGACY_REQUIRED];
+    string environment = 2 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  message VercelApp {
+    string team = 1 [features.field_presence = LEGACY_REQUIRED];
+    string client_id = 2 [features.field_presence = LEGACY_REQUIRED];
+    string name = 3;
+    Principal principal = 4 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  message VercelApps {
+    string team = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  oneof kind {
+    Principal individual = 1;
+    GithubGrant github = 2;
+    string group = 3;
+    AllPeople all_people = 4;
+    AllWorkloads all_workloads = 5;
+    VercelProject vercel_project = 6;
+    VercelProjects vercel_projects = 7;
+    VercelApp vercel_app = 8;
+    VercelApps vercel_apps = 9;
+    Everyone everyone = 10;
+  }
+}
+
+message Grant {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  ChannelPattern pattern = 2 [features.field_presence = LEGACY_REQUIRED];
+  Grantee grantee = 3 [features.field_presence = LEGACY_REQUIRED];
+  Permissions permissions = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GrantCan {
+  message All {}
+
+  oneof kind {
+    All all = 1;
+    Permissions explicit = 2;
+    Permissions native = 3;
+  }
+}
+
+// GrantRule is one entry in the deterministically ordered grant rule map.
+message GrantRule {
+  ChannelPattern pattern = 1 [features.field_presence = LEGACY_REQUIRED];
+  GrantCan can = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GrantBundle {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated Grantee grantees = 2;
+  repeated GrantRule can = 3;
+  bool match_subject_first = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorSyncGrant {
+  ChannelPath channel = 1 [features.field_presence = LEGACY_REQUIRED];
+  PrincipalId workload_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string key = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool enabled = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ExternalChannel {
+  string value = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorSourceBinding {
+  ChannelPath channel = 1 [features.field_presence = LEGACY_REQUIRED];
+  PrincipalId workload_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  ExternalChannel external_channel = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorSourceChange {
+  oneof change {
+    ConnectorSourceBinding bind = 1;
+    ConnectorSourceBinding unbind = 2;
+  }
+}
+
+message ConnectorSyncBinding {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  PrincipalId workload_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message EventFilter {
+  message Label {
+    string key = 1 [features.field_presence = LEGACY_REQUIRED];
+    string value = 2;
+  }
+
+  ChannelPattern channel = 1;
+  string thread = 2;
+  repeated Label labels = 3;
+  string mention = 4;
+  string author = 5;
+  string text = 6;
+  repeated string kinds = 7;
+  repeated string task_states = 8;
+  bool include_bookkeeping = 9 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Owner {
+  Principal principal = 1 [features.field_presence = LEGACY_REQUIRED];
+  GithubIdentity github = 2;
+  string profile = 3;
+  Permissions delegated_cap = 4;
+  uint64 delegated_until = 5;
+}
+
+message Target {
+  oneof target {
+    string nats = 1;
+    string http = 2;
+  }
+}
+
+message Watcher {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  EventFilter filter = 2 [features.field_presence = LEGACY_REQUIRED];
+  Target target = 3 [features.field_presence = LEGACY_REQUIRED];
+  Owner owner = 4 [features.field_presence = LEGACY_REQUIRED];
+}
