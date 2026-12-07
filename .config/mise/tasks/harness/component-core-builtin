@@ -15,7 +15,10 @@ wac_bin="$(mise which wac --tool "github:bytecodealliance/wac@$(mise current git
   --plug target/components/trogonai-definitions-builtin.wasm \
   -o target/components/trogonai-core-builtin.wasm
 "$wasm_tools_bin" validate --features cm-async target/components/trogonai-core-builtin.wasm
-if "$wasm_tools_bin" component wit target/components/trogonai-core-builtin.wasm | grep -q 'import trogonstack:trogonai/definitions'; then
+# Capture the WIT first: under pipefail, `grep -q` closing the pipe early
+# would fail the pipeline and hide the very import it found.
+composed_wit="$("$wasm_tools_bin" component wit target/components/trogonai-core-builtin.wasm)"
+if grep -q 'import trogonstack:trogonai/definitions' <<<"$composed_wit"; then
   echo "trogonai-core-builtin.wasm still imports trogonstack:trogonai/definitions" >&2
   exit 1
 fi
