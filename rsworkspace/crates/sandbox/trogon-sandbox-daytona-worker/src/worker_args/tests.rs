@@ -115,6 +115,13 @@ fn the_supervisor_and_its_digest_come_together() -> Result<(), clap::Error> {
 }
 
 #[test]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        error_string_comparison,
+        reason = "display redaction is the contract under test; the error kind is asserted separately"
+    )
+)]
 fn a_rejected_key_is_not_echoed_in_the_error() -> Result<(), &'static str> {
     let near_miss = "dtn_live_0123456789\u{1}";
 
