@@ -119,9 +119,10 @@ class ScoreTests(LogsCase):
         sessions = [measure.read_session(p) for p in measure.find_logs([logs.dir.name])]
         score, _ = measure.measure(sessions, "exact", order=1, min_support=2, confidence=0.9)
         # 3 steps a session; sessions 3 and 4 have support 2 and 3.
+        # The two tool steps replay; the end of the turn is always the model's.
         self.assertEqual(score.steps, 12)
-        self.assertEqual(score.predicted, 6)
-        self.assertEqual(score.correct, 6)
+        self.assertEqual(score.predicted, 4)
+        self.assertEqual(score.correct, 4)
         self.assertEqual(score.wrong, 0)
 
     def test_a_different_argument_is_a_miss_at_exact_but_a_hit_at_name(self):
@@ -136,6 +137,39 @@ class ScoreTests(LogsCase):
         name, _ = measure.measure(sessions, "name", order=1, min_support=2, confidence=0.9)
         self.assertEqual(exact.wrong, 1)
         self.assertEqual(name.wrong, 0)
+
+    def test_the_end_of_a_turn_is_never_replayed(self):
+        logs = self.logs()
+        for i in range(4):
+            logs.write(f"s{i}", [user(), assistant("hi", standalone=True), done()], ts=1000 + i)
+        sessions = [measure.read_session(p) for p in measure.find_logs([logs.dir.name])]
+        score, _ = measure.measure(sessions, "exact", order=1, min_support=1, confidence=0.5)
+        self.assertEqual(score.steps, 4)
+        self.assertEqual(score.predicted, 0)
+        self.assertEqual(score.correct, 0)
+
+    def test_which_parallel_call_failed_is_part_of_the_state(self):
+        def turn(failing):
+            return [
+                user(),
+                call("a", "read", {"path": "x"}),
+                call("b", "read", {"path": "y"}),
+                result("a", "read", status="failure" if failing == "a" else "success"),
+                result("b", "read", status="failure" if failing == "b" else "success"),
+                call("c", "shell", {"cmd": f"fix {failing}"}),
+                result("c", "shell", code=0),
+                done(),
+            ]
+
+        logs = self.logs()
+        for i in range(3):
+            logs.write(f"a{i}", turn("a"), ts=1000 + i)
+        logs.write("b", turn("b"), ts=2000)
+        sessions = [measure.read_session(p) for p in measure.find_logs([logs.dir.name])]
+        score, _ = measure.measure(sessions, "exact", order=1, min_support=2, confidence=0.9)
+        # Session b's failing read is a state never seen before, so nothing is replayed
+        # for its second step, and nothing is replayed wrongly.
+        self.assertEqual(score.wrong, 0)
 
     def test_main_runs_and_writes_json(self):
         logs = self.logs()

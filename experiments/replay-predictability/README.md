@@ -46,6 +46,8 @@ replay is not worth building for that workload.
   workspace changed. The outcome in the state (exit code, status) is the only
   guard it models.
 - Tool calls the provider ran itself are ignored. Steering resets the state.
+- Only tool-call steps are ever replayed. Ending a turn or replying in text
+  is always counted as a model call, as ADR#0104 requires.
 
 ## Privacy
 

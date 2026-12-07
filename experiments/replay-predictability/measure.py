@@ -34,6 +34,8 @@ START = ("START",)
 STEERED = ("STEERED",)
 END = ("END",)
 TEXT = ("TEXT",)  # a reply that only spoke and let the turn go on
+# A replay can only send tool calls. Ending a turn or replying in text is the model's.
+NOT_REPLAYABLE = (END, TEXT)
 
 # How precisely a call is compared. Only "exact" could actually be replayed,
 # because a replay must send the arguments too. The other two show how much
@@ -75,6 +77,12 @@ class Step:
         if self.marker is not None:
             return ()
         return tuple(sorted(c.outcome for c in self.calls))
+
+    def done(self, level: str) -> tuple:
+        """What the step did, each call kept beside its own outcome."""
+        if self.marker is not None:
+            return self.marker
+        return tuple(sorted(f"{c.signature(level)}={c.outcome}" for c in self.calls))
 
 
 @dataclass
@@ -217,15 +225,15 @@ def find_logs(inputs: list[str]) -> list[Path]:
 
 def contexts(turn: Turn, level: str, order: int):
     """Yields (state, action) for every step the model chose in a turn."""
-    history: list[tuple] = [(START, ())] * order
+    history: list[tuple] = [START] * order
     for step in turn.steps:
         if step.marker == STEERED:
             # A person spoke mid-turn: what came before no longer decides what comes next.
-            history = [(STEERED, ())] * order
+            history = [STEERED] * order
             continue
         state = tuple(history[-order:])
         yield state, step.action(level)
-        history.append((step.action(level), step.outcome()))
+        history.append(step.done(level))
 
 
 @dataclass
@@ -272,6 +280,8 @@ def measure(sessions: list[Session], level: str, order: int, min_support: int, c
                     score.repeat += 1
                 total = sum(seen.values())
                 best, count = seen.most_common(1)[0]
+                if best in NOT_REPLAYABLE:
+                    continue  # the model is asked; nothing is replayed
                 if total >= min_support and count / total >= confidence:
                     score.predicted += 1
                     if best == action:
@@ -288,7 +298,7 @@ def _describe(state: tuple, action: tuple) -> str:
     def fmt(a):
         return "+".join(a) if a else "-"
 
-    before = " -> ".join(f"{fmt(a)}[{','.join(o) or ''}]" for a, o in state)
+    before = " -> ".join(fmt(done) for done in state)
     return f"{before}  ==>  {fmt(action)}"
 
 
