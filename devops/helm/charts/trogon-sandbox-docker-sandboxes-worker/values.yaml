@@ -12,6 +12,14 @@ credentialsSecret:
 natsUrlSecret:
   name: ""
   key: url
+# Required for a custom NATS URL when global.networkPolicy.enabled is true.
+# Select sameRelease or configure destination CIDRs and/or a namespace with pod labels.
+natsEgress:
+  port: 4222
+  sameRelease: false
+  cidrs: []
+  namespace: ""
+  podLabels: {}
 workerId: ""
 maxLeases: 4
 bootTimeoutSeconds: 90

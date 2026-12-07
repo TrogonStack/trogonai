@@ -42,13 +42,25 @@ existing Secret containing the Docker ID and PAT. Use `natsUrlSecret` if
 your NATS URL contains credentials. Provide the signed dispatch keys through
 the umbrella chart's `global.dispatchAuth` configuration.
 
-When the umbrella chart applies network policies, the worker can reach DNS,
-the release's NATS port, and public HTTPS on port 443. Supply an appropriate
-egress rule if your NATS or sandbox endpoint is elsewhere.
+When the umbrella chart applies network policies, the default rules allow
+DNS, the release's NATS service on TCP 4222, and public HTTPS on port 443.
+If you override the NATS URL with `natsUrlSecret` or `global.natsUrl`, set
+`natsEgress` on the worker subchart to configure the NATS rule:
+
+- Set `sameRelease: true` if the URL points to the release's NATS service.
+- Set `namespace` and `podLabels` for NATS pods in another namespace, or
+  list the destination networks in `cidrs` for a NATS endpoint outside the
+  cluster.
+- Set `port` to the destination TCP port if it differs from 4222.
+
+The chart uses these values to render the allow rule without reading the
+Secret. If the NATS destination has an ingress policy, allow the worker
+there as well. A sandbox endpoint outside public HTTPS needs its own
+egress rule.
 
 ## Verify a lease
 
-Use a configured [Sandbox CLI](../../../tsworkspace/packages/sandbox-cli/README.md)
+Use a configured [Sandbox CLI](https://github.com/TrogonStack/trogonai/blob/main/tsworkspace/packages/sandbox-cli/README.md)
 profile with access to the gateway.
 
 ```sh
@@ -84,14 +96,21 @@ cargo test --locked -p trogon-sandbox-docker-sandboxes-worker --test cloud_live 
 
 ## Choose lease options
 
-Start with a public OCI image and an empty workspace. The CLI requests bare
-boot, so the worker starts an idle process in place of the image entrypoint.
-Foreground commands accept argv, environment overrides and a working directory. File transfer
-uses Docker’s sandbox file endpoints. The worker accepts leases with a finite
-TTL within the account's limit. Docker Cloud deletes an expired sandbox as a
-backstop for broker cleanup. Choose the full lifetime when creating a lease.
-The worker can retire the whole microVM when it cannot confirm whether a
-command ended.
+Start with a public OCI image and an empty workspace. The example above
+requests bare boot, so the worker starts an idle process in place of the
+image entrypoint. Options such as `--memory-mib` and `--working-dir` send an
+explicit spec that uses the image entrypoint. With bare boot, the worker
+passes the lease environment to foreground commands. Requests that use the
+image entrypoint must leave the lease environment empty.
+
+Foreground commands accept argv, environment overrides and a working
+directory. File transfer uses Docker’s sandbox file endpoints. The worker
+accepts leases with a finite TTL within the account's limit. Docker Cloud
+deletes an expired sandbox as a backstop for broker cleanup. Choose the full
+lifetime when creating a lease. The worker can retire the whole microVM when
+it cannot confirm whether a command ended. After startup the worker keeps
+retrying pending cleanup from earlier runs. A create that may have reached
+Docker can hold a worker slot while its outcome remains unconfirmed.
 
 The worker refuses explicit network policies, host mounts, private registry
 pull secrets, privileged mode and requests that depend on persistent

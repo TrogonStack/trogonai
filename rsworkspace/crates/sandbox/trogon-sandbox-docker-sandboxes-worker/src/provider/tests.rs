@@ -5,7 +5,7 @@ use std::time::Duration;
 use reqwest::{StatusCode, Url};
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
-    CancelIntent, DispatchAttemptId, LeaseAttemptIdentity, LeaseRequest, ProviderCleanupRequest,
+    CancelIntent, DispatchAttemptId, LeaseAttemptIdentity, LeaseId, LeaseRequest, ProviderCleanupRequest,
     ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, RunCommandRequest, TenantId, WorkerId,
 };
 use wiremock::matchers::any;
@@ -24,6 +24,8 @@ struct Inventory {
     creates: usize,
     deletes: usize,
     lose_create_response: bool,
+    hide_from_list: bool,
+    lose_delete_response: bool,
 }
 
 #[derive(Clone)]
@@ -68,8 +70,9 @@ impl Respond for FakeDocker {
                     ResponseTemplate::new(201).set_body_json(resource)
                 }
             }
-            ("GET", "/management/v1/sandboxes") => ResponseTemplate::new(200)
-                .set_body_json(json!({ "sandboxes": inventory.resource.iter().collect::<Vec<_>>() })),
+            ("GET", "/management/v1/sandboxes") => ResponseTemplate::new(200).set_body_json(json!({
+                "sandboxes": inventory.resource.iter().filter(|_| !inventory.hide_from_list).collect::<Vec<_>>()
+            })),
             ("GET", "/management/v1/sandboxes/sandbox-fixture") => match &inventory.resource {
                 Some(resource) => ResponseTemplate::new(200).set_body_json(resource),
                 None => ResponseTemplate::new(404),
@@ -87,7 +90,11 @@ impl Respond for FakeDocker {
             ("DELETE", "/management/v1/sandboxes/sandbox-fixture") => {
                 inventory.deletes += 1;
                 inventory.resource = None;
-                ResponseTemplate::new(204)
+                if inventory.lose_delete_response {
+                    ResponseTemplate::new(502)
+                } else {
+                    ResponseTemplate::new(204)
+                }
             }
             _ => ResponseTemplate::new(404),
         }
@@ -230,6 +237,34 @@ async fn dispatch_replays_a_grant_and_cleanup_respects_tenant_and_attempt() -> a
 }
 
 #[tokio::test]
+async fn restart_releases_an_attempt_interrupted_before_create_submission() -> anyhow::Result<()> {
+    let (server, fake) = FakeDocker::start(false).await;
+    let dir = tempfile::tempdir()?;
+    let dispatch = payload()?;
+    let identity = identity(&dispatch)?;
+    {
+        let provider = fake.provider(dir.path())?;
+        let allocations = provider.allocations.lock().await;
+        let mut pending = Box::pin(provider.lease_dispatch(&dispatch));
+        assert!(futures::poll!(pending.as_mut()).is_pending());
+        assert!(provider.ledger.authority_state(&identity).await?.is_some());
+        drop(pending);
+        drop(allocations);
+    }
+
+    let restarted = fake.provider(dir.path())?;
+    restarted.recover().await?;
+    assert_eq!(restarted.current_leases().await, 0);
+    assert!(
+        server
+            .received_requests()
+            .await
+            .is_some_and(|requests| requests.is_empty())
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn restart_recovers_a_remote_create_that_had_no_receipt() -> anyhow::Result<()> {
     let (_server, fake) = FakeDocker::start(true).await;
     let dir = tempfile::tempdir()?;
@@ -268,6 +303,64 @@ async fn restart_recovers_a_remote_create_that_had_no_receipt() -> anyhow::Resul
 }
 
 #[tokio::test]
+async fn retries_only_startup_attempts_and_keeps_an_id_after_a_lost_delete_response() -> anyhow::Result<()> {
+    let (_server, fake) = FakeDocker::start(true).await;
+    let dir = tempfile::tempdir()?;
+    let dispatch = payload()?;
+    let identity = identity(&dispatch)?;
+    let tenant = &dispatch.request.tenant;
+    {
+        let provider = fake.provider(dir.path())?;
+        let owner = super::sandbox_identity(&identity, tenant)?;
+        let create = prepare_create(&dispatch.request)?;
+        let result = provider
+            .ledger
+            .dispatch_with_deferred_start::<_, _, ProviderError>(&identity, tenant, || async {
+                provider.ledger.start_allocation(&identity).await?;
+                provider.api.create(&owner, &create).await?;
+                Err(ProviderError::AmbiguousCreate)
+            })
+            .await;
+        assert!(matches!(
+            result,
+            Err(ProviderError::Api(ApiError::Http(StatusCode::BAD_GATEWAY)))
+        ));
+    }
+    fake.inventory
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .hide_from_list = true;
+
+    let restarted = fake.provider(dir.path())?;
+    let pending = restarted.recover_existing_attempts().await?;
+    assert_eq!(pending, vec![identity.clone()]);
+    assert_eq!(restarted.current_leases().await, 1);
+    {
+        let mut inventory = fake.inventory.lock().unwrap_or_else(PoisonError::into_inner);
+        inventory.hide_from_list = false;
+        inventory.lose_delete_response = true;
+    }
+    assert_eq!(restarted.retry_recovery(&pending).await?, pending);
+    assert_eq!(fake.counts(), (1, 1));
+    assert_eq!(restarted.current_leases().await, 1);
+
+    assert!(restarted.retry_recovery(&pending).await?.is_empty());
+    assert_eq!(restarted.current_leases().await, 0);
+    let mut later = payload()?;
+    later.lease_id = LeaseId::new("later-lease");
+    later
+        .target
+        .as_mut()
+        .ok_or_else(|| anyhow::anyhow!("missing later target"))?
+        .attempt_id = DispatchAttemptId::new("later-attempt")?;
+    restarted.lease_dispatch(&later).await?;
+    assert!(restarted.retry_recovery(&pending).await?.is_empty());
+    assert!(restarted.owns(&later.lease_id).await);
+    assert_eq!(fake.counts(), (2, 1));
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_expired_exec_retires_the_exact_lease() -> anyhow::Result<()> {
     let (_server, fake) = FakeDocker::start(false).await;
     let dir = tempfile::tempdir()?;
@@ -292,6 +385,7 @@ async fn an_expired_exec_retires_the_exact_lease() -> anyhow::Result<()> {
         }
     );
     assert_eq!(fake.counts(), (1, 1));
+    assert_eq!(provider.current_leases().await, 0);
     assert!(matches!(
         provider.run_command(&identity, &command).await,
         Err(ProviderError::NotRunning)

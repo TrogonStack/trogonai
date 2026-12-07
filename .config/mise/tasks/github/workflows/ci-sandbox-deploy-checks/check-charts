@@ -235,6 +235,13 @@ yq eval --exit-status '
   | .spec.egress[].ports[].port
   | select(. == 443)
 ' "${docker_sandboxes_case}" >/dev/null
+yq eval --exit-status '
+  select(.kind == "NetworkPolicy" and .metadata.name == strenv(docker_sandboxes_name))
+  | .spec.egress
+  | any_c(.ports[0].port == 4222 and (.to | length) == 1
+    and .to[0].podSelector.matchLabels."sandbox.trogonai.io/component" == "nats"
+    and .to[0].podSelector.matchLabels."app.kubernetes.io/instance" == "ci")
+' "${docker_sandboxes_case}" >/dev/null
 if helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
   --set "${docker_sandboxes}.endpointDomain=https://other.example" >/dev/null 2> "${work}/invalid-docker-sandboxes.log"; then
   echo "the Docker Sandboxes worker must reject ambiguous endpoint trust" >&2
@@ -247,17 +254,59 @@ if helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
   exit 1
 fi
 grep -q 'persistence.existingClaim' "${work}/invalid-docker-sandboxes.log"
+if helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
+  --set "${docker_sandboxes}.natsUrlSecret.name=external-nats" >/dev/null 2> "${work}/invalid-docker-sandboxes.log"; then
+  echo "a custom Docker Sandboxes NATS URL must declare NATS egress when network policies are enabled" >&2
+  exit 1
+fi
+grep -q 'custom NATS URL requires natsEgress' "${work}/invalid-docker-sandboxes.log"
+if helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
+  --set global.natsUrl=nats://nats.example:4223 >/dev/null 2> "${work}/invalid-docker-sandboxes.log"; then
+  echo "the Docker Sandboxes worker must also require NATS egress for an overridden global NATS URL" >&2
+  exit 1
+fi
+grep -q 'custom NATS URL requires natsEgress' "${work}/invalid-docker-sandboxes.log"
 helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
-  --set "${docker_sandboxes}.natsUrlSecret.name=external-nats" > "${work}/docker-sandboxes-nats-secret.yaml"
+  --set "${docker_sandboxes}.natsUrlSecret.name=same-release-nats" \
+  --set "${docker_sandboxes}.natsEgress.sameRelease=true" > "${work}/docker-sandboxes-nats-secret.yaml"
 yq eval --exit-status '
   select(.kind == "Deployment" and .metadata.name == strenv(docker_sandboxes_name))
   | .spec.template.spec.containers[0].env
-  | any_c(.name == "TROGON_SANDBOX_NATS_URL" and .valueFrom.secretKeyRef.name == "external-nats" and .valueFrom.secretKeyRef.key == "url")
+  | any_c(.name == "TROGON_SANDBOX_NATS_URL" and .valueFrom.secretKeyRef.name == "same-release-nats" and .valueFrom.secretKeyRef.key == "url")
 ' "${work}/docker-sandboxes-nats-secret.yaml" >/dev/null
 yq eval --exit-status '
   select(.kind == "ConfigMap" and .metadata.name == strenv(docker_sandboxes_name))
   | .data | has("TROGON_SANDBOX_NATS_URL") | not
 ' "${work}/docker-sandboxes-nats-secret.yaml" >/dev/null
+helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
+  --set "${docker_sandboxes}.natsUrlSecret.name=external-nats" \
+  --set "${docker_sandboxes}.natsEgress.port=4223" \
+  --set "${docker_sandboxes}.natsEgress.namespace=messaging" \
+  --set "${docker_sandboxes}.natsEgress.podLabels.app=nats" \
+  --set "${docker_sandboxes}.natsEgress.cidrs[0]=192.0.2.5/32" > "${work}/docker-sandboxes-nats-external.yaml"
+yq eval --exit-status '
+  select(.kind == "NetworkPolicy" and .metadata.name == strenv(docker_sandboxes_name))
+  | .spec.egress
+  | any_c((.ports | length) == 1 and .ports[0].protocol == "TCP" and .ports[0].port == 4223
+    and (.to | length) == 2
+    and .to[0].namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "messaging"
+    and .to[0].podSelector.matchLabels.app == "nats" and .to[1].ipBlock.cidr == "192.0.2.5/32")
+' "${work}/docker-sandboxes-nats-external.yaml" >/dev/null
+if helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
+  --set "${docker_sandboxes}.natsUrlSecret.name=external-nats" \
+  --set "${docker_sandboxes}.natsEgress.namespace=messaging" >/dev/null 2> "${work}/invalid-docker-sandboxes.log"; then
+  echo "the Docker Sandboxes worker must require pod labels for a NATS namespace" >&2
+  exit 1
+fi
+grep -q 'natsEgress.namespace and natsEgress.podLabels' "${work}/invalid-docker-sandboxes.log"
+if helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
+  --set "${docker_sandboxes}.natsUrlSecret.name=external-nats" \
+  --set "${docker_sandboxes}.natsEgress.sameRelease=true" \
+  --set "${docker_sandboxes}.natsEgress.port=65536" >/dev/null 2> "${work}/invalid-docker-sandboxes.log"; then
+  echo "the Docker Sandboxes worker must reject an out-of-range NATS port" >&2
+  exit 1
+fi
+grep -q 'natsEgress.port must be an integer' "${work}/invalid-docker-sandboxes.log"
 
 echo "== alert rules on"
 cp "${work}/case-alert-rules.yaml" "${work}/rules-on.yaml"

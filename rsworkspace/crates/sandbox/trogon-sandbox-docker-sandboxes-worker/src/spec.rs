@@ -1,8 +1,11 @@
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
 
 use trogon_sandbox_contract::{
-    CapabilityRequirements, IdleAction, IsolationTier, LeasePrewarm, LeaseRequest, PrivilegedAccess, ProviderKind,
-    SandboxImage, WorkspaceSource,
+    BootMode, CapabilityRequirements, IdleAction, IsolationTier, LeasePrewarm, LeaseRequest, PrivilegedAccess,
+    ProviderKind, SandboxImage, WorkspaceSource,
 };
 
 use crate::ProviderError;
@@ -101,6 +104,11 @@ pub(crate) fn prepare_create(request: &LeaseRequest) -> Result<CreateRequest, Pr
             "environment or working directory is invalid",
         ));
     }
+    if spec.boot_mode() == BootMode::EntrypointDefault && !spec.env().is_empty() {
+        return Err(ProviderError::Unsupported(
+            "lease environment values require bare boot and are delivered to foreground commands",
+        ));
+    }
     let (cpus, memory_mib) = CLOUD_COMPUTE
         .into_iter()
         .find(|(cpus, memory)| cpus * 1000 >= spec.vcpu_millis().unwrap_or(0) && *memory >= spec.memory_mib().get())
@@ -119,7 +127,10 @@ pub(crate) fn prepare_create(request: &LeaseRequest) -> Result<CreateRequest, Pr
 
 fn supports_requirements(requirements: &CapabilityRequirements) -> bool {
     let mut unsupported = requirements.clone();
-    if unsupported.min_isolation_tier == Some(IsolationTier::MicroVm) {
+    if unsupported
+        .min_isolation_tier
+        .is_some_and(|min| IsolationTier::MicroVm >= min)
+    {
         unsupported.min_isolation_tier = None;
     }
     if unsupported

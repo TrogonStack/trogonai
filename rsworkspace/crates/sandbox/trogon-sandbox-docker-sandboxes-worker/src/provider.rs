@@ -13,12 +13,13 @@ use trogon_sandbox_contract::{
     ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
 use trogon_sandbox_protocol::{
-    AttemptLedger, AttemptLedgerError, AttemptPhase, CleanupState, LostBackend, VerbScope, subjects,
+    AttemptLedger, AttemptLedgerError, AttemptPhase, CleanupState, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT,
+    VerbScope, subjects,
 };
 
 use crate::ProviderError;
 use crate::api::{ApiError, CloudApi, CreateRequest, Sandbox, SandboxId as DockerId, SandboxIdentity, SandboxStatus};
-use crate::constants::{DEFAULT_WORKING_DIR, DELETE_TIMEOUT, POLL_INTERVAL};
+use crate::constants::{DEFAULT_WORKING_DIR, POLL_INTERVAL};
 use crate::profile::capability_profile;
 use crate::spec::prepare_create;
 
@@ -94,7 +95,7 @@ impl DockerSandboxesProvider {
         let tenant = &dispatch.request.tenant;
         let result = self
             .ledger
-            .dispatch(&identity, tenant, || self.allocate(&identity, dispatch, &create))
+            .dispatch_with_deferred_start(&identity, tenant, || self.allocate(&identity, dispatch, &create))
             .await;
         if let Err(error) = &result {
             let cleanup = ProviderCleanupRequest {
@@ -180,22 +181,19 @@ impl DockerSandboxesProvider {
         owner: &SandboxIdentity,
         create: &CreateRequest,
     ) -> Result<(ProviderLease, DockerId), ProviderError> {
-        self.ensure_starting(identity).await.map_err(|error| match error {
-            ProviderError::Ledger(AttemptLedgerError::CancelledDuringAllocation) => ProviderError::CreateCancelled,
-            error => error,
-        })?;
+        self.ledger
+            .start_allocation(identity)
+            .await
+            .map_err(|error| match error {
+                AttemptLedgerError::CancelledDuringAllocation => ProviderError::CreateCancelled,
+                error => error.into(),
+            })?;
         let sandbox = match self.api.create(owner, create).await {
             Ok(sandbox) => sandbox,
             Err(error) if !error.create_may_have_succeeded() => return Err(ProviderError::CreateRejected(error)),
             Err(_) => self.wait_for_find(identity, owner).await?,
         };
-        let receipt = ProviderLease {
-            sandbox_id: SandboxId::new(sandbox.id.as_str())?,
-            evidence_subject: subjects::evidence_subject(&identity.lease_id),
-            worker_id: Some(identity.target.worker_id.clone()),
-            attempt_id: Some(identity.target.attempt_id.clone()),
-            epoch: identity.target.epoch,
-        };
+        let receipt = backend_receipt(identity, &sandbox.id)?;
         self.ledger.record_backend_receipt(identity, receipt.clone()).await?;
         let id = sandbox.id.clone();
         self.wait_for_running(identity, sandbox).await?;
@@ -273,7 +271,12 @@ impl DockerSandboxesProvider {
             None => {
                 let tenant = state.tenant.as_ref().ok_or(ProviderError::AmbiguousCreate)?;
                 let owner = sandbox_identity(&state.identity, tenant)?;
-                self.api.find(&owner).await?.ok_or(ProviderError::AmbiguousCreate)?.id
+                // Docker can still finish an accepted create after the caller stops waiting.
+                let sandbox = self.api.find(&owner).await?.ok_or(ProviderError::AmbiguousCreate)?;
+                self.ledger
+                    .record_backend_receipt(&state.identity, backend_receipt(&state.identity, &sandbox.id)?)
+                    .await?;
+                sandbox.id
             }
         };
         self.delete_confirmed(&id).await
@@ -290,7 +293,7 @@ impl DockerSandboxesProvider {
     }
 
     async fn delete_confirmed(&self, id: &DockerId) -> Result<(), ProviderError> {
-        timeout(DELETE_TIMEOUT, async {
+        timeout(DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, async {
             loop {
                 if self.api.delete(id).await? {
                     return Ok(());
@@ -303,50 +306,91 @@ impl DockerSandboxesProvider {
     }
 
     pub async fn recover(&self) -> Result<(), ProviderError> {
-        let mut unresolved = false;
-        for state in self.ledger.try_states().await? {
-            if !state.allocation_started || state.backend_cleaned {
-                continue;
-            }
-            self.ledger
-                .record_attempt_lost(&state.identity, LostBackend::Unknown)
-                .await?;
-            match self.dispose(&state).await {
-                Ok(()) => {
-                    self.ledger
-                        .record_attempt_lost(&state.identity, LostBackend::Gone)
-                        .await?;
-                    self.forget(&state.identity).await;
-                }
-                Err(error) => {
-                    unresolved = true;
-                    self.allocations
-                        .lock()
-                        .await
-                        .entry(state.identity.lease_id.clone())
-                        .or_insert(Allocation {
-                            identity: state.identity,
+        if self.recover_existing_attempts().await?.is_empty() {
+            Ok(())
+        } else {
+            Err(ProviderError::CleanupUnconfirmed)
+        }
+    }
+
+    pub(crate) async fn recover_existing_attempts(&self) -> Result<Vec<LeaseAttemptIdentity>, ProviderError> {
+        let states = self.ledger.try_states().await?;
+        let candidates = {
+            let mut allocations = self.allocations.lock().await;
+            let mut candidates = Vec::new();
+            for state in states.into_iter().filter(|state| !state.backend_cleaned) {
+                if state.allocation_started {
+                    allocations.insert(
+                        state.identity.lease_id.clone(),
+                        Allocation {
+                            identity: state.identity.clone(),
                             ready: None,
-                        })
-                        .ready = None;
-                    tracing::warn!(%error, "Docker Sandboxes recovery left a pending attempt");
+                        },
+                    );
                 }
+                candidates.push(state.identity);
+            }
+            candidates
+        };
+        self.retry_recovery(&candidates).await
+    }
+
+    pub(crate) async fn retry_recovery(
+        &self,
+        candidates: &[LeaseAttemptIdentity],
+    ) -> Result<Vec<LeaseAttemptIdentity>, ProviderError> {
+        let mut pending = Vec::new();
+        for identity in candidates {
+            if let Err(error) = self.recover_attempt(identity).await {
+                if matches!(error, ProviderError::Ledger(_)) {
+                    return Err(error);
+                }
+                tracing::warn!(%error, "Docker Sandboxes recovery left a pending attempt");
+                pending.push(identity.clone());
             }
         }
-        if unresolved {
-            return Err(ProviderError::CleanupUnconfirmed);
+        Ok(pending)
+    }
+
+    async fn recover_attempt(&self, identity: &LeaseAttemptIdentity) -> Result<(), ProviderError> {
+        let Some(state) = self.ledger.authority_state(identity).await? else {
+            self.forget(identity).await;
+            return Ok(());
+        };
+        if state.backend_cleaned {
+            self.forget(identity).await;
+            return Ok(());
         }
+        if !state.allocation_started {
+            let request = ProviderCleanupRequest {
+                identity: identity.clone(),
+                intent: state.intent,
+            };
+            return match self.cleanup(&request, state.tenant.as_ref()).await {
+                ProviderCleanupResponse::Cleaned { .. } => Ok(()),
+                _ => Err(ProviderError::CleanupUnconfirmed),
+            };
+        }
+        timeout(
+            DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT,
+            self.ledger
+                .teardown_lost_attempt(identity, |state| async move { self.dispose(&state).await }),
+        )
+        .await
+        .map_err(|_| ProviderError::DeletionUnconfirmed)??;
+        self.forget(identity).await;
         Ok(())
     }
 
     pub(crate) async fn retire_command_lease(&self, lease: &ReadyLease) -> Result<(), ProviderError> {
-        self.ledger
-            .record_attempt_lost(&lease.identity, LostBackend::Unknown)
-            .await?;
-        self.delete_confirmed(&lease.id).await?;
-        self.ledger
-            .record_attempt_lost(&lease.identity, LostBackend::Gone)
-            .await?;
+        timeout(
+            DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT,
+            self.ledger
+                .teardown_lost_attempt(&lease.identity, |_| self.delete_confirmed(&lease.id)),
+        )
+        .await
+        .map_err(|_| ProviderError::DeletionUnconfirmed)??;
+        self.forget(&lease.identity).await;
         Ok(())
     }
 
@@ -414,6 +458,16 @@ impl DockerSandboxesProvider {
         }
         Ok(ready)
     }
+}
+
+fn backend_receipt(identity: &LeaseAttemptIdentity, id: &DockerId) -> Result<ProviderLease, ProviderError> {
+    Ok(ProviderLease {
+        sandbox_id: SandboxId::new(id.as_str())?,
+        evidence_subject: subjects::evidence_subject(&identity.lease_id),
+        worker_id: Some(identity.target.worker_id.clone()),
+        attempt_id: Some(identity.target.attempt_id.clone()),
+        epoch: identity.target.epoch,
+    })
 }
 
 fn sandbox_identity(identity: &LeaseAttemptIdentity, tenant: &TenantId) -> Result<SandboxIdentity, ProviderError> {

@@ -1,4 +1,27 @@
 {{- if and .Values.enabled .Values.global.networkPolicy.enabled }}
+{{- $defaultNats := printf "nats://%s-nats:4222" .Release.Name }}
+{{- $customNats := or .Values.natsUrlSecret.name (ne (.Values.global.natsUrl | default $defaultNats) $defaultNats) }}
+{{- $nats := .Values.natsEgress }}
+{{- $externalPeers := or $nats.namespace $nats.cidrs }}
+{{- if ne (empty $nats.namespace) (empty $nats.podLabels) }}
+{{- fail "Docker Sandboxes requires natsEgress.namespace and natsEgress.podLabels together" }}
+{{- end }}
+{{- if and $nats.sameRelease $externalPeers }}
+{{- fail "Docker Sandboxes natsEgress.sameRelease cannot be combined with external peers" }}
+{{- end }}
+{{- if and $externalPeers (not $customNats) }}
+{{- fail "Docker Sandboxes external NATS egress requires a custom NATS URL" }}
+{{- end }}
+{{- if and $customNats (not (or $nats.sameRelease $externalPeers)) }}
+{{- fail "Docker Sandboxes custom NATS URL requires natsEgress.sameRelease, natsEgress.cidrs, or natsEgress.namespace with pod labels" }}
+{{- end }}
+{{- $port := 4222 }}
+{{- if $customNats }}
+{{- $port = int $nats.port }}
+{{- if or (not (regexMatch "^[0-9]+$" (toString $nats.port))) (lt $port 1) (gt $port 65535) }}
+{{- fail "Docker Sandboxes natsEgress.port must be an integer from 1 to 65535" }}
+{{- end }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -20,13 +43,31 @@ spec:
         - protocol: TCP
           port: 53
     - to:
+        {{- if $externalPeers }}
+        {{- with $nats.namespace }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $nats.podLabels | nindent 14 }}
+        {{- end }}
+        {{- range $nats.cidrs }}
+        {{- if not (regexMatch "^[0-9A-Fa-f:.]+/[1-9][0-9]*$" .) }}
+        {{- fail "Docker Sandboxes natsEgress.cidrs must contain CIDR ranges with nonzero prefixes" }}
+        {{- end }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+        {{- else }}
         - podSelector:
             matchLabels:
               {{ .Values.global.componentLabel }}: nats
-              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/instance: {{ .Release.Name | quote }}
+        {{- end }}
       ports:
         - protocol: TCP
-          port: 4222
+          port: {{ $port }}
     # The worker pins HTTPS origins because standard NetworkPolicy cannot match DNS names.
     - to:
         - ipBlock:

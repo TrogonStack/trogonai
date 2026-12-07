@@ -60,6 +60,28 @@ impl AttemptLedger {
             .is_some())
     }
 
+    /// Queues the exact attempt as lost and tears down its backend under the same gate as broker cleanup.
+    /// An already cleaned or stale attempt does not run teardown. A failed teardown keeps the backend unknown.
+    pub async fn teardown_lost_attempt<F, Fut, E>(&self, identity: &LeaseAttemptIdentity, teardown: F) -> Result<(), E>
+    where
+        F: FnOnce(CleanupState) -> Fut,
+        Fut: Future<Output = Result<(), E>>,
+        E: From<AttemptLedgerError>,
+    {
+        self.validate(identity)?;
+        let lease = &identity.lease_id;
+        let _gate = self.gate(lease).lock_owned().await;
+        let state = self
+            .mark_lost_under_gate(lease, Some(identity), LostBackend::Unknown, false)
+            .await?;
+        if let Some(state) = state.filter(|state| state.allocation_started && !state.backend_cleaned) {
+            teardown(state).await?;
+            self.mark_lost_under_gate(lease, Some(identity), LostBackend::Gone, false)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Recovers the ready attempts a restart found, before the worker serves anything: `adopt` looks for the backend
     /// resource each receipt names and serves its lease again, or says why it cannot, and each one it cannot serve is
     /// recorded lost so the broker ends its lease. A ready attempt that cannot be adopted at all is recorded lost
@@ -150,6 +172,19 @@ impl AttemptLedger {
         ready_only: bool,
     ) -> Result<Option<LeaseAttemptIdentity>, AttemptLedgerError> {
         let _gate = self.gate(lease).lock_owned().await;
+        Ok(self
+            .mark_lost_under_gate(lease, expected, backend, ready_only)
+            .await?
+            .map(|state| state.identity))
+    }
+
+    async fn mark_lost_under_gate(
+        &self,
+        lease: &LeaseId,
+        expected: Option<&LeaseAttemptIdentity>,
+        backend: LostBackend,
+        ready_only: bool,
+    ) -> Result<Option<CleanupState>, AttemptLedgerError> {
         self.check_backing_file()?;
         let mut database = self.database.lock().await;
         let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -175,6 +210,6 @@ impl AttemptLedger {
         }
         write_state(&tx, &state)?;
         tx.commit()?;
-        Ok(Some(state.identity))
+        Ok(Some(state))
     }
 }
