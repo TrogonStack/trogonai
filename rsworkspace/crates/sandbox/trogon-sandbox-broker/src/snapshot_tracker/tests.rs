@@ -511,6 +511,29 @@ async fn a_deletion_claim_stored_without_a_claim_time_reads_as_long_stale() -> R
     Ok(())
 }
 
+#[tokio::test]
+async fn a_completed_deletion_receipt_stores_no_claim_time() -> Result<(), Box<dyn std::error::Error>> {
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(
+        InMemoryLiveSnapshotStore::new().as_ref(),
+        &quota,
+        event.clone(),
+        SnapshotCaps::default(),
+    )
+    .await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    assert!(serde_json::to_value(&claim)?.get("claimed_at").is_some());
+    let completed = store.complete_delete(&claim).await.accepted()?;
+    assert!(serde_json::to_value(&completed)?.get("claimed_at").is_none());
+    Ok(())
+}
+
 /// Takes two minutes to fail each delete for now.
 struct SlowUnavailableDeleter;
 

@@ -126,6 +126,7 @@ impl SnapshotAccountingStore {
             fence.pending_delete = None;
             let completed = row.deletions.get_mut(&claim.claim_id).ok_or(Refusal::Backend)?;
             completed.completed = true;
+            completed.claimed_at = SystemTime::UNIX_EPOCH;
             completed.projection_revision = revision;
             Ok(completed.clone())
         })
