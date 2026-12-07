@@ -10,9 +10,11 @@ that only spoke and let the turn go on, or the reply that ended the turn. The
 state before a step is the last `--order` steps, each call kept beside how it
 ended (status, exit code).
 
-Steps are replayed in time order. When a step is scored, the table holds only
-steps recorded strictly earlier, from other sessions: a session never predicts
-from itself, and steps that share a timestamp never teach each other.
+Logs write a turn when it ends, so a step's own time is not known. A step is
+scored as of the moment its turn started (`turn_summary.started_at_ms`, or the
+end of the session's previous turn), and teaches other sessions only once its
+turn was written. A session never predicts from itself, and a step only learns
+from turns written strictly before its own turn started.
 
 Two log formats are read: the conversation log (`{"event": {...}}` frames) and
 the native event log (`{"kind": ..., "payload": ...}` frames, whose
@@ -74,6 +76,8 @@ class Step:
 
     ts: int = 0
     calls: list[Call] = field(default_factory=list)
+    score_ts: float = float("-inf")  # when its turn started: what it may learn from
+    learn_ts: float = float("inf")  # when its turn was written: when it may teach
     marker: tuple | None = None
     provider: bool = False  # the batch held a call the provider ran
 
@@ -166,12 +170,13 @@ def _native_turn_events(turn: dict, ts: int) -> list[tuple[str, dict, int]]:
         for result in step.get("tool_results") or []:
             events.append(("tool_result", {**result, "call_id": result.get("tool_call_id")}, ts))
         steer_after(index + 1)
+    summary = {"turn_summary": execution.get("turn_summary")}
     if kind == "assistant":
         if turn.get("assistant") or turn.get("provider_replay"):
             events.append(("assistant", {}, ts))
-        events.append(("turn_completed", {}, ts))
+        events.append(("turn_completed", summary, ts))
     else:
-        events.append(("interrupted", {}, ts))
+        events.append(("interrupted", summary, ts))
     return events
 
 
@@ -223,6 +228,8 @@ def read_session(path: Path) -> Session:
     by_id: dict[str, Call] = {}
     in_turn = False
     final_reply_ts: int | None = None  # a reply after the last tool step, not yet followed by calls
+    turn_first_ts: int | None = None
+    previous_turn_end: float = float("-inf")  # unknown: a first turn with no start time learns nothing
 
     def close_batch():
         nonlocal batch
@@ -234,8 +241,8 @@ def read_session(path: Path) -> Session:
                 steps.append(batch)
         batch = None
 
-    def close_turn(finished: bool):
-        nonlocal steps, in_turn, final_reply_ts
+    def close_turn(finished: bool, end_ts: int, payload: dict):
+        nonlocal steps, in_turn, final_reply_ts, turn_first_ts, previous_turn_end
         close_batch()
         if finished:
             if steps and steps[-1].marker == TEXT:
@@ -245,18 +252,30 @@ def read_session(path: Path) -> Session:
                 steps.append(Step(ts=final_reply_ts, marker=END))
             # Otherwise the turn ended on a tool result with no reply after it
             # (an MCP input request, for one): no model call ended it.
+        started = ((payload.get("turn_summary") or {}).get("started_at_ms") or 0) or previous_turn_end
+        if turn_first_ts is not None:
+            started = min(started, turn_first_ts)
+        for step in steps:
+            step.score_ts = started
+            step.learn_ts = end_ts
         if steps:
             turns.append(Turn(steps=steps, finished=finished))
+        previous_turn_end = end_ts
         steps = []
         by_id.clear()
         in_turn = False
         final_reply_ts = None
+        turn_first_ts = None
 
+    last_ts = 0
     for kind, payload, ts in events:
+        if in_turn and turn_first_ts is None and kind not in ("turn_completed", "interrupted"):
+            turn_first_ts = ts
         if kind == "user":
             if in_turn:
-                close_turn(finished=False)
+                close_turn(False, last_ts, {})
             in_turn = True
+            turn_first_ts = ts
         elif kind == "assistant":
             close_batch()
             if payload.get("standalone_response"):
@@ -289,11 +308,12 @@ def read_session(path: Path) -> Session:
                 call.outcome = _outcome(payload)
             close_batch()  # the next call belongs to the next reply
         elif kind == "turn_completed":
-            close_turn(finished=True)
+            close_turn(True, ts, payload)
         elif kind == "interrupted":
-            close_turn(finished=False)
+            close_turn(False, ts, payload)
+        last_ts = ts
     if in_turn or steps or batch:
-        close_turn(finished=False)
+        close_turn(False, last_ts, {})
 
     return Session(path=path, started_ms=started, turns=turns, skipped_lines=skipped)
 
@@ -355,52 +375,49 @@ def _ratio(a: int, b: int) -> float | None:
 
 
 def measure(sessions: list[Session], level: str, order: int, min_support: int, confidence: float):
-    """Scores every step against a table of strictly earlier steps from other sessions."""
+    """Scores every step against steps from other sessions' turns written before its turn started."""
     observations = []
     for index, session in enumerate(sessions):
         for turn in session.turns:
             for step, state, action, after_steering in contexts(turn, level, order):
-                observations.append((step.ts, index, state, action, after_steering))
-    observations.sort(key=lambda o: o[0])  # stable: a session's own order is kept
+                observations.append((step.score_ts, step.learn_ts, index, state, action, after_steering))
+    to_score = sorted(observations, key=lambda o: o[0])
+    to_learn = sorted(observations, key=lambda o: o[1])
 
     table: dict[tuple, Counter] = defaultdict(Counter)
     own: dict[int, dict[tuple, Counter]] = defaultdict(lambda: defaultdict(Counter))
     score = Score()
     transitions: Counter = Counter()
-    start = 0
-    while start < len(observations):
-        end = start
-        while end < len(observations) and observations[end][0] == observations[start][0]:
-            end += 1
-        group = observations[start:end]
-        # Score the whole group before any of it is learned: equal timestamps never teach each other.
-        for _, index, state, action, after_steering in group:
-            transitions[(state, action)] += 1
-            score.steps += 1
-            if action == END:
-                score.end_steps += 1
-            seen = table.get(state, Counter()) - own[index].get(state, Counter())
-            if not seen:
-                continue
-            score.seen_state += 1
-            if seen[action]:
-                score.repeat += 1
-            if after_steering:
-                continue  # the first step after a person speaks is always the model's
-            total = sum(seen.values())
-            best, count = seen.most_common(1)[0]
-            if best in NOT_REPLAYABLE:
-                continue  # the model is asked; nothing is replayed
-            if total >= min_support and count / total >= confidence:
-                score.predicted += 1
-                if best == action:
-                    score.correct += 1
-                else:
-                    score.wrong += 1
-        for _, index, state, action, _ in group:
-            table[state][action] += 1
-            own[index][state][action] += 1
-        start = end
+    learned = 0
+    for score_ts, _, index, state, action, after_steering in to_score:
+        # Only turns written strictly before this step's turn started may teach it.
+        while learned < len(to_learn) and to_learn[learned][1] < score_ts:
+            _, _, l_index, l_state, l_action, _ = to_learn[learned]
+            table[l_state][l_action] += 1
+            own[l_index][l_state][l_action] += 1
+            learned += 1
+        transitions[(state, action)] += 1
+        score.steps += 1
+        if action == END:
+            score.end_steps += 1
+        seen = table.get(state, Counter()) - own[index].get(state, Counter())
+        if not seen:
+            continue
+        score.seen_state += 1
+        if seen[action]:
+            score.repeat += 1
+        if after_steering:
+            continue  # the first step after a person speaks is always the model's
+        total = sum(seen.values())
+        best, count = seen.most_common(1)[0]
+        if best in NOT_REPLAYABLE:
+            continue  # the model is asked; nothing is replayed
+        if total >= min_support and count / total >= confidence:
+            score.predicted += 1
+            if best == action:
+                score.correct += 1
+            else:
+                score.wrong += 1
     return score, transitions
 
 

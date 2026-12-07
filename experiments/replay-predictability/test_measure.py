@@ -27,8 +27,9 @@ def result(cid, name, status="success", code=None):
                             "command_process_presentation": process}}
 
 
-def done():
-    return {"turn_completed": {"files": [], "turn_summary": None}}
+def done(started=None):
+    summary = None if started is None else {"started_at_ms": started}
+    return {"turn_completed": {"files": [], "turn_summary": summary}}
 
 
 def assistant(text, standalone=False):
@@ -61,6 +62,9 @@ class Logs:
         lines = []
         for i, e in enumerate(events):
             e, at = e if isinstance(e, tuple) else (e, ts)
+            if "turn_completed" in e and not e["turn_completed"].get("turn_summary"):
+                # A turn that says when it started; tests that need another start pass their own.
+                e = {"turn_completed": {**e["turn_completed"], "turn_summary": {"started_at_ms": at}}}
             lines.append((frame(i + 1, e, at) if "kind" not in e else json.dumps({**e, "seq": i + 1, "timestamp_ms": at})) + "\n")
         path.write_text("".join(lines))
         return path
@@ -238,6 +242,31 @@ class ScoreTests(LogsCase):
         # "early" may learn from "late" (2 tool steps in each of its 3 turns); "late" learns nothing,
         # though "early" started first. Ordering by session start would also credit "late" with 2.
         self.assertEqual(score.predicted, 6)
+
+    def test_a_turn_learns_nothing_written_after_it_started(self):
+        logs = self.logs()
+        # Two sessions finish the routine at 2000 and 3000, while "slow" is running:
+        # it started at 1000 and was written at 5000.
+        logs.write("x", routine_turn(), ts=2000)
+        logs.write("y", routine_turn(), ts=3000)
+        slow = routine_turn()
+        slow[-1] = done(started=1000)
+        logs.write("slow", slow, ts=5000)
+        sessions = [measure.read_session(p) for p in measure.find_logs([logs.dir.name])]
+        self.assertEqual(sessions[0].turns[0].steps[0].score_ts, 1000)
+        score, _ = measure.measure(sessions, "exact", order=1, min_support=1, confidence=0.5)
+        # Only "y" learns, from "x": its 2 tool steps. "slow" learns nothing.
+        self.assertEqual(score.predicted, 2)
+
+    def test_a_turn_without_a_start_time_starts_when_the_previous_turn_ended(self):
+        logs = self.logs()
+        first = [user(), assistant("hi"), done()]
+        second = routine_turn()
+        second[-1] = {"turn_completed": {"files": [], "turn_summary": {"started_at_ms": 0}}}
+        path = logs.write("s", [(e, 100) for e in first] + [(e, 900) for e in second], 0)
+        session = measure.read_session(path)
+        self.assertEqual(session.turns[1].steps[0].score_ts, 100)
+        self.assertEqual(session.turns[1].steps[0].learn_ts, 900)
 
     def test_sessions_with_equal_timestamps_never_teach_each_other(self):
         logs = self.logs()

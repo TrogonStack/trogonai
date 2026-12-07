@@ -12,11 +12,13 @@ that asked the provider to run a tool, or the reply that ended the turn. The
 state before a step is the last `--order` steps, each call in its order and
 beside how it ended (status and exact exit code).
 
-Steps are scored in time order. When a step is scored, the lookup table holds
-only steps recorded strictly earlier, from other sessions: a session never
-predicts from itself, and steps with the same timestamp never teach each
-other. Timestamps come from the log frames, and logs write a turn when it
-commits, so a turn's steps share its commit time.
+Logs write a turn when it ends, so a step's own time is not known. Each step
+is scored as of the moment its turn started (`turn_summary.started_at_ms`, or
+the end of the session's previous turn), and teaches other sessions only once
+its turn was written. So a step learns only from other sessions' turns written
+strictly before its own turn started: never from its own session, and never
+from a turn that overlapped it. A session's first turn with no recorded start
+time learns nothing.
 
 ```bash
 python3 measure.py ~/.trogonai-agent/sessions

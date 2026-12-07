@@ -38,7 +38,8 @@ to rule out:
 
 How much this saves is not known yet. `experiments/replay-predictability`
 measures it from session logs. It scores each step against a table that
-holds only steps recorded strictly earlier, from other sessions, and applies
+holds only steps from other sessions' turns written before the step's own turn
+started, and applies
 the rules in Decision 2: an exact match on calls, their order and their exit
 codes, no replay of a turn's end, and none across steering. It reports the
 share of model calls
