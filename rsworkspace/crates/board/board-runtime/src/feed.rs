@@ -62,6 +62,7 @@ pub enum FeedPayload {
     IssueRelationship {
         thread: String,
         channel: board_domain::board::ChannelPath,
+        #[serde(with = "board_domain::issue_relationships::legacy_json")]
         change: board_domain::issue_relationships::RelationshipEvent,
     },
     Issue {
