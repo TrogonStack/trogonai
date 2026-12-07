@@ -1,11 +1,12 @@
 mod common;
+mod stack_support;
 
 use std::time::Duration;
 
 use bytes::Bytes;
-use common::{MockBus, TestResult, lease_id, tenant};
+use common::{MockBus, Reply, TestResult, lease_id, tenant};
 use trogon_sandbox_client::{BusMessage, ClientError, TransportError};
-use trogon_sandbox_contract::{LeaseReleased, LeaseReleasedReason};
+use trogon_sandbox_contract::{DeleteLeaseResponse, GetOperationResponse, LeaseReleased, LeaseReleasedReason};
 
 fn released(reason: LeaseReleasedReason) -> Result<BusMessage, Box<dyn std::error::Error>> {
     let event = LeaseReleased {
@@ -60,5 +61,22 @@ async fn a_closed_subscription_reads_as_a_timeout() -> TestResult {
     let client = MockBus::with_subscribe_items(vec![]).into_client();
     let result = client.wait_released(&lease_id(), Duration::from_secs(5)).await;
     assert!(matches!(result, Err(ClientError::Timeout(_))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn release_retries_the_same_delete_when_the_broker_did_not_record_it() -> TestResult {
+    let bus = MockBus::scripted(vec![
+        Reply::Timeout,
+        Reply::json(&GetOperationResponse::NotFound)?,
+        Reply::json(&DeleteLeaseResponse::Deleted { operation_id: None })?,
+    ]);
+    let log = bus.log();
+    stack_support::release(&bus.into_client(), tenant()?, &lease_id()).await?;
+
+    let calls = log.all();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].subject, calls[2].subject);
+    assert_eq!(calls[0].json()?, calls[2].json()?);
     Ok(())
 }

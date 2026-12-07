@@ -9,13 +9,14 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use trogon_sandbox_client::SandboxClient;
+use trogon_sandbox_client::{ClientError, SandboxClient};
 use trogon_sandbox_contract::{
-    BootMode, CommandOutput, LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey, LeaseRequestKeyError,
-    LeaseTtl, OciImageRef, PlatformOptions, PrivilegedAccess, ProviderKind, RetentionToggles, SandboxImage,
-    SandboxSpec, SandboxSpecParts, SandboxTags, SecretBindings, TenantId, TenantIdError, WorkspaceSource,
+    BootMode, CommandOutput, LeaseError, LeaseId, LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey,
+    LeaseRequestKeyError, LeaseTtl, OciImageRef, OperationId, OperationState, PlatformOptions, PrivilegedAccess,
+    ProviderKind, RetentionToggles, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags, SecretBindings, TenantId,
+    TenantIdError, WorkspaceSource,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -166,4 +167,43 @@ pub fn stdout(output: &CommandOutput) -> String {
 /// A command's stderr as text.
 pub fn stderr(output: &CommandOutput) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Releases a lease, retrying the same delete when the broker never recorded the first attempt.
+pub async fn release(
+    client: &SandboxClient,
+    tenant: TenantId,
+    lease_id: &LeaseId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let id = OperationId::new(unique("live-delete"))?;
+    match client
+        .delete_lease_with_operation(tenant.clone(), lease_id, Some(id.clone()))
+        .await
+    {
+        Ok(()) => return Ok(()),
+        Err(ClientError::Timeout(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
+    tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            match client.get_operation(tenant.clone(), &id).await {
+                Ok(operation) if operation.state == OperationState::Succeeded => return Ok(()),
+                Ok(operation) if operation.state.is_terminal() => {
+                    return Err(format!("Release did not succeed ({:?}).", operation.state).into());
+                }
+                Ok(_) => {}
+                Err(ClientError::Denied(LeaseError::OperationNotFound { .. })) => match client
+                    .delete_lease_with_operation(tenant.clone(), lease_id, Some(id.clone()))
+                    .await
+                {
+                    Ok(()) => return Ok(()),
+                    Err(ClientError::Timeout(_)) => {}
+                    Err(error) => return Err(error.into()),
+                },
+                Err(error) => return Err(error.into()),
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await?
 }
