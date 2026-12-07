@@ -231,10 +231,11 @@ impl HookRuntimeView {
     /// Each handler is shown what the handlers before it replaced. A handler that fails, is
     /// cancelled, or returns a piece over [`MAX_HOOK_INSTRUCTIONS_BYTES`] is recorded and skipped:
     /// the turn keeps the instructions it already had, so a broken hook never leaves it with none.
-    /// A piece replaced with the text it already had does not count as replaced, so a handler that
-    /// returns the same prompt every turn costs the turn no copy of its configuration.
+    /// Only a piece whose final text differs from the one the chain started with counts as
+    /// replaced: a handler that returns the same prompt every turn, or a later one that restores
+    /// what an earlier one changed, costs the turn no copy of its configuration.
     pub async fn run_prepare_request(&self, mut input: PrepareRequestInput) -> PrepareRequestAction {
-        let (mut prompt_replaced, mut guidance_replaced) = (false, false);
+        let mut shipped: Option<(String, String)> = None;
         for handler in &self.handlers.prepare_request {
             let trace = HandlerTrace::start(
                 &self.handlers.tracer,
@@ -266,11 +267,28 @@ impl HookRuntimeView {
                 trace.finish("replace_too_large");
                 continue;
             }
-            prompt_replaced |= replace(&mut input.system_prompt, system_prompt);
-            guidance_replaced |= replace(&mut input.turn_guidance, turn_guidance);
+            let changes = |current: &String, replacement: &Option<String>| {
+                replacement.as_ref().is_some_and(|replacement| replacement != current)
+            };
+            if shipped.is_none()
+                && (changes(&input.system_prompt, &system_prompt) || changes(&input.turn_guidance, &turn_guidance))
+            {
+                shipped = Some((input.system_prompt.clone(), input.turn_guidance.clone()));
+            }
+            if let Some(system_prompt) = system_prompt {
+                input.system_prompt = system_prompt;
+            }
+            if let Some(turn_guidance) = turn_guidance {
+                input.turn_guidance = turn_guidance;
+            }
             trace.finish("replace");
         }
 
+        let Some((shipped_prompt, shipped_guidance)) = shipped else {
+            return PrepareRequestAction::Unchanged;
+        };
+        let prompt_replaced = input.system_prompt != shipped_prompt;
+        let guidance_replaced = input.turn_guidance != shipped_guidance;
         if prompt_replaced || guidance_replaced {
             PrepareRequestAction::Replace {
                 system_prompt: prompt_replaced.then_some(input.system_prompt),
@@ -506,17 +524,6 @@ impl HookRuntimeView {
                 Err(error) => trace.fail(handler_error_name(&error)),
             }
         }
-    }
-}
-
-/// Puts `replacement` in `current` when it differs, and says whether it did.
-fn replace(current: &mut String, replacement: Option<String>) -> bool {
-    match replacement {
-        Some(replacement) if replacement != *current => {
-            *current = replacement;
-            true
-        }
-        _ => false,
     }
 }
 

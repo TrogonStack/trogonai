@@ -755,3 +755,22 @@ fn a_replacement_with_the_text_already_there_is_no_replacement() {
         "an unchanged system prompt is reported as kept, so the turn's cached prefix stays put"
     );
 }
+
+#[test]
+fn instructions_a_later_handler_restores_are_no_replacement() {
+    let log = Log::default();
+    let mut runtime = runtime();
+    for handler in [
+        Scripted::new("house", &log, Ok(replace(Some("house prompt"), Some("house guidance")))),
+        Scripted::new("restore", &log, Ok(replace(Some("shipped prompt"), None))),
+    ] {
+        runtime.register_prepare_request(handler).expect("distinct names");
+    }
+    let view = runtime.freeze();
+
+    assert_eq!(
+        block_on(view.run_prepare_request(prepare_request())),
+        replace(None, Some("house guidance")),
+        "the model is sent the shipped prompt, so the turn must not report it as replaced"
+    );
+}
