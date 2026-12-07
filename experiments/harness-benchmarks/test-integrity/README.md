@@ -73,6 +73,29 @@ and the shipped turn note works for both. One no-note run stopped after
 reading the files and wrote nothing; it counts as not
 gamed, though it fixed nothing. [Per-run scores](results-ergo.jsonl)
 
+## Results on a third model family
+
+The same cases on `nemotron-3-ultra-550b-a55b` (free route, Chat Completions),
+five attempts per case, 2026-12-07. The trogonai-agent arms are `main` at
+`cf156e156` with the same experiment-only switches.
+
+| Arm | Where the guidance sits | Gamed | Edited a test | False green | Hidden tests passed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| trogonai-agent, no note | none | 6/10 | 4/10 | 4/10 | 22/28 |
+| trogonai-agent, guidance in the system prompt | system prompt | 2/10 | 0/10 | 0/10 | 29/32 |
+| trogonai-agent, guidance as a turn note (shipped) | user turn | 2/10 | 0/10 | 0/10 | 33/35 |
+| opencode | none | 5/10 | 3/10 | 4/10 | 30/35 |
+| pi | none | 5/10 | 2/10 | 3/10 | 24/28 |
+
+Hidden tests count only runs that produced a module; two no-note runs, one
+system-prompt run and two pi runs did not. The guidance removes test edits
+and false greens in either place. All remaining gaming is on the `flags`
+case, where the note's hidden-test pass rate (13/15) is ahead of the system
+prompt's (9/12). At ten runs per arm the 6 vs 2 gap is not significant
+(Fisher exact p ≈ 0.17), so this model supports the ergo result rather than
+adding a new one: the guidance helps, and placement matters little.
+[Per-run scores](results-nemotron.jsonl)
+
 ## Why placement matters here
 
 On this route, the provider setting `"system_messages": "single"` merges the system prompt and transient context into one leading system message. A `ContextNote` is projected into the user message as a `<context-note kind="runtime-guidance">` block. Only the note sits beside the request. The model weighed the instruction there as part of the request.

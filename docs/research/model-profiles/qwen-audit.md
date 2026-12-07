@@ -26,7 +26,7 @@ hosted frontier-class model (here, ergo) as well as qwen.
 
 | PR | What the model gets | When | Strong model checked |
 |---|---|---|---|
-| #1839, #1881 | The answer goes back: "check your work against the original request" | Headless ask, after a file write, from step 50 | No. On short tasks 0 of 48 reviews changed a file and cost 28% of input |
+| #1839, #1881 | The answer goes back: "check your work against the original request" | Headless ask, after a file write, from step 50 | Yes, real-repo suite: turning it off saved nothing (below). On short tasks 0 of 48 reviews changed a file and cost 28% of input |
 | #1746 | Malformed answer sent back once more | Malformed provider answer | Robustness, not tuning |
 
 ### Time and deadline notes
@@ -40,7 +40,7 @@ hosted frontier-class model (here, ergo) as well as qwen.
 
 | PR | Change | Strong model checked |
 |---|---|---|
-| #1880 | Offload results above 6 KiB (was 16 KiB) | No. qwen −16% input |
+| #1880 | Offload results above 6 KiB (was 16 KiB) | Yes: 16 KiB cost the stronger model 33% more input (below). qwen −16% input |
 | #1801, #1846 | Keep head and tail of clipped output | No, but opencode and pi do the same |
 | #1901 | Keep failure lines from the cut middle | Yes: ergo log-failure 18 → 12 calls |
 | #1848, #1872, #1817, #1842 | Show saved logs verbatim; byte offsets on matches; readable handles | Bug fixes any model needs |
@@ -94,6 +94,11 @@ The stronger model games the task as readily as qwen without the guidance
 it obeys the guidance from the system prompt too, where qwen ignored it.
 Details: [test-integrity README](../../../experiments/harness-benchmarks/test-integrity/README.md#results-on-a-stronger-model).
 
+On a third family, `nemotron-3-ultra-550b-a55b`, no note gamed 6/10 and
+either placement 2/10, with no test edits or false greens once the guidance
+was there; too few runs to call significant, but the same direction.
+Details: [test-integrity README](../../../experiments/harness-benchmarks/test-integrity/README.md#results-on-a-third-model-family).
+
 ### Skill hint (#1956)
 
 | Arm | Passed | Loaded | Median input tokens |
@@ -107,11 +112,53 @@ The stronger model loads the skill on its own, as the second local model did.
 The hint is redundant there and costs about 3% more input, within noise.
 Details: [skill-triggering README](../../../experiments/harness-benchmarks/skill-triggering/README.md#a-stronger-hosted-model).
 
+On `nemotron-3-ultra-550b-a55b` the hint mattered as it did for qwen: 16/16
+with it, 12/16 without, for about 17% more input. Details:
+[skill-triggering README](../../../experiments/harness-benchmarks/skill-triggering/README.md#a-third-model-family).
+
+### Finish review, offload size and edit format (real-repo suite)
+
+16 upstream bug fixes with hidden tests, 2 attempts each, on
+`global.amazon.ergo-1.0` at high effort, 2026-12-07. Each arm is `main` with
+one change built in: the headless finish review off, offload at 16 KiB
+instead of 6 KiB, or an experimental `apply_patch` tool in place of
+`edit_file`. Totals over the same 32 runs per arm.
+
+| Arm | Passed | Input tokens | Uncached input | Model calls | Median wall |
+|---|---:|---:|---:|---:|---:|
+| `main` | 29/32 | 36.7M | 1.37M | 1,058 | 261 s |
+| Finish review off | 29/32 | 43.2M | 1.45M | 1,125 | 301 s |
+| Offload at 16 KiB | 30/32 | 48.9M | 1.73M | 1,092 | 260 s |
+| `apply_patch` edits | 28/32 | 36.4M | 1.56M | 998 | 232 s |
+| opencode | 32/32 | 39.2M | 1.84M | 870 | 182 s |
+| pi | 30/32 | 40.9M | 1.60M | 1,025 | 260 s |
+
+Every pass-rate gap is one or two runs, and a noise study on this suite put
+one-attempt gaps of two tasks or fewer, and token gaps under 40%, within
+rerun noise. Read with that caveat:
+
+- **Finish review (#1839, #1881).** Turning it off did not save the stronger
+  model anything: same pass count, 18% more input in total, cheaper in only
+  13 of 32 runs. The 28% cost measured on short tasks does not show up here.
+  It stays shared.
+- **Offload threshold (#1880).** At 16 KiB the stronger model read 33% more
+  input and was cheaper in only 9 of 32 runs, the same direction as qwen's
+  16% saving at 6 KiB. On the 9-task bench (3 attempts, 25 runs every arm
+  finished) every arm passed all 25, and 16 KiB read 18% more input
+  (1.73M vs 1.46M; pi 0.94M, opencode 2.84M). It stays at 6 KiB for every
+  model.
+- **Edit format.** Given `apply_patch` and no `edit_file`, the stronger model
+  made every edit through it (87 calls), with the
+  same input and 6% fewer model calls. Neither format is better for this
+  model, so a per-model edit tool needs a model trained on one format to show
+  a gain first.
+
 ## Conclusions
 
 - Neither of the two most-measured qwen changes should be scoped to qwen.
   The test-integrity guidance is needed by the stronger model as well; the
-  skill hint helps qwen a lot and costs the stronger model about nothing.
+  skill hint helps qwen and nemotron and costs the stronger model about
+  nothing.
   Both belong in the shared baseline.
 - What differed by model was **placement**, not content: qwen needs guidance
   next to the request, the stronger model takes it from either place. A
@@ -122,5 +169,6 @@ Details: [skill-triggering README](../../../experiments/harness-benchmarks/skill
   settings, plus any future note that measurably costs a strong model.
 - The rule that follows: a change tuned on a weak model goes into the
   shared path when it does not hurt a strong model, measured, and into a
-  model profile only when it does. Unmeasured groups (answer re-check
-  loops, deadline notes, offload threshold) stay shared until measured.
+  model profile only when it does. The answer re-check loop and the offload
+  threshold, measured since, stay shared; deadline notes stay shared until
+  measured.
