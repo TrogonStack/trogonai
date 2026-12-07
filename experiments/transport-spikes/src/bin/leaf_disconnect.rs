@@ -18,6 +18,12 @@
 //! HUB_RESTART=1 replaces the link cut with a hub SIGKILL + restart (same port and store):
 //! the leaf writes during the outage, the hub writes right after it comes back.
 //!
+//! ACCOUNTS=1 runs both servers with a real `APP` account and logins instead of no auth. The leaf
+//! joins the hub as user `leaf`, and the watcher connects to the leaf as its own user `watcher`:
+//!   WATCHER=scoped  may only probe the hub and update the two sourced streams (default)
+//!   WATCHER=probe   may only probe the hub, so its kicks are refused
+//!   LINK=no-update  the hub denies the leaf's login any hub stream update
+//!
 //! Usage: leaf_disconnect [outage seconds ...]   (default: 2 10 30 75)
 
 use std::time::{Duration, Instant};
@@ -159,8 +165,25 @@ async fn main() -> Result<()> {
     };
     let tmp = tempfile::tempdir()?;
 
+    let accounts = std::env::var("ACCOUNTS").is_ok();
+    let watcher_perms = std::env::var("WATCHER").unwrap_or_else(|_| "scoped".into());
+    let link_perms = std::env::var("LINK").unwrap_or_else(|_| "open".into());
+
     let mut hub = ServerSpec::new("hub", tmp.path());
     hub.domain = Some("hub".into());
+    if accounts {
+        let link = match link_perms.as_str() {
+            "no-update" => {
+                let deny = r#"{ allow: ">", deny: "$JS.hub.API.STREAM.UPDATE.>" }"#;
+                format!(", permissions: {{ publish: {deny}, subscribe: {deny} }}")
+            }
+            _ => String::new(),
+        };
+        hub.extra = format!(
+            "accounts {{\n  APP {{\n    jetstream: enabled\n    users: [\n      {{ user: app, password: app }}\n      {{ user: leaf, password: leaf{link} }}\n    ]\n  }}\n}}\n"
+        );
+        hub.client_auth = Some("app:app".into());
+    }
     let hub_leaf_port = free_port();
     hub.leaf_listen = Some(hub_leaf_port);
     let link = Link::start(hub_leaf_port).await?;
@@ -173,10 +196,23 @@ async fn main() -> Result<()> {
     let mut leaf = ServerSpec::new("leaf", tmp.path());
     leaf.domain = Some("leaf".into());
     leaf.leaf_remote = Some(link.port);
+    if accounts {
+        let allow = match watcher_perms.as_str() {
+            "probe" => r#"["$JS.hub.API.INFO"]"#,
+            _ => {
+                r#"["$JS.hub.API.INFO", "$JS.hub.API.STREAM.UPDATE.HUB_EVENTS", "$JS.API.STREAM.UPDATE.LEAF_CMDS"]"#
+            }
+        };
+        leaf.extra = format!(
+            "accounts {{\n  APP {{\n    jetstream: enabled\n    users: [\n      {{ user: app, password: app }}\n      {{ user: watcher, password: watcher, permissions: {{ publish: {{ allow: {allow} }}, subscribe: {{ allow: [\"_INBOX.>\"] }} }} }}\n    ]\n  }}\n}}\n"
+        );
+        leaf.client_auth = Some("app:app".into());
+        leaf.leaf_remote_auth = Some(("leaf:leaf".into(), "APP".into()));
+    }
     let leaf = EmbeddedNats::start(leaf).await?;
 
-    let leaf_c = async_nats::connect(leaf.url()).await?;
-    let hub_c = async_nats::connect(hub.as_ref().expect("hub").url()).await?;
+    let leaf_c = leaf.connect().await?;
+    let hub_c = hub.as_ref().expect("hub").connect().await?;
     let leaf_js = jetstream::new(leaf_c.clone());
     let hub_js = jetstream::new(hub_c.clone());
 
@@ -242,7 +278,23 @@ async fn main() -> Result<()> {
         (true, sourced("HUB_EVENTS", "EVENTS", "leaf")),
         (false, sourced("LEAF_CMDS", "CMDS", "hub")),
     ];
-    spawn_watcher(leaf_c.clone(), mode, desired, kick_tx);
+    let watcher_c = if accounts {
+        let c = leaf.connect_as(Some("watcher:watcher")).await?;
+        // The scoped watcher must not be able to touch any other stream.
+        let other = tokio::time::timeout(
+            Duration::from_secs(3),
+            jetstream::with_domain(c.clone(), "hub").update_stream(local("CMDS", "cmds.>")),
+        )
+        .await;
+        let refused = !matches!(other, Ok(Ok(_)));
+        println!(
+            "accounts: WATCHER={watcher_perms} LINK={link_perms}; watcher refused an update to CMDS: {refused}"
+        );
+        c
+    } else {
+        leaf_c.clone()
+    };
+    spawn_watcher(watcher_c, mode, desired, kick_tx);
     println!("reconnect fix: KICK={mode:?}\n");
 
     println!(

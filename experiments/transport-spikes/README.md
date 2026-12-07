@@ -22,6 +22,7 @@ export NATS_SERVER_BIN=/path/to/nats-server     # or put nats-server on PATH
 cargo run --release --bin leaf_offline
 cargo run --release --bin leaf_disconnect -- 2 10 30 75 150   # outage lengths in seconds
 HUB_RESTART=1 cargo run --release --bin leaf_disconnect -- 2 5 10 30   # restart the hub instead
+ACCOUNTS=1 WATCHER=scoped cargo run --release --bin leaf_disconnect -- 30 30   # logins and permissions
 cargo run --release --bin loro_over_nats
 cargo run --release --bin iroh_vs_nats
 # SPIKE_LOG_DIR=/some/dir keeps each server's debug log
@@ -75,8 +76,8 @@ each side while the link is down.
 
   Re-applying an identical config does nothing. Removing the sources and adding them back makes the
   server rebuild the source consumers immediately. It resumes from where each source left off, and
-  the counts were exact (no duplicates) in every run. Caveat: a stream update needs JetStream API
-  permission on both domains, and it briefly leaves the stream with no sources.
+  the counts were exact (no duplicates) in every run. Caveat: it briefly leaves the stream with no
+  sources, and each update emits a `$JS.EVENT.ADVISORY.STREAM.UPDATED` advisory.
 - **The same watcher fixes hub restarts (`HUB_RESTART=1`).** The hub is SIGKILLed and restarted
   on the same port and store; the leaf writes while it is down, the hub writes once it is back.
   10 restarts per mode, hub outages of 2 / 5 / 10 / 30 s, exact counts in every run:
@@ -92,6 +93,38 @@ each side while the link is down.
   neither does. The 1–3 s floor in the `toggle` column is the test's own hub client reconnecting
   after the restart, not replication: the watcher's kick lands 0.2–1.3 s after restore, and the
   counts are already complete the first time the hub client can read them.
+- **Permissions (`ACCOUNTS=1`).** Both servers run a real `APP` account with logins. The leaf joins
+  the hub as user `leaf`, and the watcher connects to the leaf as its own user `watcher`. 30 s
+  drops, 2 runs each, exact counts in every run:
+
+  | case | leaf -> hub | hub -> leaf |
+  |---|---|---|
+  | no watcher | 27.3–29.4 s | 27.3–29.5 s |
+  | `WATCHER=scoped`: may publish only `$JS.hub.API.INFO`, `$JS.hub.API.STREAM.UPDATE.HUB_EVENTS`, `$JS.API.STREAM.UPDATE.LEAF_CMDS`; subscribe `_INBOX.>` | **0.40–0.43 s** | **0.49–0.52 s** |
+  | `WATCHER=probe`: may publish only `$JS.hub.API.INFO` | 26.5–27.3 s | 26.5–27.3 s |
+  | `LINK=no-update`: the hub denies the `leaf` login `$JS.hub.API.STREAM.UPDATE.>` | 26.4–27.3 s | **0.39–0.41 s** |
+
+  So the watcher works with a login scoped to updating exactly the sourced streams; the scoped
+  login was refused an update to `CMDS`. But the hub authorizes the hub-side update by the
+  **leaf's link login**, not the watcher's: the hub cannot tell who on the leaf sent it. Any leaf
+  user allowed to publish `$JS.hub.API.STREAM.UPDATE.<name>` can rewrite that hub stream's whole
+  config (subjects, retention, limits), bounded only by what the link login allows. A denied
+  request is not an error the client sees: it times out (5 s) or reports "jetstream unavailable",
+  so a real watcher should treat repeated refusals as fatal rather than retrying every 250 ms as
+  the spike does. Auth callout was not tested; it issues the same publish/subscribe permissions,
+  so the watcher side should carry over, but whether callout also governs the leaf link login is
+  unverified.
+- **Why it stalls (nats-server v2.14.2 source; unchanged through v2.14.10).** A source counts as
+  stalled after 10 s without messages (`sourceHealthCheckInterval`, checked every 10 s). The server
+  then sends a consumer-create request, which is lost while the link is down, and waits 30 s for
+  a reply (`srcConsumerWaitTime`) before retrying with backoff. When the leaf link comes back, the
+  server does try to re-sync sources (`checkInternalSyncConsumers` in `leafnode.go`), but
+  `retryDisconnectedSyncConsumers` skips any source with a create request still in flight
+  (`!si.sip`), so that source waits out the 30 s. That fits both the 15–20 s cutoff and the
+  ~27–40 s stall. No option or API resets a source directly; the timers are constants, and a
+  leader step-down needs a clustered stream. An update that leaves a source's identity
+  unchanged (name, API prefix, filter, transforms) is a no-op, which is why `same` did nothing;
+  removing and re-adding it is the lever, and it resumes from the last stored sequence.
 - **Gotcha: the leaf goes around a proxy unless the hub advertises the proxy address.** After the
   first drop, the leaf reconnected straight to the hub's real leafnode port, which it had learned
   from the hub. `no_advertise: true` did not stop it. `advertise: <proxy addr>` did.
