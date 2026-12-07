@@ -268,6 +268,50 @@ class ScoreTests(LogsCase):
         self.assertEqual(session.turns[1].steps[0].score_ts, 100)
         self.assertEqual(session.turns[1].steps[0].learn_ts, 900)
 
+    def test_a_parallel_batch_teaches_only_once_its_turn_is_written(self):
+        logs = self.logs()
+        batch = [user(), call("a", "read", {"path": "x"}), call("b", "read", {"path": "y"}),
+                 result("a", "read"), result("b", "read"), assistant("done", standalone=True)]
+        logs.write("early", batch + [done()], ts=500)
+        # The batch's first call is recorded at 1000, its second at 3000, its turn at 4000.
+        times = [1000, 1000, 3000, 3500, 3500, 4000]
+        logs.write("spread", list(zip(batch, times)) + [(done(started=1000), 4000)], ts=1000)
+        logs.write("probe", batch + [done()], ts=2000)
+        sessions = {s.path.parent.name: s for s in (measure.read_session(p) for p in measure.find_logs([logs.dir.name]))}
+        step = sessions["spread"].turns[0].steps[0]
+        self.assertEqual((step.score_ts, step.learn_ts), (1000, 4000))
+        score, _ = measure.measure(list(sessions.values()), "exact", order=1, min_support=2, confidence=0.5)
+        # "probe" has support 1, from "early". Learning "spread" from its first call would make it 2.
+        self.assertEqual(score.predicted, 0)
+
+    def test_an_overlapping_native_turn_learns_nothing_written_after_it_started(self):
+        def native_routine(started):
+            def step(cid, name, args, presentation):
+                return {"assistant": None,
+                        "tool_calls": [{"id": cid, "name": name, "arguments_json": json.dumps(args),
+                                        "provider_result": None}],
+                        "tool_results": [{"tool_call_id": cid, "tool_name": name, "status": "success",
+                                          "command_process_presentation": presentation}]}
+            return {"kind": "history_turn_committed", "payload": {"turn": {
+                "kind": "assistant", "user": {"text": "nightly check"}, "assistant": "all good",
+                "provider_replay": None,
+                "execution": {"tool_steps": [
+                    step("a", "shell", {"cmd": "make test"}, {"kind": "exit_code", "value": 0}),
+                    step("b", "read", {"path": "out.log"}, None),
+                ], "steering": [], "turn_summary": {"started_at_ms": started}},
+            }}}
+        logs = self.logs()
+        logs.write("x", routine_turn(), ts=2000)
+        logs.write("y", routine_turn(), ts=3000)
+        # The native turn started at 1000 and was committed at 5000, while "x" and "y" ran.
+        logs.write("slow", [{"kind": "session_started", "payload": {}}, native_routine(1000)], ts=5000)
+        sessions = {s.path.parent.name: s for s in (measure.read_session(p) for p in measure.find_logs([logs.dir.name]))}
+        step = sessions["slow"].turns[0].steps[0]
+        self.assertEqual((step.score_ts, step.learn_ts), (1000, 5000))
+        score, _ = measure.measure(list(sessions.values()), "exact", order=1, min_support=1, confidence=0.5)
+        # Only "y" learns, from "x". The native turn matches the routine but learns nothing.
+        self.assertEqual(score.predicted, 2)
+
     def test_sessions_with_equal_timestamps_never_teach_each_other(self):
         logs = self.logs()
         logs.write("a", routine_turn() + routine_turn(), ts=1000)
