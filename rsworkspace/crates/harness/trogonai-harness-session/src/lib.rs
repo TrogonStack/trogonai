@@ -61,6 +61,7 @@ pub mod migration;
 pub mod native_embed;
 pub mod native_writable;
 pub mod pristine;
+pub mod project_transcripts;
 pub mod projection;
 pub mod prompt_history;
 pub mod prompt_history_runtime;

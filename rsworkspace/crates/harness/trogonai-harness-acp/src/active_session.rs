@@ -294,6 +294,9 @@ pub struct ActiveSessionState {
     /// The MCP prompt hooks the client configured for this session, and what
     /// they delivered so far.
     pub prompt_hooks: Rc<RefCell<Option<Rc<crate::prompt_hooks::PromptHooks>>>>,
+    /// The project's earlier sessions, once a prompt has read them for the
+    /// `session_history` setting.
+    pub earlier_sessions: Rc<RefCell<Option<Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>>>,
 }
 
 impl std::fmt::Debug for ActiveSessionState {
@@ -604,6 +607,7 @@ impl ActiveSessionState {
             contract_request: Rc::default(),
             contract_started: Rc::default(),
             prompt_hooks: Rc::default(),
+            earlier_sessions: Rc::default(),
         }
     }
 

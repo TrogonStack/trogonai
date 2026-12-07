@@ -199,6 +199,9 @@ impl TurnOpening {
                 &mut within_turn_suffix,
             );
         }
+        if let Some(note) = config.session_history.and_then(crate::session_history::opening_note) {
+            append_turn_guidance(&note, &mut within_turn_suffix);
+        }
         let project_notes = if let Some(notes) = &config.project_notes {
             let check = crate::project_notes::NotesCheck::start(notes.clone()).await;
             append_turn_guidance(&check.opening_note(), &mut within_turn_suffix);
