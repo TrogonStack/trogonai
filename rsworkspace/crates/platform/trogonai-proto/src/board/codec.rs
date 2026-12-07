@@ -35,6 +35,23 @@ pub const fn board_event_kind(event: &BoardEventCase) -> &'static str {
     }
 }
 
+pub fn board_event_type_kind(event_type: &str) -> Option<&'static str> {
+    match event_type {
+        <v1::Created as buffa::MessageName>::FULL_NAME => Some("board.created"),
+        <v1::ChannelCreated as buffa::MessageName>::FULL_NAME => Some("channel.created"),
+        <v1::Granted as buffa::MessageName>::FULL_NAME | <v1::GrantBundleCreated as buffa::MessageName>::FULL_NAME => {
+            Some("grant.created")
+        }
+        <v1::GrantBundleUpdated as buffa::MessageName>::FULL_NAME => Some("grant.updated"),
+        <v1::Revoked as buffa::MessageName>::FULL_NAME => Some("grant.revoked"),
+        <v1::ConnectorSyncChanged as buffa::MessageName>::FULL_NAME => Some("connector.sync_changed"),
+        <v1::ConnectorSourceChanged as buffa::MessageName>::FULL_NAME => Some("connector.source_changed"),
+        <v1::WatcherRegistered as buffa::MessageName>::FULL_NAME => Some("watcher.registered"),
+        <v1::WatcherRevoked as buffa::MessageName>::FULL_NAME => Some("watcher.revoked"),
+        _ => None,
+    }
+}
+
 impl EventEncode for v1::BoardEvent {
     type Error = BoardEventPayloadError;
 

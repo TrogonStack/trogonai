@@ -57,13 +57,14 @@ use async_nats::jetstream::{self, kv};
 use board_domain::board::{Board, BoardCommand, BoardEvent};
 use board_domain::thread::{ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;
-use trogon_decider::Evolve;
+use trogon_decider::{Evolve, StateSnapshot};
 use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket,
     ensure_stream, subject_current_position,
 };
 use trogon_decider_runtime::{
-    EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest, StreamRead,
+    EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest, SnapshotPayloadDecode,
+    SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
 fn valid_id(value: &str, prefix: &str) -> bool {
@@ -398,8 +399,12 @@ impl Store {
 
     async fn state<S, E>(&self, board: &str, family: Family, id: &str) -> Result<S>
     where
-        S: Default + Evolve<E> + serde::Serialize + serde::de::DeserializeOwned,
+        S: Default + Evolve<E> + StateSnapshot,
+        S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
         E: EventDecode,
+        <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotPayloadEncode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
         <S as Evolve<E>>::Error: std::error::Error + Send + Sync + 'static,
         E::Error: std::error::Error + Send + Sync + 'static,
     {

@@ -3,6 +3,8 @@ use crate::batch::Append;
 use crate::issue_relationships::BoardCallers;
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream;
+use board_domain::board::BoardAction;
+use trogon_decider::{EventEncode, EventType};
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransferError {
@@ -379,14 +381,14 @@ impl Store {
                 )?);
             }
             if !target_board.channels().contains(&issue.data.channel) {
-                let channel = board_domain::board::BoardEvent::ChannelCreated {
+                let channel = target_board.decide(&BoardAction::CreateChannel {
                     path: issue.data.channel.clone(),
-                };
-                batch.push(Append::new(
+                })?;
+                batch.push(Append::encoded(
                     format!("trogonai.board.v1.events.{destination}.board.{destination}"),
                     channel.event_type()?,
-                    &channel,
-                )?);
+                    channel.encode()?,
+                ));
             }
             if self.append_batch_at(head, &from.actor(), &batch).await? {
                 return Ok(receipt);

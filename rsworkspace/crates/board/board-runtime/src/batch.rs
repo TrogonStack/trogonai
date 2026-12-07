@@ -16,6 +16,10 @@ impl Append {
             bytes: serde_json::to_vec(record)?,
         })
     }
+
+    pub(crate) fn encoded(subject: String, kind: &'static str, bytes: Vec<u8>) -> Self {
+        Self { subject, kind, bytes }
+    }
 }
 
 impl Store {

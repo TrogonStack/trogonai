@@ -61,15 +61,16 @@ use board_domain::{
     ConnectorSourceBinding, ConnectorSourceChange,
     board::{Board, BoardAction, BoardError, BoardEvent, ConnectorSyncGrant},
 };
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode};
+use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
 fn apply(board: &mut Board, action: BoardAction) {
     let event = board.decide(&action).unwrap();
-    let decoded = BoardEvent::decode(EventData::new(event.kind(), &event.encode().unwrap())).unwrap();
+    let decoded = BoardEvent::decode(EventData::new(event.event_type().unwrap(), &event.encode().unwrap())).unwrap();
     let EventDecodeOutcome::Decoded(event) = decoded else {
         panic!("expected decoded source audit event");
     };
-    board.apply(&event);
+    board.apply(&event).unwrap();
 }
 
 fn board() -> Board {
@@ -182,8 +183,14 @@ fn disabling_opt_in_atomically_clears_only_matching_sources_and_replay_retains_t
     for source in [&removed, &retained, &other] {
         bind(&mut board, source.clone());
     }
-    let encoded = serde_json::to_string(&board).unwrap();
-    let mut restored: Board = serde_json::from_str(&encoded).unwrap();
+    let encoded = board.as_ref().encode().unwrap();
+    let restored = Board::from(
+        <trogonai_proto::board::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
+            SnapshotPayloadData::new(&encoded),
+        )
+        .unwrap(),
+    );
+    let mut restored = restored;
     assert_eq!(restored, board);
     opt_in(&mut restored, "support/a", "worker", "slack", false);
     assert_eq!(restored.connector_sources().count(), 2);
@@ -220,27 +227,36 @@ fn disabling_opt_in_atomically_clears_only_matching_sources_and_replay_retains_t
 }
 
 #[test]
-fn legacy_empty_source_snapshots_and_event_bytes_remain_unchanged() {
-    let fixture = r#"{"name":"Engineering","channels":[],"grants":{},"grant_bundles":{},"watchers":{}}"#;
-    let board: Board = serde_json::from_str(fixture).unwrap();
-    assert_eq!(serde_json::to_string(&board).unwrap(), fixture);
-    assert_eq!(board.connector_sources().count(), 0);
-    let event =
-        r#"{"ConnectorSyncChanged":{"channel":"support/a","workload_id":"worker","key":"slack","enabled":true}}"#;
-    let decoded = BoardEvent::decode(EventData::new("connector.sync_changed", event.as_bytes())).unwrap();
-    let EventDecodeOutcome::Decoded(decoded) = decoded else {
-        panic!("expected legacy opt-in event")
-    };
-    assert_eq!(decoded.encode().unwrap(), event.as_bytes());
-    let audit = BoardEvent::ConnectorSourceChanged(ConnectorSourceChange::Bind(binding(
-        "support/a",
-        "worker",
-        "slack:C123",
-    )));
-    assert_eq!(audit.kind(), "connector.source_changed");
-    let decoded = BoardEvent::decode(EventData::new(audit.kind(), &audit.encode().unwrap())).unwrap();
-    assert!(matches!(decoded,EventDecodeOutcome::Decoded(ref value) if value==&audit));
-    assert!(BoardEvent::decode(EventData::new("connector.sync_changed", &audit.encode().unwrap())).is_err());
+fn generated_state_and_events_round_trip_without_legacy_json() {
+    let mut board = board();
+    opt_in(&mut board, "support/a", "worker", "slack", true);
+    bind(&mut board, binding("support/a", "worker", "slack:C123"));
+
+    let encoded = board.as_ref().encode().unwrap();
+    let restored = Board::from(
+        <trogonai_proto::board::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
+            SnapshotPayloadData::new(&encoded),
+        )
+        .unwrap(),
+    );
+    assert_eq!(restored, board);
+
+    let event = board
+        .decide(&BoardAction::CreateChannel {
+            path: "support/new".parse().unwrap(),
+        })
+        .unwrap();
+    assert_eq!(event.kind(), "channel.created");
+    let encoded = event.encode().unwrap();
+    let decoded = BoardEvent::decode(EventData::new(event.event_type().unwrap(), &encoded)).unwrap();
+    assert!(matches!(decoded, EventDecodeOutcome::Decoded(ref value) if value == &event));
+    assert!(
+        BoardEvent::decode(EventData::new(
+            <trogonai_proto::board::v1::ConnectorSyncChanged as buffa::MessageName>::FULL_NAME,
+            b"\0",
+        ))
+        .is_err()
+    );
 }
 
 #[test]

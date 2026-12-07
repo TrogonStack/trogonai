@@ -14,6 +14,40 @@ use trogon_decider::{
 };
 use trogon_decider_runtime::EventIdentity;
 
+impl trogon_decider::StateSnapshot for ScheduleState {
+    type Payload = Self;
+}
+
+impl AsRef<Self> for ScheduleState {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+impl trogon_decider_runtime::SnapshotType for ScheduleState {
+    type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
+
+    fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
+        trogon_decider_runtime::SnapshotTypeName::new("board.schedule.v1")
+    }
+}
+
+impl trogon_decider_runtime::SnapshotPayloadEncode for ScheduleState {
+    type Error = serde_json::Error;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        serde_json::to_vec(self)
+    }
+}
+
+impl trogon_decider_runtime::SnapshotPayloadDecode for ScheduleState {
+    type Error = serde_json::Error;
+
+    fn decode(payload: trogon_decider_runtime::SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        serde_json::from_slice(payload.payload)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScheduleTarget {

@@ -1,8 +1,8 @@
 use crate::attachments::AttachmentClaims;
 use anyhow::{Context, Result};
 use board_domain::board::{
-    AccessContext, Board, BoardAction, BoardError, BoardEvent, ChannelPattern, Grant, GrantChange, GrantScope,
-    GrantWriteError, Grantee, Permission, Permissions, Principal,
+    AccessContext, Board, BoardAction, BoardError, BoardEvent, BoardEventCase, ChannelPattern, Grant, GrantBundle,
+    GrantChange, GrantScope, GrantWriteError, Grantee, Permission, Permissions, Principal,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Decider, Decision, Events, WritePrecondition};
@@ -50,7 +50,10 @@ impl Decider for BoardMutation {
                 {
                     return Err(AccessError::Denied);
                 }
-                let mut events = Events::one(state.decide(&cmd.action)?);
+                let created = state.decide(&cmd.action)?;
+                let mut next = state.clone();
+                next.apply(&created).map_err(|_| BoardError::InvalidState)?;
+                let mut events = Events::one(created);
                 // The grant belongs to the stable principal even when a delegated profile created the board.
                 let grant = Grant {
                     id: "creator".into(),
@@ -64,7 +67,7 @@ impl Decider for BoardMutation {
                         Permission::React,
                     ]),
                 };
-                events.extend(Events::one(BoardEvent::Granted(grant)));
+                events.extend(Events::one(next.decide(&BoardAction::Grant(grant))?));
                 Ok(Decision::events(events))
             }
             BoardAction::CreateChannel { path } => {
@@ -202,9 +205,10 @@ impl Store {
                 continue;
             };
             let position = record.stream_position.as_u64();
-            match &event {
-                BoardEvent::Created { .. } => created = Some(position),
-                BoardEvent::Granted(grant) => {
+            match event.event.as_ref() {
+                Some(BoardEventCase::Created(_)) => created = Some(position),
+                Some(BoardEventCase::Granted(event)) => {
+                    let grant = Grant::try_from(event.grant.as_option().context("granted event missing grant")?)?;
                     let creator =
                         grant.id == "creator" && created.and_then(|position| position.checked_add(1)) == Some(position);
                     let headers = (!creator).then_some(&record.event.headers);
@@ -220,7 +224,10 @@ impl Store {
                         },
                     );
                 }
-                BoardEvent::GrantBundleCreated { grant, at } | BoardEvent::GrantBundleUpdated { grant, at } => {
+                Some(BoardEventCase::GrantBundleCreated(event)) => {
+                    let grant =
+                        GrantBundle::try_from(event.grant.as_option().context("grant bundle event missing grant")?)?;
+                    let at = event.at;
                     let initial = grants.get(&grant.id).map_or(position, |record| record.position);
                     grants.insert(
                         grant.id.clone(),
@@ -232,16 +239,36 @@ impl Store {
                                 .headers
                                 .get_str(WORKFLOW_REPOSITORY_HEADER)
                                 .map(str::to_owned),
-                            at: chrono::DateTime::from_timestamp_millis(*at),
+                            at: chrono::DateTime::from_timestamp_millis(at),
                         },
                     );
                 }
-                BoardEvent::Revoked { grant_id } => {
+                Some(BoardEventCase::GrantBundleUpdated(event)) => {
+                    let grant =
+                        GrantBundle::try_from(event.grant.as_option().context("grant bundle event missing grant")?)?;
+                    let at = event.at;
+                    let initial = grants.get(&grant.id).map_or(position, |record| record.position);
+                    grants.insert(
+                        grant.id.clone(),
+                        GrantRecord {
+                            position: initial,
+                            actor: record.event.headers.get_str("actor").map(str::to_owned),
+                            workflow_repository_id: record
+                                .event
+                                .headers
+                                .get_str(WORKFLOW_REPOSITORY_HEADER)
+                                .map(str::to_owned),
+                            at: chrono::DateTime::from_timestamp_millis(at),
+                        },
+                    );
+                }
+                Some(BoardEventCase::Revoked(event)) => {
+                    let grant_id = &event.grant_id;
                     grants.remove(grant_id);
                 }
                 _ => {}
             }
-            state.apply(&event);
+            state.apply(&event)?;
         }
         Ok((state, grants))
     }

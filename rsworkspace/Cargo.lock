@@ -1483,6 +1483,7 @@ name = "board-domain"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "buffa",
  "chrono",
  "emojis",
  "hex",
@@ -1496,6 +1497,7 @@ dependencies = [
  "trogon-decider-runtime",
  "trogon-scheduler",
  "trogon-scheduler-domain",
+ "trogonai-proto",
  "url",
 ]
 
@@ -1533,6 +1535,7 @@ dependencies = [
  "async-nats",
  "base64 0.23.1",
  "board-domain",
+ "buffa",
  "chrono",
  "futures-util",
  "getrandom 0.4.3",
@@ -1556,6 +1559,7 @@ dependencies = [
  "trogon-scheduler",
  "trogon-scheduler-domain",
  "trogon-std",
+ "trogonai-proto",
  "ulid",
 ]
 

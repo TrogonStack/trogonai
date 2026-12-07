@@ -6,7 +6,7 @@ mod reply;
 
 use anyhow::{Context, Result, ensure};
 use board_domain::{
-    board::{AccessContext, BoardEvent, ChannelPath, ChannelPattern, Permission},
+    board::{AccessContext, BoardEvent, BoardEventCase, ChannelPath, ChannelPattern, Permission},
     filter::LabelFilter,
     thread::Message,
 };
@@ -93,11 +93,13 @@ impl Lookups {
                 .headers
                 .get(TROGON_EVENT_TYPE)
                 .context("channel event type missing")?;
-            let Some(BoardEvent::ChannelCreated { path }) =
-                BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?.into_decoded()
-            else {
+            let Some(event) = BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?.into_decoded() else {
                 anyhow::bail!("channel index points to the wrong event")
             };
+            let Some(BoardEventCase::ChannelCreated(event)) = event.event else {
+                anyhow::bail!("channel index points to the wrong event")
+            };
+            let path = ChannelPath::try_from(event.path.as_option().context("channel event missing path")?)?;
             ensure!(
                 dimension(path.as_str()) == encoded,
                 "channel index points to the wrong channel"

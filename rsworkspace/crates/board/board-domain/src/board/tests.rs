@@ -1,6 +1,6 @@
 use super::*;
 use Permission::*;
-use trogon_decider::{EventData, EventDecode, EventEncode};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 
 fn person(id: &str) -> Principal {
     Principal::Person(id.to_string().try_into().unwrap())
@@ -19,7 +19,7 @@ fn caller(id: &str) -> AccessContext {
 fn apply(board: &mut Board, action: BoardAction) {
     let event = board.decide(&action).unwrap();
     let roundtrip = serde_json::from_slice(&serde_json::to_vec(&event).unwrap()).unwrap();
-    board.apply(&roundtrip);
+    board.apply(&roundtrip).unwrap();
 }
 
 fn board() -> Board {
@@ -67,15 +67,18 @@ fn a_private_pattern_without_a_caller_grant_never_falls_back_to_wildcard() {
 
 #[test]
 fn codec_accepts_only_matching_board_envelopes() {
-    let event = BoardEvent::Created { name: "dev".into() };
+    let event = BoardEvent {
+        event: Some(v1::Created { name: "dev".into() }.into()),
+    };
+    let event_type = event.event_type().unwrap();
     let bytes = event.encode().unwrap();
     assert_eq!(
-        BoardEvent::decode(EventData::new("board.created", &bytes))
+        BoardEvent::decode(EventData::new(event_type, &bytes))
             .unwrap()
             .into_decoded(),
         Some(event)
     );
-    assert!(BoardEvent::decode(EventData::new("grant.revoked", &bytes)).is_err());
+    assert!(BoardEvent::decode(EventData::new(<v1::Revoked as buffa::MessageName>::FULL_NAME, b"\0")).is_err());
     assert!(
         BoardEvent::decode(EventData::new("message.edited", b"unknown"))
             .unwrap()

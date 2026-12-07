@@ -717,8 +717,12 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
         }
         FeedPayload::Board(e) => {
             out.kind = e.kind().into();
-            if let b::BoardEvent::ChannelCreated { path } = e {
-                out.channel = Some(path.into());
+            if let Some(b::BoardEventCase::ChannelCreated(event)) = e.event {
+                out.channel = event
+                    .path
+                    .as_option()
+                    .and_then(|path| b::ChannelPath::try_from(path).ok())
+                    .map(|path| path.as_str().to_owned());
             }
         }
     }

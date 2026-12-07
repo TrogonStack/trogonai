@@ -1,4 +1,4 @@
-use crate::board::BoardEvent;
+use crate::board::{BoardEvent, BoardEventCase};
 use crate::channel_path::ChannelPath;
 pub use crate::event_filter::EventFilter;
 use crate::thread::{Message, ThreadEvent};
@@ -98,8 +98,12 @@ impl EventFilter {
             && self.author.as_deref().is_none_or(|wanted| Some(wanted) == actor)
             && self.text.is_none()
             && self.task_states.is_empty()
-            && match event {
-                BoardEvent::ChannelCreated { path } => self.matches_channel(path),
+            && match &event.event {
+                Some(BoardEventCase::ChannelCreated(created)) => created
+                    .path
+                    .as_option()
+                    .and_then(|path| ChannelPath::try_from(path).ok())
+                    .is_some_and(|path| self.matches_channel(&path)),
                 _ => self.channel.is_none(),
             }
     }

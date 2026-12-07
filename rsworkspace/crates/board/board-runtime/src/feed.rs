@@ -12,7 +12,9 @@ use async_nats::jetstream::{
     consumer::{DeliverPolicy, pull},
 };
 use board_domain::{
-    board::{AccessContext, BoardEvent, Permission},
+    board::{
+        AccessContext, BoardEvent, BoardEventCase, ChannelPath, ConnectorSourceChange, ConnectorSyncGrant, Permission,
+    },
     filter::LabelFilter,
     thread::{ThreadEvent, ThreadState},
 };
@@ -38,7 +40,7 @@ pub struct FeedEvent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "aggregate", content = "event", rename_all = "snake_case")]
 pub enum FeedPayload {
-    Board(BoardEvent),
+    Board(#[serde(with = "board_domain::board::legacy_json")] BoardEvent),
     Artifact {
         issue: String,
         channel: board_domain::board::ChannelPath,
@@ -728,24 +730,28 @@ impl Visibility {
         let published = delivery.published;
         let recorded_at = chrono::DateTime::from_timestamp(published.unix_timestamp(), published.nanosecond())
             .context("JetStream timestamp is outside the supported range")?;
-        let kind = record
+        let stored_type = record
             .headers
             .as_ref()
             .and_then(|headers| headers.get(TROGON_EVENT_TYPE))
             .context("event has no stored type")?
             .as_str()
             .to_owned();
-        let workflow_repository_id = if kind == "channel.created" {
-            let header = format!("{TROGON_EVENT_HEADER_PREFIX}{WORKFLOW_REPOSITORY_HEADER}");
-            record
-                .headers
-                .as_ref()
-                .and_then(|headers| headers.get(header.as_str()))
-                .map(|value| value.as_str().to_owned())
-        } else {
-            None
-        };
+        let workflow_repository_id =
+            if stored_type == <trogonai_proto::board::v1::ChannelCreated as buffa::MessageName>::FULL_NAME {
+                let header = format!("{TROGON_EVENT_HEADER_PREFIX}{WORKFLOW_REPOSITORY_HEADER}");
+                record
+                    .headers
+                    .as_ref()
+                    .and_then(|headers| headers.get(header.as_str()))
+                    .map(|value| value.as_str().to_owned())
+            } else {
+                None
+            };
         let visible = self.visible(record, caller).await?;
+        let kind = trogonai_proto::board::board_event_type_kind(&stored_type)
+            .unwrap_or(&stored_type)
+            .to_owned();
         Ok(ScannedEvent {
             position,
             recorded_at,
@@ -845,12 +851,23 @@ impl Visibility {
                     .into_decoded()
                     .context("unrecognized Board event")?;
                 let board = self.store.board_state(&self.board).await?;
-                let visible = match &event {
-                    BoardEvent::ChannelCreated { path } => {
-                        board.resolve(caller, path).permissions.contains(&Permission::Read)
+                let visible = match event.event.as_ref() {
+                    Some(BoardEventCase::ChannelCreated(event)) => event
+                        .path
+                        .as_option()
+                        .and_then(|path| ChannelPath::try_from(path).ok())
+                        .is_some_and(|path| board.resolve(caller, &path).permissions.contains(&Permission::Read)),
+                    Some(BoardEventCase::Created(_)) => {
+                        board.resolve_board(caller).permissions.contains(&Permission::Read)
                     }
-                    BoardEvent::Created { .. } => board.resolve_board(caller).permissions.contains(&Permission::Read),
-                    BoardEvent::ConnectorSyncChanged(change) => {
+                    Some(BoardEventCase::ConnectorSyncChanged(event)) => {
+                        let Some(change) = event
+                            .change
+                            .as_option()
+                            .and_then(|change| ConnectorSyncGrant::try_from(change).ok())
+                        else {
+                            return Ok(None);
+                        };
                         let board_access = board.resolve_board(caller).permissions;
                         let channel_access = board.resolve(caller, &change.channel).permissions;
                         board_access.contains(&Permission::Read)
@@ -858,7 +875,14 @@ impl Visibility {
                             && channel_access.contains(&Permission::Read)
                             && channel_access.contains(&Permission::Manage)
                     }
-                    BoardEvent::ConnectorSourceChanged(change) => {
+                    Some(BoardEventCase::ConnectorSourceChanged(event)) => {
+                        let Some(change) = event
+                            .change
+                            .as_option()
+                            .and_then(|change| ConnectorSourceChange::try_from(change).ok())
+                        else {
+                            return Ok(None);
+                        };
                         let board_access = board.resolve_board(caller).permissions;
                         let channel_access = board.resolve(caller, change.binding().channel()).permissions;
                         board_access.contains(&Permission::Read)
@@ -866,22 +890,28 @@ impl Visibility {
                             && channel_access.contains(&Permission::Read)
                             && channel_access.contains(&Permission::Manage)
                     }
-                    BoardEvent::Granted(_)
-                    | BoardEvent::GrantBundleCreated { .. }
-                    | BoardEvent::GrantBundleUpdated { .. }
-                    | BoardEvent::Revoked { .. }
-                    | BoardEvent::WatcherRegistered(_)
-                    | BoardEvent::WatcherRevoked { .. } => {
+                    Some(
+                        BoardEventCase::Granted(_)
+                        | BoardEventCase::GrantBundleCreated(_)
+                        | BoardEventCase::GrantBundleUpdated(_)
+                        | BoardEventCase::Revoked(_)
+                        | BoardEventCase::WatcherRegistered(_)
+                        | BoardEventCase::WatcherRevoked(_),
+                    ) => {
                         let access = board.resolve_board(caller);
                         access.permissions.contains(&Permission::Read)
                             && access.permissions.contains(&Permission::Manage)
                     }
+                    None => false,
                 };
                 if !visible || !self.filter.matches_board(&event, actor.as_deref()) {
                     return Ok(None);
                 }
-                if let BoardEvent::WatcherRegistered(watcher) = &mut event {
-                    watcher.owner.github = None;
+                if let Some(BoardEventCase::WatcherRegistered(event)) = &mut event.event
+                    && let Some(watcher) = event.watcher.as_option_mut()
+                    && let Some(owner) = watcher.owner.as_option_mut()
+                {
+                    owner.github = Default::default();
                 }
                 FeedPayload::Board(event)
             }

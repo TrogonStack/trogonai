@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, State, rejection::JsonRejection},
 };
 use board_domain::board::{
-    BoardError, BoardEvent, GRANT_RECIPIENT_LIMIT, GrantBundle, GrantCan, GrantChange, GrantRemoval, GrantRules,
+    BoardError, BoardEventCase, GRANT_RECIPIENT_LIMIT, GrantBundle, GrantCan, GrantChange, GrantRemoval, GrantRules,
     GrantWriteError, Grantee, Permission, Principal, PrincipalId, is_project_id, project_workload, project_workload_id,
 };
 use board_runtime::access::{Caller, GrantRecord};
@@ -434,20 +434,23 @@ async fn apply(
         result
             .events
             .iter()
-            .filter_map(|event| match event {
-                BoardEvent::GrantBundleCreated { grant, at } | BoardEvent::GrantBundleUpdated { grant, at } => {
-                    Some(grants::view(
-                        reads,
-                        grant,
-                        &GrantRecord {
-                            actor: Some(caller.actor()),
-                            workflow_repository_id: caller.workflow_repository_id().map(str::to_owned),
-                            at: chrono::DateTime::from_timestamp_millis(*at),
-                            position: 0,
-                        },
-                    ))
-                }
-                _ => None,
+            .filter_map(|event| {
+                let (grant, at) = match event.event.as_ref()? {
+                    BoardEventCase::GrantBundleCreated(event) => (&event.grant, event.at),
+                    BoardEventCase::GrantBundleUpdated(event) => (&event.grant, event.at),
+                    _ => return None,
+                };
+                let grant = GrantBundle::try_from(grant.as_option()?).ok()?;
+                Some(grants::view(
+                    reads,
+                    &grant,
+                    &GrantRecord {
+                        actor: Some(caller.actor()),
+                        workflow_repository_id: caller.workflow_repository_id().map(str::to_owned),
+                        at: chrono::DateTime::from_timestamp_millis(at),
+                        position: 0,
+                    },
+                ))
             })
             .collect()
     }))
@@ -484,7 +487,7 @@ fn rejection(error: &GrantWriteError) -> ReadError {
         GrantWriteError::Board(BoardError::GrantExists) => {
             ReadError(StatusCode::CONFLICT, "grant_exists", "grant already exists")
         }
-        GrantWriteError::Board(_) | GrantWriteError::Invalid => INVALID,
+        GrantWriteError::Board(_) | GrantWriteError::Invalid | GrantWriteError::InvalidState => INVALID,
         GrantWriteError::AlreadyRevoked => UNAVAILABLE,
     }
 }

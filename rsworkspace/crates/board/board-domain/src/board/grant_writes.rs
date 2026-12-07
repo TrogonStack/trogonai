@@ -1,6 +1,6 @@
 use super::{
-    AccessContext, Board, BoardError, BoardEvent, ChannelPattern, GithubGrant, Grant, Grantee, Permission, Permissions,
-    Principal, PrincipalId,
+    AccessContext, Board, BoardError, BoardEvent, BoardView, ChannelPattern, GithubGrant, Grant, Grantee, Permission,
+    Permissions, Principal, PrincipalId, board_event, grant_bundle_to_proto, v1,
 };
 use crate::constants::GRANT_RECIPIENT_LIMIT;
 use Permission::{Label, Manage, Post, React, Read};
@@ -141,6 +141,8 @@ pub enum GrantWriteError {
     NotInGrant,
     #[error("the update would remove every recipient; revoke the grant instead")]
     Empty,
+    #[error("board state is invalid")]
+    InvalidState,
 }
 
 impl Board {
@@ -152,7 +154,22 @@ impl Board {
         allow_lockout: bool,
         at: i64,
     ) -> Result<Vec<BoardEvent>, GrantWriteError> {
-        if self.name().is_none() {
+        self.view()
+            .map_err(|_| GrantWriteError::InvalidState)?
+            .decide_grant_change(caller, scope, change, allow_lockout, at)
+    }
+}
+
+impl BoardView {
+    pub fn decide_grant_change(
+        &self,
+        caller: &AccessContext,
+        scope: Option<&GrantScope>,
+        change: &GrantChange,
+        allow_lockout: bool,
+        at: i64,
+    ) -> Result<Vec<BoardEvent>, GrantWriteError> {
+        if self.name.is_none() {
             return Err(BoardError::BoardMissing.into());
         }
         let current = |pattern: &ChannelPattern, include_everyone| {
@@ -179,10 +196,10 @@ impl Board {
                     }
                     touched.extend(grant.can.keys().cloned());
                     offered.push(grant.can.clone());
-                    events.push(BoardEvent::GrantBundleCreated {
-                        grant: grant.clone(),
+                    events.push(board_event(v1::GrantBundleCreated {
+                        grant: grant_bundle_to_proto(grant).into(),
                         at,
-                    });
+                    }));
                 }
                 events
             }
@@ -218,7 +235,10 @@ impl Board {
                 if !add.is_empty() || can.is_some() {
                     offered.push(grant.can.clone());
                 }
-                vec![BoardEvent::GrantBundleUpdated { grant, at }]
+                vec![board_event(v1::GrantBundleUpdated {
+                    grant: grant_bundle_to_proto(&grant).into(),
+                    at,
+                })]
             }
             GrantChange::Revoke(id) => {
                 let Some(grant) = self.grant_bundle(id) else {
@@ -230,7 +250,7 @@ impl Board {
                 };
                 touched.extend(grant.can.keys().cloned());
                 previous = Some(grant);
-                vec![BoardEvent::Revoked { grant_id: id.clone() }]
+                vec![board_event(v1::Revoked { grant_id: id.clone() })]
             }
         };
         self.check_grant_reach(&touched, scope, &manages)?;
@@ -245,7 +265,7 @@ impl Board {
         }
         let mut next = self.clone();
         for event in &events {
-            next.apply(event);
+            next.apply(event).map_err(|_| GrantWriteError::InvalidState)?;
         }
         let spots: BTreeSet<_> = self
             .grant_patterns()
@@ -319,7 +339,7 @@ impl Board {
             })
         });
         self.grant_entries()
-            .filter(|grant| grant.pattern == winner)
+            .filter(|grant| &grant.pattern == winner)
             .any(|grant| {
                 let can = grant.permissions();
                 if can.is_subset(own) && can.is_subset(effective) {
@@ -329,10 +349,10 @@ impl Board {
                     return former.rank_at(target) > winner.rank_at(target);
                 }
                 removed.clone().any(|removed| {
-                    may_inherit(removed, grant.grantee)
+                    may_inherit(removed, &grant.grantee)
                         && !self
                             .grant_entries()
-                            .any(|remaining| remaining.pattern == winner && remaining.grantee == removed)
+                            .any(|remaining| &remaining.pattern == winner && &remaining.grantee == removed)
                 })
             })
     }
@@ -418,7 +438,7 @@ fn may_inherit(removed: &Grantee, fallback: &Grantee) -> bool {
 }
 
 impl GrantBundle {
-    fn validate(&self) -> Result<(), GrantWriteError> {
+    pub(super) fn validate(&self) -> Result<(), GrantWriteError> {
         let mut projects = BTreeSet::new();
         let mut teams = BTreeSet::new();
         let mut count = 0;

@@ -15,7 +15,7 @@ use axum::{
     },
 };
 use board_domain::{
-    board::{BoardEvent, ChannelPattern},
+    board::{BoardEventCase, ChannelPath, ChannelPattern},
     conversation::ConversationAction,
     filter::LabelFilter,
     task::TaskEvent,
@@ -602,11 +602,23 @@ impl EventRequest {
                     actor,
                 }))
             }
-            FeedPayload::Board(BoardEvent::ChannelCreated { path })
-                if self.native_filter.include_bookkeeping
-                    && self.unfiltered()
-                    && self.scope.as_ref().is_none_or(|scope| scope.allows_read(&path)) =>
-            {
+            FeedPayload::Board(board_event) => {
+                let Some(BoardEventCase::ChannelCreated(channel)) = board_event.event.as_ref() else {
+                    return Ok(None);
+                };
+                let Some(path) = channel
+                    .path
+                    .as_option()
+                    .and_then(|path| ChannelPath::try_from(path).ok())
+                else {
+                    return Ok(None);
+                };
+                if !self.native_filter.include_bookkeeping
+                    || !self.unfiltered()
+                    || !self.scope.as_ref().is_none_or(|scope| scope.allows_read(&path))
+                {
+                    return Ok(None);
+                }
                 let actor = event
                     .actor
                     .as_deref()

@@ -14,7 +14,9 @@ fn decode(event_type: &str, payload: &[u8]) -> v1::BoardEvent {
 }
 
 fn assert_case(case: BoardEventCase, public_kind: &str) {
-    let event = v1::BoardEvent { event: Some(case.clone()) };
+    let event = v1::BoardEvent {
+        event: Some(case.clone()),
+    };
 
     assert_eq!(event.kind(), public_kind);
     assert_eq!(event.event_type().unwrap(), event_type_of(&case));
@@ -62,10 +64,7 @@ fn event_codec_rejects_missing_case() {
         EventEncode::encode(&event),
         Err(BoardEventPayloadError::MissingEvent)
     ));
-    assert!(matches!(
-        event.event_type(),
-        Err(BoardEventPayloadError::MissingEvent)
-    ));
+    assert!(matches!(event.event_type(), Err(BoardEventPayloadError::MissingEvent)));
 }
 
 #[test]
@@ -79,18 +78,13 @@ fn event_decode_skips_unknown_type() {
 #[test]
 fn event_decode_rejects_malformed_payload() {
     assert!(matches!(
-        <v1::BoardEvent as EventDecode>::decode(EventData::new(
-            <v1::Created as buffa::MessageName>::FULL_NAME,
-            b"\0"
-        )),
+        <v1::BoardEvent as EventDecode>::decode(EventData::new(<v1::Created as buffa::MessageName>::FULL_NAME, b"\0")),
         Err(BoardEventPayloadError::Decode(_))
     ));
 }
 
 fn channel(path: &str) -> v1::ChannelPath {
-    v1::ChannelPath {
-        value: path.to_owned(),
-    }
+    v1::ChannelPath { value: path.to_owned() }
 }
 
 fn pattern_everywhere() -> v1::ChannelPattern {
@@ -101,11 +95,9 @@ fn pattern_everywhere() -> v1::ChannelPattern {
 
 fn principal() -> v1::Principal {
     v1::Principal {
-        kind: Some(v1::__buffa::oneof::principal::Kind::Person(Box::new(
-            v1::PrincipalId {
-                value: "user-1".to_owned(),
-            },
-        ))),
+        kind: Some(v1::__buffa::oneof::principal::Kind::Person(Box::new(v1::PrincipalId {
+            value: "user-1".to_owned(),
+        }))),
     }
 }
 
@@ -250,9 +242,7 @@ fn state_snapshot_type_uses_generated_full_name() {
 
 #[test]
 fn state_snapshot_decode_rejects_malformed_payload() {
-    assert!(
-        <state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(b"\0")).is_err()
-    );
+    assert!(<state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(b"\0")).is_err());
 }
 
 #[test]

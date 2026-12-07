@@ -5,12 +5,13 @@ use std::sync::{
 };
 
 use async_nats::jetstream::kv;
-use serde::{Serialize, de::DeserializeOwned};
-use trogon_decider::Decider;
+use trogon_decider::{Decider, StateSnapshot};
 use trogon_decider_runtime::{
     CommandExecution, DiscardAndReplaySnapshotFailure, FrequencySnapshot, ReadFrom, ReadSnapshotRequest,
-    ReadSnapshotResponse, ReplayChunkSize, Snapshot, SnapshotRead, SnapshotWrite, Snapshots, StreamPosition,
-    TokioSnapshotTaskScheduler, WriteSnapshotRequest, WriteSnapshotResponse,
+    ReadSnapshotResponse, ReplayChunkSize, Snapshot, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead,
+    SnapshotType, SnapshotWrite, Snapshots, StreamPosition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
+    WriteSnapshotResponse,
+    snapshot::{EncodedSnapshot, decode_snapshot},
 };
 use trogon_std::UuidV7Generator;
 
@@ -56,21 +57,48 @@ impl AggregateSnapshot {
         format!("read.v1.{}.{id}", self.board)
     }
 
-    pub(super) async fn load<S: DeserializeOwned>(&self, id: &str) -> io::Result<Option<Snapshot<S>>> {
+    async fn load_payload<P>(&self, id: &str) -> io::Result<Option<Snapshot<P>>>
+    where
+        P: SnapshotPayloadDecode + SnapshotType,
+        <P as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
+        <P as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+    {
         let entry = self.bucket.entry(self.key(id)).await.map_err(io::Error::other)?;
         self.observed
             .store(entry.as_ref().map_or(0, |e| e.revision), Ordering::Relaxed);
         let Some(entry) = entry.filter(|e| e.operation == kv::Operation::Put) else {
             return Ok(None);
         };
-        let (position, state): (u64, S) = serde_json::from_slice(&entry.value)?;
-        let position = StreamPosition::try_new(position).map_err(io::Error::other)?;
-        ReadFrom::after(position).map_err(io::Error::other)?;
-        Ok(Some(Snapshot::new(position, state)))
+        let encoded = EncodedSnapshot::from_bytes(&entry.value).map_err(io::Error::other)?;
+        let snapshot = decode_snapshot::<P>(encoded).map_err(io::Error::other)?;
+        ReadFrom::after(snapshot.position).map_err(io::Error::other)?;
+        Ok(Some(snapshot))
     }
 
-    pub(super) async fn save<S: Serialize>(&self, id: &str, position: u64, state: &S) -> io::Result<()> {
-        let value = serde_json::to_vec(&(position, state))?;
+    pub(super) async fn load<S>(&self, id: &str) -> io::Result<Option<Snapshot<S>>>
+    where
+        S: StateSnapshot,
+        S::Payload: SnapshotPayloadDecode + SnapshotType,
+        <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+    {
+        Ok(self
+            .load_payload::<S::Payload>(id)
+            .await?
+            .map(|snapshot| Snapshot::new(snapshot.position, S::from(snapshot.payload))))
+    }
+
+    async fn write_payload<P>(&self, id: &str, position: StreamPosition, payload: &P) -> io::Result<()>
+    where
+        P: SnapshotPayloadEncode + SnapshotType,
+        <P as SnapshotPayloadEncode>::Error: std::error::Error + Send + Sync + 'static,
+        <P as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+    {
+        let snapshot_type = P::snapshot_type().map_err(io::Error::other)?;
+        let payload = payload.encode().map_err(io::Error::other)?;
+        let value = EncodedSnapshot::new(snapshot_type.as_str(), position, payload)
+            .into_bytes()
+            .map_err(io::Error::other)?;
         if value.len() <= 512 * 1024 {
             self.bucket
                 .update(self.key(id), value.into(), self.observed.load(Ordering::Relaxed))
@@ -79,25 +107,46 @@ impl AggregateSnapshot {
         }
         Ok(())
     }
+
+    pub(super) async fn save<S>(&self, id: &str, position: u64, state: &S) -> io::Result<()>
+    where
+        S: StateSnapshot,
+        S::Payload: SnapshotPayloadEncode + SnapshotType,
+        <S::Payload as SnapshotPayloadEncode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+    {
+        let position = StreamPosition::try_new(position).map_err(io::Error::other)?;
+        self.write_payload(id, position, state.as_ref()).await
+    }
 }
 
-impl<S: DeserializeOwned> SnapshotRead<S, str> for AggregateSnapshot {
+impl<P> SnapshotRead<P, str> for AggregateSnapshot
+where
+    P: SnapshotPayloadDecode + SnapshotType,
+    <P as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
+    <P as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+{
     type Error = io::Error;
 
-    async fn read_snapshot(&self, request: ReadSnapshotRequest<'_, str>) -> io::Result<ReadSnapshotResponse<S>> {
+    async fn read_snapshot(&self, request: ReadSnapshotRequest<'_, str>) -> io::Result<ReadSnapshotResponse<P>> {
         Ok(ReadSnapshotResponse {
-            snapshot: self.load(request.snapshot_id).await?,
+            snapshot: self.load_payload(request.snapshot_id).await?,
         })
     }
 }
 
-impl<S: Serialize + Send + Sync> SnapshotWrite<S, str> for AggregateSnapshot {
+impl<P> SnapshotWrite<P, str> for AggregateSnapshot
+where
+    P: SnapshotPayloadEncode + SnapshotType + Send + Sync,
+    <P as SnapshotPayloadEncode>::Error: std::error::Error + Send + Sync + 'static,
+    <P as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+{
     type Error = io::Error;
 
-    async fn write_snapshot(&self, request: WriteSnapshotRequest<'_, S, str>) -> io::Result<WriteSnapshotResponse> {
-        self.save(
+    async fn write_snapshot(&self, request: WriteSnapshotRequest<'_, P, str>) -> io::Result<WriteSnapshotResponse> {
+        self.write_payload(
             request.snapshot_id,
-            request.snapshot.position.as_u64(),
+            request.snapshot.position,
             &request.snapshot.payload,
         )
         .await?;

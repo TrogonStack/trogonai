@@ -283,6 +283,8 @@ pub enum PublishStreamError {
     },
     #[error("failed to publish stream event batch: batch commit ack was not created")]
     MissingBatchCommitAck,
+    #[error("validated event headers ended before the atomic batch events")]
+    ValidatedHeadersExhausted,
     #[error("failed to acknowledge stream event: {source}")]
     AcknowledgeEvent {
         #[source]
@@ -435,9 +437,12 @@ where
     let mut batch_ack = None;
     for (subject, events) in &appends {
         for event in events {
+            let Some(validated_headers) = headers.next() else {
+                return Err(PublishStreamError::ValidatedHeadersExhausted.into());
+            };
             let publish = build_atomic_publish_message(
                 event,
-                headers.next().expect("validated headers match events"),
+                validated_headers,
                 event.content.clone(),
                 precondition,
                 batch_id.as_str(),
