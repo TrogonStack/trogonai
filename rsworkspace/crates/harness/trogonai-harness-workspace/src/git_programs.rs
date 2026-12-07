@@ -60,7 +60,6 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
     let common = common_dir(files, &git_dir).await;
     let mut found = Vec::new();
     let mut complete = true;
-    let mut hooks_path_set = false;
     // `config.worktree` is read even beside the main worktree's `config`,
     // where the two share a directory: git reads it there too once
     // `extensions.worktreeConfig` is on.
@@ -78,14 +77,12 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
             complete = false;
             continue;
         };
-        for setting in program_settings(&text) {
-            hooks_path_set |= setting.starts_with("core.hookspath");
-            found.push(setting);
-        }
+        found.extend(program_settings(&text));
     }
-    if !hooks_path_set {
-        found.extend(installed_hooks(files, &common.join("hooks")).await);
-    }
+    // The default hooks are listed even when a `core.hooksPath` is: that
+    // setting may sit in a file git does not read, and the setting itself is
+    // already listed, so listing both costs at most a few hooks that won't run.
+    found.extend(installed_hooks(files, &common.join("hooks")).await);
     bounded(found, complete)
 }
 

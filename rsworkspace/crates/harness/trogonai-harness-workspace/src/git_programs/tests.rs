@@ -109,3 +109,16 @@ fn a_scan_says_whether_it_left_anything_out() {
     assert_eq!(many.entries.last().map(String::as_str), Some("1 more not listed"));
     assert!(!many.complete);
 }
+
+#[test]
+fn a_hooks_path_does_not_hide_the_default_hooks() {
+    let files = trogonai_harness_host::memory::MemoryFileSystem::new()
+        .with_directory("/w")
+        .with_file("/w/.git/HEAD", "ref: refs/heads/main\n")
+        .with_file("/w/.git/config.worktree", "[core]\n\thooksPath = /nowhere\n")
+        .with_file("/w/.git/hooks/pre-commit", "#!/bin/sh\n");
+    assert_eq!(
+        scan(&files).entries,
+        vec!["core.hookspath = /nowhere".to_owned(), "hook pre-commit".to_owned()]
+    );
+}
