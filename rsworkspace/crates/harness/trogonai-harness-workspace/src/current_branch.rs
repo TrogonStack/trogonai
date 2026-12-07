@@ -44,7 +44,7 @@ fn parse_head(head: &str) -> Option<String> {
     Some(branch)
 }
 
-async fn resolve_git_dir(files: &dyn FileSystem, cwd: &Path) -> Option<PathBuf> {
+pub(crate) async fn resolve_git_dir(files: &dyn FileSystem, cwd: &Path) -> Option<PathBuf> {
     let mut candidate = cwd.to_path_buf();
     loop {
         match resolve_git_dir_at(files, &candidate).await {
@@ -97,7 +97,7 @@ async fn resolve_git_dir_at(files: &dyn FileSystem, candidate: &Path) -> GitDirR
     }
 }
 
-async fn read_small_text(files: &dyn FileSystem, path: &Path, max_bytes: usize) -> Option<String> {
+pub(crate) async fn read_small_text(files: &dyn FileSystem, path: &Path, max_bytes: usize) -> Option<String> {
     let bytes = files.read_prefix(path, max_bytes.saturating_add(1)).await.ok()?;
     (bytes.len() <= max_bytes)
         .then(|| String::from_utf8(bytes).ok())

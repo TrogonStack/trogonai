@@ -3,6 +3,8 @@
 use trogonai_harness_permissions::classification::{Action, ProvenBindings};
 use trogonai_harness_permissions::command_lex;
 
+use trogonai_harness_workspace::repository_git_programs;
+
 use crate::current_branch;
 
 /// What a review may treat as already settled about the call.
@@ -18,19 +20,30 @@ pub async fn proven_bindings_for_action(
     let Action::Command(command) = action else {
         return ProvenBindings::default();
     };
-    let Some(expected) = direct_git_push_branch(command.command) else {
-        return ProvenBindings::default();
-    };
-    let Some(branch) = current_branch::read_current_branch(files, std::path::Path::new(command.resolved_cwd)).await
-    else {
-        return ProvenBindings::default();
-    };
-    if expected == branch {
-        ProvenBindings {
-            current_branch: Some(branch),
-        }
-    } else {
-        ProvenBindings::default()
+    let cwd = std::path::Path::new(command.resolved_cwd);
+    let mut bindings = ProvenBindings::default();
+    if command_runs_git(command.command) {
+        bindings.repository_git_programs = repository_git_programs(files, cwd).await;
+    }
+    if let Some(expected) = direct_git_push_branch(command.command)
+        && let Some(branch) = current_branch::read_current_branch(files, cwd).await
+        && expected == branch
+    {
+        bindings.current_branch = Some(branch);
+    }
+    bindings
+}
+
+/// Whether any word of the command could start git.
+///
+/// Over-matching only adds evidence, so a command the lexer cannot read
+/// counts whenever its text mentions git at all.
+fn command_runs_git(command: &str) -> bool {
+    match command_lex::tokenize_argv(command) {
+        Ok(argv) => argv
+            .iter()
+            .any(|token| token.value == "git" || token.value.ends_with("/git")),
+        Err(_) => command.contains("git"),
     }
 }
 

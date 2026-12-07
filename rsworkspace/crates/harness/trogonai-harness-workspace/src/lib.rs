@@ -27,6 +27,7 @@ pub mod file_index;
 pub mod file_index_cache;
 pub mod file_index_load;
 pub mod git;
+pub mod git_programs;
 pub mod glob;
 pub mod glob_output;
 pub mod grep;
@@ -93,6 +94,7 @@ pub use git::{
     GIT_METADATA_FILE_BYTES, GIT_READ_BUDGET, GITHUB_HOST, GitHubRepoIdentity, GitInfo, GitReader, HeadRef,
     WorktreeState,
 };
+pub use git_programs::repository_git_programs;
 pub use glob::{GlobError, MAX_PATTERN_BYTES, PathGlob};
 pub use grep::{
     COLLECTION_CAP, CandidateSummary, GrepCounts, GrepError, GrepMatches, GrepQuery, GrepSearch, LineNumber, Match,

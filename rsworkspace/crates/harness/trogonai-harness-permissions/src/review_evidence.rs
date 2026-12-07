@@ -52,6 +52,16 @@ pub fn serialize_evidence(request: &ReviewRequest<'_>) -> SerializedEvidence {
         );
     }
 
+    for program in &request.proven_bindings.repository_git_programs {
+        write_bounded_field(
+            &mut out,
+            "repository_git_program",
+            program,
+            MAX_ACTION_FIELD_BYTES,
+            &mut complete,
+        );
+    }
+
     for target in request.targets.iter() {
         write!(out, "target[{}]: ", target.role.as_str()).expect(WRITE_CANNOT_FAIL);
         write_bounded_value(&mut out, target.target.as_str(), MAX_ACTION_FIELD_BYTES, &mut complete);
