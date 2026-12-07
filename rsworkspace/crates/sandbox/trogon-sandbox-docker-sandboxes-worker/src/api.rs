@@ -3,8 +3,6 @@ mod constants;
 mod data;
 mod management;
 mod model;
-#[cfg(test)]
-mod tests;
 
 use std::time::Duration;
 
@@ -293,3 +291,6 @@ async fn json<T: DeserializeOwned>(response: Response, limit: usize) -> Result<T
     let bytes = response_bytes(response, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| ApiError::InvalidResponse)
 }
+
+#[cfg(test)]
+mod tests;
