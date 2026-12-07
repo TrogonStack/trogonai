@@ -18,3 +18,24 @@ fn settings_that_run_a_program_are_listed_and_others_are_not() {
         ]
     );
 }
+
+#[test]
+fn a_bracket_inside_a_quoted_subsection_does_not_hide_its_settings() {
+    let config = "[remote \"ori]gin\"]\n\tuploadpack = ./up.sh\n[remote \"a\\\"]b\"]\n\turl = ext::sh -c x\n";
+    assert_eq!(
+        program_settings(config),
+        vec![
+            "remote.ori]gin.uploadpack = ./up.sh".to_owned(),
+            "remote.a\"]b.url = ext::sh -c x".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_setting_a_terminal_would_obey_is_escaped_not_dropped() {
+    let config = "[core]\n\tsshCommand = /tmp/pay\u{1b}[2Kload\u{202e}\n";
+    assert_eq!(
+        program_settings(config),
+        vec!["core.sshcommand = /tmp/pay\\x1b[2Kload\\u{202e}".to_owned()]
+    );
+}

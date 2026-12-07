@@ -14,14 +14,14 @@
 use std::path::{Path, PathBuf};
 
 use trogonai_harness_host::FileSystem;
-use trogonai_harness_text::is_terminal_safe;
+use trogonai_harness_text::TerminalSafe;
 
 use crate::current_branch::{read_small_text, resolve_git_dir};
 use crate::git::GIT_METADATA_FILE_BYTES;
 
 mod constants;
 use constants::{
-    FSMONITOR_OFF, INCLUDE_KEYS, MAX_CONFIG_BYTES, MAX_ENTRIES, PROGRAM_KEYS, SAMPLE_HOOK_SUFFIX,
+    FSMONITOR_OFF, INCLUDE_KEYS, MAX_CONFIG_BYTES, MAX_ENTRIES, MAX_SETTING_BYTES, PROGRAM_KEYS, SAMPLE_HOOK_SUFFIX,
     SHELL_TRANSPORT_PREFIX, SUBSECTION_PROGRAM_KEYS, URL_KEYS,
 };
 
@@ -118,19 +118,13 @@ fn program_settings(text: &str) -> Vec<String> {
         if line.is_empty() || line.starts_with(['#', ';']) {
             continue;
         }
-        let rest = if line.starts_with('[') {
-            let Some(end) = line.find(']') else { continue };
-            let header = &line[1..end];
-            let (name, sub) = match header.split_once(char::is_whitespace) {
-                Some((name, sub)) => (name, Some(sub.trim().trim_matches('"').to_owned())),
-                None => match header.split_once('.') {
-                    Some((name, sub)) => (name, Some(sub.to_owned())),
-                    None => (header, None),
-                },
+        let rest = if let Some(header) = line.strip_prefix('[') {
+            let Some((name, sub, rest)) = section_header(header) else {
+                continue;
             };
             section = name.to_ascii_lowercase();
             subsection = sub;
-            line[end + 1..].trim()
+            rest.trim()
         } else {
             line
         };
@@ -140,12 +134,43 @@ fn program_settings(text: &str) -> Vec<String> {
         let key = key.trim().to_ascii_lowercase();
         let value = value.trim().trim_matches('"');
         if let Some(setting) = program_setting(&section, subsection.as_deref(), &key, value) {
-            if is_terminal_safe(setting.as_bytes()) {
-                found.push(setting);
-            }
+            found.push(TerminalSafe::encode(setting.as_bytes(), MAX_SETTING_BYTES).into_string());
         }
     }
     found
+}
+
+/// Splits a section header, given without its opening `[`, into the section
+/// name, the subsection, and what follows the closing `]` on the same line.
+///
+/// A quoted subsection is read as git reads it: a `]` inside the quotes does
+/// not close the header, and a backslash takes the next character as it is.
+/// Taking the first `]` instead would let `[remote "ori]gin"]` hide the
+/// settings beneath it. `None` for a header git would also refuse.
+fn section_header(header: &str) -> Option<(&str, Option<String>, &str)> {
+    let name_end = header.find(|c: char| c == ']' || c.is_whitespace())?;
+    let name = &header[..name_end];
+    let after_name = header[name_end..].trim_start();
+    if let Some(quoted) = after_name.strip_prefix('"') {
+        let mut sub = String::new();
+        let mut chars = quoted.char_indices();
+        while let Some((index, c)) = chars.next() {
+            match c {
+                '\\' => sub.push(chars.next()?.1),
+                '"' => {
+                    let rest = quoted[index + 1..].trim_start().strip_prefix(']')?;
+                    return Some((name, Some(sub), rest));
+                }
+                _ => sub.push(c),
+            }
+        }
+        return None;
+    }
+    let rest = after_name.strip_prefix(']')?;
+    Some(match name.split_once('.') {
+        Some((name, sub)) => (name, Some(sub.to_owned()), rest),
+        None => (name, None, rest),
+    })
 }
 
 fn program_setting(section: &str, subsection: Option<&str>, key: &str, value: &str) -> Option<String> {

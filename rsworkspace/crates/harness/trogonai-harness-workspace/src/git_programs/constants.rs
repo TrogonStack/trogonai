@@ -50,3 +50,6 @@ pub(super) const MAX_ENTRIES: usize = 32;
 
 /// How large a config file is read; a larger one is reported unread.
 pub(super) const MAX_CONFIG_BYTES: usize = 64 * 1024;
+
+/// How long one listed setting may be once escaped; a longer one is cut.
+pub(super) const MAX_SETTING_BYTES: usize = 1024;
