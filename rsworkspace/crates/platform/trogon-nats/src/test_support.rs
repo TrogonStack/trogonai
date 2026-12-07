@@ -66,14 +66,13 @@ impl TestServer {
     async fn start(request: ContainerRequest<Nats>) -> Self {
         let diagnostics = FixtureDiagnostics::for_request(&request);
         let container = match &diagnostics {
-            Some(diagnostics) => diagnostics.start(request).await,
-            None => request.start().await.expect("start NATS testcontainer"),
+            Some(diagnostics) => first_start_gate(diagnostics.start(request)).await,
+            None => first_start_gate(request.start())
+                .await
+                .expect("start NATS testcontainer"),
         };
         let host = container.get_host().await.expect("get NATS testcontainer host");
-        let port = container
-            .get_host_port_ipv4(NATS_CLIENT_PORT)
-            .await
-            .expect("get NATS testcontainer port");
+        let port = published_port(&container).await;
         let address = format!("{host}:{port}");
         wait_until_greeted(&address).await;
 
@@ -95,6 +94,39 @@ impl TestServer {
             .connect(&self.address)
             .await
             .expect("connect to NATS testcontainer")
+    }
+}
+
+/// testcontainers registers every started container with a process-wide `conquer_once::Lazy` watchdog.
+/// `conquer-once` 0.4.0 `Lazy::deref` has a check-then-act race: a thread that sees the cell uninitialized
+/// while another thread finishes initializing it hits `unreachable!()`. Tests in one binary start their
+/// first containers concurrently, so the first start runs alone and later starts run freely once the
+/// watchdog exists.
+pub(crate) async fn first_start_gate<T>(start: impl std::future::Future<Output = T>) -> T {
+    static WATCHDOG_READY: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
+    let mut ready = WATCHDOG_READY.lock().await;
+    if *ready {
+        drop(ready);
+        return start.await;
+    }
+    let started = start.await;
+    *ready = true;
+    started
+}
+
+/// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
+/// when `start` returns, so a lookup right after start can fail with `PortNotExposed`. Retry within the
+/// readiness budget and report the last error.
+async fn published_port(container: &ContainerAsync<Nats>) -> u16 {
+    let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+    loop {
+        match container.get_host_port_ipv4(NATS_CLIENT_PORT).await {
+            Ok(port) => return port,
+            Err(error) if tokio::time::Instant::now() >= deadline => {
+                panic!("get NATS testcontainer port: {error}")
+            }
+            Err(_) => tokio::time::sleep(READY_POLL).await,
+        }
     }
 }
 
