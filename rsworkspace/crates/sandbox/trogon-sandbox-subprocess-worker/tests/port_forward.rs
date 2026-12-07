@@ -23,23 +23,39 @@ const LEASE_PORT: u16 = 18080;
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Answers `pong:<request>` to whatever a client sends before it half-closes.
+///
+/// The worker's probes are abandoned and reset freely on a loaded host, so a connection that dies must cost the
+/// server only that connection: one connection per thread, and no socket error ends the process, because the
+/// server is the lease's only process and its exit takes the lease's network namespace with it.
 const SERVER: &str = r#"#!/bin/sh
 exec python3 -c '
 import socket
+import threading
+
+def serve(c):
+    try:
+        data = b""
+        while True:
+            chunk = c.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        c.sendall(b"pong:" + data)
+    except OSError:
+        pass
+    finally:
+        c.close()
+
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 18080))
 s.listen(8)
 while True:
-    c, _ = s.accept()
-    data = b""
-    while True:
-        chunk = c.recv(4096)
-        if not chunk:
-            break
-        data += chunk
-    c.sendall(b"pong:" + data)
-    c.close()
+    try:
+        c, _ = s.accept()
+    except OSError:
+        continue
+    threading.Thread(target=serve, args=(c,), daemon=True).start()
 '
 "#;
 
@@ -144,28 +160,32 @@ async fn resolve_when_listening(
     // The server needs a moment to bind, longer on a loaded CI host, and a
     // forward to a closed port resets. Probe errors only mean "not yet".
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+    let mut last = "no probe finished".to_string();
     while tokio::time::Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if matches!(
-            tokio::time::timeout(remaining, probe_answers(&endpoint)).await,
-            Ok(true)
-        ) {
-            return Ok(forwards.resolve(lease, LEASE_PORT).await);
+        match tokio::time::timeout(remaining, probe_answers(&endpoint)).await {
+            Ok(Ok(())) => return Ok(forwards.resolve(lease, LEASE_PORT).await),
+            Ok(Err(failure)) => last = failure,
+            Err(_) => last = "the last probe was still running at the deadline".to_string(),
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Err(format!("the lease's server never answered through the forward within {READY_TIMEOUT:?}").into())
+    Err(format!("the lease's server never answered through the forward within {READY_TIMEOUT:?}: {last}").into())
 }
 
-async fn probe_answers(endpoint: &str) -> bool {
-    let Ok(mut probe) = TcpStream::connect(endpoint).await else {
-        return false;
-    };
-    if probe.write_all(b"ready").await.is_err() || probe.shutdown().await.is_err() {
-        return false;
-    }
+async fn probe_answers(endpoint: &str) -> Result<(), String> {
+    let mut probe = TcpStream::connect(endpoint)
+        .await
+        .map_err(|e| format!("connect: {e}"))?;
+    probe.write_all(b"ready").await.map_err(|e| format!("write: {e}"))?;
+    probe.shutdown().await.map_err(|e| format!("shutdown: {e}"))?;
     let mut reply = Vec::new();
-    probe.read_to_end(&mut reply).await.is_ok() && reply == b"pong:ready"
+    probe.read_to_end(&mut reply).await.map_err(|e| format!("read: {e}"))?;
+    if reply == b"pong:ready" {
+        Ok(())
+    } else {
+        Err(format!("unexpected reply of {} bytes", reply.len()))
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
