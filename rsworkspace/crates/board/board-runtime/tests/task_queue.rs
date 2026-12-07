@@ -108,7 +108,7 @@ async fn large_labels_and_long_channel_names_span_ready_pages_without_an_oversiz
     let js = server.jetstream().await;
     js.create_stream(stream::Config {
         name: "BOARD_EVENTS".into(),
-        subjects: vec!["board.v1.events.>".into()],
+        subjects: vec!["trogonai.board.v1.events.>".into()],
         allow_atomic_publish: true,
         first_sequence: Some(249),
         ..Default::default()

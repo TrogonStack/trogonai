@@ -12,7 +12,7 @@ impl Store {
         let projection: DuplicateProjection = self
             .tenant_projection(
                 head,
-                "board.v1.events.*.issue.issues",
+                "trogonai.board.v1.events.*.issue.issues",
                 "tenant.issue_duplicates.v2",
                 |mut graph: DuplicateProjection, board, record| {
                     if record.event_type == "issue.transferred_out" {
@@ -154,7 +154,7 @@ impl Store {
             if self
                 .append_board_event_at(
                     head,
-                    format!("board.v1.events.{board}.issue.issues"),
+                    format!("trogonai.board.v1.events.{board}.issue.issues"),
                     event.kind(),
                     &cmd.caller.actor(),
                     event.encode()?,

@@ -63,7 +63,7 @@ impl Lookups {
             .store
             .stream()
             .create_consumer(pull::OrderedConfig {
-                filter_subject: "board.v1.events.*.thread.*".into(),
+                filter_subject: "trogonai.board.v1.events.*.thread.*".into(),
                 deliver_policy: DeliverPolicy::ByStartSequence { start_sequence: start },
                 ..Default::default()
             })
@@ -88,7 +88,7 @@ impl Lookups {
             let (home, thread) = record
                 .subject
                 .as_str()
-                .strip_prefix("board.v1.events.")
+                .strip_prefix("trogonai.board.v1.events.")
                 .and_then(|s| s.split_once(".thread."))
                 .context("invalid issue comment subject")?;
             ensure!(thread == event.thread_id, "issue comment subject mismatch");

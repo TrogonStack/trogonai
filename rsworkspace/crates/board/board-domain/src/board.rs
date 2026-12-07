@@ -747,7 +747,7 @@ impl trogon_decider_runtime::SnapshotType for Board {
     type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
 
     fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
-        trogon_decider_runtime::SnapshotTypeName::new("board.board.v1")
+        trogon_decider_runtime::SnapshotTypeName::new("trogonai.board.v1")
     }
 }
 

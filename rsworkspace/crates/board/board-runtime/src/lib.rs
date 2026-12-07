@@ -157,7 +157,7 @@ impl StreamSubjectResolver<str> for Resolver {
             if issues::deletion::deleted(stream, &home, thread).await? {
                 return Err(ResolveError::Displaced);
             }
-            StreamSubject::new(format!("board.v1.events.{home}.{family}.{id}"))?
+            StreamSubject::new(format!("trogonai.board.v1.events.{home}.{family}.{id}"))?
         } else {
             StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
         };
@@ -196,7 +196,7 @@ impl Store {
             &js,
             jetstream::stream::Config {
                 name: "BOARD_EVENTS".into(),
-                subjects: vec!["board.v1.events.>".into()],
+                subjects: vec!["trogonai.board.v1.events.>".into()],
                 allow_atomic_publish: true,
                 ..Default::default()
             },
@@ -280,9 +280,9 @@ impl Store {
             Family::Issues => "issue",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
-            SubjectScope::new("board.v1.events")?
+            SubjectScope::new("trogonai.board.v1.events")?
         } else {
-            SubjectScope::new(format!("board.v1.events.{board}.{kind}"))?
+            SubjectScope::new(format!("trogonai.board.v1.events.{board}.{kind}"))?
         };
         Ok(aggregate::Aggregate(
             JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())
@@ -356,14 +356,17 @@ impl Store {
     }
 
     pub async fn tenant_board_ids(&self) -> Result<Vec<String>> {
-        let mut boards = self.stream.info_with_subjects("board.v1.events.*.board.*").await?;
+        let mut boards = self
+            .stream
+            .info_with_subjects("trogonai.board.v1.events.*.board.*")
+            .await?;
         let mut ids = Vec::new();
         while let Some(subject) = boards.next().await {
             let (subject, _) = subject?;
             let (_, id) = subject.rsplit_once('.').context("invalid board subject")?;
             board_id(id)?;
             ensure!(
-                subject == format!("board.v1.events.{id}.board.{id}"),
+                subject == format!("trogonai.board.v1.events.{id}.board.{id}"),
                 "invalid board aggregate subject"
             );
             ids.push(id.to_owned());

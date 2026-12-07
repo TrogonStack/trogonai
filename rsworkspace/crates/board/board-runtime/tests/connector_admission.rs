@@ -176,7 +176,7 @@ async fn retained_deletion_and_transfer_locations_are_denied_without_source_fall
         let js = fixture.broker.jetstream().await;
         if transferred {
             js.publish(
-                format!("board.v1.events.{BOARD}.issue_home.{thread}"),
+                format!("trogonai.board.v1.events.{BOARD}.issue_home.{thread}"),
                 serde_json::to_vec(BOARD)?.into(),
             )
             .await?
@@ -186,14 +186,14 @@ async fn retained_deletion_and_transfer_locations_are_denied_without_source_fall
                 "home": BOARD, "home_number": 1, "channel": fixture.channel, "actor": "manager", "key": "retained-transfer", "expected": null,
             });
             js.publish(
-                format!("board.v1.events.{BOARD}.issue_owner.{thread}"),
+                format!("trogonai.board.v1.events.{BOARD}.issue_owner.{thread}"),
                 serde_json::to_vec(&transfer)?.into(),
             )
             .await?
             .await?;
         } else {
             js.publish(
-                format!("board.v1.events.{BOARD}.issue_deleted.{thread}"),
+                format!("trogonai.board.v1.events.{BOARD}.issue_deleted.{thread}"),
                 serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
             )
             .await?
@@ -228,7 +228,7 @@ async fn an_issue_ledger_reservation_is_not_physical_absence() -> anyhow::Result
         .jetstream()
         .await
         .publish_with_headers(
-            format!("board.v1.events.{BOARD}.issue.issues"),
+            format!("trogonai.board.v1.events.{BOARD}.issue.issues"),
             headers,
             serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
         )
@@ -397,7 +397,7 @@ async fn a_corrupt_authoritative_location_propagates_unavailability() -> anyhow:
         .jetstream()
         .await
         .publish(
-            format!("board.v1.events.{BOARD}.issue_home.{thread}"),
+            format!("trogonai.board.v1.events.{BOARD}.issue_home.{thread}"),
             "{invalid".into(),
         )
         .await?

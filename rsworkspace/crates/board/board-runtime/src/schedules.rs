@@ -95,7 +95,7 @@ impl Schedules {
             .store
             .stream()
             .create_consumer(pull::OrderedConfig {
-                filter_subject: "board.v1.events.*.schedule.*".into(),
+                filter_subject: "trogonai.board.v1.events.*.schedule.*".into(),
                 headers_only: true,
                 deliver_policy: DeliverPolicy::ByStartSequence { start_sequence },
                 ..Default::default()
@@ -108,7 +108,7 @@ impl Schedules {
         let mut messages = consumer.messages().await?;
         for _ in 0..count {
             let message = messages.next().await.context("schedule repair consumer ended")??;
-            let mut subject = message.subject.as_str().split('.').skip(3);
+            let mut subject = message.subject.as_str().split('.').skip(4);
             let board = subject.next().context("missing board id")?;
             let id = subject.nth(1).context("missing schedule id")?;
             let view = Self::load(&self.store, board, id).await?;
@@ -524,7 +524,7 @@ impl Schedules {
 
     async fn schedule_ids(store: &Store, board: &str, limit: usize) -> Result<Vec<String>> {
         board_id(board)?;
-        let prefix = format!("board.v1.events.{board}.schedule.");
+        let prefix = format!("trogonai.board.v1.events.{board}.schedule.");
         let consumer = store
             .stream()
             .create_consumer(pull::OrderedConfig {

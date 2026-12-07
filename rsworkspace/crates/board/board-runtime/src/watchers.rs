@@ -86,7 +86,7 @@ impl Watchers {
             &store.js,
             jetstream::stream::Config {
                 name: "BOARD_WATCHER_DLQ".into(),
-                subjects: vec!["board.v1.watchers.dlq.*".into()],
+                subjects: vec!["trogonai.board.v1.watchers.dlq.*".into()],
                 ..Default::default()
             },
         )
@@ -132,7 +132,7 @@ impl Watchers {
             .store
             .stream()
             .create_consumer(pull::OrderedConfig {
-                filter_subject: "board.v1.events.*.board.*".into(),
+                filter_subject: "trogonai.board.v1.events.*.board.*".into(),
                 deliver_policy: DeliverPolicy::ByStartSequence { start_sequence },
                 ..Default::default()
             })
@@ -152,7 +152,7 @@ impl Watchers {
                 .context("invalid watcher board subject")?;
             crate::board_id(board)?;
             ensure!(
-                record.subject.as_str() == format!("board.v1.events.{board}.board.{board}"),
+                record.subject.as_str() == format!("trogonai.board.v1.events.{board}.board.{board}"),
                 "watcher board scope mismatch"
             );
             let kind = record
@@ -274,7 +274,7 @@ impl Watchers {
                         .map_or(0, |r| r.failures)
                         .saturating_add(1);
                     if failures > retry_limit {
-                        let dlq = format!("board.v1.watchers.dlq.{id}");
+                        let dlq = format!("trogonai.board.v1.watchers.dlq.{id}");
                         let body = DeadLetterPayload {
                             board,
                             watcher: id,

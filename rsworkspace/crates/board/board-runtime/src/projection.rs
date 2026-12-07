@@ -45,7 +45,7 @@ impl Store {
             let board = record
                 .subject
                 .split('.')
-                .nth(3)
+                .nth(4)
                 .context("relationship subject missing board")?
                 .to_owned();
             let record = record_stream_message(record, board.as_str())?;
