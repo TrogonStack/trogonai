@@ -10,7 +10,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
-    task::{ClaimTokenHash, Lease, TaskClaimProof, TaskError, VercelTaskCommand},
+    task::{ClaimTokenHash, Lease, TaskClaimProof, TaskError, TaskExt, VercelTaskCommand},
     thread::{ThreadAction, ThreadError},
 };
 use board_runtime::access::{AccessError, Caller};
@@ -274,7 +274,7 @@ pub(in crate::vercel_reads) async fn write(
     if let Some(scope) = &scope {
         scope.for_read(&caller, &channel)?;
     }
-    if id != root || history.state.task.is_none() {
+    if id != root || history.state.task().is_none() {
         return Err(NOT_A_TASK);
     }
     if let VercelTaskCommand::SetNeeds { needs, .. } = &mut command {
@@ -367,8 +367,7 @@ pub(in crate::vercel_reads) async fn write(
                     let now = u64::try_from(Utc::now().timestamp_millis()).map_err(|_| ReadError::UNAVAILABLE)?;
                     if let Some(lease) = history
                         .state
-                        .task
-                        .as_ref()
+                        .task()
                         .and_then(|task| task.vercel_claim(token_hash, now))
                     {
                         return reply(

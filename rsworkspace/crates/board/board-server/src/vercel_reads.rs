@@ -15,6 +15,7 @@ use http::{HeaderMap, HeaderValue, StatusCode};
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use trogonai_proto::board::threads::v1::{Attachment, ConnectorLink, ConnectorLinkFile, ConnectorLinkSnapshot};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -55,6 +56,37 @@ mod writes;
 mod constants;
 mod wire;
 use constants::MOUNT;
+
+fn attachment_view(attachment: &Attachment) -> Value {
+    json!({
+        "id": attachment.id,
+        "name": attachment.name,
+        "type": attachment.content_type,
+        "size": attachment.size,
+    })
+}
+
+fn connector_link_file_view(file: &ConnectorLinkFile) -> Value {
+    json!({"name": file.name, "url": file.url})
+}
+
+fn connector_link_snapshot_view(snapshot: &ConnectorLinkSnapshot) -> Value {
+    json!({
+        "author": snapshot.author,
+        "text": snapshot.text,
+        "createdAt": snapshot.created_at,
+        "files": snapshot.files.iter().map(connector_link_file_view).collect::<Vec<_>>(),
+    })
+}
+
+fn connector_link_view(link: &ConnectorLink) -> Value {
+    json!({
+        "url": link.url,
+        "message": link.message,
+        "snapshot": link.snapshot.as_option().map(connector_link_snapshot_view),
+        "unavailable": link.unavailable,
+    })
+}
 
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -584,7 +616,7 @@ async fn thread(
     {
         return Err(ReadError::MISSING);
     }
-    if !history.state.messages.contains_key(&id) {
+    if history.state.message(&id).is_none() {
         return Err(ReadError::MISSING);
     }
     let order = &history.state.message_order;
@@ -599,11 +631,11 @@ async fn thread(
         None => query.limit.map_or(1, |limit| order.len().saturating_sub(limit).max(1)),
     };
     let limit = query.limit.unwrap_or(order.len());
-    let root_message = &history.state.messages[&thread];
+    let root_message = history.state.message(&thread).ok_or(ReadError::MISSING)?;
     let replies = order[from..]
         .iter()
         .take(limit)
-        .map(|reply| &history.state.messages[reply]);
+        .filter_map(|reply| history.state.message(reply));
     let mut blocks = None;
     load_block_reader(
         &reads,
@@ -694,7 +726,7 @@ async fn load_block_reader<'a>(
         && messages.into_iter().any(|message| {
             message
                 .content
-                .as_ref()
+                .as_option()
                 .is_some_and(|content| content.blocks.is_empty() && content.markdown.contains("json#"))
         })
     {
@@ -716,7 +748,7 @@ async fn load_block_reader<'a>(
     allow(serde_json_macro, reason = "Structured blocks carry user-defined JSON schema data.")
 )]
 fn block_views(message: &Message, reader: Option<&BlockReader>) -> Vec<Value> {
-    let Some(content) = &message.content else {
+    let Some(content) = message.content.as_option() else {
         return Vec::new();
     };
     let derived;
@@ -731,10 +763,9 @@ fn block_views(message: &Message, reader: Option<&BlockReader>) -> Vec<Value> {
         .filter_map(|block| {
             let (schema, version) = block.schema.rsplit_once('@')?;
             let version = version.parse::<u64>().ok()?;
-            block
-                .data
-                .is_object()
-                .then(|| json!({"schema": schema, "version": version, "data": block.data}))
+            let data: Value = serde_json::from_str(&block.data_json).ok()?;
+            data.is_object()
+                .then(|| json!({"schema": schema, "version": version, "data": data}))
         })
         .collect()
 }
@@ -754,7 +785,7 @@ fn message_view(
     reader: Option<&BlockReader>,
 ) -> Value {
     let metadata = &history.messages[&message.id];
-    let projected = ((message.slack_origin.is_none() && message.sync_import.is_none())
+    let projected = ((!message.slack_origin.is_set() && !message.sync_import.is_set())
         || metadata.author_is_workload == Some(true))
     .then(|| {
         identity::configured_actor(
@@ -780,17 +811,20 @@ fn message_view(
     let label_view = if message.is_deleted() {
         json!({})
     } else {
-        json!(message.labels)
+        labels_json(message.labels.as_option())
     };
     let reactions: BTreeMap<_, BTreeSet<_>> = history
         .state
-        .conversation
+        .conversation()
         .reactions
-        .get(&message.id)
+        .iter()
+        .find(|saved| saved.message_id == message.id)
         .into_iter()
-        .flat_map(BTreeMap::iter)
+        .flat_map(|saved| saved.reactions.iter())
+        .filter_map(|reaction| Some((&reaction.content, reaction.actors.as_option()?)))
         .map(|(emoji, actors)| {
             let actors = actors
+                .values
                 .iter()
                 .map(|actor| {
                     identity::bound_actor_ref(
@@ -821,32 +855,46 @@ fn message_view(
         "editedAt": metadata.edited_at.map(|time| time.to_rfc3339()),
         "deleted": message.is_deleted(),
         "undelivered": {},
-        "attachments": message.content.as_ref().map_or(&[][..], |content| content.attachments.as_slice()),
-        "links": if message.is_deleted() { &[][..] } else { message.connector_links() },
+        "attachments": message
+            .content
+            .as_option()
+            .map_or_else(Vec::new, |content| content.attachments.iter().map(attachment_view).collect()),
+        "links": if message.is_deleted() {
+            Vec::new()
+        } else {
+            message.connector_links().iter().map(connector_link_view).collect::<Vec<_>>()
+        },
         "version": metadata.version,
         "revision": metadata.revision,
         "author": author_view,
         "blocks": blocks,
     });
     if !message.is_deleted()
-        && let Some(import) = &message.slack_origin
+        && let Some(import) = message.slack_origin.as_option()
     {
         view["from"] = json!(import.key);
-        view["origin"] = json!({
-            "channel": import.origin.channel,
-            "thread": import.origin.thread,
-            "message": import.origin.message,
-            "subthread": null,
-            "context": null,
-        });
+        if let Some(origin) = import.origin.as_option() {
+            view["origin"] = json!({
+                "channel": origin.channel,
+                "thread": origin.thread,
+                "message": origin.message,
+                "subthread": null,
+                "context": null,
+            });
+        }
         view["author"]["kind"] = json!("external");
     }
     if !message.is_deleted()
-        && let Some(import) = &message.sync_import
+        && let Some(import) = message.sync_import.as_option()
     {
-        view["from"] = json!(import.from);
-        view["origin"] = json!(import.origin);
-        identity::connector_actor_view(&mut view["author"], &import.author, &message.author);
+        view["from"] = import
+            .from
+            .as_option()
+            .map_or(Value::Null, |key| Value::String(key.value.clone()));
+        view["origin"] = import.origin.as_option().map_or(Value::Null, connector_origin_json);
+        if let Some(author) = import.author.as_option() {
+            identity::connector_actor_view(&mut view["author"], author, &message.author);
+        }
     }
     if let Some(schedule) = &metadata.schedule {
         view["schedule"] = json!({ "id": schedules::wire_id(&schedule.id), "n": schedule.n });
@@ -859,6 +907,31 @@ fn message_view(
         view["task"] = task;
     }
     view
+}
+
+fn labels_json(labels: Option<&trogonai_proto::board::threads::v1::Labels>) -> Value {
+    labels.map_or_else(
+        || json!({}),
+        |labels| {
+            Value::Object(
+                labels
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.key.clone(), Value::String(entry.value.clone())))
+                    .collect(),
+            )
+        },
+    )
+}
+
+fn connector_origin_json(origin: &trogonai_proto::board::threads::v1::ConnectorOrigin) -> Value {
+    json!({
+        "channel": origin.channel,
+        "thread": origin.thread,
+        "message": origin.message,
+        "subthread": origin.subthread,
+        "context": origin.context,
+    })
 }
 
 fn author_parts(author: &str) -> (std::borrow::Cow<'_, str>, Option<&str>) {

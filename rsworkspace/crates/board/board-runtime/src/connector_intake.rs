@@ -133,11 +133,15 @@ impl Store {
             ThreadAction::ImportConnectorRoot { channel, metadata, .. } => (channel.clone(), Some(metadata)),
             ThreadAction::ImportConnectorReply { metadata, .. } => {
                 let state = self.read_thread(board, caller, &command.thread_id).await?;
-                (state.channel.ok_or(AccessError::Denied)?, Some(metadata))
+                (
+                    state.channel.as_deref().ok_or(AccessError::Denied)?.to_owned(),
+                    Some(metadata),
+                )
             }
             ThreadAction::ImportConnectorChange { channel, from, .. } => {
                 ensure!(
-                    from.as_ref().is_none_or(|key| key == &intake.admission.key),
+                    from.as_ref()
+                        .is_none_or(|key| key.value == intake.admission.key.as_str()),
                     AccessError::Denied
                 );
                 let state = self.read_thread(board, caller, &command.thread_id).await?;
@@ -149,11 +153,17 @@ impl Store {
         ensure!(channel == intake.admission.channel.as_str(), AccessError::Denied);
         if let Some(metadata) = metadata {
             ensure!(
-                metadata.key == intake.admission.key
-                    && metadata.from.as_ref().is_none_or(|key| key == &intake.admission.key),
+                metadata
+                    .key
+                    .as_option()
+                    .is_some_and(|key| key.value == intake.admission.key.as_str())
+                    && metadata
+                        .from
+                        .as_option()
+                        .is_none_or(|key| key.value == intake.admission.key.as_str()),
                 AccessError::Denied
             );
-            verify_intake_origin(intake, metadata.origin.as_ref())?;
+            verify_intake_origin(intake, metadata.origin.as_option())?;
         }
         Ok(())
     }
@@ -252,15 +262,15 @@ impl Store {
             .ok_or(AccessError::Denied)?;
         let channel: ChannelPath = state.channel.as_deref().ok_or(AccessError::Denied)?.parse()?;
         let own_import = caller.authored_message(&root.author)
-            && root.sync_import.as_ref().is_some_and(|metadata| {
-                metadata.key.as_str() == key
-                    && metadata.origin.as_ref().is_some_and(|origin| {
+            && root.sync_import.as_option().is_some_and(|metadata| {
+                metadata.key.as_option().is_some_and(|stored| stored.value == key)
+                    && metadata.origin.as_option().is_some_and(|origin| {
                         (origin.thread() == external_thread || origin.subthread() == Some(external_thread))
                             && origin.channel().is_none_or(|channel| channel == external_channel)
                     })
             });
         let own_slack = caller.authored_message(&root.author)
-            && root.slack_origin.as_ref().is_some_and(|metadata| {
+            && root.slack_origin.as_option().is_some_and(|metadata| {
                 metadata.key == key
                     && metadata.origin.channel == external_channel
                     && metadata.origin.thread == external_thread
@@ -268,9 +278,9 @@ impl Store {
         if caller.authored_message(&root.author)
             && let Some(origin) = root
                 .sync_import
-                .as_ref()
-                .filter(|metadata| metadata.key.as_str() == key)
-                .and_then(|metadata| metadata.origin.as_ref())
+                .as_option()
+                .filter(|metadata| metadata.key.as_option().is_some_and(|stored| stored.value == key))
+                .and_then(|metadata| metadata.origin.as_option())
             && (origin.thread() == external_thread || origin.subthread() == Some(external_thread))
         {
             ensure!(

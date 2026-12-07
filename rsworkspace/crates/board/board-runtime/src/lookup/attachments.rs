@@ -21,7 +21,7 @@ impl ProjectionApply for Apply<'_> {
             .map_err(anyhow::Error::from)?
             .into_decoded()
             && posted(&event)
-            && let Some(content) = event.message.content
+            && let Some(content) = event.message().and_then(|message| message.content.as_option())
         {
             for attachment in &content.attachments {
                 thread_id(&event.thread_id)?;

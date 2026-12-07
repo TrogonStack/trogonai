@@ -87,7 +87,7 @@ async fn readable(
     let state = Box::pin(store.read_thread(&reads.board, &reader, &root))
         .await
         .map_err(lookup_error)?;
-    if state.channel.as_deref() != Some(channel.as_str()) || !state.messages.contains_key(id) {
+    if state.channel.as_deref() != Some(channel.as_str()) || state.message(id).is_none() {
         return Err(ReadError::MISSING);
     }
     Ok((root, state, channel, reader))
@@ -141,8 +141,7 @@ pub(super) async fn thread(
     if request.action == Action::Typing {
         if state.root().is_none_or(|root| root.is_deleted())
             || state
-                .messages
-                .get(&request.id)
+                .message(&request.id)
                 .is_none_or(|message| message.is_deleted())
         {
             return Err(ReadError::MISSING);

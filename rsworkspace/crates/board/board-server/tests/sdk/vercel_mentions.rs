@@ -85,7 +85,7 @@ async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> any
         .await?;
     assert_eq!(view["replies"][0]["text"], "Edited @[owner].");
     let persisted = gateway.store.thread_state(&board, root).await?;
-    assert!(persisted.messages[reply_id].mentions.contains("owner"));
+    assert!(persisted.message(reply_id).unwrap().mentions.contains("owner"));
     let found: serde_json::Value = http
         .get(format!("{mount}/threads?channel=dev%2Fmentions&mentions=me"))
         .bearer_auth(&auth.owner)
@@ -217,7 +217,7 @@ async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> any
     verify_scoped(&value);
     let persisted = gateway.store.thread_state(&board, root).await?;
     assert_eq!(
-        persisted.messages[reply_id].content.as_ref().unwrap().markdown,
+        persisted.message(reply_id).unwrap().content.as_option().unwrap().markdown,
         normalized
     );
 

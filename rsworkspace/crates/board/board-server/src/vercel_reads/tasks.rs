@@ -9,7 +9,7 @@ use axum::{
 };
 use board_domain::{
     board::{ChannelPath, Permission, Principal},
-    task::{ClaimTokenHash, TaskError, TaskStatus, VercelInitialClaim, VercelTaskStart, valid_vercel_assignee},
+    task::{ClaimTokenHash, TaskError, TaskExt, VercelInitialClaim, VercelTaskStart, valid_vercel_assignee},
     thread::{ActorProfile, Labels, ThreadAction, ThreadError, VercelTaskRoot},
 };
 use board_runtime::{
@@ -22,6 +22,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use trogonai_proto::board::threads::TaskStatusCase;
 use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
 
 use super::{
@@ -257,7 +258,7 @@ pub(super) async fn create(
     let root = history.state.root().ok_or(NOT_A_TASK)?;
     let lease = token
         .as_ref()
-        .zip(history.state.task.as_ref())
+        .zip(history.state.task())
         .and_then(|(token, task)| {
             let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
             task.vercel_claim(&ClaimTokenHash::from_secret(token), now)
@@ -274,7 +275,7 @@ pub(super) async fn create(
     .await?;
     settled.add_to(
         &mut response,
-        root.content.as_ref().map_or("", |content| &content.markdown),
+        root.content.as_option().map_or("", |content| &content.markdown),
     )?;
     Ok((StatusCode::CREATED, Json(response)))
 }
@@ -300,11 +301,7 @@ async fn resolve_needs(
                 .map_err(|_| INVALID_NEEDS)?;
         }
         if id != root
-            || history
-                .state
-                .task
-                .as_ref()
-                .is_none_or(|task| task.status() == &TaskStatus::Canceled)
+            || history.state.task().is_none_or(|task| task.status().is_canceled())
         {
             return Err(INVALID_NEEDS);
         }
@@ -372,7 +369,7 @@ pub(super) async fn list(
         }
         let (Some(root), Some(task), Some(origin)) = (
             history.state.root(),
-            history.state.task.as_ref(),
+            history.state.task(),
             history.task_origin.as_ref(),
         ) else {
             continue;
@@ -423,7 +420,7 @@ pub(super) async fn list(
         {
             continue;
         }
-        load_block_reader(&reads, &mut blocks, history.state.messages.values()).await?;
+        load_block_reader(&reads, &mut blocks, history.state.messages()).await?;
         if let Some((activity, view)) = summary(&reads, &history, &thread, blocks.as_ref()) {
             let position = if latest {
                 activity.max(history.messages[&root.id].version)
@@ -531,7 +528,7 @@ pub(super) fn assignee_ref<'a>(
     )
 )]
 pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
-    let task = history.state.task.as_ref()?;
+    let task = history.state.task()?;
     let origin = history.task_origin.as_ref()?;
     let author = bound_actor_ref(
         reads,
@@ -541,8 +538,14 @@ pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
     );
     let (owner, _) = author_parts(&author);
     let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
-    let claim = match task.status() {
-        TaskStatus::Claimed { lease } if now < lease.expires_at_ms => {
+    let claim = match task.status().case() {
+        Some(TaskStatusCase::Claimed(claimed))
+            if claimed
+                .lease
+                .as_option()
+                .is_some_and(|lease| now < lease.expires_at_ms) =>
+        {
+            let lease = claimed.lease.as_option()?;
             let until = DateTime::from_timestamp_millis(i64::try_from(lease.expires_at_ms).ok()?)?;
             let holder = bound_actor_ref(
                 reads,
@@ -556,8 +559,10 @@ pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
         }
         _ => None,
     };
-    let blocked = match task.status() {
-        TaskStatus::Blocked { reason } => Some(json!({"kind": task.block_kind(), "reason": reason})),
+    let blocked = match task.status().case() {
+        Some(TaskStatusCase::Blocked(blocked)) => {
+            Some(json!({"kind": task.block_kind(), "reason": blocked.reason}))
+        }
         _ => None,
     };
     Some(json!({

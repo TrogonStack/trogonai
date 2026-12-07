@@ -184,7 +184,7 @@ impl Queue {
             };
             let (Some(root), Some(task), Some(origin)) = (
                 history.state.root(),
-                history.state.task.as_ref(),
+                history.state.task(),
                 history.task_origin.as_ref(),
             ) else {
                 continue;

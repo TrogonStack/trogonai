@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     board::{BoardAction, ChannelPath, Permission, Principal},
-    task::{TaskError, TaskStatus, VercelTaskStart},
+    task::{TaskError, VercelTaskStart},
     thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState, VercelTaskRoot},
 };
 use serde::{Deserialize, Serialize};
@@ -134,12 +134,12 @@ impl Store {
                 .collect();
             for id in existing {
                 let history = self.read_thread(board, caller, id).await?;
-                let task = history.task.as_ref().ok_or(TaskError::InvalidDependencies)?;
+                let task = history.task().ok_or(TaskError::InvalidDependencies)?;
                 ensure!(
-                    task.status() != &TaskStatus::Canceled && history.root().is_some_and(|root| !root.is_deleted()),
+                    !task.status().is_canceled() && history.root().is_some_and(|root| !root.is_deleted()),
                     TaskError::InvalidDependencies
                 );
-                if task.status() == &TaskStatus::Completed {
+                if task.status().is_completed() {
                     completed.insert(id);
                 }
             }
@@ -201,11 +201,11 @@ impl Store {
                     },
                 };
                 for event in ThreadState::default().decide(&command)? {
-                    batch.push(Append::new(
+                    batch.push(Append::encoded(
                         format!("trogonai.board.v1.events.{board}.thread.{thread}"),
-                        event.change.kind(),
-                        &event,
-                    )?);
+                        event.event_type()?,
+                        event.encode()?,
+                    ));
                 }
             }
             batch.push(Append::new(subject.clone(), "task.batch_created", &receipt)?);

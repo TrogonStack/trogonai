@@ -15,8 +15,7 @@ use axum::{
 };
 use board_domain::{
     board::{ChannelPath, ConnectorSyncGrant, Permission, Principal, project_workload_id},
-    conversation::ConversationAction,
-    thread::{ConnectorDeliveryAction, ThreadChange, ThreadEvent},
+    thread::ThreadEvent,
     watcher::Owner,
 };
 use board_runtime::{
@@ -30,6 +29,7 @@ use board_runtime::{
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use trogonai_proto::board::threads::{ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase};
 use tokio::time::Instant;
 
 use super::{
@@ -640,23 +640,31 @@ async fn sync_change(
     if registration.sync().is_empty()
         || registration.owner() != &caller.access.principal
         || !matches!(
-            event.change,
-            ThreadChange::Posted
-                | ThreadChange::Edited
-                | ThreadChange::Deleted
-                | ThreadChange::LabelsChanged
-                | ThreadChange::Collaboration(
-                    ConversationAction::AddReaction { .. } | ConversationAction::RemoveReaction { .. }
-                )
-                | ThreadChange::ConnectorDelivery(_)
+            event.change().and_then(|change| change.case()),
+            Some(
+                ThreadChangeCase::Posted(_)
+                    | ThreadChangeCase::Edited(_)
+                    | ThreadChangeCase::Deleted(_)
+                    | ThreadChangeCase::LabelsChanged(_)
+                    | ThreadChangeCase::ConnectorDelivery(_)
+            )
+        ) && !matches!(
+            event
+                .change()
+                .and_then(|change| change.collaboration_action())
+                .and_then(|action| action.action.as_ref()),
+            Some(ConversationActionCase::AddReaction(_) | ConversationActionCase::RemoveReaction(_))
         )
     {
         return Ok(false);
     }
-    let delivery = match &event.change {
-        ThreadChange::ConnectorDelivery(delivery) => {
-            if !matches!(delivery.action(), ConnectorDeliveryAction::Thread { .. })
-                || !matches!(&caller.access.principal,Principal::Workload(owner) if owner==delivery.owner())
+    let delivery = match event.change().and_then(|change| change.case()) {
+        Some(ThreadChangeCase::ConnectorDelivery(delivery)) => {
+            let Some(delivery) = delivery.delivery.as_option() else {
+                return Ok(false);
+            };
+            if !matches!(delivery.action(), Some(ConnectorDeliveryActionCase::Thread(_)))
+                || !matches!(&caller.access.principal,Principal::Workload(owner) if owner.as_str()==delivery.owner().value)
             {
                 return Ok(false);
             }
@@ -672,12 +680,24 @@ async fn sync_change(
     let Some(root) = state.root() else {
         return Ok(false);
     };
-    if (root.is_deleted() && !matches!(event.change, ThreadChange::Deleted))
+    let Some(event_message) = event.message() else {
+        return Ok(false);
+    };
+    if (root.is_deleted()
+        && !matches!(
+            event.change().and_then(|change| change.case()),
+            Some(ThreadChangeCase::Deleted(_))
+        ))
         || state.channel.as_deref() != Some(event.channel.as_str())
         || !state
-            .messages
-            .get(&event.message.id)
-            .is_some_and(|message| !message.is_deleted() || matches!(event.change, ThreadChange::Deleted))
+            .message(&event_message.id)
+            .is_some_and(|message| {
+                !message.is_deleted()
+                    || matches!(
+                        event.change().and_then(|change| change.case()),
+                        Some(ThreadChangeCase::Deleted(_))
+                    )
+            })
     {
         return Ok(false);
     }

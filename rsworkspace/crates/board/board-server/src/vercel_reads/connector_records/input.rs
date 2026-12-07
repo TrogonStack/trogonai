@@ -1,12 +1,10 @@
 use board_domain::{
     board::ChannelPath,
-    thread::{
-        ActorProfile, ConnectorActor, ConnectorActorInput, ConnectorActorKind, ConnectorLink, ConnectorOrigin,
-        ConnectorOriginInput, Labels,
-    },
+    thread::{ActorProfile, ConnectorActor, ConnectorLink, ConnectorOrigin, Labels},
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use trogonai_proto::board::threads::v1;
 
 use super::{INVALID, ReadError, writes};
 
@@ -158,15 +156,26 @@ impl TryFrom<OriginInput> for ConnectorOrigin {
     type Error = ReadError;
 
     fn try_from(input: OriginInput) -> Result<Self, Self::Error> {
-        ConnectorOriginInput {
+        let bounded = |value: &str, min, max| {
+            (min..=max).contains(&value.encode_utf16().count()) && !value.contains('\0')
+        };
+        let subthread = input.subthread.into_option();
+        let context = input.context.into_option();
+        if !bounded(&input.thread, 3, 300)
+            || !bounded(&input.message, 1, 300)
+            || input.channel.as_deref().is_some_and(|value| !bounded(value, 3, 300))
+            || subthread.as_deref().is_some_and(|value| !bounded(value, 3, 300))
+            || context.as_deref().is_some_and(|value| !bounded(value, 0, 300))
+        {
+            return Err(INVALID);
+        }
+        Ok(Self {
             channel: input.channel,
             thread: input.thread,
             message: input.message,
-            subthread: input.subthread.into_option(),
-            context: input.context.into_option(),
-        }
-        .try_into()
-        .map_err(|_| INVALID)
+            subthread,
+            context,
+        })
     }
 }
 
@@ -185,25 +194,33 @@ impl AuthorInput {
         if self.id.is_empty() || self.id.contains('\0') {
             return Err(INVALID);
         }
-        let actor = ConnectorActorInput {
+        if self.handle.is_empty()
+            || self.handle.contains('\0')
+            || self.name.is_empty()
+            || self.name.contains('\0')
+        {
+            return Err(INVALID);
+        }
+        let avatar = self
+            .avatar
+            .into_option()
+            .filter(|avatar| url::Url::parse(avatar).is_ok_and(|url| url.scheme() == "https"));
+        let actor = ConnectorActor {
             handle: self.handle,
             profile: ActorProfile {
                 name: self.name,
-                avatar: self
-                    .avatar
-                    .into_option()
-                    .filter(|avatar| url::Url::parse(avatar).is_ok_and(|url| url.scheme() == "https")),
+                avatar,
                 workflow_repository: None,
                 workflow_repository_id: None,
-            },
+            }
+            .into(),
             kind: if self.is_bot {
-                ConnectorActorKind::Bot
+                v1::ConnectorActorKind::Bot
             } else {
-                ConnectorActorKind::Person
-            },
-        }
-        .try_into()
-        .map_err(|_| INVALID)?;
+                v1::ConnectorActorKind::Person
+            }
+            .into(),
+        };
         Ok((self.id, actor))
     }
 }

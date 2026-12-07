@@ -105,7 +105,9 @@ pub(super) async fn create(
             if let Some(scope) = &scope {
                 scope.for_read(&caller, &channel_of(&history.state)?)?;
             }
-            if history.state.messages[&id].is_deleted() || history.state.root().is_none_or(|root| root.is_deleted()) {
+            if history.state.message(&id).is_none_or(|message| message.is_deleted())
+                || history.state.root().is_none_or(|root| root.is_deleted())
+            {
                 return Err(ReadError::MISSING);
             }
             (ScheduleTarget::Reply { thread }, Some(history))

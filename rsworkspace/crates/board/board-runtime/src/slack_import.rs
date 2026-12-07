@@ -45,11 +45,11 @@ impl Store {
                 .slack_reply_state(board, caller, &thread, &channel, key, external_thread)
                 .await?;
             let root = state.root().context(ThreadError::NoThread)?;
-            let metadata = root.slack_origin.as_ref().context(ThreadError::NoMessage)?;
+            let metadata = root.slack_origin.as_option().context(ThreadError::NoMessage)?;
             let message =
                 Self::slack_origin_message(&state, caller, metadata, external_message).ok_or(ThreadError::NoMessage)?;
             ensure!(profiled.authored_message(&message.author), AccessError::Denied);
-            let current = message.content.as_ref().context(ThreadError::NoMessage)?;
+            let current = message.content.as_option().context(ThreadError::NoMessage)?;
             ensure!(
                 current.blocks.is_empty(),
                 crate::InvalidRequest("a Slack text edit would remove native blocks")
@@ -120,14 +120,24 @@ impl Store {
                     .state
                     .root()
                     .filter(|root| root.id == message && root.author == actor)
-                    .and_then(|root| root.slack_origin.as_ref())
+                    .and_then(|root| root.slack_origin.as_option())
                     .filter(|metadata| {
                         metadata.key == key
-                            && metadata.origin.thread == external_thread
+                            && metadata
+                                .origin
+                                .as_option()
+                                .is_some_and(|origin| origin.thread == external_thread)
                             && history.state.channel.as_deref() == Some(channel.as_str())
                     })
                     .ok_or(ThreadError::KeyConflict)?;
-                (stored.origin.clone(), Some(history.state))
+                (
+                    stored
+                        .origin
+                        .as_option()
+                        .cloned()
+                        .ok_or(ThreadError::KeyConflict)?,
+                    Some(history.state),
+                )
             }
         };
         let namespace = format!("{key}:");
@@ -298,27 +308,29 @@ impl Store {
                 );
                 history
                     .state
-                    .messages
-                    .get(&message)
+                    .message(&message)
                     .filter(|message| message.id != thread && message.author == actor)
-                    .and_then(|message| message.slack_origin.as_ref())
+                    .and_then(|message| message.slack_origin.as_option())
                     .filter(|metadata| metadata.key == key)
                     .ok_or(ThreadError::KeyConflict)?
                     .origin
-                    .clone()
+                    .as_option()
+                    .cloned()
+                    .ok_or(ThreadError::KeyConflict)?
             }
         };
         let linked = &current
             .root()
             .context(ThreadError::NoThread)?
             .slack_origin
-            .as_ref()
+            .as_option()
             .context(ThreadError::NoMessage)?
             .origin;
         ensure!(
             origin.thread == external_thread
-                && origin.thread == linked.thread
-                && origin.channel == linked.channel
+                && linked
+                    .as_option()
+                    .is_some_and(|linked| origin.thread == linked.thread && origin.channel == linked.channel)
                 && !origin.message.is_empty(),
             crate::InvalidRequest("Slack reply origin does not match its root")
         );
@@ -386,16 +398,19 @@ impl Store {
             .ok_or(ThreadError::NoMessage)?;
         let metadata = root
             .slack_origin
-            .as_ref()
+            .as_option()
             .ok_or(crate::InvalidRequest("Slack updates require an imported root"))?;
         ensure!(
             metadata.key == key
-                && metadata.origin.thread == external_thread
+                && metadata
+                    .origin
+                    .as_option()
+                    .is_some_and(|origin| origin.thread == external_thread)
                 && state.channel.as_deref() == Some(channel.as_str()),
             crate::InvalidRequest("Slack source does not match its root")
         );
         ensure!(caller.authored_message(&root.author), AccessError::Denied);
-        ensure!(!state.conversation.locked, ThreadError::Locked);
+        ensure!(!state.conversation().locked, ThreadError::Locked);
         Ok(state)
     }
 
@@ -425,12 +440,15 @@ impl Store {
         let Some(root) = state.root().filter(|root| !root.is_deleted()) else {
             return Ok(None);
         };
-        let Some(metadata) = &root.slack_origin else {
+        let Some(metadata) = root.slack_origin.as_option() else {
             return Ok(None);
         };
         let channel: ChannelPath = state.channel.as_deref().context(ThreadError::NoThread)?.parse()?;
         if !caller.authored_message(&root.author)
-            || metadata.origin.thread != external_thread
+            || metadata
+                .origin
+                .as_option()
+                .is_none_or(|origin| origin.thread != external_thread)
             || !caller.can_sync(&self.board_state(board).await?, &channel, &metadata.key)
         {
             return Ok(None);
@@ -448,14 +466,17 @@ impl Store {
         metadata: &board_domain::thread::SlackImportMetadata,
         external_message: &str,
     ) -> Option<&'a board_domain::thread::Message> {
-        state.messages.values().find(|message| {
+        state.messages().find(|message| {
             !message.is_deleted()
                 && caller.authored_message(&message.author)
-                && message.slack_origin.as_ref().is_some_and(|candidate| {
+                && message.slack_origin.as_option().is_some_and(|candidate| {
                     candidate.key == metadata.key
-                        && candidate.origin.channel == metadata.origin.channel
-                        && candidate.origin.thread == metadata.origin.thread
-                        && candidate.origin.message == external_message
+                        && candidate.origin.as_option().is_some_and(|origin| {
+                            metadata.origin.as_option().is_some_and(|metadata_origin| {
+                                origin.channel == metadata_origin.channel
+                                    && origin.thread == metadata_origin.thread
+                            }) && origin.message == external_message
+                        })
                 })
         })
     }

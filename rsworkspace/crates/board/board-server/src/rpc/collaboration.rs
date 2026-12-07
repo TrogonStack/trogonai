@@ -1,7 +1,6 @@
 use super::{Gateway, RpcResult, api, event_out, invalid, service_error};
 use api::change_issue_collaboration_request::Action as Wire;
 use board_domain::{
-    conversation::ConversationAction as Action,
     thread::{ThreadAction, ThreadError, ThreadState},
 };
 use board_runtime::{
@@ -9,6 +8,7 @@ use board_runtime::{
     feed::{Cursor, EventFilter, Feed},
 };
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
+use trogonai_proto::board::threads::{ConversationActionCase, v1};
 
 impl Gateway {
     async fn collaboration_state(
@@ -25,23 +25,25 @@ impl Gateway {
             .map_err(service_error)?
             .is_some();
         let actor = caller.actor();
-        let data = state.conversation;
+        let data = state.conversation();
         let mut reactions = Vec::new();
-        for (message_id, entries) in data.reactions {
-            for (content, users) in entries {
+        for message_reactions in &data.reactions {
+            for reaction in &message_reactions.reactions {
+                let users = reaction.actors.as_option();
                 reactions.push(api::IssueReactionCount {
-                    message_id: message_id.clone(),
-                    content,
-                    viewer_reacted: users.contains(&actor),
-                    count: u32::try_from(users.len()).map_err(|_| invalid("reaction count overflow"))?,
+                    message_id: message_reactions.message_id.clone(),
+                    content: reaction.content.clone(),
+                    viewer_reacted: users.is_some_and(|users| users.values.iter().any(|user| user == &actor)),
+                    count: u32::try_from(users.map_or(0, |users| users.values.len()))
+                        .map_err(|_| invalid("reaction count overflow"))?,
                     ..Default::default()
                 });
             }
         }
         Response::ok(api::IssueCollaboration {
             locked: data.locked,
-            lock_reason: data.lock_reason,
-            pinned_message_ids: data.pinned,
+            lock_reason: data.lock_reason.clone(),
+            pinned_message_ids: data.pinned.clone(),
             reactions,
             subscribed,
             ..Default::default()
@@ -70,18 +72,27 @@ impl Gateway {
             .await
             .map_err(service_error)?;
         let action = match p.action.ok_or_else(|| invalid("collaboration action required"))? {
-            Wire::Lock(s) => Action::Lock { reason: s.reason },
-            Wire::Unlock(_) => Action::Unlock,
-            Wire::PinMessageId(message) => Action::Pin { message },
-            Wire::UnpinMessageId(message) => Action::Unpin { message },
-            Wire::AddReaction(v) => Action::AddReaction {
+            Wire::Lock(s) => ConversationActionCase::Lock(Box::new(v1::ConversationLock { reason: s.reason })),
+            Wire::Unlock(_) => ConversationActionCase::Unlock(Box::default()),
+            Wire::PinMessageId(message) => {
+                ConversationActionCase::Pin(Box::new(v1::ConversationPin { message }))
+            }
+            Wire::UnpinMessageId(message) => {
+                ConversationActionCase::Unpin(Box::new(v1::ConversationUnpin { message }))
+            }
+            Wire::AddReaction(v) => ConversationActionCase::AddReaction(Box::new(v1::ConversationAddReaction {
                 message: v.message_id,
                 content: v.content,
-            },
-            Wire::RemoveReaction(v) => Action::RemoveReaction {
-                message: v.message_id,
-                content: v.content,
-            },
+            })),
+            Wire::RemoveReaction(v) => {
+                ConversationActionCase::RemoveReaction(Box::new(v1::ConversationRemoveReaction {
+                    message: v.message_id,
+                    content: v.content,
+                }))
+            }
+        };
+        let action = board_domain::thread::ConversationAction {
+            action: Some(action),
         };
         let key = super::issues::key(&ctx, p.idempotency_key.as_deref())?.map(str::to_owned);
         if let Err(e) =

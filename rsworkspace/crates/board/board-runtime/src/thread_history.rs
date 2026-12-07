@@ -1,14 +1,13 @@
 use anyhow::{Context, Result};
 use board_domain::{
     board::{ChannelPath, Permission},
-    conversation::ConversationAction,
-    task::{TaskEvent, TaskStatus},
-    thread::{ActorProfile, ThreadChange, ThreadError, ThreadEvent, ThreadState},
+    thread::{ActorProfile, ThreadError, ThreadEvent, ThreadState},
 };
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 use trogon_decider::Evolve;
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogonai_proto::board::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
 
 use crate::{
     Family, ResolveError, Store,
@@ -66,36 +65,43 @@ impl ThreadHistory {
 }
 
 fn track_reaction_actors(actors: &mut ReactionActors, event: &ThreadEvent) {
-    match &event.change {
-        ThreadChange::Collaboration(ConversationAction::AddReaction { message, content }) => {
-            actors
-                .entry(message.clone())
-                .or_default()
-                .entry(content.clone())
-                .or_default()
-                .insert(
-                    event.actor.clone(),
-                    ReactionActor {
-                        is_workload: event.actor_is_workload,
-                        profile: event.actor_profile.clone(),
-                    },
-                );
-        }
-        ThreadChange::Collaboration(ConversationAction::RemoveReaction { message, content }) => {
-            if let Some(emojis) = actors.get_mut(message) {
-                if let Some(actors) = emojis.get_mut(content) {
-                    actors.remove(&event.actor);
-                    if actors.is_empty() {
-                        emojis.remove(content);
+    match event.change().and_then(|change| change.case()) {
+        Some(ThreadChangeCase::Collaboration(change)) => {
+            match change.action.as_option().and_then(|action| action.action.as_ref()) {
+                Some(ConversationActionCase::AddReaction(reaction)) => {
+                    actors
+                        .entry(reaction.message.clone())
+                        .or_default()
+                        .entry(reaction.content.clone())
+                        .or_default()
+                        .insert(
+                            event.actor.clone(),
+                            ReactionActor {
+                                is_workload: event.actor_is_workload,
+                                profile: event.actor_profile().cloned(),
+                            },
+                        );
+                }
+                Some(ConversationActionCase::RemoveReaction(reaction)) => {
+                    if let Some(emojis) = actors.get_mut(&reaction.message) {
+                        if let Some(actors) = emojis.get_mut(&reaction.content) {
+                            actors.remove(&event.actor);
+                            if actors.is_empty() {
+                                emojis.remove(&reaction.content);
+                            }
+                        }
+                        if emojis.is_empty() {
+                            actors.remove(&reaction.message);
+                        }
                     }
                 }
-                if emojis.is_empty() {
-                    actors.remove(message);
-                }
+                _ => {}
             }
         }
-        ThreadChange::Deleted => {
-            actors.remove(&event.message.id);
+        Some(ThreadChangeCase::Deleted(_)) => {
+            if let Some(message) = event.message() {
+                actors.remove(&message.id);
+            }
         }
         _ => {}
     }
@@ -159,31 +165,42 @@ impl Store {
             };
             state = state.evolve(&event)?;
             track_reaction_actors(&mut reaction_actors, &event);
-            if let ThreadChange::Task(TaskEvent::Claimed { lease }) = &event.change {
-                claim_actor_is_workload = (lease.holder == event.actor)
+            let task_event = event
+                .change()
+                .and_then(|change| change.task_event())
+                .and_then(|event| event.case());
+            if let Some(TaskEventCase::Claimed(claimed)) = task_event {
+                let lease = claimed.lease.as_option();
+                claim_actor_is_workload = lease
+                    .is_some_and(|lease| lease.holder == event.actor)
                     .then_some(event.actor_is_workload)
                     .flatten();
                 claim_actor_profile = event
-                    .actor_profile
-                    .as_ref()
-                    .filter(|profile| lease.holder == event.actor && profile.workflow_repository_id.is_some())
+                    .actor_profile()
+                    .filter(|profile| {
+                        lease.is_some_and(|lease| lease.holder == event.actor)
+                            && profile.workflow_repository_id.is_some()
+                    })
                     .cloned();
-            } else if !matches!(
-                state.task.as_ref().map(|task| task.status()),
-                Some(TaskStatus::Claimed { .. })
-            ) {
+            } else if !state.task().is_some_and(|task| task.status().is_claimed()) {
                 claim_actor_profile = None;
                 claim_actor_is_workload = None;
             }
-            if matches!(event.change, ThreadChange::TaskCreated | ThreadChange::TaskAttached) {
+            if matches!(
+                event.change().and_then(|change| change.case()),
+                Some(ThreadChangeCase::TaskCreated(_) | ThreadChangeCase::TaskAttached(_))
+            ) {
                 task_origin = Some(TaskOrigin {
                     actor: event.actor.clone(),
                     actor_is_workload: event.actor_is_workload,
-                    actor_profile: event.actor_profile.clone(),
+                    actor_profile: event.actor_profile().cloned(),
                     position: version,
                 });
             }
-            let message = messages.entry(event.message.id).or_insert(MessageHistory {
+            let Some(event_message) = event.message() else {
+                continue;
+            };
+            let message = messages.entry(event_message.id.clone()).or_insert(MessageHistory {
                 schedule: record
                     .event
                     .headers
@@ -191,7 +208,7 @@ impl Store {
                     .map(serde_json::from_str)
                     .transpose()?,
                 author_is_workload: event.actor_is_workload,
-                author_profile: event.actor_profile,
+                author_profile: event.actor_profile().cloned(),
                 created_position: version,
                 created_at: record.recorded_at,
                 edited_at: None,
@@ -199,12 +216,12 @@ impl Store {
                 revision: version,
             });
             message.version = version;
-            match event.change {
-                ThreadChange::Edited => {
+            match event.change().and_then(|change| change.case()) {
+                Some(ThreadChangeCase::Edited(_)) => {
                     message.edited_at = Some(record.recorded_at);
                     message.revision = version;
                 }
-                ThreadChange::Deleted => message.revision = version,
+                Some(ThreadChangeCase::Deleted(_)) => message.revision = version,
                 _ => {}
             }
         }

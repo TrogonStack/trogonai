@@ -221,13 +221,12 @@ pub(super) async fn threads(
             }
             if !history
                 .state
-                .messages
-                .values()
+                .messages()
                 .any(|message| query.matches(&reads, &caller, &history, message, &labels))
             {
                 continue;
             }
-            load_block_reader(&reads, &mut blocks, history.state.messages.values()).await?;
+            load_block_reader(&reads, &mut blocks, history.state.messages()).await?;
             if let Some((position, view)) = summary(&reads, &history, &thread, blocks.as_ref())
                 && after.is_none_or(|after| position > after)
                 && before.is_none_or(|before| position < before)
@@ -293,7 +292,7 @@ impl ThreadsQuery {
             && self.text.as_ref().is_none_or(|text| {
                 message
                     .content
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|content| content.markdown.to_lowercase().contains(text))
             })
             && labels
@@ -341,7 +340,7 @@ pub(super) fn mention_matches(
     message: &Message,
     workload: Option<bool>,
 ) -> bool {
-    message.content.as_ref().is_some_and(|content| {
+    message.content.as_option().is_some_and(|content| {
         super::mentions::matches(reads, &content.markdown, wanted, caller)
             || super::mentions::matches(
                 reads,
@@ -420,7 +419,9 @@ pub(super) async fn channel_messages(
             for id in &history.state.message_order {
                 let position = history.messages[id].created_position;
                 if after.is_none_or(|after| position > after) {
-                    let message = &history.state.messages[id];
+                    let Some(message) = history.state.message(id) else {
+                        continue;
+                    };
                     load_block_reader(&reads, &mut blocks, [message]).await?;
                     messages.push((
                         position,
@@ -502,13 +503,13 @@ pub(super) fn summary(
     thread: &str,
     blocks: Option<&BlockReader>,
 ) -> Option<(u64, Value)> {
-    let root = history.state.messages.get(thread)?;
+    let root = history.state.message(thread)?;
     let mut live = history
         .state
         .message_order
         .iter()
         .skip(1)
-        .map(|id| &history.state.messages[id])
+        .filter_map(|id| history.state.message(id))
         .filter(|message| !message.is_deleted());
     let replies = live.clone().count();
     let last = live.next_back();

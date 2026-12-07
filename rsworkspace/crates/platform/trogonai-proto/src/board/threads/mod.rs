@@ -1,4 +1,5 @@
 mod codec;
+mod accessors;
 
 pub use crate::r#gen::trogonai::board::threads::state::v1 as state_v1;
 pub use crate::r#gen::trogonai::board::threads::v1;

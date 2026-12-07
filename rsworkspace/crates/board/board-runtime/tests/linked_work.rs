@@ -128,9 +128,12 @@ async fn manual_close_supersedes_the_link_and_a_late_task_can_still_complete() -
         store.list_issue_work(BOARD, &owner, &issue.id).await?[0].state,
         WorkState::Superseded
     );
-    assert_eq!(
-        store.read_thread(BOARD, &owner, TASK).await?.task.unwrap().status(),
-        &board_domain::task::TaskStatus::Completed
+    assert!(
+        store
+            .read_thread(BOARD, &owner, TASK)
+            .await?
+            .task()
+            .is_some_and(|task| task.status().is_completed())
     );
     assert_eq!(
         store.get_issue(BOARD, &owner, &issue.id).await?.data.status,

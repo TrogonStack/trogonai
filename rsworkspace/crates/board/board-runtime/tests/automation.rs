@@ -599,5 +599,8 @@ async fn scheduled_reply_resolves_a_readable_message_to_its_thread() {
     assert_eq!(events.len(), 3);
     let state = store.read_thread(BOARD, &who, THREAD).await.unwrap();
     assert_eq!(state.message_order.len(), 3);
-    assert_eq!(state.messages[state.message_order.last().unwrap()].author, who.actor());
+    assert_eq!(
+        state.message(state.message_order.last().unwrap()).unwrap().author,
+        who.actor()
+    );
 }

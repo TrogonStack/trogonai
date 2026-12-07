@@ -293,6 +293,7 @@ impl Schedules {
                 .read_thread(board, caller, thread)
                 .await?
                 .channel
+                .as_deref()
                 .context("thread not found")?
                 .parse()?,
         };

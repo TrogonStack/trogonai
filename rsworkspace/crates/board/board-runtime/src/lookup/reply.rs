@@ -3,7 +3,7 @@ use async_nats::jetstream::kv;
 use async_nats::jetstream::message::PublishMessage;
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState};
 use serde::{Deserialize, Serialize};
-use trogon_decider::EventEncode;
+use trogon_decider::{EventEncode, EventType};
 use trogon_decider::{Events, Evolve};
 use trogon_decider_nats::{StreamSubject, subject_current_position};
 use trogon_decider_runtime::{ExecutionResult, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead};
@@ -324,7 +324,7 @@ async fn append_reply(
         );
         let mut message = PublishMessage::build()
             .payload(event.encode()?.into())
-            .header("Trogon-Event-Type", event.change.kind())
+            .header("Trogon-Event-Type", event.event_type()?)
             .header("Trogon-Header-board", board)
             .header("Trogon-Header-actor", cmd.actor.as_str());
         if let Some((watcher, _)) = cmd

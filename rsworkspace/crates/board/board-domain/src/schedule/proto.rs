@@ -254,7 +254,7 @@ fn content_to_proto(value: &Content) -> v1::ScheduleContent {
             .iter()
             .map(|block| v1::ScheduleBlock {
                 schema: block.schema.clone(),
-                data: block.data.to_string(),
+                data: block.data_json.clone(),
             })
             .collect(),
         attachments: value
@@ -264,7 +264,7 @@ fn content_to_proto(value: &Content) -> v1::ScheduleContent {
                 id: attachment.id.clone(),
                 name: attachment.name.clone(),
                 content_type: attachment.content_type.clone(),
-                size: attachment.size as u64,
+                size: attachment.size,
             })
             .collect(),
     }
@@ -276,26 +276,21 @@ fn content_from_proto(value: &v1::ScheduleContent) -> Result<Content, SchedulePr
         blocks: value
             .blocks
             .iter()
-            .map(|block| {
-                Ok(Block {
-                    schema: block.schema.clone(),
-                    data: serde_json::from_str(&block.data)?,
-                })
+            .map(|block| Block {
+                schema: block.schema.clone(),
+                data_json: block.data.clone(),
             })
-            .collect::<Result<Vec<_>, ScheduleProtoError>>()?,
+            .collect(),
         attachments: value
             .attachments
             .iter()
-            .map(|attachment| {
-                Ok(Attachment {
-                    id: attachment.id.clone(),
-                    name: attachment.name.clone(),
-                    content_type: attachment.content_type.clone(),
-                    size: usize::try_from(attachment.size)
-                        .map_err(|_| ScheduleProtoError::Invalid("attachment size"))?,
-                })
+            .map(|attachment| Attachment {
+                id: attachment.id.clone(),
+                name: attachment.name.clone(),
+                content_type: attachment.content_type.clone(),
+                size: attachment.size,
             })
-            .collect::<Result<Vec<_>, ScheduleProtoError>>()?,
+            .collect(),
     })
 }
 

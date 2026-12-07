@@ -234,9 +234,17 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
     for (index, board) in boards.iter().enumerate() {
         let key = format!("read.v1.{board}.{thread}");
         let data = snapshot_bytes(&bucket, &key).await;
-        let snapshot = decode_snapshot::<ThreadState>(EncodedSnapshot::from_bytes(&data).unwrap()).unwrap();
+        let encoded = trogon_decider_runtime::snapshot::EncodedSnapshot::from_bytes(&data).unwrap();
+        assert_eq!(
+            encoded.r#type,
+            "trogonai.board.threads.state.v1.ThreadStateSnapshot"
+        );
+        let snapshot = trogon_decider_runtime::snapshot::decode_snapshot::<
+            board_domain::thread::state_v1::ThreadStateSnapshot,
+        >(encoded)
+        .unwrap();
         let position = snapshot.position.as_u64();
-        let state = snapshot.payload;
+        let state = ThreadState::from(snapshot.payload);
         assert_eq!(position, last[index]);
         assert!(position - first[index] > 63);
         assert_eq!(state.channel, Some(format!("team-{index}")));

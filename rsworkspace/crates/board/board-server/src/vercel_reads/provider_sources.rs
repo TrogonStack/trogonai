@@ -202,11 +202,19 @@ pub(super) async fn access(
         let imported = state
             .root()
             .filter(|message| connector.authored_message(&message.author))
-            .and_then(|message| message.sync_import.as_ref())
-            .filter(|metadata| metadata.key == key)
-            .and_then(|metadata| metadata.origin.as_ref())
+            .and_then(|message| message.sync_import.as_option())
+            .filter(|metadata| {
+                metadata
+                    .key
+                    .as_option()
+                    .is_some_and(|stored| stored.value == key.as_str())
+            })
+            .and_then(|metadata| metadata.origin.as_option())
             .and_then(|origin| origin.channel());
-        let copies = state.connector_delivery.external(workload);
+        let owner = trogonai_proto::board::v1::PrincipalId {
+            value: workload.as_str().to_owned(),
+        };
+        let copies = state.connector_delivery().external(&owner);
         candidates = bindings
             .iter()
             .copied()

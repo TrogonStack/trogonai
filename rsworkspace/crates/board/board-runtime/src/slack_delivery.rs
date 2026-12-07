@@ -28,10 +28,10 @@ pub struct SlackCopy {
 
 pub fn exportable_slack_reply(message: &Message) -> bool {
     message.no_sync == Some(false)
-        && message.slack_origin.is_none()
+        && !message.slack_origin.is_set()
         && message
             .content
-            .as_ref()
+            .as_option()
             .is_some_and(|content| content.blocks.is_empty() && content.attachments.is_empty())
 }
 
@@ -46,7 +46,7 @@ impl Store {
         let Some(metadata) = state
             .root()
             .filter(|root| !root.is_deleted())
-            .and_then(|root| root.slack_origin.as_ref())
+            .and_then(|root| root.slack_origin.as_option())
         else {
             return Ok(BTreeMap::new());
         };
@@ -67,11 +67,14 @@ impl Store {
             self.js.get_key_value("board-slack-copies").await?
         };
         let mut copies = BTreeMap::new();
-        for message in state.messages.values().filter(|message| !message.is_deleted()) {
+        for message in state.messages().filter(|message| !message.is_deleted()) {
             if let Some(value) = bucket.get(format!("{board}.{}", message.id)).await? {
                 let copy: SlackCopy = serde_json::from_slice(&value)?;
                 ensure!(
-                    copy.thread == metadata.origin.thread,
+                    metadata
+                        .origin
+                        .as_option()
+                        .is_some_and(|origin| copy.thread == origin.thread),
                     "stored Slack copy has another thread"
                 );
                 copies.insert(message.id.clone(), copy);
@@ -88,20 +91,20 @@ impl Store {
             .root()
             .filter(|root| !root.is_deleted())
             .ok_or(ThreadError::NoThread)?;
-        let imported = root.slack_origin.as_ref().ok_or(ThreadError::NoThread)?;
+        let imported = root.slack_origin.as_option().ok_or(ThreadError::NoThread)?;
         let channel = state.channel.as_deref().context(ThreadError::NoThread)?.parse()?;
         ensure!(
             caller.authored_message(&root.author)
                 && caller.can_sync(&self.board_state(board).await?, &channel, &imported.key),
             AccessError::Denied
         );
-        let message = state.messages.get(id).ok_or(ThreadError::NoMessage)?;
+        let message = state.message(id).ok_or(ThreadError::NoMessage)?;
         let exportable = root.no_sync == Some(false) && message.id != root.id && exportable_slack_reply(message);
         Ok((
             SlackThreadLink {
                 root: root.id.clone(),
                 channel,
-                target: imported.origin.thread.clone(),
+                target: imported.origin.as_option().context(ThreadError::NoThread)?.thread.clone(),
             },
             exportable,
         ))

@@ -24,6 +24,46 @@ pub use trogonai_proto::board::threads::{
     ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase, state_v1,
 };
 
+pub trait MessageFieldExt<T> {
+    fn as_ref(&self) -> Option<&T>;
+    fn is_some(&self) -> bool;
+    fn is_none(&self) -> bool;
+    fn or_else<F>(self, fallback: F) -> Option<T>
+    where
+        F: FnOnce() -> Option<T>;
+    fn map<U, F>(self, map: F) -> Option<U>
+    where
+        F: FnOnce(T) -> U;
+}
+
+impl<T: Default, P: buffa::ProtoBox<T>> MessageFieldExt<T> for buffa::MessageField<T, P> {
+    fn as_ref(&self) -> Option<&T> {
+        self.as_option()
+    }
+
+    fn is_some(&self) -> bool {
+        self.is_set()
+    }
+
+    fn is_none(&self) -> bool {
+        self.is_unset()
+    }
+
+    fn or_else<F>(self, fallback: F) -> Option<T>
+    where
+        F: FnOnce() -> Option<T>,
+    {
+        self.into_option().or_else(fallback)
+    }
+
+    fn map<U, F>(self, map: F) -> Option<U>
+    where
+        F: FnOnce(T) -> U,
+    {
+        self.into_option().map(map)
+    }
+}
+
 static EMPTY_LABELS: Labels = Labels { entries: Vec::new() };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -999,7 +1039,13 @@ fn reaction_actors(entry: &mut v1::ReactionEntry) -> &mut StringSet {
 }
 
 impl ThreadState {
-    fn message(&self, id: &str) -> Option<&Message> {
+    pub fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.messages
+            .iter()
+            .filter_map(|entry| entry.message.as_option())
+    }
+
+    pub fn message(&self, id: &str) -> Option<&Message> {
         self.messages
             .iter()
             .find(|entry| entry.id == id)
@@ -1021,7 +1067,7 @@ impl ThreadState {
         }
     }
 
-    fn receipt(&self, actor: &str, key: &str) -> Option<&Receipt> {
+    pub fn receipt(&self, actor: &str, key: &str) -> Option<&Receipt> {
         self.receipts
             .iter()
             .find(|saved| saved.actor == actor)?
@@ -1053,7 +1099,7 @@ impl ThreadState {
         receipts.entries.sort_by(|left, right| left.key.cmp(&right.key));
     }
 
-    fn connector_delivery(&self) -> &ConnectorDeliveryState {
+    pub fn connector_delivery(&self) -> &ConnectorDeliveryState {
         self.connector_delivery.as_option().unwrap_or(&EMPTY_DELIVERY)
     }
 
@@ -1064,7 +1110,7 @@ impl ThreadState {
         unwrap_initialized(self.connector_delivery.as_option_mut())
     }
 
-    fn conversation(&self) -> &Conversation {
+    pub fn conversation(&self) -> &Conversation {
         self.conversation.as_option().unwrap_or(&EMPTY_CONVERSATION)
     }
 
@@ -1075,11 +1121,15 @@ impl ThreadState {
         unwrap_initialized(self.conversation.as_option_mut())
     }
 
-    fn task(&self) -> Option<&Task> {
+    pub fn task(&self) -> Option<&Task> {
         self.task.as_option()
     }
 
-    fn set_task(&mut self, task: Option<Task>) {
+    pub fn task_mut(&mut self) -> Option<&mut Task> {
+        self.task.as_option_mut()
+    }
+
+    pub fn set_task(&mut self, task: Option<Task>) {
         self.task = task.into();
     }
 
@@ -1719,7 +1769,7 @@ impl ThreadState {
                                 .external(&owner)
                                 .iter()
                                 .any(|(target, external)| {
-                                    target == metadata.key.as_option().map_or("", |key| key.value.as_str())
+                                    target.key() == metadata.key.as_option().map_or("", |key| key.value.as_str())
                                         && (external.as_str() == origin.thread()
                                             || Some(external.as_str()) == origin.subthread())
                                 })
@@ -2104,22 +2154,6 @@ impl trogon_decider_runtime::SnapshotType for ThreadState {
 
     fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
         <state_v1::ThreadStateSnapshot as trogon_decider_runtime::SnapshotType>::snapshot_type()
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadEncode for ThreadState {
-    type Error = serde_json::Error;
-
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadDecode for ThreadState {
-    type Error = serde_json::Error;
-
-    fn decode(payload: trogon_decider_runtime::SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        serde_json::from_slice(payload.payload)
     }
 }
 

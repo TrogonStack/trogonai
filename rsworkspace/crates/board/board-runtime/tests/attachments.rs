@@ -82,7 +82,7 @@ async fn only_admitted_uploaders_and_unrestricted_readers_can_fetch_unattached_b
         .await?;
     assert_eq!(saved.name, "after fix.png");
     assert_eq!(saved.content_type, "image/png");
-    assert_eq!(saved.size, ATTACHMENT_LIMIT);
+    assert_eq!(saved.size, ATTACHMENT_LIMIT as u64);
     assert!(saved.id.len() == 22 && !saved.id.starts_with('-'));
     assert!(
         saved

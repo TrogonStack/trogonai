@@ -255,9 +255,9 @@ impl Store {
                 TransferError::LinkedWork
             );
             let discussion = self.thread_state(board, &issue.id).await?;
-            ensure!(discussion.task.is_none(), TransferError::Enrolled);
+            ensure!(discussion.task().is_none(), TransferError::Enrolled);
             ensure!(
-                !discussion.conversation.locked
+                !discussion.conversation().locked
                     || source_board
                         .resolve(&from.access, &issue.data.channel)
                         .permissions
@@ -272,7 +272,12 @@ impl Store {
             if discussion.messages.len() > 1 {
                 let lookups = Box::pin(crate::lookup::Lookups::open(self)).await?;
                 let homes = lookups.message_homes(destination).await?;
-                for id in discussion.messages.keys().filter(|id| *id != &issue.id) {
+                for id in discussion
+                    .messages
+                    .iter()
+                    .map(|entry| &entry.id)
+                    .filter(|id| *id != &issue.id)
+                {
                     ensure!(
                         lookups.posted_message(destination, &homes, id).await?.is_none(),
                         TransferError::MessageConflict

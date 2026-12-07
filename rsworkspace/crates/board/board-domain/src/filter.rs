@@ -1,7 +1,6 @@
 use crate::board::{BoardEvent, BoardEventCase};
 use crate::channel_path::ChannelPath;
 pub use crate::event_filter::EventFilter;
-use crate::task::{TaskExt, TaskStatusExt};
 use crate::thread::{Message, ThreadEvent};
 use std::str::FromStr;
 

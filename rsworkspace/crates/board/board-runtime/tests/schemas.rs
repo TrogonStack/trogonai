@@ -26,7 +26,7 @@ async fn registration_is_immutable_and_writes_validate_against_the_requested_ver
     }
     let block = Block {
         schema: "score@1".into(),
-        data: json!("bad"),
+        data_json: serde_json::to_string(&json!("bad")).unwrap(),
     };
     let cmd = ThreadCommand {
         actor_profile: None,
@@ -65,7 +65,7 @@ async fn registration_is_immutable_and_writes_validate_against_the_requested_ver
     registry
         .validate(&Block {
             schema: "score@1".into(),
-            data: json!(42),
+            data_json: serde_json::to_string(&json!(42)).unwrap(),
         })
         .await
         .unwrap();

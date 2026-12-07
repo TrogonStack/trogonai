@@ -76,7 +76,7 @@ pub(super) async fn posted(
             .map_err(|_| POST_MISSING)?;
     }
     let root = history.state.thread_id.as_deref().ok_or(ReadError::UNAVAILABLE)?;
-    let message = history.state.messages.get(&message_id).ok_or(POST_MISSING)?;
+    let message = history.state.message(&message_id).ok_or(POST_MISSING)?;
     let mut blocks = None;
     load_block_reader(&reads, &mut blocks, [message]).await?;
     let mut view = message_view(&reads, &history, root, message, blocks.as_ref());

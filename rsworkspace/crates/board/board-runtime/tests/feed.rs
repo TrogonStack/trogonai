@@ -259,7 +259,7 @@ async fn exercise_feed() {
     let reply_filter = EventFilter {
         channel: Some(ChannelPattern::Subtree("dev".parse().unwrap())),
         mention: Some("worker".into()),
-        labels: Labels::from([("project".into(), "board".into())]),
+        labels: BTreeMap::from([("project".into(), "board".into())]),
         author: Some("ada".into()),
         text: Some("erase-this".into()),
         ..filter.clone()
@@ -304,9 +304,9 @@ async fn exercise_feed() {
         let FeedPayload::Thread(event) = item.event else {
             panic!("expected thread")
         };
-        assert!(event.message.is_deleted());
-        assert!(event.message.mentions.is_empty());
-        assert!(event.receipt.is_none());
+        assert!(event.message().is_some_and(|message| message.is_deleted()));
+        assert!(event.message().is_some_and(|message| message.mentions.is_empty()));
+        assert!(event.receipt().is_none());
     }
     board(
         &store,
@@ -332,3 +332,5 @@ async fn exercise_feed() {
             .is_none()
     );
 }
+use std::collections::BTreeMap;
+

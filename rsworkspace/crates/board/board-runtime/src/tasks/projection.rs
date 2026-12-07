@@ -1,16 +1,16 @@
-use board_domain::task::TaskEvent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{kv, stream::RawMessageErrorKind};
 use board_domain::{
-    task::{ReadyCandidate, Task, TaskCommand, TaskError, TaskStatus, claim_candidates},
-    thread::{Labels, ThreadChange, ThreadEvent},
+    task::{ReadyCandidate, Task, TaskCommand, TaskError, TaskStatusCase, claim_candidates},
+    thread::{Labels, ThreadEvent},
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
+use trogonai_proto::board::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
 
 use super::{
     Candidate, ClaimNext, TaskQueue, channel_key, clock_ms,
@@ -31,9 +31,16 @@ struct TaskRow {
     locked: bool,
     revision: u64,
     task: Task,
-    labels: Labels,
+    labels: BTreeMap<String, String>,
     ready_since: Option<u64>,
     expiry: Option<(u64, u64)>,
+}
+
+fn labels_map(labels: &Labels) -> BTreeMap<String, String> {
+    labels
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 fn row_key(board: &str, id: &str) -> String {
@@ -93,11 +100,14 @@ impl TaskQueue<'_> {
         Ok(self
             .row(board, id)
             .await?
-            .is_some_and(|r| r.task.status() == &TaskStatus::Completed))
+            .is_some_and(|r| r.task.status().is_completed()))
     }
     async fn project_root(&self, board: &str, event: &ThreadEvent, seq: u64) -> Result<()> {
         let id = &event.thread_id;
-        if event.message.id != *id {
+        let Some(message) = event.message() else {
+            return Ok(());
+        };
+        if message.id != *id {
             return Ok(());
         }
         let key = row_key(board, id);
@@ -107,26 +117,25 @@ impl TaskQueue<'_> {
             return Ok(());
         }
         let previous = previous.and_then(|r| r.value);
-        if previous.is_none() && event.task.is_none() {
+        if previous.is_none() && event.task().is_none() {
             return Ok(());
         }
         let old = previous.as_ref();
-        let task = if event.message.is_deleted() {
+        let task = if message.is_deleted() {
             None
         } else {
-            event.task.as_ref().or_else(|| old.map(|r| &r.task))
+            event.task().or_else(|| old.map(|r| &r.task))
         };
         let since = task
-            .filter(|t| t.status() == &TaskStatus::Ready)
+            .filter(|t| t.status().is_ready())
             .map(|_| old.and_then(|r| r.ready_since).unwrap_or(seq));
         let old_since = old.and_then(|r| r.ready_since);
         let old_expiry = old.and_then(|r| r.expiry);
-        let expiry = task.and_then(|t| match t.status() {
-            TaskStatus::Claimed { lease } => Some(
-                old_expiry
-                    .filter(|v| v.0 == lease.expires_at_ms)
-                    .unwrap_or((lease.expires_at_ms, seq)),
-            ),
+        let expiry = task.and_then(|t| match t.status().case() {
+            Some(TaskStatusCase::Claimed(claimed)) => {
+                let expires = claimed.lease.as_option().map_or(0, |lease| lease.expires_at_ms);
+                Some(old_expiry.filter(|v| v.0 == expires).unwrap_or((expires, seq)))
+            }
             _ => None,
         });
         let ready = self.ready_index(board, &event.channel);
@@ -147,13 +156,16 @@ impl TaskQueue<'_> {
                 timers.update(&expiry_path(key), Some(id), Version(seq, 1)).await?;
             }
         }
-        let empty = BTreeSet::new();
-        let before = old.map_or(&empty, |r| r.task.needs());
-        let after = task.map_or(&empty, Task::needs);
-        for need in before.difference(after) {
+        let before: BTreeSet<&str> = old
+            .map(|row| row.task.needs().iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let after: BTreeSet<&str> = task
+            .map(|task| task.needs().iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        for need in before.difference(&after) {
             put(&self.needs, &edge_key(board, need, id), seq, false).await?;
         }
-        for need in after.difference(before) {
+        for need in after.difference(&before) {
             put(&self.needs, &edge_key(board, need, id), seq, true).await?;
         }
         if old_since.is_some() || since.is_some() {
@@ -165,16 +177,20 @@ impl TaskQueue<'_> {
             )
             .await?;
         }
-        let locked = match &event.change {
-            ThreadChange::Collaboration(board_domain::conversation::ConversationAction::Lock { .. }) => true,
-            ThreadChange::Collaboration(board_domain::conversation::ConversationAction::Unlock) => false,
+        let locked = match event
+            .change()
+            .and_then(|change| change.collaboration_action())
+            .and_then(|action| action.action.as_ref())
+        {
+            Some(ConversationActionCase::Lock(_)) => true,
+            Some(ConversationActionCase::Unlock(_)) => false,
             _ => old.is_some_and(|r| r.locked),
         };
         let row = task.map(|t| TaskRow {
             locked,
             task: t.clone(),
-            revision: event.message.revision,
-            labels: event.root_labels.clone(),
+            revision: message.revision,
+            labels: event.root_labels().map(labels_map).unwrap_or_default(),
             ready_since: since,
             expiry,
         });
@@ -221,7 +237,7 @@ impl TaskQueue<'_> {
                                 .await?;
                         }
                     } else if owner == board && kind != "issue.transfer_fence" {
-                        let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
+                        let event = <ThreadEvent as EventDecode>::decode(EventData::new(kind, &raw.payload))?
                             .into_decoded()
                             .context("invalid thread event")?;
                         ensure!(event.thread_id == id, "wrong task event id");
@@ -255,11 +271,11 @@ impl TaskQueue<'_> {
         let Some(row) = self.row(board, id).await? else {
             return Ok(());
         };
-        if !row.task.needs().contains(dependency) {
+        if !row.task.needs().iter().any(|need| need == dependency) {
             return Ok(());
         }
         let completed = self.completed_row(board, dependency).await?;
-        if row.task.completed_needs().contains(dependency) != completed {
+        if row.task.completed_needs().iter().any(|need| need == dependency) != completed {
             self.react(
                 board,
                 id,
@@ -275,32 +291,42 @@ impl TaskQueue<'_> {
     }
     async fn reconcile_event(&self, board: &str, event: &ThreadEvent) -> Result<()> {
         let id = &event.thread_id;
-        if event.message.id != *id {
+        if event.message().is_none_or(|message| message.id != *id) {
             return Ok(());
         }
         let now = clock_ms()?;
-        if matches!(
-            event.change,
-            ThreadChange::Deleted
-                | ThreadChange::Task(
-                    TaskEvent::Completed | TaskEvent::Failed { .. } | TaskEvent::Canceled | TaskEvent::Assigned { .. }
+        let change = event.change().and_then(|change| change.case());
+        let task_event = event
+            .change()
+            .and_then(|change| change.task_event())
+            .and_then(|event| event.case());
+        if matches!(change, Some(ThreadChangeCase::Deleted(_)))
+            || matches!(
+                task_event,
+                Some(
+                    TaskEventCase::Completed(_)
+                        | TaskEventCase::Failed(_)
+                        | TaskEventCase::Canceled(_)
+                        | TaskEventCase::Assigned(_)
                 )
-        ) {
+            )
+        {
             self.store.reconcile_task_work(board, id, &event.actor).await?;
         }
-        if matches!(
-            event.change,
-            ThreadChange::TaskCreated | ThreadChange::Task(TaskEvent::NeedsChanged { .. })
-        ) && let Some(row) = self.row(board, id).await?
+        if (matches!(change, Some(ThreadChangeCase::TaskCreated(_)))
+            || matches!(task_event, Some(TaskEventCase::NeedsChanged(_))))
+            && let Some(row) = self.row(board, id).await?
         {
             for need in row.task.needs() {
                 self.reconcile_one(board, id, need, now).await?;
             }
         }
-        if !matches!(
-            event.change,
-            ThreadChange::Deleted | ThreadChange::Task(TaskEvent::Completed | TaskEvent::Reopened)
-        ) {
+        if !(matches!(change, Some(ThreadChangeCase::Deleted(_)))
+            || matches!(
+                task_event,
+                Some(TaskEventCase::Completed(_) | TaskEventCase::Reopened(_))
+            ))
+        {
             return Ok(());
         }
         let prefix = format!("v2.edge.{board}.{id}.");
@@ -334,7 +360,8 @@ impl TaskQueue<'_> {
                 let Some(row) = self.row(board, &id).await? else {
                     continue;
                 };
-                if let TaskStatus::Claimed { lease } = row.task.status()
+                if let Some(TaskStatusCase::Claimed(claimed)) = row.task.status().case()
+                    && let Some(lease) = claimed.lease.as_option()
                     && lease.expires_at_ms <= now
                 {
                     self.react(board, &id, TaskCommand::Expire { epoch: lease.epoch }, now)
@@ -363,7 +390,7 @@ impl TaskQueue<'_> {
             }
             if seen.insert(need.clone()) {
                 let row = self.row(board, &need).await?.ok_or(TaskError::InvalidDependencies)?;
-                if reject_canceled_prerequisites && needs.contains(&need) && row.task.status() == &TaskStatus::Canceled
+                if reject_canceled_prerequisites && needs.contains(&need) && row.task.status().is_canceled()
                 {
                     return Err(TaskError::InvalidDependencies.into());
                 }

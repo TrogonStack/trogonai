@@ -1,7 +1,7 @@
 use super::*;
 use board_domain::{
     board::Principal,
-    task::{Task, TaskCommand, TaskStatus, WorkDisposition},
+    task::{Task, TaskCommand, TaskStatusCase, WorkDisposition},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,8 +126,7 @@ impl Store {
             ensure!(can_edit(&grants, caller, issue), AccessError::Denied);
             let thread = self.read_thread(board, caller, request.task_id).await?;
             let task = thread
-                .task
-                .as_ref()
+                .task()
                 .ok_or(IssueError::Invalid("work link requires a task"))?;
             ensure!(thread.root().is_some_and(|r| !r.is_deleted()), IssueError::Missing);
             if let Some(link) = book.work.get(request.task_id).and_then(|links| links.get(&issue.id)) {
@@ -144,8 +143,12 @@ impl Store {
             );
             ensure!(
                 !matches!(
-                    task.status(),
-                    TaskStatus::Completed | TaskStatus::Failed { .. } | TaskStatus::Canceled
+                    task.status().case(),
+                    Some(
+                        TaskStatusCase::Completed(_)
+                            | TaskStatusCase::Failed(_)
+                            | TaskStatusCase::Canceled(_)
+                    )
                 ),
                 IssueError::Invalid("cannot link terminal work")
             );
@@ -160,7 +163,7 @@ impl Store {
                 IssueError::Invalid("task assignee identity changed")
             );
             let principal = target.access.principal;
-            if matches!(task.status(), TaskStatus::Claimed { .. }) {
+            if task.status().is_claimed() {
                 ensure!(
                     task.lease_is_workload == Some(matches!(principal, Principal::Workload(_))),
                     IssueError::Invalid("current claim does not match the linked principal")
@@ -175,7 +178,7 @@ impl Store {
                     IssueError::Invalid("task already linked with another role or assignee")
                 );
             }
-            if self.thread_state(board, &issue.id).await?.conversation.locked {
+            if self.thread_state(board, &issue.id).await?.conversation().locked {
                 ensure!(
                     grants
                         .resolve(&caller.access, &issue.data.channel)
@@ -245,7 +248,7 @@ impl Store {
                 rights.contains(&Permission::Read) && rights.contains(&Permission::Post),
                 AccessError::Denied
             );
-            if self.thread_state(board, &issue.id).await?.conversation.locked {
+            if self.thread_state(board, &issue.id).await?.conversation().locked {
                 ensure!(rights.contains(&Permission::Manage), AccessError::Denied);
             }
             ensure!(
@@ -304,7 +307,7 @@ impl Store {
                 return Ok(());
             };
             let thread = self.thread_state(board, task_id).await?;
-            let task = thread.task.as_ref().ok_or(IssueError::Missing)?;
+            let task = thread.task().ok_or(IssueError::Missing)?;
             let Some((state, resolver, epoch)) =
                 outcome(task, link, thread.root().is_none_or(|root| root.is_deleted()), actor)
             else {
@@ -349,27 +352,27 @@ fn outcome(task: &Task, link: &LinkedWork, deleted: bool, actor: &str) -> Option
     if deleted || task.assignee() != Some(link.assignee_actor.as_str()) {
         return Some((WorkState::Superseded, actor.into(), None));
     }
-    let state = match task.status() {
-        TaskStatus::Failed { .. } => WorkState::Failed,
-        TaskStatus::Canceled => WorkState::Canceled,
-        TaskStatus::Completed => {
-            let proof = task.completion.as_ref()?;
+    let state = match task.status().case()? {
+        TaskStatusCase::Failed(_) => WorkState::Failed,
+        TaskStatusCase::Canceled(_) => WorkState::Canceled,
+        TaskStatusCase::Completed(_) => {
+            let proof = task.completion.as_option()?;
             if proof.actor != link.assignee_actor
                 || proof.workload != matches!(link.assignee, Principal::Workload(_))
                 || proof.epoch != task.attempts()
             {
                 return None;
             }
-            let state = match (link.kind, proof.disposition) {
-                (WorkKind::Execution, WorkDisposition::ExecutionCompleted) => WorkState::Completed,
-                (WorkKind::Review, WorkDisposition::ReviewAccepted) => WorkState::Accepted,
-                (WorkKind::Review, WorkDisposition::ReviewClosed) => WorkState::Closed,
+            let state = match (link.kind, proof.disposition.as_known()) {
+                (WorkKind::Execution, Some(WorkDisposition::ExecutionCompleted)) => WorkState::Completed,
+                (WorkKind::Review, Some(WorkDisposition::ReviewAccepted)) => WorkState::Accepted,
+                (WorkKind::Review, Some(WorkDisposition::ReviewClosed)) => WorkState::Closed,
                 _ => return None,
             };
             return Some((state, proof.actor.clone(), Some(proof.epoch)));
         }
         _ => return None,
     };
-    let who = task.completion.as_ref().map_or(actor, |proof| proof.actor.as_str());
+    let who = task.completion.as_option().map_or(actor, |proof| proof.actor.as_str());
     Some((state, who.into(), None))
 }
