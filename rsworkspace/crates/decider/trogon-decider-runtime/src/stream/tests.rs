@@ -55,3 +55,12 @@ fn write_precondition_from_observed_position_matches_stream_state() {
     );
     assert_eq!(StreamWritePrecondition::from(None), StreamWritePrecondition::NoStream);
 }
+
+#[test]
+fn store_head_from_optional_position_uses_zero_for_empty_store() {
+    let position = StreamPosition::try_new(9).unwrap();
+
+    assert_eq!(StoreHead::from(Some(position)), StoreHead::new(9));
+    assert_eq!(StoreHead::from(None), StoreHead::new(0));
+    assert_eq!(StoreHead::new(9).get(), 9);
+}
