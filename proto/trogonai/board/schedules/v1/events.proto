@@ -1,0 +1,43 @@
+edition = "2024";
+
+package trogonai.board.schedules.v1;
+
+import "trogonai/board/board/v1/values.proto";
+import "trogonai/board/schedules/v1/values.proto";
+
+// ScheduleEvent is the Board schedule aggregate's persisted event stream.
+message ScheduleEvent {
+  oneof event {
+    Created created = 1;
+    Started started = 2;
+    Delivered delivered = 3;
+    Canceled canceled = 4;
+    VercelCanceled vercel_canceled = 5;
+    AccessRevoked access_revoked = 6;
+  }
+}
+
+message Created {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.ChannelPath channel = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Owner owner = 3 [features.field_presence = LEGACY_REQUIRED];
+  ScheduleSpec spec = 4 [features.field_presence = LEGACY_REQUIRED];
+  VercelSchedule vercel = 5;
+}
+
+message Started {
+  uint64 due_at_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Delivered {
+  uint64 due_at_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+  string message_id = 2;
+}
+
+message Canceled {}
+
+message VercelCanceled {
+  ScheduleCancellation cancellation = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message AccessRevoked {}
