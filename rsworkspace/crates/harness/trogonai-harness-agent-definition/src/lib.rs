@@ -7,8 +7,8 @@
 mod constants;
 
 pub use constants::{
-    IDENTITY_SECTION, INTERACTION_SECTION, SAFETY_SECTION, SOURCE_ROUTING_SECTION, TOOLS_AND_VERIFICATION_SECTION,
-    TURN_GUIDANCE, WORKSPACE_SECTION,
+    IDENTITY_SECTION, INTERACTION_SECTION, MAX_DEFINITION_NAME_BYTES, SAFETY_SECTION, SOURCE_ROUTING_SECTION,
+    TOOLS_AND_VERIFICATION_SECTION, TURN_GUIDANCE, WORKSPACE_SECTION,
 };
 
 /// A named part of the agent definition.
@@ -85,6 +85,18 @@ impl DefinitionPart {
     pub const fn is_system_prompt_section(self) -> bool {
         !matches!(self, Self::TurnGuidance)
     }
+}
+
+/// Whether `name` has the shape the `definitions` interface requires of a
+/// part name: 1 to [`MAX_DEFINITION_NAME_BYTES`] bytes of lowercase ASCII
+/// letters, digits, and dashes.
+#[must_use]
+pub fn is_definition_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_DEFINITION_NAME_BYTES
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// The shipped text of the part called `name`, or `None` for a name that is

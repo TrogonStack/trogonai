@@ -1,5 +1,8 @@
 //! The text of the agent definition the harness ships.
 
+/// The longest part name the `definitions` interface accepts.
+pub const MAX_DEFINITION_NAME_BYTES: usize = 64;
+
 /// The agent identity and permitted workspace access.
 pub const IDENTITY_SECTION: &str = "\
 # Identity and context

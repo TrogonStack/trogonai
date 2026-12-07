@@ -14973,6 +14973,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "trogon-std",
+ "trogonai-harness-agent-definition",
  "trogonai-harness-contracts",
  "trogonai-harness-gateway",
  "trogonai-harness-host",
