@@ -15,6 +15,8 @@ mod ledger;
 mod lifecycle;
 mod protocol;
 mod server;
+mod shim;
+mod sizing;
 
 #[derive(Parser)]
 #[command(about = "One CPU and memory budget for every agent run on this host")]
@@ -74,11 +76,15 @@ enum Cmd {
         force: bool,
     },
     /// Wait for budget, then run a command with it.
+    ///
+    /// Without --cpu or --mem-mb the command's kind picks them: a build or test with
+    /// no Cargo target dir yet asks for 8 CPUs and 3000 MB, one over an existing
+    /// target dir 2 CPUs and 1000 MB, anything else 1 CPU and 500 MB.
     Run {
-        #[arg(long, default_value_t = 1)]
-        cpu: u32,
-        #[arg(long, default_value_t = 0)]
-        mem_mb: u64,
+        #[arg(long)]
+        cpu: Option<u32>,
+        #[arg(long)]
+        mem_mb: Option<u64>,
         /// Work key: refuse to start while another run holds it.
         #[arg(long)]
         key: Option<String>,
@@ -132,6 +138,10 @@ fn main() -> anyhow::Result<()> {
     // Read and restore the mask before starting any runtime threads.
     let mask = unsafe { libc::umask(0o077) };
     unsafe { libc::umask(mask) };
+    if let Some(name) = shim::invoked_as() {
+        let socket = std::env::var_os("HOSTBUDGET_SOCKET").map_or_else(default_socket, PathBuf::from);
+        std::process::exit(shim::run(&name, &socket, mask)?);
+    }
     cli(mask)
 }
 
@@ -181,10 +191,12 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             argv,
         } => {
             let cwd = std::env::current_dir()?;
-            let label = label.unwrap_or_else(|| argv.join(" "));
+            let size = sizing::size(&argv, &cwd, host::cpu_count());
+            let label = label.unwrap_or_else(|| format!("{} {}", size.kind.name(), argv.join(" ")));
             let req = ledger::Request {
-                cpu,
-                mem_mb,
+                cpu: cpu.unwrap_or(size.cpu),
+                mem_mb: mem_mb.unwrap_or(size.mem_mb),
+                fit: cpu.is_none(),
                 key,
                 cwd,
                 label,

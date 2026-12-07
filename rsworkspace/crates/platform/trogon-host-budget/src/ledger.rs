@@ -21,6 +21,10 @@ pub struct Request {
     pub key: Option<String>,
     pub cwd: PathBuf,
     pub label: String,
+    /// The CPU is a default, not a demand: cut it to what the lane that takes the
+    /// request holds instead of refusing it.
+    #[serde(default)]
+    pub fit: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -125,6 +129,14 @@ impl Ledger {
     /// Queues `req`; the caller runs [`Ledger::pump`] to grant it, so there is one grant path.
     pub fn submit(&mut self, mut req: Request) -> Admit {
         req.cpu = req.cpu.max(1);
+        // Each pass lowers the CPU, so this ends at a lane the request fits.
+        while req.fit {
+            let lane = &self.lanes[self.lane_of(&req)];
+            if lane.cost(req.cpu) <= lane.size {
+                break;
+            }
+            req.cpu = lane.size;
+        }
         let lane = &self.lanes[self.lane_of(&req)];
         if lane.cost(req.cpu) > lane.size {
             return Admit::Refused(format!(
@@ -215,6 +227,7 @@ mod tests {
             key: None,
             cwd: "/w".into(),
             label: "t".into(),
+            fit: false,
         }
     }
 
@@ -376,6 +389,21 @@ mod tests {
         let mut l = slots(4, 1000, 0);
         assert!(matches!(l.submit(req(5, 0)), Admit::Refused(_)));
         assert!(matches!(l.submit(req(1, 1001)), Admit::Refused(_)));
+    }
+
+    #[test]
+    fn a_default_size_fits_the_lane_that_takes_it() {
+        // 8 cpu routes to `big`, which holds 4; 4 still routes there and fits.
+        let lanes = vec![
+            lane("wide=slots:16,min-cpu=2"),
+            lane("big=slots:4,min-cpu=4"),
+            lane("small=pool:4"),
+        ];
+        let mut l = Ledger::new(lanes, 1000, 0).unwrap();
+        assert!(matches!(l.submit(req(8, 0)), Admit::Refused(_)), "a demand is refused");
+        let fit = Request { fit: true, ..req(8, 0) };
+        assert!(admit(&mut l, fit, ANY));
+        assert_eq!(l.leases().map(|(_, r)| r.cpu).collect::<Vec<_>>(), [4]);
     }
 
     #[test]

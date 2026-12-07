@@ -499,6 +499,7 @@ mod tests {
                 key: Some(key.into()),
                 cwd: std::env::current_dir().unwrap(),
                 label: key.into(),
+                fit: false,
             }),
         )
         .await
@@ -565,6 +566,7 @@ mod tests {
             key: None,
             cwd: "/w".into(),
             label: "build".into(),
+            fit: false,
         }) else {
             panic!()
         };
@@ -592,6 +594,7 @@ mod tests {
                 key: None,
                 cwd: "/w".into(),
                 label: "stuck".into(),
+                fit: false,
             }) else {
                 panic!()
             };

@@ -15,6 +15,7 @@ $hb serve --reserve-mb 2048 &                           # big work on slots, sma
 $hb serve --cpu 16 --lane all=slots &                    # or: reserved slots for everything
 $hb serve --lane big=slots,min-cpu=4,max=2 --lane small=pool:4 &   # or: your own lanes
 $hb run --cpu 8 --mem-mb 3000 --key pr-2049 -- cargo nextest run
+$hb run -- cargo clippy -p trogon-host-budget             # sizes from the command's kind
 $hb status
 $hb release --force 7                                   # a lease kept after uncertain cleanup
 $hb gc --root ~/work --max-total-gb 200
@@ -42,6 +43,44 @@ The default is the ADR's split, `--lane big=slots,min-cpu=4 --lane small=pool:4`
 leases asking for 4 or more CPUs reserve `--cpu` slots, and smaller leases share a
 4-token pool on top. Small work can run up to the pool size beyond the host's CPU
 count.
+
+## Sizes by command kind
+
+`run` without `--cpu` or `--mem-mb` sizes the lease from the command, using the
+numbers the benchmark declared:
+
+| Kind | Commands | CPU | Memory |
+| --- | --- | --- | --- |
+| cold | a build or test (`cargo build/check/clippy/test/nextest/…`, `bazel build/test/run/coverage`, `make`, `ninja`) with no Cargo target dir yet | 8 | 3000 MB |
+| rebuild | a Cargo build or test over an existing target dir (`--target-dir`, `CARGO_TARGET_DIR`, else the nearest `target/` up to the checkout root) | 2 | 1000 MB |
+| light | anything else | 1 | 500 MB |
+
+An explicit `-j N` or `--jobs N` sets the CPU. The daemon cuts a default CPU to the
+size of the lane that takes it, where an explicit `--cpu` too big for its lane is
+refused. With the default lanes a rebuild shares the small
+pool, so an edit-and-check loop does not wait behind cold builds. The kind starts the
+lease's label, so the lease log shows how each was sized.
+
+## Agent sessions: the shim
+
+Linked under a build tool's name, the binary stands in for it:
+
+```sh
+mkdir -p ~/.local/host-budget/bin
+for tool in cargo bazel bazelisk make gmake ninja; do
+  ln -sf "$(command -v trogon-host-budget)" ~/.local/host-budget/bin/$tool
+done
+export PATH=~/.local/host-budget/bin:$PATH   # first on the agent session's PATH
+```
+
+A build or test waits for a lease sized by its kind and runs the next program of
+that name on `PATH`. Everything else runs that program at once. A command inside a
+lease (`HOSTBUDGET_LEASE` set, such as a build script calling `cargo`) runs
+directly, so it never waits on budget its own lease holds. With no daemon on the
+socket (`HOSTBUDGET_SOCKET`, else the default), the shim prints one line and runs
+the command unmanaged. Tools that put their own directories ahead of the shims on
+`PATH` (`mise exec`, for one) bypass it; call `trogon-host-budget run` there
+instead.
 
 ## Memory
 

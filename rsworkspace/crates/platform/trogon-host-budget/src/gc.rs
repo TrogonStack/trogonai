@@ -27,8 +27,12 @@ const SKIP: &[&str] = &[".git", "node_modules", ".jj"];
 
 /// A dir is a Cargo target dir only if Cargo marked it; a folder that is merely named `target` is left alone.
 fn is_cargo_target(dir: &Path) -> bool {
-    dir.file_name().is_some_and(|n| n == "target")
-        && (dir.join("CACHEDIR.TAG").is_file() || dir.join(".rustc_info.json").is_file())
+    dir.file_name().is_some_and(|n| n == "target") && holds_cargo_build(dir)
+}
+
+/// Whether Cargo has built into `dir`, whatever it is named.
+pub fn holds_cargo_build(dir: &Path) -> bool {
+    dir.join("CACHEDIR.TAG").is_file() || dir.join(".rustc_info.json").is_file()
 }
 
 pub fn find_targets(root: &Path, max_depth: usize) -> Vec<PathBuf> {

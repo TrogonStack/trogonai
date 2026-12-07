@@ -466,3 +466,82 @@ fn leases_still_start_after_the_daemon_binary_is_deleted() {
     let status = d.run(&["--cpu", "1"], &["true"]).wait().unwrap();
     assert!(status.success(), "lease after deletion: {status}");
 }
+
+/// A stand-in build tool named `make` that prints the lease it runs under.
+fn fake_make(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).unwrap();
+    let make = dir.join("make");
+    std::fs::write(
+        &make,
+        "#!/bin/sh\necho \"lease=$HOSTBUDGET_LEASE cpu=$HOSTBUDGET_CPU\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&make, std::fs::Permissions::from_mode(0o755)).unwrap();
+    make
+}
+
+#[test]
+fn a_run_without_sizes_takes_its_kind_default_within_the_daemon() {
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "4"]);
+    let make = fake_make(&d.dir.path().join("real"));
+    // A cold build asks for 8 CPUs, held to the daemon's 4; other work asks for 1.
+    let build = d.cmd().args(["run", "--"]).arg(&make).output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&build.stdout).ends_with(" cpu=4\n"),
+        "{build:?}"
+    );
+    let light = d
+        .cmd()
+        .args(["run", "--", "sh", "-c", "echo $HOSTBUDGET_CPU"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&light.stdout), "1\n");
+    let labels: Vec<String> = d
+        .log()
+        .iter()
+        .map(|l| l["label"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(labels[0].starts_with("cold "), "{labels:?}");
+    assert!(labels[1].starts_with("light "), "{labels:?}");
+}
+
+#[test]
+fn the_shim_leases_builds_and_steps_aside_otherwise() {
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "4"]);
+    let shims = d.dir.path().join("shims");
+    let real = d.dir.path().join("real");
+    std::fs::create_dir(&shims).unwrap();
+    std::os::unix::fs::symlink(bin(), shims.join("make")).unwrap();
+    fake_make(&real);
+    let path = format!("{}:{}:/usr/bin:/bin", shims.display(), real.display());
+    let make = |socket: &Path, lease: Option<&str>| {
+        let mut c = Command::new(shims.join("make"));
+        c.env("PATH", &path)
+            .env("HOSTBUDGET_SOCKET", socket)
+            .env_remove("HOSTBUDGET_LEASE");
+        if let Some(lease) = lease {
+            c.env("HOSTBUDGET_LEASE", lease);
+        }
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+
+    let (out, _) = make(&d.sock(), None);
+    let lease = out.strip_prefix("lease=").and_then(|r| r.split(' ').next());
+    assert!(lease.is_some_and(|id| id.parse::<u64>().is_ok()), "managed: {out}");
+    assert!(out.ends_with(" cpu=4\n"), "managed: {out}");
+
+    let (out, _) = make(&d.sock(), Some("41"));
+    assert_eq!(out, "lease=41 cpu=\n", "a command inside a lease runs directly");
+
+    let (out, err) = make(&d.dir.path().join("nobody"), None);
+    assert_eq!(out, "lease= cpu=\n");
+    assert!(err.contains("unmanaged"), "{err}");
+
+    assert_eq!(d.log().len(), 1, "only the managed run took a lease");
+}
