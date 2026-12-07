@@ -1,0 +1,187 @@
+{
+  "templates": {
+    "provision": {
+      "type": "trogonai.secrets.broker.material.v1alpha1.ProvisionStaticConnectionIntent",
+      "payload": {
+        "parent": {
+          "projectId": {
+            "value": "custody"
+          }
+        },
+        "mutation": {
+          "requestId": {
+            "value": "00000000-0000-4000-8000-000000000001"
+          },
+          "issuedAt": "2030-01-01T00:00:00Z"
+        },
+        "connectorRelease": {
+          "resourceParent": {
+            "connectorId": {
+              "value": "example"
+            }
+          },
+          "releaseId": {
+            "value": "one"
+          },
+          "definitionDigest": {
+            "algorithm": "sha256",
+            "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          }
+        },
+        "kind": "STATIC_CREDENTIAL_KIND_API_KEY"
+      }
+    },
+    "reservation": {
+      "type": "trogonai.secrets.broker.material.v1alpha1.StaticCandidateReservation",
+      "payload": {
+        "tenantId": {
+          "value": "example"
+        },
+        "operatorId": {
+          "value": "operator"
+        },
+        "connection": {
+          "resourceParent": {
+            "projectId": {
+              "value": "custody"
+            }
+          },
+          "connectionId": {
+            "value": "example"
+          }
+        },
+        "candidate": {
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "replace": {
+          "resource": {
+            "resourceParent": {
+              "projectId": {
+                "value": "custody"
+              }
+            },
+            "connectionId": {
+              "value": "example"
+            }
+          },
+          "mutation": {
+            "requestId": {
+              "value": "00000000-0000-4000-8000-000000000002"
+            },
+            "issuedAt": "2030-01-01T00:00:00Z",
+            "expectedRevision": "4"
+          }
+        }
+      }
+    },
+    "inner": {
+      "type": "trogonai.secrets.broker.material.v1alpha1.StaticCredentialSubmission",
+      "payload": {
+        "tenantId": {
+          "value": "example"
+        },
+        "operatorId": {
+          "value": "operator"
+        },
+        "provision": {
+          "parent": {
+            "projectId": {
+              "value": "custody"
+            }
+          },
+          "mutation": {
+            "requestId": {
+              "value": "00000000-0000-4000-8000-000000000001"
+            },
+            "issuedAt": "2030-01-01T00:00:00Z"
+          },
+          "connectorRelease": {
+            "resourceParent": {
+              "connectorId": {
+                "value": "example"
+              }
+            },
+            "releaseId": {
+              "value": "one"
+            },
+            "definitionDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            }
+          },
+          "kind": "STATIC_CREDENTIAL_KIND_API_KEY"
+        },
+        "apiKey": "AA=="
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "static provisioning chooses a reviewed release",
+      "template": "provision"
+    },
+    {
+      "name": "a new static connection cannot overwrite a revision",
+      "template": "provision",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/mutation/expectedRevision",
+          "value": "4"
+        }
+      ],
+      "violations": [
+        "a new static connection has no observed revision"
+      ]
+    },
+    {
+      "name": "a static replacement reserves a fresh candidate for its specific connection",
+      "template": "reservation"
+    },
+    {
+      "name": "a replacement needs the observed revision",
+      "template": "reservation",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/replace/mutation/expectedRevision"
+        }
+      ],
+      "violations": [
+        "replacement requires the observed Connection revision"
+      ]
+    },
+    {
+      "name": "a candidate cannot move to a different custody project",
+      "template": "reservation",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/connection/resourceParent/projectId/value",
+          "value": "different"
+        }
+      ],
+      "violations": [
+        "the candidate must belong to the provisioned project or exact replacement connection"
+      ]
+    },
+    {
+      "name": "sealed input requires the expected credential variant",
+      "template": "inner",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/provision/kind",
+          "value": "STATIC_CREDENTIAL_KIND_BASIC"
+        }
+      ],
+      "violations": [
+        "the supplied material must match the selected static method"
+      ]
+    },
+    {
+      "name": "static method and supplied material agree",
+      "template": "inner"
+    }
+  ]
+}

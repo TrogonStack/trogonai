@@ -17,7 +17,7 @@ libc = "0.2"
 mimalloc = { version = "0.1", optional = true, default-features = false }
 serde = { version = "=1.0.229", features = ["derive"] }
 # Same features as rsworkspace: object maps are IndexMap.
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 tikv-jemallocator = { version = "0.6", optional = true }
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "sync"] }
 

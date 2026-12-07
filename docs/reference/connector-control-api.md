@@ -52,7 +52,8 @@ name, following [ADR#0016](../adr/0016-protobuf-rpc-over-nats-micro-binding.md).
 
 | Method | Caller input | Service behavior |
 | --- | --- | --- |
-| `StartConnect` | Custody parent, immutable release pin, owner, OAuth or MCP target, optional scopes and mutation id | Allocate stable ids, reserve Pending Connection, open custody capsule and commit `BeginAuthorization`; return consent status and the first transient redirect |
+| `StartConnect` | Custody parent, immutable release pin, owner, OAuth, own-grant exchange or MCP target, optional scopes and mutation id | Allocate stable ids, reserve Pending Connection, open custody capsule and commit `BeginAuthorization`; return consent status and the first transient redirect |
+| `ProvisionGrantConnection` | Mutation and a create or requalify target | For a machine, linked-user or federated-user grant, verify the approved requester, source and provider account before activation. Return a receipt. Requalification pins the existing Connection revision and authorization generation. |
 | `Reconnect` | Connection name, observed revision, expected authorization generation and additional scopes | Keep Connection id, owner, app, release and account identity; create a fresh attempt pinned to the current configuration and generation |
 | `Disconnect` | Connection name, observed revision and mutation id | Commit `RevokeConnection(DISCONNECT)` for a live Connection or abort a Pending one, then let lifecycle workers reconcile cleanup |
 | `CancelConnect` | Attempt name, observed attempt revision and mutation id | Commit `CancelAuthorization` only before exchange; abort an unactivated fresh target and reconcile its capsule and staged material |
@@ -67,8 +68,10 @@ from the release; requested optional scopes must be an allowed subset. The
 service normalizes scopes once and rejects unrecognized input. A request cannot
 select a different token endpoint, issuer, app secret or credential destination.
 
-ProviderApp selection is custody project first, then platform, with ambiguity
-refused. A project app must share custody. For MCP, the supplied canonical HTTPS
+For ordinary OAuth and MCP, ProviderApp selection checks the custody project
+first, then the platform, and refuses ambiguity. Grant provisioning and
+own-grant consent also accept authorized app pins for the roles in the
+reviewed profile. A project app must share custody. For MCP, the supplied canonical HTTPS
 resource is input to the existing untrusted-discovery sandbox and egress checks,
 not permission to fetch a private address. The service selects the issuer from
 validated pinned metadata and fails if no trusted account identity strategy is
@@ -158,8 +161,30 @@ inapplicable value is JSON `null`, and an inapplicable scope list is `[]`.
 | `target` | Start-only object with `release`, `digestAlgorithm`, `digestValue`, `method`, `resourceUri` and `optionalScopes` |
 | `additionalScopes` | Normalized, unique reconnect scopes sorted by UTF-8 byte order |
 
+For interactive own-grant exchange the method is `ownGrantExchange`. It uses
+the same start projection as OAuth and the verified owner is the represented
+person. For `ProvisionGrantConnection`, use a separate profile
+`connector-control-grant-intent-v1` with the same mutation, parent, request ID
+and issuance-time conventions. Include the create/requalify arm. Creation
+includes owner, method, target release pin, normalized optional scopes and,
+for linked exchange, the complete source Connection name, configuration digest
+and release pin. Requalification includes the existing Connection name, its
+observed revision and its expected authorization generation. Encode absent
+members as null and absent scope lists as empty. Use RFC 8785 and the same
+public name, digest and timestamp encodings as the start projection. Both
+the grant creation projection and the own-grant exchange start target also
+carry `requesterApp` and `actorApp` as full canonical resource names or null.
+These members belong only to the new methods. The service retains the
+resolved requester, actor and source with the committed configuration. This
+service records no browser attempt for noninteractive provisioning.
+
+The separate static-credential ingress uses custody-private material comparison
+and returns the same scoped control receipt. A project owner can query its
+provision or replacement receipt through `GetControlRequest`.
+[Provider access and static onboarding](./credential-broker.md#static-submission-and-replacement)
+
 The target's `release` is its canonical public name; `digestValue` is unpadded
-base64url of the pinned raw digest. `method` is `oauth` or `mcp`, `resourceUri` is
+base64url of the pinned raw digest. `method` is `oauth`, `ownGrantExchange` or `mcp`, `resourceUri` is
 the validated MCP URI or `null`, and `optionalScopes` is the normalized unique
 scope list in UTF-8 byte order. `digestAlgorithm` is the exact validated
 algorithm string. Do not Unicode-normalize opaque ids or add service-generated

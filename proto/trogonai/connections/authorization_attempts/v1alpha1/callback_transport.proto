@@ -1,0 +1,139 @@
+edition = "2024";
+
+package trogonai.connections.authorization_attempts.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/empty.proto";
+import "trogonai/connections/authorization_attempts/v1alpha1/failure.proto";
+import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/secrets/v1alpha1/secret_ref.proto";
+
+// Protected gateway-to-connections OAuth callback handoff (ADR#0094 Decision
+// 7, ADR#0082 Decision 5, ADR#0083). Core NATS request/reply only.
+//
+// The trusted console edge seals one CallbackHandoffRequest to the
+// connections service's registered receiver xkey, authenticated with the
+// edge's registered xkey. The connections service seals one
+// CallbackHandoffReply to that same edge xkey, authenticated with its own
+// receiver xkey. Neither key is selected by the request. The payload carries
+// no principal or tenant authority beyond the verified session the edge
+// places inside the sealed request, and the receiver binds it to the exact
+// tenant of the registered caller before dispatch.
+//
+// The authorization code and signed state remain inside raw_query in memory
+// for one delivery. They are never published to JetStream, logged, captured,
+// or placed in a header.
+message DeliverCallbackRequest {
+  // Ciphertext of one CallbackHandoffRequest, sealed by the registered
+  // gateway edge xkey to the connections service's registered receiver xkey.
+  bytes xkey_sealed_request = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes = {
+      min_len: 1
+      max_len: 32768
+    }
+  ];
+}
+
+message DeliverCallbackResponse {
+  // Ciphertext of one CallbackHandoffReply, sealed by the connections
+  // service's receiver xkey to the registered gateway edge xkey.
+  bytes xkey_sealed_reply = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes = {
+      min_len: 1
+      max_len: 8192
+    }
+  ];
+}
+
+// Ephemeral plaintext inside DeliverCallbackRequest. The edge constructs it
+// only after authenticating the platform session. tenant_account_id and
+// principal_id are the verified session identity, never callback query input
+// or a raw NATS subject/header. The receiver compares tenant_account_id with
+// the exact tenant of the registered caller.
+message CallbackHandoffRequest {
+  string tenant_account_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  string principal_id = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 256
+    }
+  ];
+  // The provider's form-encoded callback query without a leading '?'. It
+  // carries code, state, error and iss, and is parsed only by
+  // CallbackIngress.
+  string raw_query = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 8192
+    }
+  ];
+  // The raw Cookie header. The browser binding cookie is extracted only by
+  // CallbackIngress; it is never read from the query.
+  string cookie_header = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 8192
+    }
+  ];
+}
+
+// Ephemeral plaintext inside DeliverCallbackResponse. Every rejected,
+// malformed, mis-bound, replayed or unavailable callback has the same neutral
+// result, so the HTTP edge can emit one fixed response.
+message CallbackHandoffReply {
+  oneof result {
+    option (buf.validate.oneof).required = true;
+    google.protobuf.Empty neutral = 1;
+    ClaimedCallbackHandoff claimed = 2;
+  }
+}
+
+message ClaimedCallbackHandoff {
+  trogonai.connections.types.v1alpha1.AuthorizationAttemptId attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ConnectionId connection_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 stream_revision = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  oneof outcome {
+    option (buf.validate.oneof).required = true;
+    CallbackExchangeStaged exchange_staged = 4;
+    CallbackFailed failed = 5;
+    google.protobuf.Empty outcome_unknown = 6;
+  }
+}
+
+message CallbackExchangeStaged {
+  trogonai.secrets.v1alpha1.SecretVersionRef staged_bundle_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message CallbackFailed {
+  option (buf.validate.message).cel = {
+    id: "callback_failed.provider_error"
+    message: "a provider error is present exactly for provider error reasons"
+    expression: "(this.reason == 1 || this.reason == 2) == has(this.provider_error)"
+  };
+
+  AuthorizationFailureReason reason = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+  ProviderOauthError provider_error = 2 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+}

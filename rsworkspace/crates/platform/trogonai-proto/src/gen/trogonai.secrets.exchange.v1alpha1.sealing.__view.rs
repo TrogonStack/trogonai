@@ -268,6 +268,9 @@ impl ::serde::Serialize for RequesterXkeyOwnedView {
 #[derive(Clone, Debug, Default)]
 pub struct SealedAccessView<'a> {
     /// Sealed by the secrets service to the requester's ephemeral xkey.
+    /// With an explicit bound profile, the authenticated plaintext is the exact
+    /// TrustedUseAccessDeliveryV1 message, not a raw token. Outer generation and
+    /// expiry must equal the authenticated inner values before use.
     ///
     /// Field 1: `xkey_sealed_value`
     pub xkey_sealed_value: &'a [u8],
@@ -285,6 +288,12 @@ pub struct SealedAccessView<'a> {
     /// Field 3: `valid_until`
     pub valid_until: ::buffa::MessageFieldView<
         ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+    >,
+    /// Historical omission remains readable but has no V1 metadata authority.
+    ///
+    /// Field 4: `delivery_profile`
+    pub delivery_profile: ::core::option::Option<
+        ::buffa::EnumValue<super::super::TrustedAccessDeliveryProfile>,
     >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
@@ -382,6 +391,15 @@ impl<'a> ::buffa::MessageView<'a> for SealedAccessView<'a> {
                     }
                 }
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.delivery_profile = Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(&mut cur)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -413,6 +431,7 @@ impl<'a> ::buffa::MessageView<'a> for SealedAccessView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            delivery_profile: self.delivery_profile,
             ..::core::default::Default::default()
         })
     }
@@ -433,6 +452,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SealedAccessView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.delivery_profile {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -452,6 +474,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SealedAccessView<'a> {
                 buf,
             );
             self.valid_until.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.delivery_profile {
+            ::buffa::types::put_int32_field(4u32, v.to_i32(), buf);
         }
     }
 }
@@ -491,6 +516,9 @@ impl<'__a> ::serde::Serialize for SealedAccessView<'__a> {
             if let ::core::option::Option::Some(__v) = self.valid_until.as_option() {
                 __map.serialize_entry("validUntil", __v)?;
             }
+        }
+        if let ::core::option::Option::Some(ref __v) = self.delivery_profile {
+            __map.serialize_entry("deliveryProfile", __v)?;
         }
         __map.end()
     }
@@ -584,6 +612,9 @@ impl SealedAccessOwnedView {
         self.0.into_bytes()
     }
     /// Sealed by the secrets service to the requester's ephemeral xkey.
+    /// With an explicit bound profile, the authenticated plaintext is the exact
+    /// TrustedUseAccessDeliveryV1 message, not a raw token. Outer generation and
+    /// expiry must equal the authenticated inner values before use.
     ///
     /// Field 1: `xkey_sealed_value`
     #[must_use]
@@ -612,6 +643,17 @@ impl SealedAccessOwnedView {
         ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
     > {
         &self.0.reborrow().valid_until
+    }
+    /// Historical omission remains readable but has no V1 metadata authority.
+    ///
+    /// Field 4: `delivery_profile`
+    #[must_use]
+    pub fn delivery_profile(
+        &self,
+    ) -> ::core::option::Option<
+        ::buffa::EnumValue<super::super::TrustedAccessDeliveryProfile>,
+    > {
+        self.0.reborrow().delivery_profile
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<SealedAccessView<'static>>>

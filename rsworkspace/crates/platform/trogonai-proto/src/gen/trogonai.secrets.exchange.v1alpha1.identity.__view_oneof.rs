@@ -18,6 +18,28 @@ pub mod fingerprint_account_identity_response {
         ),
     }
 }
+pub mod get_account_identity_receipt_response {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, Debug)]
+    pub enum Result<'a> {
+        Receipt(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AccountIdentityReceiptView<'a>,
+            >,
+        ),
+        Absent(
+            ::buffa::alloc::boxed::Box<
+                ::buffa_types::google::protobuf::__buffa::view::EmptyView<'a>,
+            >,
+        ),
+        Failure(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AccountIdentityFailureView<'a>,
+            >,
+        ),
+    }
+}
 pub mod reindex_account_identity_response {
     #[allow(unused_imports)]
     use super::*;
