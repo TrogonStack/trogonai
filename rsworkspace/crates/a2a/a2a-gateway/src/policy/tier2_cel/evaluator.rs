@@ -182,7 +182,8 @@ pub fn tier2_evaluation_context_from_ingress(
     headers: &HeaderMap,
     payload: &[u8],
 ) -> Tier2EvaluationContext {
-    let (params, task_id) = parse_json_rpc_params(payload);
+    let params = json_rpc_params(payload);
+    let task_id = a2a_pack::task_id_from_params(method.as_str(), &params).and_then(|raw| A2aTaskId::new(raw).ok());
     let header_map = headers_to_map(headers);
     Tier2EvaluationContext::new(
         method,
@@ -194,17 +195,11 @@ pub fn tier2_evaluation_context_from_ingress(
     )
 }
 
-fn parse_json_rpc_params(payload: &[u8]) -> (serde_json::Value, Option<A2aTaskId>) {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(payload) else {
-        return (serde_json::Value::Null, None);
-    };
-    let params = value.get("params").cloned().unwrap_or(serde_json::Value::Null);
-    let task_id = params
-        .get("taskId")
-        .or_else(|| params.get("task_id"))
-        .and_then(|v| v.as_str())
-        .and_then(|raw| A2aTaskId::new(raw).ok());
-    (params, task_id)
+fn json_rpc_params(payload: &[u8]) -> serde_json::Value {
+    serde_json::from_slice::<serde_json::Value>(payload)
+        .ok()
+        .and_then(|mut value| value.get_mut("params").map(serde_json::Value::take))
+        .unwrap_or(serde_json::Value::Null)
 }
 
 fn headers_to_map(headers: &HeaderMap) -> BTreeMap<String, String> {
