@@ -5,7 +5,7 @@ use anyhow::Result;
 use board_domain::{
     board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal},
     issue::{FieldValue, IssueChange, IssueError, NewIssue},
-    tenant_definitions::{Assignments, Definition, DefinitionKind, FieldKind, OptionDefinition, Visibility},
+    tenant_definitions::{Assignments, Catalog, Definition, DefinitionKind, FieldKind, OptionDefinition, Visibility},
 };
 use board_runtime::{Store, access::Caller};
 use std::time::Duration;
@@ -14,6 +14,8 @@ use trogon_decider_runtime::{EventData, EventDecode};
 use trogonai_proto::tenants::{state_v1, v1};
 const FIRST: &str = "brd-01jd0000000000000000000001";
 const SECOND: &str = "brd-01jd0000000000000000000002";
+const DEFINITIONS_SUBJECT: &str = "trogonai.board.v1.events.tenant.issue_definitions.catalog";
+const STARTER_INITIALIZED_EVENT: &str = "trogonai.board.tenants.v1.StarterInitialized";
 
 #[tokio::test]
 async fn existing_tenant_keeps_custom_retired_and_deleted_definitions_during_onboarding() -> Result<()> {
@@ -55,6 +57,14 @@ async fn existing_tenant_keeps_custom_retired_and_deleted_definitions_during_onb
     one?;
     two?;
     assert_eq!(stream.get_info().await?.state.last_sequence, before + 4);
+    let raw = stream.get_last_raw_message_by_subject(DEFINITIONS_SUBJECT).await?;
+    assert_eq!(
+        raw.headers
+            .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+            .unwrap()
+            .as_str(),
+        STARTER_INITIALIZED_EVENT
+    );
     let all = store.list_tenant_issue_definitions(&admin, true).await?;
     assert!(
         all.iter()
@@ -82,6 +92,64 @@ async fn existing_tenant_keeps_custom_retired_and_deleted_definitions_during_onb
             .all(|d| !matches!(d.id.as_str(), "priority" | "feature" | "target-date"))
     );
     assert!(after.iter().any(|d| d.name == "Urgency" && d.revision == 2));
+    Ok(())
+}
+
+#[tokio::test]
+async fn initializer_writes_the_marker_when_every_starter_definition_already_exists() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let admin = caller("admin", true);
+
+    for event in Catalog::default().starter_definitions()? {
+        let definition = event.definition.unwrap();
+        let id = definition.id.clone();
+        store
+            .change_tenant_issue_definition(&admin, &id, 0, Some(definition))
+            .await?;
+    }
+
+    let stream = broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
+    let before = stream.get_info().await?.state.last_sequence;
+    store.provision_starter_definitions().await?;
+    assert_eq!(stream.get_info().await?.state.last_sequence, before + 1);
+    let raw = stream.get_last_raw_message_by_subject(DEFINITIONS_SUBJECT).await?;
+    assert_eq!(
+        raw.headers
+            .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+            .unwrap()
+            .as_str(),
+        STARTER_INITIALIZED_EVENT
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_initializers_share_one_marker_on_the_definition_subject() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let mut initializers = Vec::new();
+    for _ in 0..8 {
+        let store = store.clone();
+        initializers.push(tokio::spawn(async move { store.provision_starter_definitions().await }));
+    }
+    for initializer in initializers {
+        initializer.await??;
+    }
+
+    let stream = broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
+    let raw = stream.get_last_raw_message_by_subject(DEFINITIONS_SUBJECT).await?;
+    assert_eq!(
+        raw.headers
+            .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+            .unwrap()
+            .as_str(),
+        STARTER_INITIALIZED_EVENT
+    );
+    let head = stream.get_info().await?.state.last_sequence;
+    assert_eq!(head, 8);
+    store.provision_starter_definitions().await?;
+    assert_eq!(stream.get_info().await?.state.last_sequence, head);
     Ok(())
 }
 
@@ -415,6 +483,7 @@ async fn tenant_decider_snapshot_uses_the_protobuf_state_codec() -> Result<()> {
     let store = Store::open(broker.jetstream().await).await?;
     let admin = caller("admin", true);
 
+    store.provision_starter_definitions().await?;
     for i in 0..70 {
         let definition = Definition {
             id: format!("type-{i}"),
@@ -445,6 +514,13 @@ async fn tenant_decider_snapshot_uses_the_protobuf_state_codec() -> Result<()> {
     let snapshot = decode_snapshot::<state_v1::TenantDefinitionsStateSnapshot>(EncodedSnapshot::from_bytes(&data)?)?;
 
     assert!(snapshot.payload.entries.len() >= 64);
-    assert_eq!(snapshot.position.as_u64(), snapshot.payload.entries.len() as u64);
+    assert!(snapshot.payload.starter_initialized);
+    assert_eq!(snapshot.position.as_u64(), snapshot.payload.entries.len() as u64 + 1);
+
+    let stream = broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
+    let head = stream.get_info().await?.state.last_sequence;
+    let reopened = Store::open(broker.jetstream().await).await?;
+    reopened.provision_starter_definitions().await?;
+    assert_eq!(stream.get_info().await?.state.last_sequence, head);
     Ok(())
 }

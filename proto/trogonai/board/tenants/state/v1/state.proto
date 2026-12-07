@@ -9,6 +9,7 @@ message TenantDefinitionsStateSnapshot {
   repeated DefinitionEntry entries = 1;
   repeated RevisionEntry revisions = 2;
   repeated RemovedOptionsEntry removed_options = 3;
+  bool starter_initialized = 4 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message DefinitionEntry {

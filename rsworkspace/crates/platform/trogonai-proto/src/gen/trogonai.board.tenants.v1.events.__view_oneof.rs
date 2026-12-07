@@ -11,6 +11,11 @@ pub mod tenant_definitions_event {
                 super::super::super::super::__buffa::view::DefinitionChangedView<'a>,
             >,
         ),
+        StarterInitialized(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::StarterInitializedView<'a>,
+            >,
+        ),
     }
 }
 pub mod definition {

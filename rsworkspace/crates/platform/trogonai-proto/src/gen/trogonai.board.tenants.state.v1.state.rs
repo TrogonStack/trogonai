@@ -28,6 +28,13 @@ pub struct TenantDefinitionsStateSnapshot {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub removed_options: ::buffa::alloc::vec::Vec<RemovedOptionsEntry>,
+    /// Field 4: `starter_initialized`
+    #[serde(
+        rename = "starterInitialized",
+        alias = "starter_initialized",
+        with = "::buffa::json_helpers::proto_bool"
+    )]
+    pub starter_initialized: bool,
 }
 impl ::core::fmt::Debug for TenantDefinitionsStateSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -35,6 +42,7 @@ impl ::core::fmt::Debug for TenantDefinitionsStateSnapshot {
             .field("entries", &self.entries)
             .field("revisions", &self.revisions)
             .field("removed_options", &self.removed_options)
+            .field("starter_initialized", &self.starter_initialized)
             .finish()
     }
 }
@@ -89,6 +97,7 @@ impl ::buffa::Message for TenantDefinitionsStateSnapshot {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -122,6 +131,7 @@ impl ::buffa::Message for TenantDefinitionsStateSnapshot {
             );
             v.write_to(__cache, buf);
         }
+        ::buffa::types::put_bool_field(4u32, self.starter_initialized, buf);
     }
     fn merge_field(
         &mut self,
@@ -170,6 +180,13 @@ impl ::buffa::Message for TenantDefinitionsStateSnapshot {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.removed_options.push(elem);
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.starter_initialized = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -180,6 +197,7 @@ impl ::buffa::Message for TenantDefinitionsStateSnapshot {
         self.entries.clear();
         self.revisions.clear();
         self.removed_options.clear();
+        self.starter_initialized = false;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TenantDefinitionsStateSnapshot {

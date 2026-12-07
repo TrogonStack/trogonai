@@ -24,6 +24,7 @@ impl v1::TenantDefinitionsEvent {
 pub const fn tenant_definition_event_kind(event: &TenantDefinitionsEventCase) -> &'static str {
     match event {
         TenantDefinitionsEventCase::DefinitionChanged(_) => "tenant.issue_definition_changed",
+        TenantDefinitionsEventCase::StarterInitialized(_) => "tenant.issue_defaults_initialized",
     }
 }
 
@@ -42,7 +43,9 @@ impl EventDecode for v1::TenantDefinitionsEvent {
     type Error = TenantDefinitionsEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        let Some(event) = decode_event_case::<v1::DefinitionChanged, TenantDefinitionsEventCase>(&event) else {
+        let Some(event) = decode_event_case::<v1::DefinitionChanged, TenantDefinitionsEventCase>(&event)
+            .or_else(|| decode_event_case::<v1::StarterInitialized, TenantDefinitionsEventCase>(&event))
+        else {
             return Ok(EventDecodeOutcome::Skipped);
         };
         event
@@ -101,12 +104,14 @@ impl SnapshotPayloadDecode for state_v1::TenantDefinitionsStateSnapshot {
 fn encode_tenant_definitions_event_case(event: &TenantDefinitionsEventCase) -> Vec<u8> {
     match event {
         TenantDefinitionsEventCase::DefinitionChanged(inner) => inner.encode_to_vec(),
+        TenantDefinitionsEventCase::StarterInitialized(inner) => inner.encode_to_vec(),
     }
 }
 
 fn tenant_definitions_event_case_type(event: &TenantDefinitionsEventCase) -> &'static str {
     match event {
         TenantDefinitionsEventCase::DefinitionChanged(_) => event_type::<v1::DefinitionChanged>(),
+        TenantDefinitionsEventCase::StarterInitialized(_) => event_type::<v1::StarterInitialized>(),
     }
 }
 

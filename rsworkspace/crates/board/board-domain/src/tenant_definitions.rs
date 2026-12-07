@@ -79,7 +79,15 @@ impl TenantDefinitionsState {
         Catalog::try_from(&self.0)
     }
 
+    pub fn starter_initialized(&self) -> bool {
+        self.0.starter_initialized
+    }
+
     pub fn from_catalog(catalog: &Catalog) -> Self {
+        Self::from_catalog_with_starter(catalog, false)
+    }
+
+    fn from_catalog_with_starter(catalog: &Catalog, starter_initialized: bool) -> Self {
         Self(state_v1::TenantDefinitionsStateSnapshot {
             entries: catalog
                 .entries
@@ -105,6 +113,7 @@ impl TenantDefinitionsState {
                     option_ids: options.iter().cloned().collect(),
                 })
                 .collect(),
+            starter_initialized,
         })
     }
 }
@@ -142,13 +151,20 @@ impl SnapshotType for TenantDefinitionsState {
 impl Evolve<v1::TenantDefinitionsEvent> for TenantDefinitionsState {
     type Error = IssueError;
 
-    fn evolve(self, event: &v1::TenantDefinitionsEvent) -> Result<Self, Self::Error> {
-        let Some(TenantDefinitionsEventCase::DefinitionChanged(change)) = &event.event else {
-            return Err(IssueError::Invalid("tenant definition event"));
-        };
-        let mut catalog = self.catalog()?;
-        catalog.apply(&DefinitionEvent::try_from(change.as_ref())?)?;
-        Ok(Self::from_catalog(&catalog))
+    fn evolve(mut self, event: &v1::TenantDefinitionsEvent) -> Result<Self, Self::Error> {
+        match &event.event {
+            Some(TenantDefinitionsEventCase::DefinitionChanged(change)) => {
+                let starter_initialized = self.starter_initialized();
+                let mut catalog = self.catalog()?;
+                catalog.apply(&DefinitionEvent::try_from(change.as_ref())?)?;
+                Ok(Self::from_catalog_with_starter(&catalog, starter_initialized))
+            }
+            Some(TenantDefinitionsEventCase::StarterInitialized(_)) => {
+                self.0.starter_initialized = true;
+                Ok(self)
+            }
+            None => Err(IssueError::Invalid("tenant definition event")),
+        }
     }
 }
 
@@ -193,15 +209,19 @@ impl Decider for InitializeTenantDefinitions {
     }
 
     fn decide(state: &Self::State, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let events = state
+        if state.starter_initialized() {
+            return Err(IssueError::Invalid(STARTER_ALREADY_INITIALIZED));
+        }
+        let mut events: Vec<_> = state
             .catalog()?
             .starter_definitions()?
             .iter()
             .map(v1::TenantDefinitionsEvent::from)
             .collect();
+        events.push(starter_initialized_event());
         trogon_decider::Events::from_vec(events)
             .map(Decision::events)
-            .ok_or(IssueError::Invalid(STARTER_ALREADY_INITIALIZED))
+            .ok_or(IssueError::Invalid("tenant starter initialization event"))
     }
 }
 
@@ -632,6 +652,14 @@ impl TryFrom<&v1::DefinitionChanged> for DefinitionEvent {
             revision: value.revision,
             definition: value.definition.as_option().map(Definition::try_from).transpose()?,
         })
+    }
+}
+
+fn starter_initialized_event() -> v1::TenantDefinitionsEvent {
+    v1::TenantDefinitionsEvent {
+        event: Some(TenantDefinitionsEventCase::StarterInitialized(Box::new(
+            v1::StarterInitialized {},
+        ))),
     }
 }
 

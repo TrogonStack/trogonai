@@ -1,11 +1,9 @@
 use crate::{
     Store,
     access::{AccessError, Caller},
-    batch::Append,
     snapshot::PAGE,
 };
 use anyhow::{Result, ensure};
-use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     board::Permission,
     issue::IssueError,
@@ -14,27 +12,19 @@ use board_domain::{
         STARTER_ALREADY_INITIALIZED, TENANT_DEFINITIONS_STREAM_ID, TenantDefinitionsState,
     },
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::{
-    JetStreamStore, JetStreamStoreError, ReadStreamError, StreamStoreError, StreamSubject, StreamSubjectResolver,
-    SubjectScope, SubjectScopeError, SubjectState, subject_current_position,
+    JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
+    SubjectState, subject_current_position,
 };
 use trogon_decider_runtime::{
-    AppendAtomicRequest, AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution,
-    ConflictRetryLimit, DiscardAndReplaySnapshotFailure, Event, EventId, FrequencySnapshot, FromEntriesError, Headers,
-    ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse, SnapshotRead, SnapshotWrite,
-    Snapshots, StoreHead, StoreWritePrecondition, StreamAppend, StreamAppendAtomic, StreamRead,
-    TokioSnapshotTaskScheduler, WriteSnapshotRequest, WriteSnapshotResponse,
+    CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot, Headers,
+    Snapshots, TokioSnapshotTaskScheduler,
 };
-use trogon_std::{NowV7, UuidV7Generator};
-use trogonai_proto::tenants::{TenantDefinitionsEventCase, state_v1, v1};
+use trogonai_proto::tenants::{TenantDefinitionsEventCase, v1};
 
 mod constants;
-use constants::{STARTER_KIND, STARTER_STREAM_ID, STARTER_SUBJECT, SUBJECT};
+use constants::SUBJECT;
 
 fn tenant_access(caller: &Caller, permission: Permission) -> Result<()> {
     ensure!(
@@ -87,7 +77,6 @@ impl StreamSubjectResolver<str> for TenantResolver {
     ) -> Result<SubjectState, Self::Error> {
         let subject = match id {
             TENANT_DEFINITIONS_STREAM_ID => StreamSubject::new(SUBJECT)?,
-            STARTER_STREAM_ID => StreamSubject::new(STARTER_SUBJECT)?,
             _ => return Err(TenantResolveError::InvalidId),
         };
         let current_position = subject_current_position(stream, &subject).await?;
@@ -98,123 +87,14 @@ impl StreamSubjectResolver<str> for TenantResolver {
     }
 }
 
-#[derive(Clone)]
-struct StarterWrite {
-    actor: String,
-}
-
-#[derive(Clone)]
-struct TenantStore {
-    inner: JetStreamStore<TenantResolver>,
-    observed_head: Arc<AtomicU64>,
-    starter: Option<StarterWrite>,
-}
-
-impl TenantStore {
-    fn new(store: &Store, starter: Option<StarterWrite>) -> Result<Self> {
-        Ok(Self {
-            inner: JetStreamStore::builder(store.js.clone(), store.stream.clone(), store.snapshots.clone())
-                .with_subject_resolver(TenantResolver::new()?),
-            observed_head: Arc::default(),
-            starter,
-        })
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-enum TenantAppendError {
-    #[error(transparent)]
-    Store(#[from] JetStreamStoreError<TenantResolveError>),
-    #[error(transparent)]
-    Headers(#[from] FromEntriesError),
-    #[error(transparent)]
-    Subject(#[from] async_nats::SubjectError),
-    #[error("tenant definition stream missing after append")]
-    MissingPosition,
-}
-
-impl StreamRead<str> for TenantStore {
-    type Error = JetStreamStoreError<TenantResolveError>;
-
-    async fn read_stream(&self, request: ReadStreamRequest<'_, str>) -> Result<ReadStreamResponse, Self::Error> {
-        let info =
-            self.inner.events_stream().get_info().await.map_err(|source| {
-                JetStreamStoreError::ReadStream(ReadStreamError::QueryStreamInfo { source }.into())
-            })?;
-        self.observed_head.store(info.state.last_sequence, Ordering::Release);
-        self.inner.read_stream(request).await
-    }
-}
-
-impl StreamAppend<str> for TenantStore {
-    type Error = TenantAppendError;
-
-    async fn append_stream(&self, request: AppendStreamRequest<'_, str>) -> Result<AppendStreamResponse, Self::Error> {
-        let mut appends = vec![trogon_decider_runtime::AtomicStreamAppend {
-            stream_id: request.stream_id,
-            events: request.events,
-        }];
-        if let Some(starter) = &self.starter {
-            appends.push(trogon_decider_runtime::AtomicStreamAppend {
-                stream_id: STARTER_STREAM_ID,
-                events: vec![Event {
-                    id: EventId::from(UuidV7Generator.now_v7()),
-                    r#type: STARTER_KIND.into(),
-                    content: b"null".to_vec(),
-                    headers: Headers::from_entries([("actor", starter.actor.as_str())])?,
-                }],
-            });
-        }
-        self.inner
-            .append_atomic(AppendAtomicRequest {
-                store_write_precondition: StoreWritePrecondition::At(StoreHead::new(
-                    self.observed_head.load(Ordering::Acquire),
-                )),
-                appends,
-            })
-            .await?;
-        let subject = StreamSubject::new(SUBJECT)?;
-        let stream_position = subject_current_position(self.inner.events_stream(), &subject)
-            .await
-            .map_err(JetStreamStoreError::ReadStream)?
-            .ok_or(TenantAppendError::MissingPosition)?;
-        Ok(AppendStreamResponse { stream_position })
-    }
-
-    fn classify_append_failure(&self, error: &Self::Error) -> AppendFailure {
-        match error {
-            TenantAppendError::Store(error) => {
-                <JetStreamStore<TenantResolver> as StreamAppendAtomic<str>>::classify_append_failure(&self.inner, error)
-            }
-            _ => AppendFailure::Fatal,
-        }
-    }
-}
-
-impl SnapshotRead<state_v1::TenantDefinitionsStateSnapshot, str> for TenantStore {
-    type Error = <JetStreamStore<TenantResolver> as SnapshotRead<state_v1::TenantDefinitionsStateSnapshot, str>>::Error;
-
-    async fn read_snapshot(
-        &self,
-        request: ReadSnapshotRequest<'_, str>,
-    ) -> Result<ReadSnapshotResponse<state_v1::TenantDefinitionsStateSnapshot>, Self::Error> {
-        self.inner.read_snapshot(request).await
-    }
-}
-
-impl SnapshotWrite<state_v1::TenantDefinitionsStateSnapshot, str> for TenantStore {
-    type Error =
-        <JetStreamStore<TenantResolver> as SnapshotWrite<state_v1::TenantDefinitionsStateSnapshot, str>>::Error;
-
-    async fn write_snapshot(
-        &self,
-        request: WriteSnapshotRequest<'_, state_v1::TenantDefinitionsStateSnapshot, str>,
-    ) -> Result<WriteSnapshotResponse, Self::Error> {
-        self.inner.write_snapshot(request).await
-    }
-}
-
 impl Store {
+    fn tenant_decider_store(&self) -> Result<JetStreamStore<TenantResolver>> {
+        Ok(
+            JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())
+                .with_subject_resolver(TenantResolver::new()?),
+        )
+    }
+
     pub async fn provision_starter_definitions(&self) -> Result<()> {
         self.initialize_starter_catalog("board-service").await
     }
@@ -226,53 +106,24 @@ impl Store {
     }
 
     async fn initialize_starter_catalog(&self, actor: &str) -> Result<()> {
-        for _ in 0..10 {
-            match self.stream.get_last_raw_message_by_subject(STARTER_SUBJECT).await {
-                Ok(_) => return Ok(()),
-                Err(e) if e.kind() == RawMessageErrorKind::NoMessageFound => {}
-                Err(e) => return Err(e.into()),
-            }
-            let store = TenantStore::new(
-                self,
-                Some(StarterWrite {
-                    actor: actor.to_owned(),
-                }),
-            )?;
-            let command = InitializeTenantDefinitions;
-            let result = Box::pin(
-                CommandExecution::new(&store, &command)
-                    .with_headers(Headers::from_entries([("actor", actor)])?)
-                    .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
-                    .with_task_runtime(TokioSnapshotTaskScheduler)
-                    .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
-                    .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                    .execute(),
-            )
-            .await;
-            match result {
-                Ok(_) => return Ok(()),
-                Err(CommandError::Decide(IssueError::Invalid(STARTER_ALREADY_INITIALIZED))) => {
-                    if self
-                        .stream
-                        .get_last_raw_message_by_subject(STARTER_SUBJECT)
-                        .await
-                        .is_ok()
-                    {
-                        return Ok(());
-                    }
-                    let head = self.stream.get_info().await?.state.last_sequence;
-                    let batch = [Append::new(STARTER_SUBJECT.into(), STARTER_KIND, &())?];
-                    if self.append_batch_at(head, actor, &batch).await? {
-                        return Ok(());
-                    }
-                }
-                Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => {
-                    return Err(error.into());
-                }
-                Err(error) => return Err(error.into()),
-            }
+        let store = self.tenant_decider_store()?;
+        let command = InitializeTenantDefinitions;
+        let result = Box::pin(
+            CommandExecution::new(&store, &command)
+                .with_headers(Headers::from_entries([("actor", actor)])?)
+                .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(PAGE)))
+                .with_task_runtime(TokioSnapshotTaskScheduler)
+                .with_snapshot_failure_policy(DiscardAndReplaySnapshotFailure)
+                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
+                .execute(),
+        )
+        .await;
+        match result {
+            Ok(_) => Ok(()),
+            Err(CommandError::Decide(IssueError::Invalid(STARTER_ALREADY_INITIALIZED))) => Ok(()),
+            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(error) => Err(error.into()),
         }
-        Err(IssueError::RevisionConflict.into())
     }
 
     async fn tenant_state_at(&self, head: u64) -> Result<TenantDefinitionsState> {
@@ -338,7 +189,7 @@ impl Store {
         definition: Option<Definition>,
     ) -> Result<DefinitionEvent> {
         tenant_access(caller, Permission::Manage)?;
-        let store = TenantStore::new(self, None)?;
+        let store = self.tenant_decider_store()?;
         let command = ChangeTenantDefinition {
             id: id.into(),
             expected,

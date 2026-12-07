@@ -6,6 +6,7 @@ package trogonai.board.tenants.v1;
 message TenantDefinitionsEvent {
   oneof event {
     DefinitionChanged definition_changed = 1;
+    StarterInitialized starter_initialized = 2;
   }
 }
 
@@ -15,6 +16,9 @@ message DefinitionChanged {
   uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
   Definition definition = 3;
 }
+
+// StarterInitialized records that starter provisioning has run for this tenant.
+message StarterInitialized {}
 
 // Definition is the complete value of a tenant issue type or field.
 message Definition {

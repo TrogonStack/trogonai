@@ -9,6 +9,9 @@ pub mod tenant_definitions_event {
         DefinitionChanged(
             ::buffa::alloc::boxed::Box<super::super::super::DefinitionChanged>,
         ),
+        StarterInitialized(
+            ::buffa::alloc::boxed::Box<super::super::super::StarterInitialized>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::DefinitionChanged> for Event {
@@ -18,6 +21,17 @@ pub mod tenant_definitions_event {
     }
     impl From<super::super::super::DefinitionChanged> for ::core::option::Option<Event> {
         fn from(v: super::super::super::DefinitionChanged) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::StarterInitialized> for Event {
+        fn from(v: super::super::super::StarterInitialized) -> Self {
+            Self::StarterInitialized(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::StarterInitialized>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::StarterInitialized) -> Self {
             Self::Some(Event::from(v))
         }
     }
@@ -31,6 +45,9 @@ pub mod tenant_definitions_event {
             match self {
                 Self::DefinitionChanged(v) => {
                     map.serialize_entry("definitionChanged", &**v)?;
+                }
+                Self::StarterInitialized(v) => {
+                    map.serialize_entry("starterInitialized", &**v)?;
                 }
             }
             map.end()

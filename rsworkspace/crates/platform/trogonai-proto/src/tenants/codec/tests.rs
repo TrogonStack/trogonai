@@ -53,6 +53,14 @@ fn event() -> v1::TenantDefinitionsEvent {
     }
 }
 
+fn starter_initialized_event() -> v1::TenantDefinitionsEvent {
+    v1::TenantDefinitionsEvent {
+        event: Some(TenantDefinitionsEventCase::StarterInitialized(Box::new(
+            v1::StarterInitialized {},
+        ))),
+    }
+}
+
 #[test]
 fn event_round_trips_with_public_kind_and_protobuf_type() {
     let event = event();
@@ -61,6 +69,26 @@ fn event_round_trips_with_public_kind_and_protobuf_type() {
     assert_eq!(
         event.event_type().unwrap(),
         <v1::DefinitionChanged as buffa::MessageName>::FULL_NAME
+    );
+
+    let encoded = EventEncode::encode(&event).unwrap();
+    let decoded =
+        <v1::TenantDefinitionsEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
+            .unwrap()
+            .into_decoded()
+            .unwrap();
+
+    assert_eq!(decoded, event);
+}
+
+#[test]
+fn starter_initialized_round_trips_with_public_kind_and_protobuf_type() {
+    let event = starter_initialized_event();
+
+    assert_eq!(event.kind(), "tenant.issue_defaults_initialized");
+    assert_eq!(
+        event.event_type().unwrap(),
+        <v1::StarterInitialized as buffa::MessageName>::FULL_NAME
     );
 
     let encoded = EventEncode::encode(&event).unwrap();
@@ -126,6 +154,7 @@ fn state() -> state_v1::TenantDefinitionsStateSnapshot {
             id: "impact".into(),
             option_ids: vec!["p0".into()],
         }],
+        starter_initialized: true,
     }
 }
 

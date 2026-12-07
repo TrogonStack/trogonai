@@ -34,6 +34,7 @@ pub mod __buffa {
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__TENANT_DEFINITIONS_EVENT_JSON_ANY);
         reg.register_json_any(super::__DEFINITION_CHANGED_JSON_ANY);
+        reg.register_json_any(super::__STARTER_INITIALIZED_JSON_ANY);
         reg.register_json_any(super::__DEFINITION_JSON_ANY);
         reg.register_json_any(super::__ISSUE_TYPE_JSON_ANY);
         reg.register_json_any(super::__FIELD_DEFINITION_JSON_ANY);
@@ -53,6 +54,10 @@ pub use self::__buffa::view::TenantDefinitionsEventOwnedView;
 pub use self::__buffa::view::DefinitionChangedView;
 #[doc(inline)]
 pub use self::__buffa::view::DefinitionChangedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::StarterInitializedView;
+#[doc(inline)]
+pub use self::__buffa::view::StarterInitializedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::DefinitionView;
 #[doc(inline)]

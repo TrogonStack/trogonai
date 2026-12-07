@@ -19,6 +19,20 @@ pub struct TenantDefinitionsStateSnapshotView<'a> {
         'a,
         super::super::__buffa::view::RemovedOptionsEntryView<'a>,
     >,
+    /// Field 4: `starter_initialized`
+    pub starter_initialized: bool,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> TenantDefinitionsStateSnapshotView<'a> {
+    /**Whether required field `starter_initialized` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_starter_initialized(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
 }
 impl<'a> ::buffa::MessageView<'a> for TenantDefinitionsStateSnapshotView<'a> {
     type Owned = super::super::TenantDefinitionsStateSnapshot;
@@ -50,6 +64,14 @@ impl<'a> ::buffa::MessageView<'a> for TenantDefinitionsStateSnapshotView<'a> {
         let view = self;
         let mut cur = cur;
         match tag.field_number() {
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.starter_initialized = ::buffa::types::decode_bool(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -151,6 +173,7 @@ impl<'a> ::buffa::MessageView<'a> for TenantDefinitionsStateSnapshotView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            starter_initialized: self.starter_initialized,
             ..::core::default::Default::default()
         })
     }
@@ -185,6 +208,7 @@ impl<'a> ::buffa::ViewEncode<'a> for TenantDefinitionsStateSnapshotView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -219,6 +243,7 @@ impl<'a> ::buffa::ViewEncode<'a> for TenantDefinitionsStateSnapshotView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        ::buffa::types::put_bool_field(4u32, self.starter_initialized, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -247,6 +272,9 @@ impl<'__a> ::serde::Serialize for TenantDefinitionsStateSnapshotView<'__a> {
         }
         if !self.removed_options.is_empty() {
             __map.serialize_entry("removedOptions", &*self.removed_options)?;
+        }
+        {
+            __map.serialize_entry("starterInitialized", &self.starter_initialized)?;
         }
         __map.end()
     }
@@ -369,6 +397,11 @@ impl TenantDefinitionsStateSnapshotOwnedView {
         super::super::__buffa::view::RemovedOptionsEntryView<'_>,
     > {
         &self.0.reborrow().removed_options
+    }
+    /// Field 4: `starter_initialized`
+    #[must_use]
+    pub fn starter_initialized(&self) -> bool {
+        self.0.reborrow().starter_initialized
     }
 }
 impl ::core::convert::From<
