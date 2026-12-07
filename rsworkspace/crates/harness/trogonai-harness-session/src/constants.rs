@@ -80,10 +80,10 @@ pub(crate) const SUMMARY_MAX_BULLET_CHARS: usize = SUMMARY_MAX_LINE_CHARS - 4;
 pub(crate) const SUMMARY_MAX_USER_REQUESTS: usize = 4;
 
 /// How much of a trimmed call's arguments the budget note keeps.
-pub(crate) const EVIDENCE_ARGUMENTS_MAX_CHARS: usize = 40;
+pub(crate) const EVIDENCE_ARGUMENTS_MAX_CHARS: usize = 32;
 
 /// How much of a trimmed result's stored preview the budget note keeps.
-pub(crate) const EVIDENCE_PREVIEW_MAX_CHARS: usize = 40;
+pub(crate) const EVIDENCE_PREVIEW_MAX_CHARS: usize = 24;
 
 /// The tool that opens a stored result by its handle.
 pub(crate) const READ_TOOL_RESULT: &str = "read_tool_result";

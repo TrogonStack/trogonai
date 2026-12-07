@@ -191,7 +191,7 @@ fn a_result_kept_outside_the_transcript_names_its_handle_and_a_glimpse() {
 
     let summary = build_compacted_summary_turn(None, &[worked("go", execution)]).summary;
 
-    assert!(summary.contains("- run_command success (4096 stored bytes, handle=h-1, preview=line one line two)"));
+    assert!(summary.contains("- run_command success handle=h-1 (4096 stored bytes) preview=line one line two"));
 }
 
 #[test]
@@ -361,14 +361,17 @@ fn budget_trimming_names_the_call_behind_each_handle_and_how_to_open_it() {
     let context = format_budget_trimmed_history_context(&history, &[false, true]);
 
     assert!(
-        context.contains(r#"- shell {"command":"./reveal"} success (9000 stored bytes, handle=h-1,"#),
+        context.contains(r#"- shell success handle=h-1 (9000 stored bytes) {"command":"./reveal"} preview="#),
         "{context}"
     );
     assert!(
-        context.contains(r#"- shell {"command":"cat big.txt"} success (9000 stored bytes, handle=h-2,"#),
+        context.contains(r#"- shell success handle=h-2 (9000 stored bytes) {"command":"cat big.txt"} preview="#),
         "{context}"
     );
-    assert!(context.contains("call read_tool_result with its handle"), "{context}");
+    assert!(
+        context.contains("(open a handle with read_tool_result to see that result in full):"),
+        "{context}"
+    );
 }
 
 #[test]
@@ -383,4 +386,49 @@ fn budget_trimming_without_handles_does_not_mention_opening_them() {
     let context = format_budget_trimmed_history_context(&[worked("go", execution)], &[false]);
 
     assert!(!context.contains("read_tool_result"), "{context}");
+}
+
+#[test]
+fn a_long_carried_summary_does_not_crowd_out_the_handles_or_how_to_open_them() {
+    let long_summary: Vec<String> = (0..6).map(|index| format!("- {index} {}", "x".repeat(150))).collect();
+    let handle = "result-shell-381bf649-1f204cb00a3ce5a8.txt";
+    let result = PersistedToolResult::new(call("c-1"), tool("shell"), PersistedToolStatus::Success, "")
+        .remembering(ToolResultMemory::inline(9000, 9000, true).stored(handle, "{\"session_id\":null}"));
+    let mut execution = ExecutionMemory::default();
+    execution.tool_steps.push(ToolExecutionStep::new(
+        vec![ToolCall::local(
+            call("c-1"),
+            tool("shell"),
+            r#"{"command":"./reveal"}"#.to_owned(),
+        )],
+        vec![result],
+    ));
+    let history = vec![
+        HistoryTurn::CompactedSummary(existing(&long_summary.join("\n"))),
+        worked("go", execution),
+        said("two", "second"),
+    ];
+
+    let context = format_budget_trimmed_history_context(&history, &[false, false, true]);
+
+    assert!(context.contains(&format!("handle={handle} ")), "{context}");
+    assert!(context.contains("open a handle with read_tool_result"), "{context}");
+}
+
+#[test]
+fn a_carried_evidence_line_keeps_its_whole_handle_however_long_the_tool_name() {
+    let handle = "result-mcp-381bf649-1f204cb00a3ce5a8.txt";
+    let name = "mcp__a_rather_long_server_name__and_a_long_tool_name";
+    let result = PersistedToolResult::new(call("c-1"), tool(name), PersistedToolStatus::Success, "")
+        .remembering(ToolResultMemory::inline(9000, 9000, true).stored(handle, "preview text"));
+    let query = ToolCall::local(call("c-1"), tool(name), format!("{{\"query\":\"{}\"}}", "q".repeat(80)));
+    let carried = format_tool_result_evidence_line(&result, Some(&query));
+    let history = vec![
+        HistoryTurn::CompactedSummary(existing(&format!("- Tool execution evidence:\n{carried}"))),
+        said("two", "second"),
+    ];
+
+    let context = format_budget_trimmed_history_context(&history, &[false, true]);
+
+    assert!(context.contains(&format!("handle={handle} ")), "{context}");
 }
