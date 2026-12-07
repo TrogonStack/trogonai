@@ -8,6 +8,10 @@ use board_domain::{
     tenant_definitions::{Assignments, Definition, DefinitionKind, FieldKind, OptionDefinition, Visibility},
 };
 use board_runtime::{Store, access::Caller};
+use std::time::Duration;
+use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
+use trogon_decider_runtime::{EventData, EventDecode};
+use trogonai_proto::tenants::{state_v1, v1};
 const FIRST: &str = "brd-01jd0000000000000000000001";
 const SECOND: &str = "brd-01jd0000000000000000000002";
 
@@ -345,5 +349,102 @@ async fn shared_identity_lifecycle_projects_to_existing_and_new_boards_without_r
             .as_deref(),
         Some("Bug")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tenant_definition_events_use_the_protobuf_contract() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let admin = caller("admin", true);
+
+    store
+        .change_tenant_issue_definition(&admin, "problem", 0, Some(kind()))
+        .await?;
+
+    let stream = broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
+    let raw = stream
+        .get_last_raw_message_by_subject("trogonai.board.v1.events.tenant.issue_definitions.catalog")
+        .await?;
+    let event_type = raw
+        .headers
+        .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+        .unwrap()
+        .as_str();
+    assert_eq!(event_type, "trogonai.board.tenants.v1.DefinitionChanged");
+    assert_ne!(raw.payload.first(), Some(&b'{'));
+
+    let event = v1::TenantDefinitionsEvent::decode(EventData::new(event_type, &raw.payload))?
+        .into_decoded()
+        .unwrap();
+    assert_eq!(event.kind(), "tenant.issue_definition_changed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn tenant_projection_snapshot_round_trips_generated_state() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let admin = caller("admin", true);
+
+    for i in 0..40 {
+        let definition = Definition {
+            id: format!("type-{i}"),
+            name: format!("Type {i}"),
+            description: String::new(),
+            revision: 0,
+            retired: false,
+            kind: DefinitionKind::IssueType { color: "ff0000".into() },
+        };
+        let id = definition.id.clone();
+        store
+            .change_tenant_issue_definition(&admin, &id, 0, Some(definition))
+            .await?;
+    }
+
+    let expected = store.list_tenant_issue_definitions(&admin, true).await?;
+    assert_eq!(expected.len(), 40);
+    let reopened = Store::open(broker.jetstream().await).await?;
+    assert_eq!(reopened.list_tenant_issue_definitions(&admin, true).await?, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn tenant_decider_snapshot_uses_the_protobuf_state_codec() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let admin = caller("admin", true);
+
+    for i in 0..70 {
+        let definition = Definition {
+            id: format!("type-{i}"),
+            name: format!("Type {i}"),
+            description: String::new(),
+            revision: 0,
+            retired: false,
+            kind: DefinitionKind::IssueType { color: "ff0000".into() },
+        };
+        let id = definition.id.clone();
+        store
+            .change_tenant_issue_definition(&admin, &id, 0, Some(definition))
+            .await?;
+    }
+
+    let bucket = broker.jetstream().await.get_key_value("board-snapshots").await?;
+    let key =
+        "snapshots.data.trogonai.board.tenants.state.v1.TenantDefinitionsStateSnapshot.tenant.issue_definitions.v1";
+    let data = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(data) = bucket.get(key).await? {
+                return Ok::<_, async_nats::jetstream::kv::EntryError>(data);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    let snapshot = decode_snapshot::<state_v1::TenantDefinitionsStateSnapshot>(EncodedSnapshot::from_bytes(&data)?)?;
+
+    assert!(snapshot.payload.entries.len() >= 64);
+    assert_eq!(snapshot.position.as_u64(), snapshot.payload.entries.len() as u64);
     Ok(())
 }

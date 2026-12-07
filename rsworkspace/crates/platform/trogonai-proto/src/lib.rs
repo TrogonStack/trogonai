@@ -12,6 +12,7 @@
     feature = "gateway",
     feature = "board",
     feature = "board-issues",
+    feature = "tenants",
     feature = "schedules",
     feature = "decider",
     feature = "peers",
@@ -24,7 +25,13 @@
 ))]
 mod r#gen;
 
-#[cfg(any(feature = "gateway", feature = "board", feature = "schedules", feature = "peers"))]
+#[cfg(any(
+    feature = "gateway",
+    feature = "board",
+    feature = "tenants",
+    feature = "schedules",
+    feature = "peers"
+))]
 mod codec;
 
 pub mod constants;
@@ -54,9 +61,10 @@ pub mod board;
 
 #[cfg(feature = "board-issues")]
 pub mod issues;
-
 #[cfg(feature = "schedules")]
 pub mod scheduler;
+#[cfg(feature = "tenants")]
+pub mod tenants;
 
 #[cfg(feature = "decider")]
 pub mod decider;
