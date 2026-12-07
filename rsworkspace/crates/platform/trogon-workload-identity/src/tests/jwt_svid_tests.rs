@@ -1168,6 +1168,100 @@ fn a_spiffe_audience_needs_an_authority_and_carries_no_query_or_fragment() {
     }
 }
 
+#[test]
+fn an_audience_whose_authority_names_no_host_cannot_be_built() {
+    for value in [
+        "https://?service=gateway",
+        "https://#gateway",
+        "https://@/gateway",
+        "https://:443/gateway",
+        "https://user@:443/gateway",
+        "https://[]/gateway",
+        "spiffe://@/reports",
+        "spiffe://:443/reports",
+    ] {
+        assert_eq!(
+            JwtAudience::new(value).unwrap_err(),
+            JwtVerifierError::AudienceNotSpecific,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn an_audience_whose_authority_is_not_a_uri_authority_cannot_be_built() {
+    for value in [
+        "https://\\gateway.example/svc",
+        "https://\\:[v1.x][/svc",
+        "https://gateway.example:a/svc",
+        "https://gateway.example:443:1/svc",
+        "https://gateway.example:65536/svc",
+        "https://gateway.example:+443/svc",
+        "https://gate%/svc",
+        "https://gate%zzway/svc",
+        "https://gate%41way.example/svc",
+        "https://gateway.example%40evil.example/svc",
+        "https://gateway.443/svc",
+        "https://gateway.0x7f/svc",
+        "https://1.2.3.4.5/svc",
+        "https://xn--..-xn--/svc",
+        "https://[gateway]/svc",
+        "https://[::1/svc",
+        "https://[v1.x]/svc",
+        "https://[::1]x/svc",
+        "https://a@b@gateway.example/svc",
+        "https://gate<way>/svc",
+        "spiffe://example.test\\x/svc",
+        "x-svc://gateway.example:+443/svc",
+        "x-svc://gateway.example:65536/svc",
+        "x-svc://us%4zer@gateway.example/svc",
+    ] {
+        assert_eq!(
+            JwtAudience::new(value).unwrap_err(),
+            JwtVerifierError::AudienceInvalid,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn an_audience_with_a_well_formed_authority_is_accepted() {
+    for value in [
+        "https://[::1]:8443/gateway",
+        "https://svc-user@gateway.example:8443/gateway",
+        "https://gateway.example:/gateway",
+        "https://10.0.0.7:8443/gateway",
+        "x-svc://svc%41user@gateway.example:8443/gateway",
+        "spiffe://example.test/service/gateway",
+    ] {
+        assert_eq!(JwtAudience::new(value).unwrap().as_str(), value);
+    }
+}
+
+#[test]
+fn an_audience_whose_host_the_url_parser_rewrites_cannot_be_built() {
+    for value in [
+        "https://0x7f.1/svc",
+        "https://0177.0.0.1/svc",
+        "https://127.1/svc",
+        "https://2130706433/svc",
+        "wss://010.0.0.7:8443/svc",
+    ] {
+        assert_eq!(
+            JwtAudience::new(value).unwrap_err(),
+            JwtVerifierError::AudienceInvalid,
+            "{value}"
+        );
+    }
+    for value in [
+        "https://Gateway.Example/svc",
+        "https://[0:0::1]/svc",
+        "x-svc://127.1/svc",
+    ] {
+        assert_eq!(JwtAudience::new(value).unwrap().as_str(), value);
+    }
+}
+
 fn rsa_modulus_jwk(first: u8, length: usize, padding: usize) -> Value {
     let mut modulus = vec![0; padding];
     modulus.push(first);
