@@ -1,5 +1,5 @@
 pub(super) const STREAM: &str = "BOARD_SCOPED_SCHEMAS";
-pub(super) const SUBJECT_PREFIX: &str = "board.v1.scoped_schemas";
+pub(super) const SUBJECT_PREFIX: &str = "trogonai.board.v1.scoped_schemas";
 pub(super) const MAX_SCHEMAS: usize = 500;
 pub(super) const MAX_NAME: usize = 80;
 pub(super) const MAX_VERSION: u32 = 99_999;

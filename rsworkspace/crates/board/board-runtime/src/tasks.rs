@@ -143,7 +143,9 @@ impl<'a> TaskQueue<'a> {
         board_id(board)?;
         thread_id(thread)?;
         let board = self.store.issue_storage_home(board, thread).await?;
-        Ok(StreamSubject::new(format!("board.v1.events.{board}.thread.{thread}"))?)
+        Ok(StreamSubject::new(format!(
+            "trogonai.board.v1.events.{board}.thread.{thread}"
+        ))?)
     }
 
     // Helpers can finish a peer's accepted graph change after its process exits.

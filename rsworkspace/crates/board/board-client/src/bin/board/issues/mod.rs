@@ -9,7 +9,7 @@ mod suggestions;
 
 use anyhow::{Context, Result, ensure};
 use api::issue_patch::{MilestoneChange, TypeChange};
-use board_client::{BoardClient, board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1 as api};
 use buffa::Map;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;

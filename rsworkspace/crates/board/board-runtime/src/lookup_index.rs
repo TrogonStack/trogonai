@@ -180,7 +180,7 @@ impl Lookups {
             replay_all,
         };
         Projector::new(self.store.stream().clone(), "board-lookups", checkpoint)
-            .with_filter_subject(format!("board.v1.events.{board}.>"))
+            .with_filter_subject(format!("trogonai.board.v1.events.{board}.>"))
             .catch_up(Apply { index: self, board })
             .await?;
         Ok(())
@@ -239,7 +239,7 @@ impl Lookups {
             .context("projection target is not a thread event")?;
         thread_id(&event.thread_id)?;
         ensure!(
-            record.subject.as_str() == format!("board.v1.events.{board}.thread.{}", event.thread_id),
+            record.subject.as_str() == format!("trogonai.board.v1.events.{board}.thread.{}", event.thread_id),
             "projection target is outside the board"
         );
         Ok(event)

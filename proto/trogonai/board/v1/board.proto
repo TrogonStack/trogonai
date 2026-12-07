@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package board.v1;
+package trogonai.board.v1;
 
 import "google/api/annotations.proto";
 import "google/protobuf/empty.proto";

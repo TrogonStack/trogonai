@@ -63,7 +63,7 @@ fn main() -> anyhow::Result<()> {
             .filter(|(_, _, op)| {
                 op["operationId"]
                     .as_str()
-                    .and_then(|id| id.strip_prefix(&format!("board.v1.BoardService.{name}")))
+                    .and_then(|id| id.strip_prefix(&format!("trogonai.board.v1.BoardService.{name}")))
                     .is_some_and(|suffix| suffix.is_empty() || suffix.parse::<u32>().is_ok())
             })
             .collect();

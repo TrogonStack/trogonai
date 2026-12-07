@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 use axum::response::IntoResponse;
-use board_client::board::v1::BoardServiceExt;
+use board_client::trogonai::board::v1::BoardServiceExt;
 use board_runtime::handles::{MAX_TTL_SECONDS, now};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};

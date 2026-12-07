@@ -111,10 +111,12 @@ impl Book {
 }
 
 pub(crate) async fn binding(stream: &jetstream::stream::Stream, board: &str, issue: &str) -> Result<Option<Transfer>> {
-    let Some(home): Option<String> = last(stream, format!("board.v1.events.{board}.issue_home.{issue}")).await? else {
+    let Some(home): Option<String> =
+        last(stream, format!("trogonai.board.v1.events.{board}.issue_home.{issue}")).await?
+    else {
         return Ok(None);
     };
-    let moved: Transfer = last(stream, format!("board.v1.events.{home}.issue_owner.{issue}"))
+    let moved: Transfer = last(stream, format!("trogonai.board.v1.events.{home}.issue_owner.{issue}"))
         .await?
         .context("missing issue transfer owner")?;
     Ok(Some(moved))
@@ -126,7 +128,7 @@ impl Store {
         let owners: BTreeMap<String, Transfer> = self
             .tenant_projection(
                 head,
-                "board.v1.events.*.issue_owner.*",
+                "trogonai.board.v1.events.*.issue_owner.*",
                 "tenant.issue_transfers.v1",
                 |mut owners: BTreeMap<String, Transfer>, _, rec| {
                     let t: Transfer = serde_json::from_slice(rec.payload)?;
@@ -325,28 +327,32 @@ impl Store {
             };
             let mut batch = vec![
                 Append::new(
-                    format!("board.v1.events.{board}.issue.issues"),
+                    format!("trogonai.board.v1.events.{board}.issue.issues"),
                     departed.kind(),
                     &departed,
                 )?,
                 Append::new(
-                    format!("board.v1.events.{destination}.issue.issues"),
+                    format!("trogonai.board.v1.events.{destination}.issue.issues"),
                     arrived.kind(),
                     &arrived,
                 )?,
-                Append::new(format!("board.v1.events.{board}.issue_home.{id}"), "issue.home", &home)?,
                 Append::new(
-                    format!("board.v1.events.{destination}.issue_home.{id}"),
+                    format!("trogonai.board.v1.events.{board}.issue_home.{id}"),
                     "issue.home",
                     &home,
                 )?,
                 Append::new(
-                    format!("board.v1.events.{home}.issue_owner.{id}"),
+                    format!("trogonai.board.v1.events.{destination}.issue_home.{id}"),
+                    "issue.home",
+                    &home,
+                )?,
+                Append::new(
+                    format!("trogonai.board.v1.events.{home}.issue_owner.{id}"),
                     "issue.owner",
                     &transfer,
                 )?,
                 Append::new(
-                    format!("board.v1.events.{board}.issue_relationships.relationships"),
+                    format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
                     "issue.relocated",
                     &board_domain::issue_relationships::RelationshipEvent::Relocated {
                         previous: id.to_owned(),
@@ -354,12 +360,12 @@ impl Store {
                     },
                 )?,
                 Append::new(
-                    format!("board.v1.events.{home}.thread.{id}"),
+                    format!("trogonai.board.v1.events.{home}.thread.{id}"),
                     "issue.transfer_fence",
                     &(),
                 )?,
                 Append::new(
-                    format!("board.v1.events.{home}.artifacts.artifacts-{id}"),
+                    format!("trogonai.board.v1.events.{home}.artifacts.artifacts-{id}"),
                     "issue.transfer_fence",
                     &(),
                 )?,
@@ -367,7 +373,7 @@ impl Store {
             for suggestion in suggestions {
                 let event = TransferEvent::Suggestion(Box::new(suggestion));
                 batch.push(Append::new(
-                    format!("board.v1.events.{destination}.issue.issues"),
+                    format!("trogonai.board.v1.events.{destination}.issue.issues"),
                     event.kind(),
                     &event,
                 )?);
@@ -377,7 +383,7 @@ impl Store {
                     path: issue.data.channel.clone(),
                 };
                 batch.push(Append::new(
-                    format!("board.v1.events.{destination}.board.{destination}"),
+                    format!("trogonai.board.v1.events.{destination}.board.{destination}"),
                     channel.event_type()?,
                     &channel,
                 )?);

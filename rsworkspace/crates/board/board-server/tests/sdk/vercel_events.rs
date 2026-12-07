@@ -85,7 +85,7 @@ async fn vercel_events_poll_resume_long_poll_and_sse_on_jetstream() -> anyhow::R
 
     let jetstream = broker.jetstream().await;
     let unrelated_board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
-    let unrelated_subject = format!("board.v1.events.{unrelated_board}.board.state");
+    let unrelated_subject = format!("trogonai.board.v1.events.{unrelated_board}.board.state");
     for _ in 0..2_100 {
         jetstream
             .publish(unrelated_subject.clone(), bytes::Bytes::new())

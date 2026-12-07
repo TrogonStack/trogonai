@@ -263,7 +263,7 @@ async fn failed_webhook_persists_retry_and_dead_letters_after_restart() {
     );
     let dlq = server.jetstream().await.get_stream("BOARD_WATCHER_DLQ").await.unwrap();
     let record = dlq
-        .get_last_raw_message_by_subject("board.v1.watchers.dlq.hook")
+        .get_last_raw_message_by_subject("trogonai.board.v1.watchers.dlq.hook")
         .await
         .unwrap();
     let failure: serde_json::Value = serde_json::from_slice(&record.payload).unwrap();

@@ -137,7 +137,7 @@ async fn tenant_graph_survives_restart_rejects_opposing_edges_and_redacts_remote
         trogon_std::NowV7::now_v7(&trogon_std::UuidV7Generator).to_string(),
     );
     js.publish_with_headers(
-        format!("board.v1.events.{FIRST}.issue_relationships.relationships"),
+        format!("trogonai.board.v1.events.{FIRST}.issue_relationships.relationships"),
         headers,
         serde_json::to_vec(&legacy).unwrap().into(),
     )

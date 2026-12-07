@@ -25,7 +25,7 @@ pub struct DeletedIssue {
 
 pub(crate) async fn deleted(stream: &async_nats::jetstream::stream::Stream, home: &str, id: &str) -> Result<bool> {
     Ok(
-        last::<DeletedIssue>(stream, format!("board.v1.events.{home}.issue_deleted.{id}"))
+        last::<DeletedIssue>(stream, format!("trogonai.board.v1.events.{home}.issue_deleted.{id}"))
             .await?
             .is_some(),
     )
@@ -90,17 +90,17 @@ impl Store {
             };
             let batch = [
                 Append::new(
-                    format!("board.v1.events.{board}.issue.issues"),
+                    format!("trogonai.board.v1.events.{board}.issue.issues"),
                     "issue.deleted",
                     &record,
                 )?,
                 Append::new(
-                    format!("board.v1.events.{home}.issue_deleted.{}", issue.id),
+                    format!("trogonai.board.v1.events.{home}.issue_deleted.{}", issue.id),
                     "issue.deleted",
                     &record,
                 )?,
                 Append::new(
-                    format!("board.v1.events.{home}.thread.{}", issue.id),
+                    format!("trogonai.board.v1.events.{home}.thread.{}", issue.id),
                     "issue.deletion_fence",
                     &DeletedThread {
                         board: board.into(),
@@ -108,7 +108,7 @@ impl Store {
                     },
                 )?,
                 Append::new(
-                    format!("board.v1.events.{home}.artifacts.artifacts-{}", issue.id),
+                    format!("trogonai.board.v1.events.{home}.artifacts.artifacts-{}", issue.id),
                     "issue.deletion_fence",
                     &issue.id,
                 )?,

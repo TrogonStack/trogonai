@@ -209,20 +209,20 @@ impl<'a> Feed<'a> {
             *id = Box::pin(self.store.resolve_thread_id(board, caller, id)).await?;
             thread_id(id)?;
             vec![
-                format!("board.v1.events.*.thread.{id}"),
-                format!("board.v1.events.*.artifacts.artifacts-{id}"),
+                format!("trogonai.board.v1.events.*.thread.{id}"),
+                format!("trogonai.board.v1.events.*.artifacts.artifacts-{id}"),
             ]
         } else {
             vec![
-                format!("board.v1.events.{board}.board.>"),
-                format!("board.v1.events.{board}.schedule.>"),
-                "board.v1.events.*.thread.*".into(),
-                "board.v1.events.*.artifacts.*".into(),
+                format!("trogonai.board.v1.events.{board}.board.>"),
+                format!("trogonai.board.v1.events.{board}.schedule.>"),
+                "trogonai.board.v1.events.*.thread.*".into(),
+                "trogonai.board.v1.events.*.artifacts.*".into(),
             ]
         };
-        subjects.push("board.v1.events.*.issue.issues".into());
+        subjects.push("trogonai.board.v1.events.*.issue.issues".into());
         subjects.push(format!(
-            "board.v1.events.{}.issue_relationships.relationships",
+            "trogonai.board.v1.events.{}.issue_relationships.relationships",
             if scoped { "*" } else { board }
         ));
         let deliver_policy = match after {
@@ -769,7 +769,7 @@ impl Visibility {
         let (origin, suffix) = message
             .subject
             .as_str()
-            .strip_prefix("board.v1.events.")
+            .strip_prefix("trogonai.board.v1.events.")
             .and_then(|rest| rest.split_once('.'))
             .context("invalid Board event subject")?;
         let (family, id) = suffix.split_once('.').context("invalid Board event family")?;

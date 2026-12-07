@@ -1,1 +1,1 @@
-pub const CONTRACT: &str = "board/v1/board.proto";
+pub const CONTRACT: &str = "trogonai/board/v1/board.proto";
