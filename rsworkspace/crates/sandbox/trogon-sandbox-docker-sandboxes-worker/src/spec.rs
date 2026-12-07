@@ -1,6 +1,3 @@
-#[cfg(test)]
-mod tests;
-
 use std::collections::BTreeMap;
 
 use trogon_sandbox_contract::{
@@ -164,3 +161,6 @@ pub(crate) fn valid_env(env: &BTreeMap<String, String>) -> bool {
                 && !value.contains('\0')
         })
 }
+
+#[cfg(test)]
+mod tests;

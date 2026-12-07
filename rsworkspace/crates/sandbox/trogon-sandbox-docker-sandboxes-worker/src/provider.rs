@@ -1,6 +1,3 @@
-#[cfg(test)]
-mod tests;
-
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
@@ -482,3 +479,6 @@ fn sandbox_identity(identity: &LeaseAttemptIdentity, tenant: &TenantId) -> Resul
         &attempt,
     ))
 }
+
+#[cfg(test)]
+mod tests;
