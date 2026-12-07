@@ -1,0 +1,474 @@
+//! Drives the real binary: a daemon plus several `run` clients.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const BIN: &str = env!("CARGO_BIN_EXE_host-budget");
+
+struct Daemon {
+    child: Child,
+    dir: tempfile::TempDir,
+}
+
+impl Daemon {
+    fn start(args: &[&str]) -> Self {
+        Self::start_exe(Path::new(BIN), args)
+    }
+
+    fn start_exe(exe: &Path, args: &[&str]) -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix("hb")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let sock = dir.path().join("s");
+        let log = dir.path().join("leases.jsonl");
+        let child = Command::new(exe)
+            .arg("--socket")
+            .arg(&sock)
+            .arg("serve")
+            .arg("--log")
+            .arg(&log)
+            .args(["--tick-ms", "50"])
+            .args(isolation_override())
+            .args(args)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let d = Self { child, dir };
+        wait_until(Duration::from_secs(5), || sock.exists());
+        d
+    }
+
+    fn sock(&self) -> PathBuf {
+        self.dir.path().join("s")
+    }
+
+    fn cmd(&self) -> Command {
+        let mut c = Command::new(BIN);
+        c.arg("--socket").arg(self.sock());
+        c
+    }
+
+    fn run(&self, flags: &[&str], argv: &[&str]) -> Child {
+        self.cmd()
+            .arg("run")
+            .args(flags)
+            .arg("--")
+            .args(argv)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    fn status(&self) -> serde_json::Value {
+        let out = self.cmd().arg("status").output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn wait_for_lease(&self) {
+        wait_until(Duration::from_secs(5), || {
+            !self.status()["leases"].as_array().unwrap().is_empty()
+        });
+    }
+
+    fn log(&self) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(self.dir.path().join("leases.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// `HOSTBUDGET_TEST_ISOLATION=supervisor` runs the suite against another Linux backend.
+fn isolation_override() -> Vec<String> {
+    std::env::var("HOSTBUDGET_TEST_ISOLATION")
+        .map(|v| vec!["--isolation".into(), v])
+        .unwrap_or_default()
+}
+
+fn wait_until(limit: Duration, mut f: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !f() {
+        assert!(
+            start.elapsed() < limit,
+            "condition not met within {limit:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn alive(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+#[test]
+fn never_hands_out_more_cpu_than_it_has() {
+    let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
+    let start = Instant::now();
+    let kids: Vec<_> = (0..6)
+        .map(|_| d.run(&["--cpu", "2"], &["sleep", "0.4"]))
+        .collect();
+    for mut k in kids {
+        assert!(k.wait().unwrap().success());
+    }
+    // 6 jobs, 2 at a time, 0.4 s each: at least 3 rounds.
+    assert!(
+        start.elapsed() >= Duration::from_millis(1200),
+        "{:?}",
+        start.elapsed()
+    );
+
+    // A client exits only after the daemon released and logged its lease.
+    let log = d.log();
+    assert_eq!(log.len(), 6);
+    let mut edges: Vec<(f64, i64)> = log
+        .iter()
+        .flat_map(|l| {
+            let cpu = l["cpu"].as_i64().unwrap();
+            [
+                (l["granted_at"].as_f64().unwrap(), cpu),
+                (l["released_at"].as_f64().unwrap(), -cpu),
+            ]
+        })
+        .collect();
+    // Releases sort before grants at the same instant.
+    edges.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let peak = edges.iter().scan(0, |c, e| {
+        *c += e.1;
+        Some(*c)
+    });
+    assert_eq!(peak.max(), Some(4));
+}
+
+#[test]
+fn a_killed_client_frees_its_budget_and_its_command() {
+    let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
+    let mut holder = d.run(&["--cpu", "4"], &["sleep", "30"]);
+    let mut pid = None;
+    wait_until(Duration::from_secs(5), || {
+        pid = d.status()["leases"][0]["pid"].as_i64();
+        pid.is_some()
+    });
+    let pid = pid.unwrap() as i32;
+    let mut waiter = d.run(&["--cpu", "4"], &["true"]);
+    wait_until(Duration::from_secs(5), || {
+        d.status()["queued"].as_array().unwrap().len() == 1
+    });
+
+    holder.kill().unwrap(); // SIGKILL: the client gets no chance to clean up
+    holder.wait().unwrap();
+
+    let start = Instant::now();
+    assert!(waiter.wait().unwrap().success());
+    assert!(start.elapsed() < Duration::from_secs(3));
+    wait_until(Duration::from_secs(3), || !alive(pid));
+    let log = d.log();
+    assert_eq!(log.iter().filter(|l| l["clean"] == false).count(), 1);
+}
+
+#[test]
+fn a_second_holder_of_a_work_key_is_refused() {
+    let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
+    let mut first = d.run(&["--key", "issue-42"], &["sleep", "1"]);
+    d.wait_for_lease();
+    let second = d.run(&["--key", "issue-42"], &["true"]).wait().unwrap();
+    assert_eq!(second.code(), Some(75));
+    assert!(first.wait().unwrap().success());
+    assert!(
+        d.run(&["--key", "issue-42"], &["true"])
+            .wait()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn work_waits_for_the_os_to_free_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let avail = dir.path().join("avail");
+    std::fs::write(&avail, "1000").unwrap();
+    let d = Daemon::start(&[
+        "--cpu",
+        "8",
+        "--mem-mb",
+        "100000",
+        "--reserve-mb",
+        "0",
+        "--available-from",
+        avail.to_str().unwrap(),
+    ]);
+    let mut running = d.run(&["--cpu", "1", "--mem-mb", "500"], &["sleep", "10"]);
+    d.wait_for_lease();
+
+    let mut big = d.run(&["--cpu", "1", "--mem-mb", "3000"], &["true"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        big.try_wait().unwrap().is_none(),
+        "3 GB job started with 1 GB free"
+    );
+    assert_eq!(d.status()["queued"].as_array().unwrap().len(), 1);
+
+    std::fs::write(&avail, "5000").unwrap();
+    let start = Instant::now();
+    assert!(big.wait().unwrap().success());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    running.kill().unwrap();
+    running.wait().unwrap();
+}
+
+fn fake_target(root: &Path, checkout: &str) -> PathBuf {
+    let t = root.join(checkout).join("target");
+    std::fs::create_dir_all(t.join("debug")).unwrap();
+    std::fs::write(
+        t.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55",
+    )
+    .unwrap();
+    std::fs::write(t.join("debug/blob"), vec![0u8; 1 << 20]).unwrap();
+    t
+}
+
+#[test]
+fn gc_spares_the_checkout_a_lease_is_working_in() {
+    let d = Daemon::start(&["--cpu", "4", "--mem-mb", "1000"]);
+    let root = tempfile::tempdir().unwrap();
+    let busy = fake_target(root.path(), "wt-busy");
+    let idle = fake_target(root.path(), "wt-idle");
+
+    let mut lease = d
+        .cmd()
+        .current_dir(root.path().join("wt-busy"))
+        .args(["run", "--", "sleep", "10"])
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    d.wait_for_lease();
+
+    let out = d
+        .cmd()
+        .args(["gc", "--max-total-gb", "0", "--apply", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(busy.exists(), "deleted a target dir under a live lease");
+    assert!(!idle.exists());
+    lease.kill().unwrap();
+    lease.wait().unwrap();
+}
+
+#[test]
+fn command_keeps_stdio_environment_directory_and_exit_code() {
+    use std::io::Write;
+    let d = Daemon::start(&["--cpu", "2"]);
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+    let mut cmd = d.cmd();
+    // Set the caller's mask independently of the daemon.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::umask(0o077);
+            Ok(())
+        });
+    }
+    let mut proc = cmd
+        .current_dir(d.dir.path()).env("HB_TEST_VALUE","caller")
+        .args(["run","--cpu","2","--","sh","-c",
+            "read line; printf '%s/%s/%s' \"$line\" \"$HB_TEST_VALUE\" \"$CARGO_BUILD_JOBS\"; echo ok > marker; echo err >&2; exit 23"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    writeln!(proc.stdin.take().unwrap(), "input").unwrap();
+    let output = proc.wait_with_output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(23),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"input/caller/2");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("err"));
+    assert_eq!(
+        std::fs::metadata(d.dir.path().join("marker"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn released_budget_means_detached_descendants_are_gone() {
+    let d = Daemon::start(&["--cpu", "1"]);
+    let mut holder = d
+        .cmd()
+        .current_dir(d.dir.path())
+        .args([
+            "run",
+            "--",
+            "sh",
+            "-c",
+            "setsid sh -c 'echo $$ > detached; exec sleep 30' & wait",
+        ])
+        .spawn()
+        .unwrap();
+    let marker = d.dir.path().join("detached");
+    let mut pid = None;
+    wait_until(Duration::from_secs(5), || {
+        pid = std::fs::read_to_string(&marker)
+            .ok()
+            .and_then(|s| s.trim().parse().ok());
+        pid.is_some()
+    });
+    let mut next = d.run(&[], &["true"]);
+    wait_until(Duration::from_secs(5), || {
+        d.status()["queued"].as_array().unwrap().len() == 1
+    });
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+    wait_until(Duration::from_secs(3), || {
+        next.try_wait().unwrap().is_some()
+    });
+    assert!(next.wait().unwrap().success());
+    assert!(!alive(pid.unwrap()), "detached child outlived its lease");
+}
+
+#[test]
+fn jobserver_mode_shares_one_pool_instead_of_reserving_cpu() {
+    let d = Daemon::start(&["--cpu", "3", "--jobserver"]);
+    // Three 2-cpu leases on a 3-token host all run at once: each lease costs one slot
+    // (its implicit job) and the pool shares the rest.
+    let mut kids: Vec<_> = (0..3)
+        .map(|_| d.run(&["--cpu", "2"], &["sleep", "1"]))
+        .collect();
+    wait_until(Duration::from_secs(5), || {
+        d.status()["leases"].as_array().unwrap().len() == 3
+    });
+    for k in &mut kids {
+        assert!(k.wait().unwrap().success());
+    }
+    let out = d
+        .cmd()
+        .args([
+            "run",
+            "--",
+            "sh",
+            "-c",
+            "printf '%s|%s' \"$CARGO_MAKEFLAGS\" \"${CARGO_BUILD_JOBS-unset}\"",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let (flags, jobs) = text.split_once('|').unwrap();
+    assert!(flags.starts_with("-j --jobserver-auth=fifo:"), "{flags}");
+    assert_eq!(
+        jobs, "unset",
+        "cargo must take its parallelism from the pool"
+    );
+}
+
+#[test]
+fn small_work_takes_the_small_pool_while_big_builds_hold_every_slot() {
+    let d = Daemon::start(&["--cpu", "4", "--small-pool", "2", "--large-cpu", "4"]);
+    let mut big = d.run(&["--cpu", "4"], &["sleep", "2"]);
+    d.wait_for_lease();
+    let env = |cpu: &str| {
+        let out = d
+            .cmd()
+            .args(["run", "--cpu", cpu, "--", "sh", "-c"])
+            .arg("printf '%s|%s' \"${CARGO_MAKEFLAGS-unset}\" \"${CARGO_BUILD_JOBS-unset}\"")
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let started = Instant::now();
+    let small = env("2");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "small work waited for the big build"
+    );
+    let (flags, jobs) = small.split_once('|').unwrap();
+    assert!(flags.starts_with("-j --jobserver-auth=fifo:"), "{flags}");
+    assert_eq!(jobs, "unset");
+    assert!(big.wait().unwrap().success());
+    assert_eq!(env("4"), "unset|4", "big builds get reserved slots");
+}
+
+#[test]
+fn memory_pressure_holds_new_work_until_it_eases() {
+    let dir = tempfile::tempdir().unwrap();
+    let psi = dir.path().join("psi");
+    std::fs::write(&psi, "55.0").unwrap();
+    let d = Daemon::start(&["--cpu", "8", "--pressure-from", psi.to_str().unwrap()]);
+    let mut first = d.run(&[], &["sleep", "10"]);
+    d.wait_for_lease(); // an idle host always admits its first lease
+    let mut second = d.run(&[], &["true"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        second.try_wait().unwrap().is_none(),
+        "admitted under 55% memory stall"
+    );
+    std::fs::write(&psi, "0.5").unwrap();
+    assert!(second.wait().unwrap().success());
+    first.kill().unwrap();
+    first.wait().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
+    if std::env::var("HOSTBUDGET_TEST_ISOLATION").is_ok_and(|v| v != "cgroup") {
+        return;
+    }
+    let d = Daemon::start(&["--cpu", "1", "--isolation", "cgroup", "--memory-high"]);
+    let mut lease = d.run(
+        &["--mem-mb", "300"],
+        &[
+            "sh",
+            "-c",
+            "head -c 50000000 /dev/zero | tail -c 1 >/dev/null; sleep 1",
+        ],
+    );
+    let mut cgroup = None;
+    wait_until(Duration::from_secs(5), || {
+        cgroup = d.status()["leases"][0]["cgroup"]
+            .as_str()
+            .map(PathBuf::from);
+        cgroup.is_some()
+    });
+    let cgroup = cgroup.unwrap();
+    let high = std::fs::read_to_string(cgroup.join("memory.high")).unwrap();
+    assert_eq!(high.trim(), (300u64 << 20).to_string());
+    assert!(lease.wait().unwrap().success());
+    // The budget comes back once the scope is empty; systemd removes the empty
+    // scope's directory a moment later.
+    let empty = std::fs::read_to_string(cgroup.join("cgroup.events"))
+        .map_or(true, |e| e.lines().any(|l| l == "populated 0"));
+    assert!(empty, "a process outlived its lease");
+    assert!(d.log()[0]["peak_rss_mb"].as_u64().unwrap() > 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn leases_still_start_after_the_daemon_binary_is_deleted() {
+    // A build cache pruning the target dir deleted a running daemon's binary.
+    let copy = tempfile::tempdir().unwrap();
+    let exe = copy.path().join("host-budget");
+    std::fs::copy(BIN, &exe).unwrap();
+    let d = Daemon::start_exe(&exe, &["--cpu", "2"]);
+    std::fs::remove_file(&exe).unwrap();
+    let status = d.run(&["--cpu", "1"], &["true"]).wait().unwrap();
+    assert!(status.success(), "lease after deletion: {status}");
+}
