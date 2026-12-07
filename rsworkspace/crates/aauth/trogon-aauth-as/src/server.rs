@@ -145,12 +145,13 @@ where
     ) -> Result<AsOutcome, AccessServerError> {
         // Bound to the PS that parked the request: any other caller gets the
         // same unknown-id answer, so ids cannot be probed or taken over.
+        let now = self.clock.now();
         let PendingRequest { verified, trust } = self
             .pending
-            .take_for(pending_id, ps_iss)
+            .take_for(pending_id, ps_iss, now)
             .ok_or_else(|| AccessServerError::UnknownPendingRequest(pending_id.as_str().to_string()))?;
 
-        verified.auth_token_ttl(self.clock.now(), self.cfg.auth_token_ttl)?;
+        verified.auth_token_ttl(now, self.cfg.auth_token_ttl)?;
         let ctx = self.context_of(&verified);
         let decision = self.policy.decide_with_claims(&ctx, &trust, claims);
         self.apply_decision(decision, verified, trust)
