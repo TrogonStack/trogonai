@@ -1,6 +1,7 @@
 mod starter;
 use crate::field_value::valid_date;
 pub use crate::{assignments::Assignments, option_definition::OptionDefinition};
+pub use constants::{STARTER_ALREADY_INITIALIZED, TENANT_DEFINITIONS_STREAM_ID};
 
 use crate::issue::{FieldValue, IssueError};
 use serde::{Deserialize, Serialize};
@@ -8,9 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
 use trogonai_proto::tenants::{TenantDefinitionsEventCase, state_v1, v1};
+use v1::__buffa::oneof::definition::Kind as DefinitionKindProto;
+use v1::__buffa::oneof::field_kind::Kind as FieldKindProto;
 
-pub const TENANT_DEFINITIONS_STREAM_ID: &str = "tenant.issue_definitions.v1";
-pub const STARTER_ALREADY_INITIALIZED: &str = "tenant starter definitions already initialized";
+mod constants;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -507,16 +509,14 @@ impl From<&v1::OptionDefinition> for OptionDefinition {
 
 impl From<&FieldKind> for v1::FieldKind {
     fn from(value: &FieldKind) -> Self {
-        use v1::__buffa::oneof::field_kind::Kind;
-
         let kind = match value {
-            FieldKind::Text => Kind::Text(Box::new(v1::TextField {})),
-            FieldKind::Number => Kind::Number(Box::new(v1::NumberField {})),
-            FieldKind::Date => Kind::Date(Box::new(v1::DateField {})),
-            FieldKind::SingleSelect(options) => Kind::SingleSelect(Box::new(v1::OptionsField {
+            FieldKind::Text => FieldKindProto::Text(Box::new(v1::TextField {})),
+            FieldKind::Number => FieldKindProto::Number(Box::new(v1::NumberField {})),
+            FieldKind::Date => FieldKindProto::Date(Box::new(v1::DateField {})),
+            FieldKind::SingleSelect(options) => FieldKindProto::SingleSelect(Box::new(v1::OptionsField {
                 options: options.iter().map(v1::OptionDefinition::from).collect(),
             })),
-            FieldKind::MultiSelect(options) => Kind::MultiSelect(Box::new(v1::OptionsField {
+            FieldKind::MultiSelect(options) => FieldKindProto::MultiSelect(Box::new(v1::OptionsField {
                 options: options.iter().map(v1::OptionDefinition::from).collect(),
             })),
         };
@@ -528,16 +528,14 @@ impl TryFrom<&v1::FieldKind> for FieldKind {
     type Error = IssueError;
 
     fn try_from(value: &v1::FieldKind) -> Result<Self, Self::Error> {
-        use v1::__buffa::oneof::field_kind::Kind;
-
         match &value.kind {
-            Some(Kind::Text(_)) => Ok(Self::Text),
-            Some(Kind::Number(_)) => Ok(Self::Number),
-            Some(Kind::Date(_)) => Ok(Self::Date),
-            Some(Kind::SingleSelect(options)) => Ok(Self::SingleSelect(
+            Some(FieldKindProto::Text(_)) => Ok(Self::Text),
+            Some(FieldKindProto::Number(_)) => Ok(Self::Number),
+            Some(FieldKindProto::Date(_)) => Ok(Self::Date),
+            Some(FieldKindProto::SingleSelect(options)) => Ok(Self::SingleSelect(
                 options.options.iter().map(OptionDefinition::from).collect(),
             )),
-            Some(Kind::MultiSelect(options)) => Ok(Self::MultiSelect(
+            Some(FieldKindProto::MultiSelect(options)) => Ok(Self::MultiSelect(
                 options.options.iter().map(OptionDefinition::from).collect(),
             )),
             None => Err(IssueError::Invalid("tenant field kind")),
@@ -547,16 +545,16 @@ impl TryFrom<&v1::FieldKind> for FieldKind {
 
 impl From<&Definition> for v1::Definition {
     fn from(value: &Definition) -> Self {
-        use v1::__buffa::oneof::definition::Kind;
-
         let kind = match &value.kind {
-            DefinitionKind::IssueType { color } => Kind::IssueType(Box::new(v1::IssueType { color: color.clone() })),
+            DefinitionKind::IssueType { color } => {
+                DefinitionKindProto::IssueType(Box::new(v1::IssueType { color: color.clone() }))
+            }
             DefinitionKind::Field {
                 kind,
                 visibility,
                 pinned_types,
                 pin_untyped,
-            } => Kind::Field(Box::new(v1::FieldDefinition {
+            } => DefinitionKindProto::Field(Box::new(v1::FieldDefinition {
                 kind: v1::FieldKind::from(kind).into(),
                 visibility: match visibility {
                     Visibility::Restricted => v1::Visibility::VISIBILITY_RESTRICTED.into(),
@@ -581,13 +579,11 @@ impl TryFrom<&v1::Definition> for Definition {
     type Error = IssueError;
 
     fn try_from(value: &v1::Definition) -> Result<Self, Self::Error> {
-        use v1::__buffa::oneof::definition::Kind;
-
         let kind = match &value.kind {
-            Some(Kind::IssueType(issue_type)) => DefinitionKind::IssueType {
+            Some(DefinitionKindProto::IssueType(issue_type)) => DefinitionKind::IssueType {
                 color: issue_type.color.clone(),
             },
-            Some(Kind::Field(field)) => DefinitionKind::Field {
+            Some(DefinitionKindProto::Field(field)) => DefinitionKind::Field {
                 kind: FieldKind::try_from(field.kind.as_option().ok_or(IssueError::Invalid("tenant field kind"))?)?,
                 visibility: if field.visibility.to_i32() == v1::Visibility::VISIBILITY_PUBLIC as i32 {
                     Visibility::Public
