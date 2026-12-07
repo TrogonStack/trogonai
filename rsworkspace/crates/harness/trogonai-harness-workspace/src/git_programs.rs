@@ -40,10 +40,10 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Vec<
     let common = common_dir(files, &git_dir).await;
     let mut found = Vec::new();
     let mut hooks_path_set = false;
-    let mut configs = vec![common.join("config")];
-    if git_dir != common {
-        configs.push(git_dir.join("config.worktree"));
-    }
+    // `config.worktree` is read even beside the main worktree's `config`,
+    // where the two share a directory: git reads it there too once
+    // `extensions.worktreeConfig` is on.
+    let configs = [common.join("config"), git_dir.join("config.worktree")];
     for config in configs {
         match files.metadata(&config).await {
             Ok(metadata) if metadata.is_file => {}
@@ -113,7 +113,8 @@ fn program_settings(text: &str) -> Vec<String> {
     let mut section = String::new();
     let mut subsection: Option<String> = None;
     let mut found = Vec::new();
-    for line in text.lines() {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
         let line = line.trim();
         if line.is_empty() || line.starts_with(['#', ';']) {
             continue;
@@ -128,16 +129,66 @@ fn program_settings(text: &str) -> Vec<String> {
         } else {
             line
         };
-        let Some((key, value)) = rest.split_once('=') else {
+        let Some((key, raw)) = rest.split_once('=') else {
             continue;
         };
         let key = key.trim().to_ascii_lowercase();
-        let value = value.trim().trim_matches('"');
-        if let Some(setting) = program_setting(&section, subsection.as_deref(), &key, value) {
+        let value = config_value(raw, &mut lines);
+        if let Some(setting) = program_setting(&section, subsection.as_deref(), &key, &value) {
             found.push(TerminalSafe::encode(setting.as_bytes(), MAX_SETTING_BYTES).into_string());
         }
     }
     found
+}
+
+/// A value as git reads it, from just after its `=`.
+///
+/// A `\` at the end of a line carries the value onto the next one, so the
+/// following lines are taken from `lines` as needed. Quotes are dropped but
+/// keep `#`, `;` and spaces inside them; outside them `#` or `;` starts a
+/// comment, which ends at the line's end and carries nothing onward. Reading
+/// a line at a time instead would show `sshCommand = \` and hide the
+/// program on the next line.
+fn config_value<'a>(first: &'a str, lines: &mut impl Iterator<Item = &'a str>) -> String {
+    let mut value = String::new();
+    let mut spaces = 0usize;
+    let mut quoted = false;
+    let mut line = first;
+    loop {
+        let mut chars = line.chars();
+        let mut continued = false;
+        while let Some(c) = chars.next() {
+            if !quoted && c.is_ascii_whitespace() {
+                if !value.is_empty() {
+                    spaces += 1;
+                }
+                continue;
+            }
+            if !quoted && (c == '#' || c == ';') {
+                return value;
+            }
+            value.extend(std::iter::repeat_n(' ', spaces));
+            spaces = 0;
+            match c {
+                '"' => quoted = !quoted,
+                '\\' => match chars.next() {
+                    None => {
+                        continued = true;
+                        break;
+                    }
+                    Some('t') => value.push('\t'),
+                    Some('n') => value.push('\n'),
+                    Some('b') => value.push('\u{8}'),
+                    Some(other) => value.push(other),
+                },
+                _ => value.push(c),
+            }
+        }
+        match continued.then(|| lines.next()).flatten() {
+            Some(next) => line = next,
+            None => return value,
+        }
+    }
 }
 
 /// Splits a section header, given without its opening `[`, into the section
