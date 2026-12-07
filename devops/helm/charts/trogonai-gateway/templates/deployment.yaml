@@ -15,6 +15,7 @@ spec:
         {{- include "trogonai-gateway.labels" . | nindent 8 }}
     spec:
       automountServiceAccountToken: false
+      enableServiceLinks: false
       {{- with .Values.serviceAccount.name }}
       serviceAccountName: {{ . | quote }}
       {{- end }}
