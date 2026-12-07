@@ -692,6 +692,16 @@ impl TryFrom<&state_v1::BoardStateSnapshot> for BoardView {
         }
         for entry in &value.connector_sources {
             let (workload, bindings) = connector_sources_from_proto(entry)?;
+            for binding in bindings.values() {
+                if view
+                    .connector_sync
+                    .get(binding.channel())
+                    .and_then(|keys| keys.get(binding.key()))
+                    != Some(&workload)
+                {
+                    return Err(BoardError::ConnectorSourceOptInMissing.into());
+                }
+            }
             if view.connector_sources.insert(workload, bindings).is_some() {
                 return Err(BoardStateError::Duplicate("connector source"));
             }

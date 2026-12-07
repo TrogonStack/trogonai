@@ -183,7 +183,7 @@ fn disabling_opt_in_atomically_clears_only_matching_sources_and_replay_retains_t
     for source in [&removed, &retained, &other] {
         bind(&mut board, source.clone());
     }
-    let encoded = board.as_ref().encode().unwrap();
+    let encoded = board.snapshot_state().encode().unwrap();
     let restored = Board::from(
         <trogonai_proto::board::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
             SnapshotPayloadData::new(&encoded),
@@ -232,7 +232,7 @@ fn generated_state_and_events_round_trip_without_legacy_json() {
     opt_in(&mut board, "support/a", "worker", "slack", true);
     bind(&mut board, binding("support/a", "worker", "slack:C123"));
 
-    let encoded = board.as_ref().encode().unwrap();
+    let encoded = board.snapshot_state().encode().unwrap();
     let restored = Board::from(
         <trogonai_proto::board::state_v1::BoardStateSnapshot as SnapshotPayloadDecode>::decode(
             SnapshotPayloadData::new(&encoded),
@@ -285,4 +285,30 @@ fn bindings_refuse_missing_channels_and_mismatched_workload_or_key_opt_ins() {
         BoardAction::SetConnectorSource(ConnectorSourceChange::Unbind(foreign)),
     );
     assert_eq!(board.connector_sources().collect::<Vec<_>>(), [&source]);
+}
+
+#[test]
+fn connector_source_snapshot_requires_matching_channel_key_and_workload_opt_in() {
+    let mut board = board();
+    opt_in(&mut board, "support/a", "worker", "slack", true);
+    bind(&mut board, binding("support/a", "worker", "slack:C123"));
+    let good = board.snapshot_state().clone();
+    assert!(Board::from(good.clone()).validate().is_ok());
+
+    let mut missing = good.clone();
+    missing.connector_sync.clear();
+    let mut wrong_channel = good.clone();
+    wrong_channel.connector_sync[0].channel.as_option_mut().unwrap().value = "support/b".into();
+    let mut wrong_key = good.clone();
+    wrong_key.connector_sync[0].bindings[0].key = "github".into();
+    let mut wrong_workload = good;
+    wrong_workload.connector_sync[0].bindings[0]
+        .workload_id
+        .as_option_mut()
+        .unwrap()
+        .value = "other".into();
+
+    for snapshot in [missing, wrong_channel, wrong_key, wrong_workload] {
+        assert!(Board::from(snapshot).validate().is_err());
+    }
 }

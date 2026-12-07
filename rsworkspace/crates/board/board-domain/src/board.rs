@@ -12,7 +12,10 @@ pub use crate::{
     principal_id::PrincipalId,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 pub use trogonai_proto::board::v1::BoardEvent;
 pub use trogonai_proto::board::{BoardEventCase, state_v1, v1};
 
@@ -20,12 +23,14 @@ mod codec;
 mod grant_types;
 mod grant_writes;
 pub mod legacy_json;
+mod snapshot_codec;
 use codec::*;
 pub use grant_types::{
     GrantBundle, GrantCan, GrantRules, GrantScope, GrantWriteError, is_project_id, project_workload,
     project_workload_id,
 };
 pub use grant_writes::{GrantChange, GrantRemoval};
+pub use snapshot_codec::BoardSnapshotDecodeError;
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,11 +351,21 @@ fn board_event(event: impl Into<BoardEventCase>) -> BoardEvent {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Board {
-    state: state_v1::BoardStateSnapshot,
+    state: OnceLock<state_v1::BoardStateSnapshot>,
     view: BoardView,
     valid: bool,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self {
+            state: OnceLock::new(),
+            view: BoardView::default(),
+            valid: true,
+        }
+    }
 }
 
 impl PartialEq for Board {
@@ -366,9 +381,9 @@ impl Board {
         if self.valid {
             return Ok(&self.view);
         }
-        match BoardView::try_from(&self.state) {
-            Ok(_) => Ok(&self.view),
-            Err(error) => Err(error),
+        match self.state.get() {
+            Some(state) => BoardView::try_from(state).map(|_| &self.view),
+            None => Err(BoardStateError::MissingField("state")),
         }
     }
 
@@ -435,11 +450,10 @@ impl Board {
     }
 
     pub fn apply(&mut self, event: &BoardEvent) -> Result<(), BoardStateError> {
-        let mut view = self.view()?.clone();
-        view.apply(event)?;
-        self.state = board_state_to_proto(&view);
-        self.view = view;
-        self.valid = true;
+        self.validate()?;
+        // Each event validates its inputs before it mutates the view.
+        self.view.apply(event)?;
+        self.state.take();
         Ok(())
     }
 
@@ -462,6 +476,10 @@ impl Board {
     pub fn access_summary(&self, caller: &AccessContext) -> BTreeMap<String, Permissions> {
         self.view.access_summary(caller)
     }
+
+    pub fn snapshot_state(&self) -> &state_v1::BoardStateSnapshot {
+        self.state.get_or_init(|| board_state_to_proto(&self.view))
+    }
 }
 
 impl Serialize for Board {
@@ -469,7 +487,7 @@ impl Serialize for Board {
     where
         S: serde::Serializer,
     {
-        self.state.serialize(serializer)
+        self.snapshot_state().serialize(serializer)
     }
 }
 
@@ -875,12 +893,18 @@ impl BoardView {
 }
 
 impl trogon_decider::StateSnapshot for Board {
-    type Payload = state_v1::BoardStateSnapshot;
+    type Payload = Self;
 }
 
 impl AsRef<state_v1::BoardStateSnapshot> for Board {
     fn as_ref(&self) -> &state_v1::BoardStateSnapshot {
-        &self.state
+        self.snapshot_state()
+    }
+}
+
+impl AsRef<Self> for Board {
+    fn as_ref(&self) -> &Self {
+        self
     }
 }
 
@@ -888,7 +912,7 @@ impl From<state_v1::BoardStateSnapshot> for Board {
     fn from(state: state_v1::BoardStateSnapshot) -> Self {
         let view = BoardView::try_from(&state);
         Self {
-            state,
+            state: OnceLock::from(state),
             valid: view.is_ok(),
             view: view.unwrap_or_default(),
         }
@@ -898,7 +922,7 @@ impl From<state_v1::BoardStateSnapshot> for Board {
 impl From<BoardView> for Board {
     fn from(view: BoardView) -> Self {
         Self {
-            state: board_state_to_proto(&view),
+            state: OnceLock::new(),
             view,
             valid: true,
         }
