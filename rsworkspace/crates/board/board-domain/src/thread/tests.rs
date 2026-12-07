@@ -1,4 +1,6 @@
 use super::*;
+use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
 fn content(markdown: &str) -> Content {
     Content {
@@ -27,11 +29,11 @@ fn post() -> ThreadCommand {
 #[test]
 fn thread_history_without_actor_kind_still_decodes_and_replays() {
     let initial = ThreadState::default();
-    let event = initial.decide(&post()).unwrap().remove(0);
-    let mut historical = serde_json::to_value(&event).unwrap();
-    historical.as_object_mut().unwrap().remove("actor_is_workload");
-    let bytes = serde_json::to_vec(&historical).unwrap();
-    let decoded = ThreadEvent::decode(EventData::new("message.posted", &bytes))
+    let mut event = initial.decide(&post()).unwrap().remove(0);
+    event.actor_is_workload = None;
+    let bytes = EventEncode::encode(&event).unwrap();
+    let kind = event.event_type().unwrap();
+    let decoded = ThreadEvent::decode(EventData::new(kind, &bytes))
         .unwrap()
         .into_decoded()
         .unwrap();
@@ -71,7 +73,10 @@ fn reply_guards_use_the_latest_message_and_replies_inherit_root_labels() {
     let mut state = ThreadState::default();
     execute(&mut state, &post()).unwrap();
     let posted = execute(&mut state, &reply("msg-2", "thr-1")).unwrap();
-    assert_eq!(posted[0].effective_labels()["team"], "core");
+    assert_eq!(
+        posted[0].effective_labels().get("team").map(String::as_str),
+        Some("core")
+    );
     assert_eq!(state.decide(&reply("msg-3", "thr-1")), Err(ThreadError::ReplyConflict));
     execute(&mut state, &reply("msg-3", "msg-2")).unwrap();
     assert_eq!(state.message_order, ["thr-1", "msg-2", "msg-3"]);
@@ -88,7 +93,13 @@ fn edit_and_atomic_label_guards_reject_stale_writers() {
     });
     execute(&mut state, &edit).unwrap();
     assert_eq!(state.decide(&edit), Err(ThreadError::RevisionConflict));
-    assert_eq!(state.root().unwrap().mentions, BTreeSet::from(["bill".into()]));
+    assert_eq!(
+        state
+            .root()
+            .and_then(|root| root.mentions.as_option())
+            .map(|mentions| mentions.values.clone()),
+        Some(vec!["bill".into()])
+    );
     let changes = vec![
         LabelChange {
             key: "owner".into(),
@@ -172,11 +183,21 @@ fn retry_receipt_survives_replay_and_delete_without_retaining_the_content() {
     .unwrap();
     let visible = state.visible_event(&original).unwrap();
     assert!(visible.message.is_deleted());
-    assert!(visible.message.mentions.is_empty() && visible.effective_labels().is_empty() && visible.receipt.is_none());
+    assert!(
+        visible
+            .message
+            .as_option()
+            .and_then(|message| message.mentions.as_option())
+            .is_none_or(StringSet::is_empty)
+            && visible.effective_labels().is_empty()
+            && !visible.receipt.is_set()
+    );
     assert!(state.visible_event(&old_reply).unwrap().effective_labels().is_empty());
-    let snapshot = serde_json::to_string(&state).unwrap();
-    assert!(!snapshot.contains("@ada root"));
-    let restored: ThreadState = serde_json::from_str(&snapshot).unwrap();
+    let snapshot = <state_v1::ThreadStateSnapshot as SnapshotPayloadEncode>::encode(state.as_ref()).unwrap();
+    assert!(!snapshot.windows(9).any(|window| window == b"@ada root"));
+    let restored = ThreadState::from(
+        <state_v1::ThreadStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&snapshot)).unwrap(),
+    );
     assert_eq!(
         restored.decide(&create),
         Err(ThreadError::AlreadyApplied {
@@ -202,7 +223,14 @@ fn task_transitions_update_root_revision_labels_and_keep_actor_scoped_receipts()
         needs: BTreeSet::new(),
     });
     execute(&mut state, &create).unwrap();
-    assert_eq!(state.root().unwrap().labels["board.task"], "ready");
+    assert_eq!(
+        state
+            .root()
+            .and_then(|root| root.labels.as_option())
+            .and_then(|labels| labels.get("board.task"))
+            .map(String::as_str),
+        Some("ready")
+    );
     let stale = command(ThreadAction::ClaimReady {
         if_revision: 0,
         lease_ms: 100,
@@ -216,7 +244,14 @@ fn task_transitions_update_root_revision_labels_and_keep_actor_scoped_receipts()
     cmd.idempotency_key = Some("claim".into());
     let events = execute(&mut state, &cmd).unwrap();
     assert_eq!(events.last().unwrap().change.kind(), "task.claimed");
-    assert_eq!(state.root().unwrap().labels["board.task"], "claimed");
+    assert_eq!(
+        state
+            .root()
+            .and_then(|root| root.labels.as_option())
+            .and_then(|labels| labels.get("board.task"))
+            .map(String::as_str),
+        Some("claimed")
+    );
     cmd.action = ThreadAction::Task {
         command: TaskCommand::Claim { lease_ms: 100 },
         now_ms: 50,
@@ -273,7 +308,7 @@ fn needs_retry_ignores_server_derived_completion_set() {
 #[test]
 fn codec_distinguishes_foreign_events_from_corrupt_thread_events() {
     let event = ThreadState::default().decide(&post()).unwrap().remove(0);
-    let bytes = event.encode().unwrap();
+    let bytes = EventEncode::encode(&event).unwrap();
     let kind = event.event_type().unwrap();
     assert_eq!(
         ThreadEvent::decode(EventData::new(kind, &bytes)).unwrap(),
@@ -284,7 +319,18 @@ fn codec_distinguishes_foreign_events_from_corrupt_thread_events() {
         EventDecodeOutcome::Skipped
     );
     assert!(ThreadEvent::decode(EventData::new(kind, &[])).is_err());
-    assert!(ThreadEvent::decode(EventData::new("message.deleted", &bytes)).is_err());
+    let mut state = ThreadState::default();
+    let posted = state.decide(&post()).unwrap().remove(0);
+    state = state.evolve(&posted).unwrap();
+    let deleted = state
+        .decide(&command(ThreadAction::Delete {
+            id: "thr-1".into(),
+            if_revision: None,
+        }))
+        .unwrap()
+        .remove(0);
+    let wrong_type = deleted.event_type().unwrap();
+    assert!(ThreadEvent::decode(EventData::new(wrong_type, &bytes)).is_err());
 }
 
 #[test]
@@ -293,15 +339,22 @@ fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
     execute(&mut state, &post()).unwrap();
     let mut cmd = command(ThreadAction::RecordConnectorDelivery {
         message: "thr-1".into(),
-        delivery: ConnectorDelivery::new(
-            "connector".to_owned().try_into().unwrap(),
-            "delivery:destination".to_owned().try_into().unwrap(),
-            ConnectorDeliveryAction::Thread {
-                target_kind: ConnectorTargetKind::Channel,
-                cause: ConnectorSyncCause::Config,
-            },
-        )
-        .unwrap(),
+        delivery: ConnectorDelivery {
+            owner: trogonai_proto::board::v1::PrincipalId {
+                value: "connector".into(),
+            }
+            .into(),
+            target: ConnectorTarget {
+                value: "delivery:destination".into(),
+            }
+            .into(),
+            action: Some(ConnectorDeliveryActionCase::Thread(Box::new(
+                v1::ConnectorThreadDelivery {
+                    target_kind: ConnectorTargetKind::Channel.into(),
+                    cause: ConnectorSyncCause::Config.into(),
+                },
+            ))),
+        },
     });
     cmd.actor = "connector".into();
     cmd.actor_is_workload = true;
@@ -314,8 +367,9 @@ fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
     let mut missing_kind = event.clone();
     missing_kind.actor_is_workload = None;
     let mut mutated_message = event.clone();
-    mutated_message.message.revision += 1;
-    mutated_message.message.content = Some(content("forged content"));
+    let forged = mutated_message.message.as_option_mut().unwrap();
+    forged.revision += 1;
+    forged.content = Some(content("forged content")).into();
     for forged in [wrong_actor, wrong_kind, missing_kind, mutated_message] {
         assert!(
             state.clone().evolve(&forged).is_err(),

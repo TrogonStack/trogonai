@@ -1,6 +1,7 @@
 use crate::board::{BoardEvent, BoardEventCase};
 use crate::channel_path::ChannelPath;
 pub use crate::event_filter::EventFilter;
+use crate::task::{TaskExt, TaskStatusExt};
 use crate::thread::{Message, ThreadEvent};
 use std::str::FromStr;
 
@@ -166,13 +167,13 @@ impl EventFilter {
                 event
                     .message
                     .content
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|content| content.markdown.contains(needle))
             })
             && (self.task_states.is_empty()
                 || event
                     .task
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|task| self.task_states.contains(task.status().as_str())))
     }
 }

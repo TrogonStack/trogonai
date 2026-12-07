@@ -1,0 +1,119 @@
+edition = "2024";
+
+package trogonai.board.threads.v1;
+
+import "trogonai/board/threads/v1/values.proto";
+
+// ThreadEvent is the persisted envelope for the single Thread and Task stream.
+message ThreadEvent {
+  string thread_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string channel = 2 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool actor_is_workload = 4;
+  ActorProfile actor_profile = 5;
+  ConnectorKey sync_from = 6;
+  ConnectorActor connector_actor = 7;
+  ThreadChange change = 8 [features.field_presence = LEGACY_REQUIRED];
+  Message message = 9 [features.field_presence = LEGACY_REQUIRED];
+  Labels root_labels = 10 [features.field_presence = LEGACY_REQUIRED];
+  Task task = 11;
+  Receipt receipt = 12;
+}
+
+message ConnectorDeliveryChange {
+  ConnectorDelivery delivery = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message CollaborationChange {
+  ConversationAction action = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message PostedChange {}
+
+message EditedChange {}
+
+message LinkedChange {}
+
+message DeletedChange {}
+
+message LabelsChangedChange {}
+
+message TaskCreatedChange {}
+
+message TaskAttachedChange {}
+
+message TaskChange {
+  TaskEvent event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ThreadChange {
+  oneof change {
+    ConnectorDeliveryChange connector_delivery = 1;
+    CollaborationChange collaboration = 2;
+    PostedChange posted = 3;
+    EditedChange edited = 4;
+    LinkedChange linked = 5;
+    DeletedChange deleted = 6;
+    LabelsChangedChange labels_changed = 7;
+    TaskCreatedChange task_created = 8;
+    TaskAttachedChange task_attached = 9;
+    TaskChange task = 10;
+  }
+}
+
+message TaskReadyEvent {}
+
+message TaskClaimedEvent {
+  Lease lease = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskRenewedEvent {
+  uint64 expires_at_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskReleasedEvent {}
+
+message TaskCompletedEvent {}
+
+message TaskFailedEvent {
+  string reason = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskBlockedEvent {
+  string reason = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskUnblockedEvent {}
+
+message TaskCanceledEvent {}
+
+message TaskReopenedEvent {}
+
+message TaskAssignedEvent {
+  string assignee = 1;
+}
+
+message TaskNeedsChangedEvent {
+  StringSet needs = 1 [features.field_presence = LEGACY_REQUIRED];
+  StringSet completed = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskExpiredEvent {}
+
+message TaskEvent {
+  oneof event {
+    TaskReadyEvent ready = 1;
+    TaskClaimedEvent claimed = 2;
+    TaskRenewedEvent renewed = 3;
+    TaskReleasedEvent released = 4;
+    TaskCompletedEvent completed = 5;
+    TaskFailedEvent failed = 6;
+    TaskBlockedEvent blocked = 7;
+    TaskUnblockedEvent unblocked = 8;
+    TaskCanceledEvent canceled = 9;
+    TaskReopenedEvent reopened = 10;
+    TaskAssignedEvent assigned = 11;
+    TaskNeedsChangedEvent needs_changed = 12;
+    TaskExpiredEvent expired = 13;
+  }
+}

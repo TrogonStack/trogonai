@@ -39,7 +39,7 @@ fn expiry_and_renewal_are_fenced_by_attempt_and_deadline() {
     );
     assert_eq!(
         apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 125),
-        vec![TaskEvent::Expired, TaskEvent::Ready]
+        vec![expired_event(), ready_event()]
     );
     assert_eq!(
         task.decide(
@@ -82,14 +82,14 @@ fn failed_work_only_becomes_ready_after_explicit_reopen() {
     );
     assert_eq!(
         apply(&mut task, TaskCommand::Reopen, "ada", 32),
-        vec![TaskEvent::Reopened, TaskEvent::Ready]
+        vec![reopened_event(), ready_event()]
     );
 }
 
 #[test]
 fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
     let mut task = Task::create(BTreeSet::from(["work".into()]));
-    assert_eq!(task.status(), &TaskStatus::Created);
+    assert_eq!(task.status(), &created_status());
     apply(
         &mut task,
         TaskCommand::Block {
@@ -108,7 +108,7 @@ fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
     assert_eq!(task.status().as_str(), "blocked");
     assert_eq!(
         apply(&mut task, TaskCommand::Unblock, "ada", 4),
-        vec![TaskEvent::Unblocked, TaskEvent::Ready]
+        vec![unblocked_event(), ready_event()]
     );
     apply(
         &mut task,
@@ -119,7 +119,7 @@ fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
         "reactor",
         5,
     );
-    assert_eq!(task.status(), &TaskStatus::Created);
+    assert_eq!(task.status(), &created_status());
 }
 
 #[test]

@@ -1,0 +1,33 @@
+edition = "2024";
+
+package trogonai.board.threads.state.v1;
+
+import "trogonai/board/threads/v1/values.proto";
+
+// ThreadStateSnapshot is the complete rebuildable state of the shared
+// Thread and Task stream.
+message ThreadStateSnapshot {
+  trogonai.board.threads.v1.ConnectorDeliveryState connector_delivery = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.threads.v1.Conversation conversation = 2 [features.field_presence = LEGACY_REQUIRED];
+  string thread_id = 3;
+  string channel = 4;
+  repeated MessageEntry messages = 5;
+  repeated string message_order = 6;
+  trogonai.board.threads.v1.Task task = 7;
+  repeated ActorReceipts receipts = 8;
+}
+
+message MessageEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.threads.v1.Message message = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ActorReceipts {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated ReceiptEntry entries = 2;
+}
+
+message ReceiptEntry {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.threads.v1.Receipt receipt = 2 [features.field_presence = LEGACY_REQUIRED];
+}
