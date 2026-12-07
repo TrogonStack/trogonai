@@ -965,7 +965,11 @@ impl ShellCapture {
             None => {
                 trace.stopping();
                 stop.cancel();
-                settle(&mut events, &trace, stderr_bytes).await
+                let (exit, settled_stderr_bytes) = settle(&mut events, &trace, stderr_bytes).await;
+                if settled_stderr_bytes != stderr_bytes {
+                    trace.settled(settled_stderr_bytes);
+                }
+                exit
             }
         };
         trace.exited(exit);
@@ -992,8 +996,8 @@ impl ShellCapture {
 ///
 /// Stdout and stderr are read by separate threads, so what the shell printed
 /// to stderr before its payload can still be queued when the end marker is
-/// seen.
-async fn settle(events: &mut PipelineEvents, trace: &CaptureTrace<'_>, mut stderr_bytes: usize) -> ShellExit {
+/// seen. Returns the stderr total including what was still queued.
+async fn settle(events: &mut PipelineEvents, trace: &CaptureTrace<'_>, mut stderr_bytes: usize) -> (ShellExit, usize) {
     let mut exit = ShellExit::Unreported;
     while let Some(event) = events.next().await {
         match event {
@@ -1012,7 +1016,7 @@ async fn settle(events: &mut PipelineEvents, trace: &CaptureTrace<'_>, mut stder
             Err(error) => exit = ShellExit::Failed(ProcessFailure::of(&error)),
         }
     }
-    exit
+    (exit, stderr_bytes)
 }
 
 /// Why a capture stopped reading what its shell printed.
@@ -1146,6 +1150,15 @@ impl<'a> CaptureTrace<'a> {
             TRACE_SCOPE,
             "shell snapshot capture read ended reason={} payload_bytes={payload_bytes} stderr_bytes={stderr_bytes} elapsed_ms={}",
             end.label(),
+            self.elapsed_ms()
+        );
+    }
+
+    fn settled(&self, stderr_bytes: usize) {
+        trace_log!(
+            self.tracer,
+            TRACE_SCOPE,
+            "shell snapshot capture settled stderr_bytes={stderr_bytes} elapsed_ms={}",
             self.elapsed_ms()
         );
     }

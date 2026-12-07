@@ -503,6 +503,10 @@ fn stderr_still_queued_when_the_end_marker_arrives_is_traced() {
                 "shell snapshot capture first stderr bytes={} elapsed_ms=",
                 STDERR_TEXT.len()
             ),
+            &format!(
+                "shell snapshot capture settled stderr_bytes={} elapsed_ms=",
+                STDERR_TEXT.len()
+            ),
             "shell snapshot capture shell signaled signal=9",
         ],
     );
