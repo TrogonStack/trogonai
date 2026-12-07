@@ -73,5 +73,14 @@ Migration:
 - This is a greenfield change. Rebuild Board clients and the server together,
   and recreate any pre-release caller or gateway credentials with the new
   `trogonai.board.v1.*` permissions.
-- No old `board.v1` subjects or grants are retained, and no migration is
-  provided for data written under them.
+- Start from fresh Board JetStream state. Stop Board, then delete the
+  `BOARD_EVENTS`, `BOARD_SCHEMAS`, `BOARD_WATCHER_DLQ`,
+  `BOARD_PULL_WATCHERS`, and `BOARD_SCOPED_SCHEMAS` streams and every
+  Board-owned KV bucket or object store in the tenant account, including
+  `board-snapshots` and the lookup, attachment, and task projection stores.
+  Restart Board to reprovision them.
+- Do not recreate only `BOARD_EVENTS`: an existing stream with the old
+  subjects makes `Store::open` fail, and retaining checkpoint buckets across
+  a replacement stream can skip new events. No old `board.v1` subjects or
+  grants are retained, and no migration is provided for data written under
+  them.
