@@ -649,3 +649,109 @@ fn a_frozen_view_is_shared_rather_than_rebuilt() {
         vec!["allow:candidate".to_owned(), "allow:candidate".to_owned()]
     );
 }
+
+#[async_trait::async_trait]
+impl PrepareRequestHandler for Scripted<PrepareRequestAction> {
+    async fn run(&self, input: PrepareRequestInput) -> Result<PrepareRequestAction, HandlerError> {
+        self.note(&format!(
+            "{}|{}|{}",
+            input.model, input.system_prompt, input.turn_guidance
+        ));
+        self.answer.clone()
+    }
+}
+
+fn prepare_request() -> PrepareRequestInput {
+    PrepareRequestInput {
+        invocation: invocation(),
+        model: "gpt".to_owned(),
+        system_prompt: "shipped prompt".to_owned(),
+        turn_guidance: "shipped guidance".to_owned(),
+    }
+}
+
+fn replace(system_prompt: Option<&str>, turn_guidance: Option<&str>) -> PrepareRequestAction {
+    PrepareRequestAction::Replace {
+        system_prompt: system_prompt.map(str::to_owned),
+        turn_guidance: turn_guidance.map(str::to_owned),
+    }
+}
+
+#[test]
+fn an_empty_view_sends_the_instructions_unchanged() {
+    assert_eq!(
+        block_on(HookRuntimeView::empty().run_prepare_request(prepare_request())),
+        PrepareRequestAction::Unchanged
+    );
+    assert!(!HookRuntimeView::empty().has_prepare_request());
+}
+
+#[test]
+fn prepare_request_shows_each_handler_what_the_ones_before_it_replaced() {
+    let log = Log::default();
+    let mut runtime = runtime();
+    for handler in [
+        Scripted::new("prompt", &log, Ok(replace(Some("house prompt"), None))),
+        Scripted::new("watcher", &log, Ok(PrepareRequestAction::Unchanged)),
+        Scripted::new("guidance", &log, Ok(replace(None, Some("house guidance")))),
+    ] {
+        runtime.register_prepare_request(handler).expect("distinct names");
+    }
+    let view = runtime.freeze();
+
+    let action = block_on(view.run_prepare_request(prepare_request()));
+
+    assert_eq!(action, replace(Some("house prompt"), Some("house guidance")));
+    assert_eq!(
+        entries(&log),
+        [
+            "prompt:gpt|shipped prompt|shipped guidance",
+            "watcher:gpt|house prompt|shipped guidance",
+            "guidance:gpt|house prompt|shipped guidance",
+        ]
+    );
+}
+
+#[test]
+fn a_broken_or_oversized_prepare_request_handler_keeps_the_instructions_it_was_given() {
+    let log = Log::default();
+    let mut runtime = runtime();
+    let oversized = "x".repeat(MAX_HOOK_INSTRUCTIONS_BYTES + 1);
+    for handler in [
+        Scripted::new("broken", &log, Err(HandlerError::Cancelled)),
+        Scripted::new("oversized", &log, Ok(replace(Some("dropped"), Some(&oversized)))),
+        Scripted::new("after", &log, Ok(PrepareRequestAction::Unchanged)),
+    ] {
+        runtime.register_prepare_request(handler).expect("distinct names");
+    }
+    let view = runtime.freeze();
+
+    let action = block_on(view.run_prepare_request(prepare_request()));
+
+    assert_eq!(action, PrepareRequestAction::Unchanged);
+    assert_eq!(
+        entries(&log).last().map(String::as_str),
+        Some("after:gpt|shipped prompt|shipped guidance"),
+        "an oversized answer is dropped whole, so its smaller half does not leak through"
+    );
+}
+
+#[test]
+fn a_replacement_with_the_text_already_there_is_no_replacement() {
+    let log = Log::default();
+    let mut runtime = runtime();
+    runtime
+        .register_prepare_request(Scripted::new(
+            "steady",
+            &log,
+            Ok(replace(Some("shipped prompt"), Some("new guidance"))),
+        ))
+        .expect("one name");
+    let view = runtime.freeze();
+
+    assert_eq!(
+        block_on(view.run_prepare_request(prepare_request())),
+        replace(None, Some("new guidance")),
+        "an unchanged system prompt is reported as kept, so the turn's cached prefix stays put"
+    );
+}

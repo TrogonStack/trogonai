@@ -8,7 +8,8 @@
 
 use trogonai_harness_contracts::{
     AttentionKind, AttentionRequiredInput, ExecutionFailure, Invocation, PostTurnEndInput, PreToolUseAction,
-    PreToolUseInput, Scope, SessionEndInput, SessionStartInput, StopAction, StopInput, TurnStartInput,
+    PreToolUseInput, PrepareRequestAction, PrepareRequestInput, Scope, SessionEndInput, SessionStartInput, StopAction,
+    StopInput, TurnStartInput,
 };
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_tooling::HookRuntimeView;
@@ -16,6 +17,8 @@ use trogonai_harness_types::{
     ArgumentDiagnostic, ArgumentIntegrity, Disposition, Provenance, StepId, ToolCall, ToolName, TurnId,
     TurnPresentationOutcome,
 };
+
+use crate::runtime_config::RuntimeConfig;
 
 /// The turn was asked to stop before the checkpoint could finish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -363,6 +366,46 @@ pub async fn dispatch_turn_start_checkpoint(lifecycle: &LifecycleContext<'_>, tu
             invocation: lifecycle.invocation(turn),
         })
         .await;
+}
+
+/// Lets the `PrepareRequest` hook replace what `turn` is told before it asks `model`.
+///
+/// Returns the configuration to run the turn under instead, or `None` when no handler replaced
+/// anything, so a turn with no such handler neither copies its configuration nor changes what a
+/// provider has cached.
+pub async fn dispatch_prepare_request_checkpoint(
+    lifecycle: &LifecycleContext<'_>,
+    turn: TurnId,
+    model: &str,
+    config: &RuntimeConfig,
+) -> Option<RuntimeConfig> {
+    if !lifecycle.view.has_prepare_request() {
+        return None;
+    }
+    let action = lifecycle
+        .view
+        .run_prepare_request(PrepareRequestInput {
+            invocation: lifecycle.invocation(turn),
+            model: model.to_owned(),
+            system_prompt: config.preamble.system_prompt.clone(),
+            turn_guidance: config.preamble.turn_guidance.clone(),
+        })
+        .await;
+    let PrepareRequestAction::Replace {
+        system_prompt,
+        turn_guidance,
+    } = action
+    else {
+        return None;
+    };
+    let mut prepared = config.clone();
+    if let Some(system_prompt) = system_prompt {
+        prepared.preamble.system_prompt = system_prompt;
+    }
+    if let Some(turn_guidance) = turn_guidance {
+        prepared.preamble.turn_guidance = turn_guidance;
+    }
+    Some(prepared)
 }
 
 /// Tells the `SessionStart` hook which session is live.

@@ -1,4 +1,4 @@
-package trogonstack:trogonai-hook@0.2.0;
+package trogonstack:trogonai-hook@0.3.0;
 
 /// The hook loader admits pure-hook and status-hook. HTTP hooks remain
 /// unsupported.

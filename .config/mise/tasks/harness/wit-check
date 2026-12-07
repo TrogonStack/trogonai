@@ -194,7 +194,7 @@ encode_first_party wit/deps/trogonstack-trogonai-tool-0.2.0 "trogonstack:trogona
 encode_first_party wit/deps/trogonstack-trogonai-provider-0.1.0 "trogonstack:trogonai-provider@0.1.0" \
   stream-provider http-provider
 
-encode_first_party wit/deps/trogonstack-trogonai-hook-0.2.0 "trogonstack:trogonai-hook@0.2.0" \
+encode_first_party wit/deps/trogonstack-trogonai-hook-0.3.0 "trogonstack:trogonai-hook@0.3.0" \
   pure-hook status-hook http-hook
 
 encode_first_party wit/deps/trogonstack-trogonai-mcp-0.2.0 "trogonstack:trogonai-mcp@0.2.0" \

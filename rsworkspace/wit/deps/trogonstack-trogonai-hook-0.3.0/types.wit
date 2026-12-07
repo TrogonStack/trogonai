@@ -1,11 +1,12 @@
 //@ async = true
-package trogonstack:trogonai-hook@0.2.0;
+package trogonstack:trogonai-hook@0.3.0;
 
 /// Hook ABI types. Derived from `trogonai-contracts` `hook.rs`: `Scope`, `Invocation`,
-/// the seven events, and event-appropriate actions.
+/// the eight events, and event-appropriate actions.
 ///
 /// Host-enforced limits: handler names ≤ 128 bytes, block reasons ≤ 4 KiB,
-/// continuation context ≤ 64 KiB, rewritten argument JSON ≤ 1 MiB.
+/// continuation context ≤ 64 KiB, rewritten argument JSON ≤ 1 MiB, each
+/// replaced system prompt or turn guidance ≤ 1 MiB.
 interface types {
   enum hook-event {
     pre-tool-use,
@@ -15,6 +16,7 @@ interface types {
     turn-start,
     session-start,
     session-end,
+    prepare-request,
   }
 
   record registration {
@@ -122,6 +124,31 @@ interface types {
   /// down. `invocation.scope.session` names the session that is ending.
   record session-end-input {
     invocation: invocation,
+  }
+
+  /// A turn has started and is about to build its first model request. The
+  /// system prompt and turn guidance are what the turn will send unless a
+  /// handler replaces them. Fires after `turn-start`, once per turn.
+  record prepare-request-input {
+    invocation: invocation,
+    /// The model the turn asks.
+    model: string,
+    system-prompt: string,
+    turn-guidance: string,
+  }
+
+  /// A replaced system prompt is part of what a provider caches: return the
+  /// same text every turn to keep that cache, and put anything that changes
+  /// per turn in the turn guidance instead.
+  variant prepare-request-action {
+    unchanged,
+    /// Replaces whichever pieces are given; a piece left out is kept.
+    replace(instructions),
+  }
+
+  record instructions {
+    system-prompt: option<string>,
+    turn-guidance: option<string>,
   }
 
   variant handler-error {
