@@ -10,7 +10,7 @@ use super::constants::{
     CHILD_TOKEN_DISPLAY_NAME, CHILD_TOKEN_TTL, CHILD_TOKEN_USES, CORRELATION_ID_METADATA_KEY, TOKEN_CREATE_PATH,
 };
 use super::openbao_app_role_session::OpenBaoClock;
-use super::openbao_http::send_token_json;
+use super::openbao_http::{api_url, send_json};
 use super::{
     OpenBaoAppRole, OpenBaoAuthResponse, OpenBaoCallError, OpenBaoCaller, OpenBaoChildTokens, OpenBaoLoginError,
     OpenBaoMount, OpenBaoSecretStore, OpenBaoTransport, SecretMaterial, SecretStoreCorrelatedGet, SecretStoreError,
@@ -58,12 +58,12 @@ impl OpenBaoReleaseReader {
         login: &OpenBaoCaller,
         correlation_id: &AuditCorrelationId,
     ) -> Result<SecretString, OpenBaoCallError> {
-        let url = self
-            .store
-            .address()
-            .join(&format!("{TOKEN_CREATE_PATH}/{}", self.child_tokens.role()))
-            .map_err(OpenBaoCallError::InvalidEndpoint)?;
-        let response: OpenBaoAuthResponse = send_token_json(
+        let url = api_url(
+            self.store.address(),
+            &format!("{TOKEN_CREATE_PATH}/{}", self.child_tokens.role()),
+        )
+        .map_err(OpenBaoCallError::InvalidEndpoint)?;
+        let response: OpenBaoAuthResponse = send_json(
             login
                 .authorize(self.store.http().post(url))
                 .json(&OpenBaoChildTokenRequest::new(&self.child_tokens, correlation_id)),

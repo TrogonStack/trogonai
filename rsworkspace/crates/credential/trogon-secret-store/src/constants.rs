@@ -11,6 +11,9 @@ pub(super) const RELEASE_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 /// secrets service instead.
 pub(super) const STATIC_TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What OpenBao answers a KV v2 write whose check-and-set version is stale.
+pub(super) const CAS_MISMATCH: &str = "check-and-set parameter did not match the current version";
+
 /// The header that carries a release's audit correlation id into OpenBao.
 ///
 /// OpenBao writes it to its audit log only once the header is registered under
