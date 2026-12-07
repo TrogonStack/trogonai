@@ -6,12 +6,16 @@
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(i32)]
 pub enum ArtifactKind {
-    ARTIFACT_KIND_GENERIC = 0i32,
-    ARTIFACT_KIND_LINK = 1i32,
-    ARTIFACT_KIND_PLAN = 2i32,
-    ARTIFACT_KIND_EMBEDDED_HTML = 3i32,
+    ARTIFACT_KIND_UNSPECIFIED = 0i32,
+    ARTIFACT_KIND_GENERIC = 1i32,
+    ARTIFACT_KIND_LINK = 2i32,
+    ARTIFACT_KIND_PLAN = 3i32,
+    ARTIFACT_KIND_EMBEDDED_HTML = 4i32,
 }
 impl ArtifactKind {
+    ///Idiomatic alias for [`Self::ARTIFACT_KIND_UNSPECIFIED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unspecified: Self = Self::ARTIFACT_KIND_UNSPECIFIED;
     ///Idiomatic alias for [`Self::ARTIFACT_KIND_GENERIC`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Generic: Self = Self::ARTIFACT_KIND_GENERIC;
@@ -27,7 +31,7 @@ impl ArtifactKind {
 }
 impl ::core::default::Default for ArtifactKind {
     fn default() -> Self {
-        Self::ARTIFACT_KIND_GENERIC
+        Self::ARTIFACT_KIND_UNSPECIFIED
     }
 }
 impl ::serde::Serialize for ArtifactKind {
@@ -119,10 +123,11 @@ impl ::buffa::json_helpers::ProtoElemJson for ArtifactKind {
 impl ::buffa::Enumeration for ArtifactKind {
     fn from_i32(value: i32) -> ::core::option::Option<Self> {
         match value {
-            0i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_GENERIC),
-            1i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_LINK),
-            2i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_PLAN),
-            3i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_EMBEDDED_HTML),
+            0i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_UNSPECIFIED),
+            1i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_GENERIC),
+            2i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_LINK),
+            3i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_PLAN),
+            4i32 => ::core::option::Option::Some(Self::ARTIFACT_KIND_EMBEDDED_HTML),
             _ => ::core::option::Option::None,
         }
     }
@@ -131,6 +136,7 @@ impl ::buffa::Enumeration for ArtifactKind {
     }
     fn proto_name(&self) -> &'static str {
         match self {
+            Self::ARTIFACT_KIND_UNSPECIFIED => "ARTIFACT_KIND_UNSPECIFIED",
             Self::ARTIFACT_KIND_GENERIC => "ARTIFACT_KIND_GENERIC",
             Self::ARTIFACT_KIND_LINK => "ARTIFACT_KIND_LINK",
             Self::ARTIFACT_KIND_PLAN => "ARTIFACT_KIND_PLAN",
@@ -139,6 +145,9 @@ impl ::buffa::Enumeration for ArtifactKind {
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
         match name {
+            "ARTIFACT_KIND_UNSPECIFIED" => {
+                ::core::option::Option::Some(Self::ARTIFACT_KIND_UNSPECIFIED)
+            }
             "ARTIFACT_KIND_GENERIC" => {
                 ::core::option::Option::Some(Self::ARTIFACT_KIND_GENERIC)
             }
@@ -156,6 +165,7 @@ impl ::buffa::Enumeration for ArtifactKind {
     }
     fn values() -> &'static [Self] {
         &[
+            Self::ARTIFACT_KIND_UNSPECIFIED,
             Self::ARTIFACT_KIND_GENERIC,
             Self::ARTIFACT_KIND_LINK,
             Self::ARTIFACT_KIND_PLAN,

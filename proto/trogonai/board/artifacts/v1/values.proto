@@ -6,10 +6,11 @@ package trogonai.board.artifacts.v1;
 enum ArtifactKind {
   option features.enum_type = CLOSED;
 
-  ARTIFACT_KIND_GENERIC = 0;
-  ARTIFACT_KIND_LINK = 1;
-  ARTIFACT_KIND_PLAN = 2;
-  ARTIFACT_KIND_EMBEDDED_HTML = 3;
+  ARTIFACT_KIND_UNSPECIFIED = 0;
+  ARTIFACT_KIND_GENERIC = 1;
+  ARTIFACT_KIND_LINK = 2;
+  ARTIFACT_KIND_PLAN = 3;
+  ARTIFACT_KIND_EMBEDDED_HTML = 4;
 }
 
 // NewArtifact is the caller-supplied content of an artifact.
