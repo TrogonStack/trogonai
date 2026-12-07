@@ -14,6 +14,7 @@ fn session(id: &str, turns: Vec<TranscriptTurn>) -> ProjectTranscript {
     ProjectTranscript {
         id: SessionId::new(id).expect("a session name"),
         created_at: UnixMillis::new(1_700_000_000_000),
+        updated_at: UnixMillis::new(1_700_000_000_000),
         turns,
     }
 }
@@ -62,7 +63,7 @@ fn ledger() -> SessionHistoryTool {
 fn no_arguments_lists_what_the_user_asked_in_each_session_word_for_word() {
     let out = ledger().answer(&SessionHistoryRequest::decode(&json!({})).expect("valid"));
 
-    assert!(out.starts_with("2 earlier sessions in this project, oldest first."));
+    assert!(out.starts_with("2 earlier sessions in this project, in the order they were last used, most recent last."));
     assert!(
         out.contains("## Session 1\nuser: Add total. User errors must exit with status 3, my cron wrapper pages me.\n")
     );
@@ -167,4 +168,43 @@ fn the_tool_only_reads() {
     assert_eq!(tool.spec().risk, ToolRisk::ReadOnly);
     assert!(!tool.requires_approval());
     assert!(tool.call_reads_only(&json!({})));
+}
+
+#[test]
+fn a_listing_too_long_for_one_answer_keeps_the_most_recent_sessions() {
+    let request = |n: usize| {
+        session(
+            &format!("s{n}"),
+            vec![turn(
+                vec![entry(Speaker::User, &format!("rule {n}: {}", "y".repeat(1_000)))],
+                false,
+            )],
+        )
+    };
+    let tool = SessionHistoryTool::new((1..=12).map(request).collect::<Vec<_>>());
+
+    let out = tool.answer(&SessionHistoryRequest::Overview);
+
+    assert!(out.len() <= OUTPUT_BYTES);
+    assert!(
+        out.contains("## Session 12\nuser: rule 12:"),
+        "the most recent session is always shown"
+    );
+    assert!(!out.contains("## Session 1\n"), "the oldest gives way first");
+    assert!(out.contains("are left out for length; read one with `session`."));
+}
+
+#[test]
+fn a_long_request_keeps_how_it_ends() {
+    let long = format!("start {} the last rule: exit with 4", "z".repeat(4_000));
+    let tool = SessionHistoryTool::new(vec![session(
+        "s1",
+        vec![turn(vec![entry(Speaker::User, &long)], false)],
+    )]);
+
+    let out = tool.answer(&SessionHistoryRequest::Overview);
+
+    assert!(out.contains("user: start "));
+    assert!(out.contains("the last rule: exit with 4"));
+    assert!(out.contains("bytes omitted; read the session for all of it]"));
 }

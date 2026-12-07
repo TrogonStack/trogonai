@@ -127,6 +127,7 @@ fn read_two_earlier_sessions(handles: &PromptHandles<trogonai_harness_host::memo
     let transcript = |id: &str| trogonai_harness_session::project_transcripts::ProjectTranscript {
         id: trogonai_harness_types::SessionId::new(id).expect("a session name"),
         created_at: trogonai_harness_types::UnixMillis::new(1),
+        updated_at: trogonai_harness_types::UnixMillis::new(1),
         turns: Vec::new(),
     };
     *handles.session.earlier_sessions.borrow_mut() = Some(vec![transcript("a"), transcript("b")].into());

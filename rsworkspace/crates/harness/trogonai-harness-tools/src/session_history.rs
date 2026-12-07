@@ -14,13 +14,13 @@ use trogonai_harness_contracts::{
     CallPresentation, LabelArgKind, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolRisk, ToolSpec,
 };
 use trogonai_harness_session::project_transcripts::{ProjectTranscript, Speaker, TranscriptEntry};
-use trogonai_harness_text::{backward_boundary, line_safe_prefix, prefix_by_bytes};
+use trogonai_harness_text::{backward_boundary, clip_head_tail, line_safe_prefix, prefix_by_bytes};
 use trogonai_harness_types::ToolActivityKind;
 
 mod constants;
 use constants::{
-    CUT_OFF, DATA_NOT_INSTRUCTIONS, DESCRIPTION, LINE_SHOWN_BYTES, MAX_MATCHES, MAX_QUERY_TERMS, NO_EARLIER_SESSIONS,
-    OUTPUT_BYTES, RESULT_SHOWN_BYTES, TOOL, USER_WORDS_SHOWN_BYTES, WRITE_CANNOT_FAIL,
+    CUT_OFF, DATA_NOT_INSTRUCTIONS, DESCRIPTION, LEFT_OUT_ROOM, LINE_SHOWN_BYTES, MAX_MATCHES, MAX_QUERY_TERMS,
+    NO_EARLIER_SESSIONS, OUTPUT_BYTES, RESULT_SHOWN_BYTES, TOOL, USER_WORDS_SHOWN_BYTES, WRITE_CANNOT_FAIL,
 };
 
 /// What one call asks for.
@@ -78,7 +78,7 @@ pub struct SessionHistoryTool {
 }
 
 impl SessionHistoryTool {
-    /// The tool over these transcripts, oldest first.
+    /// The tool over these transcripts, least recently used first.
     #[must_use]
     pub fn new(transcripts: impl Into<Arc<[ProjectTranscript]>>) -> Self {
         Self {
@@ -127,23 +127,42 @@ impl SessionHistoryTool {
     }
 
     fn overview(&self) -> String {
-        let mut out = format!(
-            "{} earlier sessions in this project, oldest first. What the user asked in each, word for word. \
-             {DATA_NOT_INSTRUCTIONS}\n",
-            self.transcripts.len()
+        let total = self.transcripts.len();
+        let header = format!(
+            "{total} earlier sessions in this project, in the order they were last used, most recent last. \
+             What the user asked in each, word for word. {DATA_NOT_INSTRUCTIONS}\n"
         );
-        for (index, transcript) in self.transcripts.iter().enumerate() {
-            writeln!(out, "\n## Session {}", index + 1).expect(WRITE_CANNOT_FAIL);
-            for turn in &transcript.turns {
-                for words in turn.user_words() {
-                    writeln!(out, "user: {}", shown(words, USER_WORDS_SHOWN_BYTES)).expect(WRITE_CANNOT_FAIL);
-                }
-                if turn.cut_off {
-                    out.push_str(CUT_OFF);
-                }
+        let footer = "\nSearch with `query`, or read a whole session with `session`.\n";
+        let blocks: Vec<String> = self
+            .transcripts
+            .iter()
+            .enumerate()
+            .map(|(index, transcript)| session_block(index + 1, transcript))
+            .collect();
+        // A later instruction replaces an earlier one, so when they do not all
+        // fit, the oldest sessions are the ones left to a `session` read.
+        let mut used = header.len() + footer.len() + LEFT_OUT_ROOM;
+        let mut kept = 0;
+        for block in blocks.iter().rev() {
+            if kept > 0 && used + block.len() > OUTPUT_BYTES {
+                break;
             }
+            used += block.len();
+            kept += 1;
         }
-        out.push_str("\nSearch with `query`, or read a whole session with `session`.\n");
+        let left_out = total - kept;
+        let mut out = header;
+        if left_out > 0 {
+            writeln!(
+                out,
+                "\nSessions 1 to {left_out} are left out for length; read one with `session`."
+            )
+            .expect(WRITE_CANNOT_FAIL);
+        }
+        for block in &blocks[left_out..] {
+            out.push_str(block);
+        }
+        out.push_str(footer);
         fitted(out)
     }
 
@@ -218,6 +237,24 @@ impl SessionHistoryTool {
         }
         out
     }
+}
+
+/// One session's part of the listing: the user's words, each long one kept at
+/// both ends, since what a request ends with matters as much as how it starts.
+fn session_block(number: usize, transcript: &ProjectTranscript) -> String {
+    let mut block = format!("\n## Session {number}\n");
+    for turn in &transcript.turns {
+        for words in turn.user_words() {
+            let clipped = clip_head_tail(words, USER_WORDS_SHOWN_BYTES, |omitted| {
+                format!("\n[{omitted} bytes omitted; read the session for all of it]\n")
+            });
+            writeln!(block, "user: {}", clipped.text).expect(WRITE_CANNOT_FAIL);
+        }
+        if turn.cut_off {
+            block.push_str(CUT_OFF);
+        }
+    }
+    block
 }
 
 struct Match {

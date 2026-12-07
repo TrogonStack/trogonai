@@ -18,6 +18,8 @@ pub struct ProjectTranscript {
     pub id: SessionId,
     /// When it was started.
     pub created_at: UnixMillis,
+    /// When it was last written to; a session resumed later sorts by this.
+    pub updated_at: UnixMillis,
     /// Its turns, oldest first.
     pub turns: Vec<TranscriptTurn>,
 }
@@ -74,11 +76,13 @@ fn transcript_of(state: &DurableSessionState) -> ProjectTranscript {
     ProjectTranscript {
         id: state.id.clone(),
         created_at: state.created_at,
+        updated_at: state.updated_at,
         turns,
     }
 }
 
-/// Every other session filed under this store's project, oldest first.
+/// Every other session filed under this store's project, least recently used
+/// first, so a rule restated in a resumed session comes after the ones it replaces.
 ///
 /// `current` is left out so a session never reads itself back. A session that
 /// cannot be read is skipped rather than failing the rest.
@@ -100,7 +104,7 @@ pub async fn earlier_transcripts(
             }
         }
     }
-    transcripts.sort_by_key(|transcript| transcript.created_at);
+    transcripts.sort_by_key(|transcript| (transcript.updated_at, transcript.created_at));
     transcripts
 }
 
