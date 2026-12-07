@@ -84,7 +84,9 @@ fn the_repository_shown_is_the_one_git_runs_in() {
         "git --no-pager -C /b fetch origin",
         "git -C / -C b fetch origin",
         "cd /b && git fetch origin",
-        "cd ../../b; git fetch origin",
+        "cd ../../b && git fetch origin",
+        "git -C/b fetch origin",
+        "git -C/ -Cb fetch origin",
         "sh -c 'git -C /b fetch origin'",
         "bash -lc \"cd /b && git fetch\"",
     ] {
@@ -113,6 +115,7 @@ fn a_repository_the_command_names_only_by_expansion_leaves_the_list_incomplete()
         "cd ~/b && git fetch",
         "cd && git fetch",
         "GIT_DIR=/b/.git git fetch",
+        "git -C\"$REPO\" fetch",
         "git --git-dir=/b/.git fetch",
     ] {
         assert!(
@@ -129,6 +132,37 @@ fn a_repository_the_command_names_only_by_expansion_leaves_the_list_incomplete()
     assert!(fetch_in(&files, &nested(MAX_NESTED_SCRIPTS + 1)).repository_git_programs_incomplete);
     assert!(!fetch_in(&files, "git fetch origin").repository_git_programs_incomplete);
     assert!(!fetch_in(&files, "npm test").repository_git_programs_incomplete);
+}
+
+#[test]
+fn a_directory_change_git_may_not_run_after_leaves_the_list_incomplete() {
+    let files = two_repositories();
+    for command in [
+        "cd /b | git fetch",
+        "cd /b || git fetch",
+        "cd /b & git fetch",
+        "cd /b; git fetch",
+        "cd /b\ngit fetch",
+        "(cd /b) && git fetch",
+        "{ cd /b; } && git fetch",
+        "! cd /b && git fetch",
+        "true || cd /b && git fetch",
+        "cd /b && git fetch; git status",
+        "pushd /b && popd && git fetch",
+        "cd /b 2>/dev/null && git fetch",
+        "cd > /b && git fetch",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    let chained = fetch_in(&files, "cd /b && git fetch && git status");
+    assert!(!chained.repository_git_programs_incomplete);
+    assert_eq!(
+        chained.repository_git_programs,
+        vec!["core.sshcommand = /b-ssh".to_owned()]
+    );
 }
 
 #[test]

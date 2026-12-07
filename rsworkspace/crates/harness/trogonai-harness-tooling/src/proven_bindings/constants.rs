@@ -3,6 +3,14 @@
 /// Shell builtins that move the directory for the words after them.
 pub(super) const DIRECTORY_CHANGES: &[&str] = &["cd", "pushd"];
 
+/// Operators and builtins after which a directory change may no longer hold,
+/// or may not have happened when the next command runs.
+pub(super) const SCOPE_ENDS: &[&str] = &["|", "||", "&", ";", "popd"];
+
+/// Characters that open or close a subshell or a group, whose directory
+/// changes end with it.
+pub(super) const SCOPE_BRACKETS: &str = "(){}";
+
 /// Variables and options that point git at a repository other than the one
 /// it starts in. The command names it only by text this does not resolve.
 pub(super) const GIT_LOCATION_SETTINGS: &[&str] = &[

@@ -11,7 +11,8 @@ use crate::current_branch;
 
 mod constants;
 use constants::{
-    DIRECTORY_CHANGES, GIT_LOCATION_SETTINGS, GIT_OPTIONS_WITH_VALUE, MAX_NESTED_SCRIPTS, SHELL_WORD_BREAKS,
+    DIRECTORY_CHANGES, GIT_LOCATION_SETTINGS, GIT_OPTIONS_WITH_VALUE, MAX_NESTED_SCRIPTS, SCOPE_BRACKETS, SCOPE_ENDS,
+    SHELL_WORD_BREAKS,
 };
 
 /// What a review may treat as already settled about the call.
@@ -87,6 +88,7 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
         return;
     };
     let mut dir = cwd.to_path_buf();
+    let one_chain = command_is_one_and_chain(command, &argv);
     let mut index = 0;
     while index < argv.len() {
         let value = argv[index].value.as_str();
@@ -95,8 +97,19 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
         }
         if !argv[index].quoted && DIRECTORY_CHANGES.contains(&value) {
             match argv.get(index + 1) {
-                Some(next) if !is_operator(next) && literal_shell_token(next.raw) && !next.value.starts_with('-') => {
+                Some(next)
+                    if !is_operator(next)
+                        && literal_shell_token(next.raw)
+                        && !next.value.starts_with('-')
+                        && command_lex::redirection_kind(&next.value).is_none() =>
+                {
                     dir = join(&dir, &next.value);
+                    // The new directory holds for the git after it only when
+                    // the change is a link of one `&&` chain: then git runs
+                    // after it, in the same shell, and only if it worked.
+                    let opens_chain = index == 0 || argv.get(index - 1).is_some_and(is_and);
+                    let closes_link = argv.get(index + 2).is_none_or(is_and);
+                    targets.certain &= one_chain && opens_chain && closes_link;
                     index += 2;
                 }
                 _ => {
@@ -113,7 +126,12 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
                 if GIT_LOCATION_SETTINGS.iter().any(|name| option.value.starts_with(name)) {
                     targets.certain = false;
                 }
-                if GIT_OPTIONS_WITH_VALUE.contains(&option.value.as_str()) {
+                if let Some(attached) = option.value.strip_prefix("-C").filter(|rest| !rest.is_empty()) {
+                    match literal_shell_token(option.raw) {
+                        true => git_dir = join(&git_dir, attached),
+                        false => targets.certain = false,
+                    }
+                } else if GIT_OPTIONS_WITH_VALUE.contains(&option.value.as_str()) {
                     match argv.get(index + 1) {
                         Some(next) if option.value == "-C" && literal_shell_token(next.raw) => {
                             git_dir = join(&git_dir, &next.value);
@@ -151,6 +169,22 @@ impl GitTargets {
 
 fn is_git(word: &str) -> bool {
     word == "git" || word.ends_with("/git")
+}
+
+fn is_and(token: &command_lex::ArgvToken<'_>) -> bool {
+    !token.quoted && token.value == "&&"
+}
+
+/// Whether `command` is simple commands joined only by `&&`, so a directory
+/// change in it holds for every word after it. A pipeline, a background job,
+/// `;`, `||`, a new line, a subshell, a group or `popd` each end that.
+fn command_is_one_and_chain(command: &str, argv: &[command_lex::ArgvToken<'_>]) -> bool {
+    !command.contains('\n')
+        && argv.iter().all(|token| {
+            token.quoted
+                || !(SCOPE_ENDS.contains(&token.value.as_str())
+                    || token.value.contains(|c: char| SCOPE_BRACKETS.contains(c)))
+        })
 }
 
 fn is_operator(token: &command_lex::ArgvToken<'_>) -> bool {
