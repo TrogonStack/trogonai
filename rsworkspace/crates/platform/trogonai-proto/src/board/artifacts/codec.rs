@@ -5,32 +5,38 @@ use trogon_decider_runtime::{
     SnapshotTypeName, StateSnapshot,
 };
 
-use super::{state_v1, v1};
-use crate::codec::snapshot_type as proto_snapshot_type;
+use super::{ArtifactOutcomeCase, state_v1, v1};
+use crate::codec::{event_type, snapshot_type as proto_snapshot_type};
 
 pub type ArtifactEventPayloadError = EventPayloadError<buffa::DecodeError>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArtifactsStateSnapshotPayloadError {
-    #[error("artifact state snapshot codec is not implemented")]
-    NotImplemented,
     #[error("{0}")]
     Decode(#[source] buffa::DecodeError),
 }
 
 impl v1::ArtifactEvent {
+    /// Stable public kind string used by feeds and API projections.
     pub fn kind(&self) -> &'static str {
-        ""
+        self.outcome.as_option().map_or("", v1::ArtifactOutcome::kind)
     }
 }
 
 impl v1::ArtifactOutcome {
+    /// Stable public kind string for the concrete artifact transition.
     pub fn kind(&self) -> &'static str {
-        ""
+        self.outcome.as_ref().map_or("", artifact_event_kind)
     }
 
+    /// Artifact number and revision accepted by this transition.
     pub fn version(&self) -> (u64, u64) {
-        (0, 0)
+        match self.outcome.as_ref() {
+            Some(ArtifactOutcomeCase::Saved(artifact)) => (artifact.number, artifact.revision),
+            Some(ArtifactOutcomeCase::Deleted(deleted)) => (deleted.number, deleted.revision),
+            Some(ArtifactOutcomeCase::Moved(moved)) => (moved.number, moved.revision),
+            None => (0, 0),
+        }
     }
 }
 
@@ -38,15 +44,25 @@ impl EventEncode for v1::ArtifactEvent {
     type Error = ArtifactEventPayloadError;
 
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        Err(ArtifactEventPayloadError::MissingEvent)
+        if self.outcome.is_unset() {
+            return Err(ArtifactEventPayloadError::MissingEvent);
+        }
+        Ok(self.encode_to_vec())
     }
 }
 
 impl EventDecode for v1::ArtifactEvent {
     type Error = ArtifactEventPayloadError;
 
-    fn decode(_event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Err(ArtifactEventPayloadError::MissingEvent)
+    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        if event.event_type != event_type::<Self>() {
+            return Ok(EventDecodeOutcome::Skipped);
+        }
+        let decoded = Self::decode_from_slice(event.payload).map_err(ArtifactEventPayloadError::Decode)?;
+        if decoded.outcome.is_unset() {
+            return Err(ArtifactEventPayloadError::MissingEvent);
+        }
+        Ok(EventDecodeOutcome::Decoded(decoded))
     }
 }
 
@@ -54,7 +70,10 @@ impl EventType for v1::ArtifactEvent {
     type Error = ArtifactEventPayloadError;
 
     fn event_type(&self) -> Result<&'static str, Self::Error> {
-        Err(ArtifactEventPayloadError::MissingEvent)
+        if self.outcome.is_unset() {
+            return Err(ArtifactEventPayloadError::MissingEvent);
+        }
+        Ok(event_type::<Self>())
     }
 }
 
@@ -89,13 +108,18 @@ impl SnapshotPayloadEncode for state_v1::ArtifactsStateSnapshot {
 impl SnapshotPayloadDecode for state_v1::ArtifactsStateSnapshot {
     type Error = ArtifactsStateSnapshotPayloadError;
 
-    fn decode(_payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        Err(ArtifactsStateSnapshotPayloadError::NotImplemented)
+    fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        Self::decode_from_slice(payload.payload).map_err(ArtifactsStateSnapshotPayloadError::Decode)
     }
 }
 
-pub const fn artifact_event_kind(_event: &super::ArtifactOutcomeCase) -> &'static str {
-    ""
+pub const fn artifact_event_kind(event: &ArtifactOutcomeCase) -> &'static str {
+    match event {
+        ArtifactOutcomeCase::Saved(artifact) if artifact.revision == 1 => "issue.artifact_created",
+        ArtifactOutcomeCase::Saved(_) => "issue.artifact_updated",
+        ArtifactOutcomeCase::Deleted(_) => "issue.artifact_deleted",
+        ArtifactOutcomeCase::Moved(_) => "issue.artifact_moved",
+    }
 }
 
 #[cfg(test)]
