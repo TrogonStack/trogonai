@@ -95,6 +95,7 @@ fn every_turn_frame_is_spelled_the_way_version_one_always_spelled_it() {
         title: "Run `ls`",
         kind: ToolCallKind::Execute,
         raw_input_json: "{\"command\":\"ls\"}",
+        content_text: None,
         parent_tool_call_id: None,
     };
     let usage = ProviderUsage {

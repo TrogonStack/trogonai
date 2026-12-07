@@ -98,6 +98,7 @@ impl<Transport> AcpPrompter<Transport> {
             title: request.label(),
             kind: map_tool_kind(&call.name),
             raw_input_json: &validated_arguments,
+            content_text: None,
             parent_tool_call_id: turn.delegating_call(),
         };
         let version = turn.handles().connection.borrow().protocol_version;

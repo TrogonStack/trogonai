@@ -420,6 +420,7 @@ pub(crate) fn permission_request_params(prompt: &PermissionPrompt<'_>) -> String
         quoted(tool_call_status_wire_name(ToolCallStatus::Pending)),
     );
     out.push_str(prompt.raw_input_json);
+    write_permission_content(&mut out, prompt.content_text);
     if let Some(parent) = prompt.parent_tool_call_id {
         // The question can be read without the card announced before it,
         // so it says for itself that a child is asking.
@@ -442,6 +443,15 @@ pub(crate) fn permission_request_params(prompt: &PermissionPrompt<'_>) -> String
     }
     out.push_str("]}");
     out
+}
+
+/// Writes what else a person should read as the tool call's text content.
+pub(super) fn write_permission_content(out: &mut String, content_text: Option<&str>) {
+    if let Some(text) = content_text {
+        out.push_str(",\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":");
+        out.push_str(&quoted(text));
+        out.push_str("}}]");
+    }
 }
 
 /// The `category` a version 1 client is sent for a configuration option.

@@ -909,7 +909,7 @@ fn build_footer_surface_projection<'a>(
         } else {
             crate::footer_approval_ui::inline_approval_panel_rows_for_command(
                 request.label(),
-                request.command(),
+                crate::footer_approval_ui::approval_command_display(request).as_deref(),
                 shell.layout.cols(),
                 shell.layout.rows(),
             )
