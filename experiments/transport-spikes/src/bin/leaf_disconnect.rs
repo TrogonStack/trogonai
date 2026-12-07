@@ -15,6 +15,9 @@
 //!   KICK=same    re-apply the identical stream config
 //!   KICK=toggle  remove the sources, then add them back (default)
 //!
+//! HUB_RESTART=1 replaces the link cut with a hub SIGKILL + restart (same port and store):
+//! the leaf writes during the outage, the hub writes right after it comes back.
+//!
 //! Usage: leaf_disconnect [outage seconds ...]   (default: 2 10 30 75)
 
 use std::time::{Duration, Instant};
@@ -165,14 +168,15 @@ async fn main() -> Result<()> {
     if advertise {
         hub.leaf_advertise = Some(link.port);
     }
-    let hub = EmbeddedNats::start(hub).await?;
+    let mut hub = Some(EmbeddedNats::start(hub).await?);
+    let restart = std::env::var("HUB_RESTART").is_ok();
     let mut leaf = ServerSpec::new("leaf", tmp.path());
     leaf.domain = Some("leaf".into());
     leaf.leaf_remote = Some(link.port);
     let leaf = EmbeddedNats::start(leaf).await?;
 
     let leaf_c = async_nats::connect(leaf.url()).await?;
-    let hub_c = async_nats::connect(hub.url()).await?;
+    let hub_c = async_nats::connect(hub.as_ref().expect("hub").url()).await?;
     let leaf_js = jetstream::new(leaf_c.clone());
     let hub_js = jetstream::new(hub_c.clone());
 
@@ -252,7 +256,12 @@ async fn main() -> Result<()> {
     for secs in outages {
         // Drop kicks from earlier (the cold-start kick, or a late one) so this row only reports its own.
         while kick_rx.try_recv().is_ok() {}
-        link.cut();
+        let mut hub_spec = None;
+        if restart {
+            hub_spec = Some(hub.take().expect("hub running").crash().await);
+        } else {
+            link.cut();
+        }
         let cut_at = Instant::now();
         tokio::time::sleep(Duration::from_millis(300)).await;
 
@@ -276,19 +285,35 @@ async fn main() -> Result<()> {
         };
         let t = Instant::now();
         write(&leaf_js, "events", n + 1, n + 10).await?;
-        write(&hub_js, "cmds", n + 1, n + 10).await?;
+        if !restart {
+            write(&hub_js, "cmds", n + 1, n + 10).await?;
+        }
         let acked = t.elapsed();
+        let hub_from = n + 1;
         n += 10;
 
         let rest = Duration::from_secs(secs).saturating_sub(cut_at.elapsed());
         tokio::time::sleep(rest).await;
-        let leaked = count(&hub_js, "HUB_EVENTS").await >= n as u64
-            || count(&leaf_js, "LEAF_CMDS").await >= n as u64;
-        if leaked {
-            println!("  !! data replicated during the cut: the link was not really down");
+        let t0;
+        if let Some(spec) = hub_spec {
+            t0 = Instant::now();
+            hub = Some(EmbeddedNats::start(spec).await?);
+            // The hub client reconnects on its own; retry until the hub's writes land.
+            loop {
+                if write(&hub_js, "cmds", hub_from, n).await.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        } else {
+            let leaked = count(&hub_js, "HUB_EVENTS").await >= n as u64
+                || count(&leaf_js, "LEAF_CMDS").await >= n as u64;
+            if leaked {
+                println!("  !! data replicated during the cut: the link was not really down");
+            }
+            link.restore();
+            t0 = Instant::now();
         }
-        link.restore();
-        let t0 = Instant::now();
 
         let limit = Duration::from_secs(120);
         let (mut reconnect, mut up, mut down) = (None, None, None);
