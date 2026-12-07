@@ -88,6 +88,6 @@ read-only.
 
 ## References
 
-- Benchmark rig and raw results are kept outside the repository; the numbers above are from it.
+- [Shared context at commit time](../../experiments/harness-benchmarks/shared-context-commit/README.md): the benchmark, its scripts and raw results.
 - [ADR#0013: Origin Stream Sequence Header](0013-origin-stream-sequence-header.md)
 - [ADR#0061: Turn Identity Belongs on Every Turn-Scoped Session Event](0061-session-turn-id-on-turn-scoped-events.md)
