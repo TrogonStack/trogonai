@@ -1,6 +1,12 @@
 use super::*;
 use crate::event_filter::EventFilter;
 use crate::watcher::{Owner, Target};
+use v1::__buffa::oneof::channel_pattern::Kind as ChannelPatternKind;
+use v1::__buffa::oneof::connector_source_change::Change as ConnectorSourceChangeKind;
+use v1::__buffa::oneof::grant_can::Kind as GrantCanKind;
+use v1::__buffa::oneof::grantee::Kind as GranteeKind;
+use v1::__buffa::oneof::principal::Kind as PrincipalKind;
+use v1::__buffa::oneof::target::Target as ProtoTarget;
 
 pub(super) fn channel_path_to_proto(value: &ChannelPath) -> v1::ChannelPath {
     v1::ChannelPath {
@@ -78,44 +84,46 @@ fn permission_vec_to_proto(value: &[Permission]) -> v1::Permissions {
 }
 
 pub(super) fn grantee_to_proto(value: &Grantee) -> v1::Grantee {
-    use v1::__buffa::oneof::grantee::Kind;
-
     let kind = match value {
-        Grantee::Individual(principal) => Kind::Individual(Box::new(principal_to_proto(principal))),
-        Grantee::Github(grant) => Kind::Github(Box::new(github_grant_to_proto(grant))),
-        Grantee::Group(group) => Kind::Group(group.clone()),
-        Grantee::AllPeople => Kind::AllPeople(Box::default()),
-        Grantee::AllWorkloads => Kind::AllWorkloads(Box::default()),
+        Grantee::Individual(principal) => GranteeKind::Individual(Box::new(principal_to_proto(principal))),
+        Grantee::Github(grant) => GranteeKind::Github(Box::new(github_grant_to_proto(grant))),
+        Grantee::Group(group) => GranteeKind::Group(group.clone()),
+        Grantee::AllPeople => GranteeKind::AllPeople(Box::default()),
+        Grantee::AllWorkloads => GranteeKind::AllWorkloads(Box::default()),
         Grantee::VercelProject {
             project_id,
             name,
             team,
             environment,
             principal,
-        } => Kind::VercelProject(Box::new(v1::grantee::VercelProject {
+        } => GranteeKind::VercelProject(Box::new(v1::grantee::VercelProject {
             project_id: project_id.clone(),
             name: name.clone(),
             team: team.clone(),
             environment: environment.clone(),
             principal: principal_to_proto(principal).into(),
         })),
-        Grantee::VercelProjects { team, environment } => Kind::VercelProjects(Box::new(v1::grantee::VercelProjects {
-            team: team.clone(),
-            environment: environment.clone(),
-        })),
+        Grantee::VercelProjects { team, environment } => {
+            GranteeKind::VercelProjects(Box::new(v1::grantee::VercelProjects {
+                team: team.clone(),
+                environment: environment.clone(),
+            }))
+        }
         Grantee::VercelApp {
             team,
             client_id,
             name,
             principal,
-        } => Kind::VercelApp(Box::new(v1::grantee::VercelApp {
+        } => GranteeKind::VercelApp(Box::new(v1::grantee::VercelApp {
             team: team.clone(),
             client_id: client_id.clone(),
             name: name.clone(),
             principal: principal_to_proto(principal).into(),
         })),
-        Grantee::VercelApps { team } => Kind::VercelApps(Box::new(v1::grantee::VercelApps { team: team.clone() })),
-        Grantee::Everyone => Kind::Everyone(Box::default()),
+        Grantee::VercelApps { team } => {
+            GranteeKind::VercelApps(Box::new(v1::grantee::VercelApps { team: team.clone() }))
+        }
+        Grantee::Everyone => GranteeKind::Everyone(Box::default()),
     };
     v1::Grantee { kind: Some(kind) }
 }
@@ -131,13 +139,9 @@ pub(super) fn grant_to_proto(value: &Grant) -> v1::Grant {
 
 fn grant_can_to_proto(value: &GrantCan) -> v1::GrantCan {
     let kind = match value {
-        GrantCan::All => v1::__buffa::oneof::grant_can::Kind::All(Box::default()),
-        GrantCan::Explicit(permissions) => {
-            v1::__buffa::oneof::grant_can::Kind::Explicit(Box::new(permission_vec_to_proto(permissions)))
-        }
-        GrantCan::Native(permissions) => {
-            v1::__buffa::oneof::grant_can::Kind::Native(Box::new(permissions_to_proto(permissions)))
-        }
+        GrantCan::All => GrantCanKind::All(Box::default()),
+        GrantCan::Explicit(permissions) => GrantCanKind::Explicit(Box::new(permission_vec_to_proto(permissions))),
+        GrantCan::Native(permissions) => GrantCanKind::Native(Box::new(permissions_to_proto(permissions))),
     };
     v1::GrantCan { kind: Some(kind) }
 }
@@ -179,11 +183,13 @@ fn connector_source_binding_to_proto(value: &ConnectorSourceBinding) -> v1::Conn
 }
 
 pub(super) fn connector_source_change_to_proto(value: &ConnectorSourceChange) -> v1::ConnectorSourceChange {
-    use v1::__buffa::oneof::connector_source_change::Change;
-
     let change = match value {
-        ConnectorSourceChange::Bind(binding) => Change::Bind(Box::new(connector_source_binding_to_proto(binding))),
-        ConnectorSourceChange::Unbind(binding) => Change::Unbind(Box::new(connector_source_binding_to_proto(binding))),
+        ConnectorSourceChange::Bind(binding) => {
+            ConnectorSourceChangeKind::Bind(Box::new(connector_source_binding_to_proto(binding)))
+        }
+        ConnectorSourceChange::Unbind(binding) => {
+            ConnectorSourceChangeKind::Unbind(Box::new(connector_source_binding_to_proto(binding)))
+        }
     };
     v1::ConnectorSourceChange { change: Some(change) }
 }
@@ -220,8 +226,6 @@ fn owner_to_proto(value: &Owner) -> v1::Owner {
 }
 
 fn target_to_proto(value: &Target) -> v1::Target {
-    use v1::__buffa::oneof::target::Target as ProtoTarget;
-
     let target = match value {
         Target::Nats(subject) => ProtoTarget::Nats(subject.clone()),
         Target::Http(url) => ProtoTarget::Http(url.to_string()),
@@ -262,11 +266,9 @@ impl TryFrom<&v1::Principal> for Principal {
     type Error = BoardStateError;
 
     fn try_from(value: &v1::Principal) -> Result<Self, Self::Error> {
-        use v1::__buffa::oneof::principal::Kind;
-
         match required(value.kind.as_ref(), "principal.kind")? {
-            Kind::Person(id) => Ok(Self::Person(id.as_ref().try_into()?)),
-            Kind::Workload(id) => Ok(Self::Workload(id.as_ref().try_into()?)),
+            PrincipalKind::Person(id) => Ok(Self::Person(id.as_ref().try_into()?)),
+            PrincipalKind::Workload(id) => Ok(Self::Workload(id.as_ref().try_into()?)),
         }
     }
 }
@@ -275,12 +277,10 @@ impl TryFrom<&v1::ChannelPattern> for ChannelPattern {
     type Error = BoardStateError;
 
     fn try_from(value: &v1::ChannelPattern) -> Result<Self, Self::Error> {
-        use v1::__buffa::oneof::channel_pattern::Kind;
-
         match required(value.kind.as_ref(), "channel_pattern.kind")? {
-            Kind::Everywhere(_) => Ok(Self::Everywhere),
-            Kind::Subtree(path) => Ok(Self::Subtree(path.as_ref().try_into()?)),
-            Kind::Exact(path) => Ok(Self::Exact(path.as_ref().try_into()?)),
+            ChannelPatternKind::Everywhere(_) => Ok(Self::Everywhere),
+            ChannelPatternKind::Subtree(path) => Ok(Self::Subtree(path.as_ref().try_into()?)),
+            ChannelPatternKind::Exact(path) => Ok(Self::Exact(path.as_ref().try_into()?)),
         }
     }
 }
@@ -336,15 +336,13 @@ impl TryFrom<&v1::Grantee> for Grantee {
     type Error = BoardStateError;
 
     fn try_from(value: &v1::Grantee) -> Result<Self, Self::Error> {
-        use v1::__buffa::oneof::grantee::Kind;
-
         match required(value.kind.as_ref(), "grantee.kind")? {
-            Kind::Individual(principal) => Ok(Self::Individual(principal.as_ref().try_into()?)),
-            Kind::Github(grant) => Ok(Self::Github(Box::new(grant.as_ref().try_into()?))),
-            Kind::Group(group) => Ok(Self::Group(group.clone())),
-            Kind::AllPeople(_) => Ok(Self::AllPeople),
-            Kind::AllWorkloads(_) => Ok(Self::AllWorkloads),
-            Kind::VercelProject(project) => Ok(Self::VercelProject {
+            GranteeKind::Individual(principal) => Ok(Self::Individual(principal.as_ref().try_into()?)),
+            GranteeKind::Github(grant) => Ok(Self::Github(Box::new(grant.as_ref().try_into()?))),
+            GranteeKind::Group(group) => Ok(Self::Group(group.clone())),
+            GranteeKind::AllPeople(_) => Ok(Self::AllPeople),
+            GranteeKind::AllWorkloads(_) => Ok(Self::AllWorkloads),
+            GranteeKind::VercelProject(project) => Ok(Self::VercelProject {
                 project_id: project.project_id.clone(),
                 name: project.name.clone(),
                 team: project.team.clone(),
@@ -355,11 +353,11 @@ impl TryFrom<&v1::Grantee> for Grantee {
                     .ok_or(BoardStateError::MissingField("vercel_project.principal"))?
                     .try_into()?,
             }),
-            Kind::VercelProjects(projects) => Ok(Self::VercelProjects {
+            GranteeKind::VercelProjects(projects) => Ok(Self::VercelProjects {
                 team: projects.team.clone(),
                 environment: projects.environment.clone(),
             }),
-            Kind::VercelApp(app) => Ok(Self::VercelApp {
+            GranteeKind::VercelApp(app) => Ok(Self::VercelApp {
                 team: app.team.clone(),
                 client_id: app.client_id.clone(),
                 name: app.name.clone(),
@@ -369,10 +367,10 @@ impl TryFrom<&v1::Grantee> for Grantee {
                     .ok_or(BoardStateError::MissingField("vercel_app.principal"))?
                     .try_into()?,
             }),
-            Kind::VercelApps(apps) => Ok(Self::VercelApps {
+            GranteeKind::VercelApps(apps) => Ok(Self::VercelApps {
                 team: apps.team.clone(),
             }),
-            Kind::Everyone(_) => Ok(Self::Everyone),
+            GranteeKind::Everyone(_) => Ok(Self::Everyone),
         }
     }
 }
@@ -407,12 +405,10 @@ impl TryFrom<&v1::GrantCan> for GrantCan {
     type Error = BoardStateError;
 
     fn try_from(value: &v1::GrantCan) -> Result<Self, Self::Error> {
-        use v1::__buffa::oneof::grant_can::Kind;
-
         match required(value.kind.as_ref(), "grant_can.kind")? {
-            Kind::All(_) => Ok(Self::All),
-            Kind::Explicit(permissions) => Ok(Self::Explicit(permission_vec_from_proto(permissions)?)),
-            Kind::Native(permissions) => Ok(Self::Native(permissions_from_proto(permissions)?)),
+            GrantCanKind::All(_) => Ok(Self::All),
+            GrantCanKind::Explicit(permissions) => Ok(Self::Explicit(permission_vec_from_proto(permissions)?)),
+            GrantCanKind::Native(permissions) => Ok(Self::Native(permissions_from_proto(permissions)?)),
         }
     }
 }
@@ -499,11 +495,9 @@ impl TryFrom<&v1::ConnectorSourceChange> for ConnectorSourceChange {
     type Error = BoardStateError;
 
     fn try_from(value: &v1::ConnectorSourceChange) -> Result<Self, Self::Error> {
-        use v1::__buffa::oneof::connector_source_change::Change;
-
         match required(value.change.as_ref(), "connector_source_change.change")? {
-            Change::Bind(binding) => Ok(Self::Bind(binding.as_ref().try_into()?)),
-            Change::Unbind(binding) => Ok(Self::Unbind(binding.as_ref().try_into()?)),
+            ConnectorSourceChangeKind::Bind(binding) => Ok(Self::Bind(binding.as_ref().try_into()?)),
+            ConnectorSourceChangeKind::Unbind(binding) => Ok(Self::Unbind(binding.as_ref().try_into()?)),
         }
     }
 }
@@ -567,8 +561,6 @@ impl TryFrom<&v1::Target> for Target {
     type Error = BoardStateError;
 
     fn try_from(value: &v1::Target) -> Result<Self, Self::Error> {
-        use v1::__buffa::oneof::target::Target as ProtoTarget;
-
         match required(value.target.as_ref(), "target.target")? {
             ProtoTarget::Nats(subject) => Ok(Self::Nats(subject.clone())),
             ProtoTarget::Http(url) => Ok(Self::Http(url::Url::parse(url)?)),

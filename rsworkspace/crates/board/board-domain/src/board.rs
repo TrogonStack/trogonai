@@ -17,13 +17,15 @@ pub use trogonai_proto::board::v1::BoardEvent;
 pub use trogonai_proto::board::{BoardEventCase, state_v1, v1};
 
 mod codec;
+mod grant_types;
 mod grant_writes;
 pub mod legacy_json;
 use codec::*;
-pub use grant_writes::{
-    GrantBundle, GrantCan, GrantChange, GrantRemoval, GrantRules, GrantScope, GrantWriteError, is_project_id,
-    project_workload, project_workload_id,
+pub use grant_types::{
+    GrantBundle, GrantCan, GrantRules, GrantScope, GrantWriteError, is_project_id, project_workload,
+    project_workload_id,
 };
+pub use grant_writes::{GrantChange, GrantRemoval};
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
