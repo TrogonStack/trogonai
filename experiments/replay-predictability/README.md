@@ -5,12 +5,18 @@ known (the idea in the HarnessMinusMinus report, arXiv 2610.32813), this
 measures whether trogonai-agent sessions repeat enough for that to pay.
 
 `measure.py` reads session logs (`events.jsonl`, by default under
-`~/.trogonai-agent/sessions`) and splits each turn into the steps the model
-chose: the batch of tool calls one reply asked for, a text-only reply, or the
-end of the turn. The state before a step is the last `--order` steps with how
-their calls ended (status and exit code). Sessions are replayed in time
-order, and a lookup table learns only from sessions that started earlier, so a
-session never predicts itself.
+`~/.trogonai-agent/sessions`), in both formats the harness writes: the
+conversation log and the native event log. It splits each turn into model
+calls: the batch of tool calls one reply asked for, a text-only reply, a reply
+that asked the provider to run a tool, or the reply that ended the turn. The
+state before a step is the last `--order` steps, each call in its order and
+beside how it ended (status and exact exit code).
+
+Steps are scored in time order. When a step is scored, the lookup table holds
+only steps recorded strictly earlier, from other sessions: a session never
+predicts from itself, and steps with the same timestamp never teach each
+other. Timestamps come from the log frames, and logs write a turn when it
+commits, so a turn's steps share its commit time.
 
 ```bash
 python3 measure.py ~/.trogonai-agent/sessions
@@ -24,7 +30,8 @@ python3 measure.py --order 2 --min-support 3 --confidence 0.95 --json out.json ~
 
 | Column | Meaning |
 | --- | --- |
-| repeat | Steps whose state and next step had both been seen in an earlier session. An upper bound. |
+| steps | Model calls, the denominator of every share. |
+| repeat | Steps whose state and next step had both been seen earlier, in another session. An upper bound. |
 | coverage | Steps where the table was confident enough to replay (`--min-support`, `--confidence`). |
 | precision | Of those replays, how many matched what the model did. |
 | saved | Model calls a replay would have skipped, as a share of all steps. |
@@ -45,9 +52,13 @@ replay is not worth building for that workload.
 - A replay that matched here could still be wrong in a live run if the
   workspace changed. The outcome in the state (exit code, status) is the only
   guard it models.
-- Tool calls the provider ran itself are ignored. Steering resets the state.
-- Only tool-call steps are ever replayed. Ending a turn or replying in text
-  is always counted as a model call, as ADR#0104 requires.
+- Only tool-call steps are ever replayed, as ADR#0104 requires. A reply
+  that ends the turn, replies in text, or asks the provider to run a tool is
+  counted as a model call and never replayed. So is the first step after a
+  person steers.
+- A turn that ended on a tool result (an MCP input request, for one) has no
+  final reply, so no model call is counted for its end.
+- Turns replaced by a compaction summary are not counted.
 
 ## Privacy
 

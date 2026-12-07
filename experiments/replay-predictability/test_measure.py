@@ -58,7 +58,11 @@ class Logs:
     def write(self, name, events, ts):
         path = Path(self.dir.name) / name / "events.jsonl"
         path.parent.mkdir(parents=True)
-        path.write_text("".join(frame(i + 1, e, ts) + "\n" for i, e in enumerate(events)))
+        lines = []
+        for i, e in enumerate(events):
+            e, at = e if isinstance(e, tuple) else (e, ts)
+            lines.append((frame(i + 1, e, at) if "kind" not in e else json.dumps({**e, "seq": i + 1, "timestamp_ms": at})) + "\n")
+        path.write_text("".join(lines))
         return path
 
 
@@ -84,14 +88,14 @@ class SplitTests(LogsCase):
         turn, = measure.read_session(path).turns
         self.assertEqual(len(turn.steps), 2)
         self.assertEqual(len(turn.steps[0].calls), 2)
-        self.assertEqual(turn.steps[0].outcome(), ("failure", "success"))
+        self.assertEqual(turn.steps[0].outcome(), ("success", "failure"))
         self.assertEqual(turn.steps[1].marker, measure.END)
 
     def test_exit_code_is_part_of_the_outcome(self):
         logs = self.logs()
         path = logs.write("s", [user(), call("a", "shell", {"cmd": "x"}), result("a", "shell", code=2), done()], 1)
         step = measure.read_session(path).turns[0].steps[0]
-        self.assertEqual(step.outcome(), ("success:exit_nonzero",))
+        self.assertEqual(step.outcome(), ("success:exit2",))
 
     def test_interrupted_turn_has_no_end_and_torn_line_is_skipped(self):
         logs = self.logs()
@@ -102,6 +106,45 @@ class SplitTests(LogsCase):
         self.assertEqual(session.skipped_lines, 1)
         self.assertFalse(session.turns[0].finished)
         self.assertNotIn(measure.END, [s.marker for s in session.turns[0].steps])
+
+
+class FormatTests(LogsCase):
+    def test_native_event_log_turns_are_read(self):
+        native = {"kind": "history_turn_committed", "payload": {"turn": {
+            "kind": "assistant", "user": {"text": "go"}, "assistant": "done", "provider_replay": None,
+            "execution": {"tool_steps": [{
+                "assistant": None,
+                "tool_calls": [{"id": "a", "name": "shell", "arguments_json": "{\"cmd\":\"x\"}",
+                                "provider_result": None}],
+                "tool_results": [{"tool_call_id": "a", "tool_name": "shell", "status": "success",
+                                  "command_process_presentation": {"kind": "exit_code", "value": 1}}],
+            }], "steering": []},
+        }}}
+        logs = self.logs()
+        path = logs.write("s", [{"kind": "session_started", "payload": {}}, native], 1)
+        turn, = measure.read_session(path).turns
+        self.assertTrue(turn.finished)
+        self.assertEqual([s.marker for s in turn.steps], [None, measure.END])
+        self.assertEqual(turn.steps[0].outcome(), ("success:exit1",))
+
+    def test_a_turn_ended_by_a_tool_result_has_no_final_model_call(self):
+        logs = self.logs()
+        path = logs.write("s", [user(), call("a", "ask", {}), result("a", "ask"), done()], 1)
+        turn, = measure.read_session(path).turns
+        self.assertEqual([s.marker for s in turn.steps], [None])
+
+    def test_a_reply_with_only_provider_calls_is_a_step_that_never_replays(self):
+        logs = self.logs()
+        provider_call = {"tool_call": {"call_id": "p", "tool_name": "web_search", "arguments_json": "{}",
+                                       "provenance": "provider_executed"}}
+        path = logs.write("s", [user(), provider_call, result("p", "web_search"), assistant("ok"), done()], 1)
+        turn, = measure.read_session(path).turns
+        self.assertEqual([s.marker for s in turn.steps], [measure.PROVIDER, measure.END])
+
+    def test_a_file_named_twice_is_read_once(self):
+        logs = self.logs()
+        path = logs.write("s", routine_turn() + routine_turn(), 1)
+        self.assertEqual(len(measure.find_logs([logs.dir.name, str(path)])), 1)
 
 
 class ScoreTests(LogsCase):
@@ -170,6 +213,51 @@ class ScoreTests(LogsCase):
         # Session b's failing read is a state never seen before, so nothing is replayed
         # for its second step, and nothing is replayed wrongly.
         self.assertEqual(score.wrong, 0)
+
+    def test_call_order_is_part_of_the_step(self):
+        def turn(first, second):
+            return [user(), call("a", "write", {"v": first}), call("b", "write", {"v": second}),
+                    result("a", "write"), result("b", "write"), done()]
+
+        logs = self.logs()
+        for i in range(3):
+            logs.write(f"ab{i}", turn(1, 2), ts=1000 + i)
+        logs.write("ba", turn(2, 1), ts=2000)
+        sessions = [measure.read_session(p) for p in measure.find_logs([logs.dir.name])]
+        score, _ = measure.measure(sessions, "exact", order=1, min_support=2, confidence=0.9)
+        self.assertEqual(score.wrong, 1)
+
+    def test_steps_recorded_later_never_teach_an_earlier_step(self):
+        logs = self.logs()
+        # Session "early" starts first, but its routine turns are recorded after "late" runs.
+        logs.write("early", [({"component_publication": {}}, 0)] + [(e, 5000) for e in routine_turn() * 3], ts=0)
+        logs.write("late", routine_turn(), ts=2000)
+        sessions = [measure.read_session(p) for p in measure.find_logs([logs.dir.name])]
+        self.assertLess(sessions[0].started_ms, sessions[1].started_ms)
+        score, _ = measure.measure(sessions, "exact", order=1, min_support=1, confidence=0.5)
+        # "early" may learn from "late" (2 tool steps in each of its 3 turns); "late" learns nothing,
+        # though "early" started first. Ordering by session start would also credit "late" with 2.
+        self.assertEqual(score.predicted, 6)
+
+    def test_sessions_with_equal_timestamps_never_teach_each_other(self):
+        logs = self.logs()
+        logs.write("a", routine_turn() + routine_turn(), ts=1000)
+        logs.write("b", routine_turn() + routine_turn(), ts=1000)
+        sessions = [measure.read_session(p) for p in measure.find_logs([logs.dir.name])]
+        score, _ = measure.measure(sessions, "exact", order=1, min_support=1, confidence=0.5)
+        self.assertEqual(score.predicted, 0)
+
+    def test_the_first_step_after_steering_is_never_replayed(self):
+        def turn():
+            return [user(), {"steering": {"text": "also check"}}, call("a", "read", {"path": "x"}),
+                    result("a", "read"), done()]
+
+        logs = self.logs()
+        for i in range(4):
+            logs.write(f"s{i}", turn(), ts=1000 + i)
+        sessions = [measure.read_session(p) for p in measure.find_logs([logs.dir.name])]
+        score, _ = measure.measure(sessions, "exact", order=1, min_support=1, confidence=0.5)
+        self.assertEqual(score.predicted, 0)
 
     def test_main_runs_and_writes_json(self):
         logs = self.logs()

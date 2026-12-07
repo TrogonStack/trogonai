@@ -2,19 +2,25 @@
 
 Reads trogonai-agent session logs (`events.jsonl`), turns each turn into the
 steps the model chose, and asks: if we had kept a table of what came next
-after a given state in earlier sessions, how often would that table have
-named the step the model actually took?
+after a given state in other sessions, how often would that table have named
+the step the model actually took?
 
-A step is one model decision: the batch of tool calls one reply asked for,
-or END when the reply finished the turn. The state before a step is the last
-`--order` steps together with how their calls ended (status, exit code).
+A step is one model call: the batch of tool calls one reply asked for, a reply
+that only spoke and let the turn go on, or the reply that ended the turn. The
+state before a step is the last `--order` steps, each call kept beside how it
+ended (status, exit code).
 
-Sessions are replayed in time order and the table only learns from sessions
-that started earlier, so a session never predicts itself.
+Steps are replayed in time order. When a step is scored, the table holds only
+steps recorded strictly earlier, from other sessions: a session never predicts
+from itself, and steps that share a timestamp never teach each other.
+
+Two log formats are read: the conversation log (`{"event": {...}}` frames) and
+the native event log (`{"kind": ..., "payload": ...}` frames, whose
+`history_turn_committed` frames hold whole turns).
 
 Usage:
-    python3 -I measure.py ~/.trogonai-agent/sessions [more dirs or files]
-    python3 -I measure.py --json out.json --order 2 --min-support 3 DIR
+    python3 measure.py ~/.trogonai-agent/sessions [more dirs or files]
+    python3 measure.py --json out.json --order 2 --min-support 3 DIR
 
 Tool arguments in session logs are verbatim and can hold secrets. This script
 prints tool names and short argument digests only, unless --show-args.
@@ -32,10 +38,11 @@ from pathlib import Path
 
 START = ("START",)
 STEERED = ("STEERED",)
-END = ("END",)
+END = ("END",)  # the reply that ended the turn
 TEXT = ("TEXT",)  # a reply that only spoke and let the turn go on
-# A replay can only send tool calls. Ending a turn or replying in text is the model's.
-NOT_REPLAYABLE = (END, TEXT)
+PROVIDER = ("PROVIDER",)  # a reply that asked the provider to run a tool itself
+# A replay can only send tool calls the harness runs. Every other model call is the model's.
+NOT_REPLAYABLE = (END, TEXT, PROVIDER)
 
 # How precisely a call is compared. Only "exact" could actually be replayed,
 # because a replay must send the arguments too. The other two show how much
@@ -63,26 +70,29 @@ class Call:
 
 @dataclass
 class Step:
-    """One model decision: a batch of calls, END, or a marker."""
+    """One model call: a batch of tool calls, or a marker."""
 
+    ts: int = 0
     calls: list[Call] = field(default_factory=list)
     marker: tuple | None = None
+    provider: bool = False  # the batch held a call the provider ran
 
     def action(self, level: str) -> tuple:
         if self.marker is not None:
             return self.marker
-        return tuple(sorted(c.signature(level) for c in self.calls))
+        # Calls keep the order the reply gave them: dispatch runs mutations in that order.
+        return tuple(c.signature(level) for c in self.calls)
 
     def outcome(self) -> tuple:
         if self.marker is not None:
             return ()
-        return tuple(sorted(c.outcome for c in self.calls))
+        return tuple(c.outcome for c in self.calls)
 
     def done(self, level: str) -> tuple:
         """What the step did, each call kept beside its own outcome."""
         if self.marker is not None:
             return self.marker
-        return tuple(sorted(f"{c.signature(level)}={c.outcome}" for c in self.calls))
+        return tuple(f"{c.signature(level)}={c.outcome}" for c in self.calls)
 
 
 @dataclass
@@ -110,18 +120,63 @@ def _outcome(result: dict) -> str:
     status = result.get("status") or "unknown"
     process = result.get("command_process_presentation")
     if isinstance(process, dict):
-        if "exited" in process:
-            code = (process["exited"] or {}).get("code")
-            return f"{status}:exit0" if code == 0 else f"{status}:exit_nonzero"
+        if "exited" in process:  # conversation log
+            return f"{status}:exit{(process['exited'] or {}).get('code')}"
         if "signaled" in process:
-            return f"{status}:signaled"
+            return f"{status}:signal{(process['signaled'] or {}).get('signal')}"
+        kind = process.get("kind")  # native event log
+        if kind == "exit_code":
+            return f"{status}:exit{process.get('value')}"
+        if kind == "signal":
+            return f"{status}:signal{process.get('value')}"
+        if kind:
+            return f"{status}:{kind}"
     elif isinstance(process, str):
         return f"{status}:{process}"
     return status
 
 
-def read_session(path: Path) -> Session:
-    """Turns one events.jsonl into turns of steps."""
+def _native_turn_events(turn: dict, ts: int) -> list[tuple[str, dict, int]]:
+    """Writes one native `history_turn_committed` turn as conversation events."""
+    kind = turn.get("kind")
+    if kind not in ("assistant", "interrupted"):
+        return []  # a compaction summary stands for turns already counted
+    events: list[tuple[str, dict, int]] = [("user", {}, ts)]
+    execution = turn.get("execution") or {}
+    tool_steps = execution.get("tool_steps") or []
+    steering = sorted(execution.get("steering") or [], key=lambda s: s.get("after_tool_step_count", 0))
+
+    def steer_after(count: int):
+        for item in steering:
+            if item.get("after_tool_step_count", 0) == count:
+                events.append(("steering", {"text": item.get("text", "")}, ts))
+
+    steer_after(0)
+    for index, step in enumerate(tool_steps):
+        calls = step.get("tool_calls") or []
+        if step.get("assistant") or not calls:
+            events.append(("assistant", {"standalone_response": not calls}, ts))
+        for call in calls:
+            events.append(("tool_call", {
+                "call_id": call.get("id"),
+                "tool_name": call.get("name"),
+                "arguments_json": call.get("arguments_json"),
+                "provenance": "provider_executed" if call.get("provider_result") is not None else "trogonai_local",
+            }, ts))
+        for result in step.get("tool_results") or []:
+            events.append(("tool_result", {**result, "call_id": result.get("tool_call_id")}, ts))
+        steer_after(index + 1)
+    if kind == "assistant":
+        if turn.get("assistant") or turn.get("provider_replay"):
+            events.append(("assistant", {}, ts))
+        events.append(("turn_completed", {}, ts))
+    else:
+        events.append(("interrupted", {}, ts))
+    return events
+
+
+def _events(path: Path) -> tuple[list[tuple[str, dict, int]], int, int]:
+    """Reads either log format as (kind, payload, timestamp) events."""
     frames = []
     skipped = 0
     with path.open(encoding="utf-8", errors="replace") as handle:
@@ -134,59 +189,93 @@ def read_session(path: Path) -> Session:
             except json.JSONDecodeError:
                 skipped += 1  # a torn last line, most often
                 continue
-            event = frame.get("event")
-            if not isinstance(event, dict) or len(event) != 1:
-                skipped += 1  # read projections and frames this script does not know
+            if not isinstance(frame, dict):
+                skipped += 1
                 continue
             frames.append(frame)
     frames.sort(key=lambda f: f.get("seq", 0))
+
+    events: list[tuple[str, dict, int]] = []
+    for frame in frames:
+        ts = frame.get("timestamp_ms", 0) or 0
+        event = frame.get("event")
+        if isinstance(event, dict) and len(event) == 1:
+            (kind, payload), = event.items()
+            events.append((kind, payload if isinstance(payload, dict) else {}, ts))
+        elif frame.get("kind") == "history_turn_committed":
+            payload = frame.get("payload") or {}
+            events.extend(_native_turn_events(payload.get("turn") or {}, ts))
+        elif "kind" in frame:
+            pass  # other native frames say nothing about model calls
+        else:
+            skipped += 1  # read projections and frames this script does not know
+    started = frames[0].get("timestamp_ms", 0) if frames else 0
+    return events, skipped, started
+
+
+def read_session(path: Path) -> Session:
+    """Turns one events.jsonl into turns of steps."""
+    events, skipped, started = _events(path)
 
     turns: list[Turn] = []
     steps: list[Step] = []
     batch: Step | None = None
     by_id: dict[str, Call] = {}
     in_turn = False
+    final_reply_ts: int | None = None  # a reply after the last tool step, not yet followed by calls
 
     def close_batch():
         nonlocal batch
-        if batch is not None and batch.calls:
-            steps.append(batch)
+        if batch is not None and (batch.calls or batch.provider):
+            if batch.provider:
+                # A replay cannot ask the provider to run its own tool, so the whole reply is the model's.
+                steps.append(Step(ts=batch.ts, marker=PROVIDER))
+            else:
+                steps.append(batch)
         batch = None
 
     def close_turn(finished: bool):
-        nonlocal steps, in_turn
+        nonlocal steps, in_turn, final_reply_ts
         close_batch()
         if finished:
-            # The reply that ended the turn is often written as a text-only step; it is END, once.
             if steps and steps[-1].marker == TEXT:
-                steps.pop()
-            steps.append(Step(marker=END))
+                # The last text-only reply ended the turn; it is END, once.
+                steps[-1].marker = END
+            elif final_reply_ts is not None:
+                steps.append(Step(ts=final_reply_ts, marker=END))
+            # Otherwise the turn ended on a tool result with no reply after it
+            # (an MCP input request, for one): no model call ended it.
         if steps:
             turns.append(Turn(steps=steps, finished=finished))
         steps = []
         by_id.clear()
         in_turn = False
+        final_reply_ts = None
 
-    for frame in frames:
-        (kind, payload), = frame["event"].items()
-        payload = payload if isinstance(payload, dict) else {}
+    for kind, payload, ts in events:
         if kind == "user":
             if in_turn:
                 close_turn(finished=False)
             in_turn = True
         elif kind == "assistant":
+            close_batch()
             if payload.get("standalone_response"):
-                close_batch()
-                steps.append(Step(marker=TEXT))
+                steps.append(Step(ts=ts, marker=TEXT))
+                final_reply_ts = None
+            else:
+                final_reply_ts = ts  # text before calls, or the final reply
         elif kind == "steering":
             close_batch()
-            steps.append(Step(marker=STEERED))
+            steps.append(Step(ts=ts, marker=STEERED))
+            final_reply_ts = None
         elif kind == "tool_call":
-            if payload.get("provenance") == "provider_executed":
-                continue  # the provider ran it; no harness step to skip
             in_turn = True
+            final_reply_ts = None
             if batch is None:
-                batch = Step()
+                batch = Step(ts=ts)
+            if payload.get("provenance") == "provider_executed":
+                batch.provider = True
+                continue
             call = Call(
                 call_id=str(payload.get("call_id", "")),
                 name=str(payload.get("tool_name", "?")),
@@ -206,25 +295,31 @@ def read_session(path: Path) -> Session:
     if in_turn or steps or batch:
         close_turn(finished=False)
 
-    started = frames[0].get("timestamp_ms", 0) if frames else 0
     return Session(path=path, started_ms=started, turns=turns, skipped_lines=skipped)
 
 
 def find_logs(inputs: list[str]) -> list[Path]:
     found: list[Path] = []
+    seen: set[Path] = set()
     for raw in inputs:
         path = Path(raw).expanduser()
         if path.is_file():
-            found.append(path)
+            candidates = [path]
         elif path.is_dir():
-            found.extend(sorted(path.rglob("events.jsonl")))
+            candidates = sorted(path.rglob("events.jsonl"))
         else:
             print(f"warning: {path} does not exist", file=sys.stderr)
+            continue
+        for candidate in candidates:
+            resolved = candidate.resolve()
+            if resolved not in seen:  # a file named twice must not teach itself
+                seen.add(resolved)
+                found.append(candidate)
     return found
 
 
 def contexts(turn: Turn, level: str, order: int):
-    """Yields (state, action) for every step the model chose in a turn."""
+    """Yields (step, state, action, after_steering) for every model call in a turn."""
     history: list[tuple] = [START] * order
     for step in turn.steps:
         if step.marker == STEERED:
@@ -232,7 +327,7 @@ def contexts(turn: Turn, level: str, order: int):
             history = [STEERED] * order
             continue
         state = tuple(history[-order:])
-        yield state, step.action(level)
+        yield step, state, step.action(level), state[-1] == STEERED
         history.append(step.done(level))
 
 
@@ -260,37 +355,52 @@ def _ratio(a: int, b: int) -> float | None:
 
 
 def measure(sessions: list[Session], level: str, order: int, min_support: int, confidence: float):
+    """Scores every step against a table of strictly earlier steps from other sessions."""
+    observations = []
+    for index, session in enumerate(sessions):
+        for turn in session.turns:
+            for step, state, action, after_steering in contexts(turn, level, order):
+                observations.append((step.ts, index, state, action, after_steering))
+    observations.sort(key=lambda o: o[0])  # stable: a session's own order is kept
+
     table: dict[tuple, Counter] = defaultdict(Counter)
+    own: dict[int, dict[tuple, Counter]] = defaultdict(lambda: defaultdict(Counter))
     score = Score()
     transitions: Counter = Counter()
-    for session in sorted(sessions, key=lambda s: (s.started_ms, str(s.path))):
-        learned: list[tuple] = []
-        for turn in session.turns:
-            for state, action in contexts(turn, level, order):
-                learned.append((state, action))
-                transitions[(state, action)] += 1
-                score.steps += 1
-                if action == END:
-                    score.end_steps += 1
-                seen = table.get(state)
-                if not seen:
-                    continue
-                score.seen_state += 1
-                if seen[action]:
-                    score.repeat += 1
-                total = sum(seen.values())
-                best, count = seen.most_common(1)[0]
-                if best in NOT_REPLAYABLE:
-                    continue  # the model is asked; nothing is replayed
-                if total >= min_support and count / total >= confidence:
-                    score.predicted += 1
-                    if best == action:
-                        score.correct += 1
-                    else:
-                        score.wrong += 1
-        # Learn after the whole session, so it never predicts its own later steps.
-        for state, action in learned:
+    start = 0
+    while start < len(observations):
+        end = start
+        while end < len(observations) and observations[end][0] == observations[start][0]:
+            end += 1
+        group = observations[start:end]
+        # Score the whole group before any of it is learned: equal timestamps never teach each other.
+        for _, index, state, action, after_steering in group:
+            transitions[(state, action)] += 1
+            score.steps += 1
+            if action == END:
+                score.end_steps += 1
+            seen = table.get(state, Counter()) - own[index].get(state, Counter())
+            if not seen:
+                continue
+            score.seen_state += 1
+            if seen[action]:
+                score.repeat += 1
+            if after_steering:
+                continue  # the first step after a person speaks is always the model's
+            total = sum(seen.values())
+            best, count = seen.most_common(1)[0]
+            if best in NOT_REPLAYABLE:
+                continue  # the model is asked; nothing is replayed
+            if total >= min_support and count / total >= confidence:
+                score.predicted += 1
+                if best == action:
+                    score.correct += 1
+                else:
+                    score.wrong += 1
+        for _, index, state, action, _ in group:
             table[state][action] += 1
+            own[index][state][action] += 1
+        start = end
     return score, transitions
 
 
@@ -348,7 +458,8 @@ def main(argv: list[str] | None = None) -> int:
             exact_transitions = transitions
 
     print("""
-repeat    : steps whose state and next step had both been seen in an earlier session
+steps     : model calls (tool-call replies, text-only replies, final replies)
+repeat    : steps whose state and next step had both been seen earlier in another session
 coverage  : steps where the table was confident enough to replay
 precision : of those replays, how many matched what the model did
 saved     : model calls a replay would have skipped, as a share of all steps

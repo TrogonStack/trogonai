@@ -37,8 +37,11 @@ to rule out:
   change behavior without either.
 
 How much this saves is not known yet. `experiments/replay-predictability`
-measures it from session logs: it replays sessions in time order against a
-table learned only from earlier sessions, and reports the share of model calls
+measures it from session logs. It scores each step against a table that
+holds only steps recorded strictly earlier, from other sessions, and applies
+the rules in Decision 2: an exact match on calls, their order and their exit
+codes, no replay of a turn's end, and none across steering. It reports the
+share of model calls
 an exact-argument replay would have skipped and how many replays would have
 been wrong. No results are recorded here yet.
 
@@ -68,7 +71,8 @@ steps. The measurement makes the same rule: a session never predicts itself.
 ### 2. A replay needs an exact match, and never ends a turn
 
 The state before a step is the last `order` steps of the turn. Each step is
-its calls' exact signatures (tool name and canonical arguments), together with
+its calls' exact signatures (tool name and canonical arguments), in the order
+the reply gave them, together with
 how they ended (status, and exit code for a command). The table holds, for a
 state, the next step and how often it followed. Replay happens only when:
 
