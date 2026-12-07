@@ -92,7 +92,8 @@ yq eval --exit-status '
 ' "${work}/default.yaml" >/dev/null
 
 echo "== every rendered image is <repository>:<tag>@sha256:<digest> from our registry"
-helm template ci "${chart}" -f "${pins}" --set trogon-sandbox-docker-worker.enabled=true \
+helm template ci "${chart}" -f "${pins}" -f "${chart}/ci/docker-sandboxes-worker-values.yaml" \
+  --set trogon-sandbox-docker-worker.enabled=true \
   --set trogon-sandbox-kubevirt-worker.enabled=true \
   --set trogon-sandbox-kubevirt-worker.persistence.existingClaim=ci \
   --set trogon-sandbox-daytona-worker.enabled=true \
@@ -200,6 +201,63 @@ test "${checksum}" != "$(instabox_checksum "${work}/instabox-updated.yaml")"
 yq eval --exit-status "${instabox_deployment}"'
   | .spec.template.spec.containers[0].startupProbe.failureThreshold == 150
 ' "${work}/instabox-updated.yaml" >/dev/null
+
+echo "== Docker Sandboxes worker state, credentials, and egress"
+docker_sandboxes=trogon-sandbox-docker-sandboxes-worker
+docker_sandboxes_case="${work}/case-docker-sandboxes-worker.yaml"
+docker_sandboxes_values="${chart}/ci/docker-sandboxes-worker-values.yaml"
+docker_sandboxes_name=ci-sandbox-docker-sandboxes-worker
+export docker_sandboxes_name
+yq eval --exit-status '
+  select(.kind == "Deployment" and .metadata.name == strenv(docker_sandboxes_name))
+  | .spec
+  | (.replicas == 1 and .strategy.type == "Recreate"
+    and .template.spec.automountServiceAccountToken == false
+    and .template.spec.securityContext.runAsNonRoot == true
+    and .template.spec.volumes[0].persistentVolumeClaim.claimName == "sandbox-docker-sandboxes-state")
+' "${docker_sandboxes_case}" >/dev/null
+yq eval --exit-status '
+  select(.kind == "Deployment" and .metadata.name == strenv(docker_sandboxes_name))
+  | .spec.template.spec.containers[0].env
+  | (any_c(.name == "DOCKER_SANDBOXES_USER" and .valueFrom.secretKeyRef.name == "sandbox-docker-sandboxes" and .valueFrom.secretKeyRef.key == "user")
+    and any_c(.name == "DOCKER_SANDBOXES_PAT" and .valueFrom.secretKeyRef.name == "sandbox-docker-sandboxes" and .valueFrom.secretKeyRef.key == "pat")
+    and any_c(.name == "SANDBOX_DISPATCH_PUBLIC_KEYS" and .valueFrom.secretKeyRef.key == "public-keys"))
+' "${docker_sandboxes_case}" >/dev/null
+yq eval --exit-status '
+  select(.kind == "ConfigMap" and .metadata.name == strenv(docker_sandboxes_name))
+  | .data
+  | (.SANDBOX_DISPATCH_VERIFY == "require"
+    and .TROGON_SANDBOX_DOCKER_SANDBOXES_ENDPOINT_ORIGIN == "https://sandbox.example"
+    and .TROGON_SANDBOX_DOCKER_SANDBOXES_STATE_DIR == "/var/lib/trogon-sandbox-docker-sandboxes/state")
+' "${docker_sandboxes_case}" >/dev/null
+yq eval --exit-status '
+  select(.kind == "NetworkPolicy" and .metadata.name == strenv(docker_sandboxes_name))
+  | .spec.egress[].ports[].port
+  | select(. == 443)
+' "${docker_sandboxes_case}" >/dev/null
+if helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
+  --set "${docker_sandboxes}.endpointDomain=https://other.example" >/dev/null 2> "${work}/invalid-docker-sandboxes.log"; then
+  echo "the Docker Sandboxes worker must reject ambiguous endpoint trust" >&2
+  exit 1
+fi
+grep -q 'requires exactly one of endpointOrigin or endpointDomain' "${work}/invalid-docker-sandboxes.log"
+if helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
+  --set "${docker_sandboxes}.persistence.existingClaim=" >/dev/null 2> "${work}/invalid-docker-sandboxes.log"; then
+  echo "the Docker Sandboxes worker must require a durable dispatch ledger" >&2
+  exit 1
+fi
+grep -q 'persistence.existingClaim' "${work}/invalid-docker-sandboxes.log"
+helm template ci "${chart}" -f "${pins}" -f "${docker_sandboxes_values}" \
+  --set "${docker_sandboxes}.natsUrlSecret.name=external-nats" > "${work}/docker-sandboxes-nats-secret.yaml"
+yq eval --exit-status '
+  select(.kind == "Deployment" and .metadata.name == strenv(docker_sandboxes_name))
+  | .spec.template.spec.containers[0].env
+  | any_c(.name == "TROGON_SANDBOX_NATS_URL" and .valueFrom.secretKeyRef.name == "external-nats" and .valueFrom.secretKeyRef.key == "url")
+' "${work}/docker-sandboxes-nats-secret.yaml" >/dev/null
+yq eval --exit-status '
+  select(.kind == "ConfigMap" and .metadata.name == strenv(docker_sandboxes_name))
+  | .data | has("TROGON_SANDBOX_NATS_URL") | not
+' "${work}/docker-sandboxes-nats-secret.yaml" >/dev/null
 
 echo "== alert rules on"
 cp "${work}/case-alert-rules.yaml" "${work}/rules-on.yaml"

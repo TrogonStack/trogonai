@@ -1,0 +1,8 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    integration_tests = {
+        "cloud_live": {"tags": ["manual", "live-stack", "requires-network"]},
+    },
+    unit_test_tags = ["requires-network"],
+)

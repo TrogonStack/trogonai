@@ -43,7 +43,21 @@ impl AttemptLedger {
         lease: &LeaseId,
         backend: LostBackend,
     ) -> Result<Option<LeaseAttemptIdentity>, AttemptLedgerError> {
-        self.mark_lost(lease, backend, false).await
+        self.mark_lost(lease, None, backend, false).await
+    }
+
+    /// Queues the exact assignment for cleanup. An operation that completes after its assignment
+    /// has changed cannot retire the lease's current assignment.
+    pub async fn record_attempt_lost(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        backend: LostBackend,
+    ) -> Result<bool, AttemptLedgerError> {
+        self.validate(identity)?;
+        Ok(self
+            .mark_lost(&identity.lease_id, Some(identity), backend, false)
+            .await?
+            .is_some())
     }
 
     /// Recovers the ready attempts a restart found, before the worker serves anything: `adopt` looks for the backend
@@ -95,7 +109,7 @@ impl AttemptLedger {
             .collect();
         let mut queued = Vec::new();
         for lease in unadopted {
-            if let Some(identity) = self.mark_lost(&lease, LostBackend::Unknown, true).await? {
+            if let Some(identity) = self.mark_lost(&lease, None, LostBackend::Unknown, true).await? {
                 queued.push(identity);
             }
         }
@@ -131,6 +145,7 @@ impl AttemptLedger {
     async fn mark_lost(
         &self,
         lease: &LeaseId,
+        expected: Option<&LeaseAttemptIdentity>,
         backend: LostBackend,
         ready_only: bool,
     ) -> Result<Option<LeaseAttemptIdentity>, AttemptLedgerError> {
@@ -148,7 +163,10 @@ impl AttemptLedger {
         let Some(mut state) = self.read(&tx, &attempt)? else {
             return Ok(None);
         };
-        if state.phase == AttemptPhase::Cleaned || (ready_only && state.phase != AttemptPhase::Ready) {
+        if expected.is_some_and(|identity| state.identity != *identity)
+            || state.phase == AttemptPhase::Cleaned
+            || (ready_only && state.phase != AttemptPhase::Ready)
+        {
             return Ok(None);
         }
         state.phase = AttemptPhase::CleanupRequested;

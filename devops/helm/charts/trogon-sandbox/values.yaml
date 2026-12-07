@@ -166,6 +166,9 @@ trogon-sandbox-hyperlight-worker:
       cpu: "2"
       memory: 1Gi
 
+trogon-sandbox-docker-sandboxes-worker:
+  enabled: false
+
 trogon-sandbox-docker-worker:
   enabled: false
   replicaCount: 1

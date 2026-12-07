@@ -1,0 +1,5 @@
+trogon-sandbox-docker-sandboxes-worker:
+  enabled: true
+  endpointOrigin: https://sandbox.example
+  persistence:
+    existingClaim: sandbox-docker-sandboxes-state

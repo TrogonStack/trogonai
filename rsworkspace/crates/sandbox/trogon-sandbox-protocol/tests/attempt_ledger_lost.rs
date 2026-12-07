@@ -165,6 +165,29 @@ async fn a_cleaned_or_unknown_lease_is_not_recorded_lost() -> TestResult {
 }
 
 #[tokio::test]
+async fn recording_an_assignment_loss_requires_its_exact_identity() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let ledger = open(&dir.path().join("ledger.sqlite3"))?;
+    let current = ready(&ledger, "same-lease").await?;
+    let mut stale = current.clone();
+    stale.target.epoch = Some(LeaseEpoch::new(2)?);
+
+    assert!(!ledger.record_attempt_lost(&stale, LostBackend::Gone).await?);
+    stale.target = current.target.clone();
+    stale.target.attempt_id = DispatchAttemptId::new("another-attempt")?;
+    assert!(!ledger.record_attempt_lost(&stale, LostBackend::Gone).await?);
+    assert!(ledger.lost_leases().await?.is_empty());
+
+    assert!(ledger.record_attempt_lost(&current, LostBackend::Unknown).await?);
+    assert!(!ledger.lost_leases().await?[0].backend_cleaned);
+    assert!(ledger.record_attempt_lost(&current, LostBackend::Gone).await?);
+    assert!(ledger.lost_leases().await?[0].backend_cleaned);
+    assert_eq!(clean(&ledger, &current, CancelIntent::Release).await, (true, false));
+    assert!(!ledger.record_attempt_lost(&current, LostBackend::Gone).await?);
+    Ok(())
+}
+
+#[tokio::test]
 async fn recording_a_loss_waits_for_the_dispatch_in_flight() -> TestResult {
     let dir = tempfile::tempdir()?;
     let ledger = Arc::new(open(&dir.path().join("ledger.sqlite3"))?);

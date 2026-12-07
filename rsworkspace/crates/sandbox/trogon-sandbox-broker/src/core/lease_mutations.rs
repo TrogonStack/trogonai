@@ -300,6 +300,13 @@ impl BrokerCore {
             return ExtendLeaseTimeoutResponse::Denied(LeaseError::LeaseNotRunning { lease_id: req.lease_id });
         }
 
+        // Docker owns a second deadline and may delete the sandbox at the original TTL.
+        if record.provider == ProviderKind::DockerSandboxes {
+            return ExtendLeaseTimeoutResponse::Denied(LeaseError::InvalidSpec {
+                reason: "Docker Sandboxes does not support extending a running lease".to_owned(),
+            });
+        }
+
         if record.spec.no_ttl().is_unbounded() {
             return ExtendLeaseTimeoutResponse::Extended {
                 new_deadline: record.deadline,

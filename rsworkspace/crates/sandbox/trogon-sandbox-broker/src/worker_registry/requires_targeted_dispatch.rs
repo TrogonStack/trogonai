@@ -5,6 +5,7 @@ pub fn requires_targeted_dispatch(provider: ProviderKind) -> bool {
         provider,
         ProviderKind::Agent37
             | ProviderKind::DarwinVm
+            | ProviderKind::DockerSandboxes
             | ProviderKind::Firecracker
             | ProviderKind::Fly
             | ProviderKind::Instabox
