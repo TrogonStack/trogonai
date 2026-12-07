@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_trogon-host-budget");
+/// Absolute, so clients started in another directory still find it: Bazel hands the
+/// test a path relative to its runfiles.
+fn bin() -> PathBuf {
+    std::path::absolute(env!("CARGO_BIN_EXE_trogon-host-budget")).unwrap()
+}
 
 struct Daemon {
     child: Child,
@@ -15,7 +19,7 @@ struct Daemon {
 
 impl Daemon {
     fn start(args: &[&str]) -> Self {
-        Self::start_exe(Path::new(BIN), args)
+        Self::start_exe(&bin(), args)
     }
 
     fn start_exe(exe: &Path, args: &[&str]) -> Self {
@@ -35,7 +39,10 @@ impl Daemon {
             .spawn()
             .unwrap();
         let d = Self { child, dir };
-        wait_until(Duration::from_secs(5), || sock.exists());
+        // The socket file appears at bind, a moment before the daemon listens.
+        wait_until(Duration::from_secs(5), || {
+            std::os::unix::net::UnixStream::connect(&sock).is_ok()
+        });
         d
     }
 
@@ -44,7 +51,7 @@ impl Daemon {
     }
 
     fn cmd(&self) -> Command {
-        let mut c = Command::new(BIN);
+        let mut c = Command::new(bin());
         c.arg("--socket").arg(self.sock());
         c
     }
@@ -405,6 +412,18 @@ fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
     if std::env::var("HOSTBUDGET_TEST_ISOLATION").is_ok_and(|v| v != "cgroup") {
         return;
     }
+    // A sandbox without the user's systemd bus (Bazel clears the environment) has no
+    // scopes to test; the daemon falls back to the supervisor there too.
+    let scopes = Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect", "--", "true"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !scopes {
+        eprintln!("skipped: systemd-run --user does not work here");
+        return;
+    }
     let d = Daemon::start(&[
         "--lane",
         "all=slots",
@@ -441,7 +460,7 @@ fn leases_still_start_after_the_daemon_binary_is_deleted() {
     // A build cache pruning the target dir deleted a running daemon's binary.
     let copy = tempfile::tempdir().unwrap();
     let exe = copy.path().join("host-budget");
-    std::fs::copy(BIN, &exe).unwrap();
+    std::fs::copy(bin(), &exe).unwrap();
     let d = Daemon::start_exe(&exe, &["--lane", "all=slots", "--cpu", "2"]);
     std::fs::remove_file(&exe).unwrap();
     let status = d.run(&["--cpu", "1"], &["true"]).wait().unwrap();
