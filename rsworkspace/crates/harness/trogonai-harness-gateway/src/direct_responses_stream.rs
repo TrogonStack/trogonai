@@ -15,9 +15,9 @@ use trogonai_harness_host::http::{HttpError, ResponseBody};
 use trogonai_harness_types::{HttpStatus, ToolCallId, ToolName};
 
 use crate::responses_reducer::{Reducer, ReducerError, ResponsesStreamSink, StreamLimits};
-use crate::responses_stream::{StreamFailureKind, failure_kind};
 use crate::sse::{SseError, SseReadError, SseReader, SseSource};
 use crate::stall::{StallWindow, StreamStallWatch};
+use crate::stream_failure::{StreamFailureKind, failure_kind};
 
 struct BufferSource<'a> {
     buffer: &'a [u8],
