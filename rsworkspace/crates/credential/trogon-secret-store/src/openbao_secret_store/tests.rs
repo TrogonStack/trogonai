@@ -974,6 +974,42 @@ async fn a_path_prefix_in_the_address_is_kept() {
     assert!(metadata.is_ok(), "{metadata:?}");
 }
 
+#[tokio::test]
+async fn a_path_prefix_without_a_trailing_slash_is_kept() {
+    let openbao = FakeOpenBao::start(Some(metadata_with_one_active_version())).await;
+    let store = OpenBaoSecretStore::new(
+        format!("http://{}/openbao", openbao.address),
+        OPENBAO_DEV_ROOT_TOKEN,
+        OpenBaoTransport::PlaintextAllowed,
+    )
+    .unwrap();
+
+    let metadata = store.metadata(&discord_bot_token(CredentialVersion::initial())).await;
+
+    let paths: Vec<String> = openbao.requests.lock().await.iter().map(|r| r.path.clone()).collect();
+    assert!(!paths.is_empty());
+    assert!(paths.iter().all(|path| path.starts_with("/openbao/v1/")), "{paths:?}");
+    assert!(metadata.is_ok(), "{metadata:?}");
+}
+
+/// Joining an API path drops the address's query and fragment, and a slash
+/// appended to the raw text would land in them instead of the path.
+#[test]
+fn an_address_with_a_query_or_fragment_is_refused() {
+    for address in [
+        "https://proxy.example/openbao?tenant=a",
+        "https://proxy.example/openbao#top",
+    ] {
+        let error =
+            OpenBaoSecretStore::new(address, OPENBAO_DEV_ROOT_TOKEN, OpenBaoTransport::TlsRequired).unwrap_err();
+
+        assert!(
+            matches!(error, OpenBaoSecretStoreConfigError::AddressQueryOrFragment),
+            "{address}: {error:?}"
+        );
+    }
+}
+
 /// Concurrent rotations of the same active version: without check-and-set
 /// every one of them writes a new version and reports success, so all but the
 /// last caller hold a version that is already superseded.
