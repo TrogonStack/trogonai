@@ -1,12 +1,23 @@
 use super::*;
+use trogon_decider_runtime::{
+    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
+    SnapshotPayloadEncode,
+};
+
+fn event(case: RelationshipEventCase) -> RelationshipEvent {
+    RelationshipEvent { event: Some(case) }
+}
 
 fn attach(child: &str, parent: &str) -> RelationshipEvent {
-    RelationshipEvent::ChildPlaced {
-        child: child.into(),
-        parent: parent.into(),
-        before: None,
-        previous_parent: None,
-    }
+    event(
+        v1::ChildPlaced {
+            child: child.into(),
+            parent: parent.into(),
+            before: None,
+            previous_parent: None,
+        }
+        .into(),
+    )
 }
 
 #[test]
@@ -35,12 +46,132 @@ fn full_parent_can_reorder_but_not_insert_an_extra_child() {
         graph.validate(&attach("extra", "parent")),
         Err(RelationshipError::ChildLimit)
     );
-    let place = RelationshipEvent::ChildPlaced {
-        child: "99".into(),
-        parent: "parent".into(),
-        before: Some("0".into()),
-        previous_parent: Some("parent".into()),
-    };
+    let place = event(
+        v1::ChildPlaced {
+            child: "99".into(),
+            parent: "parent".into(),
+            before: Some("0".into()),
+            previous_parent: Some("parent".into()),
+        }
+        .into(),
+    );
     graph = graph.evolve(&place).unwrap();
     assert_eq!(&graph.relationships("parent").children[..2], ["99", "0"]);
+}
+
+#[test]
+fn related_and_dependency_edges_keep_sorted_order_and_validation() {
+    let related = event(
+        v1::RelatedAdded {
+            issue: "b".into(),
+            other: "a".into(),
+        }
+        .into(),
+    );
+    let graph = IssueGraph::default().evolve(&related).unwrap();
+    assert_eq!(graph.relationships("a").related, ["b"]);
+    assert_eq!(graph.relationships("b").related, ["a"]);
+    assert_eq!(graph.validate(&related), Err(RelationshipError::AlreadyExists));
+
+    let dependency = event(
+        v1::DependencyAdded {
+            blocked: "b".into(),
+            blocker: "a".into(),
+        }
+        .into(),
+    );
+    let graph = graph.evolve(&dependency).unwrap();
+    assert_eq!(graph.relationships("b").blocked_by, ["a"]);
+    assert_eq!(graph.relationships("a").blocks, ["b"]);
+
+    let cycle = event(
+        v1::DependencyAdded {
+            blocked: "a".into(),
+            blocker: "b".into(),
+        }
+        .into(),
+    );
+    assert_eq!(graph.validate(&cycle), Err(RelationshipError::Cycle));
+}
+
+#[test]
+fn relocation_rewrites_every_graph_edge() {
+    let graph = IssueGraph::default()
+        .evolve(&attach("child", "old"))
+        .unwrap()
+        .evolve(&event(
+            v1::RelatedAdded {
+                issue: "old".into(),
+                other: "peer".into(),
+            }
+            .into(),
+        ))
+        .unwrap()
+        .evolve(&event(
+            v1::DependencyAdded {
+                blocked: "old".into(),
+                blocker: "blocker".into(),
+            }
+            .into(),
+        ))
+        .unwrap();
+
+    let graph = graph
+        .evolve(&event(
+            v1::Relocated {
+                previous: "old".into(),
+                current: "new".into(),
+            }
+            .into(),
+        ))
+        .unwrap();
+
+    assert_eq!(graph.relationships("new").children, ["child"]);
+    assert_eq!(graph.relationships("child").parent.as_deref(), Some("new"));
+    assert_eq!(graph.relationships("new").related, ["peer"]);
+    assert_eq!(graph.relationships("new").blocked_by, ["blocker"]);
+    assert!(graph.relationships("old").children.is_empty());
+}
+
+#[test]
+fn graph_snapshot_payload_round_trips_through_protobuf() {
+    let graph = IssueGraph::default()
+        .evolve(&attach("child", "parent"))
+        .unwrap()
+        .evolve(&event(
+            v1::RelatedAdded {
+                issue: "parent".into(),
+                other: "peer".into(),
+            }
+            .into(),
+        ))
+        .unwrap();
+
+    let encoded = SnapshotPayloadEncode::encode(&graph).unwrap();
+    let decoded = <IssueGraph as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
+
+    assert_eq!(decoded, graph);
+    assert_eq!(
+        <IssueGraph as SnapshotType>::snapshot_type().unwrap().as_str(),
+        "trogonai.board.relationships.state.v1.IssueGraphSnapshot"
+    );
+}
+
+#[test]
+fn protobuf_event_codec_round_trips_canonical_type_names() {
+    let event = attach("child", "parent");
+    let encoded = EventEncode::encode(&event).unwrap();
+    let decoded =
+        <RelationshipEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded)).unwrap();
+
+    assert_eq!(decoded, EventDecodeOutcome::Decoded(event));
+}
+
+#[test]
+fn missing_protobuf_event_is_rejected() {
+    let event = RelationshipEvent::default();
+    assert_eq!(
+        IssueGraph::default().evolve(&event),
+        Err(RelationshipError::InvalidEvent)
+    );
 }
