@@ -784,13 +784,13 @@ impl ParsedRequest {
     /// attached.
     fn with_allow(mut self, allow: &RequestAllow) -> Result<Self, RefusalError> {
         if !allow.header_edits().is_empty() {
-            let mut headers = self.headers.clone();
+            let mut headers = std::mem::take(&mut self.headers);
+            let client_headers = self.client_headers.take().unwrap_or_else(|| headers.as_slice().into());
             allow.header_edits().apply(&mut headers);
-            let client_headers = Some(self.client_headers().into());
             self = self
                 .with_headers(headers)
                 .ok_or(RefusalError::Unparsed(HeadParseError::HeaderOverflow))?;
-            self.client_headers = client_headers;
+            self.client_headers = Some(client_headers);
         }
         self.response_hook = allow.response_hook().cloned();
         Ok(self)
