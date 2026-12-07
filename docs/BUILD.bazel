@@ -4,10 +4,14 @@ load("@npm_docs//docs:vitepress/package_json.bzl", vitepress_bin = "bin")
 
 exports_files(
     [
+        "public/connector-fixtures/connector-account-identity-v1.json",
         "public/connector-fixtures/linear-connector-definition-v1.json",
         "public/connector-fixtures/linear-response-policy-v1.json",
     ],
-    visibility = ["//rsworkspace/crates/connector/trogon-connector-relay:__pkg__"],
+    visibility = [
+        "//rsworkspace/crates/connector/trogon-connector-relay:__pkg__",
+        "//rsworkspace/crates/credential/trogon-secrets-service:__pkg__",
+    ],
 )
 
 npm_link_all_packages(name = "node_modules")
