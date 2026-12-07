@@ -167,7 +167,7 @@ fn workspace_with_server(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
 /// "connection reset".
 async fn server_diagnostics(worker: &SubprocessWorker, lease: &LeaseId, workspace: &Path) -> String {
     let log = std::fs::read_to_string(workspace.join("server.log"))
-        .unwrap_or_else(|e| format!("no server.log was written ({e}): the sourced script never ran"));
+        .unwrap_or_else(|e| format!("server.log could not be read ({e})"));
     let process = match worker.lease_pid(lease).await {
         Some(pid) => {
             let status = std::fs::read_to_string(format!("/proc/{pid}/status"))

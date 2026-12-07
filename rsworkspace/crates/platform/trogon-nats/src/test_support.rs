@@ -66,10 +66,11 @@ struct TestServer {
 
 impl TestServer {
     async fn start(request: ContainerRequest<Nats>) -> Self {
-        let request = std::cell::RefCell::new(Some(request));
+        let request = std::sync::Mutex::new(Some(request));
         Self::start_attempting(1, || {
             request
-                .borrow_mut()
+                .lock()
+                .expect("the single attempt's request lock is not poisoned")
                 .take()
                 .expect("a single attempt builds one request")
         })
@@ -140,8 +141,11 @@ impl TestServer {
 /// `conquer-once` 0.4.0 `Lazy::deref` has a check-then-act race: a thread that sees the cell uninitialized
 /// while another thread finishes initializing it hits `unreachable!()`. Tests in one binary start their
 /// first containers concurrently, so the first start runs alone and later starts run freely once the
-/// watchdog exists.
-pub(crate) async fn first_start_gate<T>(start: impl std::future::Future<Output = T>) -> T {
+/// watchdog exists. A failed start may not have registered the watchdog, so the gate stays closed until one
+/// succeeds.
+pub(crate) async fn first_start_gate<T, E>(
+    start: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, E> {
     static WATCHDOG_READY: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
     let mut ready = WATCHDOG_READY.lock().await;
     if *ready {
@@ -149,7 +153,9 @@ pub(crate) async fn first_start_gate<T>(start: impl std::future::Future<Output =
         return start.await;
     }
     let started = start.await;
-    *ready = true;
+    if started.is_ok() {
+        *ready = true;
+    }
     started
 }
 
