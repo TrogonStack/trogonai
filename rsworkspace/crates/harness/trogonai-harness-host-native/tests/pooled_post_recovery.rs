@@ -1,7 +1,7 @@
 //! Loopback acceptance for pooled POST reuse and ambiguous delivery.
 use std::future::Future;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -37,6 +37,42 @@ fn accept(listener: &TcpListener) -> TcpStream {
             }
             Err(e) => panic!("{e}"),
         }
+    }
+}
+
+/// Blocks until the client end of a connection has taken in the server's FIN.
+///
+/// `shutdown` returns once the FIN is queued, not once the peer socket has
+/// processed it: loopback delivery runs in a softirq that a loaded host can
+/// defer. A pooled connection is probed for liveness at checkout, so a POST
+/// sent before the FIN lands is written into a socket the server has already
+/// closed and is answered with a reset. The test is about the transport
+/// reacting to a FIN it has been given, so it waits for the client socket to
+/// reach CLOSE_WAIT first.
+fn wait_for_client_to_see_fin(client: SocketAddr) {
+    const CLOSE_WAIT: &str = "08";
+    let SocketAddr::V4(client) = client else {
+        thread::sleep(Duration::from_millis(250));
+        return;
+    };
+    let local = format!("{:08X}:{:04X}", u32::from_le_bytes(client.ip().octets()), client.port());
+    let start = Instant::now();
+    loop {
+        let Ok(table) = std::fs::read_to_string("/proc/net/tcp") else {
+            // No socket table to read; a fixed grace is the best available.
+            thread::sleep(Duration::from_millis(250));
+            return;
+        };
+        let state = table.lines().skip(1).find_map(|line| {
+            let mut fields = line.split_whitespace().skip(1);
+            let (local_address, _remote, state) = (fields.next()?, fields.next()?, fields.next()?);
+            (local_address == local).then_some(state)
+        });
+        if state == Some(CLOSE_WAIT) {
+            return;
+        }
+        assert!(start.elapsed() < WAIT, "the client never saw the FIN: {state:?}");
+        thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -110,8 +146,10 @@ fn healthy_reuse_then_idle_fin_recovers_without_duplicate_posts() {
             reply(&mut first);
         }
         close_rx.recv_timeout(WAIT).unwrap();
+        let client = first.peer_addr().unwrap();
         first.shutdown(Shutdown::Both).unwrap();
         drop(first);
+        wait_for_client_to_see_fin(client);
         closed.send(()).unwrap();
         let mut second = accept(&listener);
         record_post(&mut second);
