@@ -1,3 +1,4 @@
+pub mod artifacts;
 mod codec;
 
 pub use crate::r#gen::trogonai::board::board::state::v1 as state_v1;
