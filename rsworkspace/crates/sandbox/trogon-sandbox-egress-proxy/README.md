@@ -33,8 +33,9 @@ upload to it. Where the proxy injects a credential, it keeps the sandbox from do
   sandbox on any request, matched by the rule or not, and no copy of the rule's own injection header or query key.
   A header made only of sentinels the proxy substituted (plus a cookie's `name=` or an `Authorization` scheme) is
   kept, since that credential is the operator's; one that mixes a sentinel with anything else is dropped.
-- A host where an AWS pair injects refuses a request signed in its headers (plain, streaming or SigV4A) with any
-  access key other than the pair's sentinel, with the `secret_sigv4_foreign_key` violation.
+- A request an AWS pair injects into (its host, within the pair's path and method scope when it has one) is refused
+  when signed in its headers (plain, streaming or SigV4A) with any access key other than the pair's sentinel, with
+  the `secret_sigv4_foreign_key` violation. A request outside that scope is not checked.
 
 What it does not stop: credentials in other headers, in other query parameters or in the body;
 presigned URLs signed elsewhere, which stay allowed so downloads keep working; and any host where the sandbox's

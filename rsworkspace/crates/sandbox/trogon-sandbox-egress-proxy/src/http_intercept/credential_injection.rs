@@ -10,8 +10,9 @@ use crate::request_decider::CREDENTIAL_HEADERS;
 
 /// Rebuilds `request` (the copy going upstream) for a host whose rule
 /// injects a credential. A [`CREDENTIAL_HEADERS`] header, or one named by the
-/// rule, stays only when `sent` carried nothing in it but sentinels, the
-/// `name=` of a cookie or an `Authorization` scheme. A query parameter named
+/// rule, that the client sent stays only when it carried nothing but
+/// sentinels, the `name=` of a cookie or an `Authorization` scheme; one a
+/// filter set is the operator's and stays. A query parameter named
 /// by the rule never stays: the query holds no sentinels. `token` then takes
 /// the rule's place when the request matched it. The rest of the request is
 /// kept as it was. The token value itself is never logged: this function's
@@ -27,7 +28,7 @@ pub(super) fn inject(
         CredentialInjection::Query(_) => None,
     };
     let own: Vec<(&str, String)> = sent
-        .headers
+        .client_headers()
         .iter()
         .filter_map(|(name, value)| {
             let folded = fold_header_name(name);
@@ -70,6 +71,14 @@ pub(super) fn inject(
         &headers,
         &request.raw[request.header_block_len..],
     )
+}
+
+impl ParsedRequest {
+    /// The headers as the client sent them, before any filter's edits: what
+    /// a filter adds is the operator's, not the sandbox's.
+    pub(super) fn client_headers(&self) -> &[(String, String)] {
+        self.client_headers.as_deref().unwrap_or(&self.headers)
+    }
 }
 
 /// Whether `rest`, a credential header's value with its sentinels cut out,

@@ -72,6 +72,8 @@ pub(crate) use body_scan::{
     relay_scanned_body_without_trailers,
 };
 use credential_injection::inject;
+mod query_string;
+use query_string::{split_target, target_with_query};
 mod request_check;
 pub(crate) use constants::{
     CLIENT_READ_BYTES, FORWARDED_HOST_HEADER, FORWARDED_PATH_HEADER, FORWARDED_PORT_HEADER, FORWARDED_SCHEME_HEADER,
@@ -721,6 +723,8 @@ pub(crate) struct ParsedRequest {
     /// The bindings whose real value this copy of the request carries in
     /// place of the sentinel, in its head or held body.
     substituted: BTreeSet<SecretName>,
+    /// The headers as the client sent them, when a filter's edits changed them.
+    client_headers: Option<Arc<[(String, String)]>>,
 }
 
 /// A request body still on the client's connection: `raw` holds the head
@@ -782,9 +786,11 @@ impl ParsedRequest {
         if !allow.header_edits().is_empty() {
             let mut headers = self.headers.clone();
             allow.header_edits().apply(&mut headers);
+            let client_headers = Some(self.client_headers().into());
             self = self
                 .with_headers(headers)
                 .ok_or(RefusalError::Unparsed(HeadParseError::HeaderOverflow))?;
+            self.client_headers = client_headers;
         }
         self.response_hook = allow.response_hook().cloned();
         Ok(self)
@@ -1600,6 +1606,7 @@ where
         }),
         substitution,
         substituted: BTreeSet::new(),
+        client_headers: None,
     }))
 }
 
@@ -2741,24 +2748,6 @@ pub(crate) fn find_request_head_end(buf: &[u8]) -> Option<usize> {
     find_header_terminator(buf)
 }
 
-fn split_target(target: &str) -> (String, Vec<(String, String)>) {
-    match target.split_once('?') {
-        Some((path, query)) => (path.to_string(), parse_query_string(query)),
-        None => (target.to_string(), Vec::new()),
-    }
-}
-
-fn parse_query_string(query: &str) -> Vec<(String, String)> {
-    query
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| match pair.split_once('=') {
-            Some((key, value)) => (key.to_string(), value.to_string()),
-            None => (pair.to_string(), String::new()),
-        })
-        .collect()
-}
-
 fn render_request(method: &str, target: &str, headers: &[(String, String)], body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 256);
     out.extend_from_slice(format!("{method} {target} HTTP/1.1\r\n").as_bytes());
@@ -2768,18 +2757,6 @@ fn render_request(method: &str, target: &str, headers: &[(String, String)], body
     out.extend_from_slice(b"\r\n");
     out.extend_from_slice(body);
     out
-}
-
-fn target_with_query(path: &str, query: &[(String, String)]) -> String {
-    if query.is_empty() {
-        return path.to_string();
-    }
-    let query_string = query
-        .iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join("&");
-    format!("{path}?{query_string}")
 }
 
 /// Original (SNI-sniffed) destination of a connection carrying a `Forward`

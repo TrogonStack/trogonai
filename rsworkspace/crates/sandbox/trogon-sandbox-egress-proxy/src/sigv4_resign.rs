@@ -126,7 +126,7 @@ pub enum Sigv4RefusalError {
     #[error("AWS SigV4 re-signing failed: {0}")]
     ResignFailed(String),
     #[error(
-        "AWS SigV4 request uses a masked credential and signs a literal body hash, so the proxy must buffer the body to re-sign it, but the body exceeds the {}-byte buffering limit; denied. Sign the payload as UNSIGNED-PAYLOAD to stream it without buffering, or use an unmasked credential to have the request forwarded untouched.",
+        "AWS SigV4 request uses a masked credential and signs a literal body hash, so the proxy must buffer the body to re-sign it, but the body exceeds the {}-byte buffering limit; denied. Sign the payload as UNSIGNED-PAYLOAD to stream it without buffering.",
         .0.bytes()
     )]
     BodyTooLarge(Sigv4BodyLimit),

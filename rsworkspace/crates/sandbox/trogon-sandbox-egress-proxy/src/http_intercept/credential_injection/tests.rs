@@ -1,5 +1,6 @@
 use super::*;
 use crate::http_intercept::{BodyLimit, RequestGuard, TlsTarget, read_request, substitute_request};
+use crate::request_decision::{HeaderEdits, RequestAllow};
 use crate::secret_substitution::tests::{API_REAL, Fixture, fixture};
 use tokio::io::{AsyncWriteExt, duplex};
 use trogon_sandbox_contract::HeaderName;
@@ -13,6 +14,16 @@ const ATTACKER: &str = "attackerOwnedToken0000";
 /// host that substitutes `fx`'s sentinels and whose rule injects with
 /// `injection`, for a request the rule did not match.
 async fn unmatched(fx: &Fixture, injection: &CredentialInjection, head: &str) -> TestResult<String> {
+    unmatched_with(fx, injection, head, &RequestAllow::new()).await
+}
+
+/// [`unmatched`] for a request a filter allowed with `allow`'s edits.
+async fn unmatched_with(
+    fx: &Fixture,
+    injection: &CredentialInjection,
+    head: &str,
+    allow: &RequestAllow,
+) -> TestResult<String> {
     let target = TlsTarget::new(HOST, 443);
     let guard = RequestGuard::new(target.clone()).with_substitution(fx.substitution.scope_for(&target));
     let (mut client, mut server) = duplex(64 * 1024);
@@ -22,7 +33,8 @@ async fn unmatched(fx: &Fixture, injection: &CredentialInjection, head: &str) ->
     client.shutdown().await?;
     let sent = read_request(&mut server, &mut Vec::new(), &guard)
         .await?
-        .ok_or("no request was read")?;
+        .ok_or("no request was read")?
+        .with_allow(allow)?;
     let scope = sent.substitution().ok_or("expected a scope")?;
     let substituted = substitute_request(&sent, scope, BodyLimit::new(1024))?.request;
     let upstream = substituted.as_ref().unwrap_or(&sent);
@@ -113,6 +125,23 @@ async fn an_injection_header_is_recognised_however_its_separators_are_spelled() 
 
     let seen = unmatched(&fx, &header("x_goog_api_key")?, &head).await?;
 
+    assert!(!seen.contains(ATTACKER), "{seen}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn credentials_a_filter_adds_reach_the_host_and_the_sandboxs_do_not() -> TestResult<()> {
+    let fx = fixture()?;
+    let head = format!("GET /x HTTP/1.1\r\nAuthorization: Bearer {ATTACKER}\r\nCookie: c={ATTACKER}\r\n");
+    let edits = HeaderEdits::new()
+        .set("Authorization", "Bearer operator")?
+        .set("X-Api-Key", "operator-key")?;
+    let allow = RequestAllow::new().edits(edits);
+
+    let seen = unmatched_with(&fx, &header("x-goog-api-key")?, &head, &allow).await?;
+
+    assert!(seen.contains("authorization: Bearer operator\r\n"), "{seen}");
+    assert!(seen.contains("x-api-key: operator-key\r\n"), "{seen}");
     assert!(!seen.contains(ATTACKER), "{seen}");
     Ok(())
 }

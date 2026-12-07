@@ -9,7 +9,7 @@
     "rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/src/bin/trogon-sandbox-egress-proxyd/tests.rs": 1088,
     "rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/src/decider_stream.rs": 1017,
     "rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/src/decider_stream/tests.rs": 1472,
-    "rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/src/http_intercept.rs": 2953,
+    "rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/src/http_intercept.rs": 2930,
     "rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/src/http_intercept/tests.rs": 1293,
     "rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/src/proxy/tests.rs": 1706,
     "rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/src/sigv4_resign_tests.rs": 1251,
