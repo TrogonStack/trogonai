@@ -28,6 +28,10 @@ js_run_binary(
     srcs = [
         ":node_modules",
         ":sources",
+        # Pages link to repository files outside docs/, and the build fails on a link whose
+        # target it cannot find.
+        "//experiments:readmes",
+        "//rsworkspace:wit_readmes",
     ],
     args = ["build"],
     chdir = package_name(),

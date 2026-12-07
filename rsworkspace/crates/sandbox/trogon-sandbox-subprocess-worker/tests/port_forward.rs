@@ -27,10 +27,19 @@ const READY_TIMEOUT: Duration = Duration::from_secs(60);
 /// The worker's probes are abandoned and reset freely on a loaded host, so a connection that dies must cost the
 /// server only that connection: one connection per thread, and no socket error ends the process, because the
 /// server is the lease's only process and its exit takes the lease's network namespace with it.
+///
+/// Everything the server learns about its own start goes to `/workspace/server.log`, which the test prints when
+/// the server never answers: a forward that resets for the whole wait only says nothing listens behind it, and
+/// this says whether the server ran, where, and how it ended.
 const SERVER: &str = r#"#!/bin/sh
+echo "sourced: pid=$$ path=$PATH python=$(command -v python3) netns=$(readlink /proc/self/ns/net)" >> /workspace/server.log 2>&1
 exec python3 -c '
 import socket
+import sys
 import threading
+
+log = open("/workspace/server.log", "a", buffering=1)
+sys.stderr = log
 
 def serve(c):
     try:
@@ -50,13 +59,18 @@ s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 18080))
 s.listen(8)
-while True:
-    try:
-        c, _ = s.accept()
-    except OSError:
-        continue
-    threading.Thread(target=serve, args=(c,), daemon=True).start()
-'
+log.write("listening on 127.0.0.1:18080\n")
+try:
+    while True:
+        try:
+            c, _ = s.accept()
+        except OSError as e:
+            log.write("accept failed: %r\n" % (e,))
+            continue
+        threading.Thread(target=serve, args=(c,), daemon=True).start()
+finally:
+    log.write("server loop ended\n")
+' >> /workspace/server.log 2>&1
 "#;
 
 fn tools_available() -> Result<bool, Box<dyn Error>> {
@@ -149,7 +163,31 @@ fn workspace_with_server(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
     Ok(workspace)
 }
 
+/// What the lease's server and its process say about themselves, for a failure that otherwise reads only
+/// "connection reset".
+async fn server_diagnostics(worker: &SubprocessWorker, lease: &LeaseId, workspace: &Path) -> String {
+    let log = std::fs::read_to_string(workspace.join("server.log"))
+        .unwrap_or_else(|e| format!("server.log could not be read ({e})"));
+    let process = match worker.lease_pid(lease).await {
+        Some(pid) => {
+            let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
+                .map(|text| {
+                    text.lines()
+                        .filter(|l| l.starts_with("State:"))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .unwrap_or_else(|e| format!("/proc/{pid}/status unreadable: {e}"));
+            format!("lease pid {pid}, {status}")
+        }
+        None => "the lease is no longer held by the worker".to_string(),
+    };
+    format!("{process}; server.log:\n{log}")
+}
+
 async fn resolve_when_listening(
+    worker: &SubprocessWorker,
+    workspace: &Path,
     forwards: &PortForwardRegistry,
     lease: &LeaseId,
 ) -> Result<GetSandboxDomainResponse, Box<dyn Error>> {
@@ -170,7 +208,11 @@ async fn resolve_when_listening(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Err(format!("the lease's server never answered through the forward within {READY_TIMEOUT:?}: {last}").into())
+    let diagnostics = server_diagnostics(worker, lease, workspace).await;
+    Err(format!(
+        "the lease's server never answered through the forward within {READY_TIMEOUT:?}: {last}; {diagnostics}"
+    )
+    .into())
 }
 
 async fn probe_answers(endpoint: &str) -> Result<(), String> {
@@ -207,7 +249,9 @@ async fn a_server_in_a_bubblewrap_lease_is_reached_through_the_forward() -> Test
         "the lease's port is on the host loopback"
     );
 
-    let GetSandboxDomainResponse::Available { endpoint, .. } = resolve_when_listening(&forwards, &lease).await? else {
+    let GetSandboxDomainResponse::Available { endpoint, .. } =
+        resolve_when_listening(&worker, &workspace, &forwards, &lease).await?
+    else {
         return Err("expected an endpoint for the lease's port".into());
     };
     let mut client = TcpStream::connect(&endpoint).await?;

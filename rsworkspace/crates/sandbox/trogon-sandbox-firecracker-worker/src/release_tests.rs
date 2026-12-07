@@ -553,7 +553,7 @@ async fn failed_export_keeps_its_original_target_across_worker_restart() -> Test
     original.cancel(&lease).await?;
     registry.data.lock().await.fail_manifests = true;
     assert!(original.snapshot_to(&lease, &target(&registry)).await.is_err());
-    drop(original);
+    stop(original).await?;
     let other = Registry::start().await?;
     let restarted = provider(root.path(), &other).await?;
     assert!(
@@ -573,6 +573,22 @@ fn target(registry: &Registry) -> SnapshotPushTarget {
     }
 }
 
+/// Stops a worker the way a process exit does: the dispatch ledger's lock is released before the next worker opens
+/// it. Dropping the provider is not enough, because the tasks that report its VMs' exits hold the ledger until
+/// they finish, which on a loaded host can be after the next worker has already asked for the lock.
+async fn stop(provider: FirecrackerProvider) -> TestResult {
+    let ledger = Arc::downgrade(provider.dispatch_ledger().await?);
+    drop(provider);
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while ledger.strong_count() > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| "the stopped worker still held the dispatch ledger after 60s")?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn retained_exports_and_exact_receipts_survive_worker_restart() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -581,11 +597,11 @@ async fn retained_exports_and_exact_receipts_survive_worker_restart() -> TestRes
     let original = provider(root.path(), &registry).await?;
     original.lease(&request()?, &lease).await?;
     original.cancel(&lease).await?;
-    drop(original);
+    stop(original).await?;
     let restarted = provider(root.path(), &registry).await?;
     let receipt = restarted.snapshot_to(&lease, &target(&registry)).await?;
     assert!(restarted.checkpoint_to(&lease, &target(&registry)).await.is_err());
-    drop(restarted);
+    stop(restarted).await?;
     let again = provider(root.path(), &registry).await?;
     assert_eq!(again.snapshot_to(&lease, &target(&registry)).await?, receipt);
     assert_eq!(registry.data.lock().await.pushes, 2);
@@ -692,7 +708,7 @@ async fn quota_refusal_and_purge_leave_no_snapshot_or_live_vm() -> TestResult {
     let lease = LeaseId::new("quota");
     assert!(provider.lease(&request()?, &lease).await.is_err());
     assert_eq!(provider.current_lease_count().await, 0);
-    drop(provider);
+    stop(provider).await?;
     let provider = self::provider(root.path(), &registry).await?;
     provider.lease(&request()?, &lease).await?;
     provider.purge(&lease).await?;

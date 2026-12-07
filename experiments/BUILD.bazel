@@ -1,0 +1,9 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+
+# The experiment write-ups that documentation pages link to. The docs build checks every link that
+# leaves docs/, so these files must be inputs of //docs:site, copied next to its output tree.
+copy_to_bin(
+    name = "readmes",
+    srcs = glob(["**/README.md"]),
+    visibility = ["//docs:__pkg__"],
+)
