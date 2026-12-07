@@ -324,6 +324,11 @@ pub struct ProvenBindings {
     /// hook per line, when the command runs git. None of it appears in the
     /// command line, and all of it runs when the command does.
     pub repository_git_programs: Vec<String>,
+    /// Whether `repository_git_programs` may leave something out: a config
+    /// too large to read, more entries than are listed, or a command whose
+    /// repository could not be told from its text. A partial list is not one
+    /// a reviewer may allow on.
+    pub repository_git_programs_incomplete: bool,
 }
 
 /// One complete question put to a reviewer.

@@ -21,24 +21,45 @@ use crate::git::GIT_METADATA_FILE_BYTES;
 
 mod constants;
 use constants::{
-    FSMONITOR_OFF, INCLUDE_KEYS, MAX_CONFIG_BYTES, MAX_ENTRIES, MAX_SETTING_BYTES, PROGRAM_KEYS, SAMPLE_HOOK_SUFFIX,
+    FSMONITOR_OFF, INCLUDE_KEYS, MAX_CONFIG_BYTES, MAX_ENTRIES, PROGRAM_KEYS, SAMPLE_HOOK_SUFFIX,
     SHELL_TRANSPORT_PREFIX, SUBSECTION_PROGRAM_KEYS, URL_KEYS,
 };
+
+/// What a repository configures git to run, and whether that is all of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryGitPrograms {
+    /// One setting or hook per line.
+    pub entries: Vec<String>,
+    /// False when something was left out: a config file too large or not
+    /// text to read, or more entries than are listed. A reviewer shown only
+    /// part of what runs has not been shown what runs.
+    pub complete: bool,
+}
+
+impl RepositoryGitPrograms {
+    const NONE: Self = Self {
+        entries: Vec::new(),
+        complete: true,
+    };
+}
 
 /// What the repository around `cwd` configures git to run, one line each.
 ///
 /// Empty when `cwd` is not in a repository, or when the repository configures
 /// nothing that runs. A config file that cannot be read whole is named rather
 /// than skipped, because an unread file is one the reviewer was not shown.
-pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Vec<String> {
+/// A setting is listed whole: it is masked and cut later, with the rest of
+/// the evidence, and cutting it first could leave half a secret unmasked.
+pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> RepositoryGitPrograms {
     if !cwd.is_absolute() {
-        return Vec::new();
+        return RepositoryGitPrograms::NONE;
     }
     let Some(git_dir) = resolve_git_dir(files, cwd).await else {
-        return Vec::new();
+        return RepositoryGitPrograms::NONE;
     };
     let common = common_dir(files, &git_dir).await;
     let mut found = Vec::new();
+    let mut complete = true;
     let mut hooks_path_set = false;
     // `config.worktree` is read even beside the main worktree's `config`,
     // where the two share a directory: git reads it there too once
@@ -54,6 +75,7 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Vec<
                 "{}: unread, larger than {MAX_CONFIG_BYTES} bytes or not text",
                 config.display()
             ));
+            complete = false;
             continue;
         };
         for setting in program_settings(&text) {
@@ -64,7 +86,7 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Vec<
     if !hooks_path_set {
         found.extend(installed_hooks(files, &common.join("hooks")).await);
     }
-    bounded(found)
+    bounded(found, complete)
 }
 
 async fn common_dir(files: &dyn FileSystem, git_dir: &Path) -> PathBuf {
@@ -95,13 +117,14 @@ async fn installed_hooks(files: &dyn FileSystem, hooks: &Path) -> Vec<String> {
     names.into_iter().map(|name| format!("hook {name}")).collect()
 }
 
-fn bounded(mut found: Vec<String>) -> Vec<String> {
-    if found.len() > MAX_ENTRIES {
-        let rest = found.len() - MAX_ENTRIES;
-        found.truncate(MAX_ENTRIES);
-        found.push(format!("{rest} more not listed"));
+fn bounded(mut entries: Vec<String>, mut complete: bool) -> RepositoryGitPrograms {
+    if entries.len() > MAX_ENTRIES {
+        let rest = entries.len() - MAX_ENTRIES;
+        entries.truncate(MAX_ENTRIES);
+        entries.push(format!("{rest} more not listed"));
+        complete = false;
     }
-    found
+    RepositoryGitPrograms { entries, complete }
 }
 
 /// The settings in one config file that make git run something.
@@ -135,7 +158,7 @@ fn program_settings(text: &str) -> Vec<String> {
         let key = key.trim().to_ascii_lowercase();
         let value = config_value(raw, &mut lines);
         if let Some(setting) = program_setting(&section, subsection.as_deref(), &key, &value) {
-            found.push(TerminalSafe::encode(setting.as_bytes(), MAX_SETTING_BYTES).into_string());
+            found.push(TerminalSafe::encode(setting.as_bytes(), usize::MAX).into_string());
         }
     }
     found

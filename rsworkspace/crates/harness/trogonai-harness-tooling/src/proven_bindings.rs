@@ -23,7 +23,9 @@ pub async fn proven_bindings_for_action(
     let cwd = std::path::Path::new(command.resolved_cwd);
     let mut bindings = ProvenBindings::default();
     if command_runs_git(command.command) {
-        bindings.repository_git_programs = repository_git_programs(files, cwd).await;
+        let found = repository_git_programs(files, cwd).await;
+        bindings.repository_git_programs = found.entries;
+        bindings.repository_git_programs_incomplete = !found.complete;
     }
     if let Some(expected) = direct_git_push_branch(command.command)
         && let Some(branch) = current_branch::read_current_branch(files, cwd).await

@@ -339,3 +339,14 @@ fn a_command_packet_names_every_program_the_repository_makes_git_run() {
             .contains("repository_git_program: hook reference-transaction\n")
     );
 }
+
+#[test]
+fn a_partial_list_of_repository_programs_leaves_the_packet_incomplete() {
+    let turn = turn();
+    let targets = one_target("/tmp/workspace");
+    let mut review = request(&turn, &targets, Action::Command(command("git fetch origin")));
+    review.proven_bindings.repository_git_programs = vec!["hook reference-transaction".to_owned()];
+    review.proven_bindings.repository_git_programs_incomplete = true;
+
+    assert!(!serialize_evidence(&review).action_complete);
+}

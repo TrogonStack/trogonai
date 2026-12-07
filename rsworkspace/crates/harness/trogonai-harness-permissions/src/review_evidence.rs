@@ -52,6 +52,9 @@ pub fn serialize_evidence(request: &ReviewRequest<'_>) -> SerializedEvidence {
         );
     }
 
+    if request.proven_bindings.repository_git_programs_incomplete {
+        complete = false;
+    }
     for program in &request.proven_bindings.repository_git_programs {
         write_bounded_field(
             &mut out,

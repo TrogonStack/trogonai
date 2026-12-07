@@ -94,7 +94,7 @@ pub use git::{
     GIT_METADATA_FILE_BYTES, GIT_READ_BUDGET, GITHUB_HOST, GitHubRepoIdentity, GitInfo, GitReader, HeadRef,
     WorktreeState,
 };
-pub use git_programs::repository_git_programs;
+pub use git_programs::{RepositoryGitPrograms, repository_git_programs};
 pub use glob::{GlobError, MAX_PATTERN_BYTES, PathGlob};
 pub use grep::{
     COLLECTION_CAP, CandidateSummary, GrepCounts, GrepError, GrepMatches, GrepQuery, GrepSearch, LineNumber, Match,
