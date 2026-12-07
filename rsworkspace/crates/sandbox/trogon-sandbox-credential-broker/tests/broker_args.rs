@@ -2,6 +2,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use clap::Parser;
+use clap::error::ContextKind;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_credential_broker::{BrokerArgs, BrokerRunError, FenceMode};
 
@@ -53,13 +54,26 @@ async fn serving_stops_when_shutdown_completes() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        error_string_comparison,
+        reason = "the property under test is that the rendered message omits the secret"
+    )
+)]
 fn a_rejected_kms_key_is_not_echoed_in_the_error() -> Result<(), Box<dyn Error>> {
     for key in ["near-miss-root-key-not-base64!", "c2hvcnQta2V5LTEyMzQ1Njc4OQ=="] {
         let Err(err) = BrokerArgs::try_parse_from(["broker", "--kms-key", key]) else {
             return Err(format!("malformed key {key:?} was accepted").into());
         };
+        assert!(err.get(ContextKind::InvalidValue).is_none());
+        assert!(
+            err.get(ContextKind::InvalidArg)
+                .is_some_and(|arg| arg.to_string().contains("--kms-key")),
+            "the rejection names the argument"
+        );
+        assert!(err.context().all(|(_, value)| !value.to_string().contains(key)));
         let rendered = err.to_string();
-        assert!(rendered.contains("--kms-key"), "{rendered}");
         assert!(!rendered.contains(key), "{rendered}");
     }
     Ok(())
