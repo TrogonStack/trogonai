@@ -255,6 +255,10 @@ impl TaskJetStreamPort for EmptyTaskJetStream {
 fn caller_headers(agent_id: &str, caller_id: Option<&str>) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(
+        axum::http::HeaderName::from_static("a2a-version"),
+        HeaderValue::from_static("1.0"),
+    );
+    headers.insert(
         axum::http::header::AUTHORIZATION,
         HeaderValue::from_static("Bearer fixture-token"),
     );

@@ -52,6 +52,7 @@ dependencies = [
  "a2a-auth-callout",
  "a2a-lf",
  "a2a-nats",
+ "a2a-nats-http",
  "async-nats",
  "async-trait",
  "axum",

@@ -42,6 +42,7 @@ a2a-auth-callout = { path = "crates/a2a/a2a-auth-callout" }
 a2a-bridge = { path = "crates/a2a/a2a-bridge" }
 a2a-identity-types = { path = "crates/a2a/a2a-identity-types" }
 a2a-nats = { path = "crates/a2a/a2a-nats" }
+a2a-nats-http = { path = "crates/a2a/a2a-nats-http" }
 a2a-pack = { path = "crates/a2a/a2a-pack" }
 ard-catalog = { path = "crates/ard/ard-catalog" }
 ard-nats = { path = "crates/ard/ard-nats" }

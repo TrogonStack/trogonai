@@ -92,6 +92,7 @@ fn rpc_request_with(body: &str) -> Result<Request<Body>, TestError> {
     Ok(Request::post("/")
         .header("authorization", "Bearer caller-fixture")
         .header("x-a2a-agent-id", "planner")
+        .header("a2a-version", "1.0")
         .body(Body::from(body.to_owned()))?)
 }
 
@@ -156,6 +157,7 @@ impl SigningFixture {
         Ok(Request::post("/")
             .header("authorization", format!("Bearer {agent_token}"))
             .header("x-a2a-agent-id", "planner")
+            .header("a2a-version", "1.0")
             .header(SIGNATURE_KEY, signature_key)
             .header(SIGNATURE_INPUT, format!("sig={params}"))
             .header(SIGNATURE, format!("sig=:{signature}:"))
