@@ -55,7 +55,9 @@ fn wait_for_client_to_see_fin(client: SocketAddr) {
         thread::sleep(Duration::from_millis(250));
         return;
     };
-    let local = format!("{:08X}:{:04X}", u32::from_le_bytes(client.ip().octets()), client.port());
+    // The kernel prints the address as its in-memory u32 in host byte order, so 127.0.0.1 reads 0100007F on
+    // a little-endian host. Reading the octets in native order reproduces that on any host.
+    let local = format!("{:08X}:{:04X}", u32::from_ne_bytes(client.ip().octets()), client.port());
     let start = Instant::now();
     loop {
         let Ok(table) = std::fs::read_to_string("/proc/net/tcp") else {
