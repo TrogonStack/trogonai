@@ -11,11 +11,10 @@ mod stack_support;
 
 use std::time::Duration;
 
-use common::{MockBus, Reply, TestResult};
-use trogon_sandbox_client::{ClientError, CommandOptions, SandboxClient};
+use common::TestResult;
+use trogon_sandbox_client::CommandOptions;
 use trogon_sandbox_contract::{
-    DeleteLeaseResponse, GetOperationResponse, LeaseId, OperationId, OperationState, ProviderKind, SandboxSpec,
-    SuspendLeaseResponse, SuspendLevel, SuspendRequestLevel, TenantId, WakeLeaseResponse,
+    ProviderKind, SandboxSpec, SuspendLeaseResponse, SuspendLevel, SuspendRequestLevel, WakeLeaseResponse,
 };
 
 #[tokio::test]
@@ -103,7 +102,7 @@ async fn lease_run_and_release_on_the_named_provider() -> TestResult {
     }
     .await;
 
-    let cleanup = release(&client, tenant, &granted.lease_id).await;
+    let cleanup = stack_support::release(&client, tenant, &granted.lease_id).await;
     match (exercised, cleanup) {
         (Ok(()), cleanup) => cleanup,
         (Err(error), Ok(())) => Err(error),
@@ -111,55 +110,4 @@ async fn lease_run_and_release_on_the_named_provider() -> TestResult {
             Err(format!("Sandbox smoke failed ({error}). Release also failed ({cleanup}).").into())
         }
     }
-}
-
-#[tokio::test]
-async fn release_retries_the_same_delete_when_the_broker_did_not_record_it() -> TestResult {
-    let bus = MockBus::scripted(vec![
-        Reply::Timeout,
-        Reply::json(&GetOperationResponse::NotFound)?,
-        Reply::json(&DeleteLeaseResponse::Deleted { operation_id: None })?,
-    ]);
-    let log = bus.log();
-    release(&bus.into_client(), common::tenant()?, &common::lease_id()).await?;
-
-    let calls = log.all();
-    assert_eq!(calls.len(), 3);
-    assert_eq!(calls[0].subject, calls[2].subject);
-    assert_eq!(calls[0].json()?, calls[2].json()?);
-    Ok(())
-}
-
-async fn release(client: &SandboxClient, tenant: TenantId, lease_id: &LeaseId) -> TestResult {
-    let id = OperationId::new(stack_support::unique("live-delete"))?;
-    match client
-        .delete_lease_with_operation(tenant.clone(), lease_id, Some(id.clone()))
-        .await
-    {
-        Ok(()) => return Ok(()),
-        Err(ClientError::Timeout(_)) => {}
-        Err(error) => return Err(error.into()),
-    }
-    tokio::time::timeout(Duration::from_secs(120), async {
-        loop {
-            match client.get_operation(tenant.clone(), &id).await {
-                Ok(operation) if operation.state == OperationState::Succeeded => return Ok(()),
-                Ok(operation) if operation.state.is_terminal() => {
-                    return Err(format!("Release did not succeed ({:?}).", operation.state).into());
-                }
-                Ok(_) => {}
-                Err(ClientError::Denied(trogon_sandbox_contract::LeaseError::OperationNotFound { .. })) => match client
-                    .delete_lease_with_operation(tenant.clone(), lease_id, Some(id.clone()))
-                    .await
-                {
-                    Ok(()) => return Ok(()),
-                    Err(ClientError::Timeout(_)) => {}
-                    Err(error) => return Err(error.into()),
-                },
-                Err(error) => return Err(error.into()),
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-    })
-    .await?
 }
