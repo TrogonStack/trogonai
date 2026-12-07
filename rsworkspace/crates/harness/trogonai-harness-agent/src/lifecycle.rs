@@ -399,6 +399,9 @@ pub async fn dispatch_prepare_request_checkpoint(
         return None;
     };
     let mut prepared = config.clone();
+    // The digest names the shipped prompt and guidance together; a turn sent anything else runs
+    // under no definition the host served.
+    prepared.preamble.definition = None;
     if let Some(system_prompt) = system_prompt {
         prepared.preamble.system_prompt = system_prompt;
     }
