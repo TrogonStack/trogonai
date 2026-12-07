@@ -3676,15 +3676,12 @@ fn native_program_status_settles_a_paused_provider_turn_idle() {
     if acceptance_child_or_skip(TEST) {
         return;
     }
-    let attempts = trogonai_harness_agent::recovery::MAX_PROVIDER_ATTEMPTS;
-    let provider = terminal_acceptance::Provider::new(
-        (0..attempts)
-            .map(|_| Reply::RateLimited("STATUS_PROVIDER_RATE_LIMITED"))
-            .collect(),
-    );
+    // A rate limit asking for hours is a quota window, so the turn pauses on
+    // the first refusal; shorter ones are waited out without a request budget.
+    let provider = terminal_acceptance::Provider::new(vec![Reply::RateLimitedForHours("STATUS_PROVIDER_RATE_LIMITED")]);
     let profile = terminal_acceptance::Profile::new("status-paused", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let pause_deadline = Duration::from_secs(u64::from(attempts) * 3);
+    let pause_deadline = Duration::from_secs(15);
     let watchdog_seconds = (pause_deadline.as_secs() + 20).to_string();
     let terminal = AcceptancePty::start_with_environment(
         TEST,
@@ -3709,17 +3706,15 @@ fn native_program_status_settles_a_paused_provider_turn_idle() {
     );
     assert!(!contains(&paused, b"state=done:id=trogonai"));
     assert!(!contains(&paused, b"Error: turn exited with status"));
-    assert_eq!(provider.request_count(), attempts as usize);
+    assert_eq!(provider.request_count(), 1);
     let checkpoint = profile
         .recovery_checkpoint()
         .expect("the actual paused turn keeps a recoverable checkpoint");
     assert_eq!(checkpoint.action, trogonai_harness_types::ModelRecoveryAction::Paused);
     assert_eq!(
         checkpoint.cause,
-        trogonai_harness_types::ModelRecoveryCause::RequestLimitReached
+        trogonai_harness_types::ModelRecoveryCause::RateLimited
     );
-    assert_eq!(checkpoint.attempts.consumed(), attempts as usize);
-    assert_eq!(checkpoint.attempts.remaining(), 0);
     let quiet = read_master_for(&terminal.master, Duration::from_millis(300));
     assert!(!contains(&quiet, b"state=working:id=trogonai"));
     assert!(
