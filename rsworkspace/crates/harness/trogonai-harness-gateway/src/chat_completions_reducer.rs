@@ -9,7 +9,7 @@ use trogonai_harness_types::{
     FinishReason, GenerationId, HttpStatus, ProviderCompletion, ProviderUsage, ToolCall, ToolCallId, ToolName,
 };
 
-use crate::responses_stream::{StreamFailureKind, failure_kind};
+use crate::responses_stream::{StreamFailureKind, failure_kind, named_failure_kind};
 use crate::sse::{SseError, SseReader, SseSource};
 
 mod constants;
@@ -1121,15 +1121,6 @@ fn status_failure_kind(status: u64) -> Option<StreamFailureKind> {
         .ok()
         .filter(|status| (400..=599).contains(status))?;
     Some(failure_kind(HttpStatus::new(status))).filter(|kind| *kind != StreamFailureKind::ProviderError)
-}
-
-fn named_failure_kind(code: &str) -> Option<StreamFailureKind> {
-    match code {
-        "rate_limit_exceeded" | "rate_limited" | "rate_limit_error" => Some(StreamFailureKind::RateLimited),
-        "server_error" => Some(StreamFailureKind::ServerError),
-        "overloaded" | "overloaded_error" | "service_unavailable" => Some(StreamFailureKind::Unavailable),
-        _ => None,
-    }
 }
 
 fn bounded_detail(message: &str) -> String {

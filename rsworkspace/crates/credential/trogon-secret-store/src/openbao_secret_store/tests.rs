@@ -18,6 +18,7 @@ use trogon_credential_domain::{CredentialKind, CredentialOwnerId, CredentialScop
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use super::*;
+use crate::openbao_harness::ScriptedOpenBao;
 
 const OPENBAO_IMAGE: &str = "openbao/openbao";
 const OPENBAO_IMAGE_TAG: &str = "2.5.5";
@@ -837,14 +838,9 @@ async fn put_returns_the_stored_version_when_custom_metadata_cannot_be_recorded(
 
 #[tokio::test]
 async fn rotate_returns_the_stored_version_when_custom_metadata_cannot_be_recorded() {
-    let openbao = FakeOpenBao::start_rejecting_custom_metadata(
-        Some(json!({
-            "current_version": 1,
-            "versions": { "1": { "deletion_time": "", "destroyed": false } },
-        })),
-        json!({ "version": 2 }),
-    )
-    .await;
+    let openbao =
+        FakeOpenBao::start_rejecting_custom_metadata(Some(metadata_with_one_active_version()), json!({ "version": 2 }))
+            .await;
     let credential = discord_bot_token(CredentialVersion::initial());
 
     let rotated = openbao
@@ -862,4 +858,193 @@ async fn rotate_returns_the_stored_version_when_custom_metadata_cannot_be_record
 fn mount_rejects_dot_path_segments() {
     assert_eq!(OpenBaoMount::new("."), Err(OpenBaoMountError::DotSegment));
     assert_eq!(OpenBaoMount::new(".."), Err(OpenBaoMountError::DotSegment));
+}
+
+fn metadata_with_one_active_version() -> Value {
+    json!({
+        "current_version": 1,
+        "versions": { "1": { "deletion_time": "", "destroyed": false } },
+    })
+}
+
+#[tokio::test]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        error_string_comparison,
+        reason = "display redaction is the contract under test; typed variants separately prove error classification"
+    )
+)]
+async fn a_malformed_read_never_quotes_the_secret_in_its_error() {
+    // A value stored with the wrong type still holds the secret; serde's own
+    // message for it is "invalid type: integer `739182465`, expected a string".
+    let secret = 739_182_465_u64;
+    let openbao = ScriptedOpenBao::start([
+        (StatusCode::OK, json!({ "data": metadata_with_one_active_version() })),
+        (StatusCode::OK, json!({ "data": { "data": { "value": secret } } })),
+    ])
+    .await;
+    let store = OpenBaoSecretStore::new(
+        openbao.address(),
+        OPENBAO_DEV_ROOT_TOKEN,
+        OpenBaoTransport::PlaintextAllowed,
+    )
+    .unwrap();
+
+    let error = store
+        .get(&discord_bot_token(CredentialVersion::initial()))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, SecretStoreError::BackendUnavailable { .. }));
+    assert!(!error.to_string().contains(&secret.to_string()), "{error}");
+    assert!(!format!("{error:?}").contains(&secret.to_string()), "{error:?}");
+}
+
+#[tokio::test]
+async fn rotate_writes_with_check_and_set_on_the_version_it_checked() {
+    let openbao = FakeOpenBao::start_with(
+        Some(json!({
+            "current_version": 3,
+            "versions": {
+                "1": { "deletion_time": "", "destroyed": false },
+                "2": { "deletion_time": "", "destroyed": false },
+                "3": { "deletion_time": "", "destroyed": false },
+            },
+        })),
+        None,
+        Some(json!({ "version": 4 })),
+        None,
+    )
+    .await;
+    let credential = discord_bot_token(CredentialVersion::new(3).unwrap());
+
+    let rotated = openbao
+        .store()
+        .rotate(&credential, SecretString::new("Bot new-token").unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(rotated.version().get(), 4);
+    let writes = openbao.posted_to(OpenBaoEndpoint::Data).await;
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0]["options"]["cas"], json!(3), "{}", writes[0]);
+}
+
+#[tokio::test]
+async fn a_rotation_refused_for_another_reason_is_not_reported_as_superseded() {
+    let openbao = FakeOpenBao::start_with(
+        Some(metadata_with_one_active_version()),
+        None,
+        None,
+        Some((StatusCode::BAD_REQUEST, r#"{"errors":["no handler for route"]}"#)),
+    )
+    .await;
+
+    let error = openbao
+        .store()
+        .rotate(
+            &discord_bot_token(CredentialVersion::initial()),
+            SecretString::new("Bot new-token").unwrap(),
+        )
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(error, SecretStoreError::BackendUnavailable { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_path_prefix_in_the_address_is_kept() {
+    let openbao = FakeOpenBao::start(Some(metadata_with_one_active_version())).await;
+    let store = OpenBaoSecretStore::new(
+        format!("http://{}/openbao/", openbao.address),
+        OPENBAO_DEV_ROOT_TOKEN,
+        OpenBaoTransport::PlaintextAllowed,
+    )
+    .unwrap();
+
+    let metadata = store.metadata(&discord_bot_token(CredentialVersion::initial())).await;
+
+    let paths: Vec<String> = openbao.requests.lock().await.iter().map(|r| r.path.clone()).collect();
+    assert!(!paths.is_empty());
+    assert!(paths.iter().all(|path| path.starts_with("/openbao/v1/")), "{paths:?}");
+    assert!(metadata.is_ok(), "{metadata:?}");
+}
+
+#[tokio::test]
+async fn a_path_prefix_without_a_trailing_slash_is_kept() {
+    let openbao = FakeOpenBao::start(Some(metadata_with_one_active_version())).await;
+    let store = OpenBaoSecretStore::new(
+        format!("http://{}/openbao", openbao.address),
+        OPENBAO_DEV_ROOT_TOKEN,
+        OpenBaoTransport::PlaintextAllowed,
+    )
+    .unwrap();
+
+    let metadata = store.metadata(&discord_bot_token(CredentialVersion::initial())).await;
+
+    let paths: Vec<String> = openbao.requests.lock().await.iter().map(|r| r.path.clone()).collect();
+    assert!(!paths.is_empty());
+    assert!(paths.iter().all(|path| path.starts_with("/openbao/v1/")), "{paths:?}");
+    assert!(metadata.is_ok(), "{metadata:?}");
+}
+
+/// Joining an API path drops the address's query and fragment, and a slash
+/// appended to the raw text would land in them instead of the path.
+#[test]
+fn an_address_with_a_query_or_fragment_is_refused() {
+    for address in [
+        "https://proxy.example/openbao?tenant=a",
+        "https://proxy.example/openbao#top",
+    ] {
+        let error =
+            OpenBaoSecretStore::new(address, OPENBAO_DEV_ROOT_TOKEN, OpenBaoTransport::TlsRequired).unwrap_err();
+
+        assert!(
+            matches!(error, OpenBaoSecretStoreConfigError::AddressQueryOrFragment),
+            "{address}: {error:?}"
+        );
+    }
+}
+
+/// Concurrent rotations of the same active version: without check-and-set
+/// every one of them writes a new version and reports success, so all but the
+/// last caller hold a version that is already superseded.
+#[tokio::test]
+async fn openbao_testcontainer_admits_one_of_several_concurrent_rotations() {
+    const ROTATIONS: usize = 8;
+    let server = OpenBaoServer::start().await;
+    let store = Arc::new(server.store());
+    let credential = assert_roundtrip(&store).await;
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(ROTATIONS));
+    let rotations: Vec<_> = (0..ROTATIONS)
+        .map(|n| {
+            let (store, barrier, credential) = (store.clone(), barrier.clone(), credential.clone());
+            tokio::spawn(async move {
+                barrier.wait().await;
+                store
+                    .rotate(&credential, SecretString::new(format!("rotated-{n}")).unwrap())
+                    .await
+            })
+        })
+        .collect();
+    let mut admitted = Vec::new();
+    for rotation in rotations {
+        match rotation.await.unwrap() {
+            Ok(rotated) => admitted.push(rotated),
+            Err(SecretStoreError::Unwritable {
+                status: CredentialStatus::Previous,
+                ..
+            }) => {}
+            Err(other) => panic!("a refused rotation must report a superseded version, got {other}"),
+        }
+    }
+
+    assert_eq!(admitted.len(), 1, "admitted {admitted:?}");
+    let current = store.openbao_metadata(&credential).await.unwrap().data.current_version;
+    assert_eq!(admitted[0].version().get(), current);
 }

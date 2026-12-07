@@ -751,6 +751,7 @@ fn a_failed_response_settles_the_turn_as_a_classified_provider_failure() {
         ("overloaded_error", None),
         ("service_unavailable", None),
         ("rate_limit_exceeded", Some(ProviderFailureCause::RateLimited)),
+        ("rate_limit_error", Some(ProviderFailureCause::RateLimited)),
         ("invalid_prompt", Some(ProviderFailureCause::NonRetryable)),
     ] {
         let wire = sse(&[
