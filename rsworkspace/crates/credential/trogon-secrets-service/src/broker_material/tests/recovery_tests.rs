@@ -309,7 +309,7 @@ async fn a_settled_operation_is_left_alone() {
 }
 
 #[tokio::test]
-async fn a_dispatch_that_is_not_outcome_unknown_is_not_recovered() {
+async fn an_unmarked_dispatch_with_no_candidate_is_left_unsettled() {
     let journal = FakeRecoveryJournal {
         unsettled: Arc::new(Mutex::new(Some(UnsettledRefreshFacts {
             outcome_unknown: false,
@@ -317,14 +317,11 @@ async fn a_dispatch_that_is_not_outcome_unknown_is_not_recovered() {
         }))),
         ..Default::default()
     };
-    let recovery = CredentialHistoryRecovery::new(
-        journal.clone(),
-        FakeCandidates {
-            candidate: Some(candidate()),
-        },
-    );
+    let recovery = CredentialHistoryRecovery::new(journal.clone(), FakeCandidates { candidate: None });
     assert_eq!(
         recovery.recover(request(), authority()).await.expect("recover"),
         RecoveryOutcome::NotUnsettled
     );
+    assert!(journal.committed.lock().unwrap().is_empty());
+    assert!(journal.lost.lock().unwrap().is_empty());
 }

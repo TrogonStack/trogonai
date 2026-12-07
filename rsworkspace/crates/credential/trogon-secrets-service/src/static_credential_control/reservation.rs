@@ -2,11 +2,16 @@ use std::fmt;
 use std::future::Future;
 
 use async_nats::jetstream::{self, kv};
-use aws_lc_rs::hmac;
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::Message as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use trogon_decider_nats::{
+    JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket, ensure_stream,
+    require_protected_history, subject_current_position,
+};
+use trogon_decider_runtime::{StreamAppend, StreamPosition, StreamRead};
 
 use trogonai_proto::connections::control::v1alpha1::ControlRequestRecord;
 use trogonai_proto::connections::types::v1alpha1::PrincipalId;
@@ -14,7 +19,7 @@ use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::secrets::broker::material::v1alpha1::StaticCandidateReservation;
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
-use super::{PrivateMaterialCommitment, PrivateMaterialCommitmentKey, StaticAction};
+use super::{PrivateMaterialCommitment, StaticAction};
 
 /// The idempotency coordinates of one static-control request.
 #[derive(Clone, PartialEq)]
@@ -52,19 +57,6 @@ impl StaticReservationKey {
         URL_SAFE_NO_PAD.encode(digest.finalize())
     }
 
-    /// One candidate per accepted request. The keyed derivation keeps the
-    /// candidate private and makes a retry after a lost response land on the
-    /// same reservation.
-    pub fn candidate_secret_ref(&self, key: &PrivateMaterialCommitmentKey) -> SecretRef {
-        let mut data = Vec::new();
-        put_vec(&mut data, CANDIDATE_DOMAIN);
-        put_vec(&mut data, &self.canonical());
-        let key = hmac::Key::new(hmac::HMAC_SHA256, key.bytes_for_derivation());
-        SecretRef {
-            id: URL_SAFE_NO_PAD.encode(hmac::sign(&key, &data).as_ref()),
-        }
-    }
-
     pub fn connection_id(&self) -> String {
         let mut digest = Sha256::new();
         put(&mut digest, CONNECTION_DOMAIN);
@@ -88,6 +80,16 @@ impl StaticReservationKey {
         put_vec(&mut out, self.request_id.as_bytes());
         out
     }
+}
+
+pub(super) fn candidate_secret_ref() -> Result<SecretRef, StaticReservationStoreError> {
+    let mut id = [0u8; 32];
+    SystemRandom::new()
+        .fill(&mut id)
+        .map_err(|_| StaticReservationStoreError::Unavailable)?;
+    Ok(SecretRef {
+        id: URL_SAFE_NO_PAD.encode(id),
+    })
 }
 
 impl fmt::Debug for StaticReservationKey {
@@ -120,162 +122,198 @@ pub enum ReservationState {
     Settled,
 }
 
-/// The decoded private reservation record.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ReservationRecord {
-    pub reservation: StaticCandidateReservation,
-    pub commitment: PrivateMaterialCommitment,
-    pub receipt: ControlRequestRecord,
-    pub state: ReservationState,
+pub(super) struct ReservationProof {
+    pub(super) reservation: StaticCandidateReservation,
+    pub(super) commitment: PrivateMaterialCommitment,
+    legacy: Option<(ControlRequestRecord, ReservationState)>,
 }
 
-impl ReservationRecord {
-    pub fn new(
-        reservation: StaticCandidateReservation,
-        commitment: PrivateMaterialCommitment,
-        receipt: ControlRequestRecord,
-    ) -> Self {
+impl ReservationProof {
+    pub(super) const fn new(reservation: StaticCandidateReservation, commitment: PrivateMaterialCommitment) -> Self {
         Self {
             reservation,
             commitment,
-            receipt,
-            state: ReservationState::Accepted,
+            legacy: None,
         }
     }
 
-    pub fn encode(&self) -> Result<Vec<u8>, StaticReservationStoreError> {
+    pub(super) const fn is_legacy(&self) -> bool {
+        self.legacy.is_some()
+    }
+
+    fn encode(&self) -> Result<Vec<u8>, StaticReservationStoreError> {
         let stored = StoredStaticReservation {
-            format_version: RESERVATION_FORMAT_VERSION,
+            format_version: PROOF_FORMAT_VERSION,
             reservation: self.reservation.encode_to_vec(),
             commitment_key_id: self.commitment.key_id,
             commitment: self.commitment.mac.to_vec(),
-            receipt: self.receipt.encode_to_vec(),
-            state: self.state.clone(),
+            receipt: None,
+            state: None,
         };
         serde_json::to_vec(&stored).map_err(|_| StaticReservationStoreError::Codec)
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Self, StaticReservationStoreError> {
+    fn decode(bytes: &[u8]) -> Result<Self, StaticReservationStoreError> {
         let stored: StoredStaticReservation =
             serde_json::from_slice(bytes).map_err(|_| StaticReservationStoreError::Codec)?;
-        if stored.format_version != RESERVATION_FORMAT_VERSION || stored.commitment.len() != 32 {
-            return Err(StaticReservationStoreError::Codec);
-        }
-        let mut mac = [0u8; 32];
-        mac.copy_from_slice(&stored.commitment);
+        let legacy = match (stored.format_version, stored.receipt, stored.state) {
+            (LEGACY_FORMAT_VERSION, Some(receipt), Some(state)) => Some((
+                ControlRequestRecord::decode_from_slice(&receipt).map_err(|_| StaticReservationStoreError::Codec)?,
+                state,
+            )),
+            (PROOF_FORMAT_VERSION, None, None) => None,
+            _ => return Err(StaticReservationStoreError::Codec),
+        };
         Ok(Self {
             reservation: StaticCandidateReservation::decode_from_slice(&stored.reservation)
                 .map_err(|_| StaticReservationStoreError::Codec)?,
             commitment: PrivateMaterialCommitment {
                 key_id: stored.commitment_key_id,
-                mac,
+                mac: stored
+                    .commitment
+                    .try_into()
+                    .map_err(|_| StaticReservationStoreError::Codec)?,
             },
-            receipt: ControlRequestRecord::decode_from_slice(&stored.receipt)
-                .map_err(|_| StaticReservationStoreError::Codec)?,
-            state: stored.state,
+            legacy,
         })
     }
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct StoredStaticReservation {
-    pub format_version: u8,
-    pub reservation: Vec<u8>,
-    pub commitment_key_id: u32,
-    pub commitment: Vec<u8>,
-    pub receipt: Vec<u8>,
-    pub state: ReservationState,
+#[derive(Serialize, Deserialize)]
+struct StoredStaticReservation {
+    format_version: u8,
+    reservation: Vec<u8>,
+    commitment_key_id: u32,
+    commitment: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<ReservationState>,
 }
 
-impl fmt::Debug for StoredStaticReservation {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("StoredStaticReservation")
-            .field("format_version", &self.format_version)
-            .field("reservation", &"[PRIVATE]")
-            .field("commitment_key_id", &self.commitment_key_id)
-            .field("commitment", &"[REDACTED]")
-            .field("receipt", &"[PRIVATE]")
-            .field("state", &self.state)
-            .finish()
-    }
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReservationRecord {
+    pub reservation: StaticCandidateReservation,
+    pub receipt: ControlRequestRecord,
+    pub state: ReservationState,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReservationEntry {
-    pub revision: u64,
+    pub revision: StreamPosition,
     pub record: ReservationRecord,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReservationAdmission {
-    Created,
-    Existing,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReservationClaim {
     Claimed(Box<ReservationEntry>),
-    Busy,
-    Settled,
+    NotClaimed(Box<ReservationEntry>),
 }
 
-/// Atomic KV operations used by the reservation state machine.
+/// Create-only private proof storage and the separate authoritative event stream.
 pub trait StaticReservationStore: Send + Sync + Clone + 'static {
-    fn create(
-        &self,
-        key: &str,
-        value: Vec<u8>,
-    ) -> impl Future<Output = Result<bool, StaticReservationStoreError>> + Send;
+    type History: StreamRead<str> + StreamAppend<str>;
 
-    fn load(
-        &self,
-        key: &str,
-    ) -> impl Future<Output = Result<Option<(u64, Vec<u8>)>, StaticReservationStoreError>> + Send;
+    fn history(&self) -> &Self::History;
 
-    fn compare_and_swap(
-        &self,
-        key: &str,
-        value: Vec<u8>,
-        revision: u64,
-    ) -> impl Future<Output = Result<bool, StaticReservationStoreError>> + Send;
+    fn create(&self, key: &str, value: Vec<u8>)
+    -> impl Future<Output = Result<(), StaticReservationStoreError>> + Send;
+
+    fn load(&self, key: &str) -> impl Future<Output = Result<Option<Vec<u8>>, StaticReservationStoreError>> + Send;
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct JetStreamStaticReservationStore {
     bucket: kv::Store,
-    prefix: String,
+    history: JetStreamStore<StaticReservationSubjects>,
 }
 
 impl JetStreamStaticReservationStore {
-    pub fn from_bucket(bucket: kv::Store) -> Self {
-        Self {
-            bucket,
-            prefix: "static-control.".to_owned(),
-        }
-    }
-
-    /// Opens the operator-managed reservation bucket. The service never
-    /// creates it and never places this bucket in the rebuildable projection
-    /// set.
+    /// All legacy writers must stop before opening this store. Legacy records are
+    /// imported into the journal on authenticated replay and are never rewritten.
     pub async fn open(jetstream: &jetstream::Context) -> Result<Self, StaticReservationStoreError> {
         let bucket = jetstream
             .get_key_value(STATIC_RESERVATION_BUCKET)
             .await
             .map_err(|_| StaticReservationStoreError::Unavailable)?;
-        Ok(Self::from_bucket(bucket))
+        let scope =
+            SubjectScope::new(STATIC_RESERVATION_SUBJECT).map_err(|_| StaticReservationStoreError::InvalidKey)?;
+        let events = ensure_stream(
+            jetstream,
+            jetstream::stream::Config {
+                name: STATIC_RESERVATION_STREAM.to_owned(),
+                subjects: vec![format!("{STATIC_RESERVATION_SUBJECT}.>")],
+                discard: jetstream::stream::DiscardPolicy::New,
+                deny_delete: true,
+                deny_purge: true,
+                allow_atomic_publish: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|_| StaticReservationStoreError::Unavailable)?;
+        require_protected_history(&events.cached_info().config)
+            .map_err(|_| StaticReservationStoreError::Unavailable)?;
+        let snapshots = ensure_bucket(
+            jetstream,
+            kv::Config {
+                bucket: STATIC_RESERVATION_SNAPSHOTS.to_owned(),
+                history: 1,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|_| StaticReservationStoreError::Unavailable)?;
+        Ok(Self {
+            bucket,
+            history: JetStreamStore::builder(jetstream.clone(), events, snapshots)
+                .with_subject_resolver(StaticReservationSubjects(scope)),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct StaticReservationSubjects(SubjectScope);
+
+impl StreamSubjectResolver<str> for StaticReservationSubjects {
+    type Error = StaticReservationStoreError;
+
+    fn subject_scope(&self) -> Option<&SubjectScope> {
+        Some(&self.0)
     }
 
-    fn key(&self, key: &str) -> String {
-        format!("{}{key}", self.prefix)
+    async fn resolve_subject_state(
+        &self,
+        stream: &jetstream::stream::Stream,
+        stream_id: &str,
+    ) -> Result<SubjectState, Self::Error> {
+        let subject = StreamSubject::new(format!("{}{stream_id}", self.0.as_prefix()))
+            .map_err(|_| StaticReservationStoreError::InvalidKey)?;
+        let current_position = subject_current_position(stream, &subject)
+            .await
+            .map_err(|_| StaticReservationStoreError::Unavailable)?;
+        Ok(SubjectState {
+            subject,
+            current_position,
+        })
     }
 }
 
 impl StaticReservationStore for JetStreamStaticReservationStore {
-    async fn create(&self, key: &str, value: Vec<u8>) -> Result<bool, StaticReservationStoreError> {
-        match self.bucket.create(self.key(key), value.into()).await {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => Ok(false),
+    type History = JetStreamStore<StaticReservationSubjects>;
+
+    fn history(&self) -> &Self::History {
+        &self.history
+    }
+
+    async fn create(&self, key: &str, value: Vec<u8>) -> Result<(), StaticReservationStoreError> {
+        match self
+            .bucket
+            .create(format!("{PRIVATE_PROOF_PREFIX}{key}"), value.into())
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => Ok(()),
             Err(error) if error.kind() == kv::CreateErrorKind::InvalidKey => {
                 Err(StaticReservationStoreError::InvalidKey)
             }
@@ -283,35 +321,15 @@ impl StaticReservationStore for JetStreamStaticReservationStore {
         }
     }
 
-    async fn load(&self, key: &str) -> Result<Option<(u64, Vec<u8>)>, StaticReservationStoreError> {
-        let Some(entry) = self
+    async fn load(&self, key: &str) -> Result<Option<Vec<u8>>, StaticReservationStoreError> {
+        let entry = self
             .bucket
-            .entry(self.key(key))
+            .entry(format!("{PRIVATE_PROOF_PREFIX}{key}"))
             .await
-            .map_err(|_| StaticReservationStoreError::Unavailable)?
-        else {
-            return Ok(None);
-        };
-        if matches!(entry.operation, kv::Operation::Delete | kv::Operation::Purge) {
-            return Ok(None);
-        }
-        Ok(Some((entry.revision, entry.value.to_vec())))
-    }
-
-    async fn compare_and_swap(
-        &self,
-        key: &str,
-        value: Vec<u8>,
-        revision: u64,
-    ) -> Result<bool, StaticReservationStoreError> {
-        match self.bucket.update(self.key(key), value.into(), revision).await {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(false),
-            Err(error) if error.kind() == kv::UpdateErrorKind::InvalidKey => {
-                Err(StaticReservationStoreError::InvalidKey)
-            }
-            Err(_) => Err(StaticReservationStoreError::Unavailable),
-        }
+            .map_err(|_| StaticReservationStoreError::Unavailable)?;
+        Ok(entry
+            .filter(|entry| entry.operation == kv::Operation::Put)
+            .map(|entry| entry.value.to_vec()))
     }
 }
 
@@ -325,138 +343,12 @@ pub enum StaticReservationStoreError {
     Codec,
 }
 
-/// The reservation state machine over an atomic KV store.
-#[derive(Clone)]
-pub struct StaticReservationLedger<S> {
-    store: S,
-}
-
-impl<S> StaticReservationLedger<S>
-where
-    S: StaticReservationStore,
-{
-    pub fn new(store: S) -> Self {
-        Self { store }
-    }
-
-    pub async fn reserve(
-        &self,
-        key: &StaticReservationKey,
-        record: &ReservationRecord,
-    ) -> Result<(ReservationAdmission, ReservationEntry), StaticReservationStoreError> {
-        let storage_key = key.storage_key();
-        let created = self.store.create(&storage_key, record.encode()?).await?;
-        let (revision, value) = self
-            .store
-            .load(&storage_key)
-            .await?
-            .ok_or(StaticReservationStoreError::Unavailable)?;
-        let stored = ReservationRecord::decode(&value)?;
-        Ok((
-            if created {
-                ReservationAdmission::Created
-            } else {
-                ReservationAdmission::Existing
-            },
-            ReservationEntry {
-                revision,
-                record: stored,
-            },
-        ))
-    }
-
-    pub async fn claim(
-        &self,
-        key: &StaticReservationKey,
-        entry: &ReservationEntry,
-        owner: &[u8],
-        now_seconds: i64,
-        lease_seconds: i64,
-    ) -> Result<ReservationClaim, StaticReservationStoreError> {
-        if entry.record.state == ReservationState::Settled {
-            return Ok(ReservationClaim::Settled);
-        }
-        if let ReservationState::InProgress {
-            owner: current,
-            expires_at,
-        } = &entry.record.state
-            && current != owner
-            && *expires_at > now_seconds
-        {
-            return Ok(ReservationClaim::Busy);
-        }
-        let mut next = entry.record.clone();
-        next.state = ReservationState::InProgress {
-            owner: owner.to_vec(),
-            expires_at: now_seconds.saturating_add(lease_seconds),
-        };
-        if self
-            .store
-            .compare_and_swap(&key.storage_key(), next.encode()?, entry.revision)
-            .await?
-        {
-            Ok(ReservationClaim::Claimed(Box::new(ReservationEntry {
-                revision: entry.revision.saturating_add(1),
-                record: next,
-            })))
-        } else {
-            Ok(ReservationClaim::Busy)
-        }
-    }
-
-    pub async fn release(
-        &self,
-        key: &StaticReservationKey,
-        entry: &ReservationEntry,
-        owner: &[u8],
-        receipt: ControlRequestRecord,
-    ) -> Result<(), StaticReservationStoreError> {
-        self.update(key, entry, owner, receipt, ReservationState::Accepted)
-            .await
-    }
-
-    pub async fn settle(
-        &self,
-        key: &StaticReservationKey,
-        entry: &ReservationEntry,
-        owner: &[u8],
-        receipt: ControlRequestRecord,
-    ) -> Result<(), StaticReservationStoreError> {
-        self.update(key, entry, owner, receipt, ReservationState::Settled).await
-    }
-
-    async fn update(
-        &self,
-        key: &StaticReservationKey,
-        entry: &ReservationEntry,
-        owner: &[u8],
-        receipt: ControlRequestRecord,
-        state: ReservationState,
-    ) -> Result<(), StaticReservationStoreError> {
-        if let ReservationState::InProgress { owner: current, .. } = &entry.record.state
-            && current != owner
-        {
-            return Err(StaticReservationStoreError::Unavailable);
-        }
-        let mut next = entry.record.clone();
-        next.receipt = receipt;
-        next.state = state;
-        if self
-            .store
-            .compare_and_swap(&key.storage_key(), next.encode()?, entry.revision)
-            .await?
-        {
-            Ok(())
-        } else {
-            Err(StaticReservationStoreError::Unavailable)
-        }
-    }
-}
-
 mod constants;
-use constants::CANDIDATE_DOMAIN;
-use constants::CONNECTION_DOMAIN;
-use constants::OPERATION_DOMAIN;
-use constants::RESERVATION_FORMAT_VERSION;
+mod ledger;
+mod lifecycle;
 pub use constants::STATIC_RESERVATION_BUCKET;
-use constants::STORAGE_KEY_DOMAIN;
+use constants::{
+    CONNECTION_DOMAIN, LEGACY_FORMAT_VERSION, OPERATION_DOMAIN, PRIVATE_PROOF_PREFIX, PROOF_FORMAT_VERSION,
+    STATIC_RESERVATION_SNAPSHOTS, STATIC_RESERVATION_STREAM, STATIC_RESERVATION_SUBJECT, STORAGE_KEY_DOMAIN,
+};
+pub use ledger::StaticReservationLedger;

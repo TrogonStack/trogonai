@@ -844,6 +844,69 @@ async fn a_loopback_oauth_provider_rotates_refresh_tokens_and_rejects_reuse() {
     assert_eq!(fixture.requests(), 3);
 }
 
+#[tokio::test]
+async fn loopback_oauth_consent_exchanges_one_code_and_refreshes_the_new_grant() {
+    let redirect = url::Url::parse("http://127.0.0.1:18206/callback").expect("registered callback");
+    let fixture = test_support::LoopbackRefreshProvider::start_unconnected(redirect.clone()).await;
+    let browser = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("HTTP client");
+    let verifier = "abcdefghijklmnopqrstuvwxyz0123456789-ABCDE";
+    let code = fixture.request_code(&browser, &redirect, verifier).await;
+    let provider = ProviderGrantEffects::new(
+        ReqwestProviderHttp::with_policy(EgressPolicy::fixture()).expect("fixture client"),
+        now,
+    );
+    let authentication = ClientAuthentication::None {
+        client_id: Some(test_support::FIXTURE_CLIENT_ID.to_owned()),
+    };
+    let exchange = |verifier| AuthorizationCodeRequest {
+        intent: intent(ProviderOperation::AuthorizationCode),
+        token_endpoint: fixture.endpoint.clone(),
+        client_authentication: authentication.clone(),
+        code: code.clone(),
+        code_verifier: secret(verifier),
+        redirect_uri: redirect.to_string(),
+        resource: None,
+        fixed_parameters: Vec::new(),
+        response: spec(),
+    };
+    assert!(matches!(
+        provider.authorization_code(exchange("wrong-verifier")).await,
+        Err(ProviderGrantError::Refused(ProviderRefusal::InvalidGrant))
+    ));
+    let tokens = provider
+        .authorization_code(exchange(verifier))
+        .await
+        .expect("exchange code once");
+    assert!(matches!(
+        provider.authorization_code(exchange(verifier)).await,
+        Err(ProviderGrantError::Refused(ProviderRefusal::InvalidGrant))
+    ));
+    let successor = provider
+        .refresh(RefreshRequest {
+            intent: intent(ProviderOperation::Refresh),
+            token_endpoint: fixture.endpoint.clone(),
+            client_authentication: authentication,
+            refresh_token: tokens.refresh_token.expect("refresh token from the code exchange"),
+            scope: None,
+            resource: None,
+            fixed_parameters: Vec::new(),
+            response: spec(),
+        })
+        .await
+        .expect("refresh the new grant");
+    let resource = browser
+        .get(fixture.resource_url())
+        .bearer_auth(successor.access_token.as_str())
+        .send()
+        .await
+        .expect("read provider resource");
+    assert_eq!(resource.status(), reqwest::StatusCode::OK);
+    assert_eq!(fixture.requests(), 1);
+}
+
 #[test]
 fn non_public_ip_literals_fail_before_transport() {
     for endpoint in ["https://127.0.0.1/token", "https://[::1]/token"] {

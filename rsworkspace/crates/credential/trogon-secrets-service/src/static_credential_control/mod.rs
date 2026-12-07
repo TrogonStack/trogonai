@@ -54,9 +54,9 @@ pub use ports::{
 pub use qualification::{QualificationOutcome, StaticConnectionQualification, StaticQualificationError};
 pub use release::{ReviewedStaticRelease, StaticReleaseReader, resolve_static_profile};
 pub use reservation::{
-    JetStreamStaticReservationStore, ReservationAdmission, ReservationClaim, ReservationEntry, ReservationRecord,
-    ReservationState, STATIC_RESERVATION_BUCKET, StaticReservationKey, StaticReservationLedger, StaticReservationStore,
-    StaticReservationStoreError, StoredStaticReservation,
+    JetStreamStaticReservationStore, ReservationClaim, ReservationEntry, ReservationRecord, ReservationState,
+    STATIC_RESERVATION_BUCKET, StaticReservationKey, StaticReservationLedger, StaticReservationStore,
+    StaticReservationStoreError,
 };
 pub use service::{StaticControlDependencies, StaticControlDependencyProvider, StaticCredentialControlService};
 pub use wire::StaticControlWireError;

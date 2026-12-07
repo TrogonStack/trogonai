@@ -2,37 +2,46 @@
 
 //! Local Broker acceptance for a refresh-required stored OAuth acquisition.
 //!
-//! Deployed Linear acceptance remains pending. This case uses a fake provider
-//! transport and local in-memory custody; it does not call a provider, OpenBao
-//! or KMS. It exercises the production Broker, custody, refresh, rotation and
-//! credential-history state machines.
+//! Drives the Broker over scoped NATS with real JetStream histories and a separate
+//! restore authority, OpenBao KV v2, OpenBao Transit, and a loopback OAuth server.
+//! The acceptance supplies fixture admission and credential bindings.
 
-use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use async_nats::{Client, ConnectOptions, HeaderMap, RequestErrorKind};
 use async_trait::async_trait;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use axum::{Form, Json, Router, extract::State, http::StatusCode, routing::post};
 use buffa::{Message as _, MessageField, MessageName as _};
 use buffa_types::google::protobuf::Timestamp;
+use grpc_nats_micro::{ContentType, constants::HEADER_CONTENT_TYPE, status_codec::decode_reply};
 use nkeys::{KeyPair, XKey};
 use sha2::{Digest as _, Sha256};
+use tokio::{net::TcpListener, task::JoinSet};
+use tokio_util::sync::CancellationToken;
 use trogon_credential_domain::{CredentialOwnerId, CredentialVersion};
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead};
-use trogon_nats::test_support::JetStreamTestServer;
+use trogon_key_management::{
+    KeyAdmission, KeyAdmissionView, KeyBackendLifecycle, KeyBinding, KeyCapability, KeyOperationError, KeyPurpose,
+    KeyRef, KeyState, TenantId,
+};
+use trogon_key_management_openbao::{OpenBaoTransit, no_redirect_client};
+use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer};
 use trogon_secret_store::{
-    SecretMaterial, SecretStoreCasError, SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetGet, TokenSetId,
-    TokenSetLocator, TokenSetRef, TokenSetStoreError,
+    OpenBaoSecretStore, OpenBaoTransport, SecretMaterial, SecretStoreCasError, SecretStoreTokenSetCompareAndSet,
+    SecretStoreTokenSetGet, TokenSetId, TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
 use trogon_secrets_service::broker::ports::{
     AdmissionContext, AdmissionLease, AdmittedAcquisition, BrokerAdmission, CustodyAdmission, CustodyAdmissionGrant,
-    CustodyCallContext, CustodyMaterialRequest, KeyPolicy, KeyPolicyDecision, KeyPolicyRequest, OriginalReplyPublisher,
-    ReplyPublishError, RestoreFencePort, TenantDirectory,
+    CustodyCallContext, CustodyMaterialRequest, KeyPolicy, KeyPolicyDecision, KeyPolicyRequest, TenantDirectory,
 };
-use trogon_secrets_service::broker::store::{BrokerStoreConfig, BrokerStores, acquisition_stream_id};
+use trogon_secrets_service::broker::store::{
+    BrokerStoreConfig, BrokerStores, RESTORE_FENCE_BUCKET, RestoreFence, acquisition_stream_id,
+};
 use trogon_secrets_service::broker::{BrokerRuntime, CommittedCustody, CustodyRuntime};
 use trogon_secrets_service::broker_credential_history::{
     CredentialHistoryStore, CredentialHistoryStoreConfig, CredentialHistorySubjects, PromoteTokenSet,
@@ -40,16 +49,18 @@ use trogon_secrets_service::broker_credential_history::{
 };
 use trogon_secrets_service::broker_material::{
     AdmittedOAuthMaterial, BindingError, CredentialBindingSource, CustodyRefreshDispatch, NkeysReplySealer,
-    OpenedTokenSet, PreparedTokenSetSeal, RecipientError, RecipientKeySource, RefreshProfile, RefreshProfileError,
-    RefreshProfileSource, RefreshTokenOmission, RefreshTokenSetSealer, RegisteredRecipient, SelectedCredential,
-    StoreTokenSetCandidate, StoredOAuthMaterial, TokenSetOpenError, TokenSetOpener, TokenSetPlaintext,
-    TokenSetSealBinding, TokenSetSealError, ValidityPolicy,
+    RecipientError, RecipientKeySource, RefreshProfile, RefreshProfileError, RefreshProfileSource,
+    RefreshTokenOmission, RegisteredRecipient, SelectedCredential, StoreTokenSetCandidate, StoredOAuthMaterial,
+    TokenSetPlaintext, TokenSetSealBinding, TokenSetSealer, ValidityPolicy,
+};
+use trogon_secrets_service::broker_token_envelope::{
+    KsmTokenSetEnvelope, TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource,
 };
 use trogon_secrets_service::provider_grants::{
     ClientAuthentication, OAuthResponseSpec, ProviderGrantEffects, ProviderHttp, ProviderHttpError,
-    ProviderHttpRequest, ProviderHttpResponse, ScopeNormalization, ScopeSeparator, TokenEndpoint,
+    ProviderHttpRequest, ProviderHttpResponse, ProviderRequestBody, ScopeNormalization, ScopeSeparator, TokenEndpoint,
 };
-use trogon_secrets_service::{ReleaseCaller, RequesterXkey, TenantAccount};
+use trogon_secrets_service::{AdmissionLimit, RequesterXkey, TenantAccount, broker_nats};
 use trogon_std::SecretString;
 use trogon_std::time::FixedEpochClock;
 use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
@@ -64,12 +75,18 @@ use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{CustodyOperationEvent, custody_operation_event};
 use trogonai_proto::secrets::broker::v1alpha1::{
-    AcquireCredentialRequest, AcquisitionAcceptance, AcquisitionMethod, AcquisitionPurpose, AcquisitionRecipient,
-    AcquisitionReplyReserved, ConnectorCredentialUse, CredentialReply, SealedCredentialReply, StoredOAuthGrant,
-    acquisition_method, acquisition_purpose, acquisition_status, connector_credential_use, credential_reply,
+    AcquireCredentialRequest, AcquireCredentialResponse, AcquisitionAcceptance, AcquisitionMethod, AcquisitionPurpose,
+    AcquisitionRecipient, AcquisitionReplyReserved, ConnectorCredentialUse, CredentialReply,
+    GetCredentialAcquisitionRequest, GetCredentialAcquisitionResponse, SealedCredentialReply, StoredOAuthGrant,
+    acquire_credential_response, acquisition_method, acquisition_purpose, acquisition_status, connector_credential_use,
+    credential_reply, get_credential_acquisition_response,
 };
 use trogonai_proto::secrets::credentials::v1alpha1::{CredentialPurpose, PromoteTokenBundle, TokenBundle};
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
+
+#[path = "support/openbao.rs"]
+mod openbao_fixture;
+use openbao_fixture::{OpenBaoFixture, provision_transit, scoped_token};
 
 const SERVICE: &str = "connection-relay";
 const GRANT: &str = "grant-1";
@@ -156,155 +173,57 @@ struct Projection {
     bundle_generation: u64,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-struct FixtureTokenSet {
-    access_token: String,
-    refresh_token: Option<String>,
-    access_expiry_at: Option<u64>,
-    refresh_token_expires_at: Option<u64>,
-    granted_scope: Option<Vec<String>>,
-    bundle_generation: u64,
-    operation_id: String,
-    fence: u64,
-}
+struct FixtureKeySeries(KeyRef);
 
-fn expiry_seconds(expiry: &AccessExpiry) -> Option<u64> {
-    match expiry.evidence.as_ref() {
-        Some(Evidence::ReportedExpiresAt(at)) | Some(Evidence::DocumentedExpiresAt(at)) => {
-            u64::try_from(at.seconds).ok()
-        }
-        _ => None,
+impl TokenSetKeySeriesSource for FixtureKeySeries {
+    async fn select(
+        &self,
+        binding: &TokenSetSealBinding,
+        generation: Option<NonZeroU32>,
+        _id: &AuditCorrelationId,
+    ) -> Result<TokenSetKeySeries, TokenSetKeySelectionError> {
+        TokenSetKeySeries::new(
+            &binding.tenant_id,
+            generation.map_or(1, NonZeroU32::get),
+            self.0.clone(),
+        )
     }
 }
 
-impl FixtureTokenSet {
-    fn from_plaintext(plaintext: &TokenSetPlaintext) -> Self {
-        Self {
-            access_token: plaintext.access_token.as_str().to_owned(),
-            refresh_token: plaintext.refresh_token.as_ref().map(|token| token.as_str().to_owned()),
-            access_expiry_at: expiry_seconds(&plaintext.access_expiry),
-            refresh_token_expires_at: plaintext
-                .refresh_token_expires_at
-                .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_secs()),
-            granted_scope: plaintext.granted_scope.clone(),
-            bundle_generation: plaintext.bundle_generation,
-            operation_id: plaintext.operation_id.clone(),
-            fence: plaintext.fence,
-        }
-    }
+struct FixtureKeyAdmission(Arc<AtomicBool>);
 
-    fn into_opened(self) -> OpenedTokenSet {
-        let access_expiry = match self.access_expiry_at {
-            Some(seconds) => AccessExpiry {
-                evidence: Some(Evidence::ReportedExpiresAt(Box::new(Timestamp {
-                    seconds: seconds as i64,
-                    nanos: 0,
-                    ..Default::default()
-                }))),
-            },
-            None => AccessExpiry {
-                evidence: Some(Evidence::Unknown(Box::default())),
-            },
+impl KeyAdmissionView for FixtureKeyAdmission {
+    async fn binding(&self, key: &KeyRef) -> Result<KeyBinding, KeyOperationError> {
+        let admission = if self.0.load(Ordering::SeqCst) {
+            KeyAdmission::Paused
+        } else {
+            KeyAdmission::Enabled
         };
-        OpenedTokenSet {
-            access_token: SecretString::new(self.access_token).unwrap(),
-            refresh_token: self.refresh_token.map(|token| SecretString::new(token).unwrap()),
-            access_expiry,
-            refresh_token_expires_at: self
-                .refresh_token_expires_at
-                .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)),
-            granted_scope: self.granted_scope,
-            bundle_generation: self.bundle_generation,
-            operation_id: self.operation_id,
-            fence: self.fence,
-        }
-    }
-}
-
-#[derive(Clone)]
-struct FixtureTokenOpener;
-
-impl TokenSetOpener for FixtureTokenOpener {
-    async fn open(
-        &self,
-        sealed: &[u8],
-        binding: &TokenSetSealBinding,
-        _correlation_id: &AuditCorrelationId,
-    ) -> Result<OpenedTokenSet, TokenSetOpenError> {
-        let token_set: FixtureTokenSet = serde_json::from_slice(sealed).map_err(|_| TokenSetOpenError::Malformed)?;
-        if token_set.bundle_generation != binding.bundle_generation {
-            return Err(TokenSetOpenError::Integrity);
-        }
-        Ok(token_set.into_opened())
-    }
-}
-
-#[derive(Clone)]
-struct FixtureTokenSealer;
-
-struct FixturePreparedSeal {
-    binding: TokenSetSealBinding,
-    deadline: tokio::time::Instant,
-}
-
-impl RefreshTokenSetSealer for FixtureTokenSealer {
-    type Prepared = FixturePreparedSeal;
-
-    async fn prepare_refresh_seal(
-        &self,
-        binding: &TokenSetSealBinding,
-        _correlation_id: &AuditCorrelationId,
-    ) -> Result<Self::Prepared, TokenSetSealError> {
-        Ok(FixturePreparedSeal {
-            binding: binding.clone(),
-            deadline: tokio::time::Instant::now() + Duration::from_secs(120),
-        })
-    }
-}
-
-impl PreparedTokenSetSeal for FixturePreparedSeal {
-    fn deadline(&self) -> tokio::time::Instant {
-        self.deadline
-    }
-
-    fn seal(self, plaintext: &TokenSetPlaintext) -> Result<Vec<u8>, TokenSetSealError> {
-        assert_eq!(plaintext.bundle_generation, self.binding.bundle_generation);
-        serde_json::to_vec(&FixtureTokenSet::from_plaintext(plaintext)).map_err(|_| TokenSetSealError::Internal)
+        Ok(KeyBinding::new(
+            key.clone(),
+            TenantId::new(tenant_node().value).expect("test tenant"),
+            KeyPurpose::new("sealing").expect("test key purpose"),
+            KeyState::Active,
+            admission,
+            KeyBackendLifecycle::Active,
+            vec![KeyCapability::EnvelopeWrapping],
+        ))
     }
 }
 
 #[derive(Clone)]
 struct VersionedTokenStore {
-    values: Arc<Mutex<BTreeMap<(TokenSetLocator, u64), String>>>,
+    inner: OpenBaoSecretStore,
     projection: Arc<Mutex<Projection>>,
     history: History,
     secret_ref: SecretRef,
-}
-
-impl VersionedTokenStore {
-    fn new(history: History, secret_ref: SecretRef, projection: Arc<Mutex<Projection>>) -> Self {
-        Self {
-            values: Arc::new(Mutex::new(BTreeMap::new())),
-            projection,
-            history,
-            secret_ref,
-        }
-    }
-
-    fn seed(&self, token_set: &TokenSetRef, plaintext: Vec<u8>) {
-        self.values.lock().unwrap().insert(
-            (token_set.locator().clone(), token_set.version().get()),
-            STANDARD.encode(plaintext),
-        );
-    }
 }
 
 impl SecretStoreTokenSetGet for VersionedTokenStore {
     async fn get_token_set(
         &self,
         token_set: &TokenSetRef,
-        _correlation_id: &trogon_credential_domain::AuditCorrelationId,
+        correlation_id: &trogon_credential_domain::AuditCorrelationId,
     ) -> Result<SecretMaterial, TokenSetStoreError> {
         if token_set.version().get() >= 2 {
             let snapshot =
@@ -324,16 +243,7 @@ impl SecretStoreTokenSetGet for VersionedTokenStore {
             );
             assert!(credential.unsettled_refresh.as_option().is_none());
         }
-        let value = self
-            .values
-            .lock()
-            .unwrap()
-            .get(&(token_set.locator().clone(), token_set.version().get()))
-            .cloned()
-            .ok_or_else(|| TokenSetStoreError::VersionMissing {
-                token_set: token_set.clone(),
-            })?;
-        Ok(SecretMaterial::Plaintext(SecretString::new(value).unwrap()))
+        self.inner.get_token_set(token_set, correlation_id).await
     }
 }
 
@@ -342,7 +252,7 @@ impl SecretStoreTokenSetCompareAndSet for VersionedTokenStore {
         &self,
         expected: &TokenSetRef,
         value: SecretString,
-        _correlation_id: &trogon_credential_domain::AuditCorrelationId,
+        correlation_id: &trogon_credential_domain::AuditCorrelationId,
     ) -> Result<TokenSetRef, SecretStoreCasError> {
         let snapshot = self
             .history
@@ -354,30 +264,14 @@ impl SecretStoreTokenSetCompareAndSet for VersionedTokenStore {
             credential.unsettled_refresh.as_option().is_some(),
             "the write-ahead refresh dispatch must be durable before rotation"
         );
-        let mut values = self.values.lock().unwrap();
-        let current = values
-            .keys()
-            .filter(|(locator, _)| locator == expected.locator())
-            .map(|(_, version)| *version)
-            .max()
-            .unwrap_or(0);
-        if current != expected.version().get() {
-            return Err(SecretStoreCasError::VersionConflict);
-        }
-        let successor = expected
-            .version()
-            .get()
-            .checked_add(1)
-            .ok_or(SecretStoreCasError::NotWritable)?;
-        values.insert((expected.locator().clone(), successor), value.as_str().to_owned());
-        drop(values);
+        let successor = self
+            .inner
+            .compare_and_set_token_set(expected, value, correlation_id)
+            .await?;
         let mut projection = self.projection.lock().unwrap();
-        projection.version = successor;
+        projection.version = successor.version().get();
         projection.bundle_generation = projection.bundle_generation.checked_add(1).unwrap();
-        Ok(TokenSetRef::new(
-            expected.locator().clone(),
-            CredentialVersion::new(successor).unwrap(),
-        ))
+        Ok(successor)
     }
 }
 
@@ -453,15 +347,15 @@ impl RefreshProfileSource for FixtureProfiles {
 
 #[derive(Clone)]
 struct FixtureProvider {
-    calls: Arc<AtomicUsize>,
+    endpoint: url::Url,
+    http: reqwest::Client,
     history: History,
     secret_ref: SecretRef,
 }
 
 #[async_trait]
 impl ProviderHttp for FixtureProvider {
-    async fn post(&self, _request: ProviderHttpRequest) -> Result<ProviderHttpResponse, ProviderHttpError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+    async fn post(&self, request: ProviderHttpRequest) -> Result<ProviderHttpResponse, ProviderHttpError> {
         let snapshot = self.history.load(&self.secret_ref).await.unwrap();
         let credential = snapshot.present().expect("credential history");
         let unsettled = credential
@@ -477,12 +371,60 @@ impl ProviderHttp for FixtureProvider {
         );
         assert_eq!(unsettled.expected_bundle_generation, 1);
         assert!(!unsettled.outcome_unknown);
+        let ProviderRequestBody::Form(fields) = request.body else {
+            panic!("refresh must use a form request");
+        };
+        let response = self
+            .http
+            .post(self.endpoint.clone())
+            .form(&fields)
+            .timeout(request.timeout)
+            .send()
+            .await
+            .map_err(|_| ProviderHttpError::NoResponse)?;
+        let status = response.status().as_u16();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| ProviderHttpError::NoResponse)?
+            .to_vec();
         Ok(ProviderHttpResponse {
-            status: 200,
+            status,
             retry_after: None,
-            body: br#"{"access_token":"new-access","token_type":"Bearer","expires_in":3600,"refresh_token":"new-refresh","scope":"read"}"#.to_vec(),
+            body,
         })
     }
+}
+
+#[derive(serde::Deserialize)]
+struct RefreshForm {
+    grant_type: String,
+    refresh_token: String,
+}
+
+async fn provider_refresh(
+    State(calls): State<Arc<AtomicUsize>>,
+    Form(form): Form<RefreshForm>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if form.grant_type != "refresh_token"
+        || form.refresh_token != "refresh-1"
+        || calls.fetch_add(1, Ordering::SeqCst) != 0
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "invalid_grant"})),
+        );
+    }
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "access_token": "new-access",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "new-refresh",
+            "scope": "read",
+        })),
+    )
 }
 
 #[derive(Clone)]
@@ -522,17 +464,6 @@ impl TenantDirectory for FixtureTenants {
 
     async fn tenant_node(&self, _tenant: &TenantAccount) -> Result<NodeId, Self::Error> {
         Ok(self.tenant.clone())
-    }
-}
-
-#[derive(Clone)]
-struct FixtureFence;
-
-impl RestoreFencePort for FixtureFence {
-    type Error = Infallible;
-
-    async fn current(&self) -> Result<u64, Self::Error> {
-        Ok(1)
     }
 }
 
@@ -578,7 +509,7 @@ impl BrokerAdmission for FixtureAdmission {
                 value: "oauth".to_owned(),
             }),
             destination: MessageField::some(EgressHost {
-                host: "api.linear.app".to_owned(),
+                host: "provider.example.invalid".to_owned(),
                 port: 443,
             }),
             method: MessageField::some(AcquisitionMethod {
@@ -647,16 +578,40 @@ impl CustodyAdmission for FixtureCustodyAdmission {
     }
 }
 
-#[derive(Clone, Default)]
-struct RecordingPublisher {
-    credential: Arc<Mutex<Option<SealedCredentialReply>>>,
+async fn broker_request<R, S>(executor: &Client, subject: &str, request: &R) -> S
+where
+    R: buffa::Message,
+    S: buffa::Message + serde::de::DeserializeOwned,
+{
+    let response = tokio::time::timeout(Duration::from_secs(6), async {
+        let mut headers = HeaderMap::new();
+        headers.insert(HEADER_CONTENT_TYPE, ContentType::Protobuf.header_value());
+        let payload = bytes::Bytes::from(request.encode_to_vec());
+        loop {
+            match executor
+                .request_with_headers(subject.to_owned(), headers.clone(), payload.clone())
+                .await
+            {
+                Ok(response) => break response,
+                Err(error) if error.kind() == RequestErrorKind::NoResponders => {
+                    tokio::time::sleep(Duration::from_millis(10)).await
+                }
+                Err(error) => panic!("Broker request failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("Broker reply deadline");
+    decode_reply(response.headers.as_ref(), &response.payload, ContentType::Protobuf).expect("decode Broker reply")
 }
 
-impl OriginalReplyPublisher for RecordingPublisher {
-    async fn publish(&mut self, credential: SealedCredentialReply) -> Result<(), ReplyPublishError> {
-        *self.credential.lock().unwrap() = Some(credential);
-        Ok(())
-    }
+async fn acquire_over_nats(
+    executor: &Client,
+    subject: &str,
+    request: &AcquireCredentialRequest,
+) -> acquire_credential_response::Result {
+    let reply: AcquireCredentialResponse = broker_request(executor, subject, request).await;
+    reply.result.expect("acquisition result")
 }
 
 async fn promote(history: &History) {
@@ -773,8 +728,57 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     let service_xkey = XKey::new();
     let reply_sealer =
         NkeysReplySealer::from_seed(&SecretString::new(service_xkey.seed().expect("service seed")).unwrap()).unwrap();
-    let _server = JetStreamTestServer::start().await;
-    let jetstream = _server.jetstream().await;
+    let broker_key = KeyPair::new_user();
+    let executor_key = KeyPair::new_user();
+    let prefix = format!("{tenant_account}.secrets-broker.v1.service.{SERVICE}.CredentialBrokerService");
+    let acquire_subject = format!("{prefix}.AcquireCredential");
+    let get_subject = format!("{prefix}.GetCredentialAcquisition");
+    let inbox = format!("_INBOX.{tenant_account}.service.{SERVICE}");
+    let configuration = format!(
+        r#"
+        jetstream {{ store_dir: "/tmp/broker-oauth-acceptance" }}
+        authorization {{
+            users: [
+                {{ nkey: "{}" }},
+                {{ nkey: "{}", permissions: {{
+                    publish: ["{acquire_subject}", "{get_subject}"],
+                    subscribe: ["{inbox}.>"]
+                }} }}
+            ]
+        }}
+        "#,
+        broker_key.public_key(),
+        executor_key.public_key()
+    );
+    let nats = CoreTestServer::start_with_config(&configuration).await;
+    let broker_client = ConnectOptions::new()
+        .nkey(broker_key.seed().expect("Broker test identity"))
+        .connect(nats.address())
+        .await
+        .expect("connect Broker");
+    let executor = ConnectOptions::new()
+        .nkey(executor_key.seed().expect("executor test identity"))
+        .custom_inbox_prefix(inbox)
+        .connect(nats.address())
+        .await
+        .expect("connect executor");
+    let jetstream = async_nats::jetstream::new(broker_client.clone());
+    let restore_server = JetStreamTestServer::start().await;
+    let restore_js = restore_server.jetstream().await;
+    let restore_bucket = restore_js
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: RESTORE_FENCE_BUCKET.to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("independent restore bucket");
+    RestoreFence::new(restore_bucket)
+        .advance()
+        .await
+        .expect("initialize restore fence");
+    let restore_fence = RestoreFence::open(&restore_js)
+        .await
+        .expect("open independent restore fence");
     let stores = BrokerStores::open(jetstream.clone(), BrokerStoreConfig::default())
         .await
         .expect("broker stores");
@@ -788,46 +792,123 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
         version: 1,
         bundle_generation: 1,
     }));
-    let token_store = VersionedTokenStore::new(history.clone(), secret_ref.clone(), projection.clone());
-    token_store.seed(
-        &token_set_ref(1),
-        serde_json::to_vec(&FixtureTokenSet {
-            access_token: "expired-access".to_owned(),
-            refresh_token: Some("refresh-1".to_owned()),
-            access_expiry_at: Some(now - 100),
-            refresh_token_expires_at: None,
-            granted_scope: Some(vec!["read".to_owned()]),
-            bundle_generation: 1,
-            operation_id: "initial-op".to_owned(),
-            fence: 1,
-        })
-        .unwrap(),
-    );
-
-    let provider = FixtureProvider {
-        calls: Arc::new(AtomicUsize::new(0)),
+    let openbao = OpenBaoFixture::start().await;
+    let http = no_redirect_client().expect("OpenBao client");
+    provision_transit(&http, &openbao.address).await;
+    let transit_token = scoped_token(
+        &http,
+        &openbao.address,
+        "broker-test-transit",
+        r#"
+        path "token-set-test/config/keys" { capabilities = ["read"] }
+        path "token-set-test/encrypt/sealing" { capabilities = ["update"] }
+        path "token-set-test/decrypt/sealing" { capabilities = ["update"] }
+    "#,
+    )
+    .await;
+    let store_token = scoped_token(
+        &http,
+        &openbao.address,
+        "broker-test-store",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../devops/openbao/policies/token-set-runtime.hcl"
+        )),
+    )
+    .await;
+    let key_ref = KeyRef::new("token-set-key").expect("test key");
+    let key_paused = Arc::new(AtomicBool::new(false));
+    let envelope = || {
+        let mut transit = OpenBaoTransit::with_http(
+            http.clone(),
+            url::Url::parse(&openbao.address).expect("endpoint"),
+            transit_token.clone(),
+            Duration::from_secs(5),
+            FixtureKeyAdmission(Arc::clone(&key_paused)),
+        )
+        .expect("build Transit adapter");
+        transit
+            .bind_key(key_ref.clone(), "token-set-test".to_owned(), "sealing".to_owned())
+            .expect("bind key");
+        KsmTokenSetEnvelope::new(FixtureKeySeries(key_ref.clone()), transit)
+    };
+    let original = TokenSetPlaintext {
+        access_token: SecretString::new("expired-access").expect("fixture token"),
+        refresh_token: Some(SecretString::new("refresh-1").expect("fixture refresh token")),
+        token_type: "Bearer".to_owned(),
+        access_expiry: AccessExpiry {
+            evidence: Some(Evidence::ReportedExpiresAt(Box::new(Timestamp {
+                seconds: (now - 100) as i64,
+                ..Default::default()
+            }))),
+        },
+        refresh_token_expires_at: None,
+        granted_scope: Some(vec!["read".to_owned()]),
+        issuer: "https://issuer.example".to_owned(),
+        resource: None,
+        bundle_generation: 1,
+        operation_id: "initial-op".to_owned(),
+        fence: 1,
+    };
+    let sealed = envelope()
+        .seal(
+            &original,
+            &TokenSetSealBinding {
+                tenant_id: tenant_node(),
+                secret_ref: secret_ref.clone(),
+                purpose: CredentialPurpose::Live,
+                bundle_generation: 1,
+            },
+            &AuditCorrelationId {
+                value: CORRELATION.to_owned(),
+            },
+        )
+        .await
+        .expect("seal initial grant with Transit");
+    openbao.provision(&token_set_ref(1), &sealed).await;
+    let token_store = VersionedTokenStore {
+        inner: OpenBaoSecretStore::new(
+            &openbao.address,
+            store_token.as_str(),
+            OpenBaoTransport::PlaintextAllowed,
+        )
+        .expect("scoped OpenBao KV store"),
+        projection: projection.clone(),
         history: history.clone(),
         secret_ref: secret_ref.clone(),
     };
-    let provider_calls = Arc::clone(&provider.calls);
+
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind provider fixture");
+    let provider_address = listener.local_addr().expect("provider fixture address");
+    let router = Router::new()
+        .route("/token", post(provider_refresh))
+        .with_state(Arc::clone(&provider_calls));
+    let mut provider_task = JoinSet::new();
+    provider_task.spawn(async move { axum::serve(listener, router).await.expect("serve provider fixture") });
+    let provider = FixtureProvider {
+        endpoint: url::Url::parse(&format!("http://{provider_address}/token")).expect("provider fixture endpoint"),
+        http: http.clone(),
+        history: history.clone(),
+        secret_ref: secret_ref.clone(),
+    };
     let bindings = FixtureBindings {
         secret_ref: secret_ref.clone(),
         tenant: tenant_node(),
         projection: Arc::clone(&projection),
     };
-    let opener = FixtureTokenOpener;
     let refresh = CustodyRefreshDispatch::new(
         bindings.clone(),
         token_store.clone(),
         FixtureKeyPolicy,
-        opener.clone(),
-        FixtureTokenSealer,
+        envelope(),
+        envelope(),
         history.clone(),
         trogon_secrets_service::broker_material::SecretStoreTokenSetRotation::new(token_store.clone()),
         FixtureProfiles,
         ProviderGrantEffects::new(provider, move || UNIX_EPOCH + Duration::from_secs(now)),
         FixedEpochClock::from_secs(now),
-        StoreTokenSetCandidate::new(token_store.clone(), opener.clone()),
+        StoreTokenSetCandidate::new(token_store.clone(), envelope()),
     )
     .with_operation_writer(stores.custody.clone());
     let material = AdmittedOAuthMaterial::new(
@@ -835,7 +916,7 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
             bindings,
             token_store.clone(),
             FixtureKeyPolicy,
-            opener,
+            envelope(),
             FixtureRecipients {
                 executor_public: executor_xkey.public_key(),
             },
@@ -868,25 +949,35 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
         custody,
         FixtureKeyPolicy,
         FixtureTenants { tenant: tenant_node() },
-        FixtureFence,
+        restore_fence,
     );
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(broker_nats::serve(
+        broker_client,
+        Arc::new(runtime),
+        AdmissionLimit::default(),
+        shutdown.clone(),
+    ));
 
-    let caller = ReleaseCaller::from_subject(&format!(
-        "{tenant_account}.secrets.v1.service.{SERVICE}.SecretExchangeService.ResolveForRelease"
-    ))
-    .unwrap();
     let request = acquire_request("invocation-1");
-    let mut publisher = RecordingPublisher::default();
-    let status = runtime
-        .acquire(&caller, request.clone(), &request.encode_to_vec(), &mut publisher)
-        .await
-        .expect("broker acquisition");
+    let acquire_credential_response::Result::Credential(sealed) =
+        acquire_over_nats(&executor, &acquire_subject, &request).await
+    else {
+        panic!("first acquisition must return a sealed credential");
+    };
+    let reply = opened_reply(&sealed, &executor_xkey, &service_xkey);
+    let get_request = GetCredentialAcquisitionRequest {
+        acquisition_ref: reply.acquisition_ref.clone(),
+    };
+    let status_reply: GetCredentialAcquisitionResponse = broker_request(&executor, &get_subject, &get_request).await;
+    let Some(get_credential_acquisition_response::Result::Status(status)) = status_reply.result else {
+        panic!("GetCredentialAcquisition must return redacted status");
+    };
+    assert_eq!(status.acquisition_ref, reply.acquisition_ref);
     assert!(matches!(
         status.custody,
         Some(acquisition_status::Custody::Succeeded(_))
     ));
-    let sealed = publisher.credential.lock().unwrap().clone().expect("credential");
-    let reply = opened_reply(&sealed, &executor_xkey, &service_xkey);
     assert_eq!(
         reply
             .access_metadata
@@ -896,9 +987,9 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     );
     match reply.credential {
         Some(credential_reply::Credential::AccessCredential(token)) => {
-            assert_eq!(token, b"new-access");
+            assert!(token == b"new-access");
         }
-        other => panic!("unexpected credential: {other:?}"),
+        _ => panic!("expected an access credential"),
     }
     assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
     let snapshot = history.load(&secret_ref).await.unwrap();
@@ -913,25 +1004,12 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     // A later invocation reads the committed successor directly. It must not
     // spend another provider refresh.
     let later = acquire_request("invocation-2");
-    let mut later_publisher = RecordingPublisher::default();
-    let later_status = runtime
-        .acquire(&caller, later.clone(), &later.encode_to_vec(), &mut later_publisher)
-        .await
-        .expect("later acquisition");
-    assert!(matches!(
-        later_status.custody,
-        Some(acquisition_status::Custody::Succeeded(_))
-    ));
-    let later_reply = opened_reply(
-        &later_publisher
-            .credential
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("later credential"),
-        &executor_xkey,
-        &service_xkey,
-    );
+    let acquire_credential_response::Result::Credential(later_sealed) =
+        acquire_over_nats(&executor, &acquire_subject, &later).await
+    else {
+        panic!("later invocation must return a sealed credential");
+    };
+    let later_reply = opened_reply(&later_sealed, &executor_xkey, &service_xkey);
     assert_eq!(
         later_reply
             .access_metadata
@@ -941,19 +1019,40 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
 
-    // Retrying the original acquisition returns the durable status and does
-    // not republish or redispatch a provider refresh.
-    let mut retry_publisher = RecordingPublisher::default();
-    let retry = runtime
-        .acquire(&caller, request.clone(), &request.encode_to_vec(), &mut retry_publisher)
-        .await
-        .expect("retry acquisition");
+    // The original request can only recover metadata after its one publication.
+    let acquire_credential_response::Result::Status(retry) =
+        acquire_over_nats(&executor, &acquire_subject, &request).await
+    else {
+        panic!("retry must return status without republishing the credential");
+    };
+    assert_eq!(retry.acquisition_ref, status.acquisition_ref);
     assert!(matches!(retry.custody, Some(acquisition_status::Custody::Succeeded(_))));
-    assert!(retry_publisher.credential.lock().unwrap().is_none());
     assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
 
+    key_paused.store(true, Ordering::SeqCst);
+    let rejected = acquire_request("invocation-after-key-pause");
+    let acquire_credential_response::Result::Status(rejected) =
+        acquire_over_nats(&executor, &acquire_subject, &rejected).await
+    else {
+        panic!("a paused key must return failure status without publishing credentials");
+    };
+    let Some(acquisition_status::Custody::Failed(failure)) = rejected.custody else {
+        panic!("a paused key must fail custody");
+    };
+    assert_eq!(
+        failure.reason.as_known(),
+        Some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason::KeyDenied)
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("Broker stops")
+        .expect("Broker task")
+        .expect("Broker serve");
     let initial_id = acquisition_stream_id(status.acquisition_ref.as_option().expect("original reference")).unwrap();
-    let later_id = acquisition_stream_id(later_status.acquisition_ref.as_option().expect("later reference")).unwrap();
+    let later_id = acquisition_stream_id(later_reply.acquisition_ref.as_option().expect("later reference")).unwrap();
     let credential_id = credential_history_stream_id(&parent(), &secret_ref).unwrap();
     let mut receipts = event_receipts(history.inner(), &credential_id, "Credential history").await;
     let orig = event_receipts(&stores.acquisition, &initial_id, "Initial acquisition").await;
@@ -975,6 +1074,9 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     receipts.extend(orig_custody);
     receipts.extend(event_receipts(&stores.acquisition, &later_id, "Later acquisition").await);
     receipts.extend(event_receipts(&stores.custody, &later_id, "Later custody operation").await);
+    let rejected_id = acquisition_stream_id(rejected.acquisition_ref.as_option().expect("rejected reference")).unwrap();
+    receipts.extend(event_receipts(&stores.acquisition, &rejected_id, "Acquisition after key pause").await);
+    receipts.extend(event_receipts(&stores.custody, &rejected_id, "Custody after key pause").await);
     let ledger = serde_json::json!({
         "jetstream_events": receipts,
         "provider_fixture_calls": provider_calls.load(Ordering::SeqCst),

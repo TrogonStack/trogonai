@@ -6,6 +6,7 @@ use buffa::{Message, MessageField};
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::{KeyPair, XKey};
 use trogon_credential_domain::RuntimeServiceId;
+use trogon_decider_runtime::{InMemoryStore, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_std::EpochClock;
 use trogonai_proto::connections::catalog::v1alpha1::{
     AuthenticationMethod, ConnectorDefinition, CredentialInjection, CredentialRoleDefinition, CredentialRoleKind,
@@ -33,6 +34,7 @@ use trogonai_proto::secrets::broker::v1alpha1::{BasicCredential, StaticCredentia
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 use zeroize::Zeroizing;
 
+use super::reservation::{ReservationProof, candidate_secret_ref};
 use super::*;
 use crate::{RequesterXkey, TenantAccount};
 
@@ -41,7 +43,7 @@ const REQUEST_ID: &str = "00000000-0000-4000-8000-000000000001";
 
 #[derive(Default)]
 struct FakeState {
-    reservations: HashMap<String, (u64, Vec<u8>)>,
+    reservations: HashMap<String, Vec<u8>>,
     material_calls: usize,
     history_calls: usize,
     reserve_calls: usize,
@@ -127,37 +129,23 @@ impl StaticCommitmentKeys for FakeCommitments {
 #[derive(Clone, Default)]
 struct FakeReservations {
     state: Arc<Mutex<FakeState>>,
+    history: InMemoryStore,
 }
 
 impl StaticReservationStore for FakeReservations {
-    async fn create(&self, key: &str, value: Vec<u8>) -> Result<bool, StaticReservationStoreError> {
-        let mut state = lock(&self.state);
-        if state.reservations.contains_key(key) {
-            return Ok(false);
-        }
-        state.reservations.insert(key.to_owned(), (1, value));
-        Ok(true)
+    type History = InMemoryStore;
+
+    fn history(&self) -> &Self::History {
+        &self.history
     }
 
-    async fn load(&self, key: &str) -> Result<Option<(u64, Vec<u8>)>, StaticReservationStoreError> {
+    async fn create(&self, key: &str, value: Vec<u8>) -> Result<(), StaticReservationStoreError> {
+        lock(&self.state).reservations.entry(key.to_owned()).or_insert(value);
+        Ok(())
+    }
+
+    async fn load(&self, key: &str) -> Result<Option<Vec<u8>>, StaticReservationStoreError> {
         Ok(lock(&self.state).reservations.get(key).cloned())
-    }
-
-    async fn compare_and_swap(
-        &self,
-        key: &str,
-        value: Vec<u8>,
-        revision: u64,
-    ) -> Result<bool, StaticReservationStoreError> {
-        let mut state = lock(&self.state);
-        let Some((current, _)) = state.reservations.get(key) else {
-            return Ok(false);
-        };
-        if *current != revision {
-            return Ok(false);
-        }
-        state.reservations.insert(key.to_owned(), (revision + 1, value));
-        Ok(true)
     }
 }
 
@@ -402,6 +390,7 @@ fn harness_with(
         },
         FakeReservations {
             state: Arc::clone(&state),
+            history: InMemoryStore::new(),
         },
         FakeMaterials {
             state: Arc::clone(&state),
@@ -592,6 +581,82 @@ async fn api_key_provisioning_commits_and_exact_retry_does_not_write_again() {
 }
 
 #[tokio::test]
+async fn legacy_static_receipt_is_imported_on_authenticated_retry_without_writing_material() {
+    use trogonai_proto::connections::control::v1alpha1::{ControlAction, ControlRequestId, ControlRequestRecord};
+
+    let material = StaticMaterial::api_key(b"fixture-legacy-material".to_vec()).expect("material");
+    let harness = harness(StaticCredentialKind::ApiKey, material.clone());
+    let intent = harness.request.intent.as_option().cloned().expect("intent");
+    let tenant = NodeId {
+        value: "tenant".to_owned(),
+    };
+    let operator = PrincipalId {
+        value: "operator".to_owned(),
+    };
+    let action = StaticAction::Provision(intent.clone());
+    let key = StaticReservationKey::new(tenant.clone(), operator.clone(), "project", &action, REQUEST_ID);
+    let connection = ConnectionResourceName {
+        resource_parent: MessageField::some(project()),
+        connection_id: MessageField::some(ConnectionId {
+            value: key.connection_id(),
+        }),
+    };
+    let reservation = StaticCandidateReservation {
+        tenant_id: MessageField::some(tenant),
+        operator_id: MessageField::some(operator),
+        connection: MessageField::some(connection.clone()),
+        candidate: MessageField::some(candidate_secret_ref().expect("candidate")),
+        action: Some(static_candidate_reservation::Action::Provision(Box::new(intent))),
+    };
+    let receipt = ControlRequestRecord {
+        request_id: MessageField::some(ControlRequestId {
+            value: REQUEST_ID.to_owned(),
+        }),
+        action: ControlAction::ProvisionStaticConnection.into(),
+        phase: ControlRequestPhase::Committed.into(),
+        accepted_at: MessageField::some(Timestamp {
+            seconds: NOW as i64,
+            ..Default::default()
+        }),
+        connection: MessageField::some(connection),
+        resource_parent: MessageField::some(project()),
+        ..Default::default()
+    };
+    let commitment_key = PrivateMaterialCommitmentKey::new(7, [3u8; 32]).expect("fixture commitment key");
+    let commitment = PrivateMaterialCommitment::new(
+        &commitment_key,
+        &CommitmentInput {
+            reservation: &reservation,
+            material: &material,
+        },
+    );
+    let old_record = serde_json::to_vec(&serde_json::json!({
+        "format_version": 1,
+        "reservation": reservation.encode_to_vec(),
+        "commitment_key_id": commitment.key_id,
+        "commitment": commitment.mac,
+        "receipt": receipt.encode_to_vec(),
+        "state": "Settled",
+    }))
+    .expect("legacy encoding");
+    lock(&harness.state)
+        .reservations
+        .insert(key.storage_key(), old_record.clone());
+
+    for _ in 0..2 {
+        let response = harness
+            .service
+            .provision_static_connection(service_caller(), harness.request.clone())
+            .await
+            .expect("legacy retry");
+        assert_eq!(response.receipt.as_option(), Some(&receipt));
+    }
+    let state = lock(&harness.state);
+    assert_eq!(state.material_calls, 0);
+    assert!(state.reservations.get(&key.storage_key()) == Some(&old_record));
+}
+
+#[tokio::test]
 async fn changed_material_conflicts_with_the_accepted_commitment() {
     let harness = harness(
         StaticCredentialKind::ApiKey,
@@ -722,10 +787,10 @@ async fn replacement_reserves_a_fresh_candidate_and_replaces_only_that_binding()
 }
 
 #[tokio::test]
-async fn static_candidate_reservation_replays_one_durable_kv_record() {
+async fn static_candidate_reservation_replays_decider_history_after_private_proof_write() {
     let server = trogon_nats::test_support::JetStreamTestServer::start().await;
     let jetstream = server.jetstream().await;
-    jetstream
+    let bucket = jetstream
         .create_key_value(async_nats::jetstream::kv::Config {
             bucket: STATIC_RESERVATION_BUCKET.to_owned(),
             history: 3,
@@ -736,7 +801,7 @@ async fn static_candidate_reservation_replays_one_durable_kv_record() {
     let store = JetStreamStaticReservationStore::open(&jetstream)
         .await
         .expect("open reservation bucket");
-    let ledger = StaticReservationLedger::new(store);
+    let ledger = StaticReservationLedger::new(store.clone());
     let tenant_id = NodeId {
         value: "tenant".to_owned(),
     };
@@ -775,7 +840,7 @@ async fn static_candidate_reservation_replays_one_durable_kv_record() {
                 value: key.connection_id(),
             }),
         }),
-        candidate: MessageField::some(key.candidate_secret_ref(&commitment_key)),
+        candidate: MessageField::some(candidate_secret_ref().expect("candidate")),
         action: Some(static_candidate_reservation::Action::Provision(Box::new(intent))),
     };
     let material = StaticMaterial::api_key(b"fixture-material".to_vec()).expect("fixture material");
@@ -790,13 +855,43 @@ async fn static_candidate_reservation_replays_one_durable_kv_record() {
         phase: ControlRequestPhase::Accepted.into(),
         ..Default::default()
     };
-    let record = ReservationRecord::new(reservation, commitment, receipt.clone());
-    let (admission, accepted) = ledger
-        .reserve(&key, &record)
+    let reserved_candidate = reservation.candidate.clone();
+    let proposed = ReservationProof::new(reservation.clone(), commitment.clone());
+    ledger
+        .prepare_proof(&key, proposed)
+        .await
+        .expect("persist private proof");
+    let stream_id = key.storage_key();
+    let events = || {
+        store.history().read_stream(ReadStreamRequest {
+            stream_id: &stream_id,
+            from: ReadFrom::Beginning,
+        })
+    };
+    assert!(events().await.expect("read history").events.is_empty());
+
+    let reopened = JetStreamStaticReservationStore::open(&jetstream)
+        .await
+        .expect("reopen after proof write");
+    let ledger = StaticReservationLedger::new(reopened);
+    let mut proposed = reservation;
+    proposed.candidate = MessageField::some(candidate_secret_ref().expect("new candidate proposal"));
+    let proof = ledger
+        .prepare_proof(&key, ReservationProof::new(proposed, commitment))
+        .await
+        .expect("recover original proof");
+    assert_eq!(proof.reservation.candidate, reserved_candidate);
+    let original_proof = store.load(&stream_id).await.expect("read proof");
+
+    let accepted = ledger
+        .reserve(&key, &proof, receipt.clone())
         .await
         .expect("reserve candidate SecretRef");
-    assert_eq!(admission, ReservationAdmission::Created);
     assert_eq!(accepted.record.state, ReservationState::Accepted);
+    bucket
+        .put("unrelated-request", "interleaved-write".into())
+        .await
+        .expect("interleave another key");
     let ReservationClaim::Claimed(claimed) = ledger
         .claim(&key, &accepted, b"fixture-owner", NOW as i64, 30)
         .await
@@ -804,17 +899,21 @@ async fn static_candidate_reservation_replays_one_durable_kv_record() {
     else {
         panic!("expected the first claim to succeed");
     };
-    let (admission, in_progress) = ledger.reserve(&key, &record).await.expect("read claimed record");
-    assert_eq!(admission, ReservationAdmission::Existing);
+    let in_progress = ledger
+        .reserve(&key, &proof, receipt.clone())
+        .await
+        .expect("read claimed record");
     assert!(matches!(in_progress.record.state, ReservationState::InProgress { .. }));
     assert_eq!(in_progress.revision, claimed.revision);
     receipt.phase = ControlRequestPhase::Committed.into();
     ledger
-        .settle(&key, &claimed, b"fixture-owner", receipt)
+        .settle(&key, &claimed, b"fixture-owner", receipt.clone())
         .await
         .expect("settle reservation");
-    let (admission, settled) = ledger.reserve(&key, &record).await.expect("retry the same reservation");
-    assert_eq!(admission, ReservationAdmission::Existing);
+    let settled = ledger
+        .reserve(&key, &proof, receipt)
+        .await
+        .expect("retry the same reservation");
     assert_eq!(settled.record.state, ReservationState::Settled);
     assert_eq!(
         settled.record.receipt.phase.as_known(),
@@ -822,12 +921,34 @@ async fn static_candidate_reservation_replays_one_durable_kv_record() {
     );
     assert!(settled.record.reservation.candidate == accepted.record.reservation.candidate);
     assert!(settled.revision > claimed.revision && claimed.revision > accepted.revision);
+    assert!(store.load(&stream_id).await.expect("read final proof") == original_proof);
+    let recorded = events().await.expect("replay");
+    assert_eq!(
+        recorded
+            .events
+            .iter()
+            .filter_map(|record| record.event.r#type.rsplit('.').next())
+            .collect::<Vec<_>>(),
+        [
+            "StaticReservationAccepted",
+            "StaticReservationClaimed",
+            "StaticReservationSettled"
+        ],
+    );
+    bucket
+        .delete(format!("static-control.{stream_id}"))
+        .await
+        .expect("simulate missing private proof");
+    assert!(matches!(
+        ledger.prepare_proof(&key, proof).await,
+        Err(StaticReservationStoreError::Unavailable)
+    ));
     let observed = serde_json::json!({
-        "bucket": STATIC_RESERVATION_BUCKET,
+        "storage": "JetStream event stream",
         "revisions": [
-            {"revision": accepted.revision, "state": "Accepted"},
-            {"revision": in_progress.revision, "state": "InProgress"},
-            {"revision": settled.revision, "state": "Settled"},
+            {"revision": accepted.revision.as_u64(), "state": "Accepted"},
+            {"revision": in_progress.revision.as_u64(), "state": "InProgress"},
+            {"revision": settled.revision.as_u64(), "state": "Settled"},
         ],
         "retry": "Existing reservation and same candidate SecretRef",
     });

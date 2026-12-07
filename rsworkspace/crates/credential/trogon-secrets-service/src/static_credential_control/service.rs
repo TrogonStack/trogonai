@@ -26,15 +26,15 @@ use trogonai_proto::secrets::broker::material::v1alpha1::{
 use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
+use super::reservation::{ReservationProof, candidate_secret_ref};
 use super::{
     AdmittedStaticCredential, AdmittedStaticRequest, CommitmentInput, MaterialCommitmentKeyError,
-    PrivateMaterialCommitment, PrivateMaterialCommitmentKey, ReservationAdmission, ReservationEntry, ReservationRecord,
-    StaticAction, StaticCandidateMaterial, StaticCommitmentKeys, StaticConnectionActivator, StaticConnectionPortError,
-    StaticConnectionQualification, StaticConnectionReader, StaticConnectionReserver, StaticControlError,
-    StaticControlMethod, StaticCredentialBindingReplacer, StaticCredentialHistory, StaticManagementCaller,
-    StaticManagementEdgeRegistry, StaticManagementOperatorAdmission, StaticMaterial, StaticReleaseReader,
-    StaticReservationKey, StaticReservationLedger, StaticReservationStore, StaticSubmissionOpener,
-    StaticTenantDirectory,
+    PrivateMaterialCommitment, ReservationEntry, StaticAction, StaticCandidateMaterial, StaticCommitmentKeys,
+    StaticConnectionActivator, StaticConnectionPortError, StaticConnectionQualification, StaticConnectionReader,
+    StaticConnectionReserver, StaticControlError, StaticControlMethod, StaticCredentialBindingReplacer,
+    StaticCredentialHistory, StaticManagementCaller, StaticManagementEdgeRegistry, StaticManagementOperatorAdmission,
+    StaticMaterial, StaticReleaseReader, StaticReservationKey, StaticReservationLedger, StaticReservationStore,
+    StaticSubmissionOpener, StaticTenantDirectory,
 };
 
 mod commit;
@@ -345,7 +345,7 @@ where
             .current()
             .await
             .map_err(|_| StaticControlError::Unavailable)?;
-        let candidate = key.candidate_secret_ref(&commitment_key);
+        let candidate = candidate_secret_ref().map_err(|_| StaticControlError::Unavailable)?;
         let connection_id = ConnectionId {
             value: match action {
                 StaticAction::Provision(_) => key.connection_id(),
@@ -365,50 +365,51 @@ where
                 material: &admitted.material,
             },
         );
-        let accepted_at = self.now_seconds()?;
-        let accepted_receipt = receipt(
-            &request_id,
-            action,
-            ControlRequestPhase::Accepted,
-            &reservation_connection(&reservation)?,
-            &admitted.project,
-            accepted_at,
-            None,
-        )?;
-        let record = ReservationRecord::new(reservation, commitment, accepted_receipt);
-        let (admission, entry) = self
+        let proof = self
             .reservations
-            .reserve(&key, &record)
+            .prepare_proof(&key, ReservationProof::new(reservation, commitment))
             .await
             .map_err(|_| StaticControlError::Unavailable)?;
-        let stored_commitment = entry.record.commitment.clone();
-        let stored_reservation = entry.record.reservation.clone();
         let commitment_key =
             self.deps
                 .commitments()
-                .by_id(stored_commitment.key_id)
+                .by_id(proof.commitment.key_id)
                 .await
                 .map_err(|error| match error {
                     MaterialCommitmentKeyError::NotFound => StaticControlError::Conflict,
                     _ => StaticControlError::Unavailable,
                 })?;
-        if !stored_commitment.verify(
+        if !proof.commitment.verify(
             &commitment_key,
             &CommitmentInput {
-                reservation: &stored_reservation,
+                reservation: &proof.reservation,
                 material: &admitted.material,
             },
-        ) || !reservation_matches(&entry.record.reservation, &admitted, action, &connection_id)
+        ) || !reservation_matches(&proof.reservation, &admitted, action, &connection_id)
         {
             return Err(StaticControlError::Conflict);
         }
+        let accepted_receipt = receipt(
+            &request_id,
+            action,
+            ControlRequestPhase::Accepted,
+            &reservation_connection(&proof.reservation)?,
+            &admitted.project,
+            self.now_seconds()?,
+            None,
+        )?;
+        let entry = self
+            .reservations
+            .reserve(&key, &proof, accepted_receipt)
+            .await
+            .map_err(|_| StaticControlError::Unavailable)?;
+        let issued_in_window = proof.is_legacy() || issuance_window(action, &entry.record.receipt);
         Ok(PreparedRequest {
             admitted,
             action: action.clone(),
             key,
             entry,
-            admission,
-            commitment_key,
+            issued_in_window,
         })
     }
 
@@ -421,17 +422,15 @@ where
             .map_err(|_| StaticControlError::Internal)?;
         i64::try_from(duration.as_secs()).map_err(|_| StaticControlError::Internal)
     }
+}
 
-    fn issuance_window(&self, prepared: &PreparedRequest) -> bool {
-        let Ok(issued) = action_issued_at(&prepared.action) else {
-            return false;
-        };
-        let Ok(now) = self.now_seconds() else {
-            return false;
-        };
-        (now.saturating_sub(ISSUANCE_WINDOW_PAST_SECONDS)..=now.saturating_add(ISSUANCE_WINDOW_FUTURE_SECONDS))
-            .contains(&issued)
-    }
+fn issuance_window(action: &StaticAction, receipt: &ControlRequestRecord) -> bool {
+    let (Ok(issued), Some(accepted_at)) = (action_issued_at(action), receipt.accepted_at.as_option()) else {
+        return false;
+    };
+    let accepted = accepted_at.seconds;
+    (accepted.saturating_sub(ISSUANCE_WINDOW_PAST_SECONDS)..=accepted.saturating_add(ISSUANCE_WINDOW_FUTURE_SECONDS))
+        .contains(&issued)
 }
 
 struct PreparedRequest {
@@ -439,9 +438,7 @@ struct PreparedRequest {
     action: StaticAction,
     key: StaticReservationKey,
     entry: ReservationEntry,
-    admission: ReservationAdmission,
-    #[allow(dead_code)]
-    commitment_key: PrivateMaterialCommitmentKey,
+    issued_in_window: bool,
 }
 
 struct QualifiedAuthorization {

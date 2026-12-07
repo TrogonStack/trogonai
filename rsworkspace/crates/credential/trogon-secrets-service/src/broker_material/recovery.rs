@@ -369,8 +369,8 @@ where
     J: RecoveryJournal,
     C: TokenSetCandidateSource,
 {
-    /// Settles one `OutcomeUnknown` operation. It never calls the provider
-    /// and never creates a new dispatch.
+    /// Settles an unsettled refresh from its exact durable successor, even if
+    /// the sender died before recording `OutcomeUnknown`. It never dispatches.
     pub async fn recover(
         &self,
         request: RecoveryRequest,
@@ -395,8 +395,7 @@ where
         else {
             return Ok(RecoveryOutcome::NotUnsettled);
         };
-        if !unsettled.outcome_unknown
-            || unsettled.operation_id != request.operation_id.value
+        if unsettled.operation_id != request.operation_id.value
             || unsettled.expected_bundle_generation != request.expected_bundle_generation
             || unsettled.fence != request.fence
         {
@@ -409,6 +408,10 @@ where
             .await
             .map_err(|error| RecoveryError::Candidate(error.to_string()))?;
         let Some(candidate) = candidate else {
+            if !unsettled.outcome_unknown {
+                // The sender may still be writing the successor.
+                return Ok(RecoveryOutcome::NotUnsettled);
+            }
             self.journal
                 .record_outcome_lost(request.secret_ref.clone(), request.operation_id.clone())
                 .await

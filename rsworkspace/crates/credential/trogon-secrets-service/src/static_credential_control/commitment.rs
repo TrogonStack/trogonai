@@ -49,10 +49,6 @@ impl PrivateMaterialCommitmentKey {
         self.id
     }
 
-    pub(crate) fn bytes_for_derivation(&self) -> &[u8; 32] {
-        &self.bytes
-    }
-
     fn sign(&self, data: &[u8]) -> [u8; 32] {
         let key = hmac::Key::new(hmac::HMAC_SHA256, self.bytes.as_ref());
         let signature = hmac::sign(&key, data);

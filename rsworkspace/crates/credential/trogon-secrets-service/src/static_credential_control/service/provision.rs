@@ -33,9 +33,7 @@ where
         let Some(owner) = self.claim(prepared).await? else {
             return Ok(prepared.entry.record.receipt.clone());
         };
-        if prepared.admission == crate::static_credential_control::ReservationAdmission::Created
-            && !self.issuance_window(prepared)
-        {
+        if !prepared.issued_in_window {
             return self.fail(prepared, &owner, ControlFailureReason::RequestExpired).await;
         }
         if prepared.admitted.material.kind() == StaticCredentialKind::Basic {

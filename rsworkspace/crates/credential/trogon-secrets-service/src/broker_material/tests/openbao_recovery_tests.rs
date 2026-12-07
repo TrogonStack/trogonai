@@ -5,11 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use buffa::{MessageField, MessageName as _};
-use testcontainers_modules::testcontainers::{
-    ContainerAsync, GenericImage, ImageExt,
-    core::{IntoContainerPort, WaitFor},
-    runners::AsyncRunner,
-};
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamEvent, StreamRead as _};
 use trogon_key_management::test_support::InMemoryKeyManagement;
@@ -20,8 +15,7 @@ use trogon_key_management::{
 use trogon_key_management_openbao::{ExecuteHttp, OpenBaoTransit, no_redirect_client};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::{
-    OpenBaoSecretStore, OpenBaoTransport, SecretStoreCreateTokenSet, SecretStoreTokenSetGet, TokenSetCreatePolicy,
-    TokenSetRef, TokenSetStoreError,
+    OpenBaoSecretStore, OpenBaoTransport, SecretStoreTokenSetGet, TokenSetRef, TokenSetStoreError,
 };
 use trogon_std::SecretString;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -45,23 +39,19 @@ use crate::broker_credential_history::{
 use crate::broker_token_envelope::{
     KsmTokenSetEnvelope, TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource,
 };
-use crate::provider_grants::{EgressPolicy, ReqwestProviderHttp, test_support::LoopbackRefreshProvider};
+use crate::provider_grants::{
+    AuthorizationCodeRequest, EgressPolicy, ProviderOperation, ReqwestProviderHttp, VerifiedWriteAheadIntent,
+    test_support::{FIXTURE_CLIENT_ID, LoopbackRefreshProvider},
+};
 
 use super::*;
 
-const OPENBAO_IMAGE: &str = "openbao/openbao";
-const OPENBAO_IMAGE_TAG: &str = "2.5.5";
-const OPENBAO_DEV_ROOT_TOKEN: &str = "dev-only-token";
-const OPENBAO_PORT: u16 = 8200;
+#[path = "../../../tests/support/openbao.rs"]
+mod openbao_fixture;
+use openbao_fixture::{OpenBaoFixture, provision_transit, scoped_token};
 
 type History = CredentialHistoryStore<JetStreamStore<CredentialHistorySubjects>>;
 type Envelope = KsmTokenSetEnvelope<FixedKeySeries, InMemoryKeyManagement>;
-
-struct OpenBaoFixture {
-    _container: ContainerAsync<GenericImage>,
-    address: String,
-    store: OpenBaoSecretStore,
-}
 
 /// Reads through the real OpenBao store while recording the correlation id the
 /// recovery path scopes the read to. `OpenBaoReleaseReader` is the production
@@ -92,53 +82,6 @@ impl SecretStoreTokenSetGet for CorrelatedOpenBao {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(correlation_id.clone());
         self.store.get_token_set(token_set, correlation_id).await
-    }
-}
-
-impl OpenBaoFixture {
-    async fn start() -> Self {
-        let container = GenericImage::new(OPENBAO_IMAGE, OPENBAO_IMAGE_TAG)
-            .with_wait_for(WaitFor::message_on_stdout(
-                "Development mode should NOT be used in production",
-            ))
-            .with_exposed_port(OPENBAO_PORT.tcp())
-            .with_cmd(vec![
-                "server",
-                "-dev",
-                "-dev-root-token-id=dev-only-token",
-                "-dev-listen-address=0.0.0.0:8200",
-            ])
-            .start()
-            .await
-            .expect("start OpenBao testcontainer");
-        let host = container.get_host().await.expect("OpenBao host");
-        let port = container.get_host_port_ipv4(OPENBAO_PORT).await.expect("OpenBao port");
-        let address = format!("http://{host}:{port}");
-        let store = OpenBaoSecretStore::new(&address, OPENBAO_DEV_ROOT_TOKEN, OpenBaoTransport::PlaintextAllowed)
-            .expect("OpenBao store");
-        Self {
-            _container: container,
-            address,
-            store,
-        }
-    }
-
-    /// Provisions through the same token-set port refresh and recovery use.
-    async fn provision(&self, token_set: &TokenSetRef, sealed: &[u8]) -> TokenSetRef {
-        let correlation =
-            trogon_credential_domain::AuditCorrelationId::new("openbao-token-set-test").expect("correlation");
-        let written = self
-            .store
-            .create_token_set(
-                token_set.locator(),
-                SecretString::new(STANDARD.encode(sealed)).expect("stored value"),
-                TokenSetCreatePolicy::Live,
-                &correlation,
-            )
-            .await
-            .expect("create token-set value");
-        assert_eq!(&written, token_set);
-        written
     }
 }
 
@@ -565,37 +508,6 @@ impl KeyAdmissionView for RefreshKeyAdmission {
     }
 }
 
-async fn scoped_token(client: &reqwest::Client, address: &str, policy: &str, rules: &str) -> Zeroizing<String> {
-    client
-        .put(format!("{address}/v1/sys/policies/acl/{policy}"))
-        .header("X-Vault-Token", OPENBAO_DEV_ROOT_TOKEN)
-        .json(&serde_json::json!({"policy": rules}))
-        .send()
-        .await
-        .expect("write local OpenBao policy")
-        .error_for_status()
-        .expect("accept local OpenBao policy");
-    let response: serde_json::Value = client
-        .post(format!("{address}/v1/auth/token/create"))
-        .header("X-Vault-Token", OPENBAO_DEV_ROOT_TOKEN)
-        .json(&serde_json::json!({"policies": [policy], "no_default_policy": true, "ttl": "10m"}))
-        .send()
-        .await
-        .expect("request local scoped token")
-        .error_for_status()
-        .expect("issue local scoped token")
-        .json()
-        .await
-        .expect("decode local scoped token response");
-    Zeroizing::new(
-        response
-            .pointer("/auth/client_token")
-            .and_then(serde_json::Value::as_str)
-            .expect("scoped token field")
-            .to_owned(),
-    )
-}
-
 #[tokio::test]
 async fn oauth_http_refresh_commits_through_docker_openbao_and_jetstream() {
     let trace = RefreshTrace::new();
@@ -604,30 +516,15 @@ async fn oauth_http_refresh_commits_through_docker_openbao_and_jetstream() {
     let nats = JetStreamTestServer::start().await;
     let history = open_history(&nats).await;
     trace.record("Docker", "Start NATS and open credential history", "Ready");
-    let provider = LoopbackRefreshProvider::start().await;
-    trace.record("Local OAuth", "Start loopback token and resource endpoints", "Ready");
+    let redirect = url::Url::parse("http://127.0.0.1:18206/callback").expect("registered callback");
+    let provider = LoopbackRefreshProvider::start_unconnected(redirect.clone()).await;
+    trace.record(
+        "Local OAuth",
+        "Start authorization, token and resource endpoints",
+        "Ready",
+    );
     let client = no_redirect_client().expect("local OpenBao client");
-    for (route, payload) in [
-        ("/v1/sys/mounts/token-set-test", serde_json::json!({"type": "transit"})),
-        (
-            "/v1/token-set-test/config/keys",
-            serde_json::json!({"disable_upsert": true}),
-        ),
-        (
-            "/v1/token-set-test/keys/sealing",
-            serde_json::json!({"type": "aes256-gcm96"}),
-        ),
-    ] {
-        client
-            .post(format!("{}{route}", openbao.address))
-            .header("X-Vault-Token", OPENBAO_DEV_ROOT_TOKEN)
-            .json(&payload)
-            .send()
-            .await
-            .expect("configure local Transit")
-            .error_for_status()
-            .expect("accept local Transit configuration");
-    }
+    provision_transit(&client, &openbao.address).await;
     let transit_token = scoped_token(
         &client,
         &openbao.address,
@@ -694,7 +591,37 @@ async fn oauth_http_refresh_commits_through_docker_openbao_and_jetstream() {
     };
     let reader = envelope();
     let mut initial = plaintext(1, "initial", 1, &["read"]);
-    initial.refresh_token = Some(SecretString::new("fixture-refresh-1").expect("initial fixture refresh"));
+    let verifier = "abcdefghijklmnopqrstuvwxyz0123456789-ABCDE";
+    let code = provider.request_code(&client, &redirect, verifier).await;
+    let tokens = ProviderGrantEffects::new(
+        ReqwestProviderHttp::with_policy(EgressPolicy::fixture()).expect("OAuth client"),
+        || UNIX_EPOCH + Duration::from_secs(NOW),
+    )
+    .authorization_code(AuthorizationCodeRequest {
+        intent: VerifiedWriteAheadIntent::from_custody("fixture-authorization", ProviderOperation::AuthorizationCode),
+        token_endpoint: provider.endpoint.clone(),
+        client_authentication: ClientAuthentication::None {
+            client_id: Some(FIXTURE_CLIENT_ID.to_owned()),
+        },
+        code,
+        code_verifier: SecretString::new(verifier).expect("fixture verifier"),
+        redirect_uri: redirect.to_string(),
+        resource: None,
+        fixed_parameters: Vec::new(),
+        response: profile().response,
+    })
+    .await
+    .expect("exchange the new grant over HTTP");
+    trace.record(
+        "Local OAuth",
+        "Authorize and exchange the PKCE code over HTTP",
+        "Initial grant issued",
+    );
+    initial.access_token = tokens.access_token;
+    initial.access_expiry = tokens.access_expiry;
+    initial.refresh_token = tokens.refresh_token;
+    initial.refresh_token_expires_at = tokens.refresh_token_expires_at;
+    initial.granted_scope = tokens.granted_scope;
     let sealed = reader
         .seal(&initial, &seal_binding(1), &correlation())
         .await
@@ -856,8 +783,6 @@ async fn openbao_lost_ack_recovers_the_exact_successor_and_releases_only_after_c
     openbao.provision(&store_ref(1), &initial).await;
     promote(&history).await;
     dispatch(&history, "refresh-1", 2).await;
-    mark_outcome_unknown(&history, "refresh-1").await;
-
     let rotated = write_successor(&openbao.store, &envelope, "refresh-1", 2, &["read"]).await;
     assert_eq!(rotated.secret_version_ref.version, 2);
 

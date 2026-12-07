@@ -37,7 +37,10 @@ where
                 prepared.entry = *entry;
                 Ok(Some(owner))
             }
-            ReservationClaim::Busy | ReservationClaim::Settled => Ok(None),
+            ReservationClaim::NotClaimed(entry) => {
+                prepared.entry = *entry;
+                Ok(None)
+            }
         }
     }
 
@@ -183,7 +186,14 @@ where
             phase,
             &connection,
             &prepared.admitted.project,
-            self.now_seconds()?,
+            prepared
+                .entry
+                .record
+                .receipt
+                .accepted_at
+                .as_option()
+                .ok_or(StaticControlError::Internal)?
+                .seconds,
             failure,
         )
     }

@@ -120,9 +120,19 @@ key out of events and public receipts. Fresh encryption of the same submission
 recovers the same receipt. Changed intent or material conflicts. A duplicate
 may use `GetControlRequest` to recover metadata without resending material.
 
-Atomically record the accepted request and a `StaticCandidateReservation` with
-its one candidate reference before any backend write. For initial provisioning,
-reserve the Pending Connection before submitting material under its identity.
+Create the private commitment and its candidate reference in custody KV. The
+reservation Decider records acceptance of that candidate, ownership claims,
+releases, and settlement in the protected JetStream history. Credential writes
+require the verified commitment and an acknowledged claim. A retry after KV
+creation can resume with the original candidate. If history exists and its
+private commitment is missing, custody refuses the retry.
+
+Stop legacy writers before enabling the reservation history. On authenticated
+retry, custody imports the existing candidate, receipt, and claim state from
+the legacy KV record once. Later transitions are appended to the history.
+
+For initial provisioning, reserve the Pending Connection before submitting
+material under its identity.
 For replacement, `ReplaceStaticCredential` requires the observed Connection
 revision. Write a fresh owned candidate under create-only CAS, seal under the
 tenant's applicable protection policy, and record `CredentialEstablished` with
