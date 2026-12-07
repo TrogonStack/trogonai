@@ -730,3 +730,128 @@ fn a_filter_introduced_after_inspection_cannot_execute_during_capture() {
         "a newly configured driver must not bypass execution suppression after inspection"
     );
 }
+
+/// A partial clone whose trees were fetched to fill in the working trees and
+/// then dropped again, as a clone made with `--filter=tree:0` leaves them:
+/// listing the base commit's tree is a lazy fetch through whatever transport
+/// the repository's config names.
+struct PartialClone {
+    // Owns the directory everything below lives in, and removes it.
+    _scratch: Fixture,
+    root: PathBuf,
+    parent: PathBuf,
+    child: PathBuf,
+    base: String,
+    fetched: PathBuf,
+}
+
+impl PartialClone {
+    fn new() -> Self {
+        let scratch = Fixture::new();
+        let root = scratch.root.clone();
+        let origin = root.join("origin");
+        let parent = root.join("partial-parent");
+        let child = root.join("partial-child");
+        fs::create_dir_all(origin.join("dir")).unwrap();
+        git(&origin, &["init", "--initial-branch=origin"]);
+        fs::write(origin.join("dir/shared.txt"), b"base\n").unwrap();
+        git(&origin, &["add", "."]);
+        git(&origin, &["commit", "-m", "partial base"]);
+        git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+        let base = revision(&origin);
+        git(
+            &root,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "clone",
+                "--filter=tree:0",
+                "--no-checkout",
+                &format!("file://{}", origin.display()),
+                parent.to_str().unwrap(),
+            ],
+        );
+        let packs = parent.join(".git/objects/pack");
+        let cloned: Vec<_> = fs::read_dir(&packs)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        git(
+            &parent,
+            &[
+                "worktree",
+                "add",
+                "--no-checkout",
+                "--detach",
+                child.to_str().unwrap(),
+                &base,
+            ],
+        );
+        for tree in [&parent, &child] {
+            git(tree, &["-c", "protocol.file.allow=always", "read-tree", "HEAD"]);
+            fs::create_dir_all(tree.join("dir")).unwrap();
+            fs::write(tree.join("dir/shared.txt"), b"base\n").unwrap();
+            git(tree, &["update-index", "--refresh"]);
+        }
+        fs::write(child.join("dir/shared.txt"), b"child\n").unwrap();
+        for pack in fs::read_dir(&packs).unwrap() {
+            let pack = pack.unwrap().path();
+            if !cloned.contains(&pack) {
+                fs::remove_file(pack).unwrap();
+            }
+        }
+        let fetched = root.join("fetched");
+        let uploadpack = root.join("uploadpack");
+        fs::write(
+            &uploadpack,
+            format!("#!/bin/sh\nprintf fetched > '{}'\nexit 1\n", fetched.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&uploadpack, fs::Permissions::from_mode(0o700)).unwrap();
+        git(
+            &parent,
+            &["config", "remote.origin.uploadpack", uploadpack.to_str().unwrap()],
+        );
+        git(&parent, &["config", "protocol.file.allow", "always"]);
+        Self {
+            _scratch: scratch,
+            root,
+            parent,
+            child,
+            base,
+            fetched,
+        }
+    }
+
+    fn request(&self) -> CaptureRequest {
+        CaptureRequest {
+            parent: self.parent.clone(),
+            child: self.child.clone(),
+            base: GitRevision::expected(&self.base),
+            validation: validation("printf validated"),
+        }
+    }
+}
+
+#[test]
+fn capture_from_a_partial_clone_fetches_nothing_where_git_ignores_the_lazy_fetch_switch() {
+    let fixture = PartialClone::new();
+    // Git before 2.44 has no `GIT_NO_LAZY_FETCH`; this git behaves like one.
+    let older_git = fixture.root.join("older-git");
+    fs::write(
+        &older_git,
+        b"#!/bin/sh\nunset GIT_NO_LAZY_FETCH\nexec /usr/bin/git \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&older_git, fs::Permissions::from_mode(0o700)).unwrap();
+    let host = NativeChildOutputs::new(older_git, limits());
+    let result = block_on(host.capture(fixture.request(), CancelToken::new()));
+    assert!(
+        !fixture.fetched.exists(),
+        "capture must not reach the transport a partial clone's config names"
+    );
+    assert!(
+        result.is_err(),
+        "a base tree that is not here cannot be captured against"
+    );
+}

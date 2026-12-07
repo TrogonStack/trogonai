@@ -24,7 +24,7 @@ use trogonai_harness_telemetry::{
     TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
 };
 use trogonai_harness_types::web::{ToolNetworkCall, ToolNetworkCallKind};
-use trogonai_harness_types::{ProviderUsage, SessionId, ToolCall, ToolCallId};
+use trogonai_harness_types::{ContentHash, ProviderUsage, SessionId, ToolCall, ToolCallId};
 
 use crate::context_rule_report::ContextRuleReport;
 use crate::finalization::PromptOutcome;
@@ -100,7 +100,7 @@ impl SessionTelemetry {
             span,
             trace_state,
             previous_turn,
-            started_at: Mutex::new(None),
+            opened: Mutex::new(None),
             finished: AtomicBool::new(false),
             tools: Mutex::new(HashMap::new()),
             reported: Mutex::new(HashMap::new()),
@@ -131,7 +131,7 @@ impl SessionTelemetry {
             },
             trace_state: None,
             previous_turn: None,
-            started_at: Mutex::new(None),
+            opened: Mutex::new(None),
             finished: AtomicBool::new(false),
             tools: Mutex::new(HashMap::new()),
             reported: Mutex::new(HashMap::new()),
@@ -211,7 +211,8 @@ pub struct TurnTelemetry {
     span: SpanPosition,
     trace_state: Option<TraceState>,
     previous_turn: Option<SpanContext>,
-    started_at: Mutex<Option<SystemTime>>,
+    /// When the turn opened, and the definition it opened under.
+    opened: Mutex<Option<(SystemTime, Option<String>)>>,
     finished: AtomicBool,
     tools: Mutex<HashMap<ToolCallId, OpenToolCall>>,
     /// Each finished call and its span, so a request it sent that is written
@@ -242,16 +243,18 @@ impl TurnTelemetry {
         self.span.context
     }
 
-    /// Reports that the turn opened. Only the first call counts.
-    pub(crate) fn started(&self) {
-        let at = {
-            let mut started_at = held(&self.started_at);
-            if self.detached || started_at.is_some() {
+    /// Reports that the turn opened under `definition`, the digest of the
+    /// agent definition its prompt came from. Only the first call counts.
+    pub(crate) fn started(&self, definition: Option<ContentHash>) {
+        let (at, agent_version) = {
+            let mut opened = held(&self.opened);
+            if self.detached || opened.is_some() {
                 return;
             }
             let at = self.clock.now();
-            *started_at = Some(at);
-            at
+            let agent_version = definition.map(|digest| format!("sha256:{digest}"));
+            *opened = Some((at, agent_version.clone()));
+            (at, agent_version)
         };
         self.sink.record(TelemetryRecord::TurnStarted(TurnStartedRecord {
             span: self.span,
@@ -259,6 +262,7 @@ impl TurnTelemetry {
             started_at: at,
             trace_state: self.trace_state.clone(),
             previous_turn: self.previous_turn,
+            agent_version,
         }));
     }
 
@@ -269,13 +273,14 @@ impl TurnTelemetry {
             return;
         }
         let now = self.clock.now();
-        let started_at = held(&self.started_at).unwrap_or(now);
+        let (started_at, agent_version) = held(&self.opened).clone().unwrap_or((now, None));
         self.sink.record(TelemetryRecord::TurnFinished(TurnFinishedRecord {
             span: self.span,
             scope: self.scope(TraceContext::new()),
             started_at,
             duration: now.duration_since(started_at).unwrap_or_default(),
             outcome: turn_outcome(outcome),
+            agent_version,
         }));
     }
 

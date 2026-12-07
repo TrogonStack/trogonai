@@ -51,3 +51,16 @@ async fn serving_stops_when_shutdown_completes() -> Result<(), Box<dyn Error>> {
     tokio::time::timeout(Duration::from_secs(20), args.serve(std::future::ready(()))).await??;
     Ok(())
 }
+
+#[test]
+fn a_rejected_kms_key_is_not_echoed_in_the_error() -> Result<(), Box<dyn Error>> {
+    for key in ["near-miss-root-key-not-base64!", "c2hvcnQta2V5LTEyMzQ1Njc4OQ=="] {
+        let Err(err) = BrokerArgs::try_parse_from(["broker", "--kms-key", key]) else {
+            return Err(format!("malformed key {key:?} was accepted").into());
+        };
+        let rendered = err.to_string();
+        assert!(rendered.contains("--kms-key"), "{rendered}");
+        assert!(!rendered.contains(key), "{rendered}");
+    }
+    Ok(())
+}

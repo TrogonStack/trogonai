@@ -115,6 +115,8 @@ world terminal {
   import trogonstack:trogonai-invocation/capability-discovery@0.1.0;
   // The shared guest runtime records through the same sink `core` imports.
   import trogonstack:trogonai-telemetry/sink@0.1.0;
+  // Child turns start the shared guest runtime, which asks for its definition.
+  import definitions;
   import script-runs;
 
   export terminal-lifecycle;

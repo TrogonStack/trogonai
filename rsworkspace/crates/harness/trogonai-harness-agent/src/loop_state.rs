@@ -252,11 +252,11 @@ impl RecoveryWatchdog {
         track_progress: bool,
         progress_bytes: usize,
     ) -> Progress {
-        if !track_progress {
-            return Progress::Unknown;
-        }
         if self.started_at.is_none() {
             self.started_at = Some(now);
+        }
+        if !track_progress {
+            return Progress::Unknown;
         }
         if self.last_progress == Some(progress_bytes) {
             self.failures_at_progress = self.failures_at_progress.saturating_add(1);

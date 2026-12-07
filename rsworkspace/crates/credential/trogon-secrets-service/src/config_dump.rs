@@ -21,7 +21,8 @@ use super::{
 /// setting names, and no connection to NATS or OpenBao. A secret is shown by
 /// the reference it is read from, a secret given inline is redacted, key
 /// material given where a NATS credentials or TLS file path belongs is
-/// redacted, and the credentials a NATS server address carries are redacted.
+/// redacted, the credentials a NATS server address carries are redacted, and
+/// so is a NATS user set without a password, which NATS sends as its token.
 #[derive(Clone, Debug)]
 pub struct ConfigDump {
     settings: Vec<ResolvedSetting>,
@@ -39,20 +40,24 @@ impl ConfigDump {
     pub fn resolve(args: &ServiceArgs, env: &impl ReadEnv, fs: &impl ReadFile) -> Result<Self, ServiceConfigError> {
         let wire = ServiceConfigWire::read(args.runtime.config.as_deref(), fs)?;
         let config = ServiceConfig::from_wire(wire.clone(), args, env)?;
+        let found = |setting| -> Result<_, ServiceConfigError> {
+            Ok(match flag(setting, args) {
+                Some(value) => Some((value, SettingSource::Flag)),
+                None => match env_value(env, setting)? {
+                    Some(value) => Some((value, SettingSource::Environment)),
+                    None => file(setting, &wire).map(|value| (value, SettingSource::File)),
+                },
+            })
+        };
+        let user_is_token = found(ConfigSetting::NatsPassword)?.is_none();
         let settings = ConfigSetting::ALL
             .into_iter()
             .map(|setting| {
-                let found = match flag(setting, args) {
-                    Some(value) => Some((value, SettingSource::Flag)),
-                    None => match env_value(env, setting)? {
-                        Some(value) => Some((value, SettingSource::Environment)),
-                        None => file(setting, &wire).map(|value| (value, SettingSource::File)),
-                    },
-                };
+                let found = found(setting)?;
                 let source = found.as_ref().map_or(SettingSource::Default, |(_, source)| *source);
                 Ok(ResolvedSetting {
                     setting,
-                    value: shown(setting, found.map(|(value, _)| value), &config),
+                    value: shown(setting, found.map(|(value, _)| value), &config, user_is_token),
                     source,
                 })
             })
@@ -78,7 +83,7 @@ impl fmt::Display for ConfigDump {
 /// The value of `setting` as the dump shows it: from `raw`, the value its
 /// source sets, or from `config` where the service derives the value it runs
 /// with.
-fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig) -> SettingValue {
+fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig, user_is_token: bool) -> SettingValue {
     match setting {
         ConfigSetting::NatsUrl => SettingValue::Shown(
             config
@@ -101,6 +106,8 @@ fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig) ->
         ConfigSetting::InvalidationStreamReplicas => {
             SettingValue::Shown(config.invalidation_stream_replicas.get().to_string())
         }
+        // NATS sends a user set without a password as its token.
+        ConfigSetting::NatsUser if user_is_token => raw.map_or(SettingValue::Unset, |_| SettingValue::Redacted),
         // The environment may give a NATS secret inline, the way the NATS
         // tools read it, and such a secret is never shown.
         ConfigSetting::NatsNkey

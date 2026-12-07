@@ -117,6 +117,11 @@ cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-c
 A part with no file keeps its shipped text and an empty file drops it.
 Embedders install any other source with `HostState::with_definitions`.
 
+The native agent (`ask`, `acp`, and the TUI) reads the same layout from
+`TROGONAI_AGENT_DEFINITIONS=./agent`. It reads the directory once at
+startup and refuses to start when the directory is missing or a part cannot
+be read.
+
 The definition can also travel inside the component instead of coming from
 the host. `trogonai-definitions-builtin.wasm` exports `definitions` and serves
 the shipped text, and `mise run harness:components` composes it into the core

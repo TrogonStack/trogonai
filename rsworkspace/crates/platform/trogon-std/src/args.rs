@@ -1,3 +1,8 @@
+#[cfg(feature = "clap")]
+mod secret_value_parser;
+#[cfg(feature = "clap")]
+pub use secret_value_parser::SecretValueParser;
+
 pub trait ParseArgs {
     type Args;
     fn parse_args(&self) -> Self::Args;

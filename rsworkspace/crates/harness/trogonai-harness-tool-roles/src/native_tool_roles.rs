@@ -820,12 +820,8 @@ fn approved_path_policy(
         .arguments()
         .iter()
         .map(|argument| {
-            let path = input.as_ref()?.get(*argument)?.as_str()?.to_owned();
-            let path = match root {
-                Some(root) => crate::workspace_files::relative_to_root(&path, root),
-                None => path,
-            };
-            relative_components(&path)
+            let path = input.as_ref()?.get(*argument)?.as_str()?;
+            crate::workspace_files::rooted_components(root, path)
                 .ok()
                 .filter(|components| !components.is_empty())
         })

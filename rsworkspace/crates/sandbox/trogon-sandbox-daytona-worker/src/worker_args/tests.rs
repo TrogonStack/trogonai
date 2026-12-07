@@ -113,3 +113,17 @@ fn the_supervisor_and_its_digest_come_together() -> Result<(), clap::Error> {
     }
     Ok(())
 }
+
+#[test]
+fn a_rejected_key_is_not_echoed_in_the_error() -> Result<(), &'static str> {
+    let near_miss = "dtn_live_0123456789\u{1}";
+
+    let rejected = WorkerArgs::try_parse_from(["trogon-sandbox-daytona-worker", "--api-key", near_miss]);
+
+    let error = rejected.err().ok_or("a key with a control character was accepted")?;
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    let rendered = error.to_string();
+    assert!(!rendered.contains("dtn_live_0123456789"), "{rendered}");
+    assert!(rendered.contains("--api-key"), "{rendered}");
+    Ok(())
+}

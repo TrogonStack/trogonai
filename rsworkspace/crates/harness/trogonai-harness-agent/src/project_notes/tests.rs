@@ -41,7 +41,7 @@ fn a_turn_that_wrote_files_but_not_the_notes_is_asked_once() {
     let files = workspace();
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
     assert!(!block_on(check.asks()), "nothing written yet");
-    block_on(check.stepped(true, &[]));
+    block_on(check.stepped(true, false));
     assert!(block_on(check.asks()));
     assert!(!block_on(check.asks()), "only once");
 }
@@ -50,7 +50,7 @@ fn a_turn_that_wrote_files_but_not_the_notes_is_asked_once() {
 fn a_turn_that_updated_the_notes_is_not_asked() {
     let files = workspace();
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
-    block_on(check.stepped(true, &[]));
+    block_on(check.stepped(true, false));
     block_on(files.write(&notes_path(), b"rules")).expect("the notes are written");
     assert!(!block_on(check.asks()));
 }
@@ -74,7 +74,7 @@ fn notes_linked_out_of_the_workspace_are_neither_read_nor_asked_for() {
     let note = check.opening_note();
     assert!(!note.contains("secret"), "{note}");
     assert!(note.contains("Do not write to it"), "{note}");
-    block_on(check.stepped(true, &[]));
+    block_on(check.stepped(true, false));
     assert!(!block_on(check.asks()));
 }
 
@@ -173,8 +173,9 @@ fn a_new_entry_in_notes_the_turn_already_read_is_shown() {
 fn the_turns_own_edit_of_the_notes_is_not_shown_back_to_it() {
     let files = workspace().with_file(notes_path(), "deploy region: eu-1");
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    let seen_after = block_on(check.begin_step(&[call_naming(NOTES_PATH)]));
     write_notes(&files, "deploy region: eu-1\nexit 3 on user errors");
-    block_on(check.stepped(true, &[call_naming(NOTES_PATH)]));
+    block_on(check.stepped(true, seen_after));
     assert_eq!(block_on(check.changed_elsewhere()), None);
 }
 
@@ -183,7 +184,8 @@ fn a_step_that_did_not_name_the_notes_does_not_hide_a_change_made_elsewhere() {
     let files = workspace().with_file(notes_path(), "deploy region: eu-1");
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
     write_notes(&files, "deploy region: us-2");
-    block_on(check.stepped(true, &[call_naming("src/main.rs")]));
+    let seen_after = block_on(check.begin_step(&[call_naming("src/main.rs")]));
+    block_on(check.stepped(true, seen_after));
     assert!(block_on(check.changed_elsewhere()).is_some());
 }
 
@@ -214,4 +216,17 @@ fn notes_that_could_not_be_read_safely_are_never_shown_as_changed() {
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
     block_on(files.write(Path::new("/home/me/.aws/credentials"), b"rotated")).expect("written");
     assert_eq!(block_on(check.changed_elsewhere()), None);
+}
+
+#[test]
+fn a_step_naming_the_notes_after_they_changed_elsewhere_does_not_hide_the_change() {
+    let files = workspace().with_file(notes_path(), "deploy region: eu-1");
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    write_notes(&files, "deploy region: us-2");
+    // A search that only quotes the path, or a read that failed, shows the
+    // model nothing of the change.
+    let seen_after = block_on(check.begin_step(&[call_naming(NOTES_PATH)]));
+    block_on(check.stepped(false, seen_after));
+    let note = block_on(check.changed_elsewhere()).expect("the change is still shown");
+    assert!(note.contains("+ deploy region: us-2"), "{note}");
 }

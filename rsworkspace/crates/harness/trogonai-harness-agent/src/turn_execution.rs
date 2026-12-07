@@ -624,7 +624,7 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
     crate::lifecycle::dispatch_turn_start_checkpoint(&seams.lifecycle, turn.job.turn_id).await;
     let telemetry = seams.accounting.telemetry;
     if let Some(telemetry) = telemetry {
-        telemetry.started();
+        telemetry.started(turn.config.preamble.definition);
     }
     let opened = open_turn(
         TurnExecutionSeams {
@@ -1562,6 +1562,10 @@ async fn run_step_loop(
                         )
                         .await?;
                 }
+                let notes_seen_after = match &state.project_notes {
+                    Some(notes) => notes.begin_step(&answer.tool_calls).await,
+                    None => false,
+                };
                 let mut batch = StepBatch::new();
                 let mut settled_images: Vec<usize> = Vec::new();
                 // The reviewer is shared by every turn on the connection, so the
@@ -1733,7 +1737,7 @@ async fn run_step_loop(
                 )?;
                 state.finish_review.stepped(batch.had_writes());
                 if let Some(notes) = &mut state.project_notes {
-                    notes.stepped(batch.had_writes(), &answer.tool_calls).await;
+                    notes.stepped(batch.had_writes(), notes_seen_after).await;
                 }
                 if let Some(ended) = stop_for_repeated_validation(
                     &mut state.terminal_validation_retry,

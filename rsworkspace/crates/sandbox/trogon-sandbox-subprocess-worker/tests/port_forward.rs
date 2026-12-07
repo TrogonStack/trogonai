@@ -19,6 +19,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const LEASE_PORT: u16 = 18080;
 
+/// How long the lease's server may take to answer through the forward.
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Answers `pong:<request>` to whatever a client sends before it half-closes.
 const SERVER: &str = r#"#!/bin/sh
 exec python3 -c '
@@ -97,6 +100,9 @@ fn lease_request(agent: &Path, workspace: &Path) -> Result<LeaseRequest, serde_j
     }))
 }
 
+/// Bazel names the worker binary relative to its runfiles root, and the port
+/// bridge starts it from inside the lease's namespaces, so the path is made
+/// absolute here.
 fn worker(root: &Path, agent: PathBuf, forwards: &PortForwardRegistry) -> Result<SubprocessWorker, Box<dyn Error>> {
     Ok(SubprocessWorker::new(WorkerConfig {
         agent_binary_default: agent,
@@ -114,7 +120,9 @@ fn worker(root: &Path, agent: PathBuf, forwards: &PortForwardRegistry) -> Result
         },
     })?
     .with_port_forwards(forwards.clone())
-    .with_port_bridge_binary(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))))
+    .with_port_bridge_binary(std::fs::canonicalize(env!(
+        "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+    ))?))
 }
 
 /// Writes the server script into a workspace directory and returns it.
@@ -133,19 +141,31 @@ async fn resolve_when_listening(
         GetSandboxDomainResponse::Available { endpoint, .. } => endpoint,
         other => return Ok(other),
     };
-    // The server needs a moment to bind; a forward to a closed port resets.
-    for _ in 0..100 {
-        if let Ok(mut probe) = TcpStream::connect(&endpoint).await {
-            probe.write_all(b"ready").await?;
-            probe.shutdown().await?;
-            let mut reply = Vec::new();
-            if probe.read_to_end(&mut reply).await.is_ok() && reply == b"pong:ready" {
-                break;
-            }
+    // The server needs a moment to bind, longer on a loaded CI host, and a
+    // forward to a closed port resets. Probe errors only mean "not yet".
+    let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if matches!(
+            tokio::time::timeout(remaining, probe_answers(&endpoint)).await,
+            Ok(true)
+        ) {
+            return Ok(forwards.resolve(lease, LEASE_PORT).await);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Ok(forwards.resolve(lease, LEASE_PORT).await)
+    Err(format!("the lease's server never answered through the forward within {READY_TIMEOUT:?}").into())
+}
+
+async fn probe_answers(endpoint: &str) -> bool {
+    let Ok(mut probe) = TcpStream::connect(endpoint).await else {
+        return false;
+    };
+    if probe.write_all(b"ready").await.is_err() || probe.shutdown().await.is_err() {
+        return false;
+    }
+    let mut reply = Vec::new();
+    probe.read_to_end(&mut reply).await.is_ok() && reply == b"pong:ready"
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -117,7 +117,9 @@ pub struct NativeBootstrapOptions {
     /// Allows credential-free terminal report requests through host-owned usage authority.
     pub usage_reports: bool,
     /// Serves the guest's agent definition parts from the Markdown files in
-    /// this directory; `None` leaves the guest on its built-in definition.
+    /// this directory, over the built-in text for parts with no file; `None`
+    /// serves no definition, so the guest runs with no system prompt or turn
+    /// guidance.
     pub definitions: Option<PathBuf>,
 }
 

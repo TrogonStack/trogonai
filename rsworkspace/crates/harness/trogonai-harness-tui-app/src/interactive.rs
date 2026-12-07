@@ -12098,7 +12098,7 @@ fn run_native_interactive(
                     session_title_generation,
                     run_modifiers: LaunchModifiers::default(),
                     secret_store: runner_secrets.as_ref(),
-                    prompt_policy: builtin_prompt::policy(),
+                    prompt_policy: trogonai_harness_cli::definitions_selection::policy(),
                     ignored_list_entries: IGNORED_LIST_ENTRIES.map(str::to_owned).to_vec(),
                     max_list_entries: limits.max_list_entries,
                     max_read_file_bytes: limits.max_read_file_bytes,

@@ -147,9 +147,8 @@ impl TokenStore for RefusingTokens {
         &self,
         _credential_id: &CredentialId,
         _scope: &CredentialScope,
-        _token_value: trogon_sandbox_contract::ShortLivedToken,
         _ttl_seconds: NonZeroU32,
-    ) -> Result<trogon_sandbox_contract::CredentialIssueResponse, TokenStoreError> {
+    ) -> Result<trogon_sandbox_credential_broker::IssuedToken, TokenStoreError> {
         Err(BackendError::new(std::io::Error::other("down")).into())
     }
 

@@ -1925,6 +1925,9 @@ async fn wait_for_output(
 /// Initializes, opens a session, sends `text` as one prompt, waits for its
 /// response, and closes the input.
 async fn prompt_once(control: &QueuedInputControl, output: &MemoryOutputPipe, text: &str) -> anyhow::Result<()> {
+    // Closes the input on every way out, so a failed wait ends the guest
+    // instead of leaving it waiting for more input.
+    let _close = CloseQueuedInputOnDrop(control.clone());
     control.send(
         serde_json::json!({"jsonrpc":"2.0","id":"initialize","method":"initialize","params":{"protocolVersion":1}}),
     );
@@ -1936,7 +1939,6 @@ async fn prompt_once(control: &QueuedInputControl, output: &MemoryOutputPipe, te
         .expect("session id");
     control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session_id,"prompt":[{"type":"text","text":text}]}}));
     drive_until_output(control, output, |frames| has_response(frames, "prompt")).await?;
-    control.close();
     Ok(())
 }
 

@@ -48,6 +48,17 @@ async fn credential_commands_need_a_key() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_malformed_kms_key_is_refused_without_echoing_it() -> TestResult {
+    let key = "near-miss-root-key-not-base64!";
+    let output = run(&["--kms-key", key, "worker", "list"]).await?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--kms-key"), "{stderr}");
+    assert!(!stderr.contains(key), "{stderr}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn policies_and_tags_round_trip_through_the_binary() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let url = server.address();

@@ -210,6 +210,8 @@ pub struct Config<'call> {
     pub explicit_skills_prompt_section: String,
     /// What each of the model's turns carries beside the request.
     pub turn_guidance: String,
+    /// The digest of the definition the prompt and guidance came from.
+    pub definition: Option<trogonai_harness_types::ContentHash>,
     /// The tools the gateway is told about, already rendered.
     pub gateway_tools_json: String,
     /// What the model is told about tools the runtime did not write.

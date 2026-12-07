@@ -40,6 +40,9 @@ interface types {
     trace-state: option<string>,
     /// The span of the session's previous turn, for a link.
     previous-turn: option<span-context>,
+    /// The agent definition the turn ran under, as `sha256:` and the hex
+    /// of its digest. Absent when it ran under no served definition.
+    agent-version: option<string>,
   }
 
   enum turn-outcome {
@@ -55,6 +58,8 @@ interface types {
     started-at: u64,
     duration-nanos: u64,
     outcome: turn-outcome,
+    /// The agent definition the turn ran under, as its opening reported it.
+    agent-version: option<string>,
   }
 
   enum model-purpose {

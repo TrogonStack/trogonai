@@ -1,7 +1,9 @@
 use std::fmt;
 use std::str::FromStr;
 
+use clap::builder::ValueParserFactory;
 use reqwest::header::HeaderValue;
+use trogon_std::SecretValueParser;
 
 use crate::VercelTokenError;
 
@@ -36,5 +38,15 @@ impl FromStr for VercelToken {
 impl fmt::Debug for VercelToken {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("VercelToken(..)")
+    }
+}
+
+/// Clap's default parser quotes a rejected value, which here is a near-miss
+/// credential, so `VercelToken` arguments report only why it was rejected.
+impl ValueParserFactory for VercelToken {
+    type Parser = SecretValueParser<Self>;
+
+    fn value_parser() -> Self::Parser {
+        SecretValueParser::new()
     }
 }

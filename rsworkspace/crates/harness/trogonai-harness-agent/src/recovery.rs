@@ -14,7 +14,7 @@ use trogonai_harness_types::completion::{ProviderCompletion, ProviderFailureCaus
 
 pub use crate::constants::{
     BILLABLE_RETRY_WINDOW, MAX_MALFORMED_RETRIES, MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, PAUSE_RETRY_AFTER,
-    THROTTLED_RETRY_DELAY,
+    RATE_LIMIT_WAIT_WINDOW, THROTTLED_RETRY_DELAY,
 };
 
 /// Why the turn did not finish.
@@ -61,9 +61,14 @@ impl FailureCause {
 
     /// Whether recovering from it spends the provider attempt budget, which
     /// then bounds the recovery instead of a stall verdict.
+    ///
+    /// A rate limit is bounded by [`RATE_LIMIT_WAIT_WINDOW`] instead.
     #[must_use]
     pub const fn spends_provider_attempts(self) -> bool {
-        !matches!(self, Self::ConnectivityLost | Self::ProviderStreamTimeout)
+        !matches!(
+            self,
+            Self::ConnectivityLost | Self::ProviderStreamTimeout | Self::RateLimited
+        )
     }
 
     /// How many times in a row a call may be asked again for it, when that is
@@ -524,12 +529,11 @@ impl Decision {
 
     /// Whether the turn keeps working without asking anyone.
     ///
-    /// Probes and connectivity waits transmit nothing, so they recover without
-    /// spending the attempt budget; ordinary retries reserve one.
+    /// Everything but a pause or a stop does, whether or not it spends a
+    /// request from the attempt budget.
     #[must_use]
     pub const fn auto_recovers(self) -> bool {
-        self.reserve_provider_attempt
-            || matches!(self.strategy, Strategy::WaitForConnectivity | Strategy::ProbeLiveness)
+        !matches!(self.strategy, Strategy::Pause | Strategy::Stop)
     }
 
     /// The move for a failure nothing is known about beyond that it happened.
@@ -570,7 +574,10 @@ pub fn decide(evidence: Evidence) -> Decision {
         FailureCause::RateLimited
             if evidence
                 .retry_after
-                .is_some_and(|asked_for| asked_for > PAUSE_RETRY_AFTER) =>
+                .is_some_and(|asked_for| asked_for > PAUSE_RETRY_AFTER)
+                || evidence
+                    .recovery_elapsed
+                    .is_some_and(|waited| waited >= RATE_LIMIT_WAIT_WINDOW) =>
         {
             return Decision::halting(Strategy::Pause, RequiredAction::ContinueLater);
         }
@@ -662,7 +669,7 @@ pub fn decide(evidence: Evidence) -> Decision {
         strategy,
         delay,
         next_pacing,
-        reserve_provider_attempt: true,
+        reserve_provider_attempt: evidence.cause.spends_provider_attempts(),
         required_action: RequiredAction::None,
         throttled,
     }

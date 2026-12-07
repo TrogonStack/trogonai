@@ -2,31 +2,34 @@ use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use trogon_sandbox_contract::{CredentialError, CredentialId, CredentialScope, ShortLivedToken, TokenId};
+use trogon_sandbox_contract::{CredentialError, CredentialId, CredentialScope, TokenId};
 use uuid::Uuid;
 
+/// What a token store returns for a token it recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedToken {
+    pub token_id: TokenId,
+    pub expires_at: SystemTime,
+}
+
 /// An issued token as a token store keeps it.
+///
+/// It never holds the token's value: that is the provider secret itself, and
+/// the store only needs to know whether a token is still usable.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenRecord {
     pub credential_id: CredentialId,
     pub scope: CredentialScope,
-    pub token_value: ShortLivedToken,
     pub expires_at: SystemTime,
     pub revoked: bool,
 }
 
 impl TokenRecord {
     /// A fresh, unrevoked record that expires `ttl_seconds` from now.
-    pub(crate) fn new(
-        credential_id: &CredentialId,
-        scope: &CredentialScope,
-        token_value: ShortLivedToken,
-        ttl_seconds: NonZeroU32,
-    ) -> Self {
+    pub(crate) fn new(credential_id: &CredentialId, scope: &CredentialScope, ttl_seconds: NonZeroU32) -> Self {
         Self {
             credential_id: credential_id.clone(),
             scope: scope.clone(),
-            token_value,
             expires_at: SystemTime::now() + Duration::from_secs(u64::from(ttl_seconds.get())),
             revoked: false,
         }

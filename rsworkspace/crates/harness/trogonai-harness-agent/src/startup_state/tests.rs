@@ -874,6 +874,7 @@ fn default_state_for_test() -> StartupState {
         running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
         subagent_worktrees: true,
         project_notes: false,
+        session_history: false,
         max_tool_result_bytes: OutputLimit::DEFAULT,
         context_limits: Limits::default(),
         context_enabled: true,

@@ -36,7 +36,7 @@ trogon-nats = { workspace = true }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["clap"] }
 url = { workspace = true }
 uuid = { workspace = true }
 
