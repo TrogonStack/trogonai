@@ -14,8 +14,10 @@ pub(super) const CALL_LIMIT_BYTES: usize = 200;
 /// How much of one thing the agent said, or of a summary, is shown.
 pub(super) const ANSWER_LIMIT_BYTES: usize = 600;
 
-/// The most the review may answer with.
-pub(super) const MAX_OUTPUT_TOKENS: u32 = 4096;
+/// The most the review may answer with. Notes of up to 16 KiB are about 4k
+/// tokens on their own, and a model that thinks before answering spends more:
+/// at 4k, one review in four ran out before it finished.
+pub(super) const MAX_OUTPUT_TOKENS: u32 = 16 * 1024;
 
 /// What the model doing the review is told.
 pub(super) const INSTRUCTIONS: &str = "You maintain .memory/NOTES.md, the notes a coding agent keeps for its later \
