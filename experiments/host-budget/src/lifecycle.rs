@@ -87,7 +87,10 @@ fn scope_cgroup(pid: u32, unit: &str) -> Option<std::path::PathBuf> {
 fn cgroup_gone(cgroup: &Path) -> bool {
     match std::fs::read_to_string(cgroup.join("cgroup.events")) {
         Ok(events) => events.lines().any(|l| l == "populated 0"),
-        Err(_) => true, // systemd removed the empty scope
+        // systemd removed the empty scope.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        // Anything else proves nothing: keep waiting, and keep the lease held if it never clears.
+        Err(_) => false,
     }
 }
 

@@ -92,9 +92,12 @@ impl Pool {
 
     /// With no lease running every token belongs in the pool: drain it and put back
     /// exactly `tokens`, which restores any a killed build took with it.
+    /// A drain that fails partway leaves the pool as it was: writing a full set over
+    /// tokens still queued would mint extra jobs.
     pub fn refill(&mut self) {
-        let mut buf = [0u8; 64];
-        while matches!(self.fifo.read(&mut buf), Ok(n) if n > 0) {}
+        if drain(&mut self.fifo).is_err() {
+            return;
+        }
         self.debt = 0;
         self.held = 0;
         let _ = self.fifo.write_all(&vec![b'+'; self.tokens as usize]);
@@ -121,9 +124,48 @@ impl Pool {
     }
 }
 
+/// Reads a nonblocking pipe until it is empty, retrying interrupted reads.
+fn drain(r: &mut impl Read) -> std::io::Result<()> {
+    let mut buf = [0u8; 64];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Yields each scripted result in turn, then reports an empty pipe.
+    struct Script(Vec<std::io::Result<usize>>);
+
+    impl Read for Script {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            self.0.remove(0)
+        }
+    }
+
+    #[test]
+    fn an_interrupted_drain_keeps_reading_until_the_pipe_is_empty() {
+        let mut pipe = Script(vec![Ok(3), Err(ErrorKind::Interrupted.into()), Ok(2)]);
+        drain(&mut pipe).unwrap();
+        assert!(pipe.0.is_empty(), "stopped with tokens still queued");
+    }
+
+    #[test]
+    fn a_failed_drain_is_reported_so_refill_writes_nothing() {
+        let mut pipe = Script(vec![Ok(1), Err(ErrorKind::PermissionDenied.into()), Ok(4)]);
+        assert!(drain(&mut pipe).is_err());
+    }
 
     fn take(path: &Path) -> Option<u8> {
         let mut f = std::fs::OpenOptions::new()

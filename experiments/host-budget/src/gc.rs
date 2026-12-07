@@ -55,45 +55,39 @@ pub fn find_targets(root: &Path, max_depth: usize) -> Vec<PathBuf> {
     found
 }
 
-fn dir_bytes(dir: &Path) -> u64 {
-    let mut total = 0;
-    let mut stack = vec![dir.to_path_buf()];
+/// Total bytes and the newest mtime anywhere in the tree. The newest file is the last
+/// build: Cargo rewrites outputs deep inside (`debug/deps`, `.fingerprint`), and
+/// rewriting a file does not change its parent directories' mtimes.
+pub fn measure(path: PathBuf) -> TargetDir {
+    let mut bytes = 0;
+    let mut newest = path
+        .metadata()
+        .map_or(SystemTime::UNIX_EPOCH, |m| mtime(&m));
+    let mut stack = vec![path.clone()];
     while let Some(d) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else {
             continue;
         };
         for e in entries.flatten() {
-            match e.file_type() {
-                Ok(ft) if ft.is_dir() => stack.push(e.path()),
-                // DirEntry::metadata does not follow symlinks, so a link counts as itself.
-                Ok(_) => total += e.metadata().map_or(0, |m| m.len()),
-                Err(_) => {}
+            // DirEntry::metadata does not follow symlinks, so a link counts as itself.
+            let Ok(meta) = e.metadata() else { continue };
+            newest = newest.max(mtime(&meta));
+            if meta.is_dir() {
+                stack.push(e.path());
+            } else {
+                bytes += meta.len();
             }
         }
     }
-    total
-}
-
-/// Newest mtime among the dir and its children: Cargo touches these on every build.
-fn last_build(dir: &Path) -> SystemTime {
-    let mut newest = dir
-        .metadata()
-        .and_then(|m| m.modified())
-        .unwrap_or(SystemTime::UNIX_EPOCH);
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
-            newest = newest.max(t);
-        }
-    }
-    newest
-}
-
-pub fn measure(path: PathBuf) -> TargetDir {
     TargetDir {
-        bytes: dir_bytes(&path),
-        last_build: last_build(&path),
+        bytes,
+        last_build: newest,
         path,
     }
+}
+
+fn mtime(meta: &std::fs::Metadata) -> SystemTime {
+    meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 /// The directory that owns work in `dir`: the Git checkout root, else the highest
@@ -328,6 +322,28 @@ mod tests {
         assert!(!delete_if_idle(&target).unwrap());
         drop(locks);
         assert!(delete_if_idle(&target).unwrap());
+    }
+
+    #[test]
+    fn a_file_rebuilt_deep_in_a_target_makes_it_recent() {
+        let dir = tempfile::tempdir().unwrap();
+        let deps = dir.path().join("target/debug/deps");
+        std::fs::create_dir_all(&deps).unwrap();
+        let out = deps.join("libfoo.rlib");
+        std::fs::write(&out, b"old").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(86_400);
+        for p in [
+            dir.path().join("target"),
+            dir.path().join("target/debug"),
+            deps.clone(),
+        ] {
+            std::fs::File::open(&p).unwrap().set_modified(old).unwrap();
+        }
+        // Rewriting an existing output leaves every directory mtime alone.
+        std::fs::write(&out, b"new").unwrap();
+        let t = measure(dir.path().join("target"));
+        assert!(t.last_build > old + Duration::from_secs(3600));
+        assert_eq!(t.bytes, 3);
     }
 
     #[test]
