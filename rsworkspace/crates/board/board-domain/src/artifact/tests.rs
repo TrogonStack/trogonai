@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, evaluate_decision};
+use trogon_decider::{evaluate_decision, testing::TestCase};
 use trogon_decider_runtime::{
     EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType,
@@ -95,37 +95,28 @@ fn update_checks_the_expected_revision_and_preserves_creation_fields() {
 
 #[test]
 fn update_rejects_stale_revisions_and_empty_patches() {
-    let (state, _) = apply(Artifacts::default(), &command(create("Plan")));
+    let (_, created) = apply(Artifacts::default(), &command(create("Plan")));
 
-    assert_eq!(
-        ArtifactCommand::decide(
-            &state,
-            &command(ArtifactRequest::Update {
-                number: 1,
-                expected: Some(2),
-                patch: ArtifactPatch {
-                    name: Some("Renamed".to_owned()),
-                    body: None,
-                },
-            })
-        )
-        .err()
-        .unwrap(),
-        ArtifactError::RevisionConflict
-    );
-    assert_eq!(
-        ArtifactCommand::decide(
-            &state,
-            &command(ArtifactRequest::Update {
-                number: 1,
-                expected: Some(1),
-                patch: ArtifactPatch::default(),
-            })
-        )
-        .err()
-        .unwrap(),
-        ArtifactError::Invalid("empty patch")
-    );
+    TestCase::<ArtifactCommand>::new()
+        .given([created.clone()])
+        .when(command(ArtifactRequest::Update {
+            number: 1,
+            expected: Some(2),
+            patch: ArtifactPatch {
+                name: Some("Renamed".to_owned()),
+                body: None,
+            },
+        }))
+        .then_error(ArtifactError::RevisionConflict);
+
+    TestCase::<ArtifactCommand>::new()
+        .given([created])
+        .when(command(ArtifactRequest::Update {
+            number: 1,
+            expected: Some(1),
+            patch: ArtifactPatch::default(),
+        }))
+        .then_error(ArtifactError::Invalid("empty patch"));
 }
 
 #[test]
@@ -160,13 +151,13 @@ fn delete_removes_the_artifact_and_its_order_entry() {
 
 #[test]
 fn move_requires_the_current_order_token() {
-    let (state, _) = apply(Artifacts::default(), &command(create("One")));
+    let (state, one) = apply(Artifacts::default(), &command(create("One")));
     let mut second = command(create("Two"));
     second.new_id = "art-2".to_owned();
-    let (state, _) = apply(state, &second);
+    let (state, two) = apply(state, &second);
     let token = Artifacts::order_token("issue-1", &state.order());
 
-    let (state, event) = apply(
+    let (state, moved) = apply(
         state,
         &command(ArtifactRequest::Move {
             number: 2,
@@ -175,21 +166,16 @@ fn move_requires_the_current_order_token() {
         }),
     );
 
-    assert_eq!(event.kind().unwrap(), "issue.artifact_moved");
+    assert_eq!(moved.kind().unwrap(), "issue.artifact_moved");
     assert_eq!(state.order(), vec![2, 1]);
-    assert_eq!(
-        ArtifactCommand::decide(
-            &state,
-            &command(ArtifactRequest::Move {
-                number: 1,
-                before: None,
-                expected_order: token,
-            })
-        )
-        .err()
-        .unwrap(),
-        ArtifactError::RevisionConflict
-    );
+    TestCase::<ArtifactCommand>::new()
+        .given([one, two, moved])
+        .when(command(ArtifactRequest::Move {
+            number: 1,
+            before: None,
+            expected_order: token,
+        }))
+        .then_error(ArtifactError::RevisionConflict);
 }
 
 #[test]
@@ -199,22 +185,22 @@ fn idempotency_receipts_replay_and_reject_key_reuse() {
         key: "create-key".to_owned(),
         fingerprint: [1; 32],
     });
-    let (state, _) = apply(Artifacts::default(), &create);
+    let (_, created) = apply(Artifacts::default(), &create);
 
-    assert_eq!(
-        ArtifactCommand::decide(&state, &create).err().unwrap(),
-        ArtifactError::Applied { number: 1, revision: 1 }
-    );
+    TestCase::<ArtifactCommand>::new()
+        .given([created.clone()])
+        .when(create.clone())
+        .then_error(ArtifactError::Applied { number: 1, revision: 1 });
 
     let mut conflicting = create.clone();
     conflicting.receipt = Some(ArtifactReceipt {
         key: "create-key".to_owned(),
         fingerprint: [2; 32],
     });
-    assert_eq!(
-        ArtifactCommand::decide(&state, &conflicting).err().unwrap(),
-        ArtifactError::KeyConflict
-    );
+    TestCase::<ArtifactCommand>::new()
+        .given([created])
+        .when(conflicting)
+        .then_error(ArtifactError::KeyConflict);
 }
 
 #[test]
