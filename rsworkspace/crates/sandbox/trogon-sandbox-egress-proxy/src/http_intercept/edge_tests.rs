@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 use tokio::io::{DuplexStream, ReadBuf, duplex};
 use trogon_sandbox_contract::HttpMethod;
-use trogon_sandbox_contract::{DomainPattern, HeaderName, InjectHosts, ShortLivedToken};
+use trogon_sandbox_contract::{CredentialInjection, DomainPattern, HeaderName, InjectHosts, ShortLivedToken};
 use trogon_sandbox_protocol::{RealValue, SentinelRegistry};
 
 use crate::held_writes::WAIT;

@@ -597,29 +597,6 @@ async fn a_re_signed_body_that_changed_length_is_framed_to_match() -> Result<(),
 }
 
 #[tokio::test]
-async fn a_request_signed_with_a_key_the_sandbox_was_not_given_is_denied() -> Result<(), Box<dyn std::error::Error>> {
-    let fx = pair(false)?;
-    let observer = Arc::new(RecordingObserver::default());
-    let substitution = fx.substitution.clone().with_observer(observer.clone());
-    let request =
-        ClientRequest::new(&["host", "x-amz-date"], "body").render("AKIAUNRELATED0000001", "someOtherSecret")?;
-
-    let outcome = exchange(guard(&substitution, HOST), None, &request).await?;
-
-    refused_with(&outcome.client, "403");
-    assert!(outcome.upstream.is_empty());
-    assert_eq!(
-        *lock(&observer.refused)?,
-        vec![(
-            HOST.to_string(),
-            "aws_akid".to_string(),
-            EgressViolationReason::SecretSigv4ForeignKey
-        )]
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_pair_that_injects_elsewhere_is_not_re_signed() -> Result<(), Box<dyn std::error::Error>> {
     let fx = pair(false)?;
     let request = {
@@ -1270,3 +1247,5 @@ async fn a_real_session_token_a_header_cannot_carry_is_refused_and_reported() ->
     assert!(text(&outcome.client).starts_with("HTTP/1.1 4"));
     Ok(())
 }
+
+mod foreign_key_tests;

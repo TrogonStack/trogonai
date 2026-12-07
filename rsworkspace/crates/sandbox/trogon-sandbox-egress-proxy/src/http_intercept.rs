@@ -46,8 +46,7 @@ use crate::upstream_leg::{AfterDiscard, UpstreamLeg};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use trogon_sandbox_contract::SecretName;
 use trogon_sandbox_contract::{
-    CredentialInjection, CredentialTransform, EgressCredential, HeaderMatcher, MatchRule, OidcToken, QueryMatcher,
-    StringMatcher,
+    CredentialTransform, EgressCredential, HeaderMatcher, MatchRule, OidcToken, QueryMatcher, StringMatcher,
 };
 use url::Url;
 
@@ -56,8 +55,7 @@ use crate::early_answer::{QuietReads, UntilAnswered, UpstreamAfter};
 use crate::egress_record::FlowRecords;
 use crate::framed_head::{AnsweredRequest, FramedAnswer};
 use crate::header_mutator::mutated;
-use crate::header_syntax::{fold_header_name, is_header_value};
-use crate::request_decider::CREDENTIAL_HEADERS;
+use crate::header_syntax::is_header_value;
 use crate::request_decision::{RequestAllow, RequestDenial, ResponseHook};
 use crate::request_filter::{RequestChecks, TargetForms, without_hop_by_hop};
 use crate::request_line::{LineEnd, PRI, Preface, RequestLine};
@@ -68,10 +66,12 @@ use crate::tunnel_deadlines::TunnelEndError;
 
 mod body_scan;
 mod constants;
+mod credential_injection;
 pub(crate) use body_scan::{
     RelayedBody, relay_rechunked_body, relay_rechunked_body_without_trailers, relay_scanned_body,
     relay_scanned_body_without_trailers,
 };
+use credential_injection::inject;
 mod request_check;
 pub(crate) use constants::{
     CLIENT_READ_BYTES, FORWARDED_HOST_HEADER, FORWARDED_PATH_HEADER, FORWARDED_PORT_HEADER, FORWARDED_SCHEME_HEADER,
@@ -2780,44 +2780,6 @@ fn target_with_query(path: &str, query: &[(String, String)]) -> String {
         .collect::<Vec<_>>()
         .join("&");
     format!("{path}?{query_string}")
-}
-
-/// Rebuilds the request line + headers + body for a host whose rule injects a
-/// credential. The sandbox's own credentials never go upstream there, matched
-/// or not: a [`CREDENTIAL_HEADERS`] header that `sent` carried unchanged is
-/// dropped, as is the injection target, so the sandbox cannot use the host as
-/// an account it brings. A header whose sentinel was substituted stays. `token`
-/// is then added at the target when the request matched the rule. The token
-/// value itself is never logged: this function's only output is the byte
-/// buffer handed directly to the upstream write.
-fn inject(
-    sent: &ParsedRequest,
-    request: &ParsedRequest,
-    injection: &CredentialInjection,
-    token: Option<&trogon_sandbox_contract::ShortLivedToken>,
-) -> Vec<u8> {
-    let body = &request.raw[request.header_block_len..];
-    let value = token.map(|token| token.expose_secret().to_string());
-
-    let mut query = request.query.clone();
-    let mut headers = request.headers.clone();
-    headers.retain(|header| {
-        !CREDENTIAL_HEADERS.contains(&fold_header_name(&header.0).as_str()) || !sent.headers.contains(header)
-    });
-
-    match injection {
-        CredentialInjection::Header(name) => {
-            headers.retain(|(existing_name, _)| !existing_name.eq_ignore_ascii_case(name.as_str()));
-            headers.extend(value.map(|value| (name.as_str().to_string(), value)));
-        }
-        CredentialInjection::Query(key) => {
-            query.retain(|(existing_key, _)| existing_key != key);
-            query.extend(value.map(|value| (key.clone(), value)));
-        }
-    }
-
-    let target = target_with_query(&request.path, &query);
-    render_request(&request.method, &target, &headers, body)
 }
 
 /// Original (SNI-sniffed) destination of a connection carrying a `Forward`

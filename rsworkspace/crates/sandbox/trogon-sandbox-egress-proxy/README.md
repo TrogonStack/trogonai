@@ -31,7 +31,8 @@ upload to it. Where the proxy injects a credential, it keeps the sandbox from do
 
 - A transform rule's host gets no `Authorization`, `Proxy-Authorization`, `Cookie` or `X-Api-Key` header from the
   sandbox on any request, matched by the rule or not, and no copy of the rule's own injection header or query key.
-  A header the proxy substituted a sentinel into is kept, since that credential is the operator's.
+  A header made only of sentinels the proxy substituted (plus a cookie's `name=` or an `Authorization` scheme) is
+  kept, since that credential is the operator's; one that mixes a sentinel with anything else is dropped.
 - A host where an AWS pair injects refuses a request signed in its headers (plain, streaming or SigV4A) with any
   access key other than the pair's sentinel, with the `secret_sigv4_foreign_key` violation.
 

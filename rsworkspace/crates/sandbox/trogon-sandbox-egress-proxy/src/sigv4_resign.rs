@@ -22,6 +22,7 @@ use trogon_sandbox_protocol::{RealValue, RequestSite, Sentinel, SentinelRegistry
 
 use crate::aws_sigv4::{
     PayloadHash, SignedHeaders, SigningInput, SigningScope, Sigv4Kind, detect, header_value, parse_authorization, sign,
+    signing_access_key_id,
 };
 use crate::header_syntax::{fold_header_name, is_header_value};
 use crate::status_code::StatusCode;
@@ -208,6 +209,13 @@ impl AwsPairs {
         Self { entries, policies }
     }
 
+    /// The pair whose sentinel access key id is `access_key_id`.
+    fn linked(&self, access_key_id: &str) -> Option<&PairEntry> {
+        self.entries
+            .iter()
+            .find(|pair| pair.access_key_id_sentinel.as_str() == access_key_id)
+    }
+
     /// Decides what to do with a request as the client sent it. `None` means it
     /// is not this module's to handle: no SigV4 signature, a presigned URL
     /// signed by someone else, or a passthrough policy. A request signed in
@@ -217,22 +225,27 @@ impl AwsPairs {
         let Some(first) = self.entries.first() else {
             return Ok(None);
         };
+        let foreign = headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(AUTHORIZATION))
+            .filter_map(|(_, value)| signing_access_key_id(value))
+            .any(|key| self.linked(&key).is_none());
+        if foreign {
+            // Every Authorization header counts, so a junk one first cannot
+            // hide a foreign signature after it. No pair matched, so the
+            // refusal names the host's first one.
+            return Err(PairRefusal {
+                refusal: Sigv4RefusalError::ForeignAccessKey,
+                binding: first.binding.clone(),
+            });
+        }
         let Some(detected) = detect(headers, target) else {
             return Ok(None);
         };
-        let Some(pair) = self
-            .entries
-            .iter()
-            .find(|pair| pair.access_key_id_sentinel.as_str() == detected.access_key_id)
-        else {
-            return match detected.kind {
-                Sigv4Kind::Presigned => Ok(None),
-                // No pair matched, so the refusal names the host's first one.
-                Sigv4Kind::Header | Sigv4Kind::Streaming | Sigv4Kind::Sigv4a => Err(PairRefusal {
-                    refusal: Sigv4RefusalError::ForeignAccessKey,
-                    binding: first.binding.clone(),
-                }),
-            };
+        let Some(pair) = self.linked(&detected.access_key_id) else {
+            // A header signature with a foreign key was refused above, so this
+            // is a presigned URL signed by someone else.
+            return Ok(None);
         };
         let refuse = |refusal| PairRefusal {
             refusal,
