@@ -16,8 +16,8 @@ use crate::chat_stream_types::{
     caller_deadline, capped_limits, head_deadline,
 };
 use crate::refusal::read_refusal;
-use crate::responses_stream::{StreamFailureKind, failure_kind};
 use crate::stream_decode::{ProtocolReducer, bounded, decode_with};
+use crate::stream_failure::{StreamFailureKind, failure_kind};
 
 mod constants;
 use constants::{NO_CREDIT_NEEDLE, REFUSED_THINKING_NEEDLES};
