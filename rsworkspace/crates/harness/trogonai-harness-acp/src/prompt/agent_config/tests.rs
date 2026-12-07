@@ -24,7 +24,7 @@ fn sections() -> AgentConfigSections {
 fn a_turn_with_no_external_prompt_speaks_for_the_person_at_the_terminal() {
     let handles = handles();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!(ReviewOrigin::Root, config.authority.origin);
     assert!(!config.authority.current_prompt_is_root_authority);
@@ -41,7 +41,7 @@ fn a_persistent_childs_turn_is_weighed_against_its_managers_words() {
         evidence_complete: true,
     };
 
-    let config = build_agent_config(&handles, "gpt", sections(), Some(&external));
+    let config = build_agent_config(&handles, sections(), Some(&external));
 
     assert_eq!(ReviewOrigin::Subagent, config.authority.origin);
     assert!(config.authority.current_prompt_is_root_authority);
@@ -61,7 +61,7 @@ fn a_clients_system_prompt_lands_after_the_hosts_own_instructions() {
     .expect("a client prompt");
     sections.client_system_prompt = Some(client_prompt);
 
-    let config = build_agent_config(&handles, "gpt", sections, None);
+    let config = build_agent_config(&handles, sections, None);
 
     assert!(
         config
@@ -75,7 +75,7 @@ fn a_clients_system_prompt_lands_after_the_hosts_own_instructions() {
 fn the_preamble_carries_every_section_it_was_handed() {
     let handles = handles();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!("skills", config.preamble.skills_section);
     assert_eq!("named skill", config.preamble.explicit_skills_section);
@@ -88,7 +88,7 @@ fn the_turns_settings_come_from_the_sessions_own_settings() {
     let handles = handles();
     handles.session.settings_mut().first_call_tool_choice = ToolChoice::Required;
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!(ToolChoice::Required, config.settings.first_call_tool_choice);
 }
@@ -102,7 +102,7 @@ fn the_sessions_gateway_routing_steers_its_turns() {
     );
     handles.session.settings_mut().provider_routing = routing.clone();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!(routing, config.settings.routing);
 }
@@ -111,7 +111,7 @@ fn the_sessions_gateway_routing_steers_its_turns() {
 fn the_cancel_token_reads_the_sessions_own_flag() {
     let handles = handles();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
     handles
         .session
         .cancel_flag
@@ -138,10 +138,7 @@ fn a_session_that_searches_earlier_ones_tells_each_turn_how_many_there_are() {
     read_two_earlier_sessions(&handles);
     handles.connection.borrow_mut().session_history = true;
 
-    assert_eq!(
-        Some(2),
-        build_agent_config(&handles, "gpt", sections(), None).session_history
-    );
+    assert_eq!(Some(2), build_agent_config(&handles, sections(), None).session_history);
 }
 
 #[test]
@@ -149,24 +146,18 @@ fn no_turn_is_sent_to_earlier_sessions_the_setting_or_the_clients_tools_leave_ou
     let handles = handles();
     read_two_earlier_sessions(&handles);
 
-    assert_eq!(
-        None,
-        build_agent_config(&handles, "gpt", sections(), None).session_history
-    );
+    assert_eq!(None, build_agent_config(&handles, sections(), None).session_history);
 
     handles.connection.borrow_mut().session_history = true;
     handles.connection.borrow_mut().host_tools_manifest = Some(serde_json::json!({"tools": []}));
-    assert_eq!(
-        None,
-        build_agent_config(&handles, "gpt", sections(), None).session_history
-    );
+    assert_eq!(None, build_agent_config(&handles, sections(), None).session_history);
 }
 
 #[test]
 fn the_preamble_names_the_definition_its_prompt_came_from() {
     let handles = handles();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!(config.preamble.definition, Some(handles.cfg.prompt_policy.digest()));
 }

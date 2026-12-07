@@ -762,7 +762,6 @@ pub async fn run_with_permission_dispatch(
             system_prompt: context.config().system_prompt.clone(),
             custom_tool_guidance: context.config().custom_tool_guidance.clone(),
             skills_section: context.config().skills_prompt_section.clone(),
-            model_overlay: context.config().model_prompt_overlay.clone(),
             explicit_skills_section: context.config().explicit_skills_prompt_section.clone(),
             turn_guidance: context.config().turn_guidance.clone(),
             definition: context.config().definition,

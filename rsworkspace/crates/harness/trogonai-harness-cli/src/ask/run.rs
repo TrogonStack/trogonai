@@ -125,7 +125,7 @@ pub struct Config<'cfg, T: HttpTransport + Clone + 'static> {
     pub run_modifiers: crate::surface::parse::LaunchModifiers,
     /// Secret store for the run's credentials.
     pub secret_store: &'cfg dyn SecretStore,
-    /// Supplies the system prompt and per-model prompt overlays.
+    /// Supplies the system prompt and per-turn guidance.
     pub prompt_policy: PromptPolicy,
     /// Directory names the list tool skips.
     pub ignored_list_entries: Vec<String>,
@@ -3628,11 +3628,6 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
         system_prompt,
         custom_tool_guidance,
         skills_section: skills_prompt_section,
-        model_overlay: ctx
-            .cfg
-            .prompt_policy
-            .model_prompt_overlay(&ctx.model)
-            .map(str::to_owned),
         explicit_skills_section: explicit_skills_prompt_section,
         turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
         definition: Some(ctx.cfg.prompt_policy.digest()),

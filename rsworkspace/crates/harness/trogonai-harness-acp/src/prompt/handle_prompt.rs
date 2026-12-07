@@ -1054,7 +1054,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         {
             return Ok(internal_error(error));
         }
-        let mut config = build_agent_config(&handles, model.as_str(), sections, None);
+        let mut config = build_agent_config(&handles, sections, None);
         config.contract = handles.session.contract.clone();
         let access_scope = config
             .access_scope
