@@ -2142,6 +2142,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
+ "trogonai-harness-agent-definition",
  "trogonai-harness-auth",
  "trogonai-harness-background",
  "trogonai-harness-config",
@@ -2166,6 +2167,10 @@ dependencies = [
  "trogonai-harness-usage",
  "trogonai-harness-workspace",
 ]
+
+[[package]]
+name = "trogonai-harness-agent-definition"
+version = "0.0.1"
 
 [[package]]
 name = "trogonai-harness-auth"
