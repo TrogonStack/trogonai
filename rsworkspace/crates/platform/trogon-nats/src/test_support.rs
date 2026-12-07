@@ -143,9 +143,7 @@ impl TestServer {
 /// first containers concurrently, so the first start runs alone and later starts run freely once the
 /// watchdog exists. A failed start may not have registered the watchdog, so the gate stays closed until one
 /// succeeds.
-pub(crate) async fn first_start_gate<T, E>(
-    start: impl std::future::Future<Output = Result<T, E>>,
-) -> Result<T, E> {
+pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Output = Result<T, E>>) -> Result<T, E> {
     static WATCHDOG_READY: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
     let mut ready = WATCHDOG_READY.lock().await;
     if *ready {
