@@ -26,7 +26,6 @@
     "rsworkspace/crates/harness": {
       "component": "trogonai-agent",
       "release-type": "simple",
-      "include-component-in-tag": false,
       "extra-files": [
         {
           "type": "toml",
