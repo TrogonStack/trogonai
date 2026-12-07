@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use futures::{Stream, StreamExt};
+use futures::Stream;
 use jsonrpc_nats::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, ResponseId};
 use serde::Deserialize;
 use serde_json::Value;
@@ -82,11 +82,7 @@ where
                         Ok(body) => body,
                         Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
                     };
-                    let bootstrap_sse = futures::stream::once(async move {
-                        Ok::<Event, Infallible>(Event::default().data(String::from_utf8_lossy(&bootstrap_bytes)))
-                    });
-                    let sse_stream = typed_event_stream_to_sse(stream, id);
-                    sse_response(bootstrap_sse.chain(sse_stream))
+                    sse_response(typed_event_stream_to_sse(&bootstrap_bytes, stream, id))
                 }
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
@@ -160,11 +156,7 @@ where
                         Ok(body) => body,
                         Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
                     };
-                    let snapshot_sse = futures::stream::once(async move {
-                        Ok::<Event, Infallible>(Event::default().data(String::from_utf8_lossy(&snapshot_bytes)))
-                    });
-                    let sse_stream = typed_event_stream_to_sse(stream, id);
-                    sse_response(snapshot_sse.chain(sse_stream))
+                    sse_response(typed_event_stream_to_sse(&snapshot_bytes, stream, id))
                 }
                 Err(e) => jsonrpc_error_response(&id, &e),
             }

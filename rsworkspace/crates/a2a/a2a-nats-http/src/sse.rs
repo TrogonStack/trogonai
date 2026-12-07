@@ -10,11 +10,15 @@ use serde::Serialize;
 
 use crate::wire::{self, RestError};
 
+/// JSON-RPC stream: `first` (an already-encoded response envelope) then each
+/// event wrapped in a success or error envelope.
 pub fn typed_event_stream_to_sse(
+    first: &[u8],
     stream: TypedEventStream,
     jsonrpc_id: ResponseId,
-) -> impl Stream<Item = Result<Event, Infallible>> {
-    stream.map(move |item| {
+) -> impl Stream<Item = Result<Event, Infallible>> + use<> {
+    let first = Event::default().data(String::from_utf8_lossy(first));
+    futures::stream::once(async move { Ok(first) }).chain(stream.map(move |item| {
         let envelope = match item {
             // The A2A spec streams every chunk as a JSON-RPC success response
             // repeating the request id, terminated by the one whose result is
@@ -33,7 +37,7 @@ pub fn typed_event_stream_to_sse(
             }
         };
         Ok(Event::default().data(envelope.to_string()))
-    })
+    }))
 }
 
 /// HTTP+JSON stream (§11.7): `first` then each event, every `data` the bare

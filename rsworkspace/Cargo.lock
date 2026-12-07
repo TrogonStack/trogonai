@@ -256,6 +256,7 @@ dependencies = [
 name = "a2a-pack"
 version = "0.1.0"
 dependencies = [
+ "a2a-lf",
  "jsonschema",
  "serde_json",
  "thiserror 2.0.21",

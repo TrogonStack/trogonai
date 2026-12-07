@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-use a2a::jsonrpc::methods;
-
 pub const DEFAULT_A2A_PREFIX: &str = "a2a";
 pub const ENV_A2A_PREFIX: &str = "A2A_PREFIX";
 pub const ENV_A2A_CALLER_JWT: &str = "A2A_CALLER_JWT";
@@ -180,20 +178,6 @@ pub(crate) const JETSTREAM_SCHEME_PREFIX: &str = "jetstream:";
 // -- push::push_payload --
 
 pub const PUSH_IDEMPOTENCY_JSON_FIELD: &str = "_a2aPushIdempotencyKey";
-
-// -- server::* (per-operation JSON-RPC method names) --
-
-pub(crate) const AGENT_CARD_METHOD: &str = methods::GET_EXTENDED_AGENT_CARD;
-pub(crate) const MESSAGE_SEND_METHOD: &str = methods::SEND_MESSAGE;
-pub(crate) const MESSAGE_STREAM_METHOD: &str = methods::SEND_STREAMING_MESSAGE;
-pub(crate) const PUSH_DELETE_METHOD: &str = methods::DELETE_PUSH_CONFIG;
-pub(crate) const PUSH_GET_METHOD: &str = methods::GET_PUSH_CONFIG;
-pub(crate) const PUSH_LIST_METHOD: &str = methods::LIST_PUSH_CONFIGS;
-pub(crate) const PUSH_SET_METHOD: &str = methods::CREATE_PUSH_CONFIG;
-pub(crate) const TASKS_CANCEL_METHOD: &str = methods::CANCEL_TASK;
-pub(crate) const TASKS_GET_METHOD: &str = methods::GET_TASK;
-pub(crate) const TASKS_LIST_METHOD: &str = methods::LIST_TASKS;
-pub(crate) const TASKS_RESUBSCRIBE_METHOD: &str = methods::SUBSCRIBE_TO_TASK;
 
 #[cfg(test)]
 pub const TEST_TASK_TIMEOUT: Duration = Duration::from_secs(5);

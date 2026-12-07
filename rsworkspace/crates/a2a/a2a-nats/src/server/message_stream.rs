@@ -6,7 +6,7 @@ use trogon_nats::jetstream::JetStreamPublisher;
 use trogon_semconv::span::A2A_SERVER_MESSAGE_STREAM;
 
 use crate::a2a_prefix::A2aPrefix;
-use crate::constants::{MESSAGE_STREAM_METHOD as METHOD, REQ_ID_HEADER};
+use crate::constants::REQ_ID_HEADER;
 use crate::nats::subjects::tasks::TaskEventsSubject;
 use crate::req_id::ReqId;
 use crate::server::handler::{A2aError, A2aExecutor};
@@ -15,6 +15,7 @@ use crate::server::wire::{
 };
 use crate::task_id::A2aTaskId;
 use crate::wire::merge_jsonrpc_headers;
+use a2a::jsonrpc::methods::SEND_STREAMING_MESSAGE as METHOD;
 
 /// Handles `SendStreamingMessage`.
 ///

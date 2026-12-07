@@ -1,3 +1,4 @@
+use a2a::jsonrpc::methods;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -138,29 +139,17 @@ pub struct Tier1ResourceTupleTable {
 impl Tier1ResourceTupleTable {
     pub fn bundled() -> Self {
         let rows = [
-            ("GetExtendedAgentCard", Tier1TupleResourceShape::AgentCardView),
-            ("SendMessage", Tier1TupleResourceShape::AgentInvoke),
-            ("SendStreamingMessage", Tier1TupleResourceShape::AgentInvoke),
-            ("ListTasks", Tier1TupleResourceShape::AgentDiscover),
-            ("GetTask", Tier1TupleResourceShape::TaskRead),
-            ("SubscribeToTask", Tier1TupleResourceShape::TaskRead),
-            ("CancelTask", Tier1TupleResourceShape::TaskCancel),
-            (
-                "CreateTaskPushNotificationConfig",
-                Tier1TupleResourceShape::TaskConfigurePush,
-            ),
-            (
-                "GetTaskPushNotificationConfig",
-                Tier1TupleResourceShape::TaskConfigurePush,
-            ),
-            (
-                "ListTaskPushNotificationConfigs",
-                Tier1TupleResourceShape::TaskConfigurePush,
-            ),
-            (
-                "DeleteTaskPushNotificationConfig",
-                Tier1TupleResourceShape::TaskConfigurePush,
-            ),
+            (methods::GET_EXTENDED_AGENT_CARD, Tier1TupleResourceShape::AgentCardView),
+            (methods::SEND_MESSAGE, Tier1TupleResourceShape::AgentInvoke),
+            (methods::SEND_STREAMING_MESSAGE, Tier1TupleResourceShape::AgentInvoke),
+            (methods::LIST_TASKS, Tier1TupleResourceShape::AgentDiscover),
+            (methods::GET_TASK, Tier1TupleResourceShape::TaskRead),
+            (methods::SUBSCRIBE_TO_TASK, Tier1TupleResourceShape::TaskRead),
+            (methods::CANCEL_TASK, Tier1TupleResourceShape::TaskCancel),
+            (methods::CREATE_PUSH_CONFIG, Tier1TupleResourceShape::TaskConfigurePush),
+            (methods::GET_PUSH_CONFIG, Tier1TupleResourceShape::TaskConfigurePush),
+            (methods::LIST_PUSH_CONFIGS, Tier1TupleResourceShape::TaskConfigurePush),
+            (methods::DELETE_PUSH_CONFIG, Tier1TupleResourceShape::TaskConfigurePush),
         ];
 
         Self {
@@ -312,10 +301,10 @@ fn task_id_from_params(method: &str, params: &Value) -> Option<String> {
 fn is_push_notification_config_method(method: &str) -> bool {
     matches!(
         method,
-        "CreateTaskPushNotificationConfig"
-            | "GetTaskPushNotificationConfig"
-            | "ListTaskPushNotificationConfigs"
-            | "DeleteTaskPushNotificationConfig"
+        methods::CREATE_PUSH_CONFIG
+            | methods::GET_PUSH_CONFIG
+            | methods::LIST_PUSH_CONFIGS
+            | methods::DELETE_PUSH_CONFIG
     )
 }
 

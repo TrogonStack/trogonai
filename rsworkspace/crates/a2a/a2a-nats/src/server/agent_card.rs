@@ -2,11 +2,11 @@ use a2a_pack::{AgentCardSource, accept_agent_card_on_read};
 use tracing::{instrument, warn};
 use trogon_semconv::span::A2A_SERVER_AGENT_CARD;
 
-use crate::constants::AGENT_CARD_METHOD as METHOD;
 use crate::server::handler::{A2aError, A2aExecutor};
 use crate::server::wire::{
     encode_error_reply, encode_success_reply, is_notification, parse_request_params, publish_reply,
 };
+use a2a::jsonrpc::methods::GET_EXTENDED_AGENT_CARD as METHOD;
 
 #[instrument(name = A2A_SERVER_AGENT_CARD, skip(handler, headers, payload, reply_subject, nats))]
 pub async fn handle<H, N>(
