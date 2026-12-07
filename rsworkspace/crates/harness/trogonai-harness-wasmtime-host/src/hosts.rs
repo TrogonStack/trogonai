@@ -932,12 +932,7 @@ impl definitions::HostWithStore<HostState> for HostData {
         name: String,
     ) -> impl Future<Output = Result<Option<String>, definitions::DefinitionError>> + Send {
         let source = with_state(accessor, |state| Arc::clone(&state.definitions));
-        async move {
-            if !trogonai_harness_host_native::definition_files::is_definition_name(&name) {
-                return Err(definitions::DefinitionError::InvalidName);
-            }
-            source.definition(name).await
-        }
+        async move { crate::definitions::serve(source.as_ref(), name).await }
     }
 }
 
