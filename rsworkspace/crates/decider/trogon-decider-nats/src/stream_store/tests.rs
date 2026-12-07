@@ -1,6 +1,6 @@
 use async_nats::{
     HeaderMap,
-    header::{NATS_EXPECTED_LAST_SEQUENCE, NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID},
+    header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID},
     jetstream,
     jetstream::{context::PublishErrorKind, stream::LastRawMessageError, stream::LastRawMessageErrorKind},
 };
@@ -10,14 +10,14 @@ use trogon_nats::jetstream::mocks::{MockJetStreamConsumerFactory, MockJetStreamP
 use trogon_nats::test_support::JetStreamTestServer;
 use uuid::Uuid;
 
-use trogon_decider_runtime::{Event, EventId, Headers, StoreHead, StoreWritePrecondition, StreamPosition};
+use trogon_decider_runtime::{Event, EventId, Headers, StreamPosition};
 
 use super::replay::is_empty_replay_range;
 use super::{
     NATS_BATCH_COMMIT, NATS_BATCH_ID, NATS_BATCH_SEQUENCE, PublishStreamError, StreamStoreError, StreamSubject,
     SubjectScope, SubjectScopeError, TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE, acknowledge_batch_member_publish,
-    append_atomic, append_stream, build_publish_message, event_header_name, event_header_value,
-    headers_from_nats_headers, read_stream, read_stream_range, subject_current_position, validate_event_headers,
+    append_stream, build_publish_message, event_header_name, event_header_value, headers_from_nats_headers,
+    read_stream, read_stream_range, subject_current_position, validate_event_headers,
 };
 
 #[test]
@@ -333,61 +333,6 @@ async fn append_stream_publishes_batch_with_shared_batch_id() {
 }
 
 #[tokio::test]
-async fn append_atomic_marks_store_guard_and_shared_batch_across_subjects() {
-    let js = MockJetStreamPublishMessage::new();
-
-    let response = append_atomic(
-        &js,
-        vec![
-            (make_subject("test.events.alpha"), vec![make_event(1, b"a")]),
-            (
-                make_subject("test.events.beta"),
-                vec![make_event(2, b"b"), make_event(3, b"c")],
-            ),
-        ],
-        StoreWritePrecondition::At(StoreHead::new(7)),
-    )
-    .await
-    .expect("atomic publish should succeed");
-
-    assert_eq!(response.store_position, StreamPosition::try_new(3).unwrap());
-    let messages = js.published_messages();
-    assert_eq!(messages.len(), 3);
-    let first_headers = messages[0].headers.clone().unwrap_or_default();
-    assert_eq!(
-        first_headers
-            .get(NATS_EXPECTED_LAST_SEQUENCE)
-            .map(|value| value.as_str()),
-        Some("7")
-    );
-    assert_eq!(first_headers.get(NATS_BATCH_SEQUENCE).map(|v| v.as_str()), Some("1"));
-    assert_eq!(first_headers.get(NATS_BATCH_COMMIT).map(|v| v.as_str()), None);
-
-    let last_headers = messages[2].headers.clone().unwrap_or_default();
-    assert_eq!(last_headers.get(NATS_BATCH_SEQUENCE).map(|v| v.as_str()), Some("3"));
-    assert_eq!(last_headers.get(NATS_BATCH_COMMIT).map(|v| v.as_str()), Some("1"));
-    assert_eq!(
-        first_headers.get(NATS_BATCH_ID).map(|v| v.as_str()),
-        last_headers.get(NATS_BATCH_ID).map(|v| v.as_str())
-    );
-}
-
-#[tokio::test]
-async fn append_atomic_rejects_empty_appends_before_publishing() {
-    let js = MockJetStreamPublishMessage::new();
-
-    let error = append_atomic(&js, Vec::new(), StoreWritePrecondition::Any)
-        .await
-        .expect_err("empty batch must fail");
-
-    assert!(matches!(
-        error,
-        StreamStoreError::Publish(PublishStreamError::EmptyAtomicBatch)
-    ));
-    assert!(js.published_messages().is_empty());
-}
-
-#[tokio::test]
 async fn append_stream_uses_semantic_subject_sequence_guard() {
     let js = MockJetStreamPublishMessage::new();
 
@@ -562,52 +507,6 @@ async fn create_events_stream(
     })
     .await
     .expect("create test events stream")
-}
-
-#[tokio::test]
-async fn append_atomic_commits_all_subjects_and_rejects_a_stale_store_head() {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    let stream = create_events_stream(&js, "ATOMIC_TEST", "atomic.test.>").await;
-
-    let first = append_atomic(
-        &js,
-        vec![
-            (make_subject("atomic.test.alpha"), vec![make_event(1, b"alpha")]),
-            (make_subject("atomic.test.beta"), vec![make_event(2, b"beta")]),
-        ],
-        StoreWritePrecondition::At(StoreHead::new(0)),
-    )
-    .await
-    .expect("atomic append should commit");
-
-    assert_eq!(first.store_position, StreamPosition::try_new(2).unwrap());
-
-    let stale = append_atomic(
-        &js,
-        vec![
-            (make_subject("atomic.test.alpha"), vec![make_event(3, b"stale-a")]),
-            (make_subject("atomic.test.beta"), vec![make_event(4, b"stale-b")]),
-        ],
-        StoreWritePrecondition::At(StoreHead::new(0)),
-    )
-    .await
-    .expect_err("stale store head must reject the whole batch");
-
-    assert!(matches!(stale, StreamStoreError::WrongExpectedVersion));
-    let info = stream.get_info().await.expect("read stream info");
-    assert_eq!(info.state.last_sequence, 2);
-    assert_eq!(info.state.messages, 2);
-    let alpha = stream
-        .get_last_raw_message_by_subject("atomic.test.alpha")
-        .await
-        .expect("alpha event");
-    let beta = stream
-        .get_last_raw_message_by_subject("atomic.test.beta")
-        .await
-        .expect("beta event");
-    assert_eq!(alpha.payload.as_ref(), b"alpha");
-    assert_eq!(beta.payload.as_ref(), b"beta");
 }
 
 async fn publish_noise(js: &jetstream::Context, subject: &str, count: usize) {

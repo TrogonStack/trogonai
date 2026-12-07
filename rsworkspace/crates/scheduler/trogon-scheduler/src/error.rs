@@ -203,10 +203,6 @@ where
                     }
                 }
             },
-            JetStreamStoreError::StoreConcurrencyConflict { expected } => Self::event_source(
-                "failed to append schedule event batch",
-                std::io::Error::other(format!("atomic store head changed: expected {expected:?}")),
-            ),
         }
     }
 }

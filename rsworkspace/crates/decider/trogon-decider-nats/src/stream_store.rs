@@ -19,8 +19,7 @@ use async_nats::{
 use chrono::{DateTime, Utc};
 use std::{fmt, future::IntoFuture, sync::Arc};
 use trogon_decider_runtime::{
-    AppendAtomicResponse, Event, EventId, FromEntriesError, Headers, InvalidStreamPositionError,
-    StoreWritePrecondition, StreamEvent, StreamPosition,
+    Event, EventId, FromEntriesError, Headers, InvalidStreamPositionError, StreamEvent, StreamPosition,
 };
 use trogon_nats::jetstream::{JetStreamLastRawMessageBySubject, JetStreamPublishMessage};
 use trogon_std::{NowV7, UuidV7Generator};
@@ -272,10 +271,6 @@ pub enum ReadStreamError {
 /// Error raised while appending stream events.
 #[allow(missing_docs)]
 pub enum PublishStreamError {
-    #[error("atomic append requires at least one stream")]
-    EmptyAtomicBatch,
-    #[error("atomic append requires every stream to contain at least one event")]
-    EmptyAtomicStream,
     #[error("failed to publish stream event: {source}")]
     PublishEvent {
         #[source]
@@ -283,8 +278,6 @@ pub enum PublishStreamError {
     },
     #[error("failed to publish stream event batch: batch commit ack was not created")]
     MissingBatchCommitAck,
-    #[error("validated event headers ended before the atomic batch events")]
-    ValidatedHeadersExhausted,
     #[error("failed to acknowledge stream event: {source}")]
     AcknowledgeEvent {
         #[source]
@@ -403,77 +396,6 @@ where
     StreamPosition::try_new(batch_sequence).map_err(|source| PublishStreamError::ReadAppendPosition { source }.into())
 }
 
-/// Appends events to several subjects as one JetStream atomic batch.
-///
-/// The first message carries the physical stream-head guard when one is
-/// requested. The final message carries the batch commit marker, and its
-/// sequence becomes the returned store position.
-pub async fn append_atomic<J>(
-    js: &J,
-    appends: Vec<(StreamSubject, Vec<Event>)>,
-    precondition: StoreWritePrecondition,
-) -> Result<AppendAtomicResponse, StreamStoreError>
-where
-    J: JetStreamPublishMessage<PublishError = context::PublishError>,
-{
-    if appends.is_empty() {
-        return Err(PublishStreamError::EmptyAtomicBatch.into());
-    }
-    if appends.iter().any(|(_, events)| events.is_empty()) {
-        return Err(PublishStreamError::EmptyAtomicStream.into());
-    }
-
-    let event_count: usize = appends.iter().map(|(_, events)| events.len()).sum();
-    let batch_id = UuidV7Generator.now_v7().to_string();
-    let mut validated_headers = Vec::with_capacity(event_count);
-    for (_, events) in &appends {
-        for event in events {
-            validated_headers.push(validate_event_headers(event)?);
-        }
-    }
-
-    let mut headers = validated_headers.into_iter();
-    let mut index = 0;
-    let mut batch_ack = None;
-    for (subject, events) in &appends {
-        for event in events {
-            let Some(validated_headers) = headers.next() else {
-                return Err(PublishStreamError::ValidatedHeadersExhausted.into());
-            };
-            let publish = build_atomic_publish_message(
-                event,
-                validated_headers,
-                event.content.clone(),
-                precondition,
-                batch_id.as_str(),
-                index,
-                event_count,
-            );
-            let ack = js
-                .publish_message(publish.outbound_message(subject.clone()))
-                .await
-                .map_err(|source| PublishStreamError::PublishEvent { source })?;
-            if index == 0 && matches!(precondition, StoreWritePrecondition::At(_)) && event_count > 1 {
-                acknowledge_batch_member_publish(ack).await?;
-            } else if index + 1 == event_count {
-                batch_ack = Some(ack);
-            }
-            index += 1;
-        }
-    }
-
-    let Some(batch_ack) = batch_ack else {
-        return Err(PublishStreamError::MissingBatchCommitAck.into());
-    };
-    let PublishAck {
-        sequence: store_sequence,
-        ..
-    } = acknowledge_publish(batch_ack).await?;
-    let store_position =
-        StreamPosition::try_new(store_sequence).map_err(|source| PublishStreamError::ReadAppendPosition { source })?;
-    Ok(AppendAtomicResponse { store_position })
-}
-
 async fn acknowledge_publish<F>(ack: F) -> Result<PublishAck, StreamStoreError>
 where
     F: IntoFuture<Output = Result<PublishAck, context::PublishError>>,
@@ -538,33 +460,6 @@ fn build_publish_message(
     }
     if let (0, Some(expected_last_subject_sequence)) = (index, expected_last_subject_sequence) {
         publish = publish.expected_last_subject_sequence(expected_last_subject_sequence);
-    }
-    if index + 1 == event_count {
-        publish = publish.header(NATS_BATCH_COMMIT, "1");
-    }
-    publish
-}
-
-fn build_atomic_publish_message(
-    event: &Event,
-    validated_headers: Vec<(HeaderName, HeaderValue)>,
-    payload: Vec<u8>,
-    precondition: StoreWritePrecondition,
-    batch_id: &str,
-    index: usize,
-    event_count: usize,
-) -> PublishMessage {
-    let mut publish = PublishMessage::build()
-        .payload(payload.into())
-        .message_id(event.id.to_string())
-        .header(TROGON_EVENT_TYPE, event.r#type.as_str())
-        .header(NATS_BATCH_ID, batch_id)
-        .header(NATS_BATCH_SEQUENCE, (index + 1).to_string());
-    for (header_name, header_value) in validated_headers {
-        publish = publish.header(header_name, header_value);
-    }
-    if let (0, StoreWritePrecondition::At(head)) = (index, precondition) {
-        publish = publish.expected_last_sequence(head.get());
     }
     if index + 1 == event_count {
         publish = publish.header(NATS_BATCH_COMMIT, "1");
