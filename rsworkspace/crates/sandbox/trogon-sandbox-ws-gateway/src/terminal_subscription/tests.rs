@@ -1,3 +1,10 @@
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test assertions may fail loudly"
+)]
+
 use super::*;
 use std::time::Duration;
 
