@@ -965,7 +965,7 @@ impl ShellCapture {
             None => {
                 trace.stopping();
                 stop.cancel();
-                settle(&mut events).await
+                settle(&mut events, &trace, stderr_bytes).await
             }
         };
         trace.exited(exit);
@@ -989,10 +989,24 @@ impl ShellCapture {
 }
 
 /// Reads a stopped capture's events to their end, for how its shell ended.
-async fn settle(events: &mut PipelineEvents) -> ShellExit {
+///
+/// Stdout and stderr are read by separate threads, so what the shell printed
+/// to stderr before its payload can still be queued when the end marker is
+/// seen.
+async fn settle(events: &mut PipelineEvents, trace: &CaptureTrace<'_>, mut stderr_bytes: usize) -> ShellExit {
     let mut exit = ShellExit::Unreported;
     while let Some(event) = events.next().await {
         match event {
+            Ok(PipelineEvent::Wrote {
+                stream: PipelineStream::Stderr,
+                bytes,
+                ..
+            }) => {
+                if stderr_bytes == 0 && !bytes.is_empty() {
+                    trace.first_output(PipelineStream::Stderr, bytes.len());
+                }
+                stderr_bytes += bytes.len();
+            }
             Ok(PipelineEvent::Wrote { .. }) => {}
             Ok(PipelineEvent::Ended { status, .. }) => exit = ShellExit::Ended(status),
             Err(error) => exit = ShellExit::Failed(ProcessFailure::of(&error)),
