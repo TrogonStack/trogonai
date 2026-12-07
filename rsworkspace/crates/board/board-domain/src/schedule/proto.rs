@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 
-use buffa::{EnumValue, MessageField};
+use buffa::{EnumValue, MessageField, MessageName};
 use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, StateSnapshot};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
@@ -606,7 +606,14 @@ impl EventType for ScheduleEvent {
     type Error = ScheduleEventPayloadError;
 
     fn event_type(&self) -> Result<&'static str, Self::Error> {
-        EventType::event_type(&to_proto_event(self))
+        Ok(match self {
+            Self::Created { .. } => v1::Created::FULL_NAME,
+            Self::Started { .. } => v1::Started::FULL_NAME,
+            Self::Delivered { .. } => v1::Delivered::FULL_NAME,
+            Self::Canceled => v1::Canceled::FULL_NAME,
+            Self::VercelCanceled(_) => v1::VercelCanceled::FULL_NAME,
+            Self::AccessRevoked => v1::AccessRevoked::FULL_NAME,
+        })
     }
 }
 
