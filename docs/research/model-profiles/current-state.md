@@ -52,6 +52,7 @@ implements. Behaviour tuned on one model is applied to every model.
 | Capability-driven | `trogonai-harness-images/src/vision_policy.rs`, `trogonai-harness-agent/src/request_shape.rs` | Native images vs the vision tool; effort and fast mode |
 | Tuned on one model, applied to all | `trogonai-harness-agent/src/constants.rs` `TURN_GUIDANCE` and the per-turn notes | Measured on qwen3.6-35b-a3b; see [the audit](./qwen-audit.md) |
 | Dormant | `trogonai-harness-config/src/prompt.rs` `ModelPromptOverlay` | A per-model prompt slot in the stable prefix; only a test fixture implements it |
+| Per agent, not per model | `rsworkspace/wit/definitions.wit`, `TROGONAI_AGENT_DEFINITIONS` | The host serves the system prompt sections and `turn-guidance` by name, read once at startup; no model input |
 
 ## Not present
 
