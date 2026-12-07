@@ -1,10 +1,13 @@
 use super::{Gateway, RpcResult, api, invalid, issues::key, service_error};
 use api::IssueArtifactKind as Wire;
-use board_domain::artifact::{Artifact, ArtifactKind, ArtifactOutcome, ArtifactPatch, ArtifactRequest, NewArtifact};
+use board_domain::artifact::{
+    Artifact, ArtifactKind, ArtifactOutcome, ArtifactOutcomeCase, ArtifactPatch, ArtifactRequest, NewArtifact,
+};
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 
 fn output(a: Artifact) -> api::IssueArtifact {
-    let kind = match a.content.kind {
+    let content = a.content.into_option().unwrap_or_default();
+    let kind = match content.kind {
         ArtifactKind::Generic => api::IssueArtifactKind::Generic,
         ArtifactKind::Link => api::IssueArtifactKind::Link,
         ArtifactKind::Plan => api::IssueArtifactKind::Plan,
@@ -27,8 +30,8 @@ fn output(a: Artifact) -> api::IssueArtifact {
         issue_id: a.issue_id,
         revision: a.revision,
         kind: kind.into(),
-        name: a.content.name,
-        body: a.content.body,
+        name: content.name,
+        body: content.body,
         creator: a.creator,
         updated_by: a.updated_by,
         created_at_ms: a.created_at_ms,
@@ -53,13 +56,13 @@ fn with_uploads(request: ArtifactRequest, files: Vec<api::IssueFormUpload>) -> A
     }
 }
 fn saved(outcome: ArtifactOutcome) -> RpcResult<api::IssueArtifact> {
-    match outcome {
-        ArtifactOutcome::Saved(a) => Ok(output(*a)),
-        _ => Err(ConnectError::new(
+    let Some(ArtifactOutcomeCase::Saved(artifact)) = outcome.outcome else {
+        return Err(ConnectError::new(
             ErrorCode::Internal,
             "artifact write returned an unexpected result",
-        )),
-    }
+        ));
+    };
+    Ok(output(*artifact))
 }
 
 impl Gateway {
@@ -141,18 +144,15 @@ impl Gateway {
         let outcome =
             Box::pin(self.artifact_write(&ctx, &p.board_id, &p.issue_id, request, p.idempotency_key.as_deref()))
                 .await?;
-        let ArtifactOutcome::Moved {
-            number, order_token, ..
-        } = outcome
-        else {
+        let Some(ArtifactOutcomeCase::Moved(moved)) = outcome.outcome.as_ref() else {
             return Err(ConnectError::new(
                 ErrorCode::Internal,
                 "unexpected artifact move result",
             ));
         };
         Response::ok(api::MovedIssueArtifact {
-            artifact_number: number,
-            order_token,
+            artifact_number: moved.number,
+            order_token: moved.order_token.clone(),
             ..Default::default()
         })
     }
@@ -177,12 +177,15 @@ impl Gateway {
         Response::ok(api::ArtifactVersionPage {
             versions: items
                 .into_iter()
-                .map(|v| api::ArtifactVersionSummary {
-                    revision: v.revision,
-                    name: v.content.name,
-                    author: v.updated_by,
-                    updated_at_ms: v.updated_at_ms,
-                    ..Default::default()
+                .map(|v| {
+                    let content = v.content.into_option().unwrap_or_default();
+                    api::ArtifactVersionSummary {
+                        revision: v.revision,
+                        name: content.name,
+                        author: v.updated_by,
+                        updated_at_ms: v.updated_at_ms,
+                        ..Default::default()
+                    }
                 })
                 .collect(),
             next_after_revision: next,
@@ -218,12 +221,13 @@ impl Gateway {
         )
         .await
         .map_err(service_error)?;
+        let content = v.content.into_option().unwrap_or_default();
         let mut request = ArtifactRequest::Update {
             number: p.artifact_number,
             expected: Some(p.if_revision),
             patch: ArtifactPatch {
-                name: Some(v.content.name),
-                body: Some(v.content.body),
+                name: Some(content.name),
+                body: Some(content.body),
             },
         };
         let restore_media = if v.media.is_empty() {
@@ -344,15 +348,15 @@ impl Gateway {
                 p.idempotency_key.as_deref(),
             )
             .await?;
-        let ArtifactOutcome::Deleted { number, revision } = result else {
+        let Some(ArtifactOutcomeCase::Deleted(deleted)) = result.outcome.as_ref() else {
             return Err(ConnectError::new(
                 ErrorCode::Internal,
                 "artifact delete returned an unexpected result",
             ));
         };
         Response::ok(api::DeletedIssueArtifact {
-            number,
-            revision,
+            number: deleted.number,
+            revision: deleted.revision,
             ..Default::default()
         })
     }

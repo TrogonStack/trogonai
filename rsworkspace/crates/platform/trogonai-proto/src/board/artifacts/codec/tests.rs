@@ -63,7 +63,7 @@ fn decode(event_type: &str, payload: &[u8]) -> v1::ArtifactEvent {
 fn assert_case(outcome: ArtifactOutcomeCase, public_kind: &str) {
     let event = event(outcome);
 
-    assert_eq!(event.kind(), public_kind);
+    assert_eq!(event.kind().unwrap(), public_kind);
     assert_eq!(
         event.event_type().unwrap(),
         <v1::ArtifactEvent as buffa::MessageName>::FULL_NAME
@@ -100,8 +100,8 @@ fn artifact_outcome_version_tracks_the_accepted_revision() {
     let saved = event(v1::Artifact { ..artifact(2) }.into());
     let deleted = event(v1::DeletedArtifact { number: 4, revision: 5 }.into());
 
-    assert_eq!(saved.outcome.version(), (1, 2));
-    assert_eq!(deleted.outcome.version(), (4, 5));
+    assert_eq!(saved.outcome.version().unwrap(), (1, 2));
+    assert_eq!(deleted.outcome.version().unwrap(), (4, 5));
 }
 
 #[test]
@@ -135,6 +135,41 @@ fn event_codec_rejects_outcome_without_transition() {
         <v1::ArtifactEvent as EventDecode>::decode(EventData::new(
             <v1::ArtifactEvent as buffa::MessageName>::FULL_NAME,
             &event.encode_to_vec()
+        )),
+        Err(ArtifactEventPayloadError::MissingEvent)
+    ));
+}
+
+#[test]
+fn event_codec_rejects_missing_inner_outcome() {
+    let event = v1::ArtifactEvent {
+        outcome: v1::ArtifactOutcome { outcome: None }.into(),
+        ..Default::default()
+    };
+
+    assert!(matches!(
+        EventEncode::encode(&event),
+        Err(ArtifactEventPayloadError::MissingEvent)
+    ));
+    assert!(matches!(
+        event.event_type(),
+        Err(ArtifactEventPayloadError::MissingEvent)
+    ));
+    assert!(matches!(event.kind(), Err(ArtifactEventPayloadError::MissingEvent)));
+    assert!(matches!(
+        event.outcome.as_option().unwrap().kind(),
+        Err(ArtifactEventPayloadError::MissingEvent)
+    ));
+    assert!(matches!(
+        event.outcome.version(),
+        Err(ArtifactEventPayloadError::MissingEvent)
+    ));
+
+    let payload = event.encode_to_vec();
+    assert!(matches!(
+        <v1::ArtifactEvent as EventDecode>::decode(EventData::new(
+            <v1::ArtifactEvent as buffa::MessageName>::FULL_NAME,
+            &payload
         )),
         Err(ArtifactEventPayloadError::MissingEvent)
     ));

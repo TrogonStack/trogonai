@@ -6,7 +6,7 @@ use super::{
 use crate::batch::Append;
 use board_domain::{
     artifact::{
-        ArtifactCommand, ArtifactEvent, ArtifactKind, ArtifactOutcome, ArtifactRequest, Artifacts, NewArtifact,
+        ArtifactCommand, ArtifactEvent, ArtifactKind, ArtifactOutcomeCase, ArtifactRequest, Artifacts, NewArtifact,
     },
     board::Principal,
     task::{TaskCommand, TaskStatus},
@@ -131,11 +131,17 @@ impl Store {
                 let (next, events) = trogon_decider::evaluate_decision(state, &cmd)?;
                 state = next;
                 for event in events.iter() {
-                    let ArtifactOutcome::Saved(artifact) = &event.outcome else {
+                    let Some(ArtifactOutcomeCase::Saved(artifact)) =
+                        event.outcome.as_option().and_then(|outcome| outcome.outcome.as_ref())
+                    else {
                         anyhow::bail!("unexpected artifact outcome");
                     };
                     numbers.push(artifact.number);
-                    batch.push(Append::new(artifact_subject.clone(), event.kind(), event)?);
+                    batch.push(Append::encoded(
+                        artifact_subject.clone(),
+                        event.event_type()?,
+                        EventEncode::encode(event)?,
+                    ));
                 }
             }
             for event in &completion {

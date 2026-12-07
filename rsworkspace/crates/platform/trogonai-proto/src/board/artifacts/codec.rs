@@ -18,8 +18,11 @@ pub enum ArtifactsStateSnapshotPayloadError {
 
 impl v1::ArtifactEvent {
     /// Stable public kind string used by feeds and API projections.
-    pub fn kind(&self) -> &'static str {
-        self.outcome.as_option().map_or("", v1::ArtifactOutcome::kind)
+    pub fn kind(&self) -> Result<&'static str, ArtifactEventPayloadError> {
+        self.outcome
+            .as_option()
+            .ok_or(ArtifactEventPayloadError::MissingEvent)?
+            .kind()
     }
 
     /// An outcome wrapper without a concrete transition is as empty as no wrapper at all.
@@ -32,17 +35,20 @@ impl v1::ArtifactEvent {
 
 impl v1::ArtifactOutcome {
     /// Stable public kind string for the concrete artifact transition.
-    pub fn kind(&self) -> &'static str {
-        self.outcome.as_ref().map_or("", artifact_event_kind)
+    pub fn kind(&self) -> Result<&'static str, ArtifactEventPayloadError> {
+        self.outcome
+            .as_ref()
+            .map(artifact_event_kind)
+            .ok_or(ArtifactEventPayloadError::MissingEvent)
     }
 
     /// Artifact number and revision accepted by this transition.
-    pub fn version(&self) -> (u64, u64) {
+    pub fn version(&self) -> Result<(u64, u64), ArtifactEventPayloadError> {
         match self.outcome.as_ref() {
-            Some(ArtifactOutcomeCase::Saved(artifact)) => (artifact.number, artifact.revision),
-            Some(ArtifactOutcomeCase::Deleted(deleted)) => (deleted.number, deleted.revision),
-            Some(ArtifactOutcomeCase::Moved(moved)) => (moved.number, moved.revision),
-            None => (0, 0),
+            Some(ArtifactOutcomeCase::Saved(artifact)) => Ok((artifact.number, artifact.revision)),
+            Some(ArtifactOutcomeCase::Deleted(deleted)) => Ok((deleted.number, deleted.revision)),
+            Some(ArtifactOutcomeCase::Moved(moved)) => Ok((moved.number, moved.revision)),
+            None => Err(ArtifactEventPayloadError::MissingEvent),
         }
     }
 }

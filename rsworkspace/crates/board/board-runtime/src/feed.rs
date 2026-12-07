@@ -831,11 +831,11 @@ impl Visibility {
                     return Ok(None);
                 };
                 let issue = &issues[0];
-                if !self.filter.matches_issue(event.kind(), issue, &event.actor) {
+                if !self.filter.matches_issue(event.kind()?, issue, &event.actor) {
                     return Ok(None);
                 }
-                let (number, revision) = event.outcome.version();
-                let kind = event.kind().to_owned();
+                let (number, revision) = event.outcome.version()?;
+                let kind = event.kind()?.to_owned();
                 actor = Some(event.actor);
                 FeedPayload::Artifact {
                     issue: event.issue_id,
