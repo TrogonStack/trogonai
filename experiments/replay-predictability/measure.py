@@ -320,6 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     results = {}
+    exact_transitions: Counter = Counter()
     header = f"{'level':<6} {'steps':>7} {'repeat':>7} {'coverage':>9} {'precision':>10} {'saved':>7} {'wrong':>6}"
     print(header)
     print("-" * len(header))
