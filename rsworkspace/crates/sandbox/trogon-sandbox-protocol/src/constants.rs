@@ -149,6 +149,8 @@ exit $found"#;
 /// worker must finish its cleanup, including any wait for the container to
 /// disappear, inside this window or the broker gives up on the reply.
 pub const WORKER_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Time the Docker worker can spend confirming that a sandbox is gone after an uncertain command.
+pub const DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(30);
 /// Allows Celesto's 90-second deletion confirmation plus worker reply overhead.
 pub const CELESTO_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(100);
 /// Wait for ordinary lease deletion, including the broker's cleanup and settlement steps.

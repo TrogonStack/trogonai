@@ -134,6 +134,31 @@ describe('sandbox create', () => {
     });
   });
 
+  it('requests a Docker Sandboxes lease from an OCI image', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'docker-sandboxes-test',
+        provider: 'docker_sandboxes',
+        sandbox_id: 'docker-sandboxes-test',
+        evidence_subject: 'sandbox.evidence.docker-sandboxes-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+
+    const exitCode = await runCli(
+      baseArgv(gateway, ['create', '--image', 'docker.io/library/ubuntu:24.04', '--provider', 'docker_sandboxes', '--json']),
+    );
+
+    expect(exitCode).toBe(0);
+    expect(payload).toMatchObject({
+      provider_pref: ['docker_sandboxes'],
+      tags: { client: 'sandbox-ws-client' },
+      spec: { image: { kind: 'registry', reference: { registry: 'docker.io', repository: 'library/ubuntu', tag: '24.04' } } },
+    });
+  });
+
   it('sends an InstaBox template without OCI registry or tag defaults', async () => {
     let payload: unknown;
     onRequest(gateway, 'sandbox_lease', (frame, socket) => {

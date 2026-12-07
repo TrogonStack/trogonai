@@ -27,6 +27,7 @@ trogon-sandbox-agent37-worker = { workspace = true }
 trogon-sandbox-celesto-worker = { workspace = true }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-daytona-worker = { workspace = true }
+trogon-sandbox-docker-sandboxes-worker = { workspace = true }
 trogon-sandbox-docker-worker = { workspace = true }
 trogon-sandbox-e2b-worker = { workspace = true }
 trogon-sandbox-firecracker-worker = { workspace = true }
