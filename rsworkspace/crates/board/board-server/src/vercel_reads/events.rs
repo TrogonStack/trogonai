@@ -944,13 +944,13 @@ fn label_changes<'a>(
     let set = current
         .iter()
         .filter(|(key, value)| {
-            previous.and_then(|labels| labels.get(*key)) != Some(*value) && (!newest || view["labels"][*key] == **value)
+            previous.and_then(|labels| labels.get(key)) != Some(*value) && (!newest || view["labels"][*key] == **value)
         })
         .collect();
     let unset = previous
         .into_iter()
         .flat_map(|labels| labels.keys())
-        .filter(|key| !current.contains_key(*key))
+        .filter(|key| !current.contains_key(key))
         .collect();
     (set, unset)
 }

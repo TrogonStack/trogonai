@@ -384,7 +384,7 @@ fn content_out(content: &th::Content) -> RpcResult<api::Content> {
                 id: file.id.clone(),
                 name: file.name.clone(),
                 media_type: file.content_type.clone(),
-                size: file.size as u64,
+                size: file.size,
                 ..Default::default()
             })
             .collect(),
@@ -537,7 +537,7 @@ fn task_out(task: &t::Task) -> api::Task {
         state: task.status().as_str().into(),
         attempts: task.attempts(),
         assignee: task.assignee().map(str::to_owned),
-        needs: task.needs().iter().cloned().collect(),
+        needs: task.needs().to_vec(),
         lease: lease.into(),
         reason,
         ..Default::default()

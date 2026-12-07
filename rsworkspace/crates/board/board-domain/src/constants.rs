@@ -1,4 +1,5 @@
 pub const VERCEL_POST_KEY_PREFIX: &str = "board.vercel.post.";
+pub(crate) const DEFAULT_TASK_STATUS: crate::task::TaskStatus = crate::task::TaskStatus { state: None };
 pub(crate) const CONNECTOR_KEY_MAX: usize = 64;
 pub(crate) const EXTERNAL_CHANNEL_MAX: usize = 300;
 

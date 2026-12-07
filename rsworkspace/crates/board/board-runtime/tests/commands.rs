@@ -174,13 +174,12 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
             .collect::<Vec<_>>(),
         ["task.released", "task.ready"]
     );
-    assert_eq!(
+    assert!(
         store
             .thread_state(BOARD, THREAD)
             .await
             .unwrap()
             .task()
-            .is_some_and(|task| task.status().is_ready()),
-        true
+            .is_some_and(|task| task.status().is_ready())
     );
 }

@@ -174,8 +174,6 @@ pub enum TaskCommand {
     },
 }
 
-const DEFAULT_STATUS: TaskStatus = TaskStatus { state: None };
-
 pub trait TaskExt {
     fn start_vercel(start: &VercelTaskStart) -> Result<Self, TaskError>
     where
@@ -266,7 +264,9 @@ impl TaskExt for Task {
     }
 
     fn status(&self) -> &TaskStatus {
-        self.status.as_option().unwrap_or(&DEFAULT_STATUS)
+        self.status
+            .as_option()
+            .unwrap_or(&crate::constants::DEFAULT_TASK_STATUS)
     }
 
     fn queue_state_at(&self, now_ms: u64) -> &'static str {

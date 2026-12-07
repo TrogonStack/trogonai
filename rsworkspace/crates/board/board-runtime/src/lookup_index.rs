@@ -225,7 +225,7 @@ impl Lookups {
                     &self.buckets.messages,
                     format!(
                         "{board}.{}",
-                        component(&event.message().map_or("", |message| message.id.as_str()))
+                        component(event.message().map_or("", |message| message.id.as_str()))
                     ),
                     seq,
                 )

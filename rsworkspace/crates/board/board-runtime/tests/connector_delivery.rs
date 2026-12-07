@@ -3,14 +3,14 @@
 
 use anyhow::Context;
 use futures_util::StreamExt;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use board_domain::{
     board::{
         AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorSyncGrant, Grant, Grantee, Permission,
         Principal,
     },
-    thread::{ActorProfile, ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput, Content, ThreadAction},
+    thread::{ActorProfile, ConnectorActor, ConnectorActorKind, ConnectorOrigin, Content, ThreadAction},
 };
 use board_runtime::{
     Store,
@@ -125,34 +125,31 @@ impl Fixture {
                     from: Some(KEY),
                     id: Some(id),
                     author: "delivery:user:alice",
-                    display: ConnectorActorInput {
+                    display: ConnectorActor {
                         handle: "alice".into(),
-                        kind: ConnectorActorKind::Person,
+                        kind: ConnectorActorKind::Person.into(),
                         profile: ActorProfile {
                             name: "Alice".into(),
                             avatar: None,
                             workflow_repository: None,
                             workflow_repository_id: None,
-                        },
-                    }
-                    .try_into()?,
+                        }
+                        .into(),
+                    },
                     content: Content {
                         markdown: "external root".into(),
                         ..Default::default()
                     },
-                    labels: BTreeMap::new(),
+                    labels: Default::default(),
                     no_sync: false,
-                    origin: Some(
-                        ConnectorOriginInput {
-                            channel: Some("delivery:room".into()),
-                            thread: thread.into(),
-                            message: "external/root".into(),
-                            subthread: subthread.map(str::to_owned),
-                            context: None,
-                        }
-                        .try_into()?,
-                    ),
-                    mentioned: BTreeMap::new(),
+                    origin: Some(ConnectorOrigin {
+                        channel: Some("delivery:room".into()),
+                        thread: thread.into(),
+                        message: "external/root".into(),
+                        subthread: subthread.map(str::to_owned),
+                        context: None,
+                    }),
+                    mentioned: Default::default(),
                     attachments: vec![],
                     links: vec![],
                     reply_to: None,
@@ -177,7 +174,7 @@ impl Fixture {
                         markdown: "native root".into(),
                         ..Default::default()
                     },
-                    labels: BTreeMap::new(),
+                    labels: Default::default(),
                 },
             )
             .await?;
@@ -270,34 +267,31 @@ impl Fixture {
             from: Some(KEY),
             id: Some("recover-reply"),
             author: "delivery:user:alice",
-            display: ConnectorActorInput {
+            display: ConnectorActor {
                 handle: "alice".into(),
-                kind: ConnectorActorKind::Person,
+                kind: ConnectorActorKind::Person.into(),
                 profile: ActorProfile {
                     name: "Alice".into(),
                     avatar: None,
                     workflow_repository: None,
                     workflow_repository_id: None,
-                },
-            }
-            .try_into()?,
+                }
+                .into(),
+            },
             content: Content {
                 markdown: "recoverable external reply".into(),
                 ..Default::default()
             },
-            labels: BTreeMap::new(),
+            labels: Default::default(),
             no_sync: false,
-            origin: Some(
-                ConnectorOriginInput {
-                    channel: Some("delivery:room".into()),
-                    thread: "delivery:room:root".into(),
-                    message: "external/pending".into(),
-                    subthread: None,
-                    context: None,
-                }
-                .try_into()?,
-            ),
-            mentioned: BTreeMap::new(),
+            origin: Some(ConnectorOrigin {
+                channel: Some("delivery:room".into()),
+                thread: "delivery:room:root".into(),
+                message: "external/pending".into(),
+                subthread: None,
+                context: None,
+            }),
+            mentioned: Default::default(),
             attachments: vec![],
             links: vec![],
             reply_to: None,
@@ -407,7 +401,7 @@ async fn pending_connector_reply_requires_current_authority_and_recovers_with_it
                     markdown: "ordinary helper must not finish a connector command".into(),
                     ..Default::default()
                 },
-                labels: BTreeMap::new(),
+                labels: Default::default(),
                 no_sync: None,
                 reply_to: None,
                 after: None,
@@ -677,7 +671,7 @@ async fn ordinary_pending_reply_recovery_preserves_the_native_message_claim_prot
             markdown: "recoverable native reply".into(),
             ..Default::default()
         },
-        labels: BTreeMap::new(),
+        labels: Default::default(),
         no_sync: None,
         reply_to: None,
         after: None,
@@ -998,7 +992,12 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
             .read_thread(BOARD, &fixture.connector, &root)
             .await?
             .connector_delivery
-            .failures(owner, &root)
+            .failures(
+                &trogonai_proto::board::v1::PrincipalId {
+                    value: owner.as_str().to_owned(),
+                },
+                &root,
+            )
             .values()
             .next()
             .map(String::as_str),
@@ -1023,7 +1022,12 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
             .read_thread(BOARD, &fixture.connector, &root)
             .await?
             .connector_delivery
-            .failures(owner, &root)
+            .failures(
+                &trogonai_proto::board::v1::PrincipalId {
+                    value: owner.as_str().to_owned(),
+                },
+                &root,
+            )
             .is_empty()
     );
     fixture
@@ -1062,7 +1066,12 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
             .read_thread(BOARD, &fixture.connector, &root)
             .await?
             .connector_delivery
-            .failures(owner, &root)
+            .failures(
+                &trogonai_proto::board::v1::PrincipalId {
+                    value: owner.as_str().to_owned(),
+                },
+                &root,
+            )
             .is_empty()
     );
     let another = fixture.native().await?;
@@ -1102,7 +1111,12 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
             .read_thread(BOARD, &fixture.connector, &another)
             .await?
             .connector_delivery
-            .failures(owner, &another)
+            .failures(
+                &trogonai_proto::board::v1::PrincipalId {
+                    value: owner.as_str().to_owned(),
+                },
+                &another,
+            )
             .values()
             .next()
             .map(String::as_str),
@@ -1129,7 +1143,7 @@ async fn retained_helper_views_keep_deleted_copy_locations_without_reviving_impo
                     markdown: "native reply".into(),
                     ..Default::default()
                 },
-                labels: BTreeMap::new(),
+                labels: Default::default(),
                 no_sync: None,
                 reply_to: None,
                 after: None,
@@ -1218,8 +1232,8 @@ async fn retained_helper_views_keep_deleted_copy_locations_without_reviving_impo
             .is_err()
     );
     let tombstones = reopened.read_thread(BOARD, &fixture.manager, &root).await?;
-    assert!(tombstones.messages[&root].is_deleted());
-    assert!(tombstones.messages[&reply].is_deleted());
+    assert!(tombstones.message(&root).unwrap().is_deleted());
+    assert!(tombstones.message(&reply).unwrap().is_deleted());
     fixture
         .store
         .mutate_board(

@@ -57,7 +57,7 @@ impl EventEncode for LedgerEvent {
     }
 }
 impl EventDecode for LedgerEvent {
-    type Error = board_domain::thread::EventDecodeError;
+    type Error = IssueEventDecodeError;
     fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
         if stored.event_type == "issue.deleted" {
             return Ok(EventDecodeOutcome::Decoded(Self::Deleted(serde_json::from_slice(
@@ -93,6 +93,14 @@ impl EventDecode for LedgerEvent {
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum IssueEventDecodeError {
+    #[error("stored event type and payload differ")]
+    TypeMismatch,
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::Infallible,
@@ -170,7 +178,7 @@ impl EventEncode for IssueEvent {
     }
 }
 impl EventDecode for IssueEvent {
-    type Error = board_domain::thread::EventDecodeError;
+    type Error = IssueEventDecodeError;
     fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
         if !matches!(
             stored.event_type,

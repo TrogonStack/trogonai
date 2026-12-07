@@ -57,6 +57,13 @@ mod constants;
 mod wire;
 use constants::MOUNT;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
 fn attachment_view(attachment: &Attachment) -> Value {
     json!({
         "id": attachment.id,
@@ -66,10 +73,24 @@ fn attachment_view(attachment: &Attachment) -> Value {
     })
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
 fn connector_link_file_view(file: &ConnectorLinkFile) -> Value {
     json!({"name": file.name, "url": file.url})
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
 fn connector_link_snapshot_view(snapshot: &ConnectorLinkSnapshot) -> Value {
     json!({
         "author": snapshot.author,
@@ -79,6 +100,13 @@ fn connector_link_snapshot_view(snapshot: &ConnectorLinkSnapshot) -> Value {
     })
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
 fn connector_link_view(link: &ConnectorLink) -> Value {
     json!({
         "url": link.url,
@@ -909,6 +937,13 @@ fn message_view(
     view
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
 fn labels_json(labels: Option<&trogonai_proto::board::threads::v1::Labels>) -> Value {
     labels.map_or_else(
         || json!({}),
@@ -924,6 +959,13 @@ fn labels_json(labels: Option<&trogonai_proto::board::threads::v1::Labels>) -> V
     )
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Compatibility views preserve the pre-migration wire shape."
+    )
+)]
 fn connector_origin_json(origin: &trogonai_proto::board::threads::v1::ConnectorOrigin) -> Value {
     json!({
         "channel": origin.channel,

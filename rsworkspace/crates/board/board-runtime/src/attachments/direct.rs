@@ -165,14 +165,13 @@ impl Store {
     }
 
     pub async fn attachment_upload_limit(&self, board: &str, id: &str, key: &str, content_type: &str) -> Result<usize> {
-        Ok(self
-            .pending_upload(board, id, key, content_type)
+        self.pending_upload(board, id, key, content_type)
             .await?
             .0
             .attachment
             .size
             .try_into()
-            .map_err(|_| anyhow::anyhow!("attachment size is outside the supported range"))?)
+            .map_err(|_| anyhow::anyhow!("attachment size is outside the supported range"))
     }
 
     pub async fn upload_attachment_payload(
@@ -185,7 +184,7 @@ impl Store {
     ) -> Result<()> {
         let (mut ticket, revision) = self.pending_upload(board, id, key, content_type).await?;
         let size = file.metadata().await?.len();
-        ensure!(size <= ticket.attachment.size as u64, AttachmentError::TooLarge);
+        ensure!(size <= ticket.attachment.size, AttachmentError::TooLarge);
         file.rewind().await?;
 
         let store = self.attachment_blobs().await?;

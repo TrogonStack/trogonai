@@ -684,7 +684,7 @@ async fn an_existing_authorized_import_retains_its_recorded_channel() -> anyhow:
     Ok(())
 }
 
-use board_domain::thread::{ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput};
+use board_domain::thread::{ConnectorActor, ConnectorActorKind, ConnectorOrigin};
 use board_runtime::{
     connector_change::{ConnectorChangeInput, ConnectorMutationInput, ConnectorTargetInput},
     connector_import::ConnectorPostInput,
@@ -730,18 +730,17 @@ impl Fixture {
     }
 
     fn generic_post<'a>(&'a self, thread: Option<&str>, id: Option<&'a str>) -> ConnectorPostInput<'a> {
-        let profile = ConnectorActorInput {
+        let profile = ConnectorActor {
             handle: "provider".into(),
-            kind: ConnectorActorKind::Person,
+            kind: ConnectorActorKind::Person.into(),
             profile: ActorProfile {
                 name: "Generic provider author".into(),
                 avatar: None,
                 workflow_repository: None,
                 workflow_repository_id: None,
-            },
-        }
-        .try_into()
-        .unwrap();
+            }
+            .into(),
+        };
         ConnectorPostInput {
             channel: &self.channel,
             key: KEY,
@@ -753,20 +752,16 @@ impl Fixture {
                 markdown: "Generic source intake".into(),
                 ..Default::default()
             },
-            labels: BTreeMap::new(),
+            labels: Default::default(),
             no_sync: true,
-            origin: thread.map(|thread| {
-                ConnectorOriginInput {
-                    channel: None,
-                    thread: thread.into(),
-                    message: "opaque-message/1".into(),
-                    subthread: None,
-                    context: None,
-                }
-                .try_into()
-                .unwrap()
+            origin: thread.map(|thread| ConnectorOrigin {
+                channel: None,
+                thread: thread.into(),
+                message: "opaque-message/1".into(),
+                subthread: None,
+                context: None,
             }),
-            mentioned: BTreeMap::new(),
+            mentioned: Default::default(),
             attachments: vec![],
             links: vec![],
             reply_to: None,
@@ -950,8 +945,8 @@ async fn generic_intake_keeps_null_callback_origins_and_refuses_settled_continua
         )
         .await?;
     let state = fixture.store.thread_state(BOARD, &callback.thread_id).await?;
-    assert!(state.root().unwrap().sync_import.as_ref().unwrap().origin.is_none());
-    assert!(state.root().unwrap().sync_import.as_ref().unwrap().from.is_none());
+    assert!(state.root().unwrap().sync_import.as_option().unwrap().origin.is_unset());
+    assert!(state.root().unwrap().sync_import.as_option().unwrap().from.is_unset());
     fixture
         .store
         .pull_watchers()
@@ -1036,16 +1031,13 @@ async fn generic_intake_materializes_a_first_root_and_reply_on_one_current_lease
         )
         .await?;
     let mut reply = fixture.generic_post(Some(thread), Some("first-reply"));
-    reply.origin = Some(
-        ConnectorOriginInput {
-            channel: None,
-            thread: thread.into(),
-            message: "opaque-message/2".into(),
-            subthread: None,
-            context: None,
-        }
-        .try_into()?,
-    );
+    reply.origin = Some(ConnectorOrigin {
+        channel: None,
+        thread: thread.into(),
+        message: "opaque-message/2".into(),
+        subthread: None,
+        context: None,
+    });
     let reply = fixture
         .store
         .import_admitted_connector_reply(BOARD, &fixture.connector, &intake, &root.thread_id, reply)
@@ -1106,16 +1098,13 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
             .is_err()
     );
     forged = fixture.generic_post(Some(thread), Some("forged-channel"));
-    forged.origin = Some(
-        ConnectorOriginInput {
-            channel: Some("support:another-source".into()),
-            thread: thread.into(),
-            message: "message".into(),
-            subthread: None,
-            context: None,
-        }
-        .try_into()?,
-    );
+    forged.origin = Some(ConnectorOrigin {
+        channel: Some("support:another-source".into()),
+        thread: thread.into(),
+        message: "message".into(),
+        subthread: None,
+        context: None,
+    });
     assert!(
         fixture
             .store
@@ -1147,9 +1136,17 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
     let state = fixture.store.thread_state(BOARD, &root.thread_id).await?;
     let message = state.root().unwrap();
     assert_eq!(message.author, "connector+support:user:callback-author");
-    assert!(message.sync_import.as_ref().unwrap().origin.is_none());
+    assert!(message.sync_import.as_option().unwrap().origin.is_unset());
     assert_eq!(
-        message.sync_import.as_ref().unwrap().from.as_ref().unwrap().as_str(),
+        message
+            .sync_import
+            .as_option()
+            .unwrap()
+            .from
+            .as_option()
+            .unwrap()
+            .value
+            .as_str(),
         KEY
     );
     let mutation = ConnectorChangeInput {
@@ -1220,16 +1217,18 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
         .await?;
     let state = fixture.store.thread_state(BOARD, &native.thread_id).await?;
     assert_eq!(
-        state.messages[&reply.message_id].author,
+        state.message(&reply.message_id).unwrap().author,
         "connector+support:user:reply-author"
     );
     assert!(
-        state.messages[&reply.message_id]
+        state
+            .message(&reply.message_id)
+            .unwrap()
             .sync_import
-            .as_ref()
+            .as_option()
             .unwrap()
             .origin
-            .is_none()
+            .is_unset()
     );
     fixture
         .store

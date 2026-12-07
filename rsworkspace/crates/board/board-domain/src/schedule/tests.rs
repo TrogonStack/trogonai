@@ -163,7 +163,7 @@ fn state_snapshot_preserves_recurrence_content_and_authorization_fields() {
         markdown: "ship it".into(),
         blocks: vec![Block {
             schema: "example".into(),
-            data: serde_json::json!({"count": 1, "ok": true}),
+            data_json: serde_json::json!({"count": 1, "ok": true}).to_string(),
         }],
         attachments: vec![Attachment {
             id: "att-1".into(),
