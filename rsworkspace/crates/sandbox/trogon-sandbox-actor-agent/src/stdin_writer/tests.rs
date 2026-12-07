@@ -2,6 +2,7 @@ use std::error::Error;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
+use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
@@ -87,9 +88,21 @@ async fn a_write_to_a_dead_process_is_reported_failed() -> Result<(), Box<dyn Er
     let (_finished_tx, finished) = oneshot::channel();
     let writer = tokio::spawn(run_stdin_writer(input, receiver, finished));
 
-    let (dead, dead_ack) = op(b"x", StdinEof::Keep, PHASE_QUEUED)?;
-    ops.send(dead).await?;
-    assert!(!dead_ack.await?);
+    // `wait` returning does not mean every copy of the pipe's read end is closed: a sibling test forking at that
+    // moment holds one until its own exec, and a write into that still-open pipe succeeds. Keep writing until
+    // the pipe is really broken; the first failed write must be reported as failed and stops the writer.
+    let reported_failed = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (dead, dead_ack) = op(b"x", StdinEof::Keep, PHASE_QUEUED)?;
+            ops.send(dead).await?;
+            if !dead_ack.await? {
+                return Ok::<_, Box<dyn Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    reported_failed?;
     writer.await?;
     Ok(())
 }
