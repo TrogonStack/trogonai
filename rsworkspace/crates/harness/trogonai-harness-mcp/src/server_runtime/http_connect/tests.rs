@@ -204,6 +204,39 @@ fn a_server_with_nothing_at_the_address_is_started_again_as_an_older_client() {
 }
 
 #[test]
+fn a_python_sdk_server_refusing_discovery_is_started_again_as_an_older_client() {
+    // The Python MCP SDK (and FastMCP on top of it) refuses an unknown,
+    // session-less request with a 400 whose id is the string "server-error".
+    let refusal = ScriptedReply::new(400).header("content-type", "application/json").body(
+        br#"{"jsonrpc":"2.0","id":"server-error","error":{"code":-32600,"message":"Bad Request: Missing session ID"}}"#,
+    );
+    let harness = Harness::scripted(
+        ScriptedTransport::new()
+            .answering(refusal)
+            .answering(answered(LEGACY_HANDSHAKE))
+            .answering(ScriptedReply::new(202))
+            .answering(answered(LEGACY_CATALOG)),
+    );
+    let published = harness.publication();
+    let lifecycle = harness.lifecycle();
+    let mut server = remote();
+    let mut claimed = HashSet::new();
+
+    block_on(connect_server_http(
+        &mut server,
+        &mut claimed,
+        harness.handshake(&published, &lifecycle),
+        &NeverFinished,
+    ))
+    .expect("the older handshake is answered");
+
+    assert_eq!(server.state, ServerState::Ready);
+    assert_eq!(server.connection.negotiated_protocol_version, "2025-11-25");
+    assert!(matches!(server.connection.transport, ServerTransport::LegacyHttp(_),));
+    assert_eq!(claimed.len(), 1);
+}
+
+#[test]
 fn a_server_that_offers_nothing_trogonai_speaks_is_a_failed_server() {
     let harness = Harness::scripted(ScriptedTransport::new().answering(answered(&described("\"1999-01-01\""))));
     let published = harness.publication();
