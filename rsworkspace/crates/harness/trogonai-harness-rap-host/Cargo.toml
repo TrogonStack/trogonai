@@ -57,3 +57,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+expect_used = "deny"
+panic = "deny"
+unwrap_used = "deny"

@@ -90,7 +90,8 @@ impl Observations {
             .borrow()
             .journal
             .events_after(None)
-            .expect("retained zero cursor")
+            // Replaying from the start never names a cursor ahead of the journal.
+            .unwrap_or_default()
             .last()
             .map_or(EventSequence::default(), |event| event.seq)
     }
@@ -158,7 +159,8 @@ impl SessionObserver for Observations {
             if state.failed {
                 return;
             }
-            let held = state.journal.events_after(None).expect("retained zero cursor");
+            // Replaying from the start never names a cursor ahead of the journal.
+            let held = state.journal.events_after(None).unwrap_or_default();
             let sequence = held.last().map_or(0, |last| last.seq.get()).checked_add(1);
             if session_id == &self.id
                 && held.len() < MAX_EVENTS

@@ -62,6 +62,10 @@ impl Guest for Component {
                     .to_owned(),
             )),
             "fail" => Err(HandlerError::Failed("reference failure".to_owned())),
+            #[expect(
+                clippy::panic,
+                reason = "the reference hook traps on purpose so tests can observe a guest trap"
+            )]
             "trap" => panic!("reference trap"),
             "invalid" => Ok(PreToolUseAction::Rewrite("[]".to_owned())),
             "block" => Ok(PreToolUseAction::Block("reference block".to_owned())),
@@ -76,9 +80,12 @@ impl Guest for Component {
                     .ok_or_else(|| HandlerError::Failed("object required".to_owned()))?
                     .entry("stages")
                     .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-                stages.as_array_mut().unwrap().push(serde_json::Value::String(
-                    if cfg!(feature = "second") { "second" } else { "first" }.to_owned(),
-                ));
+                stages
+                    .as_array_mut()
+                    .ok_or_else(|| HandlerError::Failed("stages must be an array".to_owned()))?
+                    .push(serde_json::Value::String(
+                        if cfg!(feature = "second") { "second" } else { "first" }.to_owned(),
+                    ));
                 Ok(PreToolUseAction::Rewrite(args.to_string()))
             }
         }

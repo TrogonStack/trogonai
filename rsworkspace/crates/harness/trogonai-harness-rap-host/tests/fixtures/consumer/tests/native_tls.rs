@@ -1,6 +1,7 @@
 //! External consumer of the native host-admitted TLS-root seam.
 //! Constructor support and matched wire verification are separate contracts.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

@@ -406,6 +406,10 @@ impl TaskContract {
     /// Timeouts are written in whole seconds, the unit a document states them
     /// in.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "the document holds only strings, string lists and integers, which serde_json always serializes"
+    )]
     pub fn to_json(&self) -> String {
         let document = ContractDocument {
             id: self.id.as_str(),

@@ -80,6 +80,7 @@ impl LocalKey {
 
     /// The key as a directory name.
     #[must_use]
+    #[expect(clippy::expect_used, reason = "a hex digest is a single safe name")]
     pub fn leaf(&self) -> LeafName {
         LeafName::new(self.0.clone()).expect("a hex digest is a single safe name")
     }

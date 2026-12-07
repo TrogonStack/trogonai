@@ -26,6 +26,13 @@ pub enum WorkspaceRootError {
 pub struct WorkspaceRoot(PathBuf);
 
 impl WorkspaceRoot {
+    /// The root every path is inside, used when resolving a directory that is not
+    /// there and so has no workspace of its own to be bounded by.
+    #[must_use]
+    pub fn filesystem_root() -> Self {
+        Self::new(Path::new("/")).expect("the filesystem root is absolute")
+    }
+
     /// Validates and normalizes a root.
     ///
     /// Normalization keeps equivalent workspace roots under one identity.

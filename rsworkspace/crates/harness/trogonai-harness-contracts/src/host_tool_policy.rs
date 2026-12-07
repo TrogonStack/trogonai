@@ -27,7 +27,8 @@ impl ToolConcurrencyCapacity {
 
 impl Default for ToolConcurrencyCapacity {
     fn default() -> Self {
-        Self(std::num::NonZeroUsize::new(8).expect("nonzero default capacity"))
+        // Eight active calls.
+        Self(std::num::NonZeroUsize::MIN.saturating_add(7))
     }
 }
 

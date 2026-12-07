@@ -1,5 +1,6 @@
 //! Real native HTTPS dispatch composed with fenced callback intake and native storage.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
