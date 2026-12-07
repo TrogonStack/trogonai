@@ -6,11 +6,13 @@ use board_domain::{
     task::{ReadyCandidate, Task, TaskCommand, TaskError, TaskStatusCase, claim_candidates},
     thread::{Labels, ThreadEvent},
 };
+use buffa::Message;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogonai_proto::board::threads::{ConversationActionCase, TaskEventCase, ThreadChangeCase};
+use trogonai_proto::issues::v1;
 
 use super::{
     Candidate, ClaimNext, TaskQueue, channel_key, clock_ms,
@@ -228,7 +230,9 @@ impl TaskQueue<'_> {
                         .as_str();
                     let owner = raw.headers.get("Trogon-Header-board").map_or(home, |v| v.as_str());
                     if kind == "issue.deletion_fence" {
-                        let deleted: crate::issues::deletion::DeletedThread = serde_json::from_slice(&raw.payload)?;
+                        let deleted = crate::issues::proto::deleted_thread_from_proto(
+                            &v1::IssueLocation::decode_from_slice(&raw.payload)?,
+                        )?;
                         if !react && deleted.board == board {
                             self.forget_deleted_issue(board, deleted.channel.as_str(), id, raw.sequence)
                                 .await?;

@@ -16,7 +16,10 @@ impl Store {
                 "tenant.issue_duplicates.v2",
                 |mut graph: DuplicateProjection, board, record| {
                     if record.event_type == "issue.transferred_out" {
-                        if let super::transfers::TransferEvent::Departed(t) = serde_json::from_slice(record.payload)? {
+                        if let Some(event) = LedgerEvent::decode(record)?.into_decoded()
+                            && let Some(super::transfers::TransferEvent::Departed(t)) =
+                                super::proto::decode_transfer(&event)?
+                        {
                             let prior = format!("{}/{}", t.receipt.source.board, t.receipt.source.id);
                             let next = format!("{}/{}", t.receipt.destination.board, t.receipt.destination.id);
                             for endpoint in graph.links.values_mut().chain(graph.aliases.values_mut()) {
@@ -30,7 +33,9 @@ impl Store {
                             graph.aliases.remove(&next);
                             graph.aliases.insert(prior, next);
                         }
-                    } else if let Some(event) = IssueEvent::decode(record)?.into_decoded() {
+                    } else if let Some(event) = LedgerEvent::decode(record)?.into_decoded()
+                        && let Some(event) = super::proto::decode_issue(&event)?
+                    {
                         let issue = IssueRef {
                             board,
                             id: &event.issue.id,
@@ -151,13 +156,14 @@ impl Store {
                 self.validate_duplicate_cycle(head, board, &source.id, canonical)
                     .await?;
             }
+            let ledger = event.ledger_event().map_err(IssueError::from)?;
             if self
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    event.kind(),
+                    ledger.event_type()?,
                     &cmd.caller.actor(),
-                    event.encode()?,
+                    ledger.encode()?,
                 )
                 .await?
             {

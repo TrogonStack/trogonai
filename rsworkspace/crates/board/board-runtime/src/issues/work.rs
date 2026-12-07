@@ -195,13 +195,14 @@ impl Store {
             };
             let status = (request.kind == WorkKind::Review).then_some(IssueStatus::InReview);
             let event = write_event(issue, status, &caller.actor(), link)?;
+            let ledger = event.ledger_event().map_err(IssueError::from)?;
             if self
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    event.kind(),
+                    ledger.event_type()?,
                     &event.actor,
-                    event.encode()?,
+                    ledger.encode()?,
                 )
                 .await?
             {
@@ -325,13 +326,14 @@ impl Store {
                 None
             };
             let event = write_event(issue, status, &resolver, link)?;
+            let ledger = event.ledger_event().map_err(IssueError::from)?;
             if self
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    event.kind(),
+                    ledger.event_type()?,
                     &event.actor,
-                    event.encode()?,
+                    ledger.encode()?,
                 )
                 .await?
             {

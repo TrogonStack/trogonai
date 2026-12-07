@@ -1,18 +1,20 @@
 use super::*;
 use crate::batch::Append;
 use board_domain::board::Principal;
+use buffa::Message;
+use trogonai_proto::issues::v1;
 
 pub(crate) fn is_issue_fence(kind: &str) -> bool {
     matches!(kind, "issue.transfer_fence" | "issue.deletion_fence")
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub(crate) struct DeletedThread {
-    pub board: String,
-    pub channel: ChannelPath,
+    pub(crate) board: String,
+    pub(crate) channel: ChannelPath,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct DeletedIssue {
     pub id: String,
     pub number: u64,
@@ -25,7 +27,7 @@ pub struct DeletedIssue {
 
 pub(crate) async fn deleted(stream: &async_nats::jetstream::stream::Stream, home: &str, id: &str) -> Result<bool> {
     Ok(
-        last::<DeletedIssue>(stream, format!("trogonai.board.v1.events.{home}.issue_deleted.{id}"))
+        last_proto::<v1::DeletedIssue>(stream, format!("trogonai.board.v1.events.{home}.issue_deleted.{id}"))
             .await?
             .is_some(),
     )
@@ -89,29 +91,35 @@ impl Store {
                 deleted_at_ms: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?,
             };
             let batch = [
-                Append::new(
+                Append::encoded(
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
                     "issue.deleted",
-                    &record,
-                )?,
-                Append::new(
+                    EventEncode::encode(&record.ledger_event())?,
+                ),
+                Append::encoded(
                     format!("trogonai.board.v1.events.{home}.issue_deleted.{}", issue.id),
                     "issue.deleted",
-                    &record,
-                )?,
-                Append::new(
+                    record.encode_proto(),
+                ),
+                Append::encoded(
                     format!("trogonai.board.v1.events.{home}.thread.{}", issue.id),
                     "issue.deletion_fence",
-                    &DeletedThread {
+                    DeletedThread {
                         board: board.into(),
                         channel: issue.data.channel.clone(),
-                    },
-                )?,
-                Append::new(
+                    }
+                    .encode_proto(),
+                ),
+                Append::encoded(
                     format!("trogonai.board.v1.events.{home}.artifacts.artifacts-{}", issue.id),
                     "issue.deletion_fence",
-                    &issue.id,
-                )?,
+                    v1::IssueLocation {
+                        board: home.clone(),
+                        id: issue.id.clone(),
+                        number: issue.number,
+                    }
+                    .encode_to_vec(),
+                ),
             ];
             if self.append_batch_at(head, &record.actor, &batch).await? {
                 return Ok(record);

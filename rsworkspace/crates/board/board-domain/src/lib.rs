@@ -18,6 +18,7 @@ pub mod thread;
 pub mod watcher;
 
 mod assignments;
+pub use assignments::Assignments;
 mod board_error;
 mod channel_path;
 mod channel_pattern;

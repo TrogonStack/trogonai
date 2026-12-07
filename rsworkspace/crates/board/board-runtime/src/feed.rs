@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::{TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE};
 
-use crate::{Store, access::WORKFLOW_REPOSITORY_HEADER, board_id, thread_id};
+use crate::{Store, access::WORKFLOW_REPOSITORY_HEADER, board_id, issues::LedgerEvent, thread_id};
 
 pub use crate::cursor::Cursor;
 
@@ -979,7 +979,12 @@ impl Visibility {
                 if origin != self.board {
                     return Ok(None);
                 }
-                let t: crate::issues::transfers::TransferEvent = serde_json::from_slice(&message.payload)?;
+                let event = LedgerEvent::decode(input)?
+                    .into_decoded()
+                    .context("unrecognized issue transfer event")?;
+                let t = crate::issues::proto::decode_transfer(&event)
+                    .context("unrecognized issue transfer event")?
+                    .context("unrecognized issue transfer event")?;
                 let (t, coordinate) = match &t {
                     crate::issues::transfers::TransferEvent::Suggestion(_) => return Ok(None),
                     crate::issues::transfers::TransferEvent::Departed(t) => {
@@ -1065,7 +1070,12 @@ impl Visibility {
                 {
                     return Ok(None);
                 }
-                let catalog: crate::issues::catalog::CatalogEvent = serde_json::from_slice(&message.payload)?;
+                let event = LedgerEvent::decode(input)?
+                    .into_decoded()
+                    .context("unrecognized issue metadata event")?;
+                let catalog = crate::issues::proto::decode_catalog(&event)
+                    .context("unrecognized issue metadata event")?
+                    .context("unrecognized issue metadata event")?;
                 FeedPayload::IssueMetadata {
                     id: catalog.id,
                     revision: catalog.revision,
@@ -1073,8 +1083,11 @@ impl Visibility {
             }
             "issue" => {
                 ensure!(id == "issues", "issue journal subject mismatch");
-                let event = crate::issues::IssueEvent::decode(input)?
+                let event = LedgerEvent::decode(input)?
                     .into_decoded()
+                    .context("unrecognized issue event")?;
+                let event = crate::issues::proto::decode_issue(&event)
+                    .context("unrecognized issue event")?
                     .context("unrecognized issue event")?;
                 if let Some(entry) = self.duplicate_relationship(&event, origin, caller, remote).await? {
                     actor = Some(event.actor.clone());

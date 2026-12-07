@@ -140,22 +140,22 @@ impl Suggestion {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct SuggestionEvent {
-    suggestion: Suggestion,
-    receipt: Option<Receipt>,
+    pub(super) suggestion: Suggestion,
+    pub(super) receipt: Option<Receipt>,
 }
 
-type ActorReceipts = BTreeMap<String, BTreeMap<String, (Receipt, Suggestion)>>;
+pub(super) type ActorReceipts = BTreeMap<String, BTreeMap<String, (Receipt, Suggestion)>>;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Suggestions {
-    by_issue: BTreeMap<String, BTreeMap<String, Suggestion>>,
-    receipts: BTreeMap<String, ActorReceipts>,
+    pub(super) by_issue: BTreeMap<String, BTreeMap<String, Suggestion>>,
+    pub(super) receipts: BTreeMap<String, ActorReceipts>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct TransferredSuggestion {
-    item: Suggestion,
-    retry: Option<(String, Receipt)>,
+    pub(super) item: Suggestion,
+    pub(super) retry: Option<(String, Receipt)>,
 }
 
 impl TransferredSuggestion {
@@ -519,15 +519,16 @@ impl Store {
             };
             let event = if let Some(mut event) = update {
                 event.approval = Some(Box::new(transition));
-                LedgerEvent::Issue(event)
+                event.ledger_event().map_err(IssueError::from)?
             } else {
-                LedgerEvent::Suggestion(Box::new(transition))
+                transition.ledger_event()
             };
+            let kind = event.event_type()?;
             if self
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    event.event_type()?,
+                    kind,
                     &actor,
                     event.encode()?,
                 )

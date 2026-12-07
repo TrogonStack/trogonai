@@ -88,13 +88,14 @@ impl Store {
                 ensure!(source.is_open(), ClosedSource);
             }
             self.validate_tenant_assignment(head, &cmd.request, &book).await?;
+            let ledger = event.ledger_event().map_err(IssueError::from)?;
             if self
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    event.kind(),
+                    ledger.event_type()?,
                     &event.actor,
-                    event.encode()?,
+                    ledger.encode()?,
                 )
                 .await?
             {

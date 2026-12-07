@@ -120,7 +120,7 @@ impl Decider for Edit {
             event.migrate_issue(&mut next, current)?;
             catalog.validate_issue(&next.data, Some(&existing.data))?;
         }
-        Ok(Decision::event(LedgerEvent::Catalog(event)))
+        Ok(Decision::event(event.ledger_event()))
     }
 }
 
@@ -211,9 +211,9 @@ impl Store {
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
             .execute()
             .await?;
-        let LedgerEvent::Catalog(event) = out.events.first() else {
+        let Some(event) = super::proto::decode_catalog(out.events.first())? else {
             unreachable!("catalog command emitted issue event")
         };
-        Ok(event.clone())
+        Ok(event)
     }
 }

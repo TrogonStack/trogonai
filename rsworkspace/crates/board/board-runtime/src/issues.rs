@@ -5,6 +5,7 @@ pub mod cloning;
 pub mod deletion;
 mod duplicates;
 pub mod forms;
+pub(crate) mod proto;
 mod shared;
 mod status_history;
 pub mod suggestions;
@@ -23,92 +24,15 @@ use board_domain::{
     issue::{Issue, IssueChange, IssueError, IssueStatus, NewIssue},
     thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
 };
-#[derive(Debug, Clone)]
-pub(crate) enum LedgerEvent {
-    Deleted(deletion::DeletedIssue),
-    Transfer(Box<transfers::TransferEvent>),
-    Suggestion(Box<suggestions::SuggestionEvent>),
-    Issue(Box<IssueEvent>),
-    Catalog(catalog::CatalogEvent),
-}
-impl trogon_decider_runtime::EventIdentity for LedgerEvent {}
-impl EventType for LedgerEvent {
-    type Error = std::convert::Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        match self {
-            Self::Deleted(_) => Ok("issue.deleted"),
-            Self::Issue(issue) => issue.event_type(),
-            Self::Transfer(e) => Ok(e.kind()),
-            Self::Suggestion(_) => Ok("issue.suggestion_changed"),
-            Self::Catalog(_) => Ok("issue.metadata_changed"),
-        }
-    }
-}
-impl EventEncode for LedgerEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        match self {
-            Self::Deleted(e) => serde_json::to_vec(e),
-            Self::Issue(e) => e.encode(),
-            Self::Transfer(e) => serde_json::to_vec(e),
-            Self::Suggestion(e) => serde_json::to_vec(e),
-            Self::Catalog(e) => serde_json::to_vec(e),
-        }
-    }
-}
-impl EventDecode for LedgerEvent {
-    type Error = IssueEventDecodeError;
-    fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if stored.event_type == "issue.deleted" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Deleted(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        if matches!(
-            stored.event_type,
-            "issue.transferred_in" | "issue.transferred_out" | "issue.suggestion_transferred"
-        ) {
-            let event: transfers::TransferEvent = serde_json::from_slice(stored.payload)?;
-            if event.kind() != stored.event_type {
-                return Err(Self::Error::TypeMismatch);
-            }
-            return Ok(EventDecodeOutcome::Decoded(Self::Transfer(Box::new(event))));
-        }
-        if stored.event_type == "issue.suggestion_changed" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Suggestion(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        if stored.event_type == "issue.metadata_changed" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Catalog(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        Ok(match IssueEvent::decode(stored)? {
-            EventDecodeOutcome::Decoded(e) => EventDecodeOutcome::Decoded(Self::Issue(Box::new(e))),
-            EventDecodeOutcome::Skipped => EventDecodeOutcome::Skipped,
-        })
-    }
-}
+pub(crate) use trogonai_proto::issues::LedgerEvent;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum IssueEventDecodeError {
-    #[error("stored event type and payload differ")]
-    TypeMismatch,
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-}
 use std::{
     collections::{BTreeMap, BTreeSet},
-    convert::Infallible,
     time::{SystemTime, UNIX_EPOCH},
 };
-use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
-};
+use trogon_decider::{Decider, Decision, EventDecode, EventEncode, EventType, WritePrecondition};
 use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead};
 
 mod constants;
@@ -120,17 +44,12 @@ struct Receipt {
     fingerprint: [u8; 32],
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub(crate) struct IssueEvent {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) status_change: Option<board_domain::issue_status::StatusChange>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     work: Option<Box<work::LinkedWork>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     approval: Option<Box<suggestions::SuggestionEvent>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) duplicate_change: Option<DuplicateChange>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     uploads: Vec<board_domain::issue_form::Upload>,
     pub issue: Issue,
     pub actor: String,
@@ -138,14 +57,13 @@ pub(crate) struct IssueEvent {
     receipt: Option<Receipt>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub(crate) struct DuplicateChange {
     pub previous: Option<String>,
     pub current: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone)]
 enum Kind {
     Created,
     Updated,
@@ -165,152 +83,23 @@ impl IssueEvent {
         }
     }
 }
-impl EventType for IssueEvent {
-    type Error = Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        Ok(self.kind())
-    }
-}
-impl EventEncode for IssueEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-impl EventDecode for IssueEvent {
-    type Error = IssueEventDecodeError;
-    fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if !matches!(
-            stored.event_type,
-            "issue.created" | "issue.updated" | "issue.closed" | "issue.reopened" | "issue.status_changed"
-        ) {
-            return Ok(EventDecodeOutcome::Skipped);
-        }
-        let record: Self = serde_json::from_slice(stored.payload)?;
-        if record.kind() != stored.event_type {
-            return Err(Self::Error::TypeMismatch);
-        }
-        Ok(EventDecodeOutcome::Decoded(record))
-    }
-}
-impl trogon_decider_runtime::EventIdentity for IssueEvent {}
-
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default)]
 struct Book {
-    #[serde(default)]
     deleted: BTreeMap<String, deletion::DeletedIssue>,
-    #[serde(default)]
     work: BTreeMap<String, BTreeMap<String, work::LinkedWork>>,
-    #[serde(default)]
     transfers: transfers::Transfers,
-    #[serde(default)]
     suggestions: suggestions::Suggestions,
-    #[serde(default)]
     catalog: board_domain::issue_catalog::Catalog,
     issues: BTreeMap<String, Issue>,
     numbers: BTreeMap<u64, String>,
     receipts: BTreeMap<String, BTreeMap<String, Applied>>,
+    state: trogonai_proto::issues::state_v1::IssueBookState,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 struct Applied {
     fingerprint: [u8; 32],
     id: String,
     revision: u64,
-}
-impl trogon_decider::StateSnapshot for Book {
-    type Payload = Self;
-}
-
-impl AsRef<Self> for Book {
-    fn as_ref(&self) -> &Self {
-        self
-    }
-}
-
-impl trogon_decider_runtime::SnapshotType for Book {
-    type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
-
-    fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
-        trogon_decider_runtime::SnapshotTypeName::new("board.issue_book.v1")
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadEncode for Book {
-    type Error = serde_json::Error;
-
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadDecode for Book {
-    type Error = serde_json::Error;
-
-    fn decode(payload: trogon_decider_runtime::SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        serde_json::from_slice(payload.payload)
-    }
-}
-
-impl Evolve<LedgerEvent> for Book {
-    type Error = IssueError;
-    fn evolve(mut self, record: &LedgerEvent) -> Result<Self, Self::Error> {
-        let event = match record {
-            LedgerEvent::Deleted(tombstone) => {
-                self.issues.remove(&tombstone.id);
-                self.suggestions.remove(&tombstone.id);
-                for links in self.work.values_mut() {
-                    links.remove(&tombstone.id);
-                }
-                self.deleted.insert(tombstone.id.clone(), tombstone.clone());
-                return Ok(self);
-            }
-            LedgerEvent::Suggestion(event) => {
-                self.suggestions.apply(event);
-                return Ok(self);
-            }
-            LedgerEvent::Transfer(event) => {
-                event.apply(&mut self);
-                return Ok(self);
-            }
-            LedgerEvent::Issue(event) => event,
-            LedgerEvent::Catalog(event) => {
-                event.apply(&mut self)?;
-                return Ok(self);
-            }
-        };
-        let issue = &event.issue;
-        if self.deleted.contains_key(&issue.id) {
-            return Ok(self);
-        }
-        if let Some(work) = &event.work {
-            self.work
-                .entry(work.task_id.clone())
-                .or_default()
-                .insert(issue.id.clone(), *work.clone());
-        }
-        if !issue.is_open() {
-            for link in self.work.values_mut().filter_map(|links| links.get_mut(&issue.id)) {
-                if link.state == work::WorkState::Active {
-                    link.state = work::WorkState::Superseded;
-                    link.issue_revision = issue.revision;
-                }
-            }
-        }
-        self.suggestions.on_issue(self.issues.get(&issue.id), event);
-        self.numbers.insert(issue.number, issue.id.clone());
-        self.issues.insert(issue.id.clone(), issue.clone());
-        if let Some(r) = &event.receipt {
-            self.receipts.entry(event.actor.clone()).or_default().insert(
-                r.key.clone(),
-                Applied {
-                    id: issue.id.clone(),
-                    revision: issue.revision,
-                    fingerprint: r.fingerprint,
-                },
-            );
-        }
-        Ok(self)
-    }
 }
 impl Book {
     fn get(&self, id: &str) -> Result<&Issue, IssueError> {
@@ -444,7 +233,8 @@ impl Decider for Mutation {
         STREAM
     }
     fn decide(book: &Book, cmd: &Self) -> Result<Decision<Self>, MutationError> {
-        Ok(Decision::event(LedgerEvent::Issue(Self::issue_event(book, cmd)?)))
+        let event = Self::issue_event(book, cmd)?;
+        Ok(Decision::event(event.ledger_event().map_err(IssueError::from)?))
     }
 }
 
@@ -587,7 +377,11 @@ impl Mutation {
         };
         // Leave room for JetStream's headers below its default 1 MiB payload ceiling.
         if !event.uploads.is_empty()
-            && event.encode().map_err(|_| IssueError::Invalid("upload event"))?.len() > 960 * 1024
+            && event
+                .encode_ledger()
+                .map_err(|_| IssueError::Invalid("upload event"))?
+                .len()
+                > 960 * 1024
         {
             return Err(IssueError::Invalid("encoded issue and attachments exceed 960 KiB").into());
         }
@@ -723,7 +517,13 @@ impl Store {
                 return Err(IssueError::Missing.into());
             };
             for record in page.events {
-                if let Some(event) = record.decode::<IssueEvent>()?.into_decoded()
+                if let Some(event) = record
+                    .decode::<LedgerEvent>()?
+                    .into_decoded()
+                    .as_ref()
+                    .map(proto::decode_issue)
+                    .transpose()?
+                    .flatten()
                     && event.issue.id == issue.id
                     && matches!(event.kind, Kind::Created)
                 {
@@ -885,9 +685,11 @@ impl Store {
                 .execute()
                 .await
                 .map_err(anyhow::Error::from)
-                .map(|written| match written.events.first() {
-                    LedgerEvent::Issue(e) => e.issue.clone(),
-                    _ => unreachable!("issue command emitted catalog event"),
+                .and_then(|written| {
+                    let event = written.events.first();
+                    Ok(proto::decode_issue(event)?
+                        .context("issue command emitted non-issue event")?
+                        .issue)
                 })
         };
         let issue = match result {
@@ -912,7 +714,13 @@ impl Store {
                         .await?;
                     let end = page.events.last().context("missing issue receipt")?.stream_position;
                     for record in page.events {
-                        if let Some(event) = record.decode::<IssueEvent>()?.into_decoded()
+                        if let Some(event) = record
+                            .decode::<LedgerEvent>()?
+                            .into_decoded()
+                            .as_ref()
+                            .map(proto::decode_issue)
+                            .transpose()?
+                            .flatten()
                             && event.issue.id == *id
                             && event.issue.revision == *revision
                         {
@@ -980,6 +788,17 @@ pub(super) async fn last<T: serde::de::DeserializeOwned>(
 ) -> Result<Option<T>> {
     match stream.get_last_raw_message_by_subject(&subject).await {
         Ok(msg) => Ok(Some(serde_json::from_slice(&msg.payload)?)),
+        Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub(super) async fn last_proto<T: buffa::Message + Default>(
+    stream: &async_nats::jetstream::stream::Stream,
+    subject: String,
+) -> Result<Option<T>> {
+    match stream.get_last_raw_message_by_subject(&subject).await {
+        Ok(msg) => Ok(Some(T::decode_from_slice(&msg.payload)?)),
         Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
         Err(e) => Err(e.into()),
     }
