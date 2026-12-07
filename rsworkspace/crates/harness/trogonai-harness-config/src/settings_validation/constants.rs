@@ -14,7 +14,7 @@ pub(crate) const PROMPT_HISTORY_KEY: &str = "prompt_history";
 pub(crate) const STATUSLINE_KEY: &str = "statusLine";
 
 /// The keys that hold nothing but true or false.
-pub(crate) const BOOLEAN_KEYS: [&str; 12] = [
+pub(crate) const BOOLEAN_KEYS: [&str; 13] = [
     "context",
     "fast_mode",
     "auto_upgrade",
@@ -27,4 +27,5 @@ pub(crate) const BOOLEAN_KEYS: [&str; 12] = [
     "subagent_worktrees",
     "project_notes",
     "session_history",
+    "notes_review",
 ];

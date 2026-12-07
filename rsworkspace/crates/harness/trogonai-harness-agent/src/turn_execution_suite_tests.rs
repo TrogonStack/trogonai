@@ -43,6 +43,9 @@ mod parallel_select_acceptance_tests;
 #[path = "loop_tool_results_acceptance_tests.rs"]
 mod loop_tool_results_acceptance_tests;
 
+#[path = "notes_review_acceptance_tests.rs"]
+mod notes_review_acceptance_tests;
+
 #[path = "project_notes_acceptance_tests.rs"]
 mod project_notes_acceptance_tests;
 

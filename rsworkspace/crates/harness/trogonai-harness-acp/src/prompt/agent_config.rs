@@ -103,6 +103,7 @@ pub fn build_agent_config<Transport>(
             trogonai_harness_agent::project_notes::ProjectNotes::under(Arc::clone(&handles.host.files), root.as_path())
         });
     config.session_history = crate::prompt::session_history::offered(handles).map(|earlier| earlier.len());
+    config.notes_review = crate::prompt::session_history::reviewed(handles);
     config
 }
 

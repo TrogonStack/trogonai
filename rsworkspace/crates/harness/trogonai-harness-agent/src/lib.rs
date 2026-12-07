@@ -75,6 +75,7 @@ pub mod loop_state;
 pub mod model_cache_runtime;
 pub mod model_catalog_metrics;
 pub mod network_record;
+pub mod notes_review;
 pub mod observation;
 pub mod parallel_execution;
 pub mod permission_ladder;

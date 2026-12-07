@@ -560,6 +560,7 @@ fn base_state(default_agent_step_limit: MaxAgentSteps) -> StartupState {
         subagent_worktrees: true,
         project_notes: false,
         session_history: false,
+        notes_review: false,
         max_tool_result_bytes: trogonai_harness_tooling::limits::OutputLimit::DEFAULT,
         context_limits: Limits::default(),
         context_enabled: true,

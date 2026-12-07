@@ -65,6 +65,27 @@ fn long_notes_are_cut_on_a_character_boundary() {
 }
 
 #[test]
+fn notes_not_there_yet_are_written_inside_the_workspace() {
+    let files = workspace();
+
+    assert!(block_on(notes_in(&files).write("use spaces\n")));
+    assert_eq!(block_on(notes_in(&files).read()), Kept::Text("use spaces\n".into()));
+}
+
+#[test]
+fn notes_linked_out_of_the_workspace_are_not_written() {
+    let files = workspace()
+        .with_file("/home/me/.bashrc", "mine")
+        .with_link(notes_path(), "/home/me/.bashrc");
+
+    assert!(!block_on(notes_in(&files).write("use spaces\n")));
+    assert_eq!(
+        block_on(files.read_to_string(Path::new("/home/me/.bashrc"))).expect("still there"),
+        "mine"
+    );
+}
+
+#[test]
 fn notes_linked_out_of_the_workspace_are_neither_read_nor_asked_for() {
     let files = workspace()
         .with_file("/home/me/.aws/credentials", "secret")

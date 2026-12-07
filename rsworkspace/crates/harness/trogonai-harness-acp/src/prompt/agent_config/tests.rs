@@ -163,6 +163,34 @@ fn no_turn_is_sent_to_earlier_sessions_the_setting_or_the_clients_tools_leave_ou
 }
 
 #[test]
+fn a_session_that_reviews_its_notes_hands_each_turn_the_earlier_sessions() {
+    let mut handles = handles();
+    handles.workspace_root =
+        Some(trogonai_harness_workspace::root::WorkspaceRoot::new(std::env::temp_dir()).expect("a workspace"));
+    read_two_earlier_sessions(&handles);
+    handles.connection.borrow_mut().project_notes = true;
+    handles.connection.borrow_mut().notes_review = true;
+
+    let config = build_agent_config(&handles, "gpt", sections(), None);
+
+    assert!(config.project_notes.is_some());
+    assert_eq!(Some(2), config.notes_review.map(|earlier| earlier.len()));
+}
+
+#[test]
+fn notes_are_not_reviewed_when_the_setting_or_the_notes_are_off() {
+    let handles = handles();
+    read_two_earlier_sessions(&handles);
+    handles.connection.borrow_mut().notes_review = true;
+
+    assert_eq!(None, build_agent_config(&handles, "gpt", sections(), None).notes_review);
+
+    handles.connection.borrow_mut().notes_review = false;
+    handles.connection.borrow_mut().project_notes = true;
+    assert_eq!(None, build_agent_config(&handles, "gpt", sections(), None).notes_review);
+}
+
+#[test]
 fn the_preamble_names_the_definition_its_prompt_came_from() {
     let handles = handles();
 
