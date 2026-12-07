@@ -137,6 +137,7 @@ a model to remember.
 
 **Connecting and protecting**
 
+- [Embed the Harness in Rust or Wasm and choose which tools it can use](/product/harness)
 - [ACP Conformance](/architecture/acp-conformance)
 - [Third-party Connections](/architecture/third-party-connections)
 - [Keys & Secrets](/product/keys-and-secrets)
