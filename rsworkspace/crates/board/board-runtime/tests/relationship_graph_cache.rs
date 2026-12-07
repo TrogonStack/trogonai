@@ -226,6 +226,45 @@ async fn tenant_graph_cache_round_trips_protobuf_snapshots_and_rebuilds() -> Res
 }
 
 #[tokio::test]
+async fn tenant_graph_cache_replays_when_parent_and_child_indexes_disagree() -> Result<()> {
+    let fixture = fixture().await?;
+    let callers = Credentials {
+        who: fixture.caller.clone(),
+        only: None,
+    };
+    let bucket = fixture
+        .server
+        .jetstream()
+        .await
+        .get_key_value("board-snapshots")
+        .await?;
+    let expected = fixture
+        .store
+        .scoped_relationships(FIRST, &callers, &fixture.first.id)
+        .await?;
+    let inconsistent = state_v1::IssueGraphSnapshot {
+        parents: vec![state_v1::ParentEntry {
+            child: qualified(FIRST, &fixture.first.id),
+            parent: qualified(SECOND, &fixture.second.id),
+        }],
+        ..Default::default()
+    };
+    let snapshot = EncodedSnapshot::new(
+        state_v1::IssueGraphSnapshot::snapshot_type()?.as_str(),
+        StreamPosition::try_new(fixture.last_relationship)?,
+        SnapshotPayloadEncode::encode(&inconsistent)?,
+    );
+    bucket.put(SNAPSHOT, snapshot.into_bytes()?.into()).await?;
+
+    let restored = fixture
+        .store
+        .scoped_relationships(FIRST, &callers, &fixture.first.id)
+        .await?;
+    assert_eq!(restored, expected);
+    Ok(())
+}
+
+#[tokio::test]
 async fn tenant_graph_cache_replays_when_snapshot_is_ahead_of_head() -> Result<()> {
     let Fixture {
         server,
