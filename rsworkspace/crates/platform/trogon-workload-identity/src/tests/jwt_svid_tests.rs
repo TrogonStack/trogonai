@@ -1238,6 +1238,30 @@ fn an_audience_with_a_well_formed_authority_is_accepted() {
     }
 }
 
+#[test]
+fn an_audience_whose_host_the_url_parser_rewrites_cannot_be_built() {
+    for value in [
+        "https://0x7f.1/svc",
+        "https://0177.0.0.1/svc",
+        "https://127.1/svc",
+        "https://2130706433/svc",
+        "wss://010.0.0.7:8443/svc",
+    ] {
+        assert_eq!(
+            JwtAudience::new(value).unwrap_err(),
+            JwtVerifierError::AudienceInvalid,
+            "{value}"
+        );
+    }
+    for value in [
+        "https://Gateway.Example/svc",
+        "https://[0:0::1]/svc",
+        "x-svc://127.1/svc",
+    ] {
+        assert_eq!(JwtAudience::new(value).unwrap().as_str(), value);
+    }
+}
+
 fn rsa_modulus_jwk(first: u8, length: usize, padding: usize) -> Value {
     let mut modulus = vec![0; padding];
     modulus.push(first);

@@ -3,10 +3,7 @@ use std::net::Ipv6Addr;
 use spiffe::TrustDomain;
 
 use crate::JwtVerifierError;
-use crate::constants::MAX_JWT_AUDIENCE_BYTES;
-
-/// The schemes the WHATWG URL standard parses with its own host rules.
-const SPECIAL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"];
+use crate::constants::{MAX_JWT_AUDIENCE_BYTES, SPECIAL_URL_SCHEMES};
 
 /// The one audience a verifier identifies with: an absolute URI naming a single
 /// service, such as `spiffe://prod.example.com/reports`.
@@ -51,16 +48,17 @@ impl JwtAudience {
         let authority = authority_and_path
             .split_once(['/', '?', '#'])
             .map_or(authority_and_path, |(authority, _)| authority);
-        if authority_host(authority)?.is_empty() {
+        let host = authority_host(authority)?;
+        if host.is_empty() {
             return Err(JwtVerifierError::AudienceNotSpecific);
         }
         // Web clients read `http`-like URLs with the WHATWG parser, whose host
-        // rules (IPv4 forms, IDNA) are stricter than RFC 3986: an audience it
-        // would read differently, or not at all, is refused.
-        if SPECIAL_SCHEMES
+        // rules (legacy IPv4 forms such as `127.1`, IDNA) differ from RFC 3986:
+        // an audience it would read as another host, or not at all, is refused.
+        if SPECIAL_URL_SCHEMES
             .iter()
             .any(|special| scheme.eq_ignore_ascii_case(special))
-            && !url::Url::parse(value).is_ok_and(|parsed| parsed.host_str().is_some_and(|host| !host.is_empty()))
+            && !url::Url::parse(value).is_ok_and(|parsed| whatwg_host_matches(&parsed, host))
         {
             return Err(JwtVerifierError::AudienceInvalid);
         }
@@ -69,6 +67,19 @@ impl JwtAudience {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// Whether the WHATWG parser read the same host as `host`, the RFC 3986 host
+/// of the audience: the same IPv6 address, or the same name up to ASCII case.
+/// A name it rewrote, such as the IPv4 shorthand `0x7f.1` read as `127.0.0.1`,
+/// does not match.
+fn whatwg_host_matches(parsed: &url::Url, host: &str) -> bool {
+    match parsed.host() {
+        Some(url::Host::Ipv6(address)) => host.parse::<Ipv6Addr>().is_ok_and(|raw| raw == address),
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case(host),
+        Some(url::Host::Ipv4(address)) => address.to_string() == host,
+        None => false,
     }
 }
 
