@@ -11,17 +11,18 @@ use trogon_decider_runtime::snapshot::{
     WriteSnapshotRequest, WriteSnapshotResponse,
 };
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadStreamRequest, ReadStreamResponse, SnapshotRead,
-    SnapshotWrite, StreamAppend, StreamRead,
+    AppendAtomicRequest, AppendAtomicResponse, AppendFailure, AppendStreamRequest, AppendStreamResponse,
+    ReadStreamRequest, ReadStreamResponse, SnapshotRead, SnapshotWrite, StoreHead, StoreHeadRead,
+    StoreWritePrecondition, StreamAppend, StreamAppendAtomic, StreamRead,
 };
 use trogon_decider_runtime::{StreamPosition, StreamWritePrecondition};
 use trogon_semconv::{attribute, metric, span};
 
 use crate::snapshot_store::{NatsSnapshotConfig, SnapshotStoreError};
-use crate::stream_store::StreamStoreError;
+use crate::stream_store::{ReadStreamError, StreamStoreError};
 use crate::stream_store::{
-    StreamSubjectResolver, SubjectState, append_stream as append_subject_stream, read_subject_stream,
-    read_subject_stream_bounded,
+    StreamSubjectResolver, SubjectState, append_atomic as append_atomic_subjects,
+    append_stream as append_subject_stream, read_subject_stream, read_subject_stream_bounded,
 };
 use tracing::Instrument;
 
@@ -122,6 +123,12 @@ pub enum JetStreamStoreError<Error, SnapshotPayloadError = Infallible, SnapshotT
     /// The write precondition did not match the current stream state.
     #[error("{0}")]
     OptimisticConcurrencyConflict(#[source] OptimisticConcurrencyConflictError),
+    /// The atomic append precondition did not match the physical store head.
+    #[error("atomic store write precondition did not match: expected {expected:?}")]
+    StoreConcurrencyConflict {
+        /// Expected physical store head.
+        expected: StoreWritePrecondition,
+    },
 }
 
 #[derive(Clone)]
@@ -383,6 +390,61 @@ where
     fn classify_append_failure(&self, error: &Self::Error) -> AppendFailure {
         match error {
             JetStreamStoreError::OptimisticConcurrencyConflict(_) => AppendFailure::WriteConflict,
+            _ => AppendFailure::Fatal,
+        }
+    }
+}
+
+impl<Resolver: Sync> StoreHeadRead for JetStreamStore<Resolver> {
+    type Error = JetStreamStoreError<Infallible>;
+
+    async fn read_store_head(&self) -> Result<StoreHead, Self::Error> {
+        let info = self.events_stream().get_info().await.map_err(|source| {
+            JetStreamStoreError::ReadStream(StreamStoreError::Read(ReadStreamError::QueryStreamInfo { source }))
+        })?;
+        Ok(StoreHead::new(info.state.last_sequence))
+    }
+}
+
+impl<StreamId, Resolver> StreamAppendAtomic<StreamId> for JetStreamStore<Resolver>
+where
+    StreamId: std::fmt::Display + Send + Sync + ?Sized,
+    Resolver: StreamSubjectResolver<StreamId>,
+{
+    type Error = JetStreamStoreError<Resolver::Error>;
+
+    async fn append_atomic(
+        &self,
+        request: AppendAtomicRequest<'_, StreamId>,
+    ) -> Result<AppendAtomicResponse, Self::Error> {
+        let mut appends = Vec::with_capacity(request.appends.len());
+        for append in request.appends {
+            let subject_state =
+                resolve_scoped_subject_state(&self.subject_resolver, self.events_stream(), append.stream_id).await?;
+            appends.push((subject_state.subject, append.events));
+        }
+
+        let append_start = Instant::now();
+        let result = append_atomic_subjects(self.as_jetstream(), appends, request.store_write_precondition).await;
+        metrics()
+            .append_duration
+            .record(append_start.elapsed().as_secs_f64(), &[]);
+
+        result.map_err(|source| match source {
+            StreamStoreError::WrongExpectedVersion => {
+                metrics().append_conflicts.add(1, &[]);
+                JetStreamStoreError::StoreConcurrencyConflict {
+                    expected: request.store_write_precondition,
+                }
+            }
+            other => JetStreamStoreError::AppendStream(other),
+        })
+    }
+
+    fn classify_append_failure(&self, error: &Self::Error) -> AppendFailure {
+        match error {
+            JetStreamStoreError::OptimisticConcurrencyConflict(_)
+            | JetStreamStoreError::StoreConcurrencyConflict { .. } => AppendFailure::WriteConflict,
             _ => AppendFailure::Fatal,
         }
     }
