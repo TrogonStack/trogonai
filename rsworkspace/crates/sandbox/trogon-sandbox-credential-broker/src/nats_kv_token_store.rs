@@ -4,13 +4,11 @@ use std::time::SystemTime;
 use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use bytes::Bytes;
-use trogon_sandbox_contract::{
-    CredentialError, CredentialId, CredentialIssueResponse, CredentialScope, ShortLivedToken, TokenId,
-};
+use trogon_sandbox_contract::{CredentialError, CredentialId, CredentialScope, TokenId};
 use trogon_sandbox_protocol::subjects::CREDENTIAL_TOKEN_BUCKET;
 
 use crate::token_record::new_token_id;
-use crate::{BackendError, TokenRecord, TokenStore, TokenStoreError};
+use crate::{BackendError, IssuedToken, TokenRecord, TokenStore, TokenStoreError};
 
 /// Tokens in a NATS KV bucket, keyed by token id.
 pub struct NatsKvTokenStore {
@@ -50,15 +48,13 @@ impl TokenStore for NatsKvTokenStore {
         &self,
         credential_id: &CredentialId,
         scope: &CredentialScope,
-        token_value: ShortLivedToken,
         ttl_seconds: NonZeroU32,
-    ) -> Result<CredentialIssueResponse, TokenStoreError> {
+    ) -> Result<IssuedToken, TokenStoreError> {
         let token_id = new_token_id();
-        let record = TokenRecord::new(credential_id, scope, token_value.clone(), ttl_seconds);
+        let record = TokenRecord::new(credential_id, scope, ttl_seconds);
         self.put(&token_id, &record).await?;
-        Ok(CredentialIssueResponse {
+        Ok(IssuedToken {
             token_id,
-            token: token_value,
             expires_at: record.expires_at,
         })
     }

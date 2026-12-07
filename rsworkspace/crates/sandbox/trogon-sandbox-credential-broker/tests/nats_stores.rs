@@ -9,7 +9,7 @@ use bytes::Bytes;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
     CredentialAuditEvent, CredentialError, CredentialId, CredentialProvider, CredentialScope, LeaseId, PullSecretId,
-    ShortLivedToken, TenantId, TokenId,
+    TenantId, TokenId,
 };
 use trogon_sandbox_credential_broker::{
     AuditLogger, CommittedPolicyStore, CommittedPolicyWriter, CredentialBroker, CredentialMaterial, CredentialStore,
@@ -161,10 +161,7 @@ async fn tokens_are_issued_validated_expired_and_revoked() -> Result<(), Box<dyn
     let kv = NatsKvTokenStore::open_bucket(&js).await?;
     let store = NatsKvTokenStore::new(kv.clone());
     let ttl = |seconds| NonZeroU32::new(seconds).ok_or("ttl");
-    let issued = store
-        .issue(&CredentialId::new("c"), &scope(), ShortLivedToken::new("v"), ttl(300)?)
-        .await?;
-    assert_eq!(issued.token.expose_secret(), "v");
+    let issued = store.issue(&CredentialId::new("c"), &scope(), ttl(300)?).await?;
     let record = store.validate(&issued.token_id).await?;
     assert_eq!(record.credential_id, CredentialId::new("c"));
     store.revoke(&issued.token_id).await?;
@@ -174,9 +171,7 @@ async fn tokens_are_issued_validated_expired_and_revoked() -> Result<(), Box<dyn
         Err(CredentialError::TokenRevoked { .. })
     ));
 
-    let short = store
-        .issue(&CredentialId::new("c"), &scope(), ShortLivedToken::new("v"), ttl(1)?)
-        .await?;
+    let short = store.issue(&CredentialId::new("c"), &scope(), ttl(1)?).await?;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     assert!(matches!(
         store.validate(&short.token_id).await,
@@ -307,5 +302,16 @@ async fn a_jetstream_broker_serves_a_full_issue_cycle() -> Result<(), Box<dyn Er
         .await?;
     assert_eq!(issued.token.expose_secret(), "u:pw");
     broker.validate_token(&issued.token_id).await?;
+
+    let tokens = NatsKvTokenStore::open_bucket(&server.jetstream().await).await?;
+    let entry = tokens
+        .entry(issued.token_id.as_str())
+        .await?
+        .ok_or("token record missing")?;
+    let record = String::from_utf8_lossy(&entry.value);
+    assert!(
+        !record.contains("u:pw"),
+        "the token bucket holds the issued secret: {record}"
+    );
     Ok(())
 }

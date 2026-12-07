@@ -21,4 +21,5 @@ pub use constants::AGENT_CARD_JSON_SCHEMA;
 pub use resource_tuples::{
     Tier1A2aMethodSlug, Tier1DeriveError, Tier1DeriveInputs, Tier1Permission, Tier1ResourceId, Tier1ResourceTuple,
     Tier1ResourceTupleRow, Tier1ResourceTupleTable, Tier1ResourceType, Tier1TupleResourceShape, Tier1ValueObjectError,
+    task_id_from_params,
 };

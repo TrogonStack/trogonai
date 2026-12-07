@@ -68,3 +68,18 @@ fn response_language_failure_notice_matches_orchestrator() {
         "The model response used a different language than your request, and trogonai could not accept it. Retry or name the response language explicitly."
     );
 }
+
+#[test]
+fn the_digest_names_the_prompt_and_guidance_but_not_the_overlay() {
+    let policy = PromptPolicy::new("system").with_turn_guidance("guidance");
+
+    assert_eq!(
+        policy.digest(),
+        policy.clone().with_overlay(Arc::new(NamedModelsOnly)).digest()
+    );
+    assert_ne!(policy.digest(), PromptPolicy::new("system").digest());
+    assert_ne!(
+        PromptPolicy::new("ab").with_turn_guidance("c").digest(),
+        PromptPolicy::new("a").with_turn_guidance("bc").digest()
+    );
+}

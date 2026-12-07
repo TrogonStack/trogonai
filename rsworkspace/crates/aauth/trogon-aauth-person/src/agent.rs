@@ -8,6 +8,7 @@
 //! crate-level docs' "Deviations" note. This module verifies the JWTs carried
 //! in the request body and the trust/binding relationships between them.
 
+use trogon_aauth_verify::delegation::verify_extended_act_chain;
 use trogon_aauth_verify::{JwksResolver, TimeSource, TokenError, TokenVerifier, VerifiedAuth};
 use trogon_identity_types::aauth::person_server::TokenRequest;
 use trogon_identity_types::aauth::{AgentClaims, ResourceClaims};
@@ -93,7 +94,7 @@ where
                 .map_err(RequestVerificationError::SubagentToken)?;
             let parent_agent = parent_agent_of(sat)
                 .map_err(RequestVerificationError::ParentAgentDecode)?
-                .ok_or(RequestVerificationError::SubagentTokenIsItselfSubagent)?;
+                .ok_or(RequestVerificationError::SubagentTokenWithoutParentAgent)?;
             if parent_agent != agent.claims.sub {
                 return Err(RequestVerificationError::SubagentParentMismatch {
                     parent_agent,
@@ -167,6 +168,11 @@ where
         .verify_auth(upstream_token, &intermediary_agent.iss)
         .await
         .map_err(RequestVerificationError::UpstreamToken)?;
+
+    // Step 4 nests the upstream `act` under the intermediary and signs it, so
+    // check the chain as it will be minted, not only as it arrived.
+    verify_extended_act_chain(&intermediary_agent.sub, upstream.claims.act.as_ref())
+        .map_err(RequestVerificationError::UpstreamActChain)?;
 
     Ok(upstream)
 }

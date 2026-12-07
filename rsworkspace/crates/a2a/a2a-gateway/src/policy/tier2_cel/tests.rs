@@ -239,6 +239,32 @@ fn evaluation_context_from_ingress_accepts_snake_case_task_id() {
 }
 
 #[test]
+fn evaluation_context_from_ingress_reads_task_methods_id() {
+    let payload = br#"{"jsonrpc":"2.0","id":"r-1","method":"GetTask","params":{"id":"task-7"}}"#;
+    let ctx = super::evaluator::tier2_evaluation_context_from_ingress(
+        A2aMethod::TasksGet,
+        &A2aAgentId::new("planner").expect("agent"),
+        None,
+        &async_nats::HeaderMap::new(),
+        payload,
+    );
+    assert_eq!(ctx.task_id().map(A2aTaskId::as_str), Some("task-7"));
+}
+
+#[test]
+fn evaluation_context_from_ingress_reads_push_config_task_not_config_id() {
+    let payload = br#"{"params":{"id":"config-1","taskId":"task-7"}}"#;
+    let ctx = super::evaluator::tier2_evaluation_context_from_ingress(
+        A2aMethod::PushNotificationGet,
+        &A2aAgentId::new("planner").expect("agent"),
+        None,
+        &async_nats::HeaderMap::new(),
+        payload,
+    );
+    assert_eq!(ctx.task_id().map(A2aTaskId::as_str), Some("task-7"));
+}
+
+#[test]
 fn evaluation_context_from_ingress_handles_invalid_json() {
     let payload = b"not-json";
     let ctx = super::evaluator::tier2_evaluation_context_from_ingress(

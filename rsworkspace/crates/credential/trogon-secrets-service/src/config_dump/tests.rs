@@ -417,6 +417,39 @@ fn a_nats_secret_given_inline_is_never_printed() {
 }
 
 #[test]
+fn a_nats_user_without_a_password_is_never_printed() {
+    let env = complete_env();
+    env.set(ConfigSetting::NatsUser.env(), SECRET);
+
+    let dump = dumped(&args(&[]), &env, &files(None));
+
+    assert_eq!(
+        resolved_setting(&dump, ConfigSetting::NatsUser),
+        &ResolvedSetting {
+            setting: ConfigSetting::NatsUser,
+            value: SettingValue::Redacted,
+            source: SettingSource::Environment,
+        },
+    );
+    let printed = format!("{dump}");
+    assert!(!printed.contains(SECRET), "{printed}");
+}
+
+#[test]
+fn the_user_of_a_nats_user_and_password_is_shown() {
+    let env = complete_env();
+    env.set(ConfigSetting::NatsUser.env(), "secrets-service");
+    env.set(ConfigSetting::NatsPassword.env(), "env://FAKE_NATS_PASSWORD");
+
+    let dump = dumped(&args(&[]), &env, &files(None));
+
+    assert_eq!(
+        resolved_setting(&dump, ConfigSetting::NatsUser).value,
+        shown("secrets-service"),
+    );
+}
+
+#[test]
 fn the_credentials_a_nats_url_carries_are_never_printed() {
     let env = complete_env();
     env.set(
