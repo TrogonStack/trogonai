@@ -27,6 +27,7 @@ fn moving_a_subtree_checks_descendants_and_preserves_order_when_rejected() {
         graph = graph.evolve(&attach(&(n + 1).to_string(), &n.to_string())).unwrap();
     }
     graph = graph.evolve(&attach("child", "other")).unwrap();
+    assert!(graph.has_consistent_hierarchy());
     assert_eq!(
         graph.validate(&attach("other", "7")),
         Err(RelationshipError::HierarchyDepth)
@@ -42,6 +43,7 @@ fn full_parent_can_reorder_but_not_insert_an_extra_child() {
     for n in 0..MAX_CHILDREN {
         graph = graph.evolve(&attach(&n.to_string(), "parent")).unwrap();
     }
+    assert!(graph.has_consistent_hierarchy());
     assert_eq!(
         graph.validate(&attach("extra", "parent")),
         Err(RelationshipError::ChildLimit)

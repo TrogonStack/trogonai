@@ -19,11 +19,14 @@ fn cached_graph(value: &[u8], head: u64) -> Option<(u64, IssueGraph)> {
     let encoded = EncodedSnapshot::from_bytes(value).ok()?;
     let snapshot = decode_snapshot::<state_v1::IssueGraphSnapshot>(encoded).ok()?;
     let cursor = snapshot.position.as_u64();
-    if cursor <= head {
-        Some((cursor, IssueGraph::from(snapshot.payload)))
-    } else {
-        None
+    if cursor > head {
+        return None;
     }
+    let graph = IssueGraph::from(snapshot.payload);
+    if !graph.has_consistent_hierarchy() {
+        return None;
+    }
+    Some((cursor, graph))
 }
 
 impl Store {
