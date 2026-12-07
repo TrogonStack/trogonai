@@ -21,6 +21,7 @@ fn earlier_session() -> Arc<[ProjectTranscript]> {
     vec![ProjectTranscript {
         id: SessionId::new("first").expect("a session name"),
         created_at: UnixMillis::new(1),
+        updated_at: UnixMillis::new(1),
         turns: vec![TranscriptTurn {
             entries: vec![TranscriptEntry {
                 speaker: Speaker::User,

@@ -1068,8 +1068,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) notes_review: bool,
     /// The earlier sessions the notes are checked against, once they are read.
     pub(crate) notes_review_earlier: Option<Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
-    /// How many earlier sessions the search tool was given, once it is registered.
-    pub(crate) session_history_earlier: Option<usize>,
+    /// The note about the earlier sessions the search tool was given, once it is registered.
+    pub(crate) session_history_note: Option<String>,
     pub(crate) max_tool_result_bytes: usize,
     pub(crate) context_limits: context_limits::Limits,
     pub(crate) fast_mode: bool,
@@ -1315,7 +1315,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             session_history: false,
             notes_review: false,
             notes_review_earlier: None,
-            session_history_earlier: None,
+            session_history_note: None,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
             fast_mode: false,
@@ -3656,7 +3656,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     });
     // A `--tools` list can take the search away again, and a note sending the
     // agent to a tool it does not have would cost it a call every turn.
-    config.session_history = ctx.session_history_earlier.filter(|_| {
+    config.session_history_note = ctx.session_history_note.clone().filter(|_| {
         trogonai_harness_types::ToolName::new("search_session_history")
             .is_ok_and(|name| ctx.deps.tool_registry.get(&name).is_some())
     });

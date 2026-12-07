@@ -892,7 +892,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     /// of the project notes, when the `notes_review` setting asks for that.
     ///
     /// They are read once here: an earlier session does not change while this
-    /// one runs. How many there were is kept for the note each turn opens with.
+    /// one runs. The note each turn opens with is built from them here too.
     pub(crate) async fn read_earlier_sessions(&mut self) {
         let reviewed = self.notes_review && self.project_notes;
         if !self.session_history && !reviewed {
@@ -920,7 +920,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         if !self.session_history {
             return;
         }
-        let earlier = transcripts.len();
+        let note = trogonai_harness_agent::session_history::note(&transcripts);
         let tool = trogonai_harness_tools::SessionHistoryTool::new(transcripts);
         if let Err(error) = self.deps.tool_registry.register(Arc::new(tool)) {
             let _ = self.write_stderr(&format!(
@@ -928,7 +928,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             ));
             return;
         }
-        self.session_history_earlier = Some(earlier);
+        self.session_history_note = note;
     }
 
     /// Registers the `shell` tool on the headless path.

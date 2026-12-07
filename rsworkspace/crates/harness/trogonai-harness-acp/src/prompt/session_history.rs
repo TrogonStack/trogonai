@@ -8,6 +8,24 @@ use trogonai_harness_session::project_transcripts::{ProjectTranscript, earlier_t
 
 use crate::prompt_seam::PromptHandles;
 
+/// The project's earlier sessions as one session read them, with the note
+/// every turn opens with, built once since neither changes while it runs.
+#[derive(Debug, Clone)]
+pub struct EarlierSessions {
+    transcripts: Arc<[ProjectTranscript]>,
+    note: Option<String>,
+}
+
+impl EarlierSessions {
+    /// These sessions and their note.
+    #[must_use]
+    pub fn new(transcripts: impl Into<Arc<[ProjectTranscript]>>) -> Self {
+        let transcripts = transcripts.into();
+        let note = trogonai_harness_agent::session_history::note(&transcripts);
+        Self { transcripts, note }
+    }
+}
+
 /// Reads the project's earlier sessions the first time a prompt needs them.
 ///
 /// An earlier session does not change while this one runs, so they are read
@@ -20,7 +38,7 @@ pub async fn read_earlier_sessions<Transport>(handles: &PromptHandles<Transport>
         return;
     };
     let transcripts = earlier_transcripts(store, &handles.host.session_host(), Some(&handles.session.session_id)).await;
-    *handles.session.earlier_sessions.borrow_mut() = Some(transcripts.into());
+    *handles.session.earlier_sessions.borrow_mut() = Some(EarlierSessions::new(transcripts));
 }
 
 /// The earlier sessions this turn searches, when it searches any.
@@ -29,6 +47,16 @@ pub async fn read_earlier_sessions<Transport>(handles: &PromptHandles<Transport>
 /// replaces the native tools, or before they were read.
 #[must_use]
 pub fn offered<Transport>(handles: &PromptHandles<Transport>) -> Option<Arc<[ProjectTranscript]>> {
+    read(handles).map(|earlier| earlier.transcripts)
+}
+
+/// The note this turn opens with about them, when it searches any.
+#[must_use]
+pub fn note<Transport>(handles: &PromptHandles<Transport>) -> Option<String> {
+    read(handles).and_then(|earlier| earlier.note)
+}
+
+fn read<Transport>(handles: &PromptHandles<Transport>) -> Option<EarlierSessions> {
     if !searched(handles) {
         return None;
     }
@@ -44,7 +72,12 @@ pub fn reviewed<Transport>(handles: &PromptHandles<Transport>) -> Option<Arc<[Pr
     if !notes_reviewed(handles) {
         return None;
     }
-    handles.session.earlier_sessions.borrow().clone()
+    handles
+        .session
+        .earlier_sessions
+        .borrow()
+        .as_ref()
+        .map(|earlier| Arc::clone(&earlier.transcripts))
 }
 
 fn notes_reviewed<Transport>(handles: &PromptHandles<Transport>) -> bool {

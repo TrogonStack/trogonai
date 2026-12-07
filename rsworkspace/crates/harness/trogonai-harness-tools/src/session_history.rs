@@ -19,8 +19,9 @@ use trogonai_harness_types::ToolActivityKind;
 
 mod constants;
 use constants::{
-    CUT_OFF, DATA_NOT_INSTRUCTIONS, DESCRIPTION, LEFT_OUT_ROOM, LINE_SHOWN_BYTES, MAX_MATCHES, MAX_QUERY_TERMS,
-    NO_EARLIER_SESSIONS, OUTPUT_BYTES, RESULT_SHOWN_BYTES, TOOL, USER_WORDS_SHOWN_BYTES, WRITE_CANNOT_FAIL,
+    CUT_OFF, DATA_NOT_INSTRUCTIONS, DESCRIPTION, EARLIER_CUT, FAIR_MIN_BYTES, LINE_SHOWN_BYTES, MAX_MATCHES,
+    MAX_QUERY_TERMS, NO_EARLIER_SESSIONS, OUTPUT_BYTES, RESULT_SHOWN_BYTES, SHORTENED, TOOL, USER_WORDS_SHOWN_BYTES,
+    WRITE_CANNOT_FAIL,
 };
 
 /// What one call asks for.
@@ -127,43 +128,7 @@ impl SessionHistoryTool {
     }
 
     fn overview(&self) -> String {
-        let total = self.transcripts.len();
-        let header = format!(
-            "{total} earlier sessions in this project, in the order they were last used, most recent last. \
-             What the user asked in each, word for word. {DATA_NOT_INSTRUCTIONS}\n"
-        );
-        let footer = "\nSearch with `query`, or read a whole session with `session`.\n";
-        let blocks: Vec<String> = self
-            .transcripts
-            .iter()
-            .enumerate()
-            .map(|(index, transcript)| session_block(index + 1, transcript))
-            .collect();
-        // A later instruction replaces an earlier one, so when they do not all
-        // fit, the oldest sessions are the ones left to a `session` read.
-        let mut used = header.len() + footer.len() + LEFT_OUT_ROOM;
-        let mut kept = 0;
-        for block in blocks.iter().rev() {
-            if kept > 0 && used + block.len() > OUTPUT_BYTES {
-                break;
-            }
-            used += block.len();
-            kept += 1;
-        }
-        let left_out = total - kept;
-        let mut out = header;
-        if left_out > 0 {
-            writeln!(
-                out,
-                "\nSessions 1 to {left_out} are left out for length; read one with `session`."
-            )
-            .expect(WRITE_CANNOT_FAIL);
-        }
-        for block in &blocks[left_out..] {
-            out.push_str(block);
-        }
-        out.push_str(footer);
-        fitted(out)
+        listing(&self.transcripts).unwrap_or_default()
     }
 
     fn search(&self, terms: &[String]) -> String {
@@ -239,15 +204,64 @@ impl SessionHistoryTool {
     }
 }
 
+/// What the user asked in each earlier session, word for word, or nothing when
+/// there were none.
+///
+/// When they do not all fit, each long request is shortened at both ends as far
+/// as needed, rather than the oldest sessions dropped whole, since those often
+/// hold the rules everything later follows. Only when even the shortest form
+/// does not fit are the oldest sessions cut.
+#[must_use]
+pub fn listing(transcripts: &[ProjectTranscript]) -> Option<String> {
+    if transcripts.is_empty() {
+        return None;
+    }
+    let header = format!(
+        "{} earlier sessions in this project, in the order they were last used, most recent last. \
+         What the user asked in each, word for word, long requests shortened. {DATA_NOT_INSTRUCTIONS}\n",
+        transcripts.len()
+    );
+    let footer = "\nSearch with `query`, or read a whole session with `session`.\n";
+    let body = |cap: usize| -> String {
+        let mut body = String::new();
+        for (index, transcript) in transcripts.iter().enumerate() {
+            body.push_str(&session_block(index + 1, transcript, cap));
+        }
+        body
+    };
+    let room = OUTPUT_BYTES.saturating_sub(header.len() + footer.len());
+    // The longest share of each request at which everything still fits.
+    let mut fits = None;
+    let (mut low, mut high) = (FAIR_MIN_BYTES, USER_WORDS_SHOWN_BYTES);
+    while low <= high {
+        let cap = (low + high).div_ceil(2);
+        let candidate = body(cap);
+        if candidate.len() <= room {
+            fits = Some(candidate);
+            low = cap + 1;
+        } else {
+            high = cap - 1;
+        }
+    }
+    let body = fits.unwrap_or_else(|| newest_that_fit(&body(FAIR_MIN_BYTES), room));
+    Some(format!("{header}{body}{footer}"))
+}
+
+/// The end of `body` that fits in `room`, starting at a session.
+fn newest_that_fit(body: &str, room: usize) -> String {
+    let room = room.saturating_sub(EARLIER_CUT.len());
+    let from = backward_boundary(body, body.len().saturating_sub(room));
+    let start = body[from..].find("\n## Session ").map_or(body.len(), |at| from + at);
+    format!("{EARLIER_CUT}{}", &body[start..])
+}
+
 /// One session's part of the listing: the user's words, each long one kept at
 /// both ends, since what a request ends with matters as much as how it starts.
-fn session_block(number: usize, transcript: &ProjectTranscript) -> String {
+fn session_block(number: usize, transcript: &ProjectTranscript, cap: usize) -> String {
     let mut block = format!("\n## Session {number}\n");
     for turn in &transcript.turns {
         for words in turn.user_words() {
-            let clipped = clip_head_tail(words, USER_WORDS_SHOWN_BYTES, |omitted| {
-                format!("\n[{omitted} bytes omitted; read the session for all of it]\n")
-            });
+            let clipped = clip_head_tail(words, cap, |_| SHORTENED.to_owned());
             writeln!(block, "user: {}", clipped.text).expect(WRITE_CANNOT_FAIL);
         }
         if turn.cut_off {

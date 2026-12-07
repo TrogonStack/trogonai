@@ -13,9 +13,6 @@ pub(super) const NO_EARLIER_SESSIONS: &str = "This project has no earlier sessio
 /// Said under a turn the session ended in.
 pub(super) const CUT_OFF: &str = "(the session ended before this turn finished)\n";
 
-/// Room kept in a listing for the line saying which sessions were left out.
-pub(super) const LEFT_OUT_ROOM: usize = 96;
-
 /// The most words of a query that are looked for.
 pub(super) const MAX_QUERY_TERMS: usize = 16;
 
@@ -36,3 +33,12 @@ pub(super) const MAX_MATCHES: usize = 25;
 pub(super) const OUTPUT_BYTES: usize = trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES - 512;
 
 pub(super) const WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";
+
+/// The least of one request a listing shows before it gives up on fitting every session.
+pub(super) const FAIR_MIN_BYTES: usize = 100;
+
+/// Opens a listing that had to leave out its oldest sessions.
+pub(super) const EARLIER_CUT: &str = "\n[The oldest sessions are left out for length; search them with `query`.]\n";
+
+/// Marks where a listing shortened a long request.
+pub(super) const SHORTENED: &str = " [...] ";
