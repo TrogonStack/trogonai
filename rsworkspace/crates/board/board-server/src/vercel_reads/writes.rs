@@ -51,7 +51,7 @@ struct PostBody {
     id: Option<String>,
     #[serde(default)]
     text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     labels: Labels,
     #[serde(default, rename = "noSync")]
     no_sync: bool,
@@ -104,7 +104,9 @@ pub(super) fn parse_content(text: String, has_attachments: bool) -> Result<Conte
     })
 }
 
-pub(super) use super::validation::{present, valid_label_key, validates_channel, validates_labels};
+pub(super) use super::validation::{
+    labels, optional_labels, present, valid_label_key, validates_channel, validates_labels,
+};
 
 pub(super) fn canonical_client_id(id: String, reads: &Reads, caller: &Caller) -> Result<String, ReadError> {
     if id.is_empty() || id.encode_utf16().count() > 200 || id.contains('\0') || id.starts_with("sync:") {

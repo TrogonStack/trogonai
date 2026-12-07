@@ -27,14 +27,16 @@ use super::{
 use crate::vercel_reads::{
     identity::bound_actor_ref,
     scope::Scope,
-    writes::{FORBIDDEN, INVALID, authenticate_write, parse_body, validates_channel, validates_labels, write_error},
+    writes::{
+        FORBIDDEN, INVALID, authenticate_write, labels, parse_body, validates_channel, validates_labels, write_error,
+    },
 };
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     channel: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     label: Labels,
     #[serde(default)]
     from: Vec<String>,
@@ -182,11 +184,9 @@ impl Queue {
             let Some(history) = visible_history(store, board, caller, &thread, head).await? else {
                 continue;
             };
-            let (Some(root), Some(task), Some(origin)) = (
-                history.state.root(),
-                history.state.task(),
-                history.task_origin.as_ref(),
-            ) else {
+            let (Some(root), Some(task), Some(origin)) =
+                (history.state.root(), history.state.task(), history.task_origin.as_ref())
+            else {
                 continue;
             };
             if root.is_deleted()

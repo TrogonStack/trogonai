@@ -4,8 +4,8 @@ use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::{ChannelPath, ConnectorKey},
     thread::{
-        ConnectorCopy, ConnectorDelivery, ConnectorFiles, ConnectorTarget, ThreadAction, ThreadCommand,
-        ThreadError, ThreadState,
+        ConnectorCopy, ConnectorDelivery, ConnectorFiles, ConnectorTarget, ThreadAction, ThreadCommand, ThreadError,
+        ThreadState,
     },
 };
 use serde::Serialize;
@@ -135,9 +135,9 @@ fn files(input: ConnectorFilesInput) -> Result<ConnectorFiles> {
         ConnectorFilesInput::Sent(ids) => {
             ensure!(
                 ids.len() <= 10
-                    && ids.iter().all(|id| {
-                        (1..=300).contains(&id.encode_utf16().count()) && !id.contains('\0')
-                    }),
+                    && ids
+                        .iter()
+                        .all(|id| { (1..=300).contains(&id.encode_utf16().count()) && !id.contains('\0') }),
                 ConnectorDeliveryError::Invalid
             );
             ConnectorFiles {
@@ -171,10 +171,9 @@ fn delivery_from(
             .external
             .as_option()
             .is_none_or(|external| external.thread().key() != target_key),
-        ConnectorDeliveryActionCase::Files(delivered) => delivered
-            .files
-            .as_option()
-            .is_none_or(ConnectorFiles::is_unspecified),
+        ConnectorDeliveryActionCase::Files(delivered) => {
+            delivered.files.as_option().is_none_or(ConnectorFiles::is_unspecified)
+        }
         ConnectorDeliveryActionCase::Failed(failed) => {
             !(1..=500).contains(&failed.error.encode_utf16().count()) || failed.error.contains('\0')
         }
@@ -230,15 +229,11 @@ fn delivery(caller: &Caller, input: ConnectorReceiptInput) -> Result<(String, Co
                 files: files(sent)?.into(),
             })),
         ),
-        ConnectorReceiptInput::Failed { message, target, error } => {
-            (
-                message,
-                target,
-                ConnectorDeliveryActionCase::Failed(Box::new(v1::ConnectorFailedDelivery {
-                    error,
-                })),
-            )
-        }
+        ConnectorReceiptInput::Failed { message, target, error } => (
+            message,
+            target,
+            ConnectorDeliveryActionCase::Failed(Box::new(v1::ConnectorFailedDelivery { error })),
+        ),
     };
     ensure!(
         crate::valid_id(&message, "thr-") || crate::valid_id(&message, "msg-"),
@@ -376,7 +371,10 @@ impl Store {
         let matching = |message: &board_domain::thread::Message, external_message: Option<&str>| {
             caller.authored_message(&message.author)
                 && (message.sync_import.as_option().is_some_and(|metadata| {
-                    metadata.key.as_option().is_some_and(|stored| stored.value == key.as_str())
+                    metadata
+                        .key
+                        .as_option()
+                        .is_some_and(|stored| stored.value == key.as_str())
                         && metadata.origin.as_option().is_some_and(|origin| {
                             (origin.thread() == external_thread || origin.subthread() == Some(external_thread))
                                 && external_message.is_none_or(|id| origin.message() == id)
@@ -384,8 +382,7 @@ impl Store {
                 }) || message.slack_origin.as_option().is_some_and(|metadata| {
                     metadata.key == key.as_str()
                         && metadata.origin.as_option().is_some_and(|origin| {
-                            origin.thread == external_thread
-                                && external_message.is_none_or(|id| origin.message == id)
+                            origin.thread == external_thread && external_message.is_none_or(|id| origin.message == id)
                         })
                 }))
         };
@@ -409,7 +406,7 @@ impl Store {
             },
         };
         Ok(message
-        .filter(|message| state.message(message).is_some())
+            .filter(|message| state.message(message).is_some())
             .map(|message| (root, message)))
     }
 
@@ -490,9 +487,12 @@ impl Store {
             .collect();
         let primary = state.root().filter(|message| caller.authored_message(&message.author));
         if let Some(metadata) = primary.and_then(|message| message.sync_import.as_option())
-            && keys
-                .iter()
-                .any(|key| metadata.key.as_option().is_some_and(|stored| stored.value == key.as_str()))
+            && keys.iter().any(|key| {
+                metadata
+                    .key
+                    .as_option()
+                    .is_some_and(|stored| stored.value == key.as_str())
+            })
             && let Some(origin) = metadata.origin.as_option()
         {
             targets.insert(origin.thread().into());
@@ -531,9 +531,12 @@ impl Store {
         let selected = state.message(id).ok_or(ThreadError::NoMessage)?;
         if caller.authored_message(&selected.author) {
             if let Some(metadata) = selected.sync_import.as_option()
-                && keys
-                    .iter()
-                    .any(|key| metadata.key.as_option().is_some_and(|stored| stored.value == key.as_str()))
+                && keys.iter().any(|key| {
+                    metadata
+                        .key
+                        .as_option()
+                        .is_some_and(|stored| stored.value == key.as_str())
+                })
                 && let Some(origin) = metadata.origin.as_option()
             {
                 let target: ConnectorTarget = origin.thread().to_owned().try_into()?;

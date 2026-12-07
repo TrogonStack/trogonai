@@ -398,10 +398,8 @@ impl Store {
                 action: ThreadAction::ImportConnectorChange {
                     channel: located.channel.clone(),
                     action: Box::new(action),
-                    from: input.from.map(|_| {
-                        trogonai_proto::board::threads::v1::ConnectorKey {
-                            value: key.as_str().to_owned(),
-                        }
+                    from: input.from.map(|_| trogonai_proto::board::threads::v1::ConnectorKey {
+                        value: key.as_str().to_owned(),
                     }),
                     author: input.display.clone(),
                     mentioned,

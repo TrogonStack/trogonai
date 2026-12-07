@@ -1040,9 +1040,7 @@ fn reaction_actors(entry: &mut v1::ReactionEntry) -> &mut StringSet {
 
 impl ThreadState {
     pub fn messages(&self) -> impl Iterator<Item = &Message> {
-        self.messages
-            .iter()
-            .filter_map(|entry| entry.message.as_option())
+        self.messages.iter().filter_map(|entry| entry.message.as_option())
     }
 
     pub fn message(&self, id: &str) -> Option<&Message> {

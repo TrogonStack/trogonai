@@ -29,8 +29,8 @@ use board_runtime::{
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use trogonai_proto::board::threads::{ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase};
 use tokio::time::Instant;
+use trogonai_proto::board::threads::{ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase};
 
 use super::{
     ReadError, Reads, VercelWakeDelivery, authenticate_scoped,
@@ -689,15 +689,13 @@ async fn sync_change(
             Some(ThreadChangeCase::Deleted(_))
         ))
         || state.channel.as_deref() != Some(event.channel.as_str())
-        || !state
-            .message(&event_message.id)
-            .is_some_and(|message| {
-                !message.is_deleted()
-                    || matches!(
-                        event.change().and_then(|change| change.case()),
-                        Some(ThreadChangeCase::Deleted(_))
-                    )
-            })
+        || !state.message(&event_message.id).is_some_and(|message| {
+            !message.is_deleted()
+                || matches!(
+                    event.change().and_then(|change| change.case()),
+                    Some(ThreadChangeCase::Deleted(_))
+                )
+        })
     {
         return Ok(false);
     }

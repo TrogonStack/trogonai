@@ -104,7 +104,12 @@ impl Store {
             SlackThreadLink {
                 root: root.id.clone(),
                 channel,
-                target: imported.origin.as_option().context(ThreadError::NoThread)?.thread.clone(),
+                target: imported
+                    .origin
+                    .as_option()
+                    .context(ThreadError::NoThread)?
+                    .thread
+                    .clone(),
             },
             exportable,
         ))

@@ -22,8 +22,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use trogonai_proto::board::threads::TaskStatusCase;
 use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
+use trogonai_proto::board::threads::TaskStatusCase;
 
 use super::{
     ReadError, Reads, authenticate_scoped, author_parts,
@@ -35,8 +35,8 @@ use super::{
     load_block_reader, lookup_error, mentions, message_view,
     scope::{Scope, channel_of},
     writes::{
-        FORBIDDEN, INVALID, authenticate_write, canonical_client_id, parse_body, parse_content, present, resolve,
-        validates_channel, validates_labels, write_error,
+        FORBIDDEN, INVALID, authenticate_write, canonical_client_id, optional_labels, parse_body, parse_content,
+        present, resolve, validates_channel, validates_labels, write_error,
     },
 };
 
@@ -54,7 +54,7 @@ struct Create {
     re: Option<String>,
     #[serde(default, deserialize_with = "present")]
     text: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "optional_labels")]
     labels: Option<Labels>,
     #[serde(default, deserialize_with = "present")]
     no_sync: Option<bool>,
@@ -256,13 +256,10 @@ pub(super) async fn create(
         return Err(ReadError::MISSING);
     }
     let root = history.state.root().ok_or(NOT_A_TASK)?;
-    let lease = token
-        .as_ref()
-        .zip(history.state.task())
-        .and_then(|(token, task)| {
-            let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
-            task.vercel_claim(&ClaimTokenHash::from_secret(token), now)
-        });
+    let lease = token.as_ref().zip(history.state.task()).and_then(|(token, task)| {
+        let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
+        task.vercel_claim(&ClaimTokenHash::from_secret(token), now)
+    });
     let Json(mut response) = leases::reply(
         &reads,
         (&caller, scope.as_ref()),
@@ -300,9 +297,7 @@ async fn resolve_needs(
                 .for_read(caller, &channel_of(&history.state)?)
                 .map_err(|_| INVALID_NEEDS)?;
         }
-        if id != root
-            || history.state.task().is_none_or(|task| task.status().is_canceled())
-        {
+        if id != root || history.state.task().is_none_or(|task| task.status().is_canceled()) {
             return Err(INVALID_NEEDS);
         }
         roots.insert(root);
@@ -367,11 +362,9 @@ pub(super) async fn list(
         {
             continue;
         }
-        let (Some(root), Some(task), Some(origin)) = (
-            history.state.root(),
-            history.state.task(),
-            history.task_origin.as_ref(),
-        ) else {
+        let (Some(root), Some(task), Some(origin)) =
+            (history.state.root(), history.state.task(), history.task_origin.as_ref())
+        else {
             continue;
         };
         let Some(state) = state(&history) else {
@@ -540,10 +533,7 @@ pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
     let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
     let claim = match task.status().case() {
         Some(TaskStatusCase::Claimed(claimed))
-            if claimed
-                .lease
-                .as_option()
-                .is_some_and(|lease| now < lease.expires_at_ms) =>
+            if claimed.lease.as_option().is_some_and(|lease| now < lease.expires_at_ms) =>
         {
             let lease = claimed.lease.as_option()?;
             let until = DateTime::from_timestamp_millis(i64::try_from(lease.expires_at_ms).ok()?)?;
@@ -560,9 +550,7 @@ pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
         _ => None,
     };
     let blocked = match task.status().case() {
-        Some(TaskStatusCase::Blocked(blocked)) => {
-            Some(json!({"kind": task.block_kind(), "reason": blocked.reason}))
-        }
+        Some(TaskStatusCase::Blocked(blocked)) => Some(json!({"kind": task.block_kind(), "reason": blocked.reason})),
         _ => None,
     };
     Some(json!({

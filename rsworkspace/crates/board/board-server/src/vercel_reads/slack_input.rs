@@ -6,6 +6,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
 
+use super::writes::labels;
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub(super) enum ImportRequest {
@@ -38,7 +40,7 @@ pub(super) struct ImportBody {
     pub(super) source: Source,
     pub(super) id: String,
     pub(super) text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     pub(super) labels: Labels,
     pub(super) author: Author,
     pub(super) origin: Option<Origin>,

@@ -140,9 +140,7 @@ pub(super) async fn thread(
         .map_err(|_| ReadError::UNAVAILABLE)?;
     if request.action == Action::Typing {
         if state.root().is_none_or(|root| root.is_deleted())
-            || state
-                .message(&request.id)
-                .is_none_or(|message| message.is_deleted())
+            || state.message(&request.id).is_none_or(|message| message.is_deleted())
         {
             return Err(ReadError::MISSING);
         }

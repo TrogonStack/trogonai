@@ -212,7 +212,11 @@ impl Lookups {
             } else {
                 observe(&self.buckets.actors, actor_key, seq).await?;
             }
-            for (actor, _) in event.message().into_iter().flat_map(|message| message.mentioned_profiles()) {
+            for (actor, _) in event
+                .message()
+                .into_iter()
+                .flat_map(|message| message.mentioned_profiles())
+            {
                 let key = format!("v3.{board}.{}.{channel}.{}", dimension(actor), event.thread_id);
                 observe_latest(&self.buckets.actors, &key, seq).await?;
             }

@@ -252,7 +252,10 @@ impl Store {
                 UploadState::Finished(_) => return Ok(ticket.attachment),
                 UploadState::Uploaded(object_key) => {
                     let object = attachment_info(self.attachment_blobs().await?, object_key).await?;
-                    ensure!(ticket.attachment.size == object.size as u64, DirectUploadError::SizeMismatch);
+                    ensure!(
+                        ticket.attachment.size == object.size as u64,
+                        DirectUploadError::SizeMismatch
+                    );
                     ticket.state = UploadState::Finished(object_key.clone());
                     match bucket.update(&key, serde_json::to_vec(&ticket)?.into(), revision).await {
                         Ok(_) => return Ok(ticket.attachment),

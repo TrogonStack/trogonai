@@ -365,11 +365,7 @@ pub(in crate::vercel_reads) async fn write(
                         .await
                         .map_err(lookup_error)?;
                     let now = u64::try_from(Utc::now().timestamp_millis()).map_err(|_| ReadError::UNAVAILABLE)?;
-                    if let Some(lease) = history
-                        .state
-                        .task()
-                        .and_then(|task| task.vercel_claim(token_hash, now))
-                    {
+                    if let Some(lease) = history.state.task().and_then(|task| task.vercel_claim(token_hash, now)) {
                         return reply(
                             &reads,
                             author_reader,

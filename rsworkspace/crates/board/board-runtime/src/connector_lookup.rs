@@ -33,7 +33,12 @@ impl Store {
             .parse()?;
         self.authorize_connector(board, caller, &channel, key).await?;
         Ok(Some((
-            history.state.thread_id.as_deref().context(ThreadError::NoThread)?.to_owned(),
+            history
+                .state
+                .thread_id
+                .as_deref()
+                .context(ThreadError::NoThread)?
+                .to_owned(),
             message,
         )))
     }
@@ -109,7 +114,7 @@ impl Store {
             &channel,
             metadata.key.as_option().map_or("", |key| key.value.as_str()),
         )
-            .await?;
+        .await?;
         let message = match external_message {
             None => Some(root),
             Some(id) => state.messages().find(|message| {
@@ -136,11 +141,7 @@ impl Store {
         let Some((history, message)) = self.read_owned_bound_post(board, caller, &post_key(id)).await? else {
             return Ok(None);
         };
-        let Some(stored) = history
-            .state
-            .message(&message)
-            .filter(|message| !message.is_deleted())
-        else {
+        let Some(stored) = history.state.message(&message).filter(|message| !message.is_deleted()) else {
             return Ok(None);
         };
         let Some(metadata) = stored.sync_import.as_option() else {
@@ -158,9 +159,14 @@ impl Store {
             &channel,
             metadata.key.as_option().map_or("", |key| key.value.as_str()),
         )
-            .await?;
+        .await?;
         Ok(Some((
-            history.state.thread_id.as_deref().context(ThreadError::NoThread)?.to_owned(),
+            history
+                .state
+                .thread_id
+                .as_deref()
+                .context(ThreadError::NoThread)?
+                .to_owned(),
             message,
         )))
     }

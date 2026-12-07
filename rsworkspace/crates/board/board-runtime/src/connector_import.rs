@@ -200,7 +200,10 @@ impl Store {
                 }
             };
             ensure!(
-                stored.key.as_option().is_some_and(|stored| stored.value == key.as_str())
+                stored
+                    .key
+                    .as_option()
+                    .is_some_and(|stored| stored.value == key.as_str())
                     && history.state.channel.as_deref() == Some(input.channel.as_str())
                     && placement,
                 ThreadError::KeyConflict
@@ -256,7 +259,10 @@ impl Store {
                     .await?;
                 let own_import = caller.authored_message(&root.author)
                     && (root.sync_import.as_option().is_some_and(|metadata| {
-                        metadata.key.as_option().is_some_and(|stored| stored.value == key.as_str())
+                        metadata
+                            .key
+                            .as_option()
+                            .is_some_and(|stored| stored.value == key.as_str())
                             && metadata.origin.as_option().is_some_and(|linked| {
                                 linked.thread() == origin.thread() || linked.subthread() == Some(origin.thread())
                             })

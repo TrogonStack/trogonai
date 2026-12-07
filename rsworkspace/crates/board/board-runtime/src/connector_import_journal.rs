@@ -63,7 +63,10 @@ impl Store {
                 _ => return Err(AccessError::Denied.into()),
             };
             let channel: ChannelPath = channel.parse()?;
-            let metadata_key = metadata.key.as_option().context(ThreadError::Invalid("connector key"))?;
+            let metadata_key = metadata
+                .key
+                .as_option()
+                .context(ThreadError::Invalid("connector key"))?;
             if let Some(origin) = metadata.origin.as_option() {
                 let stored_key = board_domain::board::ConnectorKey::try_from(metadata_key.value.clone())?;
                 crate::connector_import::validate_origin_for_import(

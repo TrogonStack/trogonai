@@ -220,9 +220,7 @@ impl Lookups {
             );
             for id in ids {
                 let thread = self.store.thread_state(board, &id).await?;
-                let task_state = now_ms
-                    .zip(thread.task())
-                    .map(|(now, task)| task.queue_state_at(now));
+                let task_state = now_ms.zip(thread.task()).map(|(now, task)| task.queue_state_at(now));
                 if thread.channel.as_deref() == Some(channel.as_str())
                     && let Some(root) = thread.root()
                     && (!filtered

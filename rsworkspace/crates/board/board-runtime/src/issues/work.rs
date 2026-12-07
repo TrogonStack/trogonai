@@ -125,9 +125,7 @@ impl Store {
             );
             ensure!(can_edit(&grants, caller, issue), AccessError::Denied);
             let thread = self.read_thread(board, caller, request.task_id).await?;
-            let task = thread
-                .task()
-                .ok_or(IssueError::Invalid("work link requires a task"))?;
+            let task = thread.task().ok_or(IssueError::Invalid("work link requires a task"))?;
             ensure!(thread.root().is_some_and(|r| !r.is_deleted()), IssueError::Missing);
             if let Some(link) = book.work.get(request.task_id).and_then(|links| links.get(&issue.id)) {
                 ensure!(
@@ -144,11 +142,7 @@ impl Store {
             ensure!(
                 !matches!(
                     task.status().case(),
-                    Some(
-                        TaskStatusCase::Completed(_)
-                            | TaskStatusCase::Failed(_)
-                            | TaskStatusCase::Canceled(_)
-                    )
+                    Some(TaskStatusCase::Completed(_) | TaskStatusCase::Failed(_) | TaskStatusCase::Canceled(_))
                 ),
                 IssueError::Invalid("cannot link terminal work")
             );

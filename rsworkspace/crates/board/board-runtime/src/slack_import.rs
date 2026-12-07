@@ -131,11 +131,7 @@ impl Store {
                     })
                     .ok_or(ThreadError::KeyConflict)?;
                 (
-                    stored
-                        .origin
-                        .as_option()
-                        .cloned()
-                        .ok_or(ThreadError::KeyConflict)?,
+                    stored.origin.as_option().cloned().ok_or(ThreadError::KeyConflict)?,
                     Some(history.state),
                 )
             }
@@ -473,8 +469,7 @@ impl Store {
                     candidate.key == metadata.key
                         && candidate.origin.as_option().is_some_and(|origin| {
                             metadata.origin.as_option().is_some_and(|metadata_origin| {
-                                origin.channel == metadata_origin.channel
-                                    && origin.thread == metadata_origin.thread
+                                origin.channel == metadata_origin.channel && origin.thread == metadata_origin.thread
                             }) && origin.message == external_message
                         })
                 })

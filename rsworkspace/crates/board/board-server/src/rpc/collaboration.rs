@@ -1,8 +1,6 @@
 use super::{Gateway, RpcResult, api, event_out, invalid, service_error};
 use api::change_issue_collaboration_request::Action as Wire;
-use board_domain::{
-    thread::{ThreadAction, ThreadError, ThreadState},
-};
+use board_domain::thread::{ThreadAction, ThreadError, ThreadState};
 use board_runtime::{
     access::Caller,
     feed::{Cursor, EventFilter, Feed},
@@ -74,12 +72,8 @@ impl Gateway {
         let action = match p.action.ok_or_else(|| invalid("collaboration action required"))? {
             Wire::Lock(s) => ConversationActionCase::Lock(Box::new(v1::ConversationLock { reason: s.reason })),
             Wire::Unlock(_) => ConversationActionCase::Unlock(Box::default()),
-            Wire::PinMessageId(message) => {
-                ConversationActionCase::Pin(Box::new(v1::ConversationPin { message }))
-            }
-            Wire::UnpinMessageId(message) => {
-                ConversationActionCase::Unpin(Box::new(v1::ConversationUnpin { message }))
-            }
+            Wire::PinMessageId(message) => ConversationActionCase::Pin(Box::new(v1::ConversationPin { message })),
+            Wire::UnpinMessageId(message) => ConversationActionCase::Unpin(Box::new(v1::ConversationUnpin { message })),
             Wire::AddReaction(v) => ConversationActionCase::AddReaction(Box::new(v1::ConversationAddReaction {
                 message: v.message_id,
                 content: v.content,
@@ -91,9 +85,7 @@ impl Gateway {
                 }))
             }
         };
-        let action = board_domain::thread::ConversationAction {
-            action: Some(action),
-        };
+        let action = board_domain::thread::ConversationAction { action: Some(action) };
         let key = super::issues::key(&ctx, p.idempotency_key.as_deref())?.map(str::to_owned);
         if let Err(e) =
             Box::pin(

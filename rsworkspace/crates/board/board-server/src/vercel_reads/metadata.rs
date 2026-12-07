@@ -19,8 +19,8 @@ use super::{
     load_block_reader, lookup_error, message_view,
     scope::{Scope, channel_of},
     writes::{
-        FORBIDDEN, INVALID, authenticate_write, canonical_client_id, parse_body, present, resolve, valid_label_key,
-        validates_labels,
+        FORBIDDEN, INVALID, authenticate_write, canonical_client_id, optional_labels, parse_body, present, resolve,
+        valid_label_key, validates_labels,
     },
 };
 
@@ -37,7 +37,7 @@ struct ReactBody {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LabelBody {
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "optional_labels")]
     set: Option<Labels>,
     #[serde(default, deserialize_with = "present")]
     unset: Option<Vec<String>>,

@@ -28,19 +28,14 @@ use std::{
 
 use crate::Gateway;
 use board_client::trogonai::board::v1 as api;
-use board_domain::{
-    board as b,
-    filter::LabelFilter,
-    task as t,
-    thread as th,
-};
-use trogonai_proto::board::threads::{ConversationActionCase, TaskStatusCase};
+use board_domain::{board as b, filter::LabelFilter, task as t, thread as th};
 use board_runtime::{
     access::{AccessError, WriteReceipt, can_edit_message, can_label_message},
     feed::{Cursor, EventFilter, Feed, FeedEvent, FeedPayload, RecentFeedPage, RecentMessageFilter},
     tasks::{ClaimNext, TaskQueue},
 };
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream};
+use trogonai_proto::board::threads::{ConversationActionCase, TaskStatusCase};
 
 type RpcResult<T> = Result<T, ConnectError>;
 
@@ -469,8 +464,17 @@ fn message_out(input: &th::Message) -> RpcResult<api::Message> {
         author: input.author.clone(),
         revision: input.revision,
         content: content.into(),
-        labels: input.labels.as_option().cloned().unwrap_or_default().into_iter().collect(),
-        mentions: input.mentions.as_option().map_or_else(Vec::new, |mentions| mentions.values.clone()),
+        labels: input
+            .labels
+            .as_option()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        mentions: input
+            .mentions
+            .as_option()
+            .map_or_else(Vec::new, |mentions| mentions.values.clone()),
         ..Default::default()
     })
 }
@@ -483,8 +487,7 @@ fn message_with_reactions(
     for (emoji, actors) in reactions.into_iter().flatten() {
         message.reactions.push(api::MessageReaction {
             emoji: emoji.clone(),
-            count: u32::try_from(actors.len())
-                .map_err(|_| invalid("reaction count overflow"))?,
+            count: u32::try_from(actors.len()).map_err(|_| invalid("reaction count overflow"))?,
             viewer_reacted: actors.contains(actor),
             ..Default::default()
         });
@@ -492,10 +495,7 @@ fn message_with_reactions(
     Ok(message)
 }
 
-fn thread_reactions(
-    conversation: &th::Conversation,
-    message: &str,
-) -> BTreeMap<String, BTreeSet<String>> {
+fn thread_reactions(conversation: &th::Conversation, message: &str) -> BTreeMap<String, BTreeSet<String>> {
     conversation
         .reactions
         .iter()
@@ -528,10 +528,7 @@ fn lease_out(lease: &t::Lease) -> api::Lease {
 }
 fn task_out(task: &t::Task) -> api::Task {
     let (lease, reason) = match task.status().case() {
-        Some(TaskStatusCase::Claimed(claimed)) => (
-            claimed.lease.as_option().map(lease_out),
-            None,
-        ),
+        Some(TaskStatusCase::Claimed(claimed)) => (claimed.lease.as_option().map(lease_out), None),
         Some(TaskStatusCase::Failed(failed)) => (None, Some(failed.reason.clone())),
         Some(TaskStatusCase::Blocked(blocked)) => (None, Some(blocked.reason.clone())),
         _ => (None, None),
@@ -751,7 +748,8 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
                 _ => {}
             }
             out.message = buffa::MessageField::some(message_out(
-                e.message().ok_or_else(|| invalid("thread event is missing its message"))?,
+                e.message()
+                    .ok_or_else(|| invalid("thread event is missing its message"))?,
             )?);
             out.effective_labels = e.effective_labels().into_iter().collect();
             out.actor = e.actor.clone();
@@ -1211,11 +1209,7 @@ impl Gateway {
             .filter(|message| !message.is_deleted())
             .ok_or_else(|| missing("message not found"))?;
         let reactions = thread_reactions(state.conversation(), &message.id);
-        Response::ok(message_with_reactions(
-            message,
-            Some(&reactions),
-            &caller.actor(),
-        )?)
+        Response::ok(message_with_reactions(message, Some(&reactions), &caller.actor())?)
     }
     async fn handle_list_threads(
         &self,
@@ -1327,7 +1321,11 @@ impl Gateway {
         };
         Response::ok(api::Thread {
             thread_id: p.thread_id,
-            channel: state.channel.as_deref().ok_or_else(|| missing("thread not found"))?.to_owned(),
+            channel: state
+                .channel
+                .as_deref()
+                .ok_or_else(|| missing("thread not found"))?
+                .to_owned(),
             messages,
             task: state.task().map(task_out).into(),
             task_access: task_access.into(),

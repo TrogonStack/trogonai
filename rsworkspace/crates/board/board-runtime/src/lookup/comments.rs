@@ -79,8 +79,7 @@ impl Lookups {
                 .and_then(|h| h.get(TROGON_EVENT_TYPE))
                 .context("missing thread event type")?
                 .as_str();
-            let EventDecodeOutcome::Decoded(event) = ThreadEvent::decode(EventData::new(kind, &record.payload))?
-            else {
+            let EventDecodeOutcome::Decoded(event) = ThreadEvent::decode(EventData::new(kind, &record.payload))? else {
                 continue;
             };
             if event.kind() != "message.posted" {

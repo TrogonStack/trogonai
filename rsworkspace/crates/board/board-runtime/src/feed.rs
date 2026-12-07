@@ -1,5 +1,5 @@
-mod relationships;
 mod legacy_thread;
+mod relationships;
 use crate::issue_relationships::{BoardCallers, OneBoard};
 use board_domain::issue_relationships::{GRAPH_ID, RelationshipEvent};
 use std::{

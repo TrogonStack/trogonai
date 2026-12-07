@@ -35,9 +35,7 @@ impl SlackReply {
             message
                 .slack_origin
                 .as_option()
-                .is_some_and(|metadata| {
-                    metadata.key == self.key && metadata.origin.as_option() == Some(&self.origin)
-                })
+                .is_some_and(|metadata| metadata.key == self.key && metadata.origin.as_option() == Some(&self.origin))
         })
     }
 

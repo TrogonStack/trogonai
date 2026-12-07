@@ -101,7 +101,9 @@ async fn upload_for(
     Ok((
         StatusCode::CREATED,
         Json(crate::vercel_reads::wire::encode(
-            crate::vercel_reads::wire::AttachmentResponse { attachment },
+            crate::vercel_reads::wire::AttachmentResponse {
+                attachment: super::attachment_view(&attachment),
+            },
         )?),
     ))
 }

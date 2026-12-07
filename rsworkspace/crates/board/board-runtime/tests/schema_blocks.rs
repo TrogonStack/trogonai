@@ -50,7 +50,10 @@ async fn markdown_carries_only_closed_top_level_schema_fences() -> anyhow::Resul
     assert_eq!(blocks.len(), 2);
     for block in blocks {
         assert_eq!(block.schema, "rollout@1");
-        assert_eq!(serde_json::from_str::<Value>(&block.data_json).unwrap(), json!({"id":"rollout-1"}));
+        assert_eq!(
+            serde_json::from_str::<Value>(&block.data_json).unwrap(),
+            json!({"id":"rollout-1"})
+        );
     }
     assert!(matches!(
         schemas.check_markdown(OTHER, &good).await.unwrap_err().downcast_ref(),

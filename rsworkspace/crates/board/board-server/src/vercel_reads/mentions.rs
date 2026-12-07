@@ -177,7 +177,10 @@ fn resolve(
 }
 
 pub(super) fn imported_text<'a>(reads: &Reads, message: &'a Message, workload: Option<bool>) -> Cow<'a, str> {
-    let text = message.content.as_option().map_or("", |content| content.markdown.as_str());
+    let text = message
+        .content
+        .as_option()
+        .map_or("", |content| content.markdown.as_str());
     if workload != Some(true) {
         return Cow::Borrowed(text);
     }

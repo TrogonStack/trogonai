@@ -519,8 +519,7 @@ impl EventRequest {
                 {
                     return Ok(None);
                 }
-                let Some((root, message)) = history.state.root().zip(history.state.message(&event_message.id))
-                else {
+                let Some((root, message)) = history.state.root().zip(history.state.message(&event_message.id)) else {
                     return Ok(None);
                 };
                 let matches_after = self.message_matches(caller, &history, root, message);
@@ -529,8 +528,7 @@ impl EventRequest {
                     && (matches!(
                         event.change().and_then(|change| change.case()),
                         Some(ThreadChangeCase::Task(_) | ThreadChangeCase::TaskAttached(_))
-                    )
-                        || record.kind == "message.edited");
+                    ) || record.kind == "message.edited");
                 let historical_reaction = match event
                     .change()
                     .and_then(|change| change.collaboration_action())
@@ -792,9 +790,7 @@ fn thread_payload(
                 .and_then(|action| action.action.as_ref())
             {
                 Some(ConversationActionCase::AddReaction(reaction)) => ("reaction.added", &reaction.content),
-                Some(ConversationActionCase::RemoveReaction(reaction)) => {
-                    ("reaction.removed", &reaction.content)
-                }
+                Some(ConversationActionCase::RemoveReaction(reaction)) => ("reaction.removed", &reaction.content),
                 _ => return None,
             };
             let actors = history
@@ -875,12 +871,7 @@ fn task_payload(
     let mut payload = json!({"id": event_message.id, "thread": event.thread_id});
     if !matches!(transition, TaskEventCase::Ready(_) | TaskEventCase::Expired(_)) {
         payload["by"] = author_ref(
-            &bound_actor_ref(
-                reads,
-                &event.actor,
-                event.actor_is_workload,
-                event.actor_profile(),
-            ),
+            &bound_actor_ref(reads, &event.actor, event.actor_is_workload, event.actor_profile()),
             event.actor_profile(),
         )
         .into();

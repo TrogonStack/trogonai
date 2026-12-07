@@ -15,11 +15,11 @@ use http::{HeaderMap, HeaderValue, StatusCode};
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use trogonai_proto::board::threads::v1::{Attachment, ConnectorLink, ConnectorLinkFile, ConnectorLinkSnapshot};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use trogonai_proto::board::threads::v1::{Attachment, ConnectorLink, ConnectorLinkFile, ConnectorLinkSnapshot};
 use url::Url;
 
 use crate::{

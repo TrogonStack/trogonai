@@ -235,10 +235,7 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
         let key = format!("read.v1.{board}.{thread}");
         let data = snapshot_bytes(&bucket, &key).await;
         let encoded = trogon_decider_runtime::snapshot::EncodedSnapshot::from_bytes(&data).unwrap();
-        assert_eq!(
-            encoded.r#type,
-            "trogonai.board.threads.state.v1.ThreadStateSnapshot"
-        );
+        assert_eq!(encoded.r#type, "trogonai.board.threads.state.v1.ThreadStateSnapshot");
         let snapshot = trogon_decider_runtime::snapshot::decode_snapshot::<
             board_domain::thread::state_v1::ThreadStateSnapshot,
         >(encoded)

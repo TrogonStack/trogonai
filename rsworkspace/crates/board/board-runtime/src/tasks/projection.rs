@@ -37,10 +37,7 @@ struct TaskRow {
 }
 
 fn labels_map(labels: &Labels) -> BTreeMap<String, String> {
-    labels
-        .iter()
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
+    labels.iter().map(|(key, value)| (key.clone(), value.clone())).collect()
 }
 
 fn row_key(board: &str, id: &str) -> String {
@@ -390,8 +387,7 @@ impl TaskQueue<'_> {
             }
             if seen.insert(need.clone()) {
                 let row = self.row(board, &need).await?.ok_or(TaskError::InvalidDependencies)?;
-                if reject_canceled_prerequisites && needs.contains(&need) && row.task.status().is_canceled()
-                {
+                if reject_canceled_prerequisites && needs.contains(&need) && row.task.status().is_canceled() {
                     return Err(TaskError::InvalidDependencies.into());
                 }
                 stack.extend(row.task.needs().iter().cloned());

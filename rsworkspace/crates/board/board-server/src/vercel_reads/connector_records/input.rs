@@ -88,7 +88,7 @@ pub(super) struct ReactInput {
 pub(super) struct LabelsInput {
     #[serde(flatten)]
     pub changed: ChangedInput,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "writes::labels")]
     pub set: Labels,
     #[serde(default)]
     pub unset: Vec<String>,
@@ -119,7 +119,7 @@ pub(super) struct PostInput {
     pub id: Option<String>,
     #[serde(default)]
     pub text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "writes::labels")]
     pub labels: Labels,
     #[serde(default)]
     pub no_sync: bool,
@@ -156,9 +156,8 @@ impl TryFrom<OriginInput> for ConnectorOrigin {
     type Error = ReadError;
 
     fn try_from(input: OriginInput) -> Result<Self, Self::Error> {
-        let bounded = |value: &str, min, max| {
-            (min..=max).contains(&value.encode_utf16().count()) && !value.contains('\0')
-        };
+        let bounded =
+            |value: &str, min, max| (min..=max).contains(&value.encode_utf16().count()) && !value.contains('\0');
         let subthread = input.subthread.into_option();
         let context = input.context.into_option();
         if !bounded(&input.thread, 3, 300)
@@ -194,11 +193,7 @@ impl AuthorInput {
         if self.id.is_empty() || self.id.contains('\0') {
             return Err(INVALID);
         }
-        if self.handle.is_empty()
-            || self.handle.contains('\0')
-            || self.name.is_empty()
-            || self.name.contains('\0')
-        {
+        if self.handle.is_empty() || self.handle.contains('\0') || self.name.is_empty() || self.name.contains('\0') {
             return Err(INVALID);
         }
         let avatar = self

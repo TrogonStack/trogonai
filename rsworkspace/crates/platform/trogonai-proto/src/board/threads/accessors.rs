@@ -1,6 +1,4 @@
-use super::{
-    ConnectorDeliveryActionCase, ConversationActionCase, TaskEventCase, TaskStatusCase, ThreadChangeCase, v1,
-};
+use super::{ConnectorDeliveryActionCase, ConversationActionCase, TaskEventCase, TaskStatusCase, ThreadChangeCase, v1};
 
 impl v1::ConversationAction {
     pub fn message<'a>(&'a self, root: &'a str) -> &'a str {
@@ -156,11 +154,7 @@ impl v1::Task {
         match self.status().case() {
             Some(TaskStatusCase::Created(_)) => "waiting",
             Some(TaskStatusCase::Claimed(claimed))
-                if now_ms
-                    >= claimed
-                        .lease
-                        .as_option()
-                        .map_or(0, |lease| lease.expires_at_ms) =>
+                if now_ms >= claimed.lease.as_option().map_or(0, |lease| lease.expires_at_ms) =>
             {
                 if self.needs() == self.completed_needs() {
                     "ready"
@@ -189,9 +183,7 @@ impl v1::Task {
     }
 
     pub fn completed_needs(&self) -> &[String] {
-        self.completed_needs
-            .as_option()
-            .map_or(&[], |needs| &needs.values)
+        self.completed_needs.as_option().map_or(&[], |needs| &needs.values)
     }
 
     pub fn result(&self) -> Option<&str> {
@@ -289,10 +281,7 @@ impl v1::ConnectorTarget {
 
 impl v1::Labels {
     pub fn into_map(self) -> std::collections::BTreeMap<String, String> {
-        self.entries
-            .into_iter()
-            .map(|entry| (entry.key, entry.value))
-            .collect()
+        self.entries.into_iter().map(|entry| (entry.key, entry.value)).collect()
     }
 }
 
@@ -321,10 +310,7 @@ impl IntoIterator for v1::Labels {
 
 impl<'a> IntoIterator for &'a v1::Labels {
     type Item = (&'a String, &'a String);
-    type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, v1::Label>,
-        fn(&'a v1::Label) -> (&'a String, &'a String),
-    >;
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, v1::Label>, fn(&'a v1::Label) -> (&'a String, &'a String)>;
 
     fn into_iter(self) -> Self::IntoIter {
         fn entry(label: &v1::Label) -> (&String, &String) {
@@ -385,9 +371,7 @@ impl v1::ConnectorCopy {
     }
 }
 
-static DEFAULT_CONNECTOR_TARGET: v1::ConnectorTarget = v1::ConnectorTarget {
-    value: String::new(),
-};
+static DEFAULT_CONNECTOR_TARGET: v1::ConnectorTarget = v1::ConnectorTarget { value: String::new() };
 
 impl v1::ConnectorFiles {
     pub fn is_unspecified(&self) -> bool {
@@ -452,11 +436,7 @@ impl v1::ConnectorDeliveryState {
         &self,
         owner: &crate::board::v1::PrincipalId,
     ) -> std::collections::BTreeMap<v1::ConnectorTarget, v1::ConnectorTarget> {
-        let Some(state) = self
-            .owners
-            .iter()
-            .find(|saved| saved.owner.as_option() == Some(owner))
-        else {
+        let Some(state) = self.owners.iter().find(|saved| saved.owner.as_option() == Some(owner)) else {
             return std::collections::BTreeMap::new();
         };
         let mut targets: std::collections::BTreeMap<_, _> = state
@@ -473,12 +453,12 @@ impl v1::ConnectorDeliveryState {
                 Some((target.clone(), target))
             })
             .collect();
-        targets.extend(state.external.iter().filter_map(|entry| {
-            Some((
-                entry.target.as_option()?.clone(),
-                entry.external.as_option()?.clone(),
-            ))
-        }));
+        targets.extend(
+            state
+                .external
+                .iter()
+                .filter_map(|entry| Some((entry.target.as_option()?.clone(), entry.external.as_option()?.clone()))),
+        );
         targets
     }
 
@@ -551,9 +531,7 @@ impl v1::ConnectorDeliveryState {
     }
 }
 
-static DEFAULT_PRINCIPAL: crate::board::v1::PrincipalId = crate::board::v1::PrincipalId {
-    value: String::new(),
-};
+static DEFAULT_PRINCIPAL: crate::board::v1::PrincipalId = crate::board::v1::PrincipalId { value: String::new() };
 
 impl v1::Message {
     pub fn mentioned_profiles(&self) -> Vec<(&String, &v1::ConnectorActor)> {
@@ -579,9 +557,7 @@ impl v1::Message {
 
     pub fn connector_links(&self) -> &[v1::ConnectorLink] {
         if self.links.is_empty() {
-            self.sync_import
-                .as_option()
-                .map_or(&[], |metadata| &metadata.links)
+            self.sync_import.as_option().map_or(&[], |metadata| &metadata.links)
         } else {
             &self.links
         }

@@ -217,7 +217,13 @@ async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> any
     verify_scoped(&value);
     let persisted = gateway.store.thread_state(&board, root).await?;
     assert_eq!(
-        persisted.message(reply_id).unwrap().content.as_option().unwrap().markdown,
+        persisted
+            .message(reply_id)
+            .unwrap()
+            .content
+            .as_option()
+            .unwrap()
+            .markdown,
         normalized
     );
 

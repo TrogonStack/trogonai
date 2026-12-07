@@ -16,9 +16,7 @@ where
     D: Deserializer<'de>,
 {
     let value = Value::deserialize(deserializer)?;
-    from_legacy_event(&value)
-        .map(Box::new)
-        .map_err(D::Error::custom)
+    from_legacy_event(&value).map(Box::new).map_err(D::Error::custom)
 }
 
 fn object(entries: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
@@ -56,7 +54,10 @@ fn actor_profile(profile: &v1::ActorProfile) -> Value {
     value.insert("name".into(), Value::String(profile.name.clone()));
     value.insert(
         "avatar".into(),
-        profile.avatar.as_ref().map_or(Value::Null, |avatar| Value::String(avatar.clone())),
+        profile
+            .avatar
+            .as_ref()
+            .map_or(Value::Null, |avatar| Value::String(avatar.clone())),
     );
     if let Some(repository) = &profile.workflow_repository {
         value.insert("workflow_repository".into(), Value::String(repository.clone()));
@@ -95,11 +96,17 @@ fn connector_origin(origin: &v1::ConnectorOrigin) -> Value {
     value.insert("message".into(), Value::String(origin.message.clone()));
     value.insert(
         "subthread".into(),
-        origin.subthread.as_ref().map_or(Value::Null, |value| Value::String(value.clone())),
+        origin
+            .subthread
+            .as_ref()
+            .map_or(Value::Null, |value| Value::String(value.clone())),
     );
     value.insert(
         "context".into(),
-        origin.context.as_ref().map_or(Value::Null, |value| Value::String(value.clone())),
+        origin
+            .context
+            .as_ref()
+            .map_or(Value::Null, |value| Value::String(value.clone())),
     );
     Value::Object(value)
 }
@@ -136,7 +143,9 @@ fn connector_link(link: &v1::ConnectorLink) -> Value {
         ("url", Value::String(link.url.clone())),
         (
             "message",
-            link.message.as_ref().map_or(Value::Null, |message| Value::String(message.clone())),
+            link.message
+                .as_ref()
+                .map_or(Value::Null, |message| Value::String(message.clone())),
         ),
         ("snapshot", snapshot.unwrap_or(Value::Null)),
         (
@@ -156,9 +165,7 @@ fn mentioned_actors(actors: Option<&v1::MentionedActors>) -> Value {
                 actors
                     .entries
                     .iter()
-                    .filter_map(|entry| {
-                        Some((entry.handle.clone(), connector_actor(entry.actor.as_option()?)))
-                    })
+                    .filter_map(|entry| Some((entry.handle.clone(), connector_actor(entry.actor.as_option()?))))
                     .collect(),
             )
         },
@@ -214,10 +221,7 @@ fn content(content: &v1::Content) -> Value {
                 .map(|block| {
                     object([
                         ("schema", Value::String(block.schema.clone())),
-                        (
-                            "data",
-                            serde_json::from_str(&block.data_json).unwrap_or(Value::Null),
-                        ),
+                        ("data", serde_json::from_str(&block.data_json).unwrap_or(Value::Null)),
                     ])
                 })
                 .collect(),
@@ -257,10 +261,7 @@ fn message(message: &v1::Message) -> Value {
             "slack_origin".into(),
             object([
                 ("key", Value::String(origin.key.clone())),
-                (
-                    "origin",
-                    origin.origin.as_option().map_or(Value::Null, slack_origin),
-                ),
+                ("origin", origin.origin.as_option().map_or(Value::Null, slack_origin)),
             ]),
         );
     }
@@ -335,10 +336,7 @@ fn task_status(status: &v1::TaskStatus) -> Value {
         }
         Some(TaskStatusCase::Claimed(claimed)) => {
             value.insert("state".into(), Value::String("claimed".into()));
-            value.insert(
-                "lease".into(),
-                claimed.lease.as_option().map_or(Value::Null, lease),
-            );
+            value.insert("lease".into(), claimed.lease.as_option().map_or(Value::Null, lease));
         }
         Some(TaskStatusCase::Blocked(blocked)) => {
             value.insert("state".into(), Value::String("blocked".into()));
@@ -389,13 +387,12 @@ fn task(task: &v1::Task) -> Value {
     value.insert("workload_only".into(), Value::Bool(task.workload_only));
     value.insert(
         "assignee".into(),
-        task.assignee.as_ref().map_or(Value::Null, |assignee| Value::String(assignee.clone())),
+        task.assignee
+            .as_ref()
+            .map_or(Value::Null, |assignee| Value::String(assignee.clone())),
     );
     value.insert("needs".into(), string_set(task.needs.as_option()));
-    value.insert(
-        "completed_needs".into(),
-        string_set(task.completed_needs.as_option()),
-    );
+    value.insert("completed_needs".into(), string_set(task.completed_needs.as_option()));
     Value::Object(value)
 }
 
@@ -407,10 +404,7 @@ fn task_event(event: &v1::TaskEvent) -> Value {
         }
         Some(TaskEventCase::Claimed(claimed)) => {
             value.insert("event".into(), Value::String("claimed".into()));
-            value.insert(
-                "lease".into(),
-                claimed.lease.as_option().map_or(Value::Null, lease),
-            );
+            value.insert("lease".into(), claimed.lease.as_option().map_or(Value::Null, lease));
         }
         Some(TaskEventCase::Renewed(renewed)) => {
             value.insert("event".into(), Value::String("renewed".into()));
@@ -544,14 +538,20 @@ fn connector_delivery(delivery: &v1::ConnectorDelivery) -> Value {
             );
             value.insert(
                 "files".into(),
-                message.files.as_option().map_or_else(|| connector_files(&v1::ConnectorFiles::default()), connector_files),
+                message
+                    .files
+                    .as_option()
+                    .map_or_else(|| connector_files(&v1::ConnectorFiles::default()), connector_files),
             );
         }
         Some(ConnectorDeliveryActionCase::Files(files)) => {
             value.insert("kind".into(), Value::String("files".into()));
             value.insert(
                 "files".into(),
-                files.files.as_option().map_or_else(|| connector_files(&v1::ConnectorFiles::default()), connector_files),
+                files
+                    .files
+                    .as_option()
+                    .map_or_else(|| connector_files(&v1::ConnectorFiles::default()), connector_files),
             );
         }
         Some(ConnectorDeliveryActionCase::Failed(failed)) => {
@@ -569,18 +569,18 @@ fn conversation_action(action: &v1::ConversationAction) -> Value {
             "lock",
             object([(
                 "reason",
-                lock.reason.as_ref().map_or(Value::Null, |reason| Value::String(reason.clone())),
+                lock.reason
+                    .as_ref()
+                    .map_or(Value::Null, |reason| Value::String(reason.clone())),
             )]),
         )]),
         Some(ConversationActionCase::Unlock(_)) => Value::String("unlock".into()),
-        Some(ConversationActionCase::Pin(pin)) => object([(
-            "pin",
-            object([("message", Value::String(pin.message.clone()))]),
-        )]),
-        Some(ConversationActionCase::Unpin(unpin)) => object([(
-            "unpin",
-            object([("message", Value::String(unpin.message.clone()))]),
-        )]),
+        Some(ConversationActionCase::Pin(pin)) => {
+            object([("pin", object([("message", Value::String(pin.message.clone()))]))])
+        }
+        Some(ConversationActionCase::Unpin(unpin)) => {
+            object([("unpin", object([("message", Value::String(unpin.message.clone()))]))])
+        }
         Some(ConversationActionCase::AddReaction(reaction)) => object([(
             "add_reaction",
             object([
@@ -615,10 +615,9 @@ fn change(change: Option<&v1::ThreadChange>) -> Value {
                 .as_option()
                 .map_or(Value::Null, conversation_action),
         )]),
-        Some(ThreadChangeCase::Task(task)) => object([(
-            "task",
-            task.event.as_option().map_or(Value::Null, task_event),
-        )]),
+        Some(ThreadChangeCase::Task(task)) => {
+            object([("task", task.event.as_option().map_or(Value::Null, task_event))])
+        }
         Some(ThreadChangeCase::ConnectorDelivery(delivery)) => object([(
             "connector_delivery",
             delivery.delivery.as_option().map_or(Value::Null, connector_delivery),
@@ -660,21 +659,18 @@ fn legacy_event(event: &v1::ThreadEvent) -> Value {
         value.insert("connector_actor".into(), self::connector_actor(connector_actor));
     }
     value.insert("change".into(), change(event.change.as_option()));
-    value.insert(
-        "message".into(),
-        event.message.as_option().map_or(Value::Null, message),
-    );
+    value.insert("message".into(), event.message.as_option().map_or(Value::Null, message));
     value.insert("root_labels".into(), labels(event.root_labels.as_option()));
     value.insert("task".into(), event.task.as_option().map_or(Value::Null, task));
-    value.insert(
-        "receipt".into(),
-        event.receipt.as_option().map_or(Value::Null, receipt),
-    );
+    value.insert("receipt".into(), event.receipt.as_option().map_or(Value::Null, receipt));
     Value::Object(value)
 }
 
 fn string(value: &Value) -> Result<String, String> {
-    value.as_str().map(str::to_owned).ok_or_else(|| "expected string".into())
+    value
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "expected string".into())
 }
 
 fn labels_from_legacy(value: &Value) -> Result<v1::Labels, String> {
@@ -738,7 +734,9 @@ fn connector_actor_from_legacy(value: &Value) -> Result<v1::ConnectorActor, Stri
 }
 
 fn connector_origin_from_legacy(value: &Value) -> Result<v1::ConnectorOrigin, String> {
-    let value = value.as_object().ok_or_else(|| "expected connector origin".to_owned())?;
+    let value = value
+        .as_object()
+        .ok_or_else(|| "expected connector origin".to_owned())?;
     Ok(v1::ConnectorOrigin {
         channel: value.get("channel").and_then(Value::as_str).map(str::to_owned),
         thread: value.get("thread").map(string).transpose()?.unwrap_or_default(),
@@ -753,7 +751,9 @@ fn connector_link_from_legacy(value: &Value) -> Result<v1::ConnectorLink, String
     let snapshot = match value.get("snapshot") {
         None | Some(Value::Null) => Default::default(),
         Some(snapshot) => {
-            let snapshot = snapshot.as_object().ok_or_else(|| "expected link snapshot".to_owned())?;
+            let snapshot = snapshot
+                .as_object()
+                .ok_or_else(|| "expected link snapshot".to_owned())?;
             let files = snapshot
                 .get("files")
                 .and_then(Value::as_array)
@@ -789,14 +789,15 @@ fn connector_link_from_legacy(value: &Value) -> Result<v1::ConnectorLink, String
 }
 
 fn connector_import_metadata_from_legacy(value: &Value) -> Result<v1::ConnectorImportMetadata, String> {
-    let value = value.as_object().ok_or_else(|| "expected connector metadata".to_owned())?;
+    let value = value
+        .as_object()
+        .ok_or_else(|| "expected connector metadata".to_owned())?;
     let key = v1::ConnectorKey {
         value: value.get("key").map(string).transpose()?.unwrap_or_default(),
     };
-    let from = value
-        .get("from")
-        .and_then(Value::as_str)
-        .map(|value| v1::ConnectorKey { value: value.to_owned() });
+    let from = value.get("from").and_then(Value::as_str).map(|value| v1::ConnectorKey {
+        value: value.to_owned(),
+    });
     let origin = match value.get("origin") {
         None | Some(Value::Null) => Default::default(),
         Some(origin) => connector_origin_from_legacy(origin)?.into(),
@@ -825,7 +826,12 @@ fn connector_import_metadata_from_legacy(value: &Value) -> Result<v1::ConnectorI
     let links = value
         .get("links")
         .and_then(Value::as_array)
-        .map(|links| links.iter().map(connector_link_from_legacy).collect::<Result<Vec<_>, _>>())
+        .map(|links| {
+            links
+                .iter()
+                .map(connector_link_from_legacy)
+                .collect::<Result<Vec<_>, _>>()
+        })
         .transpose()?
         .unwrap_or_default();
     Ok(v1::ConnectorImportMetadata {
@@ -895,7 +901,9 @@ fn message_from_legacy(value: &Value) -> Result<v1::Message, String> {
         Some(origin) => {
             let origin = origin.as_object().ok_or_else(|| "expected Slack origin".to_owned())?;
             let origin_value = origin.get("origin").ok_or_else(|| "missing Slack origin".to_owned())?;
-            let origin_value = origin_value.as_object().ok_or_else(|| "expected Slack origin".to_owned())?;
+            let origin_value = origin_value
+                .as_object()
+                .ok_or_else(|| "expected Slack origin".to_owned())?;
             v1::SlackImportMetadata {
                 key: origin.get("key").map(string).transpose()?.unwrap_or_default(),
                 origin: v1::SlackImportOrigin {
@@ -931,7 +939,12 @@ fn message_from_legacy(value: &Value) -> Result<v1::Message, String> {
     let links = value
         .get("links")
         .and_then(Value::as_array)
-        .map(|links| links.iter().map(connector_link_from_legacy).collect::<Result<Vec<_>, _>>())
+        .map(|links| {
+            links
+                .iter()
+                .map(connector_link_from_legacy)
+                .collect::<Result<Vec<_>, _>>()
+        })
         .transpose()?
         .unwrap_or_default();
     Ok(v1::Message {
@@ -992,10 +1005,7 @@ fn lease_from_legacy(value: &Value) -> Result<v1::Lease, String> {
     Ok(v1::Lease {
         holder: value.get("holder").map(string).transpose()?.unwrap_or_default(),
         epoch: value.get("epoch").and_then(Value::as_u64).unwrap_or_default(),
-        expires_at_ms: value
-            .get("expires_at_ms")
-            .and_then(Value::as_u64)
-            .unwrap_or_default(),
+        expires_at_ms: value.get("expires_at_ms").and_then(Value::as_u64).unwrap_or_default(),
     })
 }
 
@@ -1075,10 +1085,7 @@ fn task_event_from_legacy(value: &Value) -> Result<v1::TaskEvent, String> {
                 .into(),
         })),
         Some("renewed") => TaskEventCase::Renewed(Box::new(v1::TaskRenewedEvent {
-            expires_at_ms: value
-                .get("expires_at_ms")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
+            expires_at_ms: value.get("expires_at_ms").and_then(Value::as_u64).unwrap_or_default(),
         })),
         Some("released") => TaskEventCase::Released(Box::default()),
         Some("completed") => TaskEventCase::Completed(Box::default()),
@@ -1145,7 +1152,9 @@ fn connector_copy_from_legacy(value: &Value) -> Result<v1::ConnectorCopy, String
 }
 
 fn connector_delivery_from_legacy(value: &Value) -> Result<v1::ConnectorDelivery, String> {
-    let value = value.as_object().ok_or_else(|| "expected connector delivery".to_owned())?;
+    let value = value
+        .as_object()
+        .ok_or_else(|| "expected connector delivery".to_owned())?;
     let action = match value.get("kind").and_then(Value::as_str) {
         Some("thread") => ConnectorDeliveryActionCase::Thread(Box::new(v1::ConnectorThreadDelivery {
             target_kind: match value.get("target_kind").and_then(Value::as_str) {
@@ -1206,7 +1215,9 @@ fn conversation_action_from_legacy(value: &Value) -> Result<v1::ConversationActi
             _ => return Err("unknown conversation action".into()),
         }
     } else {
-        let value = value.as_object().ok_or_else(|| "expected conversation action".to_owned())?;
+        let value = value
+            .as_object()
+            .ok_or_else(|| "expected conversation action".to_owned())?;
         let (kind, payload) = value
             .iter()
             .next()
@@ -1226,12 +1237,10 @@ fn conversation_action_from_legacy(value: &Value) -> Result<v1::ConversationActi
                 message: payload.get("message").map(string).transpose()?.unwrap_or_default(),
                 content: payload.get("content").map(string).transpose()?.unwrap_or_default(),
             })),
-            "remove_reaction" => {
-                ConversationActionCase::RemoveReaction(Box::new(v1::ConversationRemoveReaction {
-                    message: payload.get("message").map(string).transpose()?.unwrap_or_default(),
-                    content: payload.get("content").map(string).transpose()?.unwrap_or_default(),
-                }))
-            }
+            "remove_reaction" => ConversationActionCase::RemoveReaction(Box::new(v1::ConversationRemoveReaction {
+                message: payload.get("message").map(string).transpose()?.unwrap_or_default(),
+                content: payload.get("content").map(string).transpose()?.unwrap_or_default(),
+            })),
             _ => return Err("unknown conversation action".into()),
         }
     };
@@ -1252,10 +1261,7 @@ fn change_from_legacy(value: &Value) -> Result<v1::ThreadChange, String> {
         }
     } else {
         let value = value.as_object().ok_or_else(|| "expected thread change".to_owned())?;
-        let (kind, payload) = value
-            .iter()
-            .next()
-            .ok_or_else(|| "empty thread change".to_owned())?;
+        let (kind, payload) = value.iter().next().ok_or_else(|| "empty thread change".to_owned())?;
         match kind.as_str() {
             "collaboration" => ThreadChangeCase::Collaboration(Box::new(v1::CollaborationChange {
                 action: conversation_action_from_legacy(payload)?.into(),
@@ -1263,11 +1269,9 @@ fn change_from_legacy(value: &Value) -> Result<v1::ThreadChange, String> {
             "task" => ThreadChangeCase::Task(Box::new(v1::TaskChange {
                 event: task_event_from_legacy(payload)?.into(),
             })),
-            "connector_delivery" => {
-                ThreadChangeCase::ConnectorDelivery(Box::new(v1::ConnectorDeliveryChange {
-                    delivery: connector_delivery_from_legacy(payload)?.into(),
-                }))
-            }
+            "connector_delivery" => ThreadChangeCase::ConnectorDelivery(Box::new(v1::ConnectorDeliveryChange {
+                delivery: connector_delivery_from_legacy(payload)?.into(),
+            })),
             _ => return Err("unknown thread change".into()),
         }
     };
@@ -1302,10 +1306,7 @@ fn from_legacy_event(value: &Value) -> Result<v1::ThreadEvent, String> {
         },
         sync_from: match value.get("sync_from") {
             None | Some(Value::Null) => Default::default(),
-            Some(key) => v1::ConnectorKey {
-                value: string(key)?,
-            }
-            .into(),
+            Some(key) => v1::ConnectorKey { value: string(key)? }.into(),
         },
         connector_actor: match value.get("connector_actor") {
             None | Some(Value::Null) => Default::default(),
@@ -1400,9 +1401,7 @@ mod tests {
 
     fn claimed_task() -> (v1::Task, v1::TaskEvent) {
         let mut task = v1::Task::create(BTreeSet::new());
-        let events = task
-            .decide(&TaskCommand::Claim { lease_ms: 5000 }, "ada", 10)
-            .unwrap();
+        let events = task.decide(&TaskCommand::Claim { lease_ms: 5000 }, "ada", 10).unwrap();
         task.apply(&events[0]);
         (task, events[0].clone())
     }
@@ -1417,7 +1416,10 @@ mod tests {
         let FeedPayload::Thread(decoded) = decoded else {
             panic!("expected thread payload");
         };
-        assert_eq!(serde_json::to_value(FeedPayload::Thread(decoded)).unwrap()["event"], expected);
+        assert_eq!(
+            serde_json::to_value(FeedPayload::Thread(decoded)).unwrap()["event"],
+            expected
+        );
     }
 
     #[test]

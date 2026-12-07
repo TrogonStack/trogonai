@@ -773,9 +773,7 @@ impl Store {
             };
             anyhow::ensure!(permitted, AccessError::Denied);
             if let ThreadAction::React { message, .. } = &action
-                && current
-                    .message(message)
-                    .is_some_and(|message| message.is_deleted())
+                && current.message(message).is_some_and(|message| message.is_deleted())
             {
                 return Err(ThreadError::Deleted.into());
             }
