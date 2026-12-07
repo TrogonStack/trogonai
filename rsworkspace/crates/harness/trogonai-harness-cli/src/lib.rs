@@ -17,6 +17,7 @@ pub mod command_shell;
 mod constants;
 mod contract_approver_selection;
 mod contract_checker_selection;
+pub mod definitions_selection;
 pub mod doctor;
 pub mod entry;
 mod execution_backend;

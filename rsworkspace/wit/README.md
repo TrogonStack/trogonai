@@ -117,6 +117,11 @@ cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-c
 A part with no file keeps its shipped text and an empty file drops it.
 Embedders install any other source with `HostState::with_definitions`.
 
+The native agent (`ask`, `acp`, and the TUI) reads the same layout from
+`TROGONAI_AGENT_DEFINITIONS=./agent`. It reads the directory once at
+startup and refuses to start when the directory is missing or a part cannot
+be read.
+
 ## Host-enforced limits
 
 Documented on the WIT types and enforced by native code today:
