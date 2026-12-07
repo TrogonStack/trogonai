@@ -126,6 +126,9 @@ pub const ERROR_TYPE: &str = "error.type";
 /// The agent's name.
 pub const GEN_AI_AGENT_NAME: &str = "gen_ai.agent.name";
 
+/// The version of the agent. The harness writes the digest of the agent definition a turn ran under.
+pub const GEN_AI_AGENT_VERSION: &str = "gen_ai.agent.version";
+
 /// The session. Written on spans only; on a metric it would be a series per session.
 pub const GEN_AI_CONVERSATION_ID: &str = "gen_ai.conversation.id";
 

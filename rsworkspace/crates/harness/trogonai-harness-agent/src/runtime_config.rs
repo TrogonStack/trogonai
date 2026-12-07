@@ -9,6 +9,7 @@ use trogonai_harness_gateway::ChatUrl;
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::RootUserContext;
 use trogonai_harness_permissions::classification::{ReviewOrigin, RootRequestSource};
+use trogonai_harness_types::ContentHash;
 use trogonai_harness_types::chat::Message;
 use trogonai_harness_workspace::{AccessScope, WorkspaceRoot};
 
@@ -44,6 +45,11 @@ pub struct SystemPreamble {
     /// Guidance attached once to each user turn as a context note, which a
     /// provider receives beside the request instead of in the system prompt.
     pub turn_guidance: String,
+    /// The [`trogonai_harness_config::PromptPolicy::digest`] of the definition
+    /// the system prompt and turn guidance came from, which telemetry reports
+    /// as the agent's version. Absent when the system prompt was replaced
+    /// outright, since the turn then runs under no definition the host served.
+    pub definition: Option<ContentHash>,
 }
 
 impl SystemPreamble {
