@@ -8,6 +8,7 @@
 //! the JWTs carried in the request body and the trust/binding relationships
 //! between them.
 
+use trogon_aauth_verify::delegation::verify_extended_act_chain;
 use trogon_aauth_verify::{JwksResolver, TimeSource, TokenError, TokenVerifier, VerifiedAuth};
 use trogon_identity_types::aauth::federation::AsTokenRequest;
 use trogon_identity_types::aauth::{AgentClaims, ResourceClaims};
@@ -101,7 +102,7 @@ where
                 .map_err(RequestVerificationError::SubagentToken)?;
             let parent_agent = parent_agent_of(sat)
                 .map_err(RequestVerificationError::MalformedParentAgentClaim)?
-                .ok_or(RequestVerificationError::SubagentTokenIsItselfSubagent)?;
+                .ok_or(RequestVerificationError::SubagentTokenWithoutParentAgent)?;
             if parent_agent != agent.claims.sub {
                 return Err(RequestVerificationError::SubagentParentMismatch {
                     parent_agent,
@@ -162,6 +163,7 @@ where
 ///    [`TokenVerifier::verify_auth`], which checks JWT trust + `aud`
 ///    binding against `intermediary_agent.iss` per step 3).
 /// 2. `iss` must be a trusted issuer.
+/// 3. The `act` chain the minted token will carry must be valid.
 async fn verify_upstream<R, C>(
     verifier: &TokenVerifier<R, C>,
     trust: &TrustRegistry,
@@ -187,6 +189,11 @@ where
     trust
         .require(&upstream.claims.iss)
         .map_err(RequestVerificationError::UpstreamUntrustedIssuer)?;
+
+    // Step 4 nests the upstream `act` under the intermediary and signs it, so
+    // check the chain as it will be minted, not only as it arrived.
+    verify_extended_act_chain(&intermediary_agent.sub, upstream.claims.act.as_ref())
+        .map_err(RequestVerificationError::UpstreamActChain)?;
 
     Ok(upstream)
 }
