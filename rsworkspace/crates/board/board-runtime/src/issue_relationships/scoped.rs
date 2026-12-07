@@ -1,5 +1,4 @@
 use RelationshipAction as A;
-use RelationshipEvent as E;
 use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
@@ -7,14 +6,56 @@ use board_domain::{
     issue::{Issue, IssueChange, IssueStatus},
     issue_relationships::{
         IssueGraph, IssueRelationships, Progress, RelationshipAction, RelationshipError, RelationshipEvent,
+        RelationshipEventCase as E, v1,
     },
 };
-use trogon_decider::Evolve;
+use trogon_decider::{EventEncode, EventType, Evolve};
 
 use crate::relationship_scope::map_references;
 use crate::{InvalidRequest, Store, access::AccessError};
 
 use crate::relationship_scope::{BoardCallers, IssueRef};
+
+fn event(case: E) -> RelationshipEvent {
+    RelationshipEvent { event: Some(case) }
+}
+
+fn child_placed(
+    child: String,
+    parent: String,
+    before: Option<String>,
+    previous_parent: Option<String>,
+) -> RelationshipEvent {
+    event(E::ChildPlaced(Box::new(v1::ChildPlaced {
+        child,
+        parent,
+        before,
+        previous_parent,
+    })))
+}
+
+fn child_removed(child: String, parent: String) -> RelationshipEvent {
+    event(E::ChildRemoved(Box::new(v1::ChildRemoved { child, parent })))
+}
+
+fn dependency_added(blocked: String, blocker: String) -> RelationshipEvent {
+    event(E::DependencyAdded(Box::new(v1::DependencyAdded { blocked, blocker })))
+}
+
+fn dependency_removed(blocked: String, blocker: String) -> RelationshipEvent {
+    event(E::DependencyRemoved(Box::new(v1::DependencyRemoved {
+        blocked,
+        blocker,
+    })))
+}
+
+fn related_added(issue: String, other: String) -> RelationshipEvent {
+    event(E::RelatedAdded(Box::new(v1::RelatedAdded { issue, other })))
+}
+
+fn related_removed(issue: String, other: String) -> RelationshipEvent {
+    event(E::RelatedRemoved(Box::new(v1::RelatedRemoved { issue, other })))
+}
 
 impl Store {
     async fn relationship_issue(
@@ -60,50 +101,24 @@ impl Store {
                 {
                     self.relationship_issue(local, callers, previous, true).await?;
                 }
-                E::ChildPlaced {
-                    child: source.into(),
-                    parent,
-                    before: anchor(before).await?,
-                    previous_parent,
-                }
+                child_placed(source.into(), parent, anchor(before).await?, previous_parent)
             }
-            A::ReorderChild { child, before } => E::ChildPlaced {
-                child: edit(&child).await?,
-                parent: source.into(),
-                before: anchor(before).await?,
-                previous_parent: Some(source.into()),
-            },
+            A::ReorderChild { child, before } => child_placed(
+                edit(&child).await?,
+                source.into(),
+                anchor(before).await?,
+                Some(source.into()),
+            ),
             A::RemoveParent => {
                 let parent = graph.parent(source).ok_or(RelationshipError::Missing)?;
-                E::ChildRemoved {
-                    child: source.into(),
-                    parent: edit(parent).await?,
-                }
+                child_removed(source.into(), edit(parent).await?)
             }
-            A::AddBlockedBy { blocker } => E::DependencyAdded {
-                blocked: source.into(),
-                blocker: edit(&blocker).await?,
-            },
-            A::RemoveBlockedBy { blocker } => E::DependencyRemoved {
-                blocked: source.into(),
-                blocker: edit(&blocker).await?,
-            },
-            A::AddBlocks { blocked } => E::DependencyAdded {
-                blocked: edit(&blocked).await?,
-                blocker: source.into(),
-            },
-            A::RemoveBlocks { blocked } => E::DependencyRemoved {
-                blocked: edit(&blocked).await?,
-                blocker: source.into(),
-            },
-            A::AddRelated { issue_id } => E::RelatedAdded {
-                issue: source.into(),
-                other: edit(&issue_id).await?,
-            },
-            A::RemoveRelated { issue_id } => E::RelatedRemoved {
-                issue: source.into(),
-                other: edit(&issue_id).await?,
-            },
+            A::AddBlockedBy { blocker } => dependency_added(source.into(), edit(&blocker).await?),
+            A::RemoveBlockedBy { blocker } => dependency_removed(source.into(), edit(&blocker).await?),
+            A::AddBlocks { blocked } => dependency_added(edit(&blocked).await?, source.into()),
+            A::RemoveBlocks { blocked } => dependency_removed(edit(&blocked).await?, source.into()),
+            A::AddRelated { issue_id } => related_added(source.into(), edit(&issue_id).await?),
+            A::RemoveRelated { issue_id } => related_removed(source.into(), edit(&issue_id).await?),
             A::MarkDuplicate { .. } | A::UnmarkDuplicate => {
                 return Err(InvalidRequest("duplicate requires issue ledger").into());
             }
@@ -168,9 +183,9 @@ impl Store {
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
-                    event.kind(),
+                    event.event_type()?,
                     &caller.actor(),
-                    serde_json::to_vec(&event)?,
+                    event.encode()?,
                 )
                 .await?
             {

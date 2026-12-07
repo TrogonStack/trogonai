@@ -34,6 +34,7 @@ fn relation_error(error: anyhow::Error) -> ConnectError {
                 RelationshipError::Cycle | RelationshipError::HierarchyDepth | RelationshipError::ChildLimit => {
                     ErrorCode::FailedPrecondition
                 }
+                RelationshipError::InvalidEvent => ErrorCode::Internal,
             };
             return ConnectError::new(code, e.to_string());
         }
