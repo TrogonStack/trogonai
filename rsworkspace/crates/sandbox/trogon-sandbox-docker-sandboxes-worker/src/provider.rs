@@ -18,11 +18,9 @@ use trogon_sandbox_protocol::{
 
 use crate::ProviderError;
 use crate::api::{ApiError, CloudApi, CreateRequest, Sandbox, SandboxId as DockerId, SandboxIdentity, SandboxStatus};
+use crate::constants::{DEFAULT_WORKING_DIR, DELETE_TIMEOUT, POLL_INTERVAL};
 use crate::profile::capability_profile;
-use crate::spec::{DEFAULT_WORKING_DIR, prepare_create};
-
-const POLL_INTERVAL: Duration = Duration::from_millis(500);
-const DELETE_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::spec::prepare_create;
 
 pub struct DockerSandboxesProvider {
     pub(crate) api: CloudApi,

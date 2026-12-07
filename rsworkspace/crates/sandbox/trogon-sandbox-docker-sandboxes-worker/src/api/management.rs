@@ -5,15 +5,11 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use trogon_sandbox_contract::BootMode;
 
-use super::model::{OWNER_LABEL, SandboxWire};
+use super::constants::{CONTROL_RESPONSE_LIMIT, IDEMPOTENCY_KEY, MAX_LIST_PAGES, MAX_PAGE_TOKEN_LEN, OWNER_LABEL};
+use super::model::SandboxWire;
 use super::{
-    ApiError, CONTROL_RESPONSE_LIMIT, CloudApi, CreateRequest, Sandbox, SandboxId, SandboxIdentity, SandboxStatus,
-    json, require_success,
+    ApiError, CloudApi, CreateRequest, Sandbox, SandboxId, SandboxIdentity, SandboxStatus, json, require_success,
 };
-
-const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
-const MAX_LIST_PAGES: usize = 128;
-const MAX_PAGE_TOKEN_LEN: usize = 4096;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

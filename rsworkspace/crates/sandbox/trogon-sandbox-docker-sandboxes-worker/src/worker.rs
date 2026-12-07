@@ -1,15 +1,15 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use async_nats::{Client, Message};
 use futures::StreamExt;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{
-    CapabilitySupport, ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
-    WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
+    CapabilitySupport, ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, WorkerCapabilities,
+    WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
 };
 use trogon_sandbox_observability::Health;
 use trogon_sandbox_protocol::{
@@ -18,10 +18,8 @@ use trogon_sandbox_protocol::{
     spawn_heartbeat_loop, subjects, subscribe_verified, subscribe_verified_context, targeted_failure_reply,
 };
 
+use crate::constants::{DRAIN_TIMEOUT, PROVIDER};
 use crate::{DockerSandboxesProvider, ProviderError, WorkerError, operations};
-
-const PROVIDER: ProviderKind = ProviderKind::DockerSandboxes;
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct DockerSandboxesWorker {
     client: Client,

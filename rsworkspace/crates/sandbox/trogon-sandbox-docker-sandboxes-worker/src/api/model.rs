@@ -5,8 +5,7 @@ use sha2::{Digest as _, Sha256};
 use trogon_sandbox_contract::BootMode;
 
 use super::ApiError;
-
-pub(super) const OWNER_LABEL: &str = "trogon.ownership";
+use super::constants::OWNER_LABEL;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SandboxId(String);

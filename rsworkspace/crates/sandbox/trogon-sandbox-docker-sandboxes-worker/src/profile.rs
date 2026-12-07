@@ -5,10 +5,7 @@ use trogon_sandbox_contract::{
     SnapshotCapability, VolumeCapability,
 };
 
-pub const DEFAULT_MAX_LEASES: u32 = 4;
-
-pub(crate) const MAX_LEASE_TTL_SECONDS: u32 = 24 * 60 * 60;
-pub(crate) const CLOUD_COMPUTE: [(u32, u32); 5] = [(1, 2048), (2, 4096), (4, 8192), (8, 16384), (16, 32768)];
+use crate::constants::MAX_LEASE_TTL_SECONDS;
 
 pub fn capability_profile(max_leases: u32) -> ProviderCapabilityProfile {
     let off = CapabilitySupport::Unsupported;

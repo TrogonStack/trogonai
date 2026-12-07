@@ -1,3 +1,5 @@
+mod constants;
+
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -8,14 +10,13 @@ use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, timeout_at};
 use zeroize::Zeroizing;
 
+use self::constants::{EXEC, READ, WRITE};
+use super::constants::{CONTROL_RESPONSE_LIMIT, CONTROL_TIMEOUT, DATA_EXEC_RESPONSE_LIMIT, FILE_CONTENT_TYPE};
 use super::model::Endpoint;
 use super::{
-    ApiError, CONTROL_RESPONSE_LIMIT, CONTROL_TIMEOUT, CloudApi, ExecOutput, ExecRequest, Sandbox, SandboxId,
-    SandboxStatus, append_segments, bearer, json, require_success, response_bytes, validate_https,
+    ApiError, CloudApi, ExecOutput, ExecRequest, Sandbox, SandboxId, SandboxStatus, append_segments, bearer, json,
+    require_success, response_bytes, validate_https,
 };
-
-const DATA_EXEC_RESPONSE_LIMIT: usize = 24 * 1024 * 1024;
-const FILE_CONTENT_TYPE: &str = "application/octet-stream";
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 enum Permission {
@@ -32,24 +33,6 @@ struct DataOperation {
     capability: &'static str,
     path: &'static [&'static str],
 }
-
-const EXEC: DataOperation = DataOperation {
-    permission: Permission::Execute,
-    capability: "exec",
-    path: &["v1", "processes", "exec"],
-};
-
-const READ: DataOperation = DataOperation {
-    permission: Permission::ReadFiles,
-    capability: "readFile",
-    path: &["v1", "files", "content"],
-};
-
-const WRITE: DataOperation = DataOperation {
-    permission: Permission::WriteFiles,
-    capability: "writeFile",
-    path: &["v1", "files", "content"],
-};
 
 #[derive(Serialize)]
 struct CredentialRequest {

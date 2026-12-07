@@ -18,6 +18,7 @@ use trogon_sandbox_protocol::{
     AUTH_HEADER, AuthorityConfig, AuthorityMode, DispatchSigner, ENV_FENCE_FILE, ENV_PUBLIC_KEYS, ENV_PUBLIC_KEYS_FILE,
     ENV_VERIFY_MODE, OP_LEASE_DISPATCH, VerbScope, subjects,
 };
+use trogon_std::env::{ReadEnv, SystemEnv};
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -151,8 +152,12 @@ async fn request_signed<T: Serialize>(
 }
 
 async fn run_worker_fixture(nats: &str) -> TestResult {
-    let url = Url::parse(&std::env::var(FIXTURE_API)?)?;
-    let state = PathBuf::from(std::env::var_os(FIXTURE_STATE).ok_or("missing fixture state directory")?);
+    let url = Url::parse(&SystemEnv.var(FIXTURE_API)?)?;
+    let state = PathBuf::from(
+        SystemEnv
+            .var_os(FIXTURE_STATE)
+            .ok_or("missing fixture state directory")?,
+    );
     let client = async_nats::connect(nats).await?;
     let mut stop = client.subscribe(STOP).await?;
     let api = CloudApi::for_fixture(url.clone(), url)?;
@@ -168,7 +173,7 @@ async fn run_worker_fixture(nats: &str) -> TestResult {
 #[tokio::test]
 async fn targeted_worker_creates_runs_and_releases_a_docker_sandbox() -> TestResult {
     // The child gets its own process-wide dispatch verifier without changing the test runner's environment.
-    if let Ok(nats) = std::env::var(FIXTURE_NATS) {
+    if let Ok(nats) = SystemEnv.var(FIXTURE_NATS) {
         return run_worker_fixture(&nats).await;
     }
     let server = CoreTestServer::start().await;
@@ -183,7 +188,7 @@ async fn targeted_worker_creates_runs_and_releases_a_docker_sandbox() -> TestRes
     let mut child = Command::new(std::env::current_exe()?)
         .args([
             "--exact",
-            "targeted_worker_test::targeted_worker_creates_runs_and_releases_a_docker_sandbox",
+            "targeted_worker_tests::targeted_worker_creates_runs_and_releases_a_docker_sandbox",
             "--nocapture",
         ])
         .env(FIXTURE_NATS, &nats)

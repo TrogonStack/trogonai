@@ -7,9 +7,7 @@ use trogon_sandbox_contract::{
 
 use crate::ProviderError;
 use crate::api::CreateRequest;
-use crate::profile::{CLOUD_COMPUTE, MAX_LEASE_TTL_SECONDS};
-
-pub(crate) const DEFAULT_WORKING_DIR: &str = "/";
+use crate::constants::{CLOUD_COMPUTE, MAX_LEASE_TTL_SECONDS};
 
 pub(crate) fn prepare_create(request: &LeaseRequest) -> Result<CreateRequest, ProviderError> {
     let spec = &request.spec;

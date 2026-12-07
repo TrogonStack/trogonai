@@ -1,0 +1,17 @@
+use std::time::Duration;
+
+use trogon_sandbox_contract::ProviderKind;
+
+pub const DEFAULT_MAX_LEASES: u32 = 4;
+
+pub(crate) const PROVIDER: ProviderKind = ProviderKind::DockerSandboxes;
+pub(crate) const CLOUD_COMPUTE: [(u32, u32); 5] = [(1, 2048), (2, 4096), (4, 8192), (8, 16384), (16, 32768)];
+pub(crate) const MAX_LEASE_TTL_SECONDS: u32 = 24 * 60 * 60;
+pub(crate) const DEFAULT_WORKING_DIR: &str = "/";
+pub(crate) const MAX_COMMAND_TIMEOUT_SECONDS: u32 = 600;
+pub(crate) const MAX_OUTPUT_BYTES: usize = 512 * 1024;
+pub(crate) const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_FILES: usize = 256;
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(500);
+pub(crate) const DELETE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);

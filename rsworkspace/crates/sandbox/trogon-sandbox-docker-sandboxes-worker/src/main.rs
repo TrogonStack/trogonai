@@ -10,7 +10,7 @@ use trogon_sandbox_docker_sandboxes_worker::api::CloudApi;
 use trogon_sandbox_docker_sandboxes_worker::{DEFAULT_MAX_LEASES, DockerSandboxesProvider, DockerSandboxesWorker};
 use trogon_sandbox_observability::{DOCKER_SANDBOXES_WORKER, ObservabilityArgs, bootstrap};
 use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, nats_connect, register_state_dir};
-use trogon_std::env::SystemEnv;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[derive(Parser)]
 #[command(group(ArgGroup::new("endpoint_trust").required(true).args(["endpoint_origin", "endpoint_domain"])))]
@@ -61,7 +61,7 @@ async fn main() -> anyhow::Result<()> {
         DOCKER_SANDBOXES_WORKER,
         &args.observability,
     )?;
-    let api = cloud_api(&args)?;
+    let api = cloud_api(&args, &SystemEnv)?;
     let worker_id = args.worker_id.map(WorkerId::new).transpose()?;
     register_state_dir(&args.state_dir);
     let provider = Arc::new(DockerSandboxesProvider::new(
@@ -86,11 +86,13 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn cloud_api(args: &Args) -> anyhow::Result<CloudApi> {
-    let user = std::env::var("DOCKER_SANDBOXES_USER")
+fn cloud_api(args: &Args, env: &impl ReadEnv) -> anyhow::Result<CloudApi> {
+    let user = env
+        .var("DOCKER_SANDBOXES_USER")
         .ok()
         .context("DOCKER_SANDBOXES_USER is required")?;
-    let pat = std::env::var("DOCKER_SANDBOXES_PAT")
+    let pat = env
+        .var("DOCKER_SANDBOXES_PAT")
         .ok()
         .context("DOCKER_SANDBOXES_PAT is required")?;
     if let Some(origin) = &args.endpoint_origin {

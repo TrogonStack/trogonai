@@ -1,14 +1,16 @@
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::header::AUTHORIZATION;
 use reqwest::{StatusCode, Url};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_bytes, body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::model::OWNER_LABEL;
+use super::constants::OWNER_LABEL;
 use super::{ApiError, CloudApi, CreateRequest, EndpointTrust, ExecRequest, SandboxId, SandboxIdentity, SandboxStatus};
 
 const MANAGEMENT_TOKEN: &str = "mock-management";
@@ -351,10 +353,6 @@ fn identity_hash_distinguishes_fields_and_incarnations() {
 }
 
 fn fixture_access_token(marker: &str, offset_seconds: i64) -> Result<String> {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
     let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
     let claims = json!({"exp": now + offset_seconds});
     let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
@@ -373,8 +371,6 @@ fn pat_api(control: &MockServer) -> Result<CloudApi> {
 
 #[tokio::test]
 async fn stale_access_token_is_rotated_without_replaying_the_mutation() -> Result<()> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     let control = MockServer::start().await;
     let api = pat_api(&control)?;
     let first = fixture_access_token("first", 600)?;

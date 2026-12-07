@@ -15,13 +15,9 @@ use trogon_sandbox_protocol::{
 };
 
 use crate::api::{ApiError, ExecRequest};
+use crate::constants::{MAX_COMMAND_TIMEOUT_SECONDS, MAX_FILE_BYTES, MAX_FILES, MAX_OUTPUT_BYTES};
 use crate::spec::{valid_env, valid_path};
 use crate::{DockerSandboxesProvider, ProviderError, WorkerError};
-
-const MAX_COMMAND_TIMEOUT_SECONDS: u32 = 600;
-const MAX_OUTPUT_BYTES: usize = 512 * 1024;
-const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_FILES: usize = 256;
 
 #[derive(Deserialize)]
 struct LeaseRef {

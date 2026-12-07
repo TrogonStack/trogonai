@@ -8,12 +8,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
-use super::{ApiError, CONTROL_TIMEOUT, bearer, json};
-
-const DOCKER_HUB_TOKEN_ENDPOINT: &str = "https://hub.docker.com/v2/auth/token";
-const TOKEN_RESPONSE_LIMIT: usize = 64 * 1024;
-const MAX_CACHE_AGE: Duration = Duration::from_secs(300);
-const MAX_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+use super::constants::{
+    CONTROL_TIMEOUT, DOCKER_HUB_TOKEN_ENDPOINT, MAX_CACHE_AGE, MAX_EXPIRY_MARGIN, TOKEN_RESPONSE_LIMIT,
+};
+use super::{ApiError, bearer, json};
 
 #[derive(Clone)]
 pub(super) enum ManagementAuthentication {

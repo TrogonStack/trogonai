@@ -1,4 +1,5 @@
 mod auth;
+mod constants;
 mod data;
 mod management;
 mod model;
@@ -13,11 +14,8 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest as _, Sha256};
 
 use self::auth::ManagementAuthentication;
+use self::constants::{CLOUD_MANAGEMENT_BASE, CONTROL_TIMEOUT};
 pub use self::model::{CreateRequest, ExecOutput, ExecRequest, Sandbox, SandboxId, SandboxIdentity, SandboxStatus};
-
-const CLOUD_MANAGEMENT_BASE: &str = "https://connect.docker.com/sandboxes";
-const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
-const CONTROL_RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {

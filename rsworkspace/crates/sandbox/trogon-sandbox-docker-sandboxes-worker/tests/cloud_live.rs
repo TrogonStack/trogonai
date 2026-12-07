@@ -10,6 +10,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_docker_sandboxes_worker::DockerSandboxesProvider;
 use trogon_sandbox_docker_sandboxes_worker::api::{CloudApi, SandboxId};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[tokio::test]
 #[ignore = "requires a Docker Cloud Sandboxes account and provisions a billed sandbox"]
@@ -20,16 +21,21 @@ async fn cloud_lease_runs_a_command_round_trips_a_file_and_cleans_up() -> Result
 #[tokio::test]
 #[ignore = "requires a Docker Cloud Sandboxes account and provisions a billed sandbox"]
 async fn cloud_digest_lease_expires_and_recovers() -> Result<()> {
-    let digest = std::env::var("DOCKER_SANDBOXES_TEST_UBUNTU_DIGEST")
+    let digest = SystemEnv
+        .var("DOCKER_SANDBOXES_TEST_UBUNTU_DIGEST")
         .context("DOCKER_SANDBOXES_TEST_UBUNTU_DIGEST is required")?;
     verify_live_lease(Some(Digest::new(digest)?)).await
 }
 
 async fn verify_live_lease(digest: Option<Digest>) -> Result<()> {
-    let docker_id = std::env::var("DOCKER_SANDBOXES_USER").context("DOCKER_SANDBOXES_USER is required")?;
-    let pat = std::env::var("DOCKER_SANDBOXES_PAT").context("DOCKER_SANDBOXES_PAT is required")?;
-    let origin = std::env::var("TROGON_SANDBOX_DOCKER_SANDBOXES_ENDPOINT_ORIGIN").ok();
-    let domain = std::env::var("TROGON_SANDBOX_DOCKER_SANDBOXES_ENDPOINT_DOMAIN").ok();
+    let docker_id = SystemEnv
+        .var("DOCKER_SANDBOXES_USER")
+        .context("DOCKER_SANDBOXES_USER is required")?;
+    let pat = SystemEnv
+        .var("DOCKER_SANDBOXES_PAT")
+        .context("DOCKER_SANDBOXES_PAT is required")?;
+    let origin = SystemEnv.var("TROGON_SANDBOX_DOCKER_SANDBOXES_ENDPOINT_ORIGIN").ok();
+    let domain = SystemEnv.var("TROGON_SANDBOX_DOCKER_SANDBOXES_ENDPOINT_DOMAIN").ok();
     let api = match (origin, domain) {
         (Some(origin), None) => CloudApi::with_docker_pat(&docker_id, &pat, Url::parse(&origin)?)?,
         (None, Some(domain)) => CloudApi::with_docker_pat_endpoint_subdomains(&docker_id, &pat, Url::parse(&domain)?)?,
