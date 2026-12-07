@@ -5,10 +5,7 @@ use trogon_decider_runtime::{
     SnapshotTypeName, StateSnapshot,
 };
 
-use super::{IssueBookEventCase, state_v1, v1};
-
-/// Snapshot type name used by the existing IssueBook journal.
-pub const ISSUE_BOOK_SNAPSHOT_TYPE: &str = "board.issue_book.v1";
+use super::{IssueBookEventCase, constants::ISSUE_BOOK_SNAPSHOT_TYPE, state_v1, v1};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
