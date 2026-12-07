@@ -100,3 +100,4 @@ future implementation work.
 - [ADR#0099: Bazel Builds and Tests the JavaScript and TypeScript Projects with rules_js, on the Node.js mise Installs (Draft)](./0099-bazel-javascript-with-rules-js-and-mise-node.md)
 - [ADR#0100: The ACP COMMANDS Stream Is a Work Queue, and Every Agent Durable Delivers What It Holds (Draft)](./0100-acp-commands-is-a-work-queue.md)
 - [ADR#0101: Shared Context Is Checked Before a Turn Finishes, and Its Effects Wait for the Check (Draft)](./0101-shared-context-is-checked-before-a-turn-finishes.md)
+- [ADR#0103: Model Differences Live in Data Profiles, and Guidance Stays Shared Unless a Measurement Says Otherwise (Draft)](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
