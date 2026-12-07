@@ -10,6 +10,7 @@
 )]
 #[cfg(any(
     feature = "gateway",
+    feature = "board",
     feature = "schedules",
     feature = "decider",
     feature = "peers",
@@ -46,6 +47,9 @@ pub mod convert;
 
 #[cfg(feature = "gateway")]
 pub mod gateway;
+
+#[cfg(feature = "board")]
+pub mod board;
 
 #[cfg(feature = "schedules")]
 pub mod scheduler;
