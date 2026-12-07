@@ -3,7 +3,9 @@
 
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeSet;
 use std::error::Error;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,6 +14,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use trogon_sandbox_contract::{GetSandboxDomainResponse, LeaseError, LeaseId, LeaseRequest};
 use trogon_sandbox_protocol::Provider;
+use trogon_sandbox_subprocess_worker::bridge_io::Connector;
+use trogon_sandbox_subprocess_worker::namespace_bridge::NamespaceConnector;
 use trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry;
 use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
 
@@ -130,6 +134,11 @@ fn lease_request(agent: &Path, workspace: &Path) -> Result<LeaseRequest, serde_j
     }))
 }
 
+fn helper_binary() -> PathBuf {
+    std::fs::canonicalize(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")))
+}
+
 /// Bazel names the worker binary relative to its runfiles root, and the port
 /// bridge starts it from inside the lease's namespaces, so the path is made
 /// absolute here.
@@ -150,9 +159,7 @@ fn worker(root: &Path, agent: PathBuf, forwards: &PortForwardRegistry) -> Result
         },
     })?
     .with_port_forwards(forwards.clone())
-    .with_port_bridge_binary(std::fs::canonicalize(env!(
-        "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
-    ))?))
+    .with_port_bridge_binary(helper_binary()))
 }
 
 /// Writes the server script into a workspace directory and returns it.
@@ -161,6 +168,64 @@ fn workspace_with_server(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
     std::fs::create_dir_all(&workspace)?;
     std::fs::write(workspace.join("server.sh"), SERVER)?;
     Ok(workspace)
+}
+
+fn netns_of(pid: &str) -> String {
+    std::fs::read_link(format!("/proc/{pid}/ns/net"))
+        .map_or_else(|e| format!("unreadable ({e})"), |l| l.display().to_string())
+}
+
+/// The processes under `pid` with their network namespaces, to compare with the one the server logged.
+fn process_tree(pid: u32, depth: usize, out: &mut String) {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    let _ = writeln!(
+        out,
+        "{}{pid} {} {}",
+        "  ".repeat(depth),
+        comm.trim(),
+        netns_of(&pid.to_string())
+    );
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return;
+    };
+    let children: BTreeSet<u32> = tasks
+        .flatten()
+        .flat_map(|task| {
+            let list = std::fs::read_to_string(task.path().join("children")).unwrap_or_default();
+            list.split_whitespace()
+                .filter_map(|c| c.parse::<u32>().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if depth < 8 {
+        for child in children {
+            process_tree(child, depth + 1, out);
+        }
+    }
+}
+
+/// A fresh discovery and dial of the lease's port, outside the forward: it separates a forward that holds stale
+/// state (this succeeds while the forward fails) from a bridge that cannot reach the server at all.
+async fn direct_dial(pid: u32, helper: &Path) -> String {
+    let connector = match NamespaceConnector::open_with_helper(pid, helper.to_path_buf()) {
+        Ok(connector) => connector,
+        Err(e) => return format!("namespace discovery failed: {e}"),
+    };
+    let mut stream = match connector.connect(LEASE_PORT).await {
+        Ok(stream) => stream,
+        Err(e) => return format!("bridge connect failed: {:?}: {e}", e.kind()),
+    };
+    let mut reply = Vec::new();
+    let io = async {
+        stream.write_all(b"ready").await?;
+        stream.shutdown().await?;
+        stream.read_to_end(&mut reply).await
+    };
+    match tokio::time::timeout(Duration::from_secs(10), io).await {
+        Ok(Ok(_)) => format!("bridge answered {} bytes", reply.len()),
+        Ok(Err(e)) => format!("bridge io failed: {e}"),
+        Err(_) => "bridge never answered".to_string(),
+    }
 }
 
 /// What the lease's server and its process say about themselves, for a failure that otherwise reads only
@@ -178,7 +243,13 @@ async fn server_diagnostics(worker: &SubprocessWorker, lease: &LeaseId, workspac
                         .join("; ")
                 })
                 .unwrap_or_else(|e| format!("/proc/{pid}/status unreadable: {e}"));
-            format!("lease pid {pid}, {status}")
+            let mut tree = String::new();
+            process_tree(pid, 0, &mut tree);
+            let dial = direct_dial(pid, &helper_binary()).await;
+            format!(
+                "lease pid {pid}, {status}; worker netns {}; process tree:\n{tree}direct dial: {dial}",
+                netns_of("self")
+            )
         }
         None => "the lease is no longer held by the worker".to_string(),
     };
