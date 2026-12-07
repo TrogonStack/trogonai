@@ -21,6 +21,7 @@ Needs a `nats-server` binary (results below used v2.14.2, the version in
 export NATS_SERVER_BIN=/path/to/nats-server     # or put nats-server on PATH
 cargo run --release --bin leaf_offline
 cargo run --release --bin leaf_disconnect -- 2 10 30 75 150   # outage lengths in seconds
+HUB_RESTART=1 cargo run --release --bin leaf_disconnect -- 2 5 10 30   # restart the hub instead
 cargo run --release --bin loro_over_nats
 cargo run --release --bin iroh_vs_nats
 # SPIKE_LOG_DIR=/some/dir keeps each server's debug log
@@ -57,11 +58,11 @@ each side while the link is down.
 
 - During every cut, the leaf served its own requests and acked 20 writes in about 3–5 ms. Hub ->
   leaf requests failed fast with `NoResponders` instead of hanging.
-- **Outages of roughly 30 s or more can stall replication for another 25–35 s after the leaf
-  reconnects**, in both directions. The 150 s outage happened to catch up fast. This looks like
-  the same source-consumer retry backoff seen after a hub restart: past some point the source is
-  treated as stalled and is only recreated on its next retry. With one run per length, the
-  exact threshold is unknown.
+- **Outages of 20 s or more stall replication for another ~33–35 s after the leaf reconnects**,
+  in both directions. A sweep with no fix (5 runs per length) put the cutoff between 15 s and 20 s:
+  every 10 s and 15 s drop caught up in 0.14–0.27 s, every 20 s drop took 32.9–33.8 s and every
+  25 s drop 34.4–34.5 s. The 150 s outage above happened to catch up fast. Past the cutoff the
+  source is treated as stalled and is only recreated on the server's next retry.
 - **Reconnect fix (prototype, `KICK=...`).** A watcher on the leaf probes `$JS.hub.API` every
   250 ms. When the probe starts succeeding again, the watcher updates both sourced streams.
   Catch-up time after restore, with the three modes run side by side:
@@ -76,6 +77,21 @@ each side while the link is down.
   server rebuild the source consumers immediately. It resumes from where each source left off, and
   the counts were exact (no duplicates) in every run. Caveat: a stream update needs JetStream API
   permission on both domains, and it briefly leaves the stream with no sources.
+- **The same watcher fixes hub restarts (`HUB_RESTART=1`).** The hub is SIGKILLed and restarted
+  on the same port and store; the leaf writes while it is down, the hub writes once it is back.
+  10 restarts per mode, hub outages of 2 / 5 / 10 / 30 s, exact counts in every run:
+
+  | hub outage | `none`: leaf -> hub | `none`: hub -> leaf | `toggle`: both directions |
+  |---|---|---|---|
+  | 2 s (x3) | 40.3–40.4 s | 17.3–18.1 s | 1.25–1.41 s |
+  | 5 s (x3) | 40.2–40.3 s | 11.4–12.2 s | 3.15–3.16 s |
+  | 10 s (x2) | 2.15–2.16 s | 2.15–2.16 s | 2.16 s |
+  | 30 s (x2) | 2.12 s | 28.2–28.7 s | 2.16–2.17 s |
+
+  With no fix, which direction stalls depends on how long the hub was down; with the watcher,
+  neither does. The 1–3 s floor in the `toggle` column is the test's own hub client reconnecting
+  after the restart, not replication: the watcher's kick lands 0.2–1.3 s after restore, and the
+  counts are already complete the first time the hub client can read them.
 - **Gotcha: the leaf goes around a proxy unless the hub advertises the proxy address.** After the
   first drop, the leaf reconnected straight to the hub's real leafnode port, which it had learned
   from the hub. `no_advertise: true` did not stop it. `advertise: <proxy addr>` did.
