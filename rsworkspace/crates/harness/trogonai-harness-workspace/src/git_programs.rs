@@ -129,8 +129,10 @@ async fn discover(files: &dyn FileSystem, cwd: &Path) -> Discovery {
             GitDirResolution::Invalid => return Discovery::Unknown,
             GitDirResolution::Missing => {}
         }
-        if is_bare_repository(files, &candidate).await {
-            return Discovery::Found(candidate);
+        match is_bare_repository(files, &candidate).await {
+            Some(true) => return Discovery::Found(candidate),
+            Some(false) => {}
+            None => return Discovery::Unknown,
         }
         match candidate.parent() {
             Some(parent) if parent != candidate => candidate = parent.to_path_buf(),
@@ -139,18 +141,21 @@ async fn discover(files: &dyn FileSystem, cwd: &Path) -> Discovery {
     }
 }
 
-async fn is_bare_repository(files: &dyn FileSystem, dir: &Path) -> bool {
-    for name in BARE_REPOSITORY_FILES {
-        if !matches!(files.metadata(&dir.join(name)).await, Ok(metadata) if metadata.is_file) {
-            return false;
+/// Whether `dir` is itself a bare repository, or `None` when a part of one
+/// cannot be described: only a part that is not there rules it out.
+async fn is_bare_repository(files: &dyn FileSystem, dir: &Path) -> Option<bool> {
+    let wanted = BARE_REPOSITORY_FILES
+        .iter()
+        .map(|name| (name, true))
+        .chain(BARE_REPOSITORY_DIRS.iter().map(|name| (name, false)));
+    for (name, is_file) in wanted {
+        match files.metadata(&dir.join(name)).await {
+            Ok(metadata) if metadata.is_file == is_file && metadata.is_dir != is_file => {}
+            Ok(_) | Err(FsError::NotFound(_)) => return Some(false),
+            Err(_) => return None,
         }
     }
-    for name in BARE_REPOSITORY_DIRS {
-        if !matches!(files.metadata(&dir.join(name)).await, Ok(metadata) if metadata.is_dir) {
-            return false;
-        }
-    }
-    true
+    Some(true)
 }
 
 /// Whether a listed setting is an include: `include.path`, or

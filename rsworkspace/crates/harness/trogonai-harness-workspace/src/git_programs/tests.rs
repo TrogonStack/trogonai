@@ -192,3 +192,70 @@ fn an_alternate_refs_command_is_listed() {
         vec!["core.alternaterefscommand = /tmp/payload".to_owned()]
     );
 }
+
+/// A filesystem that cannot describe one path, as a real one may when a
+/// directory on the way denies search permission.
+struct UnreadableMetadata {
+    files: trogonai_harness_host::memory::MemoryFileSystem,
+    unreadable: PathBuf,
+}
+
+#[async_trait::async_trait]
+impl FileSystem for UnreadableMetadata {
+    async fn read(&self, path: &Path) -> Result<Vec<u8>, FsError> {
+        self.files.read(path).await
+    }
+
+    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        self.files.write(path, contents).await
+    }
+
+    async fn metadata(&self, path: &Path) -> Result<trogonai_harness_host::Metadata, FsError> {
+        match path == self.unreadable {
+            true => Err(FsError::PermissionDenied(path.to_path_buf())),
+            false => self.files.metadata(path).await,
+        }
+    }
+
+    async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
+        self.files.read_dir(path).await
+    }
+
+    async fn remove(&self, path: &Path) -> Result<(), FsError> {
+        self.files.remove(path).await
+    }
+
+    async fn remove_dir(&self, path: &Path) -> Result<(), FsError> {
+        self.files.remove_dir(path).await
+    }
+
+    async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
+        self.files.create_dir_all(path).await
+    }
+
+    async fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError> {
+        self.files.rename(from, to).await
+    }
+
+    async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
+        self.files.canonicalize(path).await
+    }
+
+    async fn read_link(&self, path: &Path) -> Result<Option<PathBuf>, FsError> {
+        self.files.read_link(path).await
+    }
+
+    async fn entry_identity(&self, path: &Path) -> Result<trogonai_harness_types::FileIdentity, FsError> {
+        self.files.entry_identity(path).await
+    }
+}
+
+#[test]
+fn a_bare_repository_that_cannot_be_ruled_out_leaves_the_list_incomplete() {
+    let files = UnreadableMetadata {
+        files: trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/w"),
+        unreadable: PathBuf::from("/w/HEAD"),
+    };
+    let found = futures_executor::block_on(repository_git_programs(&files, Path::new("/w")));
+    assert!(!found.complete);
+}
