@@ -11624,6 +11624,1526 @@ impl ::serde::Serialize for TaskBatchReservationAttemptOwnedView {
     }
 }
 #[derive(Clone, Debug, Default)]
+pub struct TaskBatchItemView<'a> {
+    /// Field 1: `thread_id`
+    pub thread_id: &'a str,
+    /// Field 2: `request_key`
+    pub request_key: &'a str,
+    /// Field 3: `content`
+    pub content: ::buffa::MessageFieldView<super::super::__buffa::view::ContentView<'a>>,
+    /// Field 4: `labels`
+    pub labels: ::buffa::MessageFieldView<super::super::__buffa::view::LabelsView<'a>>,
+    /// Field 5: `no_sync`
+    pub no_sync: bool,
+    /// Field 6: `needs`
+    pub needs: ::buffa::RepeatedView<'a, &'a str>,
+    /// Field 7: `completed`
+    pub completed: ::buffa::RepeatedView<'a, &'a str>,
+    /// Field 8: `assignee`
+    pub assignee: ::core::option::Option<&'a str>,
+    /// Field 9: `actor_profile`
+    pub actor_profile: ::buffa::MessageFieldView<
+        super::super::__buffa::view::ActorProfileView<'a>,
+    >,
+    /// Field 10: `actor_is_workload`
+    pub actor_is_workload: bool,
+    /// Field 11: `actor`
+    pub actor: &'a str,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> TaskBatchItemView<'a> {
+    /**Whether required field `thread_id` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_thread_id(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `request_key` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_request_key(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `content` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_content(&self) -> bool {
+        self.content.is_set()
+    }
+    /**Whether required field `labels` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_labels(&self) -> bool {
+        self.labels.is_set()
+    }
+    /**Whether required field `no_sync` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_no_sync(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+    /**Whether required field `actor_is_workload` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_actor_is_workload(&self) -> bool {
+        self.__buffa_required_seen_0 & 8u64 != 0
+    }
+    /**Whether required field `actor` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_actor(&self) -> bool {
+        self.__buffa_required_seen_0 & 16u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for TaskBatchItemView<'a> {
+    type Owned = super::super::TaskBatchItem;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.thread_id = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.request_key = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.content.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.content = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::ContentView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.labels.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.labels = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::LabelsView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.no_sync = ::buffa::types::decode_bool(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.assignee = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.actor_profile.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.actor_profile = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::ActorProfileView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.actor_is_workload = ::buffa::types::decode_bool(&mut cur)?;
+                view.__buffa_required_seen_0 |= 8u64;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.actor = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 16u64;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.needs.push(__elem);
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.completed.push(__elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::TaskBatchItem, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::TaskBatchItem, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::TaskBatchItem {
+            thread_id: self.thread_id.to_string(),
+            request_key: self.request_key.to_string(),
+            content: match self.content.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Content,
+                        ::buffa::Inline<super::super::Content>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            labels: match self.labels.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Labels,
+                        ::buffa::Inline<super::super::Labels>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            no_sync: self.no_sync,
+            needs: self.needs.iter().map(|s| s.to_string()).collect(),
+            completed: self.completed.iter().map(|s| s.to_string()).collect(),
+            assignee: self.assignee.map(|s| s.to_string()),
+            actor_profile: match self.actor_profile.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::ActorProfile,
+                        ::buffa::Inline<super::super::ActorProfile>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            actor_is_workload: self.actor_is_workload,
+            actor: self.actor.to_string(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for TaskBatchItemView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.thread_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.request_key) as u64;
+        if self.content.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.content.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.labels.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.labels.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        for v in &self.needs {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.completed {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.assignee {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.actor_profile.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.actor_profile.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.actor) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.thread_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.request_key, buf);
+        if self.content.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.content.write_to(__cache, buf);
+        }
+        if self.labels.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.labels.write_to(__cache, buf);
+        }
+        ::buffa::types::put_bool_field(5u32, self.no_sync, buf);
+        for v in &self.needs {
+            ::buffa::types::put_string_field(6u32, v, buf);
+        }
+        for v in &self.completed {
+            ::buffa::types::put_string_field(7u32, v, buf);
+        }
+        if let Some(ref v) = self.assignee {
+            ::buffa::types::put_string_field(8u32, v, buf);
+        }
+        if self.actor_profile.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.actor_profile.write_to(__cache, buf);
+        }
+        ::buffa::types::put_bool_field(10u32, self.actor_is_workload, buf);
+        ::buffa::types::put_string_field(11u32, &self.actor, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for TaskBatchItemView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("threadId", self.thread_id)?;
+        }
+        {
+            __map.serialize_entry("requestKey", self.request_key)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.content.as_option() {
+                __map.serialize_entry("content", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.labels.as_option() {
+                __map.serialize_entry("labels", __v)?;
+            }
+        }
+        {
+            __map.serialize_entry("noSync", &self.no_sync)?;
+        }
+        if !self.needs.is_empty() {
+            __map.serialize_entry("needs", &*self.needs)?;
+        }
+        if !self.completed.is_empty() {
+            __map.serialize_entry("completed", &*self.completed)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.assignee {
+            __map.serialize_entry("assignee", __v)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.actor_profile.as_option() {
+                __map.serialize_entry("actorProfile", __v)?;
+            }
+        }
+        {
+            __map.serialize_entry("actorIsWorkload", &self.actor_is_workload)?;
+        }
+        {
+            __map.serialize_entry("actor", self.actor)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for TaskBatchItemView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TaskBatchItem";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TaskBatchItem";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchItem";
+}
+::buffa::impl_default_view_instance!(TaskBatchItemView);
+::buffa::impl_view_reborrow!(TaskBatchItemView);
+/** Self-contained, `'static` owned view of a `TaskBatchItem` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`TaskBatchItemView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`TaskBatchItemView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct TaskBatchItemOwnedView(::buffa::OwnedView<TaskBatchItemView<'static>>);
+impl TaskBatchItemOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskBatchItemOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskBatchItemOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::TaskBatchItem,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskBatchItemOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`TaskBatchItemView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &TaskBatchItemView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::TaskBatchItem {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `thread_id`
+    #[must_use]
+    pub fn thread_id(&self) -> &'_ str {
+        self.0.reborrow().thread_id
+    }
+    /// Field 2: `request_key`
+    #[must_use]
+    pub fn request_key(&self) -> &'_ str {
+        self.0.reborrow().request_key
+    }
+    /// Field 3: `content`
+    #[must_use]
+    pub fn content(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::ContentView<'_>> {
+        &self.0.reborrow().content
+    }
+    /// Field 4: `labels`
+    #[must_use]
+    pub fn labels(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::LabelsView<'_>> {
+        &self.0.reborrow().labels
+    }
+    /// Field 5: `no_sync`
+    #[must_use]
+    pub fn no_sync(&self) -> bool {
+        self.0.reborrow().no_sync
+    }
+    /// Field 6: `needs`
+    #[must_use]
+    pub fn needs(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().needs
+    }
+    /// Field 7: `completed`
+    #[must_use]
+    pub fn completed(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().completed
+    }
+    /// Field 8: `assignee`
+    #[must_use]
+    pub fn assignee(&self) -> ::core::option::Option<&'_ str> {
+        self.0.reborrow().assignee
+    }
+    /// Field 9: `actor_profile`
+    #[must_use]
+    pub fn actor_profile(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::ActorProfileView<'_>> {
+        &self.0.reborrow().actor_profile
+    }
+    /// Field 10: `actor_is_workload`
+    #[must_use]
+    pub fn actor_is_workload(&self) -> bool {
+        self.0.reborrow().actor_is_workload
+    }
+    /// Field 11: `actor`
+    #[must_use]
+    pub fn actor(&self) -> &'_ str {
+        self.0.reborrow().actor
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<TaskBatchItemView<'static>>>
+for TaskBatchItemOwnedView {
+    fn from(inner: ::buffa::OwnedView<TaskBatchItemView<'static>>) -> Self {
+        TaskBatchItemOwnedView(inner)
+    }
+}
+impl ::core::convert::From<TaskBatchItemOwnedView>
+for ::buffa::OwnedView<TaskBatchItemView<'static>> {
+    fn from(wrapper: TaskBatchItemOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<TaskBatchItemView<'static>>>
+for TaskBatchItemOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<TaskBatchItemView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::TaskBatchItem {
+    type View<'a> = TaskBatchItemView<'a>;
+    type ViewHandle = TaskBatchItemOwnedView;
+}
+impl ::serde::Serialize for TaskBatchItemOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct BatchItemPlanView<'a> {
+    /// Field 1: `items`
+    pub items: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::TaskBatchItemView<'a>,
+    >,
+}
+impl<'a> ::buffa::MessageView<'a> for BatchItemPlanView<'a> {
+    type Owned = super::super::BatchItemPlan;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::TaskBatchItemView,
+                    >(),
+                )?;
+                view.items
+                    .push(
+                        <super::super::__buffa::view::TaskBatchItemView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::BatchItemPlan, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::BatchItemPlan, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::BatchItemPlan {
+            items: self
+                .items
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for BatchItemPlanView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.items {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.items {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for BatchItemPlanView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !self.items.is_empty() {
+            __map.serialize_entry("items", &*self.items)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for BatchItemPlanView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "BatchItemPlan";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.BatchItemPlan";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.BatchItemPlan";
+}
+::buffa::impl_default_view_instance!(BatchItemPlanView);
+::buffa::impl_view_reborrow!(BatchItemPlanView);
+/** Self-contained, `'static` owned view of a `BatchItemPlan` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`BatchItemPlanView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`BatchItemPlanView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct BatchItemPlanOwnedView(::buffa::OwnedView<BatchItemPlanView<'static>>);
+impl BatchItemPlanOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchItemPlanOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchItemPlanOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::BatchItemPlan,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchItemPlanOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`BatchItemPlanView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &BatchItemPlanView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::BatchItemPlan {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `items`
+    #[must_use]
+    pub fn items(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::TaskBatchItemView<'_>> {
+        &self.0.reborrow().items
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<BatchItemPlanView<'static>>>
+for BatchItemPlanOwnedView {
+    fn from(inner: ::buffa::OwnedView<BatchItemPlanView<'static>>) -> Self {
+        BatchItemPlanOwnedView(inner)
+    }
+}
+impl ::core::convert::From<BatchItemPlanOwnedView>
+for ::buffa::OwnedView<BatchItemPlanView<'static>> {
+    fn from(wrapper: BatchItemPlanOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<BatchItemPlanView<'static>>>
+for BatchItemPlanOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<BatchItemPlanView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::BatchItemPlan {
+    type View<'a> = BatchItemPlanView<'a>;
+    type ViewHandle = BatchItemPlanOwnedView;
+}
+impl ::serde::Serialize for BatchItemPlanOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct BatchItemPlanChunkRecordedView<'a> {
+    /// Field 1: `attempt_id`
+    pub attempt_id: &'a str,
+    /// Field 2: `index`
+    pub index: u32,
+    /// Field 3: `plan_fragment`
+    pub plan_fragment: &'a [u8],
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> BatchItemPlanChunkRecordedView<'a> {
+    /**Whether required field `attempt_id` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attempt_id(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `index` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_index(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `plan_fragment` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_plan_fragment(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for BatchItemPlanChunkRecordedView<'a> {
+    type Owned = super::super::BatchItemPlanChunkRecorded;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.attempt_id = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.index = ::buffa::types::decode_uint32(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.plan_fragment = ::buffa::types::borrow_bytes(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::BatchItemPlanChunkRecorded,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::BatchItemPlanChunkRecorded,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::BatchItemPlanChunkRecorded {
+            attempt_id: self.attempt_id.to_string(),
+            index: self.index,
+            plan_fragment: (self.plan_fragment).to_vec(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for BatchItemPlanChunkRecordedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt_id) as u64;
+        size += 1u64 + ::buffa::types::uint32_encoded_len(self.index) as u64;
+        size += 1u64 + ::buffa::types::bytes_encoded_len(&self.plan_fragment) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.attempt_id, buf);
+        ::buffa::types::put_uint32_field(2u32, self.index, buf);
+        ::buffa::types::put_shared_bytes_field(3u32, &self.plan_fragment, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for BatchItemPlanChunkRecordedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("attemptId", self.attempt_id)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "index",
+                    &::buffa::json_helpers::ProtoJson(&self.index),
+                )?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "planFragment",
+                    &::buffa::json_helpers::BytesJson(self.plan_fragment),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for BatchItemPlanChunkRecordedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "BatchItemPlanChunkRecorded";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.BatchItemPlanChunkRecorded";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.BatchItemPlanChunkRecorded";
+}
+::buffa::impl_default_view_instance!(BatchItemPlanChunkRecordedView);
+::buffa::impl_view_reborrow!(BatchItemPlanChunkRecordedView);
+/** Self-contained, `'static` owned view of a `BatchItemPlanChunkRecorded` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`BatchItemPlanChunkRecordedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`BatchItemPlanChunkRecordedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct BatchItemPlanChunkRecordedOwnedView(
+    ::buffa::OwnedView<BatchItemPlanChunkRecordedView<'static>>,
+);
+impl BatchItemPlanChunkRecordedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchItemPlanChunkRecordedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchItemPlanChunkRecordedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::BatchItemPlanChunkRecorded,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchItemPlanChunkRecordedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`BatchItemPlanChunkRecordedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &BatchItemPlanChunkRecordedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::BatchItemPlanChunkRecorded {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `attempt_id`
+    #[must_use]
+    pub fn attempt_id(&self) -> &'_ str {
+        self.0.reborrow().attempt_id
+    }
+    /// Field 2: `index`
+    #[must_use]
+    pub fn index(&self) -> u32 {
+        self.0.reborrow().index
+    }
+    /// Field 3: `plan_fragment`
+    #[must_use]
+    pub fn plan_fragment(&self) -> &'_ [u8] {
+        self.0.reborrow().plan_fragment
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<BatchItemPlanChunkRecordedView<'static>>>
+for BatchItemPlanChunkRecordedOwnedView {
+    fn from(inner: ::buffa::OwnedView<BatchItemPlanChunkRecordedView<'static>>) -> Self {
+        BatchItemPlanChunkRecordedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<BatchItemPlanChunkRecordedOwnedView>
+for ::buffa::OwnedView<BatchItemPlanChunkRecordedView<'static>> {
+    fn from(wrapper: BatchItemPlanChunkRecordedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<BatchItemPlanChunkRecordedView<'static>>>
+for BatchItemPlanChunkRecordedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<BatchItemPlanChunkRecordedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::BatchItemPlanChunkRecorded {
+    type View<'a> = BatchItemPlanChunkRecordedView<'a>;
+    type ViewHandle = BatchItemPlanChunkRecordedOwnedView;
+}
+impl ::serde::Serialize for BatchItemPlanChunkRecordedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct BatchThreadReadyView<'a> {
+    /// Field 1: `index`
+    pub index: u32,
+    /// Field 2: `thread`
+    pub thread: &'a str,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> BatchThreadReadyView<'a> {
+    /**Whether required field `index` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_index(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `thread` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_thread(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for BatchThreadReadyView<'a> {
+    type Owned = super::super::BatchThreadReady;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.index = ::buffa::types::decode_uint32(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.thread = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::BatchThreadReady, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::BatchThreadReady, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::BatchThreadReady {
+            index: self.index,
+            thread: self.thread.to_string(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for BatchThreadReadyView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::uint32_encoded_len(self.index) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.thread) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_uint32_field(1u32, self.index, buf);
+        ::buffa::types::put_string_field(2u32, &self.thread, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for BatchThreadReadyView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map
+                .serialize_entry(
+                    "index",
+                    &::buffa::json_helpers::ProtoJson(&self.index),
+                )?;
+        }
+        {
+            __map.serialize_entry("thread", self.thread)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for BatchThreadReadyView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "BatchThreadReady";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.BatchThreadReady";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.BatchThreadReady";
+}
+::buffa::impl_default_view_instance!(BatchThreadReadyView);
+::buffa::impl_view_reborrow!(BatchThreadReadyView);
+/** Self-contained, `'static` owned view of a `BatchThreadReady` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`BatchThreadReadyView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`BatchThreadReadyView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct BatchThreadReadyOwnedView(::buffa::OwnedView<BatchThreadReadyView<'static>>);
+impl BatchThreadReadyOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchThreadReadyOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchThreadReadyOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::BatchThreadReady,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            BatchThreadReadyOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`BatchThreadReadyView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &BatchThreadReadyView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::BatchThreadReady {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `index`
+    #[must_use]
+    pub fn index(&self) -> u32 {
+        self.0.reborrow().index
+    }
+    /// Field 2: `thread`
+    #[must_use]
+    pub fn thread(&self) -> &'_ str {
+        self.0.reborrow().thread
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<BatchThreadReadyView<'static>>>
+for BatchThreadReadyOwnedView {
+    fn from(inner: ::buffa::OwnedView<BatchThreadReadyView<'static>>) -> Self {
+        BatchThreadReadyOwnedView(inner)
+    }
+}
+impl ::core::convert::From<BatchThreadReadyOwnedView>
+for ::buffa::OwnedView<BatchThreadReadyView<'static>> {
+    fn from(wrapper: BatchThreadReadyOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<BatchThreadReadyView<'static>>>
+for BatchThreadReadyOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<BatchThreadReadyView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::BatchThreadReady {
+    type View<'a> = BatchThreadReadyView<'a>;
+    type ViewHandle = BatchThreadReadyOwnedView;
+}
+impl ::serde::Serialize for BatchThreadReadyOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
 pub struct TaskBatchManifestView<'a> {
     /// Field 1: `channel`
     pub channel: &'a str,
@@ -11631,10 +13151,19 @@ pub struct TaskBatchManifestView<'a> {
     pub request: &'a str,
     /// Field 3: `thread_ids`
     pub thread_ids: ::buffa::RepeatedView<'a, &'a str>,
+    /// Field 4: `items`
+    pub items: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::TaskBatchItemView<'a>,
+    >,
     /// Field 5: `reservation_attempt_id`
     pub reservation_attempt_id: ::core::option::Option<&'a str>,
     /// Field 6: `quarantined_item_indexes`
     pub quarantined_item_indexes: ::buffa::RepeatedView<'a, u32>,
+    /// Field 7: `chunk_count`
+    pub chunk_count: ::core::option::Option<u32>,
+    /// Field 8: `plan_digest`
+    pub plan_digest: ::core::option::Option<&'a [u8]>,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -11711,6 +13240,20 @@ impl<'a> ::buffa::MessageView<'a> for TaskBatchManifestView<'a> {
                     ::buffa::types::borrow_str(&mut cur)?,
                 );
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.chunk_count = Some(::buffa::types::decode_uint32(&mut cur)?);
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.plan_digest = Some(::buffa::types::borrow_bytes(&mut cur)?);
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -11721,6 +13264,26 @@ impl<'a> ::buffa::MessageView<'a> for TaskBatchManifestView<'a> {
                     ::buffa::__private::element_footprint(&__elem),
                 )?;
                 view.thread_ids.push(__elem);
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::TaskBatchItemView,
+                    >(),
+                )?;
+                view.items
+                    .push(
+                        <super::super::__buffa::view::TaskBatchItemView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
             }
             6u32 => {
                 if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
@@ -11765,15 +13328,22 @@ impl<'a> ::buffa::MessageView<'a> for TaskBatchManifestView<'a> {
             channel: self.channel.to_string(),
             request: self.request.to_string(),
             thread_ids: self.thread_ids.iter().map(|s| s.to_string()).collect(),
+            items: self
+                .items
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             reservation_attempt_id: self.reservation_attempt_id.map(|s| s.to_string()),
             quarantined_item_indexes: self.quarantined_item_indexes.to_vec(),
+            chunk_count: self.chunk_count,
+            plan_digest: self.plan_digest.map(|b| (b).to_vec()),
             ..::core::default::Default::default()
         })
     }
 }
 impl<'a> ::buffa::ViewEncode<'a> for TaskBatchManifestView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -11781,6 +13351,14 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskBatchManifestView<'a> {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.request) as u64;
         for v in &self.thread_ids {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.items {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
         }
         if let Some(ref v) = self.reservation_attempt_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
@@ -11793,12 +13371,18 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskBatchManifestView<'a> {
                 .sum::<u64>();
             size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
         }
+        if let Some(v) = self.chunk_count {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.plan_digest {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -11807,6 +13391,14 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskBatchManifestView<'a> {
         ::buffa::types::put_string_field(2u32, &self.request, buf);
         for v in &self.thread_ids {
             ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        for v in &self.items {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
         if let Some(ref v) = self.reservation_attempt_id {
             ::buffa::types::put_string_field(5u32, v, buf);
@@ -11821,6 +13413,12 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskBatchManifestView<'a> {
             for &v in &self.quarantined_item_indexes {
                 ::buffa::types::encode_uint32(v, buf);
             }
+        }
+        if let Some(v) = self.chunk_count {
+            ::buffa::types::put_uint32_field(7u32, v, buf);
+        }
+        if let Some(ref v) = self.plan_digest {
+            ::buffa::types::put_shared_bytes_field(8u32, v, buf);
         }
     }
 }
@@ -11851,6 +13449,9 @@ impl<'__a> ::serde::Serialize for TaskBatchManifestView<'__a> {
         if !self.thread_ids.is_empty() {
             __map.serialize_entry("threadIds", &*self.thread_ids)?;
         }
+        if !self.items.is_empty() {
+            __map.serialize_entry("items", &*self.items)?;
+        }
         if let ::core::option::Option::Some(__v) = self.reservation_attempt_id {
             __map.serialize_entry("reservationAttemptId", __v)?;
         }
@@ -11860,6 +13461,13 @@ impl<'__a> ::serde::Serialize for TaskBatchManifestView<'__a> {
                     "quarantinedItemIndexes",
                     &::buffa::json_helpers::RepeatedJson(&self.quarantined_item_indexes),
                 )?;
+        }
+        if let ::core::option::Option::Some(__v) = self.chunk_count {
+            __map
+                .serialize_entry("chunkCount", &::buffa::json_helpers::ProtoJson(&__v))?;
+        }
+        if let ::core::option::Option::Some(__v) = self.plan_digest {
+            __map.serialize_entry("planDigest", &::buffa::json_helpers::BytesJson(__v))?;
         }
         __map.end()
     }
@@ -11971,6 +13579,13 @@ impl TaskBatchManifestOwnedView {
     pub fn thread_ids(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
         &self.0.reborrow().thread_ids
     }
+    /// Field 4: `items`
+    #[must_use]
+    pub fn items(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::TaskBatchItemView<'_>> {
+        &self.0.reborrow().items
+    }
     /// Field 5: `reservation_attempt_id`
     #[must_use]
     pub fn reservation_attempt_id(&self) -> ::core::option::Option<&'_ str> {
@@ -11980,6 +13595,16 @@ impl TaskBatchManifestOwnedView {
     #[must_use]
     pub fn quarantined_item_indexes(&self) -> &::buffa::RepeatedView<'_, u32> {
         &self.0.reborrow().quarantined_item_indexes
+    }
+    /// Field 7: `chunk_count`
+    #[must_use]
+    pub fn chunk_count(&self) -> ::core::option::Option<u32> {
+        self.0.reborrow().chunk_count
+    }
+    /// Field 8: `plan_digest`
+    #[must_use]
+    pub fn plan_digest(&self) -> ::core::option::Option<&'_ [u8]> {
+        self.0.reborrow().plan_digest
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TaskBatchManifestView<'static>>>

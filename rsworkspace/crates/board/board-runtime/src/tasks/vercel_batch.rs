@@ -7,11 +7,11 @@ use board_domain::{
     task::{TaskError, VercelTaskStart},
     thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState, VercelTaskRoot},
 };
-use buffa::Message;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider::EventEncode;
-use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
+
+use trogonai_proto::board::threads::v1::{TaskBatchItem, TaskBatchManifest, TaskBatchReservationAttempt};
 use ulid::Ulid;
 
 use super::{PlanNeed, plan::order};
@@ -19,7 +19,6 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     attachments::AttachmentClaims,
-    batch::SubjectEvent,
     board_id,
 };
 
@@ -30,7 +29,7 @@ mod manifest;
 #[cfg(all(test, feature = "test-support"))]
 mod test_hook;
 use admission::{BatchAdmissionError, Cancellation};
-use constants::{ACCEPTED, ADMISSION_TIMEOUT_MS, STAGED_THREAD_EVENT};
+use constants::ADMISSION_TIMEOUT_MS;
 
 pub struct VercelBatchTask {
     pub key: Option<String>,
@@ -114,6 +113,9 @@ impl Store {
 
         let attempt_id = Ulid::new().to_string().to_lowercase();
         let mut manifest = TaskBatchManifest {
+            chunk_count: None,
+            plan_digest: None,
+            items: Vec::new(),
             quarantined_item_indexes: Vec::new(),
             reservation_attempt_id: Some(attempt_id.clone()),
             channel: input.channel.as_str().to_owned(),
@@ -138,7 +140,6 @@ impl Store {
         let mut recorded = false;
         let mut reserved = false;
         for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
             if let Some(existing) = self.batch_decision(&subject).await? {
                 ensure!(
                     !recorded || existing.manifest.reservation_attempt_id == manifest.reservation_attempt_id,
@@ -161,8 +162,8 @@ impl Store {
                     recorded = true;
                 }
             }
-            let mut batch = match self
-                .validated_batch_events(board, caller, &input, &keys, &manifest)
+            let items = match self
+                .validated_batch_items(board, caller, &input, &keys, &manifest)
                 .await
             {
                 Ok(batch) => batch,
@@ -211,11 +212,17 @@ impl Store {
             }
             #[cfg(all(test, feature = "test-support"))]
             test_hook::synchronize(test_hook::Point::Accept).await;
-            batch.push(SubjectEvent::encoded(ACCEPTED, manifest.encode_to_vec()));
-            match self.append_subject_batch_at(head, &subject, &actor, &batch).await {
-                Ok(true) => return Ok(subject),
-                Ok(false) => continue,
+            manifest.items = items;
+            match self.accept_batch_manifest(board, &subject, &manifest).await {
+                Ok(()) => return Ok(subject),
                 Err(error) => {
+                    if matches!(
+                        error.downcast_ref::<BatchAdmissionError>(),
+                        Some(BatchAdmissionError::InvalidPlan)
+                    ) {
+                        self.cancel_batch_attempt(board, &subject, &attempt, Cancellation::Rejected)
+                            .await?;
+                    }
                     if let Some(existing) = self.batch_decision(&subject).await? {
                         ensure!(
                             !recorded || existing.manifest.reservation_attempt_id == manifest.reservation_attempt_id,
@@ -230,14 +237,14 @@ impl Store {
         }
         Err(ThreadError::RevisionConflict.into())
     }
-    async fn validated_batch_events(
+    async fn validated_batch_items(
         &self,
         board: &str,
         caller: &Caller,
         input: &VercelBatch,
         keys: &BTreeMap<&str, usize>,
         manifest: &TaskBatchManifest,
-    ) -> Result<Vec<SubjectEvent>> {
+    ) -> Result<Vec<TaskBatchItem>> {
         let actor = caller.actor();
         let state = self.board_state(board).await?;
         let rights = state.resolve(&caller.access, &input.channel).permissions;
@@ -295,32 +302,47 @@ impl Store {
             content.attachments = self
                 .attachments_for_message(board, caller, &input.channel, &task.attachments)
                 .await?;
-            let command = ThreadCommand {
-                actor: actor.clone(),
-                actor_profile: caller.actor_profile(),
-                actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
-                can_write_locked: false,
+            let item = TaskBatchItem {
                 thread_id: thread.clone(),
-                idempotency_key: None,
-                action: ThreadAction::StartVercelTask {
-                    root: Some(VercelTaskRoot {
-                        channel: input.channel.as_str().into(),
-                        content,
-                        labels: task.labels.clone(),
-                        no_sync: task.no_sync,
-                    }),
-                    start: VercelTaskStart {
-                        needs,
-                        completed: satisfied,
-                        assignee: task.assignee.clone(),
-                        claim: None,
-                    },
-                },
+                request_key: task.key.clone().unwrap_or_else(|| thread.clone()),
+                actor: actor.clone(),
+                actor_profile: caller.actor_profile().into(),
+                actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
+                content: content.into(),
+                labels: task.labels.clone().into(),
+                no_sync: task.no_sync,
+                needs: needs.into_iter().collect(),
+                completed: satisfied.into_iter().collect(),
+                assignee: task.assignee.clone(),
             };
-            for event in ThreadState::default().decide(&command)? {
-                batch.push(SubjectEvent::encoded(STAGED_THREAD_EVENT, EventEncode::encode(&event)?));
-            }
+            ThreadState::default().decide(&item_command(&item, &manifest.channel, None))?;
+            batch.push(item);
         }
         Ok(batch)
+    }
+}
+
+fn item_command(item: &TaskBatchItem, channel: &str, key: Option<String>) -> ThreadCommand {
+    ThreadCommand {
+        actor: item.actor.clone(),
+        actor_profile: item.actor_profile.clone().into_option(),
+        actor_is_workload: item.actor_is_workload,
+        can_write_locked: false,
+        thread_id: item.thread_id.clone(),
+        idempotency_key: key,
+        action: ThreadAction::StartVercelTask {
+            root: Some(VercelTaskRoot {
+                channel: channel.into(),
+                content: (*item.content).clone(),
+                labels: (*item.labels).clone(),
+                no_sync: item.no_sync,
+            }),
+            start: VercelTaskStart {
+                needs: item.needs.iter().cloned().collect(),
+                completed: item.completed.iter().cloned().collect(),
+                assignee: item.assignee.clone(),
+                claim: None,
+            },
+        },
     }
 }

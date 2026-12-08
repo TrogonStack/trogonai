@@ -7,13 +7,16 @@ use std::{collections::BTreeMap, convert::Infallible};
 use anyhow::{Context, Result};
 use board_domain::reservation::{ClaimAction, ReservationError};
 use buffa::Message;
+use sha2::{Digest, Sha256};
 use trogon_decider::{
     Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity};
-use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
+use trogonai_proto::board::threads::v1::{
+    BatchItemPlan, BatchItemPlanChunkRecorded, BatchThreadReady, TaskBatchManifest, TaskBatchReservationAttempt,
+};
 
-use super::constants::{ACCEPTED, CREATED, RESERVATIONS_CANCELLED, RESERVATIONS_STARTED};
+use super::constants::{ACCEPTED, CHUNK_BYTES, CREATED, RESERVATIONS_CANCELLED, RESERVATIONS_STARTED};
 use super::manifest::decode_manifest;
 use crate::{
     Family, Store,
@@ -25,6 +28,9 @@ enum AdmissionEvent {
     Started(TaskBatchReservationAttempt),
     Cancelled(TaskBatchReservationAttempt),
     Accepted(TaskBatchManifest),
+    Ready(BatchThreadReady),
+    Chunk(BatchItemPlanChunkRecorded),
+    Completed(TaskBatchManifest),
 }
 
 impl EventIdentity for AdmissionEvent {}
@@ -36,6 +42,9 @@ impl EventType for AdmissionEvent {
             Self::Started(_) => RESERVATIONS_STARTED,
             Self::Cancelled(_) => RESERVATIONS_CANCELLED,
             Self::Accepted(_) => ACCEPTED,
+            Self::Chunk(_) => super::constants::CHUNK,
+            Self::Ready(_) => super::constants::READY,
+            Self::Completed(_) => CREATED,
         })
     }
 }
@@ -44,7 +53,9 @@ impl EventEncode for AdmissionEvent {
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         Ok(match self {
             Self::Started(attempt) | Self::Cancelled(attempt) => attempt.encode_to_vec(),
-            Self::Accepted(manifest) => manifest.encode_to_vec(),
+            Self::Accepted(manifest) | Self::Completed(manifest) => manifest.encode_to_vec(),
+            Self::Ready(ready) => ready.encode_to_vec(),
+            Self::Chunk(chunk) => chunk.encode_to_vec(),
         })
     }
 }
@@ -62,7 +73,10 @@ impl EventDecode for AdmissionEvent {
         let event = match data.event_type {
             RESERVATIONS_STARTED => Self::Started(TaskBatchReservationAttempt::decode_from_slice(data.payload)?),
             RESERVATIONS_CANCELLED => Self::Cancelled(TaskBatchReservationAttempt::decode_from_slice(data.payload)?),
-            ACCEPTED | CREATED => Self::Accepted(decode_manifest(data.event_type, data.payload)?),
+            super::constants::CHUNK => Self::Chunk(BatchItemPlanChunkRecorded::decode_from_slice(data.payload)?),
+            super::constants::READY => Self::Ready(BatchThreadReady::decode_from_slice(data.payload)?),
+            CREATED => Self::Completed(decode_manifest(data.event_type, data.payload)?),
+            ACCEPTED => Self::Accepted(decode_manifest(data.event_type, data.payload)?),
             _ => return Ok(EventDecodeOutcome::Skipped),
         };
         Ok(EventDecodeOutcome::Decoded(event))
@@ -74,6 +88,9 @@ struct AdmissionState {
     current: Option<TaskBatchReservationAttempt>,
     cancelled: BTreeMap<String, TaskBatchReservationAttempt>,
     accepted: Option<TaskBatchManifest>,
+    chunks: Vec<Vec<u8>>,
+    ready: usize,
+    complete: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,8 +105,44 @@ pub(crate) enum BatchAdmissionError {
     AlreadyRecorded,
     #[error("batch admission deadline has not elapsed")]
     Live,
+    #[error("invalid batch item plan")]
+    InvalidPlan,
     #[error("batch accepted")]
     Accepted,
+}
+
+pub(super) fn same_attempt(held: &TaskBatchManifest, accepted: &TaskBatchManifest) -> bool {
+    held.channel == accepted.channel
+        && held.request == accepted.request
+        && held.thread_ids == accepted.thread_ids
+        && held.reservation_attempt_id == accepted.reservation_attempt_id
+}
+
+pub(super) fn resolve_plan(
+    manifest: &TaskBatchManifest,
+    chunks: &[Vec<u8>],
+) -> Result<BatchItemPlan, BatchAdmissionError> {
+    let plan = if let Some(count) = manifest.chunk_count {
+        if count == 0 || count as usize != chunks.len() || !manifest.items.is_empty() {
+            return Err(BatchAdmissionError::InvalidPlan);
+        }
+        let bytes = chunks.concat();
+        if manifest.plan_digest.as_deref() != Some(Sha256::digest(&bytes).as_slice()) {
+            return Err(BatchAdmissionError::InvalidPlan);
+        }
+        BatchItemPlan::decode_from_slice(&bytes).map_err(|_| BatchAdmissionError::InvalidPlan)?
+    } else {
+        if !chunks.is_empty() || manifest.plan_digest.is_some() {
+            return Err(BatchAdmissionError::InvalidPlan);
+        }
+        BatchItemPlan {
+            items: manifest.items.clone(),
+        }
+    };
+    if plan.items.iter().map(|i| &i.thread_id).ne(manifest.thread_ids.iter()) {
+        return Err(BatchAdmissionError::InvalidPlan);
+    }
+    Ok(plan)
 }
 
 impl Evolve<AdmissionEvent> for AdmissionState {
@@ -108,13 +161,34 @@ impl Evolve<AdmissionEvent> for AdmissionState {
                     return Err(BatchAdmissionError::Conflict);
                 }
                 self.current = None;
+                self.chunks.clear();
                 self.cancelled.insert(attempt.attempt_id.clone(), attempt.clone());
+            }
+            AdmissionEvent::Chunk(chunk) => {
+                if !self.current.as_ref().is_some_and(|a| a.attempt_id == chunk.attempt_id)
+                    || self.chunks.len() != chunk.index as usize
+                {
+                    return Err(BatchAdmissionError::InvalidPlan);
+                }
+                self.chunks.push(chunk.plan_fragment.clone());
+            }
+            AdmissionEvent::Ready(ready) => {
+                if self.ready != ready.index as usize
+                    || self.accepted.as_ref().and_then(|m| m.thread_ids.get(self.ready)) != Some(&ready.thread)
+                {
+                    return Err(BatchAdmissionError::Conflict);
+                }
+                self.ready += 1;
+            }
+            AdmissionEvent::Completed(manifest) => {
+                self.accepted = Some(manifest.clone());
+                self.complete = true;
             }
             AdmissionEvent::Accepted(manifest) => {
                 if self
                     .current
                     .as_ref()
-                    .is_some_and(|a| a.manifest.as_option() != Some(manifest))
+                    .is_some_and(|a| !same_attempt(&a.manifest, manifest))
                     || self.accepted.as_ref().is_some_and(|a| a != manifest)
                     || manifest
                         .reservation_attempt_id
@@ -153,12 +227,81 @@ impl Decider for RecordAttempt<'_> {
         self.key
     }
     fn decide(state: &AdmissionState, command: &Self) -> Result<Decision<Self>, BatchAdmissionError> {
+        match &command.event {
+            AdmissionEvent::Chunk(chunk) => {
+                if !state.current.as_ref().is_some_and(|a| a.attempt_id == chunk.attempt_id) {
+                    return Err(BatchAdmissionError::Cancelled);
+                }
+                if state.chunks.get(chunk.index as usize) == Some(&chunk.plan_fragment) {
+                    return Err(BatchAdmissionError::AlreadyRecorded);
+                }
+                if chunk.index as usize != state.chunks.len()
+                    || chunk.plan_fragment.is_empty()
+                    || chunk.plan_fragment.len() > CHUNK_BYTES
+                {
+                    return Err(BatchAdmissionError::InvalidPlan);
+                }
+                return Ok(Decision::event(command.event.clone()));
+            }
+            AdmissionEvent::Accepted(manifest) if state.accepted.is_none() => {
+                if manifest
+                    .reservation_attempt_id
+                    .as_ref()
+                    .is_some_and(|id| state.cancelled.contains_key(id))
+                {
+                    return Err(BatchAdmissionError::Cancelled);
+                }
+                resolve_plan(manifest, &state.chunks)?;
+                if !state
+                    .current
+                    .as_ref()
+                    .is_some_and(|a| same_attempt(&a.manifest, manifest))
+                {
+                    return Err(BatchAdmissionError::Conflict);
+                }
+                return Ok(Decision::event(command.event.clone()));
+            }
+            AdmissionEvent::Ready(ready) => {
+                if state
+                    .accepted
+                    .as_ref()
+                    .and_then(|m| m.thread_ids.get(ready.index as usize))
+                    != Some(&ready.thread)
+                {
+                    return Err(BatchAdmissionError::Conflict);
+                }
+                if (ready.index as usize) < state.ready {
+                    return Err(BatchAdmissionError::AlreadyRecorded);
+                }
+                if ready.index as usize != state.ready || state.complete {
+                    return Err(BatchAdmissionError::Conflict);
+                }
+                return Ok(Decision::event(command.event.clone()));
+            }
+            AdmissionEvent::Completed(manifest) => {
+                if state.complete {
+                    return Err(BatchAdmissionError::AlreadyRecorded);
+                }
+                let accepted = state.accepted.as_ref().ok_or(BatchAdmissionError::Conflict)?;
+                if !same_attempt(accepted, manifest)
+                    || accepted.items != manifest.items
+                    || accepted.chunk_count != manifest.chunk_count
+                    || accepted.plan_digest != manifest.plan_digest
+                    || ((!accepted.items.is_empty() || accepted.chunk_count.is_some())
+                        && state.ready != accepted.thread_ids.len())
+                {
+                    return Err(BatchAdmissionError::Conflict);
+                }
+                return Ok(Decision::event(command.event.clone()));
+            }
+            _ => {}
+        }
         if state.accepted.is_some() {
             return Err(BatchAdmissionError::Accepted);
         }
         let attempt = match &command.event {
             AdmissionEvent::Started(attempt) | AdmissionEvent::Cancelled(attempt) => attempt,
-            AdmissionEvent::Accepted(_) => return Err(BatchAdmissionError::Conflict),
+            _ => return Err(BatchAdmissionError::Conflict),
         };
         if let Some(prior) = state.cancelled.get(&attempt.attempt_id) {
             if prior != attempt {
@@ -186,6 +329,59 @@ impl Decider for RecordAttempt<'_> {
 }
 
 impl Store {
+    pub(super) async fn accept_batch_manifest(
+        &self,
+        board: &str,
+        subject: &str,
+        manifest: &TaskBatchManifest,
+    ) -> Result<()> {
+        let actor = manifest.items.first().context("empty batch plan")?.actor.as_str();
+        let mut manifest = manifest.clone();
+        if manifest.encode_to_vec().len() > CHUNK_BYTES {
+            let bytes = BatchItemPlan {
+                items: std::mem::take(&mut manifest.items),
+            }
+            .encode_to_vec();
+            let attempt_id = manifest
+                .reservation_attempt_id
+                .as_deref()
+                .context("missing batch attempt")?;
+            let chunks = bytes.chunks(CHUNK_BYTES);
+            manifest.chunk_count = Some(chunks.len().try_into()?);
+            manifest.plan_digest = Some(Sha256::digest(&bytes).to_vec());
+            for (index, fragment) in chunks.enumerate() {
+                let chunk = BatchItemPlanChunkRecorded {
+                    attempt_id: attempt_id.into(),
+                    index: index.try_into()?,
+                    plan_fragment: fragment.to_vec(),
+                };
+                self.record_batch_attempt(board, subject, AdmissionEvent::Chunk(chunk), None)
+                    .await?;
+                #[cfg(all(test, feature = "test-support"))]
+                anyhow::ensure!(
+                    !super::test_hook::CRASH_AFTER_CHUNK
+                        .try_with(|k| *k == index + 1)
+                        .unwrap_or(false),
+                    "interrupted after batch plan chunk"
+                );
+            }
+        }
+        self.record_batch_event(board, subject, AdmissionEvent::Accepted(manifest), None, Some(actor))
+            .await
+    }
+    pub(super) async fn ready_batch_thread(&self, board: &str, subject: &str, ready: BatchThreadReady) -> Result<()> {
+        self.record_batch_attempt(board, subject, AdmissionEvent::Ready(ready), None)
+            .await
+    }
+    pub(super) async fn complete_batch_manifest(
+        &self,
+        board: &str,
+        subject: &str,
+        manifest: TaskBatchManifest,
+    ) -> Result<()> {
+        self.record_batch_attempt(board, subject, AdmissionEvent::Completed(manifest), None)
+            .await
+    }
     async fn record_batch_attempt(
         &self,
         board: &str,
@@ -193,14 +389,30 @@ impl Store {
         event: AdmissionEvent,
         cancellation: Option<Cancellation>,
     ) -> Result<()> {
+        self.record_batch_event(board, subject, event, cancellation, None).await
+    }
+    async fn record_batch_event(
+        &self,
+        board: &str,
+        subject: &str,
+        event: AdmissionEvent,
+        cancellation: Option<Cancellation>,
+        actor: Option<&str>,
+    ) -> Result<()> {
         let key = subject.rsplit_once('.').context("invalid task batch subject")?.1;
         let adapter = self.aggregate(board, Family::TaskBatch)?;
+        let mut headers = vec![("board", board)];
+        if let Some(actor) = actor {
+            headers.push(("actor", actor));
+        }
+        let headers = trogon_decider_runtime::Headers::from_entries(headers)?;
         let command = RecordAttempt {
             key,
             event,
             cancellation,
         };
         match CommandExecution::new(&adapter, &command)
+            .with_headers(headers)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
             .execute()
             .await
@@ -288,3 +500,6 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

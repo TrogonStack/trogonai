@@ -13,8 +13,11 @@ use crate::{
 };
 use board_domain::issue::{IssueStatus, NewIssue};
 use board_domain::reservation::ClaimAction;
+use board_domain::thread::ThreadState;
+use buffa::Message;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Barrier;
+use trogon_decider::EventEncode;
 use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
 
 use anyhow::{Context, Result};
@@ -87,12 +90,9 @@ async fn unkeyed_task_batch_recovers_after_one_thread_and_broker_restart() -> Re
         .await?;
     let decision = store.batch_decision(&subject).await?.context("missing acceptance")?;
     assert!(!decision.complete);
-    let staged = store.batch_thread_events(&subject, &decision).await?;
-    let first = staged
-        .chunk_by(|a, b| a.thread_id == b.thread_id)
-        .next()
-        .context("no staged task")?;
-    assert_eq!(first[0].thread_id, decision.manifest.thread_ids[0]);
+    let item = &decision.manifest.items[0];
+    let command = super::super::item_command(item, &decision.manifest.channel, None);
+    let first = board_domain::thread::ThreadState::default().decide(&command)?;
     let info = store.stream().get_info().await?;
     let original = info.config;
     let mut limited = original.clone();
@@ -255,6 +255,9 @@ fn reservation_attempt() -> TaskBatchReservationAttempt {
         attempt_id: "first".into(),
         deadline_ms: 10,
         manifest: TaskBatchManifest {
+            chunk_count: None,
+            plan_digest: None,
+            items: Vec::new(),
             quarantined_item_indexes: Vec::new(),
             request: "request".into(),
             channel: "dev/batch".into(),
@@ -505,15 +508,28 @@ async fn legacy_root_recovery_preserves_both_records_and_unrelated_items() -> Re
                 fields: Default::default(),
             };
             let manifest = TaskBatchManifest {
+                chunk_count: None,
+                plan_digest: None,
+                items: Vec::new(),
                 channel: input.channel.as_str().into(),
                 request: input.request.clone(),
                 thread_ids: vec![root.into(), other.into()],
                 reservation_attempt_id: None,
                 quarantined_item_indexes: Vec::new(),
             };
-            let mut staged = store
-                .validated_batch_events(BOARD, &caller, &input, &BTreeMap::new(), &manifest)
+            let items = store
+                .validated_batch_items(BOARD, &caller, &input, &BTreeMap::new(), &manifest)
                 .await?;
+            let mut staged = Vec::new();
+            for item in &items {
+                let cmd = super::super::item_command(item, &manifest.channel, None);
+                for event in board_domain::thread::ThreadState::default().decide(&cmd)? {
+                    staged.push(crate::batch::SubjectEvent::encoded(
+                        super::STAGED_THREAD_EVENT,
+                        trogon_decider::EventEncode::encode(&event)?,
+                    ));
+                }
+            }
             staged.push(crate::batch::SubjectEvent::encoded(
                 ACCEPTED,
                 buffa::Message::encode_to_vec(&manifest),
@@ -548,12 +564,16 @@ async fn legacy_root_recovery_preserves_both_records_and_unrelated_items() -> Re
                         },
                     };
                     let events = board_domain::thread::ThreadState::default().decide(&cmd)?;
-                    store.create_batch_thread(BOARD, &caller.actor(), &events).await?;
+                    store
+                        .create_batch_thread(BOARD, &subject, 0, &caller.actor(), &events)
+                        .await?;
                 } else {
                     let decision = store.batch_decision(&subject).await?.unwrap();
                     let events = store.batch_thread_events(&subject, &decision).await?;
                     let group = events.chunk_by(|a, b| a.thread_id == b.thread_id).next().unwrap();
-                    store.create_batch_thread(BOARD, &caller.actor(), group).await?;
+                    store
+                        .create_batch_thread(BOARD, &subject, 0, &caller.actor(), group)
+                        .await?;
                 }
             }
             let receipt = store.finish_batch(BOARD, &subject).await?.unwrap();
@@ -571,5 +591,205 @@ async fn legacy_root_recovery_preserves_both_records_and_unrelated_items() -> Re
             assert_eq!(store.stream().get_info().await?.state.last_sequence, at);
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_batch_plan_resumes_after_first_chunk() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let large_batch = || -> Result<VercelBatch> {
+        let mut input = batch(Some("chunked"), "chunked")?;
+        for item in &mut input.tasks {
+            item.content.markdown = "x".repeat(300 * 1024);
+        }
+        Ok(input)
+    };
+    let result = super::super::test_hook::CRASH_AFTER_CHUNK
+        .scope(1, store.create_vercel_batch(BOARD, &caller, large_batch()?))
+        .await;
+    assert!(
+        result
+            .err()
+            .is_some_and(|e| e.to_string().contains("interrupted after batch plan chunk"))
+    );
+    let receipt = store.create_vercel_batch(BOARD, &caller, large_batch()?).await?;
+    assert_eq!(receipt.threads.len(), 2);
+    for id in receipt.threads {
+        assert!(store.thread_state(BOARD, &id).await?.task().is_some());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_batch_recovers_before_the_first_thread() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = store
+        .accept_vercel_batch(BOARD, &caller, batch(None, "accepted")?)
+        .await?;
+    let accepted = store.batch_decision(&subject).await?.unwrap();
+    for id in &accepted.manifest.thread_ids {
+        assert!(store.thread_state(BOARD, id).await?.root().is_none());
+    }
+    TaskQueue::open(&store).await?.tick(BOARD).await?;
+    assert!(store.batch_decision(&subject).await?.unwrap().complete);
+    Ok(())
+}
+
+#[tokio::test]
+async fn conflicting_legacy_prefix_quarantines_only_the_conflicting_item() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("legacy-prefix"))?;
+    let mut input = batch(Some("legacy-prefix"), "legacy-prefix")?;
+    input.tasks[0].needs.clear();
+    let manifest = TaskBatchManifest {
+        channel: input.channel.as_str().into(),
+        request: input.request.clone(),
+        thread_ids: vec![
+            "thr-01jd0000000000000000000001".into(),
+            "thr-01jd0000000000000000000002".into(),
+        ],
+        ..Default::default()
+    };
+    let items = store
+        .validated_batch_items(BOARD, &caller, &input, &BTreeMap::new(), &manifest)
+        .await?;
+    let mut staged = Vec::new();
+    for item in &items {
+        let command = super::super::item_command(item, &manifest.channel, None);
+        for event in ThreadState::default().decide(&command)? {
+            staged.push(crate::batch::SubjectEvent::encoded(
+                super::STAGED_THREAD_EVENT,
+                EventEncode::encode(&event)?,
+            ));
+        }
+    }
+    staged.push(crate::batch::SubjectEvent::encoded(ACCEPTED, manifest.encode_to_vec()));
+    assert!(
+        store
+            .append_after_subject_sequence(&subject, 0, &caller.actor(), staged)
+            .await?
+    );
+    let mut conflicting = items[0].clone();
+    conflicting.content.as_option_mut().unwrap().markdown = "another thread".into();
+    let command = super::super::item_command(&conflicting, &manifest.channel, None);
+    store
+        .execute_thread_command(BOARD, &command, None, Some(&caller.actor()))
+        .await?;
+    let error = store
+        .finish_batch(BOARD, &subject)
+        .await
+        .err()
+        .context("expected conflicting legacy prefix")?;
+    assert!(error.is::<super::LegacyBatchPrefixConflictError>());
+    let completed = store.batch_decision(&subject).await?.unwrap();
+    assert!(completed.complete);
+    assert_eq!(completed.manifest.quarantined_item_indexes, [0]);
+    assert!(
+        store
+            .thread_state(BOARD, &manifest.thread_ids[1])
+            .await?
+            .task()
+            .is_some()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_batch_resumes_from_first_item_without_a_ready_record() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = store.accept_vercel_batch(BOARD, &caller, batch(None, "ready")?).await?;
+    let interrupted = super::super::test_hook::CRASH_AFTER_READY
+        .scope(1, store.finish_batch(BOARD, &subject))
+        .await;
+    assert!(interrupted.is_err());
+    let decision = store.batch_decision(&subject).await?.unwrap();
+    assert_eq!(decision.ready, 1);
+    let first = &decision.manifest.thread_ids[0];
+    let prior = store.observe_thread(BOARD, first).await?.position;
+    assert!(prior.is_some());
+    assert!(
+        store
+            .observe_thread(BOARD, &decision.manifest.thread_ids[1])
+            .await?
+            .position
+            .is_none()
+    );
+    store.finish_batch(BOARD, &subject).await?;
+    assert_eq!(store.observe_thread(BOARD, first).await?.position, prior);
+    assert!(store.batch_decision(&subject).await?.unwrap().complete);
+    Ok(())
+}
+
+#[tokio::test]
+async fn poisoned_batch_does_not_block_healthy_batch_or_task_rows() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let poison = receipt_subject(BOARD, &caller.actor(), Some("poison"))?;
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert(TROGON_EVENT_TYPE, super::RESERVATIONS_CANCELLED);
+    store
+        .js
+        .publish_with_headers(poison, headers, vec![0xff].into())
+        .await?
+        .await?;
+    let healthy = store
+        .accept_vercel_batch(BOARD, &caller, batch(None, "healthy")?)
+        .await?;
+    let accepted = store.batch_decision(&healthy).await?.unwrap().sequence;
+    let queue = TaskQueue::open(&store).await?;
+    let result = queue.tick(BOARD).await;
+    assert!(result.is_ok(), "a corrupt journal stopped the board tick: {result:?}");
+    let saved = queue.needs.get(format!("batch-recovery.{BOARD}")).await?.unwrap();
+    assert!(u64::from_be_bytes(saved.as_ref().try_into()?) >= accepted);
+    let decision = store.batch_decision(&healthy).await?.unwrap();
+    assert!(decision.complete);
+    for thread in decision.manifest.thread_ids {
+        assert!(queue.needs.get(format!("v2.task.{BOARD}.{thread}")).await?.is_some());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn transient_batch_failure_retries_after_healthy_batch_and_task_rows_advance() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let retry = store.accept_vercel_batch(BOARD, &caller, batch(None, "retry")?).await?;
+    let mut single = batch(None, "healthy")?;
+    single.tasks.remove(0);
+    let healthy = store.accept_vercel_batch(BOARD, &caller, single).await?;
+    let queue = TaskQueue::open(&store).await?;
+    super::super::test_hook::CRASH_AFTER_READY
+        .scope(2, queue.tick(BOARD))
+        .await?;
+    let pending = store.batch_decision(&retry).await?.unwrap();
+    assert!(!pending.complete);
+    let saved = queue.needs.get(format!("batch-recovery.{BOARD}")).await?.unwrap();
+    assert_eq!(u64::from_be_bytes(saved.as_ref().try_into()?), pending.sequence - 1);
+    let done = store.batch_decision(&healthy).await?.unwrap();
+    assert!(done.complete);
+    assert!(
+        queue
+            .needs
+            .get(format!("v2.task.{BOARD}.{}", done.manifest.thread_ids[0]))
+            .await?
+            .is_some()
+    );
+    queue.tick(BOARD).await?;
+    assert!(store.batch_decision(&retry).await?.unwrap().complete);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unreadable_batch_cursor_does_not_block_task_rows() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let receipt = store
+        .create_vercel_batch(BOARD, &caller, batch(None, "project")?)
+        .await?;
+    let queue = TaskQueue::open(&store).await?;
+    let cursor = format!("batch-recovery.{BOARD}");
+    queue.needs.put(&cursor, vec![0xff].into()).await?;
+    queue.tick(BOARD).await?;
+    for thread in receipt.threads {
+        assert!(queue.needs.get(format!("v2.task.{BOARD}.{thread}")).await?.is_some());
+    }
+    assert_eq!(queue.needs.get(cursor).await?.unwrap().as_ref(), &[0xff]);
     Ok(())
 }
