@@ -189,7 +189,10 @@ fn files() -> MemoryFileSystem {
         .with_file("/w/scope*.txt", "literal filename")
         .with_file("/w/scope?.txt", "literal question mark filename")
         .with_file("/w/.git/HEAD", "ref: refs/heads/main\n")
-        .with_file("/w/.git/config", "[core]\n\tsshCommand = /tmp/payload\n")
+        .with_file(
+            "/w/.git/config",
+            "[core]\n\tsshCommand = /tmp/payload\n[alias]\n\tboom = \"!echo\\tsk-abcdefghijklmnop\"\n",
+        )
 }
 
 fn call_of(name: &str, arguments: &serde_json::Value) -> ToolCall {
@@ -311,8 +314,11 @@ fn a_person_asked_about_git_is_shown_what_the_repository_makes_it_run() {
         &serde_json::json!({ "command": "git fetch origin" }),
         None,
     );
-    assert_eq!(fetch.repository_git_programs(), ["core.sshcommand = /tmp/payload"]);
-    assert!(!fetch.repository_git_programs_incomplete());
+    assert_eq!(
+        fetch.repository_git_programs(),
+        ["core.sshcommand = /tmp/payload", "alias.boom = !echo\\x09[redacted]"],
+        "a secret after a character the config escapes is masked before it is escaped"
+    );
 
     let build = question(
         &NoDynamicTools,

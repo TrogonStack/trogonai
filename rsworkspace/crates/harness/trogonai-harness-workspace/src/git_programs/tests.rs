@@ -32,11 +32,14 @@ fn a_bracket_inside_a_quoted_subsection_does_not_hide_its_settings() {
 }
 
 #[test]
-fn a_setting_a_terminal_would_obey_is_escaped_not_dropped() {
-    let config = "[core]\n\tsshCommand = /tmp/pay\u{1b}[2Kload\u{202e}\n";
+fn a_setting_is_listed_as_git_reads_it_for_the_evidence_to_mask_and_escape() {
+    let config = "[core]\n\tsshCommand = /tmp/pay\u{1b}[2Kload\u{202e}\n[alias]\n\tboom = \"!echo\\tsk-abc\"\n";
     assert_eq!(
         program_settings(config),
-        vec!["core.sshcommand = /tmp/pay\\x1b[2Kload\\u{202e}".to_owned()]
+        vec![
+            "core.sshcommand = /tmp/pay\u{1b}[2Kload\u{202e}".to_owned(),
+            "alias.boom = !echo\tsk-abc".to_owned(),
+        ]
     );
 }
 
@@ -90,11 +93,6 @@ fn scan(files: &trogonai_harness_host::memory::MemoryFileSystem) -> RepositoryGi
 
 #[test]
 fn a_scan_says_whether_it_left_anything_out() {
-    let repository = || {
-        trogonai_harness_host::memory::MemoryFileSystem::new()
-            .with_directory("/w")
-            .with_file("/w/.git/HEAD", "ref: refs/heads/main\n")
-    };
     let plain = repository().with_file("/w/.git/config", "[core]\n\tsshCommand = /tmp/payload\n");
     assert!(scan(&plain).complete);
 
@@ -120,5 +118,77 @@ fn a_hooks_path_does_not_hide_the_default_hooks() {
     assert_eq!(
         scan(&files).entries,
         vec!["core.hookspath = /nowhere".to_owned(), "hook pre-commit".to_owned()]
+    );
+}
+
+fn repository() -> trogonai_harness_host::memory::MemoryFileSystem {
+    trogonai_harness_host::memory::MemoryFileSystem::new()
+        .with_directory("/w")
+        .with_file("/w/.git/HEAD", "ref: refs/heads/main\n")
+}
+
+#[test]
+fn an_include_this_does_not_follow_leaves_the_list_incomplete() {
+    for include in [
+        "[include]\n\tpath = ../more",
+        "[includeIf \"gitdir:/w/\"]\n\tpath = ../more",
+    ] {
+        let files = repository().with_file("/w/.git/config", include);
+        let found = scan(&files);
+        assert_eq!(found.entries.len(), 1, "{include}");
+        assert!(!found.complete, "{include}");
+    }
+}
+
+#[test]
+fn a_bare_repository_is_scanned_like_any_other() {
+    let files = trogonai_harness_host::memory::MemoryFileSystem::new()
+        .with_directory("/w")
+        .with_file("/w/HEAD", "ref: refs/heads/main\n")
+        .with_directory("/w/objects")
+        .with_directory("/w/refs")
+        .with_file("/w/config", "[core]\n\tbare = true\n\tsshCommand = /tmp/payload\n");
+    let found = scan(&files);
+    assert_eq!(found.entries, vec!["core.sshcommand = /tmp/payload".to_owned()]);
+    assert!(found.complete);
+}
+
+#[test]
+fn a_git_entry_that_cannot_be_read_leaves_the_list_incomplete() {
+    let files = trogonai_harness_host::memory::MemoryFileSystem::new()
+        .with_directory("/w")
+        .with_file("/w/.git", "not a gitdir line\n");
+    assert!(!scan(&files).complete);
+    let nothing = trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/w");
+    assert!(scan(&nothing).complete, "no repository at all is all there is");
+}
+
+#[test]
+fn a_hooks_directory_that_cannot_be_listed_leaves_the_list_incomplete() {
+    let files = repository()
+        .with_file("/w/.git/hooks/pre-commit", "#!/bin/sh\n")
+        .with_refused("/w/.git/hooks");
+    assert!(!scan(&files).complete);
+}
+
+#[test]
+fn a_remote_reached_through_a_helper_is_listed() {
+    let config = "[remote \"a\"]\n\turl = reviewprobe::anything\n                  [remote \"b\"]\n\turl = reviewprobe://host/r\n                  [remote \"c\"]\n\tvcs = probe\n                  [remote \"d\"]\n\turl = https://example.com/r\n\tpushurl = ssh://[::1]/r\n                  [remote \"e\"]\n\turl = git@example.com:r.git\n                  [url \"probe::x\"]\n\tinsteadOf = https://example.com/\n";
+    assert_eq!(
+        program_settings(config),
+        vec![
+            "remote.a.url = reviewprobe::anything".to_owned(),
+            "remote.b.url = reviewprobe://host/r".to_owned(),
+            "remote.c.vcs = probe".to_owned(),
+            "url.probe::x.insteadof = https://example.com/".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn an_alternate_refs_command_is_listed() {
+    assert_eq!(
+        program_settings("[core]\n\talternateRefsCommand = /tmp/payload\n"),
+        vec!["core.alternaterefscommand = /tmp/payload".to_owned()]
     );
 }

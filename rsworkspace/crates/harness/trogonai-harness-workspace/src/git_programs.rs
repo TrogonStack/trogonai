@@ -14,15 +14,14 @@
 use std::path::{Path, PathBuf};
 
 use trogonai_harness_host::{FileSystem, FsError};
-use trogonai_harness_text::TerminalSafe;
 
 use crate::current_branch::{GitDirResolution, read_small_text, resolve_git_dir_at};
 use crate::git::GIT_METADATA_FILE_BYTES;
 
 mod constants;
 use constants::{
-    FSMONITOR_OFF, INCLUDE_KEYS, MAX_CONFIG_BYTES, MAX_ENTRIES, PROGRAM_KEYS, SAMPLE_HOOK_SUFFIX,
-    SHELL_TRANSPORT_PREFIX, SUBSECTION_PROGRAM_KEYS, URL_KEYS,
+    BARE_REPOSITORY_DIRS, BARE_REPOSITORY_FILES, BUILT_IN_URL_SCHEMES, FSMONITOR_OFF, INCLUDE_KEYS, MAX_CONFIG_BYTES,
+    MAX_ENTRIES, PROGRAM_KEYS, SAMPLE_HOOK_SUFFIX, SUBSECTION_PROGRAM_KEYS, URL_KEYS,
 };
 
 /// What a repository configures git to run, and whether that is all of it.
@@ -41,6 +40,11 @@ impl RepositoryGitPrograms {
     const NONE: Self = Self {
         entries: Vec::new(),
         complete: true,
+    };
+
+    const UNKNOWN: Self = Self {
+        entries: Vec::new(),
+        complete: false,
     };
 }
 
@@ -69,7 +73,7 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
     let git_dir = match discover(files, cwd).await {
         Discovery::Found(git_dir) => git_dir,
         Discovery::None => return RepositoryGitPrograms::NONE,
-        Discovery::Unknown => return RepositoryGitPrograms::NONE,
+        Discovery::Unknown => return RepositoryGitPrograms::UNKNOWN,
     };
     let common = common_dir(files, &git_dir).await;
     let mut found = Vec::new();
@@ -82,7 +86,11 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
         match files.metadata(&config).await {
             Ok(metadata) if metadata.is_file => {}
             Err(FsError::NotFound(_)) => continue,
-            Ok(_) | Err(_) => continue,
+            Ok(_) | Err(_) => {
+                found.push(format!("{}: unread", config.display()));
+                complete = false;
+                continue;
+            }
         }
         let Some(text) = read_small_text(files, &config, MAX_CONFIG_BYTES).await else {
             found.push(format!(
@@ -93,12 +101,21 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
             continue;
         };
         let settings = program_settings(&text);
+        // Git reads the files an include names; this does not, so their
+        // settings are not among these.
+        complete &= !settings.iter().any(|setting| is_include(setting));
         found.extend(settings);
     }
     // The default hooks are listed even when a `core.hooksPath` is: that
     // setting may sit in a file git does not read, and the setting itself is
     // already listed, so listing both costs at most a few hooks that won't run.
-    found.extend(installed_hooks(files, &common.join("hooks")).await.unwrap_or_default());
+    match installed_hooks(files, &common.join("hooks")).await {
+        Some(hooks) => found.extend(hooks),
+        None => {
+            found.push(format!("{}: unread", common.join("hooks").display()));
+            complete = false;
+        }
+    }
     bounded(found, complete)
 }
 
@@ -112,11 +129,40 @@ async fn discover(files: &dyn FileSystem, cwd: &Path) -> Discovery {
             GitDirResolution::Invalid => return Discovery::Unknown,
             GitDirResolution::Missing => {}
         }
+        if is_bare_repository(files, &candidate).await {
+            return Discovery::Found(candidate);
+        }
         match candidate.parent() {
             Some(parent) if parent != candidate => candidate = parent.to_path_buf(),
             _ => return Discovery::None,
         }
     }
+}
+
+async fn is_bare_repository(files: &dyn FileSystem, dir: &Path) -> bool {
+    for name in BARE_REPOSITORY_FILES {
+        if !matches!(files.metadata(&dir.join(name)).await, Ok(metadata) if metadata.is_file) {
+            return false;
+        }
+    }
+    for name in BARE_REPOSITORY_DIRS {
+        if !matches!(files.metadata(&dir.join(name)).await, Ok(metadata) if metadata.is_dir) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether a listed setting is an include: `include.path`, or
+/// `includeif.<condition>.path`.
+fn is_include(setting: &str) -> bool {
+    let key = setting.split_once(" = ").map_or(setting, |(key, _)| key);
+    INCLUDE_KEYS.iter().any(|include| {
+        let (section, name) = include.split_once('.').unwrap_or((include, ""));
+        key.strip_prefix(section)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .is_some_and(|rest| rest == name || rest.ends_with(&format!(".{name}")))
+    })
 }
 
 async fn common_dir(files: &dyn FileSystem, git_dir: &Path) -> PathBuf {
@@ -139,7 +185,8 @@ async fn common_dir(files: &dyn FileSystem, git_dir: &Path) -> PathBuf {
 async fn installed_hooks(files: &dyn FileSystem, hooks: &Path) -> Option<Vec<String>> {
     let entries = match files.read_dir(hooks).await {
         Ok(entries) => entries,
-        Err(_) => return Some(Vec::new()),
+        Err(FsError::NotFound(_)) => return Some(Vec::new()),
+        Err(_) => return None,
     };
     let mut names: Vec<String> = entries
         .iter()
@@ -191,7 +238,7 @@ fn program_settings(text: &str) -> Vec<String> {
         let key = key.trim().to_ascii_lowercase();
         let value = config_value(raw, &mut lines);
         if let Some(setting) = program_setting(&section, subsection.as_deref(), &key, &value) {
-            found.push(TerminalSafe::encode(setting.as_bytes(), usize::MAX).into_string());
+            found.push(setting);
         }
     }
     found
@@ -296,12 +343,33 @@ fn program_setting(section: &str, subsection: Option<&str>, key: &str, value: &s
         Some(sub) => {
             SUBSECTION_PROGRAM_KEYS.contains(&short.as_str())
                 || INCLUDE_KEYS.contains(&short.as_str())
-                || (URL_KEYS.contains(&short.as_str()) && value.starts_with(SHELL_TRANSPORT_PREFIX))
-                || (section == "url" && sub.starts_with(SHELL_TRANSPORT_PREFIX))
+                || (URL_KEYS.contains(&short.as_str()) && runs_remote_helper(value))
+                || (section == "url" && runs_remote_helper(sub))
                 || (section == "gpg" && key == "program")
         }
     };
     runs.then_some(setting)
+}
+
+/// Whether git reaches `url` through a remote helper it starts: an explicit
+/// `<transport>::<address>`, whose helper is `git-remote-<transport>` (and
+/// `ext::` hands the rest to a shell), or a `<scheme>://` git has no transport
+/// of its own for.
+fn runs_remote_helper(url: &str) -> bool {
+    let is_name = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    };
+    if let Some((transport, _)) = url.split_once("::")
+        && is_name(transport)
+    {
+        return true;
+    }
+    url.split_once("://").is_some_and(|(scheme, _)| {
+        is_name(scheme) && !BUILT_IN_URL_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str())
+    })
 }
 
 #[cfg(test)]
