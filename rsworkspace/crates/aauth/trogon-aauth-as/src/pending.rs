@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 use trogon_identity_types::aauth::federation::ClaimsSubmission;
 
+use crate::constants::EXPIRED_REQUEST_RETENTION_SECS;
 use crate::trust::TrustedIssuer;
 use crate::verify::VerifiedRequest;
 
@@ -41,12 +42,6 @@ pub struct PendingRequest {
     pub verified: VerifiedRequest,
     pub trust: TrustedIssuer,
 }
-
-/// How long a parked request is kept once its first token expires. Within
-/// it a resume answers with that token's expiry error; past it the request
-/// is gone and a resume answers like an unknown id. Both answers depend only
-/// on the clock, never on whether other requests were parked meanwhile.
-pub const EXPIRED_REQUEST_RETENTION_SECS: i64 = 300;
 
 fn is_stale(parked: &PendingRequest, now: i64) -> bool {
     parked
