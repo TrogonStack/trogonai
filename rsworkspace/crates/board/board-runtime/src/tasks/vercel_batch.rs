@@ -7,11 +7,14 @@ use board_domain::{
     task::{TaskError, VercelTaskStart},
     thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState, VercelTaskRoot},
 };
+
 use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider::EventEncode;
-use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
+
+use trogonai_proto::board::threads::v1::{
+    BatchItemPlan, TaskBatchItem, TaskBatchManifest, TaskBatchReservationAttempt,
+};
 use ulid::Ulid;
 
 use super::{PlanNeed, plan::order};
@@ -19,7 +22,6 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     attachments::AttachmentClaims,
-    batch::SubjectEvent,
     board_id,
 };
 
@@ -30,8 +32,9 @@ mod manifest;
 #[cfg(all(test, feature = "test-support"))]
 mod test_hook;
 use admission::{BatchAdmissionError, Cancellation};
-use constants::{ACCEPTED, ADMISSION_TIMEOUT_MS, STAGED_THREAD_EVENT};
+use constants::ADMISSION_TIMEOUT_MS;
 
+#[derive(Serialize)]
 pub struct VercelBatchTask {
     pub key: Option<String>,
     pub content: Content,
@@ -114,6 +117,9 @@ impl Store {
 
         let attempt_id = Ulid::new().to_string().to_lowercase();
         let mut manifest = TaskBatchManifest {
+            chunk_count: None,
+            plan_digest: None,
+            items: Vec::new(),
             quarantined_item_indexes: Vec::new(),
             reservation_attempt_id: Some(attempt_id.clone()),
             channel: input.channel.as_str().to_owned(),
@@ -130,15 +136,23 @@ impl Store {
                 })
                 .collect(),
         };
+        let request_digest = Sha256::digest(serde_json::to_vec(&(
+            &actor,
+            &input.channel,
+            &input.request,
+            &input.tasks,
+        ))?)
+        .to_vec();
         let mut attempt = TaskBatchReservationAttempt {
+            plan_inputs: Default::default(),
             attempt_id,
             deadline_ms: crate::clock::clock_ms()?.saturating_add(ADMISSION_TIMEOUT_MS),
             manifest: manifest.clone().into(),
         };
+        let proposed_id = attempt.attempt_id.clone();
         let mut recorded = false;
         let mut reserved = false;
         for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
             if let Some(existing) = self.batch_decision(&subject).await? {
                 ensure!(
                     !recorded || existing.manifest.reservation_attempt_id == manifest.reservation_attempt_id,
@@ -152,22 +166,49 @@ impl Store {
                     return Err(BatchAdmissionError::Cancelled.into());
                 }
                 if !cancelled {
+                    if !recorded {
+                        let now = crate::clock::clock_ms()?;
+                        if now >= prior.deadline_ms {
+                            self.cancel_batch_attempt(board, &subject, &prior, Cancellation::ExpiredAt(now))
+                                .await?;
+                            continue;
+                        }
+                    }
+                    // Older starts have no full-plan digest. A partial chunk sequence cannot prove identity.
+                    if !recorded && prior.manifest.plan_digest.is_none() {
+                        let last = self.stream().get_last_raw_message_by_subject(&subject).await?;
+                        ensure!(
+                            !last
+                                .headers
+                                .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+                                .is_some_and(|kind| kind.as_str() == constants::CHUNK),
+                            ThreadError::KeyConflict
+                        );
+                    }
                     ensure!(prior.manifest.request == manifest.request, ThreadError::KeyConflict);
+                    ensure!(
+                        prior.manifest.channel == input.channel.as_str()
+                            && prior.manifest.thread_ids.len() == input.tasks.len(),
+                        ThreadError::KeyConflict
+                    );
                     if recorded && prior.attempt_id != attempt.attempt_id {
                         return Err(BatchAdmissionError::Cancelled.into());
+                    }
+                    if let Some(inputs) = prior.plan_inputs.as_option() {
+                        ensure!(inputs.request_digest == request_digest, ThreadError::KeyConflict);
                     }
                     manifest = (*prior.manifest).clone();
                     attempt = prior;
                     recorded = true;
                 }
             }
-            let mut batch = match self
-                .validated_batch_events(board, caller, &input, &keys, &manifest)
+            let items = match self
+                .validated_batch_items(board, caller, &input, &keys, &manifest)
                 .await
             {
                 Ok(batch) => batch,
                 Err(error) => {
-                    if recorded {
+                    if recorded && attempt.attempt_id == proposed_id {
                         self.cancel_batch_attempt(board, &subject, &attempt, Cancellation::Rejected)
                             .await?;
                         if self.batch_decision(&subject).await?.is_some_and(|decision| {
@@ -179,7 +220,40 @@ impl Store {
                     return Err(error);
                 }
             };
-            if !recorded {
+            let mut plan = BatchItemPlan { items };
+            if let Some(inputs) = attempt.plan_inputs.as_option() {
+                let completed: BTreeSet<_> = inputs.completed.iter().collect();
+                for item in &mut plan.items {
+                    item.completed = item
+                        .needs
+                        .iter()
+                        .filter(|need| completed.contains(need))
+                        .cloned()
+                        .collect();
+                    item.actor_profile = inputs.actor_profile.clone();
+                }
+            } else if !recorded {
+                let completed: BTreeSet<_> = plan
+                    .items
+                    .iter()
+                    .flat_map(|item| item.completed.iter().cloned())
+                    .collect();
+                attempt.plan_inputs = trogonai_proto::board::threads::v1::TaskBatchPlanInputs {
+                    request_digest: request_digest.clone(),
+                    completed: completed.into_iter().collect(),
+                    actor_profile: caller.actor_profile().into(),
+                }
+                .into();
+            }
+            let digest = Sha256::digest(plan.encode_to_vec()).to_vec();
+            if recorded {
+                ensure!(
+                    attempt.manifest.plan_digest.as_ref().is_none_or(|held| held == &digest),
+                    ThreadError::KeyConflict
+                );
+            } else {
+                manifest.plan_digest = Some(digest);
+                attempt.manifest = manifest.clone().into();
                 match self.start_batch_attempt(board, &subject, &attempt).await {
                     Ok(()) => recorded = true,
                     Err(error)
@@ -211,10 +285,10 @@ impl Store {
             }
             #[cfg(all(test, feature = "test-support"))]
             test_hook::synchronize(test_hook::Point::Accept).await;
-            batch.push(SubjectEvent::encoded(ACCEPTED, manifest.encode_to_vec()));
-            match self.append_subject_batch_at(head, &subject, &actor, &batch).await {
-                Ok(true) => return Ok(subject),
-                Ok(false) => continue,
+            manifest.plan_digest = None;
+            manifest.items = plan.items;
+            match self.accept_batch_manifest(board, &subject, &manifest).await {
+                Ok(()) => return Ok(subject),
                 Err(error) => {
                     if let Some(existing) = self.batch_decision(&subject).await? {
                         ensure!(
@@ -230,14 +304,14 @@ impl Store {
         }
         Err(ThreadError::RevisionConflict.into())
     }
-    async fn validated_batch_events(
+    async fn validated_batch_items(
         &self,
         board: &str,
         caller: &Caller,
         input: &VercelBatch,
         keys: &BTreeMap<&str, usize>,
         manifest: &TaskBatchManifest,
-    ) -> Result<Vec<SubjectEvent>> {
+    ) -> Result<Vec<TaskBatchItem>> {
         let actor = caller.actor();
         let state = self.board_state(board).await?;
         let rights = state.resolve(&caller.access, &input.channel).permissions;
@@ -295,32 +369,47 @@ impl Store {
             content.attachments = self
                 .attachments_for_message(board, caller, &input.channel, &task.attachments)
                 .await?;
-            let command = ThreadCommand {
-                actor: actor.clone(),
-                actor_profile: caller.actor_profile(),
-                actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
-                can_write_locked: false,
+            let item = TaskBatchItem {
                 thread_id: thread.clone(),
-                idempotency_key: None,
-                action: ThreadAction::StartVercelTask {
-                    root: Some(VercelTaskRoot {
-                        channel: input.channel.as_str().into(),
-                        content,
-                        labels: task.labels.clone(),
-                        no_sync: task.no_sync,
-                    }),
-                    start: VercelTaskStart {
-                        needs,
-                        completed: satisfied,
-                        assignee: task.assignee.clone(),
-                        claim: None,
-                    },
-                },
+                request_key: task.key.clone().unwrap_or_else(|| thread.clone()),
+                actor: actor.clone(),
+                actor_profile: caller.actor_profile().into(),
+                actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
+                content: content.into(),
+                labels: task.labels.clone().into(),
+                no_sync: task.no_sync,
+                needs: needs.into_iter().collect(),
+                completed: satisfied.into_iter().collect(),
+                assignee: task.assignee.clone(),
             };
-            for event in ThreadState::default().decide(&command)? {
-                batch.push(SubjectEvent::encoded(STAGED_THREAD_EVENT, EventEncode::encode(&event)?));
-            }
+            ThreadState::default().decide(&item_command(&item, &manifest.channel, None))?;
+            batch.push(item);
         }
         Ok(batch)
+    }
+}
+
+fn item_command(item: &TaskBatchItem, channel: &str, key: Option<String>) -> ThreadCommand {
+    ThreadCommand {
+        actor: item.actor.clone(),
+        actor_profile: item.actor_profile.clone().into_option(),
+        actor_is_workload: item.actor_is_workload,
+        can_write_locked: false,
+        thread_id: item.thread_id.clone(),
+        idempotency_key: key,
+        action: ThreadAction::StartVercelTask {
+            root: Some(VercelTaskRoot {
+                channel: channel.into(),
+                content: (*item.content).clone(),
+                labels: (*item.labels).clone(),
+                no_sync: item.no_sync,
+            }),
+            start: VercelTaskStart {
+                needs: item.needs.iter().cloned().collect(),
+                completed: item.completed.iter().cloned().collect(),
+                assignee: item.assignee.clone(),
+                claim: None,
+            },
+        },
     }
 }

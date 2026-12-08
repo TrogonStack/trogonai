@@ -13,11 +13,15 @@ use crate::{
 
 fn admission_error(error: anyhow::Error) -> anyhow::Error {
     if error.chain().any(|cause| {
-        matches!(cause.downcast_ref::<ResolveError>(), Some(ResolveError::Displaced))
-            || matches!(
-                cause.downcast_ref::<crate::aggregate::ReadError>(),
-                Some(crate::aggregate::ReadError::Resolve(ResolveError::Displaced))
-            )
+        matches!(
+            cause.downcast_ref::<ResolveError>(),
+            Some(ResolveError::Displaced | ResolveError::Deleted)
+        ) || matches!(
+            cause.downcast_ref::<crate::aggregate::ReadError>(),
+            Some(crate::aggregate::ReadError::Resolve(
+                ResolveError::Displaced | ResolveError::Deleted
+            ))
+        )
     }) {
         AccessError::Denied.into()
     } else {

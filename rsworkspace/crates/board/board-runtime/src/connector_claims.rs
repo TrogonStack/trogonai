@@ -258,7 +258,9 @@ impl Store {
                 physical.current_position.is_none() || deterministic == root,
                 ConnectorDeliveryError::AlreadySynced
             ),
-            Err(crate::ResolveError::Displaced) => return Err(ConnectorDeliveryError::AlreadySynced.into()),
+            Err(crate::ResolveError::Displaced | crate::ResolveError::Deleted) => {
+                return Err(ConnectorDeliveryError::AlreadySynced.into());
+            }
             Err(error) => return Err(error.into()),
         }
         ensure!(

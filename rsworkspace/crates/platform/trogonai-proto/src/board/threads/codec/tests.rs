@@ -379,7 +379,7 @@ fn task() -> v1::Task {
         assignee: Some("worker".to_owned()),
         needs: string_set(&["thr-2"]).into(),
         completed_needs: string_set(&["thr-2"]).into(),
-        observed_positions: Default::default(),
+        observed_positions: [("thr-2".to_owned(), 42)].into_iter().collect(),
     }
 }
 
@@ -485,6 +485,7 @@ fn state_snapshot_round_trips_all_thread_values() {
     let encoded = SnapshotPayloadEncode::encode(&state).unwrap();
     let decoded =
         <state_v1::ThreadStateSnapshot as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
+    assert_eq!(decoded.task.observed_positions.get("thr-2"), Some(&42));
     assert_eq!(decoded, state);
 }
 

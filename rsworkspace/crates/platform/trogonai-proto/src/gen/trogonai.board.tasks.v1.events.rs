@@ -2367,6 +2367,13 @@ pub struct ReactionPlanned {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub now_ms: ::core::option::Option<u64>,
+    /// Field 6: `has_more_targets`
+    #[serde(
+        rename = "hasMoreTargets",
+        alias = "has_more_targets",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub has_more_targets: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for ReactionPlanned {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2376,6 +2383,7 @@ impl ::core::fmt::Debug for ReactionPlanned {
             .field("targets", &self.targets)
             .field("timer", &self.timer)
             .field("now_ms", &self.now_ms)
+            .field("has_more_targets", &self.has_more_targets)
             .finish()
     }
 }
@@ -2399,6 +2407,13 @@ impl ReactionPlanned {
     ///Sets [`Self::now_ms`] to `Some(value)`, consuming and returning `self`.
     pub fn with_now_ms(mut self, value: u64) -> Self {
         self.now_ms = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::has_more_targets`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_has_more_targets(mut self, value: bool) -> Self {
+        self.has_more_targets = Some(value);
         self
     }
 }
@@ -2438,6 +2453,9 @@ impl ::buffa::Message for ReactionPlanned {
         if let Some(v) = self.now_ms {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if self.has_more_targets.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2462,6 +2480,9 @@ impl ::buffa::Message for ReactionPlanned {
         }
         if let Some(v) = self.now_ms {
             ::buffa::types::put_uint64_field(5u32, v, buf);
+        }
+        if let Some(v) = self.has_more_targets {
+            ::buffa::types::put_bool_field(6u32, v, buf);
         }
     }
     fn merge_field(
@@ -2519,6 +2540,15 @@ impl ::buffa::Message for ReactionPlanned {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.has_more_targets = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2531,6 +2561,7 @@ impl ::buffa::Message for ReactionPlanned {
         self.targets.clear();
         self.timer = ::core::option::Option::None;
         self.now_ms = ::core::option::Option::None;
+        self.has_more_targets = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ReactionPlanned {

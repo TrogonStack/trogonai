@@ -22,6 +22,16 @@ use super::{
 };
 use crate::{board_id, thread_id};
 
+fn target_order(target: &ReactionTarget) -> (bool, bool, &str, &str, &str) {
+    (
+        target.kind == "dependency",
+        target.kind != "outputs",
+        &target.thread,
+        &target.kind,
+        &target.dependency,
+    )
+}
+
 #[derive(Serialize, Deserialize)]
 struct Stamped<T> {
     seq: u64,
@@ -297,7 +307,12 @@ impl TaskQueue<'_> {
         }))
     }
 
-    pub(super) async fn reaction_targets(&self, board: &str, event: &ThreadEvent) -> Result<Vec<ReactionTarget>> {
+    pub(super) async fn reaction_targets(
+        &self,
+        board: &str,
+        event: &ThreadEvent,
+        resume_after: Option<&ReactionTarget>,
+    ) -> Result<Vec<ReactionTarget>> {
         let id = &event.thread_id;
         let mut targets = Vec::new();
         if event.message().is_none_or(|m| m.id != *id) {
@@ -334,39 +349,56 @@ impl TaskQueue<'_> {
                 ..Default::default()
             });
         }
-        if (matches!(change, Some(ThreadChangeCase::TaskCreated(_)))
-            || matches!(
-                action,
-                Some(TaskEventCase::NeedsChanged(_) | TaskEventCase::Reopened(_))
-            ))
-            && let Some(row) = self.row(board, id).await?
+        if let Some(last) = resume_after {
+            targets.retain(|target| target_order(target) > target_order(last));
+        }
+        let mut edges = BTreeMap::new();
+        if (matches!(
+            change,
+            Some(ThreadChangeCase::TaskCreated(_) | ThreadChangeCase::TaskAttached(_))
+        ) || matches!(
+            action,
+            Some(TaskEventCase::NeedsChanged(_) | TaskEventCase::Reopened(_))
+        )) && let Some(row) = self.row(board, id).await?
         {
             for need in row.task.needs() {
-                if let Some(target) = self.observation(board, id, need).await? {
-                    targets.push(target);
-                }
+                edges.insert((id.clone(), need.clone()), None);
             }
         }
-        if !matches!(change, Some(ThreadChangeCase::Deleted(_)))
-            && !matches!(action, Some(TaskEventCase::Completed(_) | TaskEventCase::Reopened(_)))
+        if matches!(change, Some(ThreadChangeCase::Deleted(_)))
+            || matches!(action, Some(TaskEventCase::Completed(_) | TaskEventCase::Reopened(_)))
         {
-            return Ok(targets);
+            let prefix = format!("v2.edge.{board}.{id}.");
+            let stream = self.store.js.get_stream(self.needs.stream_name.as_str()).await?;
+            let subject_prefix = format!("$KV.{}.{}", self.needs.name, prefix);
+            let mut keys = stream.info_with_subjects(format!("{subject_prefix}*")).await?;
+            while let Some(entry) = keys.next().await {
+                let (subject, _) = entry?;
+                let dependent = subject
+                    .strip_prefix(&subject_prefix)
+                    .context("invalid reverse dependency subject")?;
+                edges.insert((dependent.to_owned(), id.clone()), Some(format!("{prefix}{dependent}")));
+            }
         }
-        let prefix = format!("v2.edge.{board}.{id}.");
-        let bucket = self.needs.stream_name.as_str();
-        let stream = self.store.js.get_stream(bucket).await?;
-        let subject_prefix = format!("$KV.{}.{}", self.needs.name, prefix);
-        let mut keys = stream.info_with_subjects(format!("{subject_prefix}*")).await?;
-        while let Some(entry) = keys.next().await {
-            let (subject, _) = entry?;
-            let dependent = subject
-                .strip_prefix(&subject_prefix)
-                .context("invalid reverse dependency subject")?;
-            let (_, edge) = load::<Stamped<bool>>(&self.needs, &format!("{prefix}{dependent}")).await?;
-            if edge.is_some_and(|e| e.value)
-                && let Some(target) = self.observation(board, dependent, id).await?
+        for ((thread, need), reverse_key) in edges {
+            if resume_after
+                .is_some_and(|last| last.kind == "dependency" && (&thread, &need) <= (&last.thread, &last.dependency))
             {
+                continue;
+            }
+            if let Some(key) = reverse_key
+                && !load::<Stamped<bool>>(&self.needs, &key)
+                    .await?
+                    .1
+                    .is_some_and(|e| e.value)
+            {
+                continue;
+            }
+            if let Some(target) = self.observation(board, &thread, &need).await? {
                 targets.push(target);
+                if targets.len() > super::constants::REACTION_PAGE_TARGETS {
+                    break;
+                }
             }
         }
         Ok(targets)
@@ -383,6 +415,7 @@ impl TaskQueue<'_> {
                 && lease.expires_at_ms <= now
             {
                 return Ok(Some(ReactionPlanned {
+                    has_more_targets: None,
                     source_subject: self.subject(board, &id).await?.as_str().into(),
                     source_sequence: entry.seq,
                     timer: Some(true),

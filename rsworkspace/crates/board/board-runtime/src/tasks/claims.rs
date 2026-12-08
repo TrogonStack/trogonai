@@ -53,6 +53,12 @@ fn grant(req: &ClaimNext, pin: &v1::ClaimPinned, can_write_locked: bool, actor_i
     }
 }
 
+pub(super) enum Opening {
+    Existing,
+    WinnerOnly,
+    FirstPin(v1::ClaimPinned),
+}
+
 impl TaskQueue<'_> {
     pub(super) async fn claim_state(&self, board: &str, id: &str) -> Result<(TaskClaimState, u64)> {
         let subject = format!("trogonai.board.v1.events.{board}.task_claim.{id}");
@@ -85,12 +91,49 @@ impl TaskQueue<'_> {
         }
     }
 
-    pub(super) async fn open_claim(&self, board: &str, id: &str, key: &str, req: &ClaimNext) -> Result<bool> {
+    pub(super) async fn opening_for_poll(
+        &self,
+        board: &str,
+        id: &str,
+        key: &str,
+        req: &ClaimNext,
+        manage: bool,
+        workload: bool,
+    ) -> Result<Option<Opening>> {
+        if !matches!(self.claim_state(board, id).await?.0, TaskClaimState::Empty)
+            || self.needs.get(key).await?.is_some()
+        {
+            return Ok(Some(Opening::Existing));
+        }
+        self.tick(board).await?;
+        let Some(candidate) = self.choose_rows(board, req, manage, workload).await? else {
+            return Ok(None);
+        };
+        Ok(Some(Opening::FirstPin(v1::ClaimPinned {
+            attempt: 1,
+            root_revision: candidate.revision,
+            thread: candidate.thread,
+            now_ms: clock_ms()?,
+        })))
+    }
+
+    pub(super) async fn open_claim(
+        &self,
+        board: &str,
+        id: &str,
+        key: &str,
+        req: &ClaimNext,
+        mode: Opening,
+    ) -> Result<bool> {
         let (revision, legacy) = load::<Reservation>(&self.needs, key).await?;
+        let recover_winner_only = matches!(mode, Opening::WinnerOnly);
         let mut command = OpenTaskClaim {
             subject_id: id.into(),
             request: opening(req),
-            candidate: None,
+            candidate: match mode {
+                Opening::FirstPin(pin) => Some(pin),
+                _ => None,
+            },
             won: false,
         };
         if let Some(record) = &legacy {
@@ -111,6 +154,10 @@ impl TaskQueue<'_> {
             }
             ensure!(!record.won || command.won, LegacyClaimCorruptError);
         }
+        ensure!(
+            !recover_winner_only || command.won,
+            board_domain::task::TaskError::InvalidDuration
+        );
         let adapter = self.store.aggregate(board, Family::TaskClaim)?;
         match CommandExecution::new(&adapter, &command)
             .with_headers(Headers::from_entries([("board", board)])?)
@@ -190,7 +237,21 @@ impl TaskQueue<'_> {
     ) -> Result<()> {
         let (pin, pin_sequence) = attempt;
         let mut command = grant(req, pin, manage, workload);
-        let seen = self.store.observe_thread(board, &pin.thread).await?;
+        let seen = match self.store.observe_thread(board, &pin.thread).await {
+            Err(error) if crate::ResolveError::is_deleted(&error) => {
+                return self
+                    .advance_claim(
+                        board,
+                        id,
+                        v1::ClaimMissed {
+                            attempt: pin.attempt,
+                            reason: "deleted".into(),
+                        },
+                    )
+                    .await;
+            }
+            result => result?,
+        };
         let key = command.idempotency_key.as_deref().context("missing claim key")?;
         let expected = command.fingerprint()?;
         let close = ThreadCommand {
@@ -253,7 +314,10 @@ impl TaskQueue<'_> {
             let target = if denied
                 || matches!(
                     seen.state.decide(&command),
-                    Err(ThreadError::Locked | ThreadError::WorkloadRequired | ThreadError::Task(_))
+                    Err(ThreadError::Locked
+                        | ThreadError::HistoricalRootConflict { .. }
+                        | ThreadError::WorkloadRequired
+                        | ThreadError::Task(_))
                 ) {
                 &close
             } else {
@@ -268,6 +332,7 @@ impl TaskQueue<'_> {
                             ThreadError::AlreadyApplied { .. }
                                 | ThreadError::KeyConflict
                                 | ThreadError::Locked
+                                | ThreadError::HistoricalRootConflict { .. }
                                 | ThreadError::WorkloadRequired
                         )
                     )

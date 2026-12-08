@@ -8,6 +8,9 @@ pub(super) fn decode_manifest(kind: &str, bytes: &[u8]) -> Result<TaskBatchManif
     if kind == CREATED && bytes.first() == Some(&b'{') {
         let receipt: VercelBatchReceipt = serde_json::from_slice(bytes)?;
         return Ok(TaskBatchManifest {
+            chunk_count: None,
+            plan_digest: None,
+            items: Vec::new(),
             quarantined_item_indexes: Vec::new(),
             channel: receipt.channel.as_str().to_owned(),
             request: receipt.request,

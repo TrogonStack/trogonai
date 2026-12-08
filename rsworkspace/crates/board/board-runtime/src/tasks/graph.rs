@@ -60,6 +60,23 @@ impl TaskQueue<'_> {
     }
 
     async fn finish_proposal(&self, board: &str, p: &v1::TaskNeedsProposed) -> Result<Option<ThreadResult>> {
+        match self.apply_proposal(board, p).await {
+            Err(error) if crate::ResolveError::is_deleted(&error) => {
+                self.record_graph(
+                    board,
+                    v1::TaskNeedsAbandoned {
+                        proposal: p.proposal.clone(),
+                        reason: "deleted".into(),
+                    },
+                )
+                .await?;
+                Ok(None)
+            }
+            result => result,
+        }
+    }
+
+    async fn apply_proposal(&self, board: &str, p: &v1::TaskNeedsProposed) -> Result<Option<ThreadResult>> {
         let command: ThreadCommand = serde_json::from_slice(&p.frozen_command)?;
         let expected = Some(StreamPosition::try_new(p.expected_position)?);
         let intent = GraphIntent { command, expected };

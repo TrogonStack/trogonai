@@ -186,3 +186,47 @@ fn ready_task_event_matches_pre_migration_shape() {
         r#"{"thread_id":"thr-1","channel":"dev","actor":"ada","actor_is_workload":false,"actor_profile":{"name":"Ada","avatar":null},"change":{"task":{"event":"ready"}},"message":{"id":"msg-1","author":"ada","no_sync":false,"revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"project":"board"},"mentions":["grace"]},"root_labels":{"root":"yes"},"task":null,"receipt":null}"#,
     );
 }
+
+fn assert_feed_change_round_trip(change: ThreadChangeCase) {
+    let original = event(v1::ThreadChange { change: Some(change) }, None);
+    let encoded = serde_json::to_value(FeedPayload::Thread(Box::new(original.clone()))).unwrap();
+    let FeedPayload::Thread(decoded) = serde_json::from_value(encoded).expect("decode watcher payload") else {
+        panic!("expected thread payload");
+    };
+    assert_eq!(decoded.change, original.change);
+}
+
+#[test]
+fn dependency_feed_change_round_trip() {
+    for position_only in [false, true] {
+        let dependency = v1::TaskDependencyChangedEvent {
+            dependency: "thr-2".into(),
+            completed: true,
+            observed_position: 42,
+            position_only: Some(position_only),
+        };
+        assert_feed_change_round_trip(ThreadChangeCase::Task(Box::new(v1::TaskChange {
+            event: v1::TaskEvent {
+                event: Some(dependency.into()),
+            }
+            .into(),
+        })));
+    }
+}
+
+#[test]
+fn closure_feed_change_round_trip() {
+    assert_feed_change_round_trip(
+        v1::ClaimAttemptClosed {
+            request: "request".into(),
+            attempt: 7,
+        }
+        .into(),
+    );
+    assert_feed_change_round_trip(
+        v1::GraphEffectClosed {
+            proposal: "proposal".into(),
+        }
+        .into(),
+    );
+}

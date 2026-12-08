@@ -149,7 +149,9 @@ impl<'a> TaskQueue<'a> {
             }
             tracing::warn!(board, reason = %error, "issue root recovery could not replay the issue ledger");
         }
-        self.recover_vercel_batches(board).await?;
+        if let Err(error) = self.recover_vercel_batches(board).await {
+            tracing::warn!(board, %error, "Batch recovery scan will retry");
+        }
         self.recover_graph(board).await?;
         if let Err(error) = self.store.reconcile_recorded_work_links(board).await {
             tracing::warn!(board, reason = %error, "work-link reconciliation will retry");
@@ -294,68 +296,86 @@ impl<'a> TaskQueue<'a> {
                             .await?;
                         continue;
                     }
+                    TaskClaimState::Empty => {
+                        self.open_claim(board, &id, &key, req, claims::Opening::WinnerOnly)
+                            .await?;
+                        continue;
+                    }
                     TaskClaimState::Won { request, .. } if request == claims::opening(req) => (),
                     _ => return Err(board_domain::task::TaskError::InvalidDuration.into()),
                 }
             }
-            if !opened {
-                opened = self.open_claim(board, &id, &key, req).await?;
+            if !opened
+                && let Some(mode) = self
+                    .opening_for_poll(board, &id, &key, req, can_write_locked, actor_is_workload)
+                    .await?
+            {
+                #[cfg(feature = "test-support")]
+                let first_pin = matches!(mode, claims::Opening::FirstPin(_));
+                opened = self.open_claim(board, &id, &key, req, mode).await?;
+                #[cfg(feature = "test-support")]
+                ensure!(
+                    !opened || !first_pin || self.interrupt_at != Some(TaskInterruption::AfterPin),
+                    "interrupted after claim pin"
+                );
                 if !opened {
                     continue;
                 }
             }
-            let (state, pin_sequence) = self.claim_state(board, &id).await?;
-            match state {
-                TaskClaimState::Empty => continue,
-                TaskClaimState::Won { pin, .. } => {
-                    let state = self.claimed_state(board, &pin.thread, req).await?;
-                    if state
-                        .task()
-                        .and_then(|task| task.lease_is_workload)
-                        .is_some_and(|kind| kind != actor_is_workload)
-                    {
-                        return Err(crate::access::AccessError::Denied.into());
+            if opened {
+                let (state, pin_sequence) = self.claim_state(board, &id).await?;
+                match state {
+                    TaskClaimState::Empty => continue,
+                    TaskClaimState::Won { pin, .. } => {
+                        let state = self.claimed_state(board, &pin.thread, req).await?;
+                        if state
+                            .task()
+                            .and_then(|task| task.lease_is_workload)
+                            .is_some_and(|kind| kind != actor_is_workload)
+                        {
+                            return Err(crate::access::AccessError::Denied.into());
+                        }
+                        if state.task().is_some_and(|task| task.workload_only()) && !actor_is_workload {
+                            return Err(crate::access::AccessError::Denied.into());
+                        }
+                        return Ok(Some((pin.thread.clone(), state)));
                     }
-                    if state.task().is_some_and(|task| task.workload_only()) && !actor_is_workload {
-                        return Err(crate::access::AccessError::Denied.into());
-                    }
-                    return Ok(Some((pin.thread.clone(), state)));
-                }
-                TaskClaimState::Pinned { pin, .. } => {
-                    self.finish_pin(
-                        board,
-                        &id,
-                        req,
-                        (&pin, pin_sequence),
-                        can_write_locked,
-                        actor_is_workload,
-                    )
-                    .await?;
-                    continue;
-                }
-                TaskClaimState::Idle { last_attempt, .. } => {
-                    self.tick(board).await?;
-                    if let Some(candidate) = self
-                        .choose_rows(board, req, can_write_locked, actor_is_workload)
-                        .await?
-                    {
-                        self.advance_claim(
+                    TaskClaimState::Pinned { pin, .. } => {
+                        self.finish_pin(
                             board,
                             &id,
-                            ClaimPinned {
-                                attempt: last_attempt.checked_add(1).context("claim attempts exhausted")?,
-                                root_revision: candidate.revision,
-                                thread: candidate.thread,
-                                now_ms: clock_ms()?,
-                            },
+                            req,
+                            (&pin, pin_sequence),
+                            can_write_locked,
+                            actor_is_workload,
                         )
                         .await?;
-                        #[cfg(feature = "test-support")]
-                        ensure!(
-                            self.interrupt_at != Some(TaskInterruption::AfterPin),
-                            "interrupted after claim pin"
-                        );
                         continue;
+                    }
+                    TaskClaimState::Idle { last_attempt, .. } => {
+                        self.tick(board).await?;
+                        if let Some(candidate) = self
+                            .choose_rows(board, req, can_write_locked, actor_is_workload)
+                            .await?
+                        {
+                            self.advance_claim(
+                                board,
+                                &id,
+                                ClaimPinned {
+                                    attempt: last_attempt.checked_add(1).context("claim attempts exhausted")?,
+                                    root_revision: candidate.revision,
+                                    thread: candidate.thread,
+                                    now_ms: clock_ms()?,
+                                },
+                            )
+                            .await?;
+                            #[cfg(feature = "test-support")]
+                            ensure!(
+                                self.interrupt_at != Some(TaskInterruption::AfterPin),
+                                "interrupted after claim pin"
+                            );
+                            continue;
+                        }
                     }
                 }
             }

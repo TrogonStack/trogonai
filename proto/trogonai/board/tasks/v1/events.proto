@@ -88,6 +88,7 @@ message ReactionPlanned {
   repeated ReactionTarget targets = 3;
   bool timer = 4;
   uint64 now_ms = 5;
+  bool has_more_targets = 6;
 }
 
 message ReactionTarget {

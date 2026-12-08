@@ -154,7 +154,7 @@ impl Store {
             })
             .await
             .map_err(|err| match err {
-                ReadError::Resolve(ResolveError::Displaced) => ThreadError::NoThread.into(),
+                ReadError::Resolve(ResolveError::Displaced | ResolveError::Deleted) => ThreadError::NoThread.into(),
                 other => anyhow::Error::from(other),
             })?;
         let mut state = ThreadState::default();

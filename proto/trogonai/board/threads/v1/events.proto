@@ -183,12 +183,51 @@ message TaskBatchReservationAttempt {
   string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
   uint64 deadline_ms = 2 [features.field_presence = LEGACY_REQUIRED];
   TaskBatchManifest manifest = 3 [features.field_presence = LEGACY_REQUIRED];
+  TaskBatchPlanInputs plan_inputs = 4;
+}
+
+message TaskBatchPlanInputs {
+  bytes request_digest = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated string completed = 2;
+  ActorProfile actor_profile = 3;
+}
+
+message TaskBatchItem {
+  string thread_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string request_key = 2 [features.field_presence = LEGACY_REQUIRED];
+  Content content = 3 [features.field_presence = LEGACY_REQUIRED];
+  Labels labels = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool no_sync = 5 [features.field_presence = LEGACY_REQUIRED];
+  repeated string needs = 6;
+  repeated string completed = 7;
+  string assignee = 8;
+  ActorProfile actor_profile = 9;
+  bool actor_is_workload = 10 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 11 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message BatchItemPlan {
+  repeated TaskBatchItem items = 1;
+}
+
+message BatchItemPlanChunkRecorded {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 index = 2 [features.field_presence = LEGACY_REQUIRED];
+  bytes plan_fragment = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message BatchThreadReady {
+  uint32 index = 1 [features.field_presence = LEGACY_REQUIRED];
+  string thread = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message TaskBatchManifest {
   string channel = 1 [features.field_presence = LEGACY_REQUIRED];
   string request = 2 [features.field_presence = LEGACY_REQUIRED];
   repeated string thread_ids = 3;
+  repeated TaskBatchItem items = 4;
   string reservation_attempt_id = 5;
   repeated uint32 quarantined_item_indexes = 6;
+  uint32 chunk_count = 7;
+  bytes plan_digest = 8;
 }

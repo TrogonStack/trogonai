@@ -4261,6 +4261,8 @@ pub struct ReactionPlannedView<'a> {
     pub timer: ::core::option::Option<bool>,
     /// Field 5: `now_ms`
     pub now_ms: ::core::option::Option<u64>,
+    /// Field 6: `has_more_targets`
+    pub has_more_targets: ::core::option::Option<bool>,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -4342,6 +4344,13 @@ impl<'a> ::buffa::MessageView<'a> for ReactionPlannedView<'a> {
                 )?;
                 view.now_ms = Some(::buffa::types::decode_uint64(&mut cur)?);
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.has_more_targets = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -4391,6 +4400,7 @@ impl<'a> ::buffa::MessageView<'a> for ReactionPlannedView<'a> {
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             timer: self.timer,
             now_ms: self.now_ms,
+            has_more_targets: self.has_more_targets,
             ..::core::default::Default::default()
         })
     }
@@ -4417,6 +4427,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ReactionPlannedView<'a> {
         if let Some(v) = self.now_ms {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if self.has_more_targets.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -4442,6 +4455,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ReactionPlannedView<'a> {
         }
         if let Some(v) = self.now_ms {
             ::buffa::types::put_uint64_field(5u32, v, buf);
+        }
+        if let Some(v) = self.has_more_targets {
+            ::buffa::types::put_bool_field(6u32, v, buf);
         }
     }
 }
@@ -4481,6 +4497,9 @@ impl<'__a> ::serde::Serialize for ReactionPlannedView<'__a> {
         }
         if let ::core::option::Option::Some(__v) = self.now_ms {
             __map.serialize_entry("nowMs", &::buffa::json_helpers::ProtoJson(&__v))?;
+        }
+        if let ::core::option::Option::Some(__v) = self.has_more_targets {
+            __map.serialize_entry("hasMoreTargets", &__v)?;
         }
         __map.end()
     }
@@ -4604,6 +4623,11 @@ impl ReactionPlannedOwnedView {
     #[must_use]
     pub fn now_ms(&self) -> ::core::option::Option<u64> {
         self.0.reborrow().now_ms
+    }
+    /// Field 6: `has_more_targets`
+    #[must_use]
+    pub fn has_more_targets(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().has_more_targets
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ReactionPlannedView<'static>>>

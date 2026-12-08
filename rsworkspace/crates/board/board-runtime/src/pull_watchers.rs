@@ -21,11 +21,10 @@ use crate::{Store, board_id};
 
 mod constants;
 mod inbox;
-mod state_cache;
+use crate::state_cache::StateCache;
 pub use board_domain::pull_watcher::{MatchSource, Registration, SyncRegistration, VercelWakeTarget, WatchDefinitions};
 use constants::{PREFIX, RETRIES, STREAM};
 pub use inbox::{InboxAck, InboxDisposition, InboxError, InboxEvent, InboxLease, InboxMatch, InboxPushInput};
-use state_cache::StateCache;
 
 #[derive(Clone, Debug)]
 pub struct Claimable {
@@ -142,7 +141,7 @@ fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
 
 pub struct PullWatchers {
     journal: Journal,
-    cache: StateCache,
+    cache: StateCache<PullWatcherState>,
 }
 
 impl Store {
