@@ -14753,6 +14753,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
+ "trogonai-harness-agent-definition",
  "trogonai-harness-auth",
  "trogonai-harness-background",
  "trogonai-harness-config",
@@ -14778,6 +14779,10 @@ dependencies = [
  "trogonai-harness-usage",
  "trogonai-harness-workspace",
 ]
+
+[[package]]
+name = "trogonai-harness-agent-definition"
+version = "0.0.1"
 
 [[package]]
 name = "trogonai-harness-auth"
@@ -15014,6 +15019,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-definitions-builtin"
+version = "0.0.1"
+dependencies = [
+ "trogonai-harness-agent-definition",
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
 name = "trogonai-harness-desktop-tool"
 version = "0.0.1"
 dependencies = [
@@ -15176,6 +15189,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "trogon-std",
+ "trogonai-harness-agent-definition",
  "trogonai-harness-contracts",
  "trogonai-harness-gateway",
  "trogonai-harness-host",

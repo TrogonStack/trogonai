@@ -17,7 +17,7 @@ import tempfile
 
 TASK = Path(sys.argv[1]).resolve()
 NAMES = [
-    "core", "term", "embed", "durable-embed", "durable-bound-embed", "workspace-read-tool", "list-files-tool", "grep-tool", "glob-tool",
+    "core", "core-builtin", "definitions-builtin", "term", "embed", "durable-embed", "durable-bound-embed", "workspace-read-tool", "list-files-tool", "grep-tool", "glob-tool",
     "write-tool", "edit-tool", "create-folder-tool", "delete-tool", "rename-tool", "copy-tool", "check-tool", "process-tool", "pty-tool",
     "http-tool", "desktop-tool", "lsp", "contract-checker", "contract-approver", "reference-provider", "reference-hook",
     "reference-mcp-server", "herdr-hook", "otlp-exporter", "wasi-p3-proof", "script-sandbox",

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Compose target/components/trogonai-core-builtin.wasm: the core with the shipped agent definition plugged into its definitions import"
+#MISE depends=["harness:component-core", "harness:component-definitions-builtin"]
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+wac_bin="$(mise which wac --tool "github:bytecodealliance/wac@$(mise current github:bytecodealliance/wac)")"
+
+# The core stays the product a host serves a definition to. This one carries
+# the shipped definition inside, so it runs it with no host source.
+"$wac_bin" plug target/components/trogonai-core.wasm \
+  --plug target/components/trogonai-definitions-builtin.wasm \
+  -o target/components/trogonai-core-builtin.wasm
+"$wasm_tools_bin" validate --features cm-async target/components/trogonai-core-builtin.wasm
+# Capture the WIT first: under pipefail, `grep -q` closing the pipe early
+# would fail the pipeline and hide the very import it found.
+composed_wit="$("$wasm_tools_bin" component wit target/components/trogonai-core-builtin.wasm)"
+if grep -q 'import trogonstack:trogonai/definitions' <<<"$composed_wit"; then
+  echo "trogonai-core-builtin.wasm still imports trogonstack:trogonai/definitions" >&2
+  exit 1
+fi

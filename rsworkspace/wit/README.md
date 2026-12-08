@@ -122,6 +122,18 @@ The native agent (`ask`, `acp`, and the TUI) reads the same layout from
 startup and refuses to start when the directory is missing or a part cannot
 be read.
 
+The definition can also travel inside the component instead of coming from
+the host. `trogonai-definitions-builtin.wasm` exports `definitions` and serves
+the shipped text, and `mise run harness:components` composes it into the core
+as `trogonai-core-builtin.wasm`, which imports no `definitions` at all and so
+runs the shipped prompt on any host. To ship a different prompt, build a
+component that exports `definitions` (world `builtin-definitions`) and plug
+it in the same way:
+
+```bash
+wac plug target/components/trogonai-core.wasm --plug my-definitions.wasm -o my-agent.wasm
+```
+
 ## Host-enforced limits
 
 Documented on the WIT types and enforced by native code today:

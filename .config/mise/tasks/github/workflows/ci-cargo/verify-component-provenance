@@ -33,7 +33,7 @@ binary = Path(sys.argv[2]) if sys.argv[2] else None
 # Every product `mise run harness:components` ships. Test fixtures live under
 # target/components/test-fixtures and are not products.
 products = {
-    "trogonai-core.wasm", "trogonai-term.wasm", "trogonai-embed.wasm",
+    "trogonai-core.wasm", "trogonai-core-builtin.wasm", "trogonai-definitions-builtin.wasm", "trogonai-term.wasm", "trogonai-embed.wasm",
     "trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm",
     "trogonai-workspace-read-tool.wasm", "trogonai-list-files-tool.wasm", "trogonai-grep-tool.wasm", "trogonai-glob-tool.wasm",
     "trogonai-write-tool.wasm", "trogonai-edit-tool.wasm", "trogonai-create-folder-tool.wasm", "trogonai-delete-tool.wasm",

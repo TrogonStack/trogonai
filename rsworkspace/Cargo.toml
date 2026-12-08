@@ -193,6 +193,7 @@ trogonai-harness-subagent = { path = "crates/harness/trogonai-harness-subagent" 
 trogonai-harness-interaction = { path = "crates/harness/trogonai-harness-interaction" }
 trogonai-harness-tools = { path = "crates/harness/trogonai-harness-tools" }
 trogonai-harness-agent = { path = "crates/harness/trogonai-harness-agent" }
+trogonai-harness-agent-definition = { path = "crates/harness/trogonai-harness-agent-definition" }
 trogonai-harness-egress = { path = "crates/harness/trogonai-harness-egress" }
 trogonai-harness-render = { path = "crates/harness/trogonai-harness-render" }
 trogonai-harness-tool-roles = { path = "crates/harness/trogonai-harness-tool-roles" }
