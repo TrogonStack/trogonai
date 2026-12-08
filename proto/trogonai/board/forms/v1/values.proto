@@ -1,0 +1,98 @@
+edition = "2024";
+
+package trogonai.board.forms.v1;
+
+import "trogonai/board/board/v1/values.proto";
+
+// IssueForm is one complete revision of a structured issue template.
+message IssueForm {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+  string name = 3 [features.field_presence = LEGACY_REQUIRED];
+  string description = 4 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.ChannelPath channel = 5 [features.field_presence = LEGACY_REQUIRED];
+  string default_title = 6 [features.field_presence = LEGACY_REQUIRED];
+  string body = 7 [features.field_presence = LEGACY_REQUIRED];
+  repeated string labels = 8;
+  repeated string assignees = 9;
+  string issue_type = 10;
+  string milestone = 11;
+  repeated FormElement elements = 12;
+}
+
+// FormElement is either free instructions or one question, in display order.
+message FormElement {
+  oneof element {
+    string instructions = 1;
+    FormQuestion question = 2;
+  }
+}
+
+message FormQuestion {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string label = 2 [features.field_presence = LEGACY_REQUIRED];
+  string description = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool required = 4 [features.field_presence = LEGACY_REQUIRED];
+  FormInput input = 5 [features.field_presence = LEGACY_REQUIRED];
+  FormAnswer default_answer = 6;
+}
+
+message FormInput {
+  oneof input {
+    TextInput text = 1;
+    TextareaInput textarea = 2;
+    SelectInput select = 3;
+    MultiSelectInput multi_select = 4;
+    ArtifactsInput artifacts = 5;
+    UploadInput upload = 6;
+  }
+}
+
+message TextInput {}
+
+message TextareaInput {}
+
+message ArtifactsInput {}
+
+message UploadInput {}
+
+message SelectInput {
+  repeated string options = 1;
+}
+
+message MultiSelectInput {
+  repeated string options = 1;
+  repeated string required_options = 2;
+}
+
+message FormAnswer {
+  oneof answer {
+    string text = 1;
+    string choice = 2;
+    Choices choices = 3;
+    ArtifactReferences artifacts = 4;
+    Uploads uploads = 5;
+  }
+}
+
+message Choices {
+  repeated string values = 1;
+}
+
+message ArtifactReferences {
+  repeated ArtifactReference references = 1;
+}
+
+message ArtifactReference {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 number = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Uploads {
+  repeated Upload files = 1;
+}
+
+message Upload {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes content = 2 [features.field_presence = LEGACY_REQUIRED];
+}

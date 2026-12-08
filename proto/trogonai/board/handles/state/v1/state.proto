@@ -1,0 +1,11 @@
+edition = "2024";
+
+package trogonai.board.handles.state.v1;
+
+import "trogonai/board/handles/v1/events.proto";
+
+// HandleStateSnapshot is the complete rebuildable handle reservation state. An
+// absent owner means the handle is free.
+message HandleStateSnapshot {
+  trogonai.board.handles.v1.HandleOwner owner = 1;
+}

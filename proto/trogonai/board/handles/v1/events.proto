@@ -1,0 +1,31 @@
+edition = "2024";
+
+package trogonai.board.handles.v1;
+
+import "trogonai/board/board/v1/values.proto";
+
+// HandleEvent is one handle reservation aggregate's persisted event stream.
+message HandleEvent {
+  oneof event {
+    HandleReserved reserved = 1;
+    HandleReleased released = 2;
+  }
+}
+
+// HandleReserved records the owner that now holds the handle. Imported marks a
+// reservation copied once from the legacy stored record.
+message HandleReserved {
+  HandleOwner owner = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool imported = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// HandleReleased records that the holding owner gave the handle up.
+message HandleReleased {
+  HandleOwner owner = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// HandleOwner is the board and principal a handle is bound to.
+message HandleOwner {
+  string board = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Owner owner = 2 [features.field_presence = LEGACY_REQUIRED];
+}
