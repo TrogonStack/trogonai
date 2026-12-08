@@ -149,15 +149,13 @@ async fn deployed_transfer_routes_message_and_task_history_to_the_current_owner(
     .into_iter()
     .enumerate()
     {
+        let mut event: serde_json::Value = serde_json::from_str(record)?;
+        event["thread_id"] = ISSUE.into();
+        event["message"]["id"] = ISSUE.into();
+        event["message"]["revision"] = (index as u64 + 1).into();
         assert!(
             store
-                .append_board_event_at(
-                    index as u64,
-                    history.clone(),
-                    tag,
-                    "ada",
-                    record.replace("thr-1", ISSUE).into_bytes()
-                )
+                .append_board_event_at(index as u64, history.clone(), tag, "ada", serde_json::to_vec(&event)?)
                 .await?
         );
     }
