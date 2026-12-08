@@ -24,6 +24,8 @@ pub struct TransferProcess {
     lock: Option<TransferLock>,
     plan: Option<TransferProcessDecision>,
     confirmed: usize,
+    admission: Option<TransferEffectConfirmed>,
+    fence: Option<TransferEffectConfirmed>,
     completed: bool,
 }
 
@@ -94,6 +96,51 @@ impl TransferProcess {
                     } else {
                         ProcessError::Conflict
                     });
+                }
+            }
+            Event::AdmissionRecorded(receipt) => {
+                let lock = self.lock.as_ref().ok_or(ProcessError::OutOfOrder)?;
+                let effect = receipt.effect.as_option().ok_or(ProcessError::Conflict)?;
+                if effect.step != TransferStep::SourceAuthorized
+                    || effect.board != lock.identity.source.board
+                    || effect.input_digest.len() != 32
+                    || effect.subject != format!("trogonai.board.v1.events.{}.board.{}", effect.board, effect.board)
+                {
+                    return Err(ProcessError::Conflict);
+                }
+                if let Some(prior) = &self.admission {
+                    return Err(if prior == effect {
+                        ProcessError::AlreadyRecorded
+                    } else {
+                        ProcessError::Conflict
+                    });
+                }
+                if self.plan.is_some() {
+                    return Err(ProcessError::OutOfOrder);
+                }
+            }
+            Event::ThreadFenced(effect) => {
+                let lock = self.lock.as_ref().ok_or(ProcessError::OutOfOrder)?;
+                if effect.step != TransferStep::ThreadFenced
+                    || effect.board != lock.identity.source.board
+                    || effect.subject
+                        != format!(
+                            "trogonai.board.v1.events.{}.thread.{}",
+                            effect.board, lock.identity.source.id
+                        )
+                    || effect.input_digest.len() != 32
+                {
+                    return Err(ProcessError::Conflict);
+                }
+                if let Some(prior) = &self.fence {
+                    return Err(if prior == effect.as_ref() {
+                        ProcessError::AlreadyRecorded
+                    } else {
+                        ProcessError::Conflict
+                    });
+                }
+                if self.admission.is_none() || self.plan.is_some() {
+                    return Err(ProcessError::OutOfOrder);
                 }
             }
             Event::Decided(plan) => {
@@ -178,6 +225,8 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
             Event::Started(lock) => self.lock = Some(*lock.clone()),
             Event::Decided(plan) => self.plan = Some(*plan.clone()),
             Event::Confirmed(_) => self.confirmed += 1,
+            Event::AdmissionRecorded(receipt) => self.admission = receipt.effect.clone().into_option(),
+            Event::ThreadFenced(effect) => self.fence = Some(*effect.clone()),
             Event::Completed(_) => self.completed = true,
         }
         Ok(self)

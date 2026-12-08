@@ -37,6 +37,7 @@ mod connector_import_journal;
 mod connector_intake;
 mod connector_lookup;
 pub mod feed;
+mod fences;
 pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
@@ -110,6 +111,7 @@ enum Family {
     Reservation,
     IssueForm,
     IssueTransfer,
+    TransferThread,
 }
 
 #[derive(Clone)]
@@ -147,7 +149,7 @@ impl StreamSubjectResolver<str> for Resolver {
         let valid = match self.family {
             Family::Artifacts => id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-")),
             Family::Board => id == self.board,
-            Family::Thread => valid_id(id, "thr-"),
+            Family::Thread | Family::TransferThread => valid_id(id, "thr-"),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
             Family::Reservation => valid_id(id, "res-"),
@@ -315,7 +317,7 @@ impl Store {
         let kind = match family {
             Family::Artifacts => "artifacts",
             Family::Board => "board",
-            Family::Thread => "thread",
+            Family::Thread | Family::TransferThread => "thread",
             Family::Schedule => "schedule",
             Family::Issues => "issue",
             Family::Reservation => "reservation",
@@ -523,8 +525,10 @@ impl Store {
                 if event.stream_position.as_u64() > end {
                     break;
                 }
-                if issues::deletion::is_issue_fence(&event.event.r#type)
-                    && matches!(family, Family::Artifacts | Family::Thread)
+                if matches!(
+                    event.event.r#type.as_str(),
+                    "issue.transfer_fence" | "issue.deletion_fence"
+                ) && matches!(family, Family::Artifacts | Family::Thread)
                 {
                     position = event.stream_position.as_u64();
                     continue;

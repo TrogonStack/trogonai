@@ -1021,10 +1021,9 @@ impl Visibility {
             .and_then(|headers| headers.get(TROGON_EVENT_TYPE))
             .context("event has no stored type")?
             .as_str();
-        if matches!(
-            event_type,
-            "issue.transfer_fence" | "issue.deletion_fence" | "issue.relocated" | "issue.deleted"
-        ) {
+        if crate::issues::deletion::is_issue_fence(event_type)
+            || matches!(event_type, "issue.relocated" | "issue.deleted")
+        {
             return Ok(None);
         }
         let storage_id = match family {
@@ -1097,6 +1096,9 @@ impl Visibility {
                     .context("unrecognized Board event")?;
                 let board = self.store.board_state(&self.board).await?;
                 let visible = match event.event.as_ref() {
+                    Some(BoardEventCase::TransferPermitAcquired(_) | BoardEventCase::TransferPermitReleased(_)) => {
+                        false
+                    }
                     Some(BoardEventCase::ChannelCreated(event)) => event
                         .path
                         .as_option()
@@ -1139,6 +1141,9 @@ impl Visibility {
                         BoardEventCase::Granted(_)
                         | BoardEventCase::GrantBundleCreated(_)
                         | BoardEventCase::GrantBundleUpdated(_)
+                        | BoardEventCase::AuthorizationChangePending(_)
+                        | BoardEventCase::SourceTransferAdmissionRecorded(_)
+                        | BoardEventCase::AuthorizationChangeCompleted(_)
                         | BoardEventCase::Revoked(_)
                         | BoardEventCase::WatcherRegistered(_)
                         | BoardEventCase::WatcherRevoked(_),

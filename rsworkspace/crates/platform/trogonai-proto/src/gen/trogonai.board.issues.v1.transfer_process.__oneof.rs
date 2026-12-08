@@ -14,6 +14,12 @@ pub mod transfer_process_event {
             ::buffa::alloc::boxed::Box<super::super::super::TransferEffectConfirmed>,
         ),
         Completed(::buffa::alloc::boxed::Box<super::super::super::TransferDecision>),
+        AdmissionRecorded(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferSourceAdmission>,
+        ),
+        ThreadFenced(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferEffectConfirmed>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::TransferLock> for Event {
@@ -37,17 +43,6 @@ pub mod transfer_process_event {
             Self::Some(Event::from(v))
         }
     }
-    impl From<super::super::super::TransferEffectConfirmed> for Event {
-        fn from(v: super::super::super::TransferEffectConfirmed) -> Self {
-            Self::Confirmed(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::TransferEffectConfirmed>
-    for ::core::option::Option<Event> {
-        fn from(v: super::super::super::TransferEffectConfirmed) -> Self {
-            Self::Some(Event::from(v))
-        }
-    }
     impl From<super::super::super::TransferDecision> for Event {
         fn from(v: super::super::super::TransferDecision) -> Self {
             Self::Completed(::buffa::alloc::boxed::Box::new(v))
@@ -55,6 +50,17 @@ pub mod transfer_process_event {
     }
     impl From<super::super::super::TransferDecision> for ::core::option::Option<Event> {
         fn from(v: super::super::super::TransferDecision) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TransferSourceAdmission> for Event {
+        fn from(v: super::super::super::TransferSourceAdmission) -> Self {
+            Self::AdmissionRecorded(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferSourceAdmission>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferSourceAdmission) -> Self {
             Self::Some(Event::from(v))
         }
     }
@@ -77,6 +83,12 @@ pub mod transfer_process_event {
                 }
                 Self::Completed(v) => {
                     map.serialize_entry("completed", &**v)?;
+                }
+                Self::AdmissionRecorded(v) => {
+                    map.serialize_entry("admissionRecorded", &**v)?;
+                }
+                Self::ThreadFenced(v) => {
+                    map.serialize_entry("threadFenced", &**v)?;
                 }
             }
             map.end()

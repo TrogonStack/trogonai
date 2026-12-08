@@ -2,6 +2,7 @@ edition = "2024";
 
 package trogonai.board.threads.state.v1;
 
+import "trogonai/board/threads/v1/events.proto";
 import "trogonai/board/threads/v1/values.proto";
 
 // ThreadStateSnapshot is the complete rebuildable state of the shared
@@ -15,6 +16,9 @@ message ThreadStateSnapshot {
   repeated string message_order = 6;
   trogonai.board.threads.v1.Task task = 7;
   repeated ActorReceipts receipts = 8;
+  string transfer_fence = 9;
+  repeated string closed_transfer_fences = 10;
+  repeated trogonai.board.threads.v1.TransferFenceDeclined declined_transfer_fences = 11;
 }
 
 message MessageEntry {

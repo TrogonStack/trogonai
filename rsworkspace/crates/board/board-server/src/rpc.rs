@@ -118,6 +118,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<th::ThreadError>() {
             let code = match e {
+                th::ThreadError::TransferFenced | th::ThreadError::Enrolled => ErrorCode::FailedPrecondition,
                 th::ThreadError::Locked | th::ThreadError::WorkloadRequired => ErrorCode::PermissionDenied,
                 th::ThreadError::NoMessage | th::ThreadError::NoTask | th::ThreadError::NoThread => ErrorCode::NotFound,
                 th::ThreadError::ThreadExists | th::ThreadError::MessageExists | th::ThreadError::KeyConflict => {
@@ -143,6 +144,18 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 )) => Some(error),
                 _ => None,
             });
+        if let Some(b::BoardError::AuthorizationChangePending(change_id)) = board_error {
+            let detail = api::PendingAuthorizationChange {
+                change_id: *change_id,
+                ..Default::default()
+            };
+            return ConnectError::new(ErrorCode::FailedPrecondition, "authorization change pending").with_detail(
+                connectrpc::ErrorDetail::from_message(
+                    <api::PendingAuthorizationChange as buffa::MessageName>::FULL_NAME,
+                    &detail,
+                ),
+            );
+        }
         if let Some(e) = board_error {
             let code = match e {
                 b::BoardError::BoardMissing

@@ -1,4 +1,4 @@
-use super::saga::{Rejection, key_conflict_rejection, prepare_content, retry_content, runtime_event};
+use super::saga::{Rejection, abandon_destination, key_conflict_rejection, prepare_content, retry_content};
 use super::*;
 use board_domain::issue_book::TransferCompletion;
 
@@ -12,6 +12,7 @@ pub(super) async fn reconcile_issue_transfers(root: &Store) -> Result<()> {
                 continue;
             }
         };
+        source.reconcile_transfer_permits(&board, now).await?;
         let book = match source.issue_book(&board).await {
             Ok(book) => book,
             Err(_) => {
@@ -31,6 +32,19 @@ pub(super) async fn reconcile_issue_transfers(root: &Store) -> Result<()> {
         for completion in completions {
             match completion {
                 TransferCompletion::Departed(transfer) => {
+                    if source
+                        .transfer_thread_fence(
+                            &board,
+                            &transfer.receipt.source.id,
+                            &transfer.receipt.transfer_id,
+                            super::thread_fence::FenceAction::Release,
+                        )
+                        .await
+                        .is_err()
+                    {
+                        continue;
+                    }
+
                     let _ = retry_content(|| {
                         root.retire_transfer_content(
                             &board,
@@ -42,6 +56,19 @@ pub(super) async fn reconcile_issue_transfers(root: &Store) -> Result<()> {
                     .await;
                 }
                 TransferCompletion::Unlocked(rejection) => {
+                    if source
+                        .transfer_thread_fence(
+                            &board,
+                            &rejection.identity.source.id,
+                            &rejection.id,
+                            super::thread_fence::FenceAction::Release,
+                        )
+                        .await
+                        .is_err()
+                    {
+                        continue;
+                    }
+
                     let _ = retry_content(|| {
                         root.discard_transfer_content(
                             &rejection.identity.destination_board,
@@ -118,8 +145,11 @@ async fn reconcile_lock(root: &Store, source: &Store, board: &str, lock: &Transf
                 }
                 Err(_) => return Ok(()),
             };
-            let rejection = TransferRejection::new(lock.identity.clone(), reason.as_str())
-                .map_err(|error| anyhow::Error::new(IssueError::from(error)))?;
+            let rejection = match reason {
+                Rejection::Abandoned => TransferRejection::abandoned(lock.identity.clone(), lock.deadline_ms, now),
+                _ => TransferRejection::new(lock.identity.clone(), reason.as_str()),
+            }
+            .map_err(IssueError::from)?;
             match abandon_destination(target, &lock.identity.destination_board, lock, &rejection).await? {
                 Some(TransferDecision::Accepted(arrival)) => root.finish_accepted(source, target, lock, &arrival).await,
                 Some(TransferDecision::Rejected(rejection)) => root.finish_rejected(source, &rejection).await,
@@ -127,55 +157,4 @@ async fn reconcile_lock(root: &Store, source: &Store, board: &str, lock: &Transf
             }
         }
     }
-}
-
-async fn abandon_destination(
-    target: &Store,
-    board: &str,
-    lock: &TransferLock,
-    rejection: &TransferRejection,
-) -> Result<Option<TransferDecision>> {
-    for _ in 0..10 {
-        let head = target.stream.get_info().await?.state.last_sequence;
-        let book = target.issue_book(board).await?;
-        if let Some(decision) = book.transfers.saga.decision(&lock.id) {
-            return Ok(Some(decision.clone()));
-        }
-        let rejection = if book
-            .transfers
-            .saga
-            .retry(&lock.identity.actor, &lock.identity.key)
-            .is_some_and(|retry| retry.id() != &lock.id)
-        {
-            key_conflict_rejection(lock)?
-        } else {
-            rejection.clone()
-        };
-        let command = if rejection.reason == Rejection::KeyConflict.as_str() {
-            TransferCommand::RejectKeyConflict(rejection.clone())
-        } else {
-            TransferCommand::Reject(rejection.clone())
-        };
-        match book.transfers.saga.decide(command) {
-            Ok(Some(_)) => {}
-            Ok(None) => return Ok(book.transfers.saga.decision(&lock.id).cloned()),
-            Err(TransferSagaError::DecisionConflict | TransferSagaError::KeyConflict) => continue,
-            Err(error) => return Err(IssueError::from(error).into()),
-        }
-        let event = runtime_event(TransferSagaEvent::Rejected(rejection.clone()));
-        let ledger = event.ledger_event();
-        if target
-            .append_board_event_at(
-                head,
-                format!("trogonai.board.v1.events.{board}.issue.issues"),
-                event.kind(),
-                &lock.identity.actor,
-                EventEncode::encode(&ledger)?,
-            )
-            .await?
-        {
-            return Ok(Some(TransferDecision::Rejected(rejection)));
-        }
-    }
-    Ok(None)
 }

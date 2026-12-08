@@ -2,6 +2,7 @@ edition = "2024";
 
 package trogonai.board.board.state.v1;
 
+import "trogonai/board/board/v1/events.proto";
 import "trogonai/board/board/v1/values.proto";
 
 // BoardStateSnapshot is the complete rebuildable Board aggregate state.
@@ -13,6 +14,11 @@ message BoardStateSnapshot {
   repeated WatcherEntry watchers = 5;
   repeated ConnectorSyncEntry connector_sync = 6;
   repeated ConnectorSourceEntry connector_sources = 7;
+  repeated trogonai.board.board.v1.TransferPermit transfer_permits = 8;
+  repeated trogonai.board.board.v1.AuthorizationChangePending pending_changes = 9;
+  repeated trogonai.board.board.v1.TransferPermit released_transfer_permits = 10;
+  uint64 last_change_id = 11 [features.field_presence = IMPLICIT];
+  repeated trogonai.board.board.v1.SourceTransferAdmissionRecorded source_admissions = 12;
 }
 
 message GrantEntry {

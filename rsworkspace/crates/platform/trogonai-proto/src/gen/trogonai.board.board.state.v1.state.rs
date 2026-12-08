@@ -54,6 +54,52 @@ pub struct BoardStateSnapshot {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub connector_sources: ::buffa::alloc::vec::Vec<ConnectorSourceEntry>,
+    /// Field 8: `transfer_permits`
+    #[serde(
+        rename = "transferPermits",
+        alias = "transfer_permits",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub transfer_permits: ::buffa::alloc::vec::Vec<super::super::v1::TransferPermit>,
+    /// Field 9: `pending_changes`
+    #[serde(
+        rename = "pendingChanges",
+        alias = "pending_changes",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub pending_changes: ::buffa::alloc::vec::Vec<
+        super::super::v1::AuthorizationChangePending,
+    >,
+    /// Field 10: `released_transfer_permits`
+    #[serde(
+        rename = "releasedTransferPermits",
+        alias = "released_transfer_permits",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub released_transfer_permits: ::buffa::alloc::vec::Vec<
+        super::super::v1::TransferPermit,
+    >,
+    /// Field 11: `last_change_id`
+    #[serde(
+        rename = "lastChangeId",
+        alias = "last_change_id",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub last_change_id: u64,
+    /// Field 12: `source_admissions`
+    #[serde(
+        rename = "sourceAdmissions",
+        alias = "source_admissions",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub source_admissions: ::buffa::alloc::vec::Vec<
+        super::super::v1::SourceTransferAdmissionRecorded,
+    >,
 }
 impl ::core::fmt::Debug for BoardStateSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -65,6 +111,11 @@ impl ::core::fmt::Debug for BoardStateSnapshot {
             .field("watchers", &self.watchers)
             .field("connector_sync", &self.connector_sync)
             .field("connector_sources", &self.connector_sources)
+            .field("transfer_permits", &self.transfer_permits)
+            .field("pending_changes", &self.pending_changes)
+            .field("released_transfer_permits", &self.released_transfer_permits)
+            .field("last_change_id", &self.last_change_id)
+            .field("source_admissions", &self.source_admissions)
             .finish()
     }
 }
@@ -158,6 +209,42 @@ impl ::buffa::Message for BoardStateSnapshot {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        for v in &self.transfer_permits {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.pending_changes {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.released_transfer_permits {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.last_change_id != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.last_change_id) as u64;
+        }
+        for v in &self.source_admissions {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -213,6 +300,41 @@ impl ::buffa::Message for BoardStateSnapshot {
         for v in &self.connector_sources {
             ::buffa::types::put_len_delimited_header(
                 7u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.transfer_permits {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.pending_changes {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.released_transfer_permits {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        if self.last_change_id != 0u64 {
+            ::buffa::types::put_uint64_field(11u32, self.last_change_id, buf);
+        }
+        for v in &self.source_admissions {
+            ::buffa::types::put_len_delimited_header(
+                12u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -312,6 +434,61 @@ impl ::buffa::Message for BoardStateSnapshot {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.connector_sources.push(elem);
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.transfer_permits.push(elem);
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.pending_changes.push(elem);
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.released_transfer_permits.push(elem);
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.last_change_id = ::buffa::types::decode_uint64(buf)?;
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.source_admissions.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -326,6 +503,11 @@ impl ::buffa::Message for BoardStateSnapshot {
         self.watchers.clear();
         self.connector_sync.clear();
         self.connector_sources.clear();
+        self.transfer_permits.clear();
+        self.pending_changes.clear();
+        self.released_transfer_permits.clear();
+        self.last_change_id = 0u64;
+        self.source_admissions.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for BoardStateSnapshot {

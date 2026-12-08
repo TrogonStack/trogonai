@@ -551,16 +551,35 @@ fn transfer_rejection_to_proto(value: &TransferRejection) -> v1::TransferRejecti
         transfer_id: value.id.to_string(),
         identity: transfer_identity_to_proto(&value.identity).into(),
         reason: value.reason.clone(),
+        deadline_evidence: value
+            .deadline_evidence
+            .as_ref()
+            .map(|e| v1::TransferDeadlineEvidence {
+                deadline_ms: e.deadline_ms,
+                observed_at_ms: e.observed_at_ms,
+            })
+            .into(),
     }
 }
 
 fn transfer_rejection_from_proto(value: &v1::TransferRejection) -> Result<TransferRejection, IssueCodecError> {
     let id = transfer_id_from_proto(&value.transfer_id)?;
-    let rejection = TransferRejection::new(
+    let mut rejection = TransferRejection::new(
         transfer_identity_from_proto(required(value.identity.as_option(), "transfer rejection identity")?)?,
         value.reason.clone(),
     )
     .map_err(|_| IssueCodecError::Invalid("transfer rejection"))?;
+    rejection.deadline_evidence =
+        value
+            .deadline_evidence
+            .as_option()
+            .map(|e| board_domain::issue_book::TransferDeadlineEvidence {
+                deadline_ms: e.deadline_ms,
+                observed_at_ms: e.observed_at_ms,
+            });
+    rejection
+        .validate()
+        .map_err(|_| IssueCodecError::Invalid("transfer rejection deadline evidence"))?;
     if rejection.id != id {
         return Err(IssueCodecError::Invalid("transfer rejection id"));
     }

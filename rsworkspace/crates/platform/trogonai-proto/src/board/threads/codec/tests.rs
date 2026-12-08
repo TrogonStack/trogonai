@@ -384,6 +384,9 @@ fn task() -> v1::Task {
 
 fn full_state() -> state_v1::ThreadStateSnapshot {
     state_v1::ThreadStateSnapshot {
+        transfer_fence: None,
+        closed_transfer_fences: Vec::new(),
+        declined_transfer_fences: Vec::new(),
         connector_delivery: v1::ConnectorDeliveryState {
             owners: vec![v1::ConnectorOwnerDeliveryState {
                 owner: crate::board::v1::PrincipalId {

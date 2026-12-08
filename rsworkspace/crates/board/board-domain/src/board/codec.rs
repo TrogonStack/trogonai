@@ -657,6 +657,46 @@ impl TryFrom<&state_v1::BoardStateSnapshot> for BoardView {
             name: value.name.clone(),
             ..Self::default()
         };
+        for permit in &value.transfer_permits {
+            if view
+                .transfer_permits
+                .insert(permit.transfer_id.clone(), permit.clone())
+                .is_some()
+            {
+                return Err(BoardStateError::Duplicate("transfer permit"));
+            }
+        }
+        for permit in &value.released_transfer_permits {
+            if view.transfer_permits.contains_key(&permit.transfer_id)
+                || view
+                    .released_transfer_permits
+                    .insert(permit.transfer_id.clone(), permit.clone())
+                    .is_some()
+            {
+                return Err(BoardStateError::Duplicate("released transfer permit"));
+            }
+        }
+        for admission in &value.source_admissions {
+            if admission.input_digest.len() != 32
+                || view
+                    .source_admissions
+                    .insert(admission.transfer_id.clone(), admission.clone())
+                    .is_some()
+            {
+                return Err(BoardStateError::Duplicate("source transfer admission"));
+            }
+        }
+        view.last_change_id = value.last_change_id;
+        for pending in &value.pending_changes {
+            if pending.change_id > view.last_change_id
+                || view
+                    .pending_changes
+                    .insert(pending.change_id, pending.clone())
+                    .is_some()
+            {
+                return Err(BoardStateError::Duplicate("pending authorization change"));
+            }
+        }
         for channel in &value.channels {
             if !view.channels.insert(channel.try_into()?) {
                 return Err(BoardStateError::Duplicate("channel"));
@@ -728,6 +768,11 @@ impl TryFrom<&state_v1::BoardStateSnapshot> for BoardView {
 pub(super) fn board_state_to_proto(value: &BoardView) -> state_v1::BoardStateSnapshot {
     state_v1::BoardStateSnapshot {
         name: value.name.clone(),
+        released_transfer_permits: value.released_transfer_permits.values().cloned().collect(),
+        transfer_permits: value.transfer_permits.values().cloned().collect(),
+        last_change_id: value.last_change_id,
+        source_admissions: value.source_admissions.values().cloned().collect(),
+        pending_changes: value.pending_changes.values().cloned().collect(),
         channels: value.channels.iter().map(channel_path_to_proto).collect(),
         grants: value
             .grants
@@ -777,5 +822,48 @@ pub(super) fn board_state_to_proto(value: &BoardView) -> state_v1::BoardStateSna
                 bindings: bindings.values().map(connector_source_binding_to_proto).collect(),
             })
             .collect(),
+    }
+}
+
+impl From<&AccessContext> for v1::PermitCaller {
+    fn from(value: &AccessContext) -> Self {
+        Self {
+            principal: principal_to_proto(&value.principal).into(),
+            github: value.github.as_deref().map(github_identity_to_proto).into(),
+            groups: value.groups.iter().cloned().collect(),
+            role_cap: permissions_to_proto(&value.role_cap).into(),
+            delegated_cap: value.delegated_cap.as_ref().map(permissions_to_proto).into(),
+        }
+    }
+}
+
+impl TryFrom<&v1::PermitCaller> for AccessContext {
+    type Error = BoardStateError;
+    fn try_from(value: &v1::PermitCaller) -> Result<Self, Self::Error> {
+        Ok(Self {
+            principal: value
+                .principal
+                .as_option()
+                .ok_or(BoardStateError::MissingField("permit principal"))?
+                .try_into()?,
+            github: value
+                .github
+                .as_option()
+                .map(GithubIdentity::try_from)
+                .transpose()?
+                .map(Box::new),
+            groups: value.groups.iter().cloned().collect(),
+            role_cap: permissions_from_proto(
+                value
+                    .role_cap
+                    .as_option()
+                    .ok_or(BoardStateError::MissingField("permit role cap"))?,
+            )?,
+            delegated_cap: value
+                .delegated_cap
+                .as_option()
+                .map(permissions_from_proto)
+                .transpose()?,
+        })
     }
 }

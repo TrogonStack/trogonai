@@ -71,9 +71,13 @@ impl Board {
         allow_lockout: bool,
         at: i64,
     ) -> Result<Vec<BoardEvent>, GrantWriteError> {
-        self.view()
-            .map_err(|_| GrantWriteError::InvalidState)?
-            .decide_grant_change(caller, scope, change, allow_lockout, at)
+        let projected = self
+            .after_pending_changes()
+            .map_err(|_| GrantWriteError::InvalidState)?;
+        let proposed = projected
+            .view
+            .decide_grant_change(caller, scope, change, allow_lockout, at)?;
+        self.stage_authorization_change(proposed).map_err(Into::into)
     }
 }
 

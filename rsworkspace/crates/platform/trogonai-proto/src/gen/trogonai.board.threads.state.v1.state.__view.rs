@@ -33,6 +33,15 @@ pub struct ThreadStateSnapshotView<'a> {
         'a,
         super::super::__buffa::view::ActorReceiptsView<'a>,
     >,
+    /// Field 9: `transfer_fence`
+    pub transfer_fence: ::core::option::Option<&'a str>,
+    /// Field 10: `closed_transfer_fences`
+    pub closed_transfer_fences: ::buffa::RepeatedView<'a, &'a str>,
+    /// Field 11: `declined_transfer_fences`
+    pub declined_transfer_fences: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::v1::__buffa::view::TransferFenceDeclinedView<'a>,
+    >,
 }
 impl<'a> ThreadStateSnapshotView<'a> {
     /**Whether required field `connector_delivery` is set.
@@ -159,6 +168,13 @@ impl<'a> ::buffa::MessageView<'a> for ThreadStateSnapshotView<'a> {
                     }
                 }
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.transfer_fence = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
             5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -205,6 +221,37 @@ impl<'a> ::buffa::MessageView<'a> for ThreadStateSnapshotView<'a> {
                 view.receipts
                     .push(
                         <super::super::__buffa::view::ActorReceiptsView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.closed_transfer_fences.push(__elem);
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::v1::__buffa::view::TransferFenceDeclinedView,
+                    >(),
+                )?;
+                view.declined_transfer_fences
+                    .push(
+                        <super::super::super::super::v1::__buffa::view::TransferFenceDeclinedView as ::buffa::MessageView>::decode_view_ctx(
                             sub,
                             __sub_ctx,
                         )?,
@@ -278,6 +325,17 @@ impl<'a> ::buffa::MessageView<'a> for ThreadStateSnapshotView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            transfer_fence: self.transfer_fence.map(|s| s.to_string()),
+            closed_transfer_fences: self
+                .closed_transfer_fences
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            declined_transfer_fences: self
+                .declined_transfer_fences
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             ..::core::default::Default::default()
         })
     }
@@ -330,6 +388,20 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadStateSnapshotView<'a> {
                     + inner_size as u64;
         }
         for v in &self.receipts {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.transfer_fence {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.closed_transfer_fences {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.declined_transfer_fences {
             let __slot = __cache.reserve();
             let inner_size = v.compute_size(__cache);
             __cache.set(__slot, inner_size);
@@ -396,6 +468,20 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadStateSnapshotView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if let Some(ref v) = self.transfer_fence {
+            ::buffa::types::put_string_field(9u32, v, buf);
+        }
+        for v in &self.closed_transfer_fences {
+            ::buffa::types::put_string_field(10u32, v, buf);
+        }
+        for v in &self.declined_transfer_fences {
+            ::buffa::types::put_len_delimited_header(
+                11u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -448,6 +534,20 @@ impl<'__a> ::serde::Serialize for ThreadStateSnapshotView<'__a> {
         }
         if !self.receipts.is_empty() {
             __map.serialize_entry("receipts", &*self.receipts)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.transfer_fence {
+            __map.serialize_entry("transferFence", __v)?;
+        }
+        if !self.closed_transfer_fences.is_empty() {
+            __map
+                .serialize_entry("closedTransferFences", &*self.closed_transfer_fences)?;
+        }
+        if !self.declined_transfer_fences.is_empty() {
+            __map
+                .serialize_entry(
+                    "declinedTransferFences",
+                    &*self.declined_transfer_fences,
+                )?;
         }
         __map.end()
     }
@@ -599,6 +699,26 @@ impl ThreadStateSnapshotOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::ActorReceiptsView<'_>> {
         &self.0.reborrow().receipts
+    }
+    /// Field 9: `transfer_fence`
+    #[must_use]
+    pub fn transfer_fence(&self) -> ::core::option::Option<&'_ str> {
+        self.0.reborrow().transfer_fence
+    }
+    /// Field 10: `closed_transfer_fences`
+    #[must_use]
+    pub fn closed_transfer_fences(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().closed_transfer_fences
+    }
+    /// Field 11: `declined_transfer_fences`
+    #[must_use]
+    pub fn declined_transfer_fences(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::v1::__buffa::view::TransferFenceDeclinedView<'_>,
+    > {
+        &self.0.reborrow().declined_transfer_fences
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ThreadStateSnapshotView<'static>>>

@@ -24,6 +24,15 @@ pub mod thread_change {
             ::buffa::alloc::boxed::Box<super::super::super::TaskAttachedChange>,
         ),
         Task(::buffa::alloc::boxed::Box<super::super::super::TaskChange>),
+        TransferFenceAcquired(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferFenceAcquired>,
+        ),
+        TransferFenceReleased(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferFenceReleased>,
+        ),
+        TransferFenceDeclined(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferFenceDeclined>,
+        ),
     }
     impl ::buffa::Oneof for Change {}
     impl From<super::super::super::ConnectorDeliveryChange> for Change {
@@ -131,6 +140,39 @@ pub mod thread_change {
             Self::Some(Change::from(v))
         }
     }
+    impl From<super::super::super::TransferFenceAcquired> for Change {
+        fn from(v: super::super::super::TransferFenceAcquired) -> Self {
+            Self::TransferFenceAcquired(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferFenceAcquired>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::TransferFenceAcquired) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
+    impl From<super::super::super::TransferFenceReleased> for Change {
+        fn from(v: super::super::super::TransferFenceReleased) -> Self {
+            Self::TransferFenceReleased(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferFenceReleased>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::TransferFenceReleased) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
+    impl From<super::super::super::TransferFenceDeclined> for Change {
+        fn from(v: super::super::super::TransferFenceDeclined) -> Self {
+            Self::TransferFenceDeclined(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferFenceDeclined>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::TransferFenceDeclined) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
     impl ::serde::Serialize for Change {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -168,6 +210,15 @@ pub mod thread_change {
                 }
                 Self::Task(v) => {
                     map.serialize_entry("task", &**v)?;
+                }
+                Self::TransferFenceAcquired(v) => {
+                    map.serialize_entry("transferFenceAcquired", &**v)?;
+                }
+                Self::TransferFenceReleased(v) => {
+                    map.serialize_entry("transferFenceReleased", &**v)?;
+                }
+                Self::TransferFenceDeclined(v) => {
+                    map.serialize_entry("transferFenceDeclined", &**v)?;
                 }
             }
             map.end()

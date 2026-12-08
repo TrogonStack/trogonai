@@ -36,6 +36,17 @@ fn event_type_of(case: &BoardEventCase) -> &'static str {
         BoardEventCase::GrantBundleUpdated(_) => <v1::GrantBundleUpdated as buffa::MessageName>::FULL_NAME,
         BoardEventCase::ConnectorSyncChanged(_) => <v1::ConnectorSyncChanged as buffa::MessageName>::FULL_NAME,
         BoardEventCase::ConnectorSourceChanged(_) => <v1::ConnectorSourceChanged as buffa::MessageName>::FULL_NAME,
+        BoardEventCase::TransferPermitAcquired(_) => <v1::TransferPermitAcquired as buffa::MessageName>::FULL_NAME,
+        BoardEventCase::TransferPermitReleased(_) => <v1::TransferPermitReleased as buffa::MessageName>::FULL_NAME,
+        BoardEventCase::AuthorizationChangePending(_) => {
+            <v1::AuthorizationChangePending as buffa::MessageName>::FULL_NAME
+        }
+        BoardEventCase::SourceTransferAdmissionRecorded(_) => {
+            <v1::SourceTransferAdmissionRecorded as buffa::MessageName>::FULL_NAME
+        }
+        BoardEventCase::AuthorizationChangeCompleted(_) => {
+            <v1::AuthorizationChangeCompleted as buffa::MessageName>::FULL_NAME
+        }
         BoardEventCase::Revoked(_) => <v1::Revoked as buffa::MessageName>::FULL_NAME,
         BoardEventCase::WatcherRegistered(_) => <v1::WatcherRegistered as buffa::MessageName>::FULL_NAME,
         BoardEventCase::WatcherRevoked(_) => <v1::WatcherRevoked as buffa::MessageName>::FULL_NAME,
@@ -175,6 +186,11 @@ fn full_state() -> state_v1::BoardStateSnapshot {
     };
 
     state_v1::BoardStateSnapshot {
+        transfer_permits: Vec::new(),
+        released_transfer_permits: Vec::new(),
+        pending_changes: Vec::new(),
+        last_change_id: 0,
+        source_admissions: Vec::new(),
         name: Some("Board".to_owned()),
         channels: vec![channel("ops"), channel("support")],
         grants: vec![state_v1::GrantEntry {

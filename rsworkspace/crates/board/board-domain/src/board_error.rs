@@ -3,6 +3,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum BoardError {
+    #[error("authorization change {0} is pending until active transfers have a durable decision")]
+    AuthorizationChangePending(u64),
     #[error(transparent)]
     Watcher(#[from] WatcherError),
     #[error("invalid channel path")]

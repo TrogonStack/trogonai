@@ -10,9 +10,7 @@ pub(crate) use projection::DeletionProjection;
 pub use super::DeletedIssue;
 pub(crate) use super::DeletedThread;
 
-pub(crate) fn is_issue_fence(kind: &str) -> bool {
-    matches!(kind, "issue.transfer_fence" | "issue.deletion_fence")
-}
+pub(crate) use crate::fences::is_issue_fence;
 
 enum DeletionDecision<'a> {
     Apply(DeletedIssue),

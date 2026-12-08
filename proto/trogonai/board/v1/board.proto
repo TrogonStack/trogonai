@@ -495,6 +495,9 @@ message MutateBoardRequest {
     SetConnectorSource set_connector_source = 9;
   }
 }
+message PendingAuthorizationChange {
+  uint64 change_id = 1;
+}
 message MutateBoardResponse {
   string cursor = 1;
 }

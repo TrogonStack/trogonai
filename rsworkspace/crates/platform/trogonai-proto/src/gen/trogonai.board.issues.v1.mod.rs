@@ -65,6 +65,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_IDENTITY_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_LOCK_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_ARRIVAL_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_DEADLINE_EVIDENCE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_REJECTION_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_DECISION_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_COMPLETION_JSON_ANY);
@@ -118,6 +119,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_CONTENT_UPLOADS_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_EFFECT_CONFIRMED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_PROCESS_DECISION_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_SOURCE_ADMISSION_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_PROCESS_EVENT_JSON_ANY);
     }
 }
@@ -209,6 +211,10 @@ pub use self::__buffa::view::TransferLockOwnedView;
 pub use self::__buffa::view::TransferArrivalView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferArrivalOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferDeadlineEvidenceView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferDeadlineEvidenceOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferRejectionView;
 #[doc(inline)]
@@ -401,6 +407,10 @@ pub use self::__buffa::view::TransferEffectConfirmedOwnedView;
 pub use self::__buffa::view::TransferProcessDecisionView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferProcessDecisionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferSourceAdmissionView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferSourceAdmissionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferProcessEventView;
 #[doc(inline)]

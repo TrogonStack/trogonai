@@ -20,6 +20,8 @@ enum TransferStep {
   TRANSFER_STEP_SOURCE_UNLOCKED = 10;
   TRANSFER_STEP_CONTENT_DISCARDED = 11;
   TRANSFER_STEP_RESERVATION_RELEASED = 12;
+  TRANSFER_STEP_SOURCE_AUTHORIZED = 13;
+  TRANSFER_STEP_THREAD_FENCED = 14;
 }
 
 message TransferEffectConfirmed {
@@ -34,11 +36,17 @@ message TransferProcessDecision {
   repeated TransferEffectConfirmed required_effects = 2;
 }
 
+message TransferSourceAdmission {
+  TransferEffectConfirmed effect = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message TransferProcessEvent {
   oneof event {
     TransferLock started = 1;
     TransferProcessDecision decided = 2;
     TransferEffectConfirmed confirmed = 3;
     TransferDecision completed = 4;
+    TransferSourceAdmission admission_recorded = 5;
+    TransferEffectConfirmed thread_fenced = 6;
   }
 }

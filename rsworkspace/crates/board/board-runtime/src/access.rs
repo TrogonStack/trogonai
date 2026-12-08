@@ -91,10 +91,22 @@ impl Decider for BoardMutation {
                 }
                 Ok(Decision::event(state.decide(&cmd.action)?))
             }
-            BoardAction::Grant(_)
-            | BoardAction::Revoke { .. }
-            | BoardAction::RegisterWatcher(_)
-            | BoardAction::RevokeWatcher { .. } => {
+            BoardAction::Grant(_) | BoardAction::Revoke { .. } => {
+                let projected = state.after_pending_changes()?;
+                if !projected
+                    .resolve_board(access)
+                    .permissions
+                    .contains(&Permission::Manage)
+                {
+                    return Err(AccessError::Denied);
+                }
+                let proposed = projected.decide(&cmd.action)?;
+                let events = state.stage_authorization_change(vec![proposed])?;
+                Ok(Decision::events(
+                    Events::from_vec(events).ok_or(BoardError::InvalidState)?,
+                ))
+            }
+            BoardAction::RegisterWatcher(_) | BoardAction::RevokeWatcher { .. } => {
                 if !state.resolve_board(access).permissions.contains(&Permission::Manage) {
                     return Err(AccessError::Denied);
                 }
@@ -172,7 +184,10 @@ impl Store {
             .execute()
             .await;
         match result {
-            Ok(committed) => Ok(Some(committed)),
+            Ok(committed) => {
+                ensure_change_completed(&committed)?;
+                Ok(Some(committed))
+            }
             Err(error) => {
                 let error: anyhow::Error = error.into();
                 if error.chain().any(|cause| {
@@ -324,13 +339,15 @@ impl Store {
     async fn execute_board_mutation(&self, cmd: BoardMutation) -> Result<ExecutionResult<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board, Family::Board)?;
         let headers = cmd.caller.actor_headers()?;
-        Ok(self
+        let result = self
             .snapshot(&cmd.board)
             .command(&adapter, &cmd)
             .with_headers(headers)
             .with_conflict_retry(ConflictRetryLimit::try_new(3)?)
             .execute()
-            .await?)
+            .await?;
+        ensure_change_completed(&result)?;
+        Ok(result)
     }
 }
 
@@ -1095,4 +1112,13 @@ impl Store {
         }
         anyhow::bail!("stored idempotency receipt is missing")
     }
+}
+
+fn ensure_change_completed(result: &ExecutionResult<Board, BoardEvent>) -> Result<(), BoardError> {
+    for event in result.events.iter() {
+        if let Some(BoardEventCase::AuthorizationChangePending(change)) = &event.event {
+            return Err(BoardError::AuthorizationChangePending(change.change_id));
+        }
+    }
+    Ok(())
 }

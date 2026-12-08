@@ -297,6 +297,7 @@ fn transfer_arrival() -> v1::TransferArrival {
 
 fn transfer_rejection() -> v1::TransferRejection {
     v1::TransferRejection {
+        deadline_evidence: Default::default(),
         transfer_id: TRANSFER_ID.to_owned(),
         identity: transfer_identity().into(),
         reason: "destination conflict".to_owned(),

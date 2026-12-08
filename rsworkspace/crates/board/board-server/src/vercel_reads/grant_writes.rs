@@ -10,7 +10,7 @@ use board_domain::board::{
 };
 use board_runtime::access::{Caller, GrantRecord};
 use http::{HeaderMap, StatusCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{ReadError, Reads, authenticate_scoped, grants, scope::Scope, valid_app_name, writes::validates_channel};
@@ -364,13 +364,36 @@ fn valid_id(id: &str) -> Result<(), ReadError> {
     Ok(())
 }
 
+enum GrantOutcome {
+    Completed(Option<Vec<Value>>),
+    Pending(u64),
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QueuedGrantChange {
+    status: &'static str,
+    change_id: String,
+}
+
+fn pending_response(id: u64) -> Result<(StatusCode, Json<Value>), ReadError> {
+    let pending = QueuedGrantChange {
+        status: "pending",
+        change_id: id.to_string(),
+    };
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(serde_json::to_value(pending).map_err(|_| UNAVAILABLE)?),
+    ))
+}
+
 async fn apply(
     reads: &Reads,
     caller: &Caller,
     scope: Option<&Scope>,
     change: GrantChange,
     allow_lockout: bool,
-) -> Result<Option<Vec<Value>>, ReadError> {
+) -> Result<GrantOutcome, ReadError> {
     let scope = scope.map(Scope::grant_scope);
     let store = &reads.gateway.store;
     let recipients: Vec<_> = match &change {
@@ -421,16 +444,22 @@ async fn apply(
             checked.push(principal);
         }
     }
-    let committed = store
+    let committed = match store
         .mutate_grants(&reads.board, caller, change, scope, allow_lockout)
         .await
-        .map_err(|error| {
-            error
+    {
+        Ok(result) => result,
+        Err(error) => {
+            if let Some(BoardError::AuthorizationChangePending(id)) = error.downcast_ref::<BoardError>() {
+                return Ok(GrantOutcome::Pending(*id));
+            }
+            return Err(error
                 .chain()
                 .find_map(|cause| cause.downcast_ref::<GrantWriteError>())
-                .map_or(UNAVAILABLE, rejection)
-        })?;
-    Ok(committed.map(|result| {
+                .map_or(UNAVAILABLE, rejection));
+        }
+    };
+    Ok(GrantOutcome::Completed(committed.map(|result| {
         result
             .events
             .iter()
@@ -453,7 +482,7 @@ async fn apply(
                 ))
             })
             .collect()
-    }))
+    })))
 }
 
 fn reject(error: GrantWriteError) -> ReadError {
@@ -512,6 +541,10 @@ pub(super) async fn create(
         body.lock_me_out,
     )
     .await?;
+    let rows = match rows {
+        GrantOutcome::Completed(rows) => rows,
+        GrantOutcome::Pending(id) => return pending_response(id),
+    };
     let row = rows.and_then(|rows| rows.into_iter().next()).ok_or(UNAVAILABLE)?;
     Ok((
         StatusCode::CREATED,
@@ -543,8 +576,11 @@ pub(super) async fn batch(
         GrantChange::Create(grants),
         body.lock_me_out,
     )
-    .await?
-    .ok_or(UNAVAILABLE)?;
+    .await?;
+    let rows = match rows {
+        GrantOutcome::Completed(rows) => rows.ok_or(UNAVAILABLE)?,
+        GrantOutcome::Pending(id) => return pending_response(id),
+    };
     Ok((
         StatusCode::CREATED,
         Json(crate::vercel_reads::wire::encode(
@@ -558,7 +594,7 @@ pub(super) async fn update(
     headers: HeaderMap,
     Path(id): Path<String>,
     body: Result<Json<UpdateBody>, JsonRejection>,
-) -> Result<Json<Value>, ReadError> {
+) -> Result<(StatusCode, Json<Value>), ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
     let Json(body) = body.map_err(|_| INVALID)?;
     valid_id(&id)?;
@@ -578,10 +614,17 @@ pub(super) async fn update(
     let can = body.can.map(parse_rules).transpose()?;
     let change = GrantChange::Update { id, add, remove, can };
     let rows = apply(&reads, &caller, scope.as_ref(), change, body.lock_me_out).await?;
+    let rows = match rows {
+        GrantOutcome::Completed(rows) => rows,
+        GrantOutcome::Pending(id) => return pending_response(id),
+    };
     let row = rows.and_then(|rows| rows.into_iter().next()).ok_or(UNAVAILABLE)?;
-    Ok(Json(crate::vercel_reads::wire::encode(
-        crate::vercel_reads::wire::GrantResponse { grant: row },
-    )?))
+    Ok((
+        StatusCode::OK,
+        Json(crate::vercel_reads::wire::encode(
+            crate::vercel_reads::wire::GrantResponse { grant: row },
+        )?),
+    ))
 }
 
 pub(super) async fn revoke(
@@ -589,14 +632,21 @@ pub(super) async fn revoke(
     headers: HeaderMap,
     Path(id): Path<String>,
     body: Result<Option<Json<RevokeBody>>, JsonRejection>,
-) -> Result<Json<Value>, ReadError> {
+) -> Result<(StatusCode, Json<Value>), ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
     valid_id(&id)?;
     let allow_lockout = body.map_err(|_| INVALID)?.is_some_and(|Json(body)| body.lock_me_out);
     let result = apply(&reads, &caller, scope.as_ref(), GrantChange::Revoke(id), allow_lockout).await?;
-    Ok(Json(crate::vercel_reads::wire::encode(
-        crate::vercel_reads::wire::RevokedResponse {
-            revoked: result.is_some(),
-        },
-    )?))
+    let result = match result {
+        GrantOutcome::Completed(rows) => rows,
+        GrantOutcome::Pending(id) => return pending_response(id),
+    };
+    Ok((
+        StatusCode::OK,
+        Json(crate::vercel_reads::wire::encode(
+            crate::vercel_reads::wire::RevokedResponse {
+                revoked: result.is_some(),
+            },
+        )?),
+    ))
 }

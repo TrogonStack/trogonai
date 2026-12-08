@@ -30,5 +30,19 @@ pub mod transfer_process_event {
                 super::super::super::super::__buffa::view::TransferDecisionView<'a>,
             >,
         ),
+        AdmissionRecorded(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferSourceAdmissionView<
+                    'a,
+                >,
+            >,
+        ),
+        ThreadFenced(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferEffectConfirmedView<
+                    'a,
+                >,
+            >,
+        ),
     }
 }

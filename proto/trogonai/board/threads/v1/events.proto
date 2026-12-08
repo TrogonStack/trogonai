@@ -47,6 +47,26 @@ message TaskChange {
   TaskEvent event = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
+message TransferFenceAcquired {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferFenceReleased {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferFenceDeclined {
+  enum Reason {
+    option features.enum_type = CLOSED;
+
+    REASON_UNSPECIFIED = 0;
+    REASON_ENROLLED = 1;
+    REASON_CONVERSATION_LOCKED = 2;
+  }
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  Reason reason = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message ThreadChange {
   oneof change {
     ConnectorDeliveryChange connector_delivery = 1;
@@ -59,6 +79,9 @@ message ThreadChange {
     TaskCreatedChange task_created = 8;
     TaskAttachedChange task_attached = 9;
     TaskChange task = 10;
+    TransferFenceAcquired transfer_fence_acquired = 11;
+    TransferFenceReleased transfer_fence_released = 12;
+    TransferFenceDeclined transfer_fence_declined = 13;
   }
 }
 

@@ -58,6 +58,21 @@ pub mod thread_change {
                 super::super::super::super::__buffa::view::TaskChangeView<'a>,
             >,
         ),
+        TransferFenceAcquired(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferFenceAcquiredView<'a>,
+            >,
+        ),
+        TransferFenceReleased(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferFenceReleasedView<'a>,
+            >,
+        ),
+        TransferFenceDeclined(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferFenceDeclinedView<'a>,
+            >,
+        ),
     }
 }
 pub mod task_event {

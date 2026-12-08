@@ -19,11 +19,14 @@ use std::{
 pub use trogonai_proto::board::v1::BoardEvent;
 pub use trogonai_proto::board::{BoardEventCase, state_v1, v1};
 
+mod authorization_changes;
 mod codec;
 mod grant_types;
 mod grant_writes;
 pub mod legacy_json;
 mod snapshot_codec;
+pub mod source_admission;
+pub mod transfer_permits;
 pub(crate) use codec::owner_to_proto;
 use codec::*;
 pub use grant_types::{
@@ -313,8 +316,13 @@ pub enum BoardStateError {
     Grant(#[from] GrantWriteError),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct BoardView {
+    transfer_permits: BTreeMap<String, v1::TransferPermit>,
+    released_transfer_permits: BTreeMap<String, v1::TransferPermit>,
+    pending_changes: BTreeMap<u64, v1::AuthorizationChangePending>,
+    last_change_id: u64,
+    source_admissions: BTreeMap<String, v1::SourceTransferAdmissionRecorded>,
     name: Option<String>,
     channels: BTreeSet<ChannelPath>,
     grants: BTreeMap<String, Grant>,
@@ -765,6 +773,50 @@ impl BoardView {
             }
             BoardEventCase::WatcherRevoked(event) => {
                 self.watchers.remove(&event.id);
+            }
+            BoardEventCase::SourceTransferAdmissionRecorded(event) => {
+                if self.source_admissions.contains_key(&event.transfer_id) || event.input_digest.len() != 32 {
+                    return Err(BoardError::InvalidState.into());
+                }
+                self.source_admissions.insert(event.transfer_id.clone(), *event.clone());
+            }
+            BoardEventCase::TransferPermitAcquired(event) => {
+                let permit = event
+                    .permit
+                    .as_option()
+                    .ok_or(BoardStateError::MissingField("transfer permit"))?;
+                if self.transfer_permits.contains_key(&permit.transfer_id)
+                    || self.released_transfer_permits.contains_key(&permit.transfer_id)
+                {
+                    return Err(BoardStateError::Duplicate("transfer permit"));
+                }
+                self.transfer_permits.insert(permit.transfer_id.clone(), permit.clone());
+            }
+            BoardEventCase::TransferPermitReleased(event) => {
+                let permit = self
+                    .transfer_permits
+                    .remove(&event.transfer_id)
+                    .ok_or(BoardStateError::MissingField("held transfer permit"))?;
+                self.released_transfer_permits.insert(event.transfer_id.clone(), permit);
+            }
+            BoardEventCase::AuthorizationChangePending(change) => {
+                self.enqueue_authorization_change(change)?;
+            }
+            BoardEventCase::AuthorizationChangeCompleted(change) => {
+                let pending = self
+                    .pending_changes
+                    .first_key_value()
+                    .filter(|(id, _)| **id == change.change_id)
+                    .ok_or(BoardError::InvalidState)?
+                    .1;
+                if pending
+                    .conflicting_transfers
+                    .iter()
+                    .any(|id| self.transfer_permits.contains_key(id))
+                {
+                    return Err(BoardError::InvalidState.into());
+                }
+                self.pending_changes.remove(&change.change_id);
             }
             BoardEventCase::Revoked(event) => {
                 self.grants.remove(&event.grant_id);

@@ -17,6 +17,11 @@ message BoardEvent {
     Revoked revoked = 8;
     WatcherRegistered watcher_registered = 9;
     WatcherRevoked watcher_revoked = 10;
+    TransferPermitAcquired transfer_permit_acquired = 11;
+    TransferPermitReleased transfer_permit_released = 12;
+    AuthorizationChangePending authorization_change_pending = 13;
+    AuthorizationChangeCompleted authorization_change_completed = 14;
+    SourceTransferAdmissionRecorded source_transfer_admission_recorded = 15;
   }
 }
 
@@ -60,4 +65,37 @@ message WatcherRegistered {
 
 message WatcherRevoked {
   string id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferPermitAcquired {
+  TransferPermit permit = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferPermitReleased {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message AuthorizationChangePending {
+  uint64 change_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated BoardEvent changes = 2;
+  repeated string conflicting_transfers = 3;
+}
+
+message AuthorizationChangeCompleted {
+  uint64 change_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message SourceTransferAdmissionRecorded {
+  enum Outcome {
+    option features.enum_type = CLOSED;
+    OUTCOME_UNSPECIFIED = 0;
+    OUTCOME_ALLOWED = 1;
+    OUTCOME_ALLOWED_AS_MANAGER = 2;
+    OUTCOME_DENIED = 3;
+    OUTCOME_UNREADABLE = 4;
+  }
+
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes input_digest = 2 [features.field_presence = LEGACY_REQUIRED];
+  Outcome outcome = 3 [features.field_presence = LEGACY_REQUIRED];
 }

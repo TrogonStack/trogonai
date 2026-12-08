@@ -183,10 +183,16 @@ message TransferArrival {
   Issue issue = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
+message TransferDeadlineEvidence {
+  uint64 deadline_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 observed_at_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message TransferRejection {
   string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
   TransferIdentity identity = 2 [features.field_presence = LEGACY_REQUIRED];
   string reason = 3 [features.field_presence = LEGACY_REQUIRED];
+  TransferDeadlineEvidence deadline_evidence = 4;
 }
 
 message TransferDecision {

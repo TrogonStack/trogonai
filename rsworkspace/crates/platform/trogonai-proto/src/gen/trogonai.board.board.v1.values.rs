@@ -6293,3 +6293,616 @@ pub const __WATCHER_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::ty
     from_json: ::buffa::type_registry::any_from_json::<Watcher>,
     is_wkt: false,
 };
+/// Evidence needed by the destination to arbitrate an expired arrival.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TransferPermit {
+    /// Field 1: `transfer_id`
+    #[serde(
+        rename = "transferId",
+        alias = "transfer_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub transfer_id: ::buffa::alloc::string::String,
+    /// Field 2: `source_board`
+    #[serde(
+        rename = "sourceBoard",
+        alias = "source_board",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub source_board: ::buffa::alloc::string::String,
+    /// Field 3: `destination_board`
+    #[serde(
+        rename = "destinationBoard",
+        alias = "destination_board",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub destination_board: ::buffa::alloc::string::String,
+    /// Field 4: `issue_id`
+    #[serde(
+        rename = "issueId",
+        alias = "issue_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub issue_id: ::buffa::alloc::string::String,
+    /// Field 5: `source_number`
+    #[serde(
+        rename = "sourceNumber",
+        alias = "source_number",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub source_number: u64,
+    /// Field 6: `actor`
+    #[serde(rename = "actor", with = "::buffa::json_helpers::proto_string")]
+    pub actor: ::buffa::alloc::string::String,
+    /// Field 7: `request_key`
+    #[serde(
+        rename = "requestKey",
+        alias = "request_key",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub request_key: ::buffa::alloc::string::String,
+    /// Field 8: `expected`
+    #[serde(
+        rename = "expected",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expected: ::core::option::Option<u64>,
+    /// Field 9: `channel`
+    #[serde(rename = "channel")]
+    pub channel: ::buffa::MessageField<ChannelPath, ::buffa::Inline<ChannelPath>>,
+    /// Field 10: `deadline_ms`
+    #[serde(
+        rename = "deadlineMs",
+        alias = "deadline_ms",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub deadline_ms: u64,
+    /// Field 11: `grant_ids`
+    #[serde(
+        rename = "grantIds",
+        alias = "grant_ids",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub grant_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 12: `caller`
+    #[serde(
+        rename = "caller",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub caller: ::buffa::MessageField<PermitCaller, ::buffa::Inline<PermitCaller>>,
+}
+impl ::core::fmt::Debug for TransferPermit {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TransferPermit")
+            .field("transfer_id", &self.transfer_id)
+            .field("source_board", &self.source_board)
+            .field("destination_board", &self.destination_board)
+            .field("issue_id", &self.issue_id)
+            .field("source_number", &self.source_number)
+            .field("actor", &self.actor)
+            .field("request_key", &self.request_key)
+            .field("expected", &self.expected)
+            .field("channel", &self.channel)
+            .field("deadline_ms", &self.deadline_ms)
+            .field("grant_ids", &self.grant_ids)
+            .field("caller", &self.caller)
+            .finish()
+    }
+}
+impl TransferPermit {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.board.v1.TransferPermit";
+}
+impl TransferPermit {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expected`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expected(mut self, value: u64) -> Self {
+        self.expected = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(TransferPermit);
+impl ::buffa::MessageName for TransferPermit {
+    const PACKAGE: &'static str = "trogonai.board.board.v1";
+    const NAME: &'static str = "TransferPermit";
+    const FULL_NAME: &'static str = "trogonai.board.board.v1.TransferPermit";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.board.v1.TransferPermit";
+}
+impl ::buffa::Message for TransferPermit {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.transfer_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.source_board) as u64;
+        size
+            += 1u64 + ::buffa::types::string_encoded_len(&self.destination_board) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.issue_id) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.source_number) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.actor) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.request_key) as u64;
+        if let Some(v) = self.expected {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if self.channel.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.channel.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.deadline_ms) as u64;
+        for v in &self.grant_ids {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.caller.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.caller.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.transfer_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.source_board, buf);
+        ::buffa::types::put_string_field(3u32, &self.destination_board, buf);
+        ::buffa::types::put_string_field(4u32, &self.issue_id, buf);
+        ::buffa::types::put_uint64_field(5u32, self.source_number, buf);
+        ::buffa::types::put_string_field(6u32, &self.actor, buf);
+        ::buffa::types::put_string_field(7u32, &self.request_key, buf);
+        if let Some(v) = self.expected {
+            ::buffa::types::put_uint64_field(8u32, v, buf);
+        }
+        if self.channel.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.channel.write_to(__cache, buf);
+        }
+        ::buffa::types::put_uint64_field(10u32, self.deadline_ms, buf);
+        for v in &self.grant_ids {
+            ::buffa::types::put_string_field(11u32, v, buf);
+        }
+        if self.caller.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                12u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.caller.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.transfer_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.source_board, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.destination_board, buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.issue_id, buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.source_number = ::buffa::types::decode_uint64(buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.actor, buf)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.request_key, buf)?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.channel.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.deadline_ms = ::buffa::types::decode_uint64(buf)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.grant_ids.push(__elem);
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.caller.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.transfer_id.clear();
+        self.source_board.clear();
+        self.destination_board.clear();
+        self.issue_id.clear();
+        self.source_number = 0u64;
+        self.actor.clear();
+        self.request_key.clear();
+        self.expected = ::core::option::Option::None;
+        self.channel = ::buffa::MessageField::none();
+        self.deadline_ms = 0u64;
+        self.grant_ids.clear();
+        self.caller = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TransferPermit {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRANSFER_PERMIT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.board.v1.TransferPermit",
+    to_json: ::buffa::type_registry::any_to_json::<TransferPermit>,
+    from_json: ::buffa::type_registry::any_from_json::<TransferPermit>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct PermitCaller {
+    /// Field 1: `principal`
+    #[serde(
+        rename = "principal",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub principal: ::buffa::MessageField<Principal, ::buffa::Inline<Principal>>,
+    /// Field 2: `github`
+    #[serde(
+        rename = "github",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub github: ::buffa::MessageField<GithubIdentity, ::buffa::Inline<GithubIdentity>>,
+    /// Field 3: `groups`
+    #[serde(
+        rename = "groups",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub groups: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 4: `role_cap`
+    #[serde(
+        rename = "roleCap",
+        alias = "role_cap",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub role_cap: ::buffa::MessageField<Permissions, ::buffa::Inline<Permissions>>,
+    /// Field 5: `delegated_cap`
+    #[serde(
+        rename = "delegatedCap",
+        alias = "delegated_cap",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub delegated_cap: ::buffa::MessageField<Permissions, ::buffa::Inline<Permissions>>,
+}
+impl ::core::fmt::Debug for PermitCaller {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("PermitCaller")
+            .field("principal", &self.principal)
+            .field("github", &self.github)
+            .field("groups", &self.groups)
+            .field("role_cap", &self.role_cap)
+            .field("delegated_cap", &self.delegated_cap)
+            .finish()
+    }
+}
+impl PermitCaller {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.board.v1.PermitCaller";
+}
+::buffa::impl_default_instance!(PermitCaller);
+impl ::buffa::MessageName for PermitCaller {
+    const PACKAGE: &'static str = "trogonai.board.board.v1";
+    const NAME: &'static str = "PermitCaller";
+    const FULL_NAME: &'static str = "trogonai.board.board.v1.PermitCaller";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.board.v1.PermitCaller";
+}
+impl ::buffa::Message for PermitCaller {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.principal.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.principal.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.github.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.github.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.groups {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.role_cap.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.role_cap.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.delegated_cap.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.delegated_cap.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.principal.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.principal.write_to(__cache, buf);
+        }
+        if self.github.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.github.write_to(__cache, buf);
+        }
+        for v in &self.groups {
+            ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        if self.role_cap.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.role_cap.write_to(__cache, buf);
+        }
+        if self.delegated_cap.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.delegated_cap.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.principal.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.github.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.groups.push(__elem);
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.role_cap.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.delegated_cap.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.principal = ::buffa::MessageField::none();
+        self.github = ::buffa::MessageField::none();
+        self.groups.clear();
+        self.role_cap = ::buffa::MessageField::none();
+        self.delegated_cap = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for PermitCaller {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __PERMIT_CALLER_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.board.v1.PermitCaller",
+    to_json: ::buffa::type_registry::any_to_json::<PermitCaller>,
+    from_json: ::buffa::type_registry::any_from_json::<PermitCaller>,
+    is_wkt: false,
+};

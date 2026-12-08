@@ -8702,6 +8702,303 @@ impl ::serde::Serialize for TransferArrivalOwnedView {
     }
 }
 #[derive(Clone, Debug, Default)]
+pub struct TransferDeadlineEvidenceView<'a> {
+    /// Field 1: `deadline_ms`
+    pub deadline_ms: u64,
+    /// Field 2: `observed_at_ms`
+    pub observed_at_ms: u64,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+    #[doc(hidden)]
+    pub __buffa_phantom: ::core::marker::PhantomData<&'a ()>,
+}
+impl<'a> TransferDeadlineEvidenceView<'a> {
+    /**Whether required field `deadline_ms` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_deadline_ms(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `observed_at_ms` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_observed_at_ms(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for TransferDeadlineEvidenceView<'a> {
+    type Owned = super::super::TransferDeadlineEvidence;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.deadline_ms = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.observed_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::TransferDeadlineEvidence,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::TransferDeadlineEvidence,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::TransferDeadlineEvidence {
+            deadline_ms: self.deadline_ms,
+            observed_at_ms: self.observed_at_ms,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for TransferDeadlineEvidenceView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.deadline_ms) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.observed_at_ms) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_uint64_field(1u32, self.deadline_ms, buf);
+        ::buffa::types::put_uint64_field(2u32, self.observed_at_ms, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for TransferDeadlineEvidenceView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map
+                .serialize_entry(
+                    "deadlineMs",
+                    &::buffa::json_helpers::ProtoJson(&self.deadline_ms),
+                )?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "observedAtMs",
+                    &::buffa::json_helpers::ProtoJson(&self.observed_at_ms),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for TransferDeadlineEvidenceView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "TransferDeadlineEvidence";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.TransferDeadlineEvidence";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferDeadlineEvidence";
+}
+::buffa::impl_default_view_instance!(TransferDeadlineEvidenceView);
+::buffa::impl_view_reborrow!(TransferDeadlineEvidenceView);
+/** Self-contained, `'static` owned view of a `TransferDeadlineEvidence` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`TransferDeadlineEvidenceView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`TransferDeadlineEvidenceView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct TransferDeadlineEvidenceOwnedView(
+    ::buffa::OwnedView<TransferDeadlineEvidenceView<'static>>,
+);
+impl TransferDeadlineEvidenceOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferDeadlineEvidenceOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferDeadlineEvidenceOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::TransferDeadlineEvidence,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferDeadlineEvidenceOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`TransferDeadlineEvidenceView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &TransferDeadlineEvidenceView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::TransferDeadlineEvidence {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `deadline_ms`
+    #[must_use]
+    pub fn deadline_ms(&self) -> u64 {
+        self.0.reborrow().deadline_ms
+    }
+    /// Field 2: `observed_at_ms`
+    #[must_use]
+    pub fn observed_at_ms(&self) -> u64 {
+        self.0.reborrow().observed_at_ms
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<TransferDeadlineEvidenceView<'static>>>
+for TransferDeadlineEvidenceOwnedView {
+    fn from(inner: ::buffa::OwnedView<TransferDeadlineEvidenceView<'static>>) -> Self {
+        TransferDeadlineEvidenceOwnedView(inner)
+    }
+}
+impl ::core::convert::From<TransferDeadlineEvidenceOwnedView>
+for ::buffa::OwnedView<TransferDeadlineEvidenceView<'static>> {
+    fn from(wrapper: TransferDeadlineEvidenceOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<TransferDeadlineEvidenceView<'static>>>
+for TransferDeadlineEvidenceOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<TransferDeadlineEvidenceView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::TransferDeadlineEvidence {
+    type View<'a> = TransferDeadlineEvidenceView<'a>;
+    type ViewHandle = TransferDeadlineEvidenceOwnedView;
+}
+impl ::serde::Serialize for TransferDeadlineEvidenceOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
 pub struct TransferRejectionView<'a> {
     /// Field 1: `transfer_id`
     pub transfer_id: &'a str,
@@ -8711,6 +9008,10 @@ pub struct TransferRejectionView<'a> {
     >,
     /// Field 3: `reason`
     pub reason: &'a str,
+    /// Field 4: `deadline_evidence`
+    pub deadline_evidence: ::buffa::MessageFieldView<
+        super::super::__buffa::view::TransferDeadlineEvidenceView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -8807,6 +9108,27 @@ impl<'a> ::buffa::MessageView<'a> for TransferRejectionView<'a> {
                 view.reason = ::buffa::types::borrow_str(&mut cur)?;
                 view.__buffa_required_seen_0 |= 2u64;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.deadline_evidence.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.deadline_evidence = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::TransferDeadlineEvidenceView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -8838,6 +9160,15 @@ impl<'a> ::buffa::MessageView<'a> for TransferRejectionView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             reason: self.reason.to_string(),
+            deadline_evidence: match self.deadline_evidence.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::TransferDeadlineEvidence,
+                        ::buffa::Inline<super::super::TransferDeadlineEvidence>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -8858,6 +9189,14 @@ impl<'a> ::buffa::ViewEncode<'a> for TransferRejectionView<'a> {
                     + inner_size as u64;
         }
         size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
+        if self.deadline_evidence.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.deadline_evidence.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -8878,6 +9217,14 @@ impl<'a> ::buffa::ViewEncode<'a> for TransferRejectionView<'a> {
             self.identity.write_to(__cache, buf);
         }
         ::buffa::types::put_string_field(3u32, &self.reason, buf);
+        if self.deadline_evidence.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.deadline_evidence.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -8908,6 +9255,12 @@ impl<'__a> ::serde::Serialize for TransferRejectionView<'__a> {
         }
         {
             __map.serialize_entry("reason", self.reason)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.deadline_evidence.as_option()
+            {
+                __map.serialize_entry("deadlineEvidence", __v)?;
+            }
         }
         __map.end()
     }
@@ -9022,6 +9375,15 @@ impl TransferRejectionOwnedView {
     #[must_use]
     pub fn reason(&self) -> &'_ str {
         self.0.reborrow().reason
+    }
+    /// Field 4: `deadline_evidence`
+    #[must_use]
+    pub fn deadline_evidence(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::TransferDeadlineEvidenceView<'_>,
+    > {
+        &self.0.reborrow().deadline_evidence
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TransferRejectionView<'static>>>

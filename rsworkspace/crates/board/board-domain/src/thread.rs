@@ -1397,6 +1397,9 @@ fn validate_reaction(
 
 impl ThreadState {
     pub fn decide(&self, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
+        if self.transfer_fence.is_some() {
+            return Err(ThreadError::TransferFenced);
+        }
         if cmd.actor.trim().is_empty() {
             return Err(ThreadError::Invalid("actor"));
         }
@@ -2163,6 +2166,46 @@ impl Evolve<ThreadEvent> for ThreadState {
     type Error = ThreadError;
 
     fn evolve(mut self, event: &ThreadEvent) -> Result<Self, Self::Error> {
+        match event.change.change.as_ref() {
+            Some(ThreadChangeCase::TransferFenceAcquired(fence)) => {
+                if self.transfer_fence.is_some()
+                    || self.task().is_some()
+                    || self.closed_transfer_fences.contains(&fence.transfer_id)
+                    || self
+                        .declined_transfer_fences
+                        .iter()
+                        .any(|prior| prior.transfer_id == fence.transfer_id)
+                {
+                    return Err(ThreadError::Invalid("transfer fence acquisition"));
+                }
+                self.transfer_fence = Some(fence.transfer_id.clone());
+                return Ok(self);
+            }
+            Some(ThreadChangeCase::TransferFenceDeclined(fence)) => {
+                if self.transfer_fence.is_some()
+                    || self.closed_transfer_fences.contains(&fence.transfer_id)
+                    || self
+                        .declined_transfer_fences
+                        .iter()
+                        .any(|prior| prior.transfer_id == fence.transfer_id)
+                {
+                    return Err(ThreadError::Invalid("transfer fence refusal"));
+                }
+                self.declined_transfer_fences.push(*fence.clone());
+                return Ok(self);
+            }
+            Some(ThreadChangeCase::TransferFenceReleased(fence)) => {
+                if self.closed_transfer_fences.contains(&fence.transfer_id) {
+                    return Err(ThreadError::Invalid("transfer fence release"));
+                }
+                if self.transfer_fence.as_deref() == Some(fence.transfer_id.as_str()) {
+                    self.transfer_fence = None;
+                }
+                self.closed_transfer_fences.push(fence.transfer_id.clone());
+                return Ok(self);
+            }
+            _ => {}
+        }
         let event_message = event.message.as_option().ok_or(ThreadError::NoMessage)?;
         if self.thread_id.is_none() {
             if event_message.id != event.thread_id
