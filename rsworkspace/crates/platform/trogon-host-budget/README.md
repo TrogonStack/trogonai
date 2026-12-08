@@ -128,7 +128,10 @@ GC plans from a status snapshot, then takes an exclusive lock on each target's
 owner before deleting it; queued and running leases hold a shared lock on theirs.
 The owner of a build and of a target dir is the Git checkout root, else the highest
 ancestor with a `Cargo.toml`, else the directory itself, so a build never locks
-`$HOME` or `/`. A target dir's age is its newest file. `--apply` deletes; only
+`$HOME` or `/`. A Cargo build that writes somewhere else (`--target-dir`,
+`CARGO_TARGET_DIR` or `build.target-dir`, resolved the way Cargo does) tells the daemon,
+and the directory holding that target dir is kept and locked too, even when it is in
+another checkout. A target dir's age is its newest file. `--apply` deletes; only
 Cargo-marked `target/` dirs are candidates. The free-space goal uses the first
 root's filesystem.
 

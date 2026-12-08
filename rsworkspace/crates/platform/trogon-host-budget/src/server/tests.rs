@@ -27,6 +27,7 @@ async fn request(socket: &mut UnixStream, key: &str, mem_mb: u64) {
             mem_mb,
             key: Some(key.into()),
             cwd: std::env::current_dir().unwrap(),
+            target_dir: None,
             label: key.into(),
             fit: false,
         }),
@@ -47,6 +48,7 @@ async fn a_request_fitted_into_a_pool_lane_gets_its_jobserver() {
         mem_mb: 0,
         key: None,
         cwd: std::env::current_dir().unwrap(),
+        target_dir: None,
         label: "cold build".into(),
         fit: true,
     };
@@ -126,6 +128,7 @@ fn a_lease_holds_its_declared_memory_until_it_uses_it() {
         mem_mb: 3000,
         key: None,
         cwd: "/w".into(),
+        target_dir: None,
         label: "build".into(),
         fit: false,
     }) else {
@@ -154,6 +157,7 @@ async fn only_a_retained_lease_can_be_force_released() {
             mem_mb: 0,
             key: None,
             cwd: "/w".into(),
+            target_dir: None,
             label: "stuck".into(),
             fit: false,
         }) else {

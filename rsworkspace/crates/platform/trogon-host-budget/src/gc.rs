@@ -110,12 +110,28 @@ fn owner_of_target(target: &Path) -> &Path {
     owner(target.parent().unwrap_or(target))
 }
 
-/// A shared lock on the directory that owns the build's work.
-pub fn build_locks(cwd: &Path) -> std::io::Result<Vec<std::fs::File>> {
-    let cwd = cwd.canonicalize()?;
-    let file = std::fs::File::open(owner(&cwd))?;
-    file.lock_shared()?;
-    Ok(vec![file])
+/// A shared lock on the directory that owns each of a lease's
+/// [work dirs](crate::ledger::Request::work_dirs). The first, where the build runs,
+/// must exist; a later one that does not exist yet holds nothing to delete.
+pub fn build_locks(work_dirs: &[PathBuf]) -> std::io::Result<Vec<std::fs::File>> {
+    let Some((first, rest)) = work_dirs.split_first() else {
+        return Ok(Vec::new());
+    };
+    let mut owners = vec![owner(&first.canonicalize()?).to_owned()];
+    for dir in rest.iter().filter_map(|d| d.canonicalize().ok()) {
+        let o = owner(&dir).to_owned();
+        if !owners.contains(&o) {
+            owners.push(o);
+        }
+    }
+    owners
+        .iter()
+        .map(|o| {
+            let file = std::fs::File::open(o)?;
+            file.lock_shared()?;
+            Ok(file)
+        })
+        .collect()
 }
 
 /// Active or queued builds can hold the shared checkout lock even after GC's snapshot.

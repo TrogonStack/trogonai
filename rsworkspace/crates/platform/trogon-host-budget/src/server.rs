@@ -432,8 +432,8 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
         Some(other) => anyhow::bail!("expected acquire, status or release, got {other:?}"),
     };
 
-    let cwd = req.cwd.clone();
-    let locks = tokio::task::spawn_blocking(move || crate::gc::build_locks(&cwd)).await??;
+    let work_dirs = req.work_dirs();
+    let locks = tokio::task::spawn_blocking(move || crate::gc::build_locks(&work_dirs)).await??;
     let (tx, rx) = oneshot::channel();
     let admitted = {
         let mut st = lock(&state);

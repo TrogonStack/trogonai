@@ -88,7 +88,7 @@ fn busy_checkout_after_planning_survives_apply() {
         },
     );
     let target = &plan.delete[0].path;
-    let locks = build_locks(dir.path()).unwrap();
+    let locks = build_locks(&[dir.path().to_path_buf()]).unwrap();
     assert!(!delete_if_idle(target).unwrap(), "late build lost its target");
     assert!(target.exists());
     drop(locks);
@@ -108,7 +108,7 @@ fn outside_cargo_and_git_a_build_does_not_lock_its_parents() {
     let parent_target = cargo_target(dir.path());
     let cwd = dir.path().join("scratch/run");
     std::fs::create_dir_all(&cwd).unwrap();
-    let locks = build_locks(&cwd).unwrap();
+    let locks = build_locks(std::slice::from_ref(&cwd)).unwrap();
     assert!(
         delete_if_idle(&parent_target).unwrap(),
         "a build locked a directory above it"
@@ -124,7 +124,7 @@ fn a_workspace_member_build_protects_the_workspace_target() {
     let member = dir.path().join("crates/x");
     std::fs::create_dir_all(&member).unwrap();
     std::fs::write(member.join("Cargo.toml"), "[package]").unwrap();
-    let locks = build_locks(&member).unwrap();
+    let locks = build_locks(std::slice::from_ref(&member)).unwrap();
     assert!(!delete_if_idle(&target).unwrap(), "deleted a workspace's live target");
     drop(locks);
     assert!(delete_if_idle(&target).unwrap());
@@ -139,7 +139,7 @@ fn in_git_the_lock_covers_targets_anywhere_in_the_checkout() {
     std::fs::write(target.join(".rustc_info.json"), "{}").unwrap();
     let cwd = dir.path().join("crates/x");
     std::fs::create_dir_all(&cwd).unwrap();
-    let locks = build_locks(&cwd).unwrap();
+    let locks = build_locks(std::slice::from_ref(&cwd)).unwrap();
     assert!(!delete_if_idle(&target).unwrap());
     drop(locks);
     assert!(delete_if_idle(&target).unwrap());
@@ -172,4 +172,41 @@ fn finds_only_cargo_marked_target_dirs() {
     std::fs::create_dir_all(d.path().join("wt2/target")).unwrap(); // not Cargo's
     std::fs::create_dir_all(d.path().join("wt3/node_modules/x/target")).unwrap();
     assert_eq!(find_targets(d.path(), 4), vec![real]);
+}
+
+#[test]
+fn a_build_keeps_the_target_dir_it_writes_in_another_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    for wt in ["a", "b"] {
+        std::fs::create_dir_all(dir.path().join(wt).join(".git")).unwrap();
+    }
+    let elsewhere = cargo_target(&dir.path().join("b"));
+    let lease = crate::ledger::Request {
+        cpu: 1,
+        mem_mb: 0,
+        key: None,
+        cwd: dir.path().join("a"),
+        target_dir: Some("../b/target".into()),
+        label: "build".into(),
+        fit: false,
+    };
+
+    let p = plan(
+        vec![measure(elsewhere.clone())],
+        &lease.work_dirs(),
+        0,
+        &Limits {
+            max_total_bytes: Some(0),
+            min_free_bytes: None,
+        },
+    );
+    assert_eq!(p.protected.len(), 1, "planned to delete a live build's target dir");
+
+    let locks = build_locks(&lease.work_dirs()).unwrap();
+    assert!(
+        !delete_if_idle(&elsewhere).unwrap(),
+        "deleted a live build's target dir"
+    );
+    drop(locks);
+    assert!(delete_if_idle(&elsewhere).unwrap());
 }

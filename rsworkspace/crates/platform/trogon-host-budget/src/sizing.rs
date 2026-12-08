@@ -34,11 +34,14 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Size {
     pub kind: Kind,
     pub cpu: u32,
     pub mem_mb: u64,
+    /// A Cargo build's target dir when the build names one outside the default
+    /// `target/`, possibly in another checkout.
+    pub target_dir: Option<PathBuf>,
 }
 
 /// The arguments for the build tool itself: those before `--`, which go to what it runs.
@@ -136,18 +139,25 @@ fn configured_target(cargo_dir: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Whether the target dir a Cargo build in `cwd` uses already holds a build. Cargo's
-/// order: `--target-dir`, the environment, `.cargo/config.toml` from the project up and
-/// then the Cargo home, and last the `target/` beside the workspace root.
-fn warm_target(argv: &[String], cwd: &Path, env: &CargoEnv) -> bool {
+/// Where a Cargo build puts its output.
+enum Target {
+    /// `--target-dir`, the environment or a `config.toml` names it.
+    Named(PathBuf),
+    /// The `target/` beside the workspace root above `project`.
+    Default { project: PathBuf },
+}
+
+/// The target of a Cargo build in `cwd`, in Cargo's order: `--target-dir`, the
+/// environment, `.cargo/config.toml` from the project up and then the Cargo home.
+fn target_dir(argv: &[String], cwd: &Path, env: &CargoEnv) -> Target {
     let args = own_args(argv);
     // Cargo enters `-C` first; every relative path after that is relative to it.
     let cwd = &flag_value(args, "-C").map_or_else(|| cwd.to_owned(), |dir| cwd.join(dir));
     if let Some(dir) = flag_value(args, "--target-dir") {
-        return holds_cargo_build(&cwd.join(dir));
+        return Target::Named(cwd.join(dir));
     }
     if let Some(dir) = &env.target_dir {
-        return holds_cargo_build(&cwd.join(dir));
+        return Target::Named(cwd.join(dir));
     }
     let project = flag_value(args, "--manifest-path")
         .and_then(|manifest| cwd.join(manifest).parent().map(Path::to_owned))
@@ -156,9 +166,11 @@ fn warm_target(argv: &[String], cwd: &Path, env: &CargoEnv) -> bool {
         .ancestors()
         .find_map(|dir| configured_target(&dir.join(".cargo")))
         .or_else(|| configured_target(env.home.as_deref()?));
-    if let Some(dir) = configured {
-        return holds_cargo_build(&dir);
-    }
+    configured.map_or(Target::Default { project }, Target::Named)
+}
+
+/// Whether the `target/` beside the workspace root above `project` holds a build.
+fn warm_default_target(project: &Path) -> bool {
     for dir in project.ancestors() {
         if holds_cargo_build(&dir.join("target")) {
             return true;
@@ -181,9 +193,16 @@ fn size_with(argv: &[String], cwd: &Path, env: &CargoEnv) -> Size {
             kind: Kind::Light,
             cpu: 1,
             mem_mb: 500,
+            target_dir: None,
         };
     }
-    let (kind, cpu, mem_mb) = if program(argv) == "cargo" && warm_target(argv, cwd, env) {
+    let target = (program(argv) == "cargo").then(|| target_dir(argv, cwd, env));
+    let warm = match &target {
+        Some(Target::Named(dir)) => holds_cargo_build(dir),
+        Some(Target::Default { project }) => warm_default_target(project),
+        None => false,
+    };
+    let (kind, cpu, mem_mb) = if warm {
         (Kind::Rebuild, 2, 1000)
     } else {
         (Kind::Cold, constants::COLD_CPU, 3000)
@@ -192,6 +211,10 @@ fn size_with(argv: &[String], cwd: &Path, env: &CargoEnv) -> Size {
         kind,
         cpu: jobs(argv).unwrap_or(cpu),
         mem_mb,
+        target_dir: match target {
+            Some(Target::Named(dir)) => Some(dir),
+            _ => None,
+        },
     }
 }
 
