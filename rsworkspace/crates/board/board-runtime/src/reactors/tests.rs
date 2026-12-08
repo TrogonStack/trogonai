@@ -2,6 +2,7 @@
 //! test uses its own board id.
 
 use std::{
+    num::{NonZeroU32, NonZeroU64},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -10,7 +11,7 @@ use async_nats::{Subscriber, jetstream};
 use board_domain::{
     board::{AccessContext, BoardAction, Permission, Principal},
     reactor::{
-        ReactorEventCase,
+        Lane, ReactorEventCase,
         v1::{self, ReactorEvent},
     },
     schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget},
@@ -290,6 +291,172 @@ async fn a_schedule_canceled_before_its_delivery_starts_settles_as_skipped_witho
     assert_eq!(posts(&store, board, &who).await, 0);
     let events = reactor_events(&store, board, ReactorKind::Schedules).await;
     assert_eq!(outcomes_of(&events), [Some(v1::StepOutcome::STEP_OUTCOME_SKIPPED)]);
+}
+
+/// Creates a schedule whose two occurrences are both already due.
+async fn twice_due_schedule(store: &Store, board: &str, who: &Caller) -> Schedules {
+    let schedules = Box::pin(Schedules::open(store)).await.unwrap();
+    let now: u64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        .try_into()
+        .unwrap();
+    let spec = ScheduleSpec {
+        first_at_ms: now - 10_000,
+        every_ms: NonZeroU64::new(1000),
+        times: NonZeroU32::new(2),
+        until_ms: None,
+        target: ScheduleTarget::Post {
+            channel: "dev".parse().unwrap(),
+        },
+        content: Content {
+            markdown: "Review build".into(),
+            ..Default::default()
+        },
+        labels: Labels::new(),
+    };
+    schedules.create(board, SCH, who, spec).await.unwrap();
+    schedules
+}
+
+async fn schedule_lane(store: &Store, board: &str) -> Lane {
+    ProcessManager::open(store, ReactorKind::Schedules)
+        .await
+        .unwrap()
+        .lane(board, SCH)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_step_that_read_before_the_schedule_moved_on_never_skips_the_next_occurrence() {
+    let board = "brd-01jd0000000000000000000a12";
+    let (_server, store, who) = started(board).await;
+    let slow = twice_due_schedule(&store, board, &who).await;
+    let fast = Box::pin(Schedules::open(&store))
+        .await
+        .unwrap()
+        .with_attempt_lease(Duration::ZERO);
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Read,
+        action: Action::Pause(pause.clone()),
+    });
+    // The slow step read before the first occurrence was delivered. The fast step delivers it,
+    // then records the second occurrence and crashes before posting it.
+    let (slow, moved) = tokio::join!(
+        Box::pin(slow.step(board, SCH, async |_| Ok(Some(who.clone())))),
+        async {
+            pause.reached().await;
+            let first = Box::pin(fast.step(board, SCH, async |_| Ok(Some(who.clone())))).await;
+            let fault = crash(board, FaultPoint::Issued);
+            let second = Box::pin(fast.step(board, SCH, async |_| Ok(Some(who.clone())))).await;
+            drop(fault);
+            pause.resume().await;
+            (first, second)
+        }
+    );
+    assert_eq!(moved.0.unwrap().delivered, 1);
+    assert!(moved.1.is_err());
+    slow.unwrap();
+    let resumed = Box::pin(Schedules::open(&store)).await.unwrap();
+    let view = Box::pin(resumed.step(board, SCH, async |_| Ok(Some(who.clone()))))
+        .await
+        .unwrap();
+    assert_eq!(view.delivered, 2);
+    assert_eq!(view.status, ScheduleStatus::Finished);
+    assert_eq!(posts(&store, board, &who).await, 2);
+    let events = reactor_events(&store, board, ReactorKind::Schedules).await;
+    assert!(!outcomes_of(&events).contains(&Some(v1::StepOutcome::STEP_OUTCOME_SKIPPED)));
+}
+
+#[tokio::test]
+async fn a_step_refused_because_another_started_the_occurrence_leaves_it_pending() {
+    let board = "brd-01jd0000000000000000000a13";
+    let (_server, store, who) = started(board).await;
+    let schedules = due_schedule(&store, board, &who).await;
+    let lapsed = Box::pin(Schedules::open(&store))
+        .await
+        .unwrap()
+        .with_attempt_lease(Duration::ZERO);
+    let fault = crash(board, FaultPoint::Issued);
+    assert!(
+        Box::pin(lapsed.step(board, SCH, async |_| Ok(Some(who.clone()))))
+            .await
+            .is_err()
+    );
+    drop(fault);
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Observed,
+        action: Action::Pause(pause.clone()),
+    });
+    let starter = Box::pin(Schedules::open(&store)).await.unwrap();
+    // The held step resumes the recorded delivery after the starter started it and crashed
+    // before posting, so its Started is refused while the occurrence is live.
+    let (held, started) = tokio::join!(
+        Box::pin(schedules.step(board, SCH, async |_| Ok(Some(who.clone())))),
+        async {
+            pause.reached().await;
+            let fault = crash(board, FaultPoint::Began);
+            let started = Box::pin(starter.step(board, SCH, async |_| Ok(Some(who.clone())))).await;
+            drop(fault);
+            pause.resume().await;
+            started
+        }
+    );
+    assert!(started.is_err());
+    held.unwrap();
+    assert!(schedule_lane(&store, board).await.pending.is_some());
+    let resumed = Box::pin(Schedules::open(&store)).await.unwrap();
+    let view = Box::pin(resumed.step(board, SCH, async |_| Ok(Some(who.clone()))))
+        .await
+        .unwrap();
+    assert_eq!(view.delivered, 1);
+    assert_eq!(view.status, ScheduleStatus::Finished);
+    assert_eq!(posts(&store, board, &who).await, 1);
+    let events = reactor_events(&store, board, ReactorKind::Schedules).await;
+    assert_eq!(outcomes_of(&events), [Some(v1::StepOutcome::STEP_OUTCOME_DELIVERED)]);
+}
+
+#[tokio::test]
+async fn a_step_never_skips_an_attempt_another_step_holds_the_lease_on() {
+    let board = "brd-01jd0000000000000000000a14";
+    let (_server, store, who) = started(board).await;
+    let holder = due_schedule(&store, board, &who).await;
+    let other = Box::pin(Schedules::open(&store)).await.unwrap();
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Issued,
+        action: Action::Pause(pause.clone()),
+    });
+    // The holder recorded the delivery and is still inside its lease when the owner cancels
+    // the schedule and another step reconciles the lane.
+    let (held, reconciled) = tokio::join!(
+        Box::pin(holder.step(board, SCH, async |_| Ok(Some(who.clone())))),
+        async {
+            pause.reached().await;
+            other.cancel(board, SCH, &who).await.unwrap();
+            let reconciled = Box::pin(other.step(board, SCH, async |_| Ok(Some(who.clone())))).await;
+            let pending = schedule_lane(&store, board).await.pending;
+            pause.resume().await;
+            (reconciled, pending)
+        }
+    );
+    assert_eq!(reconciled.0.unwrap().status, ScheduleStatus::Canceled);
+    assert!(
+        reconciled.1.is_some(),
+        "the held attempt stays pending inside its lease"
+    );
+    assert_eq!(held.unwrap().status, ScheduleStatus::Canceled);
+    assert_eq!(posts(&store, board, &who).await, 0);
+    let events = reactor_events(&store, board, ReactorKind::Schedules).await;
+    assert_eq!(outcomes_of(&events), [Some(v1::StepOutcome::STEP_OUTCOME_SKIPPED)]);
+    assert!(schedule_lane(&store, board).await.pending.is_none());
 }
 
 /// Registers a watcher whose NATS target a JetStream stream captures, deduplicating on
