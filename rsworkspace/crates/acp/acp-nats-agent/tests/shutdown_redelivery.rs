@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use acp_nats::jetstream::provision::provision_selected_streams;
-use acp_nats::jetstream::streams::commands_stream_name;
 use acp_nats::nats::AcpStream;
 use acp_nats::wire::encode_request;
 use acp_nats::{AcpPrefix, AgentHandler};
@@ -93,7 +92,10 @@ async fn a_command_in_flight_at_stop_is_redelivered_promptly() {
     provision_selected_streams(&js, &prefix, [AcpStream::Commands, AcpStream::Responses])
         .await
         .expect("provision COMMANDS and RESPONSES");
-    let mut stream = jetstream.get_stream(commands_stream_name(&prefix)).await.unwrap();
+    let mut stream = jetstream
+        .get_stream(AcpStream::Commands.stream_name(&prefix))
+        .await
+        .unwrap();
 
     let agent = StuckLoad::default();
     let stop = Rc::new(Notify::new());

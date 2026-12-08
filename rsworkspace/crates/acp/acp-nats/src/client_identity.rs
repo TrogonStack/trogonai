@@ -19,7 +19,7 @@ use bytes::Bytes;
 use std::sync::{Arc, PoisonError, RwLock};
 use tracing::warn;
 use trogon_nats::jetstream::{JetStreamGetStream, JetStreamPublisher};
-use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
+use trogon_nats::{FlushClient, PublishClient, RequestClient};
 
 /// The client a request's headers name, if any.
 pub fn requesting_client(headers: Option<&HeaderMap>) -> Option<&str> {
@@ -121,18 +121,6 @@ impl<T: FlushClient> FlushClient for ClientStamped<T> {
 
     fn flush(&self) -> impl Future<Output = Result<(), Self::FlushError>> + Send {
         self.inner.flush()
-    }
-}
-
-impl<T: SubscribeClient> SubscribeClient for ClientStamped<T> {
-    type SubscribeError = T::SubscribeError;
-    type Subscription = T::Subscription;
-
-    fn subscribe<S: async_nats::subject::ToSubject + Send>(
-        &self,
-        subject: S,
-    ) -> impl Future<Output = Result<Self::Subscription, Self::SubscribeError>> + Send {
-        self.inner.subscribe(subject)
     }
 }
 

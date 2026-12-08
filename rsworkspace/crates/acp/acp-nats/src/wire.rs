@@ -40,14 +40,10 @@ pub fn decode_notification_params<Req: DeserializeOwned>(
     headers: &HeaderMap,
     body: &[u8],
 ) -> Result<Req, WireError> {
-    match decode(Direction::Request, Some(method), headers, body)? {
-        Message::Notification { params, .. } => serde_json::from_value(params).map_err(WireError::Deserialize),
-        _ => Err(WireError::UnexpectedMessage),
-    }
-}
-
-pub fn merge_jsonrpc_headers(base: HeaderMap, overlay: HeaderMap) -> HeaderMap {
-    jsonrpc_nats::merge_jsonrpc_headers(base, overlay)
+    decode_params(method, headers, body, |message| match message {
+        Message::Notification { params, .. } => Some(params),
+        _ => None,
+    })
 }
 
 pub fn acp_request_id(id: &ResponseId) -> agent_client_protocol::v1::schema::RequestId {
@@ -120,10 +116,21 @@ pub fn decode_request_params<Req: DeserializeOwned>(
     headers: &HeaderMap,
     body: &[u8],
 ) -> Result<Req, WireError> {
-    match decode(Direction::Request, Some(method), headers, body)? {
-        Message::Request { params, .. } => serde_json::from_value(params).map_err(WireError::Deserialize),
-        _ => Err(WireError::UnexpectedMessage),
-    }
+    decode_params(method, headers, body, |message| match message {
+        Message::Request { params, .. } => Some(params),
+        _ => None,
+    })
+}
+
+fn decode_params<Req: DeserializeOwned>(
+    method: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+    params: fn(Message) -> Option<serde_json::Value>,
+) -> Result<Req, WireError> {
+    let params =
+        params(decode(Direction::Request, Some(method), headers, body)?).ok_or(WireError::UnexpectedMessage)?;
+    serde_json::from_value(params).map_err(WireError::Deserialize)
 }
 
 /// Extract the response id from request headers for reply correlation.

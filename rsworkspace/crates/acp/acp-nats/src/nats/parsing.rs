@@ -1,6 +1,11 @@
+//! Which ACP method a subject carries. A subject terminal is the dotted
+//! projection of the method's protocol name (ADR#0055), except extensions,
+//! whose terminal is `ext.{name}`.
+
+use crate::acp_prefix::AcpPrefix;
 use crate::constants::{EXT_SUBJECT_PREFIX, SESSION_AGENT_MARKER, SESSION_CLIENT_MARKER, SESSION_PREFIX};
 use crate::ext_method_name::ExtMethodName;
-use crate::nats::{AcpStream, StreamAssignment, client_ops};
+use crate::nats::{AcpStream, StreamAssignment, client_ops, commands, global};
 use crate::session_id::AcpSessionId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,20 +41,41 @@ pub enum SessionAgentMethod {
 }
 
 impl GlobalAgentMethod {
+    const NAMED: [Self; 10] = [
+        Self::Initialize,
+        Self::Authenticate,
+        Self::AuthStatus,
+        Self::Logout,
+        Self::SessionNew,
+        Self::SessionList,
+        Self::SessionOptions,
+        Self::ProvidersList,
+        Self::ProvidersSet,
+        Self::ProvidersDisable,
+    ];
+
     /// NATS subject terminal (ADR#0055 projection). Not the body method.
     pub fn wire_method(&self) -> String {
         match self {
-            Self::Initialize => "initialize".to_string(),
-            Self::Authenticate => "authenticate".to_string(),
-            Self::AuthStatus => "auth.status".to_string(),
-            Self::Logout => "logout".to_string(),
-            Self::SessionNew => "session.new".to_string(),
-            Self::SessionList => "session.list".to_string(),
-            Self::SessionOptions => "session.options".to_string(),
-            Self::ProvidersList => "providers.list".to_string(),
-            Self::ProvidersSet => "providers.set".to_string(),
-            Self::ProvidersDisable => "providers.disable".to_string(),
-            Self::Ext(name) => format!("ext.{}", name.as_str()),
+            Self::Ext(name) => format!("{EXT_SUBJECT_PREFIX}{}", name.as_str()),
+            named => named.terminal().to_owned(),
+        }
+    }
+
+    /// The subject terminal of a named method: its protocol method, dotted.
+    fn terminal(&self) -> &'static str {
+        match self {
+            Self::Initialize => "initialize",
+            Self::Authenticate => "authenticate",
+            Self::AuthStatus => "auth.status",
+            Self::Logout => "logout",
+            Self::SessionNew => "session.new",
+            Self::SessionList => "session.list",
+            Self::SessionOptions => "session.options",
+            Self::ProvidersList => "providers.list",
+            Self::ProvidersSet => "providers.set",
+            Self::ProvidersDisable => "providers.disable",
+            Self::Ext(_) => EXT_SUBJECT_PREFIX,
         }
     }
 
@@ -70,82 +96,100 @@ impl GlobalAgentMethod {
         }
     }
 
+    /// This method's subject. The [`global`](crate::nats::global) subject types format the same.
+    pub fn subject(&self, prefix: &AcpPrefix) -> String {
+        match self {
+            Self::Initialize => global::InitializeSubject::new(prefix).to_string(),
+            Self::Authenticate => global::AuthenticateSubject::new(prefix).to_string(),
+            Self::AuthStatus => global::AuthStatusSubject::new(prefix).to_string(),
+            Self::Logout => global::LogoutSubject::new(prefix).to_string(),
+            Self::SessionNew => global::SessionNewSubject::new(prefix).to_string(),
+            Self::SessionList => global::SessionListSubject::new(prefix).to_string(),
+            Self::SessionOptions => global::SessionOptionsSubject::new(prefix).to_string(),
+            Self::ProvidersList => global::ProvidersListSubject::new(prefix).to_string(),
+            Self::ProvidersSet => global::ProvidersSetSubject::new(prefix).to_string(),
+            Self::ProvidersDisable => global::ProvidersDisableSubject::new(prefix).to_string(),
+            Self::Ext(name) => global::ExtSubject::new(prefix, name).to_string(),
+        }
+    }
+
     fn from_suffix(suffix: &str) -> Option<Self> {
-        match suffix {
-            "initialize" => Some(Self::Initialize),
-            "authenticate" => Some(Self::Authenticate),
-            "auth.status" => Some(Self::AuthStatus),
-            "logout" => Some(Self::Logout),
-            "session.new" => Some(Self::SessionNew),
-            "session.list" => Some(Self::SessionList),
-            "session.options" => Some(Self::SessionOptions),
-            "providers.list" => Some(Self::ProvidersList),
-            "providers.set" => Some(Self::ProvidersSet),
-            "providers.disable" => Some(Self::ProvidersDisable),
-            other => {
-                let ext_name = other.strip_prefix("ext.")?;
-                Some(Self::Ext(ExtMethodName::new(ext_name).ok()?))
-            }
+        match suffix.strip_prefix(EXT_SUBJECT_PREFIX) {
+            Some(name) => ExtMethodName::new(name).ok().map(Self::Ext),
+            None => Self::NAMED.into_iter().find(|method| method.terminal() == suffix),
         }
     }
 }
 
 impl SessionAgentMethod {
+    const ALL: [Self; 13] = [
+        Self::Load,
+        Self::Prompt,
+        Self::Cancel,
+        Self::SetMode,
+        Self::SetConfigOption,
+        Self::Fork,
+        Self::Resume,
+        Self::Close,
+        Self::Delete,
+        Self::Archive,
+        Self::Unarchive,
+        Self::Status,
+        Self::SetTitle,
+    ];
+
+    /// The subject terminal (ADR#0055 projection) and the ACP protocol method
+    /// for the canonical JSON-RPC body (ADR#0056).
+    fn names(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Load => ("load", "session/load"),
+            Self::Prompt => ("prompt", "session/prompt"),
+            Self::Cancel => ("cancel", "session/cancel"),
+            Self::SetMode => ("set_mode", "session/set_mode"),
+            Self::SetConfigOption => ("set_config_option", "session/set_config_option"),
+            Self::Fork => ("fork", "session/fork"),
+            Self::Resume => ("resume", "session/resume"),
+            Self::Close => ("close", "session/close"),
+            Self::Delete => ("delete", "session/delete"),
+            Self::SetTitle => ("set_title", "session/set_title"),
+            Self::Status => ("status", "session/status"),
+            Self::Unarchive => ("unarchive", "session/unarchive"),
+            Self::Archive => ("archive", "session/archive"),
+        }
+    }
+
     /// NATS subject terminal (ADR#0055 projection). Not the body method.
     pub fn wire_method(&self) -> &'static str {
-        match self {
-            Self::Load => "load",
-            Self::Prompt => "prompt",
-            Self::Cancel => "cancel",
-            Self::SetMode => "set_mode",
-            Self::SetConfigOption => "set_config_option",
-            Self::Fork => "fork",
-            Self::Resume => "resume",
-            Self::Close => "close",
-            Self::Delete => "delete",
-            Self::SetTitle => "set_title",
-            Self::Status => "status",
-            Self::Unarchive => "unarchive",
-            Self::Archive => "archive",
-        }
+        self.names().0
     }
 
     /// ACP protocol method for the canonical JSON-RPC body (ADR#0056).
     pub fn protocol_method(&self) -> &'static str {
+        self.names().1
+    }
+
+    /// The command's subject for `session_id`, the one its
+    /// [`commands`](crate::nats::commands) subject type formats.
+    pub fn subject(&self, prefix: &AcpPrefix, session_id: &AcpSessionId) -> String {
         match self {
-            Self::Load => "session/load",
-            Self::Prompt => "session/prompt",
-            Self::Cancel => "session/cancel",
-            Self::SetMode => "session/set_mode",
-            Self::SetConfigOption => "session/set_config_option",
-            Self::Fork => "session/fork",
-            Self::Resume => "session/resume",
-            Self::Close => "session/close",
-            Self::Delete => "session/delete",
-            Self::SetTitle => "session/set_title",
-            Self::Status => "session/status",
-            Self::Unarchive => "session/unarchive",
-            Self::Archive => "session/archive",
+            Self::Load => commands::LoadSubject::new(prefix, session_id).to_string(),
+            Self::Prompt => commands::PromptSubject::new(prefix, session_id).to_string(),
+            Self::Cancel => commands::CancelSubject::new(prefix, session_id).to_string(),
+            Self::SetMode => commands::SetModeSubject::new(prefix, session_id).to_string(),
+            Self::SetConfigOption => commands::SetConfigOptionSubject::new(prefix, session_id).to_string(),
+            Self::Fork => commands::ForkSubject::new(prefix, session_id).to_string(),
+            Self::Resume => commands::ResumeSubject::new(prefix, session_id).to_string(),
+            Self::Close => commands::CloseSubject::new(prefix, session_id).to_string(),
+            Self::Delete => commands::DeleteSubject::new(prefix, session_id).to_string(),
+            Self::Archive => commands::ArchiveSubject::new(prefix, session_id).to_string(),
+            Self::Unarchive => commands::UnarchiveSubject::new(prefix, session_id).to_string(),
+            Self::Status => commands::StatusSubject::new(prefix, session_id).to_string(),
+            Self::SetTitle => commands::SetTitleSubject::new(prefix, session_id).to_string(),
         }
     }
 
     fn from_suffix(suffix: &str) -> Option<Self> {
-        match suffix {
-            "load" => Some(Self::Load),
-            "prompt" => Some(Self::Prompt),
-            "cancel" => Some(Self::Cancel),
-            "set_mode" => Some(Self::SetMode),
-            "set_config_option" => Some(Self::SetConfigOption),
-            "fork" => Some(Self::Fork),
-            "resume" => Some(Self::Resume),
-            "close" => Some(Self::Close),
-            "delete" => Some(Self::Delete),
-            "set_title" => Some(Self::SetTitle),
-            "status" => Some(Self::Status),
-            "unarchive" => Some(Self::Unarchive),
-            "archive" => Some(Self::Archive),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|method| method.wire_method() == suffix)
     }
 }
 
@@ -159,30 +203,20 @@ pub enum ParsedAgentSubject {
 }
 
 pub fn parse_agent_subject(subject: &str) -> Option<ParsedAgentSubject> {
-    if let Some(parsed) = try_parse_session_agent(subject) {
-        return Some(parsed);
+    if let Some((session_id, method)) = parse_session(subject, SESSION_AGENT_MARKER, SessionAgentMethod::from_suffix) {
+        return Some(ParsedAgentSubject::Session { session_id, method });
     }
-
-    let agent_pos = subject.rfind(".agent.")?;
-    let suffix = &subject[agent_pos + ".agent.".len()..];
-    let method = GlobalAgentMethod::from_suffix(suffix)?;
-    Some(ParsedAgentSubject::Global(method))
+    let agent_pos = subject.rfind(SESSION_AGENT_MARKER)?;
+    GlobalAgentMethod::from_suffix(&subject[agent_pos + SESSION_AGENT_MARKER.len()..]).map(ParsedAgentSubject::Global)
 }
 
-fn try_parse_session_agent(subject: &str) -> Option<ParsedAgentSubject> {
-    for (session_pos, _) in subject.match_indices(SESSION_PREFIX) {
-        let after_session = &subject[session_pos + SESSION_PREFIX.len()..];
-        if let Some(agent_pos) = after_session.find(SESSION_AGENT_MARKER) {
-            let sid = &after_session[..agent_pos];
-            if let Ok(session_id) = AcpSessionId::new(sid) {
-                let method_suffix = &after_session[agent_pos + SESSION_AGENT_MARKER.len()..];
-                if let Some(method) = SessionAgentMethod::from_suffix(method_suffix) {
-                    return Some(ParsedAgentSubject::Session { session_id, method });
-                }
-            }
-        }
-    }
-    None
+/// The first `.session.{id}{marker}{suffix}` in `subject` whose `id` is a
+/// valid session id and whose `suffix` parses.
+fn parse_session<M>(subject: &str, marker: &str, parse: impl Fn(&str) -> Option<M>) -> Option<(AcpSessionId, M)> {
+    subject.match_indices(SESSION_PREFIX).find_map(|(session_pos, _)| {
+        let (session_id, suffix) = subject[session_pos + SESSION_PREFIX.len()..].split_once(marker)?;
+        Some((AcpSessionId::new(session_id).ok()?, parse(suffix)?))
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +236,20 @@ pub enum ClientMethod {
 }
 
 impl ClientMethod {
+    const NAMED: [Self; 11] = [
+        Self::FsReadTextFile,
+        Self::FsWriteTextFile,
+        Self::SessionRequestPermission,
+        Self::SessionUpdate,
+        Self::TerminalCreate,
+        Self::TerminalKill,
+        Self::TerminalOutput,
+        Self::TerminalRelease,
+        Self::TerminalWaitForExit,
+        Self::ElicitationCreate,
+        Self::ElicitationComplete,
+    ];
+
     /// ACP protocol method for the canonical JSON-RPC body (ADR#0056).
     ///
     /// Subject terminals are the dotted projection of this string, except
@@ -263,23 +311,50 @@ impl ClientMethod {
         }
     }
 
-    pub fn from_subject_suffix(suffix: &str) -> Option<Self> {
-        match suffix {
-            "fs.read_text_file" => Some(Self::FsReadTextFile),
-            "fs.write_text_file" => Some(Self::FsWriteTextFile),
-            "session.request_permission" => Some(Self::SessionRequestPermission),
-            "session.update" => Some(Self::SessionUpdate),
-            "terminal.create" => Some(Self::TerminalCreate),
-            "terminal.kill" => Some(Self::TerminalKill),
-            "terminal.output" => Some(Self::TerminalOutput),
-            "terminal.release" => Some(Self::TerminalRelease),
-            "terminal.wait_for_exit" => Some(Self::TerminalWaitForExit),
-            "elicitation.create" => Some(Self::ElicitationCreate),
-            "elicitation.complete" => Some(Self::ElicitationComplete),
-            other => {
-                let ext_name = other.strip_prefix(EXT_SUBJECT_PREFIX)?;
-                ExtMethodName::new(ext_name).ok().map(Self::Ext)
+    /// This method's subject for `session_id`: the dotted protocol method, or
+    /// `ext.{name}`. The [`client_ops`] subject types format the same.
+    pub fn subject(&self, prefix: &AcpPrefix, session_id: &AcpSessionId) -> String {
+        match self {
+            Self::FsReadTextFile => client_ops::FsReadTextFileSubject::new(prefix, session_id).to_string(),
+            Self::FsWriteTextFile => client_ops::FsWriteTextFileSubject::new(prefix, session_id).to_string(),
+            Self::SessionRequestPermission => {
+                client_ops::SessionRequestPermissionSubject::new(prefix, session_id).to_string()
             }
+            Self::SessionUpdate => client_ops::SessionUpdateSubject::new(prefix, session_id).to_string(),
+            Self::TerminalCreate => client_ops::TerminalCreateSubject::new(prefix, session_id).to_string(),
+            Self::TerminalKill => client_ops::TerminalKillSubject::new(prefix, session_id).to_string(),
+            Self::TerminalOutput => client_ops::TerminalOutputSubject::new(prefix, session_id).to_string(),
+            Self::TerminalRelease => client_ops::TerminalReleaseSubject::new(prefix, session_id).to_string(),
+            Self::TerminalWaitForExit => client_ops::TerminalWaitForExitSubject::new(prefix, session_id).to_string(),
+            Self::ElicitationCreate => client_ops::ElicitationCreateSubject::new(prefix, session_id).to_string(),
+            Self::ElicitationComplete => client_ops::ElicitationCompleteSubject::new(prefix, session_id).to_string(),
+            Self::Ext(name) => client_ops::ExtSubject::new(prefix, session_id, name).to_string(),
+        }
+    }
+
+    /// The subject terminal: the protocol method, dotted; for an extension,
+    /// the `ext.` its name follows.
+    fn terminal(&self) -> &'static str {
+        match self {
+            Self::FsReadTextFile => "fs.read_text_file",
+            Self::FsWriteTextFile => "fs.write_text_file",
+            Self::SessionRequestPermission => "session.request_permission",
+            Self::SessionUpdate => "session.update",
+            Self::TerminalCreate => "terminal.create",
+            Self::TerminalKill => "terminal.kill",
+            Self::TerminalOutput => "terminal.output",
+            Self::TerminalRelease => "terminal.release",
+            Self::TerminalWaitForExit => "terminal.wait_for_exit",
+            Self::ElicitationCreate => "elicitation.create",
+            Self::ElicitationComplete => "elicitation.complete",
+            Self::Ext(_) => EXT_SUBJECT_PREFIX,
+        }
+    }
+
+    pub fn from_subject_suffix(suffix: &str) -> Option<Self> {
+        match suffix.strip_prefix(EXT_SUBJECT_PREFIX) {
+            Some(name) => ExtMethodName::new(name).ok().map(Self::Ext),
+            None => Self::NAMED.into_iter().find(|method| method.terminal() == suffix),
         }
     }
 }
@@ -291,19 +366,8 @@ pub struct ParsedClientSubject {
 }
 
 pub fn parse_client_subject(subject: &str) -> Option<ParsedClientSubject> {
-    for (session_pos, _) in subject.match_indices(SESSION_PREFIX) {
-        let after_session = &subject[session_pos + SESSION_PREFIX.len()..];
-        if let Some(client_pos) = after_session.find(SESSION_CLIENT_MARKER) {
-            let sid = &after_session[..client_pos];
-            if let Ok(session_id) = AcpSessionId::new(sid) {
-                let method_suffix = &after_session[client_pos + SESSION_CLIENT_MARKER.len()..];
-                if let Some(method) = ClientMethod::from_subject_suffix(method_suffix) {
-                    return Some(ParsedClientSubject { session_id, method });
-                }
-            }
-        }
-    }
-    None
+    parse_session(subject, SESSION_CLIENT_MARKER, ClientMethod::from_subject_suffix)
+        .map(|(session_id, method)| ParsedClientSubject { session_id, method })
 }
 
 #[cfg(test)]

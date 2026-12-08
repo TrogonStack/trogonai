@@ -25,7 +25,7 @@ fn base_config_from_args<E: ReadEnv>(args: Args, env_provider: &E) -> Result<Con
         .or_else(|| env_provider.var(acp_nats::ENV_ACP_PREFIX).ok())
         .unwrap_or_else(|| acp_nats::DEFAULT_ACP_PREFIX.to_string());
     let prefix = AcpPrefix::new(raw_prefix)?;
-    Ok(Config::with_prefix(prefix, NatsConfig::from_env(env_provider)))
+    Ok(Config::new(prefix, NatsConfig::from_env(env_provider)))
 }
 
 #[cfg(test)]

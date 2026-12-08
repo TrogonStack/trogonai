@@ -20,10 +20,10 @@ use trogon_nats::jetstream::{
 use crate::acp_prefix::AcpPrefix;
 use crate::client_handler::ClientHandler;
 use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN};
+use crate::metrics::Metrics;
 use crate::nats::AcpStream;
 use crate::nats::{ClientMethod, parse_client_subject};
 use crate::session_id::AcpSessionId;
-use crate::telemetry::metrics::Metrics;
 use crate::update_feed_handle::{LastStored, UpdateFeedHandle};
 
 /// Why the feed stopped reading, before it starts again.
@@ -194,10 +194,10 @@ where
         let headers = message.headers.as_ref().unwrap_or(&no_headers);
         match parse_client_subject(&message.subject).map(|parsed| parsed.method) {
             Some(ClientMethod::SessionUpdate) => {
-                super::session_update::handle(headers, &message.payload, client, false, metrics).await;
+                super::session_update(headers, &message.payload, client, metrics).await;
             }
             Some(ClientMethod::ElicitationComplete) => {
-                super::elicitation_complete::handle(headers, &message.payload, client, false, metrics).await;
+                super::elicitation_complete(headers, &message.payload, client, metrics).await;
             }
             _ => warn!(subject = %message.subject, "Skipping a stored message that is not a client notification"),
         }

@@ -1226,3 +1226,19 @@ fn client_proxy_stays_send_for_sdk_transports() {
     assert_send_val(&future);
     drop(future);
 }
+
+// Each method's own tests.
+mod elicitation_complete_tests;
+mod elicitation_create_tests;
+mod ext_tests;
+mod fs_read_text_file_tests;
+mod fs_write_text_file_tests;
+mod malformed_header_tests;
+mod request_permission_tests;
+mod rpc_reply_tests;
+mod session_update_tests;
+mod terminal_create_tests;
+mod terminal_kill_tests;
+mod terminal_output_tests;
+mod terminal_release_tests;
+mod terminal_wait_for_exit_tests;

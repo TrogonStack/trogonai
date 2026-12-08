@@ -1,7 +1,6 @@
 use agent_client_protocol::{Error, ErrorCode};
 use async_nats::jetstream::AckKind;
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
-use async_nats::subject::ToSubject;
 use futures::StreamExt;
 use jsonrpc_nats::RequestId;
 use serde::de::DeserializeOwned;
@@ -16,7 +15,8 @@ use trogon_nats::jetstream::{
 
 use crate::acp_prefix::AcpPrefix;
 use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN, RESUME_REWIND, SESSION_ID_HEADER};
-use crate::jetstream::{consumers, streams};
+use crate::jetstream::consumers;
+use crate::nats::{AcpStream, SessionAgentMethod};
 use crate::req_id::ReqId;
 use crate::session_id::AcpSessionId;
 use crate::wire::{decode_response, encode_request, req_id_from_request_headers};
@@ -77,47 +77,14 @@ impl<J: JetStreamGetStream> JsRequestError<J> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn js_request<J, Req, Res>(
-    js: &J,
-    subject: &str,
-    method: &str,
-    request: &Req,
-    prefix: &AcpPrefix,
-    session_id: &AcpSessionId,
-    req_id: &ReqId,
-    operation_timeout: Duration,
-) -> agent_client_protocol::Result<Res>
-where
-    J: JetStreamPublisher + JetStreamGetStream,
-    JsMessageOf<J>: JsRequestMessage,
-    Req: serde::Serialize,
-    Res: DeserializeOwned,
-{
-    publish_and_await(
-        js,
-        subject.to_string(),
-        method,
-        request,
-        prefix,
-        session_id,
-        req_id,
-        operation_timeout,
-    )
-    .await
-    .map_err(|e| e.into_error("request timed out waiting for runner"))
-}
-
 /// Publishes a request on the commands stream and waits for its correlated
 /// response on the session's responses stream.
 ///
 /// A failing response consumer is recreated until `operation_timeout`, so a
 /// network stall shorter than the timeout does not fail the request.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn publish_and_await<J, Req, Res>(
     js: &J,
-    subject: impl ToSubject + Send,
-    method: &str,
+    method: &SessionAgentMethod,
     request: &Req,
     prefix: &AcpPrefix,
     session_id: &AcpSessionId,
@@ -139,13 +106,17 @@ where
         .await
         .map_err(|e| rejected(e.to_string()))?;
 
-    let encoded = encode_request(method, RequestId::String(req_id.as_str().to_string()), request)
-        .map_err(|e| rejected(format!("encode request: {e}")))?;
+    let encoded = encode_request(
+        method.protocol_method(),
+        RequestId::String(req_id.as_str().to_string()),
+        request,
+    )
+    .map_err(|e| rejected(format!("encode request: {e}")))?;
 
     let mut headers = encoded.headers;
     headers.insert(SESSION_ID_HEADER, session_id.as_str());
 
-    js.publish_with_headers(subject, headers, encoded.body)
+    js.publish_with_headers(method.subject(prefix, session_id), headers, encoded.body)
         .await
         .map_err(|e| rejected(format!("js publish: {e}")))?
         .await
@@ -175,7 +146,7 @@ where
     JsMessageOf<J>: JsRequestMessage,
 {
     async fn open(js: &'a J, prefix: &AcpPrefix, session_id: &AcpSessionId) -> Result<Self, ResponseConsumerError<J>> {
-        let stream_name = streams::responses_stream_name(prefix);
+        let stream_name = AcpStream::Responses.stream_name(prefix);
         let config = consumers::response_consumer(prefix, session_id);
         let rewind_to = SystemTime::now()
             .checked_sub(RESUME_REWIND)

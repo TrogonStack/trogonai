@@ -5,7 +5,7 @@
 use super::*;
 use crate::serving;
 use acp_nats::AcpPrefix;
-use acp_nats::jetstream::streams::commands_stream_name;
+use acp_nats::nats::AcpStream;
 use acp_nats::wire::encode_request;
 use agent_client_protocol::v1::schema::{LoadSessionRequest, LoadSessionResponse};
 use async_nats::jetstream::consumer::{PullConsumer, pull};
@@ -117,7 +117,10 @@ async fn assert_redelivered_when_the_run_ends(
     let js = NatsJetStreamClient::new(jetstream.clone());
     let prefix = AcpPrefix::new(prefix).unwrap();
     crate::streams::provision(&js, &prefix).await.expect("provision");
-    let mut stream = jetstream.get_stream(commands_stream_name(&prefix)).await.unwrap();
+    let mut stream = jetstream
+        .get_stream(AcpStream::Commands.stream_name(&prefix))
+        .await
+        .unwrap();
 
     let launcher = StuckLauncher::default();
     let handshake = Arc::new(ClientHandshake::default());

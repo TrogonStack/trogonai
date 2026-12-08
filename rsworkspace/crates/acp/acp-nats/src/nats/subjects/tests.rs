@@ -1,6 +1,7 @@
 use super::{AcpStream, StreamAssignment, client_ops, commands, global, responses, subscriptions};
 use crate::acp_prefix::AcpPrefix;
 use crate::ext_method_name::ExtMethodName;
+use crate::nats::{ClientMethod, GlobalAgentMethod, SessionAgentMethod};
 use crate::session_id::AcpSessionId;
 use async_nats::subject::ToSubject;
 
@@ -677,4 +678,184 @@ fn to_subject_produces_correct_nats_subject() {
         responses::ResponseSubject::new(&prefix, &sid).to_subject().as_str(),
         "acp.v1.session.s1.agent.response"
     );
+}
+
+#[test]
+fn session_agent_method_subjects_match_the_command_subjects() {
+    let (prefix, s) = (p("my.multi.part"), sid("s1"));
+    let cases = [
+        (
+            SessionAgentMethod::Load,
+            commands::LoadSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Prompt,
+            commands::PromptSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Cancel,
+            commands::CancelSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::SetMode,
+            commands::SetModeSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::SetConfigOption,
+            commands::SetConfigOptionSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Fork,
+            commands::ForkSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Resume,
+            commands::ResumeSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Close,
+            commands::CloseSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Delete,
+            commands::DeleteSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Archive,
+            commands::ArchiveSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Unarchive,
+            commands::UnarchiveSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::Status,
+            commands::StatusSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            SessionAgentMethod::SetTitle,
+            commands::SetTitleSubject::new(&prefix, &s).to_string(),
+        ),
+    ];
+    for (method, subject) in cases {
+        assert_eq!(method.subject(&prefix, &s), subject, "{method:?}");
+    }
+}
+
+#[test]
+fn global_agent_method_subjects_match_the_global_subjects() {
+    let prefix = p("my.multi.part");
+    let ext = method("vendor.op");
+    let cases = [
+        (
+            GlobalAgentMethod::Initialize,
+            global::InitializeSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::Authenticate,
+            global::AuthenticateSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::AuthStatus,
+            global::AuthStatusSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::Logout,
+            global::LogoutSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::SessionNew,
+            global::SessionNewSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::SessionList,
+            global::SessionListSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::SessionOptions,
+            global::SessionOptionsSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::ProvidersList,
+            global::ProvidersListSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::ProvidersSet,
+            global::ProvidersSetSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::ProvidersDisable,
+            global::ProvidersDisableSubject::new(&prefix).to_string(),
+        ),
+        (
+            GlobalAgentMethod::Ext(ext.clone()),
+            global::ExtSubject::new(&prefix, &ext).to_string(),
+        ),
+        (
+            GlobalAgentMethod::Ext(ext.clone()),
+            global::ExtNotifySubject::new(&prefix, &ext).to_string(),
+        ),
+    ];
+    for (method, subject) in cases {
+        assert_eq!(method.subject(&prefix), subject, "{method:?}");
+    }
+}
+
+#[test]
+fn client_method_subjects_match_the_client_op_subjects() {
+    let (prefix, s) = (p("my.multi.part"), sid("s1"));
+    let ext = method("_vendor/op");
+    let cases = [
+        (
+            ClientMethod::FsReadTextFile,
+            client_ops::FsReadTextFileSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::FsWriteTextFile,
+            client_ops::FsWriteTextFileSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::SessionRequestPermission,
+            client_ops::SessionRequestPermissionSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::SessionUpdate,
+            client_ops::SessionUpdateSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalCreate,
+            client_ops::TerminalCreateSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalKill,
+            client_ops::TerminalKillSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalOutput,
+            client_ops::TerminalOutputSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalRelease,
+            client_ops::TerminalReleaseSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::TerminalWaitForExit,
+            client_ops::TerminalWaitForExitSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::ElicitationCreate,
+            client_ops::ElicitationCreateSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::ElicitationComplete,
+            client_ops::ElicitationCompleteSubject::new(&prefix, &s).to_string(),
+        ),
+        (
+            ClientMethod::Ext(ext.clone()),
+            client_ops::ExtSubject::new(&prefix, &s, &ext).to_string(),
+        ),
+    ];
+    for (method, subject) in cases {
+        assert_eq!(method.subject(&prefix, &s), subject, "{method:?}");
+    }
 }
