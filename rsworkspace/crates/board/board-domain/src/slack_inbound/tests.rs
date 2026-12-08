@@ -98,6 +98,16 @@ fn receive_records_a_reply_once_by_origin() {
 }
 
 #[test]
+fn receive_rejects_a_reused_id_with_another_origin() {
+    let state = apply(SlackInboundState::default(), &receive("a", "1730000000.000002"));
+
+    assert_eq!(
+        decide_error(state, &receive("a", "1730000000.000003")),
+        SlackInboundError::DuplicateId
+    );
+}
+
+#[test]
 fn settle_happens_exactly_once() {
     let state = apply(SlackInboundState::default(), &receive("a", "1730000000.000002"));
     let state = apply(state, &settle("a"));

@@ -10,3 +10,5 @@ pub(super) const CONFLICT_RETRIES: u32 = 10;
 pub(super) const SERVICE_ACTOR: &str = "board-service";
 /// Snapshots bucket key prefix of the process manager's stream cursor.
 pub(super) const CURSOR_KEY_PREFIX: &str = "board.slack_inbound.cursor.v1";
+/// Legacy bucket key prefix of queue content the drain set aside.
+pub(super) const QUARANTINE_KEY_PREFIX: &str = "quarantine";
