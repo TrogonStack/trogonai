@@ -49,7 +49,7 @@ fn caller() -> Caller {
 }
 
 async fn create(store: &Store, board: &str, caller: &Caller, title: &str) -> Result<Issue> {
-    Ok(store
+    store
         .create_issue(
             board,
             caller,
@@ -67,7 +67,7 @@ async fn create(store: &Store, board: &str, caller: &Caller, title: &str) -> Res
             },
             None,
         )
-        .await?)
+        .await
 }
 
 fn related(issue: &str, other: &str) -> RelationshipEvent {

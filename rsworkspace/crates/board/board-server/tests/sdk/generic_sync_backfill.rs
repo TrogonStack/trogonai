@@ -24,7 +24,6 @@ async fn stock_sdk_backfills_a_new_target_and_preserves_no_sync_delivery_suppres
     let token = connector.token.clone();
     let output = tokio::task::spawn_blocking(move || {
         std::process::Command::new("node")
-            .arg("--experimental-transform-types")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/tests/sdk/generic_sync_backfill.mjs"

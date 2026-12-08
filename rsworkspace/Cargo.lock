@@ -1609,6 +1609,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "trogon-nats",
  "trogon-semconv",
  "trogon-std",
  "trogonai-proto",

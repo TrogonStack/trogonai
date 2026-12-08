@@ -39,6 +39,16 @@ pub struct TaskOrigin {
 
 type ReactionActors = BTreeMap<String, BTreeMap<String, BTreeMap<String, ReactionActor>>>;
 
+fn recorded_at(record: &trogon_decider_runtime::StreamEvent) -> DateTime<Utc> {
+    record
+        .event
+        .headers
+        .get_str(crate::issues::transfers::constants::ORIGINAL_RECORDED_AT)
+        .and_then(|value| value.parse::<i64>().ok())
+        .map(DateTime::from_timestamp_nanos)
+        .unwrap_or(record.recorded_at)
+}
+
 pub struct ThreadHistory {
     pub task_origin: Option<TaskOrigin>,
     pub claim_actor_profile: Option<ActorProfile>,
@@ -210,7 +220,7 @@ impl Store {
                 author_is_workload: event.actor_is_workload,
                 author_profile: event.actor_profile().cloned(),
                 created_position: version,
-                created_at: record.recorded_at,
+                created_at: recorded_at(&record),
                 edited_at: None,
                 version,
                 revision: version,
@@ -218,7 +228,7 @@ impl Store {
             message.version = version;
             match event.change().and_then(|change| change.case()) {
                 Some(ThreadChangeCase::Edited(_)) => {
-                    message.edited_at = Some(record.recorded_at);
+                    message.edited_at = Some(recorded_at(&record));
                     message.revision = version;
                 }
                 Some(ThreadChangeCase::Deleted(_)) => message.revision = version,

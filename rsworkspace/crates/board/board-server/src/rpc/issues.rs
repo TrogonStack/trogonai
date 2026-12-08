@@ -284,7 +284,8 @@ impl Gateway {
     ) -> ServiceResult<api::Issue> {
         let p = input.to_owned_message();
         let coordinate = self.canonical_issue(&ctx, &p.board_id, &p.issue_id).await?;
-        let issue = Box::pin(self.store.get_scoped_issue(
+        let destination = self.for_board(&coordinate.board).await?;
+        let issue = Box::pin(destination.store.get_scoped_issue(
             &coordinate.board,
             &super::issue_relationships::RequestCallers(self, &ctx),
             &coordinate.id,

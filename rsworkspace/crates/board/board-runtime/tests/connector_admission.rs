@@ -224,6 +224,7 @@ async fn retained_deletion_and_transfer_locations_are_denied_without_source_fall
             .await?;
             let transfer = v1::Transfer {
                 receipt: v1::TransferReceipt {
+                    transfer_id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
                     source: v1::IssueLocation {
                         board: BOARD.into(),
                         id: thread.clone(),

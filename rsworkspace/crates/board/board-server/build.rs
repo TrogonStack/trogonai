@@ -53,9 +53,24 @@ fn main() -> anyhow::Result<()> {
         } else {
             format!("api::{response}")
         };
+        let board_field = set
+            .file
+            .iter()
+            .filter(|file| file.package() == "trogonai.board.v1")
+            .flat_map(|file| &file.message_type)
+            .find(|message| message.name() == input)
+            .context("Board request descriptor missing")?
+            .field
+            .iter()
+            .find(|field| field.name() == "board_id");
+        let receiver = match board_field {
+            Some(field) if field.proto3_optional() => "self.for_board(input.board_id.unwrap_or_default()).await?",
+            Some(_) => "self.for_board(input.board_id).await?",
+            None => "self",
+        };
         handlers.push(format!(r#"
             async fn {call}(&self, ctx: RequestContext, input: ServiceRequest<'_, api::{input}>) -> ServiceResult<{response}> {{
-                crate::telemetry::rpc("{name}", Box::pin(self.handle_{call}(ctx, input))).await
+                crate::telemetry::rpc("{name}", Box::pin({receiver}.handle_{call}(ctx, input))).await
             }}"#));
         let routes_for_method: Vec<_> = operations
             .iter()
@@ -109,7 +124,16 @@ fn main() -> anyhow::Result<()> {
         } else {
             "unary_result(response.body, format)"
         };
-        arms.push(format!("{name:?} => {{ let wire=input.encode::<api::{input}>()?; let view=api::{input}::decode_view(&wire).map_err(|_|invalid())?; let response=Box::pin(gateway.{call}(ctx,ServiceRequest::from_parts(&view,&wire))).await?; {encode} }}"));
+        arms.push(format!(
+            r#"
+            {name:?} => |gateway, ctx, input, format| Box::pin(async move {{
+                let wire = input.encode::<api::{input}>()?;
+                let view = api::{input}::decode_view(&wire).map_err(|_| invalid())?;
+                let response = Box::pin(gateway.{call}(ctx, ServiceRequest::from_parts(&view, &wire))).await?;
+                {encode}
+            }})
+        "#
+        ));
     }
     fs::write(
         out.join("observed_service.rs"),
@@ -123,7 +147,15 @@ fn main() -> anyhow::Result<()> {
     fs::write(
         out.join("routes.rs"),
         format!(
-            "static ROUTES:&[Route]=&[{}]; async fn dispatch(gateway:&Gateway,method:&str,ctx:RequestContext,input:Input,format:Format)->Result<Output,ConnectError> {{match method {{ {}, _=> Err(ConnectError::new(ErrorCode::NotFound,\"unknown Board operation\")) }} }}",
+            r#"
+            static ROUTES: &[Route] = &[{}];
+            async fn dispatch(gateway: &Gateway, method: &str, ctx: RequestContext, input: Input, format: Format) -> Result<Output, ConnectError> {{
+                let handler: RouteHandler = match method {{
+                    {},
+                    _ => return Err(ConnectError::new(ErrorCode::NotFound, "unknown Board operation")),
+                }};
+                handler(gateway, ctx, input, format).await
+            }}"#,
             routes.join(","),
             arms.join(",")
         ),

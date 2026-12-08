@@ -1,0 +1,567 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "../src/test_support.rs"]
+mod common;
+
+use anyhow::Result;
+use async_nats::jetstream;
+use board_domain::{
+    board::{AccessContext, BoardAction, Permission, Principal},
+    issue::{IssueStatus, NewIssue},
+    issue_relationships::{IssueGraph, RelationshipAction, RelationshipEvent, RelationshipEventCase},
+};
+use board_runtime::{Store, access::Caller, issue_relationships::BoardCallers};
+use trogon_decider::{EventData, EventDecode, Evolve};
+
+const A: &str = "brd-01jd0000000000000000000050";
+const B: &str = "brd-01jd0000000000000000000051";
+const C: &str = "brd-01jd0000000000000000000052";
+
+struct Credentials(Caller, Option<&'static str>);
+impl BoardCallers for Credentials {
+    async fn caller(&self, board: &str) -> Result<Option<Caller>> {
+        Ok(self.1.is_none_or(|only| board == only).then(|| self.0.clone()))
+    }
+}
+
+fn owner() -> Caller {
+    Caller {
+        access: AccessContext {
+            github: None,
+            principal: Principal::Person("owner".to_owned().try_into().unwrap()),
+            groups: Default::default(),
+            role_cap: [Permission::Read, Permission::Manage, Permission::Post].into(),
+            delegated_cap: None,
+        },
+        profile_details: None,
+        credential_until: None,
+        profile: None,
+        can_create_board: true,
+    }
+}
+
+fn data(title: &str) -> NewIssue {
+    NewIssue {
+        title: title.into(),
+        channel: "dev".parse().unwrap(),
+        body: String::new(),
+        status: IssueStatus::Todo,
+        labels: Default::default(),
+        assignees: Default::default(),
+        fields: Default::default(),
+        issue_type: None,
+        milestone: None,
+        tenant: Default::default(),
+    }
+}
+
+async fn boards(store: &Store, who: &Caller) -> Result<()> {
+    for board in [A, B] {
+        store
+            .for_board(board)
+            .await?
+            .mutate_board(board, who, BoardAction::Create { name: board.into() })
+            .await?;
+    }
+    Ok(())
+}
+
+fn qualify(board: &str, id: &mut String) {
+    if !id.contains('/') {
+        *id = format!("{board}/{id}");
+    }
+}
+
+fn qualify_event(board: &str, event: &mut RelationshipEvent) {
+    let Some(event) = event.event.as_mut() else {
+        return;
+    };
+    match event {
+        RelationshipEventCase::Relocated(event) => {
+            qualify(board, &mut event.previous);
+            qualify(board, &mut event.current);
+        }
+        RelationshipEventCase::RelatedAdded(event) => {
+            qualify(board, &mut event.issue);
+            qualify(board, &mut event.other);
+        }
+        RelationshipEventCase::RelatedRemoved(event) => {
+            qualify(board, &mut event.issue);
+            qualify(board, &mut event.other);
+        }
+        RelationshipEventCase::ChildPlaced(event) => {
+            qualify(board, &mut event.child);
+            qualify(board, &mut event.parent);
+            for id in event.before.iter_mut().chain(event.previous_parent.iter_mut()) {
+                qualify(board, id);
+            }
+        }
+        RelationshipEventCase::ChildRemoved(event) => {
+            qualify(board, &mut event.child);
+            qualify(board, &mut event.parent);
+        }
+        RelationshipEventCase::DependencyAdded(event) => {
+            qualify(board, &mut event.blocked);
+            qualify(board, &mut event.blocker);
+        }
+        RelationshipEventCase::DependencyRemoved(event) => {
+            qualify(board, &mut event.blocked);
+            qualify(board, &mut event.blocker);
+        }
+    }
+}
+
+async fn relationship_graph(js: &jetstream::Context, board: &str) -> Result<IssueGraph> {
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
+    let mut graph = IssueGraph::default();
+    let mut sequence = 1;
+    loop {
+        let message = match stream.get_first_raw_message_by_subject(&subject, sequence).await {
+            Ok(message) => message,
+            Err(error) if error.kind() == jetstream::stream::RawMessageErrorKind::NoMessageFound => {
+                break;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let kind = message
+            .headers
+            .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+            .map(|value| value.as_str())
+            .unwrap_or_default();
+        if let Some(mut event) = RelationshipEvent::decode(EventData::new(kind, &message.payload))?.into_decoded() {
+            qualify_event(board, &mut event);
+            graph = graph.evolve(&event)?;
+        }
+        sequence = message.sequence + 1;
+    }
+    Ok(graph)
+}
+
+#[tokio::test]
+async fn a_moved_parent_keeps_child_order_dependencies_and_related_links() -> Result<()> {
+    let (broker_a, broker_b) = tokio::join!(common::Server::start(), common::Server::start());
+    let a_js = broker_a.jetstream().await;
+    let b_js = broker_b.jetstream().await;
+    let source = Store::open(a_js.clone())
+        .await?
+        .with_board_routes([(B.to_owned(), b_js.clone())])?;
+    let destination = Store::open(b_js.clone())
+        .await?
+        .with_board_routes([(A.to_owned(), a_js)])?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&source, &who).await?;
+    let parent = source.create_issue(A, &who, data("Parent"), None).await?;
+    let first = source.create_issue(A, &who, data("First"), None).await?;
+    let second = source.create_issue(A, &who, data("Second"), None).await?;
+    let third = source.create_issue(A, &who, data("Third"), None).await?;
+    let blocker = source.create_issue(A, &who, data("Blocker"), None).await?;
+    let blocked = source.create_issue(A, &who, data("Blocked"), None).await?;
+    let peer = source.create_issue(A, &who, data("Peer"), None).await?;
+    for child in [&first, &second, &third] {
+        source
+            .change_scoped_relationship(
+                A,
+                &all,
+                &child.id,
+                RelationshipAction::SetParent {
+                    parent: parent.id.clone(),
+                    before: None,
+                },
+            )
+            .await?;
+    }
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &parent.id,
+            RelationshipAction::ReorderChild {
+                child: third.id.clone(),
+                before: Some(first.id.clone()),
+            },
+        )
+        .await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &parent.id,
+            RelationshipAction::AddBlockedBy {
+                blocker: blocker.id.clone(),
+            },
+        )
+        .await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &parent.id,
+            RelationshipAction::AddBlocks {
+                blocked: blocked.id.clone(),
+            },
+        )
+        .await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &parent.id,
+            RelationshipAction::AddRelated {
+                issue_id: peer.id.clone(),
+            },
+        )
+        .await?;
+
+    source.transfer_issue(A, &all, &parent.id, B, None, "move").await?;
+
+    let moved = destination.scoped_relationships(B, &all, &parent.id).await?;
+    assert_eq!(
+        moved.children,
+        [
+            format!("{A}/{}", third.id),
+            format!("{A}/{}", first.id),
+            format!("{A}/{}", second.id),
+        ]
+    );
+    assert_eq!(moved.blocked_by, [format!("{A}/{}", blocker.id)]);
+    assert_eq!(moved.blocks, [format!("{A}/{}", blocked.id)]);
+    assert_eq!(moved.related, [format!("{A}/{}", peer.id)]);
+    for child in [&first, &second, &third] {
+        let relationship = source.scoped_relationships(A, &all, &child.id).await?;
+        assert_eq!(relationship.parent, Some(format!("{B}/{}", parent.id)));
+    }
+
+    source.transfer_issue(B, &all, &parent.id, A, None, "back").await?;
+    let returned = source.scoped_relationships(A, &all, &parent.id).await?;
+    assert_eq!(
+        returned.children,
+        [third.id.clone(), first.id.clone(), second.id.clone()]
+    );
+    assert_eq!(returned.blocked_by, [blocker.id]);
+    assert_eq!(returned.blocks, [blocked.id]);
+    assert_eq!(returned.related, [peer.id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn siblings_keep_source_order_when_they_move_one_at_a_time() -> Result<()> {
+    let (broker_a, broker_b) = tokio::join!(common::Server::start(), common::Server::start());
+    let a_js = broker_a.jetstream().await;
+    let b_js = broker_b.jetstream().await;
+    let source = Store::open(a_js.clone())
+        .await?
+        .with_board_routes([(B.to_owned(), b_js.clone())])?;
+    let destination = Store::open(b_js.clone())
+        .await?
+        .with_board_routes([(A.to_owned(), a_js)])?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&source, &who).await?;
+    let parent = source.create_issue(A, &who, data("Parent"), None).await?;
+    let first = source.create_issue(A, &who, data("First"), None).await?;
+    let second = source.create_issue(A, &who, data("Second"), None).await?;
+    let third = source.create_issue(A, &who, data("Third"), None).await?;
+    for child in [&first, &second, &third] {
+        source
+            .change_scoped_relationship(
+                A,
+                &all,
+                &child.id,
+                RelationshipAction::SetParent {
+                    parent: parent.id.clone(),
+                    before: None,
+                },
+            )
+            .await?;
+    }
+
+    for child in [&second, &first, &third] {
+        source
+            .transfer_issue(A, &all, &child.id, B, None, child.id.as_str())
+            .await?;
+    }
+
+    let expected = [
+        format!("{B}/{}", first.id),
+        format!("{B}/{}", second.id),
+        format!("{B}/{}", third.id),
+    ];
+    assert_eq!(
+        source.scoped_relationships(A, &all, &parent.id).await?.children,
+        expected
+    );
+    let graph = relationship_graph(&b_js, B).await?;
+    assert_eq!(graph.relationships(&format!("{A}/{}", parent.id)).children, expected);
+    for child in [&first, &second, &third] {
+        assert_eq!(
+            destination.scoped_relationships(B, &all, &child.id).await?.parent,
+            Some(format!("{A}/{}", parent.id))
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn same_store_moves_are_idempotent_and_keep_child_order() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&store, &who).await?;
+    let parent = store.create_issue(A, &who, data("Parent"), None).await?;
+    let first = store.create_issue(A, &who, data("First"), None).await?;
+    let second = store.create_issue(A, &who, data("Second"), None).await?;
+    for child in [&first, &second] {
+        store
+            .change_scoped_relationship(
+                A,
+                &all,
+                &child.id,
+                RelationshipAction::SetParent {
+                    parent: parent.id.clone(),
+                    before: None,
+                },
+            )
+            .await?;
+    }
+    let receipt = store.transfer_issue(A, &all, &parent.id, B, None, "move").await?;
+    assert_eq!(
+        store.transfer_issue(A, &all, &parent.id, B, None, "move").await?,
+        receipt
+    );
+    store.reconcile_issue_transfers().await?;
+    assert_eq!(
+        store.scoped_relationships(B, &all, &parent.id).await?.children,
+        [format!("{A}/{}", first.id), format!("{A}/{}", second.id)]
+    );
+
+    store.transfer_issue(B, &all, &parent.id, A, None, "back").await?;
+    let returned = store.scoped_relationships(A, &all, &parent.id).await?;
+    assert_eq!(returned.children, [first.id, second.id]);
+    assert!(returned.parent.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn duplicate_references_follow_a_moved_canonical_issue() -> Result<()> {
+    let (broker_a, broker_b) = tokio::join!(common::Server::start(), common::Server::start());
+    let a_js = broker_a.jetstream().await;
+    let source = Store::open(a_js)
+        .await?
+        .with_board_routes([(B.to_owned(), broker_b.jetstream().await)])?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&source, &who).await?;
+    let canonical = source.create_issue(A, &who, data("Canonical"), None).await?;
+    let duplicate = source.create_issue(A, &who, data("Duplicate"), None).await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &duplicate.id,
+            RelationshipAction::MarkDuplicate {
+                canonical: canonical.id.clone(),
+            },
+        )
+        .await?;
+
+    source.transfer_issue(A, &all, &canonical.id, B, None, "move").await?;
+
+    let remaining = source.scoped_relationships(A, &all, &duplicate.id).await?;
+    assert_eq!(remaining.duplicate_of, Some(format!("{B}/{}", canonical.id)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn removals_on_the_destination_survive_moving_back() -> Result<()> {
+    let (broker_a, broker_b) = tokio::join!(common::Server::start(), common::Server::start());
+    let a_js = broker_a.jetstream().await;
+    let b_js = broker_b.jetstream().await;
+    let source = Store::open(a_js.clone())
+        .await?
+        .with_board_routes([(B.to_owned(), b_js.clone())])?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&source, &who).await?;
+    let parent = source.create_issue(A, &who, data("Parent"), None).await?;
+    let child = source.create_issue(A, &who, data("Child"), None).await?;
+    let related = source.create_issue(A, &who, data("Related"), None).await?;
+    let blocker = source.create_issue(A, &who, data("Blocker"), None).await?;
+    let blocked = source.create_issue(A, &who, data("Blocked"), None).await?;
+    let sibling = source.create_issue(A, &who, data("Sibling"), None).await?;
+    let destination_related = source.create_issue(A, &who, data("Destination related"), None).await?;
+    let destination_child = source.create_issue(A, &who, data("Destination child"), None).await?;
+    let destination_blocker = source.create_issue(A, &who, data("Destination blocker"), None).await?;
+    for (issue, action) in [
+        (
+            &child,
+            RelationshipAction::SetParent {
+                parent: parent.id.clone(),
+                before: None,
+            },
+        ),
+        (
+            &sibling,
+            RelationshipAction::SetParent {
+                parent: parent.id.clone(),
+                before: None,
+            },
+        ),
+        (
+            &child,
+            RelationshipAction::AddRelated {
+                issue_id: related.id.clone(),
+            },
+        ),
+        (
+            &child,
+            RelationshipAction::AddBlockedBy {
+                blocker: blocker.id.clone(),
+            },
+        ),
+        (
+            &child,
+            RelationshipAction::AddBlocks {
+                blocked: blocked.id.clone(),
+            },
+        ),
+    ] {
+        source.change_scoped_relationship(A, &all, &issue.id, action).await?;
+    }
+
+    source.transfer_issue(A, &all, &child.id, B, None, "out").await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &destination_related.id,
+            RelationshipAction::AddRelated {
+                issue_id: format!("{B}/{}", child.id),
+            },
+        )
+        .await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &destination_child.id,
+            RelationshipAction::SetParent {
+                parent: format!("{B}/{}", child.id),
+                before: None,
+            },
+        )
+        .await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &destination_blocker.id,
+            RelationshipAction::AddBlocks {
+                blocked: format!("{B}/{}", child.id),
+            },
+        )
+        .await?;
+
+    let destination = source.scoped_to_board(B).await?;
+    assert_eq!(
+        destination.scoped_relationships(B, &all, &child.id).await?.parent,
+        Some(format!("{A}/{}", parent.id))
+    );
+    for action in [
+        RelationshipAction::RemoveParent,
+        RelationshipAction::RemoveRelated {
+            issue_id: format!("{A}/{}", related.id),
+        },
+        RelationshipAction::RemoveBlockedBy {
+            blocker: format!("{A}/{}", blocker.id),
+        },
+        RelationshipAction::RemoveBlocks {
+            blocked: format!("{A}/{}", blocked.id),
+        },
+    ] {
+        destination
+            .change_scoped_relationship(B, &all, &child.id, action)
+            .await?;
+    }
+    let detached = destination.scoped_relationships(B, &all, &child.id).await?;
+    assert!(detached.parent.is_none());
+    assert!(detached.related.is_empty());
+    assert!(detached.blocked_by.is_empty());
+    assert!(detached.blocks.is_empty());
+
+    let receipt = source.transfer_issue(B, &all, &child.id, A, None, "back").await?;
+
+    let returned = source.scoped_relationships(A, &all, &child.id).await?;
+    assert!(returned.parent.is_none());
+    assert!(returned.children.contains(&destination_child.id));
+    assert!(returned.related.contains(&destination_related.id));
+    assert!(!returned.related.contains(&related.id));
+    assert!(returned.blocked_by.contains(&destination_blocker.id));
+    assert!(!returned.blocked_by.contains(&blocker.id));
+    assert!(!returned.blocks.contains(&blocked.id));
+    let parent_view = source.scoped_relationships(A, &all, &parent.id).await?;
+    assert!(!parent_view.children.contains(&child.id));
+    assert!(parent_view.children.contains(&sibling.id));
+
+    assert_eq!(
+        source.transfer_issue(B, &all, &child.id, A, None, "back").await?,
+        receipt
+    );
+    source.reconcile_issue_transfers().await?;
+    let restarted = Store::open(a_js).await?.with_board_routes([(B.to_owned(), b_js)])?;
+    let replayed = restarted.scoped_relationships(A, &all, &child.id).await?;
+    assert!(replayed.parent.is_none());
+    assert!(replayed.children.contains(&destination_child.id));
+    assert!(replayed.related.contains(&destination_related.id));
+    assert!(!replayed.related.contains(&related.id));
+    assert!(replayed.blocked_by.contains(&destination_blocker.id));
+    assert!(!replayed.blocked_by.contains(&blocker.id));
+    assert!(!replayed.blocks.contains(&blocked.id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn returning_through_a_third_board_does_not_leave_a_stale_child_coordinate() -> Result<()> {
+    let (broker_a, broker_b, broker_c) = tokio::join!(
+        common::Server::start(),
+        common::Server::start(),
+        common::Server::start()
+    );
+    let source = Store::open(broker_a.jetstream().await).await?.with_board_routes([
+        (B.to_owned(), broker_b.jetstream().await),
+        (C.to_owned(), broker_c.jetstream().await),
+    ])?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&source, &who).await?;
+    source
+        .for_board(C)
+        .await?
+        .mutate_board(C, &who, BoardAction::Create { name: C.into() })
+        .await?;
+    let parent = source.create_issue(A, &who, data("Parent"), None).await?;
+    let child = source.create_issue(A, &who, data("Child"), None).await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &child.id,
+            RelationshipAction::SetParent {
+                parent: parent.id.clone(),
+                before: None,
+            },
+        )
+        .await?;
+
+    source.transfer_issue(A, &all, &child.id, B, None, "a-to-b").await?;
+    source.transfer_issue(B, &all, &child.id, C, None, "b-to-c").await?;
+    source.transfer_issue(C, &all, &child.id, A, None, "c-to-a").await?;
+
+    let returned = source.scoped_relationships(A, &all, &child.id).await?;
+    assert_eq!(returned.parent, Some(parent.id.clone()));
+    let parent_view = source.scoped_relationships(A, &all, &parent.id).await?;
+    assert_eq!(parent_view.children, [child.id]);
+    Ok(())
+}

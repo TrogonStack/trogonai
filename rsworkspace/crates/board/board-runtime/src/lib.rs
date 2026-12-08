@@ -21,6 +21,7 @@ pub use issues::artifacts;
 pub mod attachments;
 mod batch;
 pub mod board_schemas;
+mod board_stores;
 pub mod collaboration;
 pub mod connector_admission;
 mod connector_authorization;
@@ -148,18 +149,37 @@ impl StreamSubjectResolver<str> for Resolver {
             _ => None,
         };
         let subject = if let Some((thread, family)) = physical {
-            let home = if let Some(t) = issues::transfers::binding(stream, &self.board, thread).await? {
-                if t.receipt.destination.board != self.board {
-                    return Err(ResolveError::Displaced);
-                }
-                t.home
-            } else {
-                self.board.clone()
-            };
-            if issues::deletion::deleted(stream, &home, thread).await? {
+            let content = issues::transfers::content::content_state(stream, &self.board, thread).await?;
+            if let Some(state) = &content
+                && matches!(
+                    state.phase,
+                    issues::transfers::content::ContentPhase::Prepared
+                        | issues::transfers::content::ContentPhase::Activating
+                        | issues::transfers::content::ContentPhase::Inactive
+                )
+            {
                 return Err(ResolveError::Displaced);
             }
-            StreamSubject::new(format!("trogonai.board.v1.events.{home}.{family}.{id}"))?
+            let active = content
+                .as_ref()
+                .is_some_and(|state| state.phase == issues::transfers::content::ContentPhase::Active);
+            let home = match issues::transfers::binding(stream, &self.board, thread).await {
+                Ok(Some(t)) => {
+                    if t.receipt.destination.board != self.board {
+                        return Err(ResolveError::Displaced);
+                    }
+                    t.home
+                }
+                Ok(None) => self.board.clone(),
+                Err(_) if active => self.board.clone(),
+                Err(error) => return Err(error.into()),
+            };
+            if issues::deletion::deleted(stream, &home, thread).await?
+                || (home != self.board && issues::deletion::deleted(stream, &self.board, thread).await?)
+            {
+                return Err(ResolveError::Displaced);
+            }
+            StreamSubject::new(format!("trogonai.board.v1.events.{}.{family}.{id}", self.board))?
         } else {
             StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
         };
@@ -173,6 +193,7 @@ impl StreamSubjectResolver<str> for Resolver {
 
 #[derive(Clone)]
 pub struct Store {
+    board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
     attachment_blobs: std::sync::Arc<tokio::sync::OnceCell<jetstream::object_store::ObjectStore>>,
     attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
@@ -215,6 +236,7 @@ impl Store {
         .await?;
         let schemas = schema::Schemas::open(js.clone()).await?;
         Ok(Self {
+            board_stores: None,
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),

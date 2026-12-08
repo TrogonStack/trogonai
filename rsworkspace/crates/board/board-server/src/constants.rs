@@ -1,2 +1,3 @@
 pub(super) const VERCEL_WAKE_API_TOKEN: &str = "BOARD_VERCEL_WAKE_API_TOKEN";
 pub(super) const VERCEL_WAKE_PROJECTS: &str = "BOARD_VERCEL_WAKE_PROJECTS";
+pub(super) const BOARD_STORE_PEERS: &str = "BOARD_STORE_PEERS";

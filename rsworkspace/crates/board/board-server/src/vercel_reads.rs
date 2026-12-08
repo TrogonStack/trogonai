@@ -35,6 +35,7 @@ mod grant_writes;
 mod grants;
 mod identity;
 mod inbox;
+mod links;
 mod lists;
 mod mentions;
 mod metadata;
@@ -47,6 +48,7 @@ mod scope;
 mod slack;
 mod slack_delivery;
 mod slack_input;
+mod synced;
 mod task_state;
 mod tasks;
 mod validation;
@@ -494,6 +496,8 @@ impl Gateway {
             .route("/messages/{id}/delete", post(writes::delete))
             .route("/messages/{id}/reactions", post(metadata::react))
             .route("/messages/{id}/labels", post(metadata::label))
+            .route("/messages/{id}/sync", get(synced::synced))
+            .route("/links", get(links::linked))
             .route("/posts/{id}", get(metadata::posted))
             .route("/me", get(identity::me))
             .route("/actors", get(identity::actors))

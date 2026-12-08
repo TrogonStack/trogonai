@@ -65,9 +65,13 @@ impl Decider for Edit {
             revision,
             at_ms: cmd.at_ms,
         };
+        event.ensure_locked_issues_unchanged(book)?;
         let mut catalog = book.catalog.clone();
         event.apply_def(&mut catalog);
         for existing in book.issues.values() {
+            if book.transfers.saga.lock_for_issue(&existing.id).is_some() {
+                continue;
+            }
             let mut next = existing.clone();
             event.migrate_issue(&mut next, current)?;
             catalog.validate_issue(&next.data, Some(&existing.data))?;

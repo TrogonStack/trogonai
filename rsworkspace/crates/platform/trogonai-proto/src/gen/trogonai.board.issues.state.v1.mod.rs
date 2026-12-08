@@ -33,6 +33,8 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_ENTRY_JSON_ANY);
         reg.register_json_any(super::__ACTOR_TRANSFERS_ENTRY_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_RECEIPT_ENTRY_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_DECISION_ENTRY_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_COMPLETION_ENTRY_JSON_ANY);
         reg.register_json_any(super::__SUGGESTION_STATE_JSON_ANY);
         reg.register_json_any(super::__ISSUE_SUGGESTIONS_ENTRY_JSON_ANY);
         reg.register_json_any(super::__SUGGESTION_ENTRY_JSON_ANY);
@@ -42,6 +44,9 @@ pub mod __buffa {
         reg.register_json_any(super::__SUGGESTION_RECEIPT_JSON_ANY);
         reg.register_json_any(super::__ACTOR_RECEIPTS_ENTRY_JSON_ANY);
         reg.register_json_any(super::__APPLIED_RECEIPT_ENTRY_JSON_ANY);
+        reg.register_json_any(super::__DUPLICATE_LINKS_SNAPSHOT_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_LINK_JSON_ANY);
+        reg.register_json_any(super::__INCOMING_TRANSFERS_SNAPSHOT_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -89,6 +94,14 @@ pub use self::__buffa::view::TransferReceiptEntryView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferReceiptEntryOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::TransferDecisionEntryView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferDecisionEntryOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferCompletionEntryView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferCompletionEntryOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::SuggestionStateView;
 #[doc(inline)]
 pub use self::__buffa::view::SuggestionStateOwnedView;
@@ -124,5 +137,17 @@ pub use self::__buffa::view::ActorReceiptsEntryOwnedView;
 pub use self::__buffa::view::AppliedReceiptEntryView;
 #[doc(inline)]
 pub use self::__buffa::view::AppliedReceiptEntryOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::DuplicateLinksSnapshotView;
+#[doc(inline)]
+pub use self::__buffa::view::DuplicateLinksSnapshotOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueLinkView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueLinkOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IncomingTransfersSnapshotView;
+#[doc(inline)]
+pub use self::__buffa::view::IncomingTransfersSnapshotOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

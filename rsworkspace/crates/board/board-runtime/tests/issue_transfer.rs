@@ -180,6 +180,57 @@ async fn reply(store: &Store, who: &Caller, board: &str, thread: &str, id: &str,
 }
 
 #[tokio::test]
+async fn moving_to_the_parent_board_preserves_both_sides_of_the_relationship() -> Result<()> {
+    let (broker_a, broker_b) = tokio::join!(common::Server::start(), common::Server::start());
+    let source = Store::open(broker_a.jetstream().await)
+        .await?
+        .with_board_routes([(B.to_owned(), broker_b.jetstream().await)])?;
+    let who = owner();
+    let callers = Credentials(who.clone(), None);
+    for board in [A, B] {
+        source
+            .for_board(board)
+            .await?
+            .mutate_board(board, &who, BoardAction::Create { name: board.into() })
+            .await?;
+    }
+    let child = source.create_issue(A, &who, data("Child"), None).await?;
+    let parent = source
+        .for_board(B)
+        .await?
+        .create_issue(B, &who, data("Parent"), None)
+        .await?;
+    let linked = source
+        .change_scoped_relationship(
+            A,
+            &callers,
+            &child.id,
+            RelationshipAction::SetParent {
+                parent: format!("{B}/{}", parent.id),
+                before: None,
+            },
+        )
+        .await?;
+    assert_eq!(linked.parent, Some(format!("{B}/{}", parent.id)));
+
+    source
+        .transfer_issue(A, &callers, &child.id, B, None, "reunite")
+        .await?;
+    drop(source);
+    drop(broker_a);
+    let destination = Store::open(broker_b.jetstream().await).await?;
+    assert_eq!(
+        destination.issue_relationships(B, &who, &child.id).await?.parent,
+        Some(parent.id.clone())
+    );
+    assert_eq!(
+        destination.issue_relationships(B, &who, &parent.id).await?.children,
+        [child.id]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_coordinate() -> Result<()> {
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
@@ -647,3 +698,9 @@ async fn triage_history_keeps_duplicate_targets_scoped_and_revalidates_pending_l
     assert_eq!(approved.state, State::Approved);
     Ok(())
 }
+
+#[path = "issue_transfer/saga.rs"]
+mod saga_tests;
+
+#[path = "issue_transfer/snapshots.rs"]
+mod snapshot_tests;

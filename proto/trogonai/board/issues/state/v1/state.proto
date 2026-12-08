@@ -46,6 +46,10 @@ message TransferState {
   repeated AliasEntry aliases = 1;
   repeated TransferEntry moved = 2;
   repeated ActorTransfersEntry receipts = 3;
+  repeated trogonai.board.issues.v1.TransferLock locks = 4;
+  repeated TransferDecisionEntry decisions = 5;
+  repeated TransferCompletionEntry completions = 6;
+  repeated trogonai.board.issues.v1.TransferRequestEntry requests = 7;
 }
 
 message AliasEntry {
@@ -66,6 +70,16 @@ message ActorTransfersEntry {
 message TransferReceiptEntry {
   string key = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.board.issues.v1.Transfer transfer = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferDecisionEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.TransferDecision decision = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferCompletionEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.issues.v1.TransferCompletion completion = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message SuggestionState {
@@ -111,4 +125,22 @@ message ActorReceiptsEntry {
 message AppliedReceiptEntry {
   string key = 1 [features.field_presence = LEGACY_REQUIRED];
   trogonai.board.issues.v1.Applied applied = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// DuplicateLinksSnapshot records qualified duplicate links and the current
+// location of previously moved endpoints in this store's issue ledger.
+message DuplicateLinksSnapshot {
+  repeated IssueLink links = 1;
+  repeated IssueLink aliases = 2;
+}
+
+message IssueLink {
+  string source = 1 [features.field_presence = LEGACY_REQUIRED];
+  string target = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// IncomingTransfersSnapshot retains the last observed owner record for each
+// home board and issue ID, including transfers that returned home.
+message IncomingTransfersSnapshot {
+  repeated trogonai.board.issues.v1.Transfer owners = 1;
 }

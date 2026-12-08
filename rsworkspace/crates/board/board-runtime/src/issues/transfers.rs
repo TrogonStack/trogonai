@@ -1,15 +1,28 @@
 use super::*;
 use crate::batch::Append;
+use crate::clock::clock_ms;
 use crate::issue_relationships::BoardCallers;
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream;
-use board_domain::board::BoardAction;
+use board_domain::issue_book::{
+    TransferArrival, TransferCommand, TransferDecision, TransferIdentity, TransferLock, TransferRejection,
+    TransferSagaError, TransferSagaEvent,
+};
 use buffa::Message;
 use trogon_decider::{EventEncode, EventType};
 use trogonai_proto::issues::v1;
 
-pub use super::{IssueLocation, TransferReceipt};
 pub(crate) use super::{Transfer, TransferEvent, Transfers};
+pub use board_domain::issue_book::{IssueLocation, TransferId, TransferReceipt, TransferRetry};
+
+pub(crate) mod constants;
+pub mod content;
+pub(crate) mod errors;
+pub(crate) mod feed;
+mod incoming;
+mod reconcile;
+mod relationships;
+mod saga;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransferError {
@@ -21,14 +34,19 @@ pub enum TransferError {
     LinkedWork,
     #[error("a message identifier already exists on the destination board")]
     MessageConflict,
+    #[error("the destination rejected the transfer: {0}")]
+    Rejected(String),
 }
 
 impl TransferEvent {
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Suggestion(_) => "issue.suggestion_transferred",
+            Self::Locked(_) => "issue.transfer_locked",
             Self::Departed(_) => "issue.transferred_out",
             Self::Arrived { .. } => "issue.transferred_in",
+            Self::Rejected(_) => "issue.transfer_rejected",
+            Self::Unlocked(_) => "issue.transfer_unlocked",
         }
     }
 }
@@ -53,6 +71,20 @@ impl Book {
             self.transfers.moved.get(input).map(|t| t.receipt.source.id.as_str())
         }
     }
+
+    fn accepted_transfer(&self, id: &str) -> Option<Transfer> {
+        self.transfers
+            .saga
+            .decisions()
+            .filter_map(|(_, decision)| match decision {
+                TransferDecision::Accepted(arrival) if arrival.transfer.receipt.destination.id == id => {
+                    Some(&arrival.transfer)
+                }
+                _ => None,
+            })
+            .max_by_key(|transfer| transfer.receipt.revision)
+            .cloned()
+    }
 }
 
 pub(crate) async fn binding(stream: &jetstream::stream::Stream, board: &str, issue: &str) -> Result<Option<Transfer>> {
@@ -72,54 +104,70 @@ pub(crate) async fn binding(stream: &jetstream::stream::Stream, board: &str, iss
 }
 
 impl Store {
-    pub(crate) async fn incoming_transfers(&self, board: &str) -> Result<Vec<Transfer>> {
-        let head = self.stream.get_info().await?.state.last_sequence;
-        let owners: BTreeMap<String, Transfer> = self
-            .tenant_projection(
-                head,
-                "trogonai.board.v1.events.*.issue_owner.*",
-                "tenant.issue_transfers.v1",
-                |mut owners: BTreeMap<String, Transfer>, _, rec| {
-                    let t = super::proto::transfer_from_proto(&v1::Transfer::decode_from_slice(rec.payload)?)?;
-                    owners.insert(format!("{}/{}", t.home, t.receipt.destination.id), t);
-                    Ok(owners)
-                },
-            )
-            .await?;
-        Ok(owners
-            .into_values()
-            .filter(|t| t.receipt.destination.board == board && t.home != board)
-            .collect())
-    }
-
     pub async fn resolve_issue_location(
         &self,
         board: &str,
         callers: &impl BoardCallers,
         input: &str,
     ) -> Result<IssueLocation> {
+        crate::board_id(board)?;
+        let source = self.for_board(board).await?;
         let who = callers.caller(board).await?.ok_or(IssueError::Missing)?;
-        let book = self.issue_book(board).await?;
-        if let Ok(issue) = book.get(input) {
-            ensure!(
-                can_read(&self.board_state(board).await?, &who.access, &issue.data.channel),
-                IssueError::Missing
-            );
-            return Ok(IssueLocation {
-                board: board.into(),
-                id: issue.id.clone(),
-                number: issue.number,
-            });
+        let book = source.issue_book(board).await?;
+        match book.get(input) {
+            Ok(issue) => {
+                ensure!(
+                    can_read(&source.board_state(board).await?, &who.access, &issue.data.channel),
+                    IssueError::Missing
+                );
+                return Ok(IssueLocation {
+                    board: board.into(),
+                    id: issue.id.clone(),
+                    number: issue.number,
+                });
+            }
+            Err(IssueError::TransferLocked { .. }) => {
+                if let Some(lock) = saga::lock_for_input(&book, input) {
+                    let source_board = source.board_state(board).await?;
+                    ensure!(
+                        can_read(&source_board, &who.access, &lock.issue.data.channel),
+                        IssueError::Missing
+                    );
+                    if let Some(TransferDecision::Accepted(arrival)) = self.destination_decision(lock).await? {
+                        let destination = &arrival.transfer.receipt.destination;
+                        let destination_store = self.for_board(&destination.board).await?;
+                        let destination_caller =
+                            callers.caller(&destination.board).await?.ok_or(IssueError::Missing)?;
+                        ensure!(
+                            can_read(
+                                &destination_store.board_state(&destination.board).await?,
+                                &destination_caller.access,
+                                &arrival.transfer.channel
+                            ),
+                            IssueError::Missing
+                        );
+                        destination_store
+                            .readable_issue_id(&destination.board, &destination_caller, &destination.id)
+                            .await?;
+                        return Ok(destination.clone());
+                    }
+                    return Ok(lock.identity.source.clone());
+                }
+            }
+            Err(IssueError::Missing) => {}
+            Err(error) => return Err(error.into()),
         }
         let id = book.alias(input).ok_or(IssueError::Missing)?;
-        let moved = binding(&self.stream, board, id).await?.ok_or(IssueError::Missing)?;
+        let moved = self.routed_binding(board, id).await?.ok_or(IssueError::Missing)?;
         ensure!(
-            can_read(&self.board_state(board).await?, &who.access, &moved.channel),
+            can_read(&source.board_state(board).await?, &who.access, &moved.channel),
             IssueError::Missing
         );
         let destination = moved.receipt.destination;
+        let destination_store = self.for_board(&destination.board).await?;
         let who = callers.caller(&destination.board).await?.ok_or(IssueError::Missing)?;
-        self.readable_issue_id(&destination.board, &who, &destination.id)
+        destination_store
+            .readable_issue_id(&destination.board, &who, &destination.id)
             .await?;
         Ok(destination)
     }
@@ -136,233 +184,47 @@ impl Store {
         Box::pin(self.apply_transfer(board, callers, input, destination, expected, key)).await
     }
 
-    async fn apply_transfer(
-        &self,
-        board: &str,
-        callers: &impl BoardCallers,
-        input: &str,
-        destination: &str,
-        expected: Option<u64>,
-        key: &str,
-    ) -> Result<TransferReceipt> {
-        crate::board_id(board)?;
-        crate::board_id(destination)?;
-        ensure!(
-            board != destination && !key.trim().is_empty() && key.len() <= 512,
-            IssueError::Invalid("issue transfer destination or key")
-        );
-        for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
-            let from = callers.caller(board).await?.ok_or(AccessError::Denied)?;
-            let to = callers.caller(destination).await?.ok_or(AccessError::Denied)?;
-            ensure!(
-                from.access.principal == to.access.principal && from.actor() == to.actor(),
-                AccessError::Denied
-            );
-            let source = self.issue_book(board).await?;
-            let source_board = self.board_state(board).await?;
-            let target_board = self.board_state(destination).await?;
-            if let Some(prior) = source
-                .transfers
-                .receipts
-                .get(&from.actor())
-                .and_then(|keys| keys.get(key))
-            {
-                let r = &prior.receipt;
-                let matches =
-                    input == r.source.id || input.trim_start_matches('#').parse::<u64>().ok() == Some(r.source.number);
-                ensure!(
-                    matches && r.destination.board == destination && expected == prior.expected,
-                    IssueError::KeyConflict
-                );
-                ensure!(
-                    can_read(&source_board, &from.access, &prior.channel)
-                        && can_read(&target_board, &to.access, &prior.channel),
-                    IssueError::Missing
-                );
-                return Ok(r.clone());
-            }
-            let issue = source.get(input)?;
-            ensure!(
-                can_read(&source_board, &from.access, &issue.data.channel),
-                IssueError::Missing
-            );
-            for (rights, who) in [(&source_board, &from), (&target_board, &to)] {
-                let permissions = rights.resolve(&who.access, &issue.data.channel).permissions;
-                ensure!(
-                    permissions.contains(&Permission::Read)
-                        && (permissions.contains(&Permission::Manage) || permissions.contains(&Permission::Post)),
-                    AccessError::Denied
-                );
-            }
-            ensure!(can_edit(&source_board, &from, issue), AccessError::Denied);
-            ensure!(issue.is_open(), TransferError::Closed);
-            ensure!(
-                !source.work.values().any(|links| links.contains_key(&issue.id)),
-                TransferError::LinkedWork
-            );
-            let discussion = self.thread_state(board, &issue.id).await?;
-            ensure!(discussion.task().is_none(), TransferError::Enrolled);
-            ensure!(
-                !discussion.conversation().locked
-                    || source_board
-                        .resolve(&from.access, &issue.data.channel)
-                        .permissions
-                        .contains(&Permission::Manage),
-                AccessError::Denied
-            );
-            ensure!(
-                expected.is_none_or(|r| r == issue.revision),
-                IssueError::RevisionConflict
-            );
-            let target = self.issue_book(destination).await?;
-            if discussion.messages.len() > 1 {
-                let lookups = Box::pin(crate::lookup::Lookups::open(self)).await?;
-                let homes = lookups.message_homes(destination).await?;
-                for id in discussion
-                    .messages
-                    .iter()
-                    .map(|entry| &entry.id)
-                    .filter(|id| *id != &issue.id)
-                {
-                    ensure!(
-                        lookups.posted_message(destination, &homes, id).await?.is_none(),
-                        TransferError::MessageConflict
-                    );
-                }
-            }
-            ensure!(
-                !target.issues.contains_key(&issue.id),
-                IssueError::Invalid("destination issue identifier collision")
-            );
-            ensure!(
-                self.thread_state(destination, &issue.id).await?.channel.is_none(),
-                IssueError::Invalid("destination thread identifier collision")
-            );
-            let mut next = issue.clone();
-            next.pinned = false;
-            next.number = target.next_number()?;
-            next.revision = next.revision.checked_add(1).context("issue revision overflow")?;
-            next.updated_at_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?;
-            metadata(&mut next, &source.catalog, &target.catalog)?;
-            let suggestions = source
-                .suggestions
-                .transfer(board, destination, &next, &target.catalog, &from.actor())?;
-            let receipt = TransferReceipt {
-                source: IssueLocation {
-                    board: board.into(),
-                    id: issue.id.clone(),
-                    number: issue.number,
-                },
-                destination: IssueLocation {
-                    board: destination.into(),
-                    id: issue.id.clone(),
-                    number: next.number,
-                },
-                revision: next.revision,
-            };
-            let (home, home_number) = binding(&self.stream, board, &issue.id)
-                .await?
-                .map_or_else(|| (board.to_owned(), issue.number), |t| (t.home, t.home_number));
-            let transfer = Transfer {
-                receipt: receipt.clone(),
-                home: home.clone(),
-                home_number,
-                channel: issue.data.channel.clone(),
-                actor: from.actor(),
-                key: key.into(),
-                expected,
-            };
-            let id = &issue.id;
-            let departed = TransferEvent::Departed(transfer.clone());
-            let arrived = TransferEvent::Arrived {
-                transfer: transfer.clone(),
-                issue: Box::new(next),
-            };
-            let mut batch = vec![
-                Append::encoded(
-                    format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    departed.kind(),
-                    EventEncode::encode(&departed.ledger_event())?,
-                ),
-                Append::encoded(
-                    format!("trogonai.board.v1.events.{destination}.issue.issues"),
-                    arrived.kind(),
-                    EventEncode::encode(&arrived.ledger_event())?,
-                ),
-                Append::encoded(
-                    format!("trogonai.board.v1.events.{board}.issue_home.{id}"),
-                    "issue.home",
-                    v1::IssueLocation {
-                        board: home.clone(),
-                        id: id.clone(),
-                        number: home_number,
-                    }
-                    .encode_to_vec(),
-                ),
-                Append::encoded(
-                    format!("trogonai.board.v1.events.{destination}.issue_home.{id}"),
-                    "issue.home",
-                    v1::IssueLocation {
-                        board: home.clone(),
-                        id: id.clone(),
-                        number: home_number,
-                    }
-                    .encode_to_vec(),
-                ),
-                Append::encoded(
-                    format!("trogonai.board.v1.events.{home}.issue_owner.{id}"),
-                    "issue.owner",
-                    super::proto::transfer_to_proto(&transfer).encode_to_vec(),
-                ),
-                {
-                    let event = board_domain::issue_relationships::RelationshipEvent {
-                        event: Some(board_domain::issue_relationships::RelationshipEventCase::Relocated(
-                            Box::new(board_domain::issue_relationships::v1::Relocated {
-                                previous: id.to_owned(),
-                                current: format!("{destination}/{id}"),
-                            }),
-                        )),
-                    };
-                    Append::encoded(
-                        format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
-                        event.event_type()?,
-                        EventEncode::encode(&event)?,
-                    )
-                },
-                Append::encoded(
-                    format!("trogonai.board.v1.events.{home}.thread.{id}"),
-                    "issue.transfer_fence",
-                    Vec::new(),
-                ),
-                Append::encoded(
-                    format!("trogonai.board.v1.events.{home}.artifacts.artifacts-{id}"),
-                    "issue.transfer_fence",
-                    Vec::new(),
-                ),
-            ];
-            for suggestion in suggestions {
-                let event = TransferEvent::Suggestion(Box::new(suggestion));
-                batch.push(Append::encoded(
-                    format!("trogonai.board.v1.events.{destination}.issue.issues"),
-                    event.kind(),
-                    EventEncode::encode(&event.ledger_event())?,
-                ));
-            }
-            if !target_board.channels().contains(&issue.data.channel) {
-                let channel = target_board.decide(&BoardAction::CreateChannel {
-                    path: issue.data.channel.clone(),
-                })?;
-                batch.push(Append::encoded(
-                    format!("trogonai.board.v1.events.{destination}.board.{destination}"),
-                    channel.event_type()?,
-                    EventEncode::encode(&channel)?,
-                ));
-            }
-            if self.append_batch_at(head, &from.actor(), &batch).await? {
-                return Ok(receipt);
+    pub async fn reconcile_issue_transfers(&self) -> Result<()> {
+        reconcile::reconcile_issue_transfers(self).await
+    }
+
+    async fn routed_binding(&self, board: &str, id: &str) -> Result<Option<Transfer>> {
+        let local = self.for_board(board).await?;
+        let Some(home) = last_proto::<v1::IssueLocation>(
+            &local.stream,
+            format!("trogonai.board.v1.events.{board}.issue_home.{id}"),
+        )
+        .await?
+        else {
+            let book = local.issue_book(board).await?;
+            return Ok(book.accepted_transfer(id));
+        };
+        if home.board == board {
+            return binding(&local.stream, board, id).await;
+        }
+        let owner_subject = format!("trogonai.board.v1.events.{}.issue_owner.{id}", home.board);
+        if let Ok(home_store) = self.for_board(&home.board).await
+            && let Some(moved) = last_proto::<v1::Transfer>(&home_store.stream, owner_subject.clone()).await?
+        {
+            return Ok(Some(super::proto::transfer_from_proto(&moved)?));
+        }
+        match last_proto::<v1::Transfer>(&local.stream, owner_subject).await? {
+            Some(moved) => Ok(Some(super::proto::transfer_from_proto(&moved)?)),
+            None => {
+                let book = local.issue_book(board).await?;
+                Ok(book.accepted_transfer(id))
             }
         }
-        Err(IssueError::RevisionConflict.into())
+    }
+
+    async fn destination_decision(&self, lock: &TransferLock) -> Result<Option<TransferDecision>> {
+        let destination = self.for_board(&lock.identity.destination_board).await?;
+        Ok(destination
+            .issue_book(&lock.identity.destination_board)
+            .await?
+            .transfers
+            .saga
+            .decision(&lock.id)
+            .cloned())
     }
 }

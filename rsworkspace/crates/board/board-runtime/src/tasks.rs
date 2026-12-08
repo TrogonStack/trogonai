@@ -334,7 +334,7 @@ impl<'a> TaskQueue<'a> {
 
     async fn claimed_state(&self, board: &str, thread: &str, req: &ClaimNext) -> Result<ThreadState> {
         anyhow::ensure!(
-            self.store.logical_issue_board(board, thread).await?.as_deref() == Some(board),
+            self.store.logical_content_board(board, thread).await?.as_deref() == Some(board),
             ThreadError::NoThread
         );
         let subject = self.subject(board, thread).await?;

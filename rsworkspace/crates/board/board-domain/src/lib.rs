@@ -7,6 +7,7 @@ pub mod conversation;
 pub mod emoji;
 pub mod filter;
 pub mod issue;
+pub mod issue_book;
 pub mod issue_catalog;
 pub mod issue_form;
 pub mod issue_relationships;
