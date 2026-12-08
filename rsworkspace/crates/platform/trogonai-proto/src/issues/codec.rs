@@ -116,7 +116,9 @@ impl EventDecode for v1::IssueBookEvent {
                 .map_err(|error| IssueBookEventPayloadError::Decode(error.into()))?
         {
             if legacy.event_type()? != event.event_type {
-                return Err(IssueBookEventPayloadError::Decode(IssueBookDecodeError::MismatchedEventType));
+                return Err(IssueBookEventPayloadError::Decode(
+                    IssueBookDecodeError::MismatchedEventType,
+                ));
             }
             return Ok(EventDecodeOutcome::Decoded(legacy));
         }

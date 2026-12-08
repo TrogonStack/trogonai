@@ -165,7 +165,7 @@ impl Store {
                 .get(LEGACY_CATALOG_KEY)
                 .await?
                 .and_then(|bytes| {
-                    let legacy: crate::issues::projection::LegacyProjection<Catalog> =
+                    let legacy: crate::legacy_projection::LegacyProjection<Catalog> =
                         serde_json::from_slice(&bytes).ok()?;
                     (legacy.cursor <= head)
                         .then(|| (legacy.cursor, TenantDefinitionsState::from_catalog(&legacy.state)))

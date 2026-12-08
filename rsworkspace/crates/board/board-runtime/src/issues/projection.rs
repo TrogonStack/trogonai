@@ -9,11 +9,7 @@ use trogon_decider_runtime::{
 
 use crate::Store;
 
-#[derive(serde::Deserialize)]
-pub(crate) struct LegacyProjection<S> {
-    pub(crate) cursor: u64,
-    pub(crate) state: S,
-}
+use crate::legacy_projection::LegacyProjection;
 
 pub(super) trait IssueProjection: Default {
     const FILTER: &'static str;
