@@ -1,0 +1,199 @@
+{
+  "meta": {
+    "scenario": "quick",
+    "builds": 4,
+    "jobs": 8,
+    "mem_mb": 3000,
+    "host_cpu": 16,
+    "quick_cpu": 2,
+    "quick_delay": 3.0,
+    "nproc": 16,
+    "load_before": [
+      14.92626953125,
+      10.04248046875,
+      7.169921875
+    ]
+  },
+  "results": [
+    {
+      "arm": "free-for-all",
+      "makespan_s": 37.2,
+      "mean_completion_s": 36.8,
+      "first_done_s": 36.4,
+      "build_end_s": [
+        36.4,
+        36.8,
+        36.8,
+        37.2
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 7897,
+      "peak_rustc": 33,
+      "min_mem_available_mb": 52968,
+      "quick_s": 1.3,
+      "rep": 0
+    },
+    {
+      "arm": "slots fifo",
+      "makespan_s": 37.9,
+      "mean_completion_s": 28.3,
+      "first_done_s": 18.8,
+      "build_end_s": [
+        18.8,
+        18.8,
+        37.9,
+        37.9
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        18.8,
+        18.8,
+        34.8
+      ],
+      "peak_tree_rss_mb": 4412,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 54767,
+      "quick_s": 35.1,
+      "rep": 0
+    },
+    {
+      "arm": "slots backfill",
+      "makespan_s": 39.6,
+      "mean_completion_s": 28.9,
+      "first_done_s": 18.5,
+      "build_end_s": [
+        18.5,
+        18.5,
+        39.1,
+        39.6
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        18.5,
+        18.5,
+        36.1
+      ],
+      "peak_tree_rss_mb": 4332,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 53479,
+      "quick_s": 36.6,
+      "rep": 0
+    },
+    {
+      "arm": "jobserver",
+      "makespan_s": 45.9,
+      "mean_completion_s": 42.6,
+      "first_done_s": 34.6,
+      "build_end_s": [
+        34.6,
+        44.8,
+        45.1,
+        45.9
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak_tree_rss_mb": 4771,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 52605,
+      "quick_s": 1.2,
+      "rep": 0
+    },
+    {
+      "arm": "jobserver",
+      "makespan_s": 47.7,
+      "mean_completion_s": 44.6,
+      "first_done_s": 37.5,
+      "build_end_s": [
+        37.5,
+        45.8,
+        47.3,
+        47.7
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak_tree_rss_mb": 4626,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 52413,
+      "quick_s": 1.2,
+      "rep": 1
+    },
+    {
+      "arm": "slots backfill",
+      "makespan_s": 46.2,
+      "mean_completion_s": 35.0,
+      "first_done_s": 23.7,
+      "build_end_s": [
+        23.7,
+        23.8,
+        46.1,
+        46.2
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        23.7,
+        23.8,
+        43.1
+      ],
+      "peak_tree_rss_mb": 4165,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 52518,
+      "quick_s": 43.4,
+      "rep": 1
+    },
+    {
+      "arm": "slots fifo",
+      "makespan_s": 42.2,
+      "mean_completion_s": 31.9,
+      "first_done_s": 21.6,
+      "build_end_s": [
+        21.6,
+        21.6,
+        42.1,
+        42.2
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        21.6,
+        21.6,
+        39.1
+      ],
+      "peak_tree_rss_mb": 4241,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 52661,
+      "quick_s": 39.4,
+      "rep": 1
+    },
+    {
+      "arm": "free-for-all",
+      "makespan_s": 53.7,
+      "mean_completion_s": 53.4,
+      "first_done_s": 53.1,
+      "build_end_s": [
+        53.1,
+        53.3,
+        53.5,
+        53.7
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 7556,
+      "peak_rustc": 33,
+      "min_mem_available_mb": 51513,
+      "quick_s": 2.0,
+      "rep": 1
+    }
+  ]
+}

@@ -7,6 +7,7 @@ pub enum ProviderKind {
     K8sMicroVm,
     Subprocess,
     LocalDocker,
+    DockerSandboxes,
     Daytona,
     Modal,
     Hyperlight,
@@ -70,6 +71,7 @@ impl IsolationTier {
                 ProviderKind::Vercel,
                 ProviderKind::Space,
                 ProviderKind::DarwinVm,
+                ProviderKind::DockerSandboxes,
                 ProviderKind::Instabox,
             ],
             Self::FullVm => &[ProviderKind::KubeVirt, ProviderKind::Proxmox],
@@ -83,6 +85,7 @@ impl ProviderKind {
         match self {
             Self::Subprocess => &[IsolationTier::Container, IsolationTier::Bwrap],
             Self::LocalDocker | Self::Daytona => &[IsolationTier::Container],
+            Self::DockerSandboxes => &[IsolationTier::MicroVm],
             Self::Modal | Self::Agent37 => &[IsolationTier::UserSpaceKernel],
             Self::K8sMicroVm => &[IsolationTier::UserSpaceKernel, IsolationTier::MicroVm],
             Self::AzureContainerApps => &[IsolationTier::MicroVm],

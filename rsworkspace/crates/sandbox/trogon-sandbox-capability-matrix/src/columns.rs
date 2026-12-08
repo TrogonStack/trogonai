@@ -32,6 +32,12 @@ use crate::{Column, MatrixError};
 pub fn columns() -> Result<Vec<Column>, MatrixError> {
     Ok(vec![
         Column::new("docker", trogon_sandbox_docker_worker::PROFILE.clone()),
+        Column::new(
+            "docker-sandboxes",
+            trogon_sandbox_docker_sandboxes_worker::capability_profile(
+                trogon_sandbox_docker_sandboxes_worker::DEFAULT_MAX_LEASES,
+            ),
+        ),
         Column::new("k8s", trogon_sandbox_k8s_worker::profile()),
         Column::new("kubevirt", trogon_sandbox_kubevirt_worker::profile()),
         Column::new(

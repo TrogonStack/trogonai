@@ -32,13 +32,13 @@ identity() {
   group=$3; session=$4; shift 19
   printf '%s %s %s %s\n' "$p" "$1" "$group" "$session"
 }
-identity $$ >"$d/target"
+identity $$ >"$d/target.tmp"; mv "$d/target.tmp" "$d/target"
 printf 'native stdout\n'
 printf 'native stderr\n' >&2
 [ "$mode" != control ] || exit 7
 trap '' USR1
 sleep 60 & child=$!
-identity "$child" >"$d/child"
+identity "$child" >"$d/child.tmp"; mv "$d/child.tmp" "$d/child"
 : >"$d/ready"
 wait "$child"
 "#;

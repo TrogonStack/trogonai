@@ -113,7 +113,7 @@ where
     }
 }
 
-async fn respond<C: PublishClient>(
+pub(crate) async fn respond<C: PublishClient>(
     client: &C,
     options: &ServiceOptions,
     reply: Subject,

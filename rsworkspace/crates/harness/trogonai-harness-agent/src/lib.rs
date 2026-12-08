@@ -180,8 +180,9 @@ pub use diagnostics::SessionDiagnostics;
 pub use lifecycle::{
     AttentionRequiredCheckpoint, BlockedSettlement, LifecycleContext, PostTurnEndCheckpoint, PreToolUseCheckpoint,
     PreparedToolBlockKind, PreparedToolCall, StopCheckpoint, TurnCancelledError,
-    dispatch_attention_required_checkpoint, dispatch_post_turn_end_checkpoint, dispatch_session_end,
-    dispatch_session_start, dispatch_stop_checkpoint, dispatch_turn_start_checkpoint, prepare_tool_call,
+    dispatch_attention_required_checkpoint, dispatch_post_turn_end_checkpoint, dispatch_prepare_request_checkpoint,
+    dispatch_session_end, dispatch_session_start, dispatch_stop_checkpoint, dispatch_turn_start_checkpoint,
+    prepare_tool_call,
 };
 pub use loop_::{Agent, AgentError, AgentEvent, TurnLimit, TurnReport};
 pub use recovery::{

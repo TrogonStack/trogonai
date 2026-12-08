@@ -1,0 +1,35 @@
+edition = "2024";
+
+package trogonai.board.artifacts.v1;
+
+import "trogonai/board/artifacts/v1/values.proto";
+
+// ArtifactEvent is the persisted event envelope for the artifact aggregate.
+message ArtifactEvent {
+  repeated Upload uploads = 1;
+  string issue_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 3 [features.field_presence = LEGACY_REQUIRED];
+  ArtifactReceipt receipt = 4;
+  ArtifactOutcome outcome = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ArtifactOutcome carries exactly one artifact state transition.
+message ArtifactOutcome {
+  oneof outcome {
+    Artifact saved = 1;
+    DeletedArtifact deleted = 2;
+    MovedArtifact moved = 3;
+  }
+}
+
+message DeletedArtifact {
+  uint64 number = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message MovedArtifact {
+  uint64 number = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 before = 3;
+  string order_token = 4 [features.field_presence = LEGACY_REQUIRED];
+}

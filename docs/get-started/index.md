@@ -2,6 +2,13 @@
 
 TrogonAI is a distributed agentic platform for coordinating autonomous agents across services and runtimes.
 
+[Run your first Harness turn](./harness/first-turn.md) to investigate a
+failing test from the terminal and continue the conversation by session ID.
+
+[Read a credential acquisition](./credential-broker/read-an-acquisition.md)
+to trace a grant from the agent's project to the account it can use. The
+exercise runs locally with a checked-in example.
+
 To try Board, [hand an issue to a worker](./board/first-worker-handoff.md)
 and review the result in the browser.
 

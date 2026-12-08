@@ -3,9 +3,11 @@ use std::path::Path;
 
 use trogon_credential_domain::CredentialOwnerId;
 use trogon_std::ReadFile;
+use trogonai_proto::hierarchy::v1alpha1::NodeId;
 
 use super::tenant_owners_file_wire::TenantOwnersFileWire;
 use super::{OwnerHolding, OwnerTenants, TenantAccount, TenantOwners, TenantOwnersFileError, TomlSyntax};
+use crate::broker::ports::TenantDirectory;
 
 /// Tenant owners loaded once at startup.
 ///
@@ -15,7 +17,14 @@ use super::{OwnerHolding, OwnerTenants, TenantAccount, TenantOwners, TenantOwner
 pub struct StaticTenantOwners {
     tenants: BTreeSet<TenantAccount>,
     holders: BTreeMap<CredentialOwnerId, TenantAccount>,
+    nodes: BTreeMap<TenantAccount, NodeId>,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("tenant account has no configured hierarchy node")]
+pub struct TenantNodeNotConfiguredError;
+
+pub use TenantNodeNotConfiguredError as TenantNodeNotConfigured;
 
 impl StaticTenantOwners {
     pub fn new() -> Self {
@@ -42,6 +51,9 @@ impl StaticTenantOwners {
     /// ```toml
     /// [tenants]
     /// "ACCOUNT_KEY_OF_TENANT_A" = ["project-a", "project-b"]
+    ///
+    /// [tenant_nodes]
+    /// "ACCOUNT_KEY_OF_TENANT_A" = "tenant-node-a"
     /// ```
     ///
     /// An owner belongs to one tenant, so a file that gives one owner to two
@@ -98,6 +110,28 @@ impl StaticTenantOwners {
                 loaded = loaded.with_owner(tenant.clone(), owner);
             }
         }
+        let mut used_nodes = BTreeSet::new();
+        for (named, value) in wire.tenant_nodes {
+            let account = TenantAccount::parse(&named).map_err(|source| TenantOwnersFileError::InvalidTenant {
+                path: path.to_owned(),
+                tenant: named,
+                source,
+            })?;
+            if !loaded.tenants.contains(&account) {
+                return Err(TenantOwnersFileError::UnknownNodeAccount { path: path.to_owned() });
+            }
+            if value.is_empty()
+                || value
+                    .chars()
+                    .any(|character| character.is_whitespace() || character.is_control())
+            {
+                return Err(TenantOwnersFileError::InvalidNode { path: path.to_owned() });
+            }
+            if !used_nodes.insert(value.clone()) {
+                return Err(TenantOwnersFileError::SharedNode { path: path.to_owned() });
+            }
+            loaded.nodes.insert(account, NodeId { value });
+        }
         Ok(loaded)
     }
 }
@@ -117,6 +151,14 @@ impl TenantOwners for StaticTenantOwners {
 impl OwnerTenants for StaticTenantOwners {
     fn holder(&self, owner: &CredentialOwnerId) -> Option<TenantAccount> {
         self.holders.get(owner).cloned()
+    }
+}
+
+impl TenantDirectory for StaticTenantOwners {
+    type Error = TenantNodeNotConfiguredError;
+
+    async fn tenant_node(&self, tenant: &TenantAccount) -> Result<NodeId, Self::Error> {
+        self.nodes.get(tenant).cloned().ok_or(TenantNodeNotConfiguredError)
     }
 }
 

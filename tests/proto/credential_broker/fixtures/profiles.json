@@ -1,0 +1,794 @@
+{
+  "templates": {
+    "release": {
+      "type": "trogonai.connections.catalog.v1alpha1.ConnectorDefinition",
+      "payload": {
+        "authenticationMethods": [9],
+        "oauth": {
+          "declared": {"issuer": {"value": "https://issuer.example.invalid"}, "exchangeUrl": "https://issuer.example.invalid/token"},
+          "pkce": 3,
+          "clientAuthenticationMethods": [4],
+          "scopeSeparator": 1,
+          "scopeNormalization": 1,
+          "scopeOmission": 2
+        },
+        "credentialRoles": [{"role": {"value": "access"}, "kind": 1, "authenticationMethod": 9}],
+        "egressHosts": [{"host": "api.example.invalid", "port": 443}, {"host": "issuer.example.invalid", "port": 443}],
+        "identityProbe": {
+          "subjectKind": 1,
+          "fields": [{"attribute": 1, "responseField": "/account"}, {"attribute": 2, "responseField": "/sub"}],
+          "httpGet": {"host": {"host": "api.example.invalid", "port": 443}, "path": "/identity"}
+        },
+        "revocation": 1,
+        "uninstall": 1,
+        "webhookCapable": false,
+        "proxy": {
+          "credentialInjections": [{"role": {"value": "access"}, "bearer": {}}],
+          "apiDestinations": [
+            {
+              "id": {"value": "primary"},
+              "upstream": {"host": "api.example.invalid", "port": 443},
+              "credentialRole": {"value": "access"},
+              "defaultForAuthentication": true
+            }
+          ],
+          "quotaScope": 1,
+          "transportProfile": 1
+        },
+        "userExchange": {
+          "target": {"expectedRecipient": "api.example.invalid", "resources": [{"value": "https://api.example.invalid"}]},
+          "subject": {
+            "issuer": {"value": "https://issuer.example.invalid"},
+            "audience": "https://issuer.example.invalid/grant",
+            "kind": 3
+          },
+          "tokenExchange": {},
+          "federatedUser": {}
+        }
+      }
+    },
+    "own": {
+      "type": "trogonai.connections.connections.v1alpha1.ConnectionConfiguration",
+      "payload": {
+        "contractVersion": "1",
+        "connectorReleaseRef": {
+          "resourceParent": {"connectorId": {"value": "example"}},
+          "releaseId": {"value": "release"},
+          "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+        },
+        "actorSubjectKind": 1,
+        "providerAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+        "authentication": {"userExchange": {"ownGrant": {}}}
+      }
+    },
+    "client": {
+      "type": "trogonai.connections.provider_apps.v1alpha1.GrantClientApp",
+      "payload": {
+        "clientId": "example-client",
+        "issuer": {"value": "https://issuer.example.invalid"},
+        "signingKey": {"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+      }
+    },
+    "provision": {
+      "type": "trogonai.connections.control.v1alpha1.ProvisionGrantConnectionRequest",
+      "payload": {
+        "mutation": {"requestId": {"value": "00000000-0000-4000-8000-000000000001"}, "issuedAt": "2030-01-01T00:00:00Z"},
+        "create": {
+          "parent": {"projectId": {"value": "project"}},
+          "owner": {"person": {"principalId": {"value": "user"}}},
+          "connectorRelease": {
+            "resourceParent": {"connectorId": {"value": "example"}},
+            "releaseId": {"value": "release"},
+            "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+          },
+          "federatedUserExchange": {}
+        }
+      }
+    },
+    "consent": {
+      "type": "trogonai.connections.control.v1alpha1.StartConnectRequest",
+      "payload": {
+        "mutation": {"requestId": {"value": "00000000-0000-4000-8000-000000000001"}, "issuedAt": "2030-01-01T00:00:00Z"},
+        "parent": {"projectId": {"value": "project"}},
+        "owner": {"person": {"principalId": {"value": "user"}}},
+        "target": {
+          "connectorRelease": {
+            "resourceParent": {"connectorId": {"value": "example"}},
+            "releaseId": {"value": "release"},
+            "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+          },
+          "ownGrantExchange": {}
+        }
+      }
+    },
+    "claim": {
+      "type": "trogonai.connections.account_claims.state.v1alpha1.ProviderAccountClaim",
+      "payload": {
+        "claimId": {"value": "claim"},
+        "fingerprint": {"value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "generation": 1},
+        "lifecycle": 1,
+        "holder": {"value": "one"},
+        "provisioning": {
+          "operationId": {"value": "op"},
+          "connection": {
+            "resourceParent": {"projectId": {"value": "project"}},
+            "connectionId": {"value": "one"},
+            "connectorReleaseRef": {
+              "resourceParent": {"connectorId": {"value": "example"}},
+              "releaseId": {"value": "release"},
+              "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+          },
+          "authorizationGeneration": "1",
+          "owner": {"person": {"principalId": {"value": "user"}}}
+        },
+        "resourceParent": {"projectId": {"value": "project"}}
+      }
+    },
+    "activation": {
+      "type": "trogonai.connections.connections.v1alpha1.ConnectionActivated",
+      "payload": {
+        "connectionId": {"value": "one"},
+        "resourceParent": {"projectId": {"value": "project"}},
+        "configuration": {
+          "configuration": {
+            "contractVersion": "1",
+            "connectorReleaseRef": {
+              "resourceParent": {"connectorId": {"value": "example"}},
+              "releaseId": {"value": "release"},
+              "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "actorSubjectKind": 1,
+            "providerAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+            "authentication": {"userExchange": {"federatedUser": {}}}
+          },
+          "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+          "configurationBytes": "AQ=="
+        },
+        "authorization": {
+          "authorizationGeneration": "1",
+          "providerAccount": {"subjectKind": 1, "fingerprint": {"value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "generation": 1}},
+          "accountClaimId": {"value": "claim"},
+          "grantedAuthority": {"evidence": 2},
+          "provisioning": {
+            "operationId": {"value": "op"},
+            "connection": {
+              "resourceParent": {"projectId": {"value": "project"}},
+              "connectionId": {"value": "one"},
+              "connectorReleaseRef": {
+                "resourceParent": {"connectorId": {"value": "example"}},
+                "releaseId": {"value": "release"},
+                "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+              },
+              "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "authorizationGeneration": "1",
+            "owner": {"person": {"principalId": {"value": "user"}}}
+          },
+          "bindings": [
+            {
+              "role": {"value": "access"},
+              "secretRef": {"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            }
+          ]
+        }
+      }
+    },
+    "settled": {
+      "type": "trogonai.secrets.broker.provisioning.v1alpha1.QualificationStatus",
+      "payload": {
+        "provisioning": {
+          "operationId": {"value": "op"},
+          "connection": {
+            "resourceParent": {"projectId": {"value": "project"}},
+            "connectionId": {"value": "one"},
+            "connectorReleaseRef": {
+              "resourceParent": {"connectorId": {"value": "example"}},
+              "releaseId": {"value": "release"},
+              "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+          },
+          "authorizationGeneration": "1",
+          "owner": {"person": {"principalId": {"value": "user"}}}
+        },
+        "qualified": {
+          "authorization": {
+            "authorizationGeneration": "1",
+            "providerAccount": {"subjectKind": 1, "fingerprint": {"value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "generation": 1}},
+            "accountClaimId": {"value": "claim"},
+            "grantedAuthority": {"evidence": 2},
+            "provisioning": {
+              "operationId": {"value": "op"},
+              "connection": {
+                "resourceParent": {"projectId": {"value": "project"}},
+                "connectionId": {"value": "one"},
+                "connectorReleaseRef": {
+                  "resourceParent": {"connectorId": {"value": "example"}},
+                  "releaseId": {"value": "release"},
+                  "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+                },
+                "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+              },
+              "authorizationGeneration": "1",
+              "owner": {"person": {"principalId": {"value": "user"}}}
+            },
+            "bindings": [
+              {
+                "role": {"value": "access"},
+                "secretRef": {"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+                "bindingGeneration": "1",
+                "borrowed": false
+              }
+            ]
+          },
+          "registryEpoch": "1",
+          "registryRevision": "1",
+          "validUntil": "2030-01-01T00:05:00Z"
+        }
+      }
+    },
+    "own_activation": {
+      "type": "trogonai.connections.connections.v1alpha1.ConnectionActivated",
+      "payload": {
+        "connectionId": {"value": "one"},
+        "resourceParent": {"projectId": {"value": "project"}},
+        "configuration": {
+          "configuration": {
+            "contractVersion": "1",
+            "connectorReleaseRef": {
+              "resourceParent": {"connectorId": {"value": "example"}},
+              "releaseId": {"value": "release"},
+              "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "actorSubjectKind": 1,
+            "providerAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+            "authentication": {"userExchange": {"ownGrant": {}}}
+          },
+          "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+          "configurationBytes": "AQ=="
+        },
+        "authorization": {
+          "authorizationGeneration": "1",
+          "providerAccount": {"subjectKind": 1, "fingerprint": {"value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "generation": 1}},
+          "accountClaimId": {"value": "claim"},
+          "grantedAuthority": {"evidence": 2},
+          "bindings": [
+            {
+              "role": {"value": "access"},
+              "secretRef": {"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            },
+            {
+              "role": {"value": "consent"},
+              "secretRef": {"id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            }
+          ],
+          "attemptId": {"value": "attempt"},
+          "stagePromotionProtection": {
+            "binding": {
+              "attemptRef": {"attemptId": {"value": "attempt"}, "resourceParent": {"projectId": {"value": "project"}}},
+              "stagedBundleRef": {"secret": {"id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}, "version": "1"},
+              "connectionId": {"value": "one"},
+              "authorizationGeneration": "1"
+            },
+            "stageStreamRevision": "3"
+          }
+        }
+      }
+    },
+    "own_command": {
+      "type": "trogonai.connections.connections.v1alpha1.ActivateConnection",
+      "payload": {
+        "connectionId": {"value": "one"},
+        "resourceParent": {"projectId": {"value": "project"}},
+        "configuration": {
+          "configuration": {
+            "contractVersion": "1",
+            "connectorReleaseRef": {
+              "resourceParent": {"connectorId": {"value": "example"}},
+              "releaseId": {"value": "release"},
+              "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "actorSubjectKind": 1,
+            "providerAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+            "authentication": {"userExchange": {"ownGrant": {}}}
+          },
+          "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+          "configurationBytes": "AQ=="
+        },
+        "authorization": {
+          "authorizationGeneration": "1",
+          "providerAccount": {"subjectKind": 1, "fingerprint": {"value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "generation": 1}},
+          "accountClaimId": {"value": "claim"},
+          "grantedAuthority": {"evidence": 2},
+          "bindings": [
+            {
+              "role": {"value": "access"},
+              "secretRef": {"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            },
+            {
+              "role": {"value": "consent"},
+              "secretRef": {"id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            }
+          ],
+          "attemptId": {"value": "attempt"},
+          "stagePromotionProtection": {
+            "binding": {
+              "attemptRef": {"attemptId": {"value": "attempt"}, "resourceParent": {"projectId": {"value": "project"}}},
+              "stagedBundleRef": {"secret": {"id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}, "version": "1"},
+              "connectionId": {"value": "one"},
+              "authorizationGeneration": "1"
+            },
+            "stageStreamRevision": "3"
+          }
+        }
+      }
+    },
+    "own_state": {
+      "type": "trogonai.connections.connections.state.v1alpha1.Connection",
+      "payload": {
+        "id": {"value": "one"},
+        "owner": {"person": {"principalId": {"value": "user"}}},
+        "lifecycle": 2,
+        "connectorReleaseRef": {
+          "resourceParent": {"connectorId": {"value": "example"}},
+          "releaseId": {"value": "release"},
+          "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+        },
+        "providerAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+        "configuration": {
+          "configuration": {
+            "contractVersion": "1",
+            "connectorReleaseRef": {
+              "resourceParent": {"connectorId": {"value": "example"}},
+              "releaseId": {"value": "release"},
+              "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "actorSubjectKind": 1,
+            "providerAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+            "authentication": {"userExchange": {"ownGrant": {}}}
+          },
+          "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+          "configurationBytes": "AQ=="
+        },
+        "authorization": {
+          "authorizationGeneration": "1",
+          "providerAccount": {"subjectKind": 1, "fingerprint": {"value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "generation": 1}},
+          "accountClaimId": {"value": "claim"},
+          "grantedAuthority": {"evidence": 2},
+          "bindings": [
+            {
+              "role": {"value": "access"},
+              "secretRef": {"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            },
+            {
+              "role": {"value": "consent"},
+              "secretRef": {"id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            }
+          ],
+          "attemptId": {"value": "attempt"},
+          "stagePromotionProtection": {
+            "binding": {
+              "attemptRef": {"attemptId": {"value": "attempt"}, "resourceParent": {"projectId": {"value": "project"}}},
+              "stagedBundleRef": {"secret": {"id": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}, "version": "1"},
+              "connectionId": {"value": "one"},
+              "authorizationGeneration": "1"
+            },
+            "stageStreamRevision": "3"
+          }
+        },
+        "resourceParent": {"projectId": {"value": "project"}}
+      }
+    },
+    "headless_state": {
+      "type": "trogonai.connections.connections.state.v1alpha1.Connection",
+      "payload": {
+        "id": {"value": "one"},
+        "owner": {"person": {"principalId": {"value": "user"}}},
+        "lifecycle": 2,
+        "connectorReleaseRef": {
+          "resourceParent": {"connectorId": {"value": "example"}},
+          "releaseId": {"value": "release"},
+          "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+        },
+        "providerAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+        "configuration": {
+          "configuration": {
+            "contractVersion": "1",
+            "connectorReleaseRef": {
+              "resourceParent": {"connectorId": {"value": "example"}},
+              "releaseId": {"value": "release"},
+              "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "actorSubjectKind": 1,
+            "providerAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+            "authentication": {"userExchange": {"federatedUser": {}}}
+          },
+          "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+          "configurationBytes": "AQ=="
+        },
+        "authorization": {
+          "authorizationGeneration": "1",
+          "providerAccount": {"subjectKind": 1, "fingerprint": {"value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "generation": 1}},
+          "accountClaimId": {"value": "claim"},
+          "grantedAuthority": {"evidence": 2},
+          "provisioning": {
+            "operationId": {"value": "op"},
+            "connection": {
+              "resourceParent": {"projectId": {"value": "project"}},
+              "connectionId": {"value": "one"},
+              "connectorReleaseRef": {
+                "resourceParent": {"connectorId": {"value": "example"}},
+                "releaseId": {"value": "release"},
+                "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+              },
+              "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "authorizationGeneration": "1",
+            "owner": {"person": {"principalId": {"value": "user"}}}
+          },
+          "bindings": [
+            {
+              "role": {"value": "access"},
+              "secretRef": {"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            }
+          ]
+        },
+        "resourceParent": {"projectId": {"value": "project"}}
+      }
+    },
+    "attempt": {
+      "type": "trogonai.connections.authorization_attempts.v1alpha1.AuthorizationTarget",
+      "payload": {
+        "connectionId": {"value": "one"},
+        "owner": {"person": {"principalId": {"value": "user"}}},
+        "connectorRelease": {
+          "resourceParent": {"connectorId": {"value": "example"}},
+          "releaseId": {"value": "release"},
+          "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+        },
+        "providerApp": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+        "resourceParent": {"projectId": {"value": "project"}},
+        "ownGrant": {
+          "sourceRole": {"value": "consent"},
+          "actorAppRef": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}}
+        }
+      }
+    },
+    "reconnect": {
+      "type": "trogonai.connections.connections.v1alpha1.ConnectionReconnected",
+      "payload": {
+        "connectionId": {"value": "one"},
+        "resourceParent": {"projectId": {"value": "project"}},
+        "authorization": {
+          "authorizationGeneration": "2",
+          "providerAccount": {"subjectKind": 1, "fingerprint": {"value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "generation": 1}},
+          "accountClaimId": {"value": "claim"},
+          "grantedAuthority": {"evidence": 2},
+          "provisioning": {
+            "operationId": {"value": "op"},
+            "connection": {
+              "resourceParent": {"projectId": {"value": "project"}},
+              "connectionId": {"value": "one"},
+              "connectorReleaseRef": {
+                "resourceParent": {"connectorId": {"value": "example"}},
+                "releaseId": {"value": "release"},
+                "definitionDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+              },
+              "configurationDigest": {"algorithm": "sha256", "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+            },
+            "authorizationGeneration": "2",
+            "owner": {"person": {"principalId": {"value": "user"}}}
+          },
+          "bindings": [
+            {
+              "role": {"value": "access"},
+              "secretRef": {"id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+              "bindingGeneration": "1",
+              "borrowed": false
+            }
+          ]
+        }
+      }
+    }
+  },
+  "cases": [
+    {"name": "headless delegated RFC 8693 release without a redirect endpoint", "template": "release"},
+    {
+      "name": "delegated release needs person identity evidence",
+      "template": "release",
+      "patch": [{"op": "remove", "path": "/identityProbe/fields/1"}],
+      "violations": ["a user exchange method pins its profile"]
+    },
+    {
+      "name": "JWT-bearer exchange validates a JWT subject",
+      "template": "release",
+      "patch": [
+        {"op": "remove", "path": "/userExchange/tokenExchange"},
+        {"op": "add", "path": "/userExchange/jwtBearer", "value": {}}
+      ]
+    },
+    {
+      "name": "JWT-bearer refuses opaque access as a JWT",
+      "template": "release",
+      "patch": [
+        {"op": "remove", "path": "/userExchange/tokenExchange"},
+        {"op": "add", "path": "/userExchange/jwtBearer", "value": {}},
+        {"op": "replace", "path": "/userExchange/subject/kind", "value": 1}
+      ],
+      "violations": ["an RFC 7523 bearer grant requires a JWT assertion"]
+    },
+    {
+      "name": "fixed vendor constants cannot inject an actor",
+      "template": "release",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/userExchange/target/fixedParameters",
+          "value": [{"key": "actor_token", "value": "example"}]
+        }
+      ],
+      "violations": ["fixed parameters cannot supply"]
+    },
+    {
+      "name": "own-grant exchange requires a stored OAuth role",
+      "template": "release",
+      "patch": [
+        {"op": "remove", "path": "/userExchange/federatedUser"},
+        {"op": "add", "path": "/userExchange/ownGrantRole", "value": {"value": "consent"}}
+      ],
+      "violations": ["own-grant exchange requires"]
+    },
+    {
+      "name": "confidential machine release has no browser callback",
+      "template": "release",
+      "patch": [
+        {"op": "replace", "path": "/authenticationMethods", "value": [4]},
+        {"op": "replace", "path": "/credentialRoles/0/authenticationMethod", "value": 4},
+        {"op": "replace", "path": "/identityProbe/subjectKind", "value": 2},
+        {"op": "remove", "path": "/userExchange"},
+        {
+          "op": "add",
+          "path": "/clientCredentials",
+          "value": {"expectedRecipient": "api.example.invalid", "resources": [{"value": "https://api.example.invalid"}]}
+        }
+      ]
+    },
+    {
+      "name": "public client cannot perform the machine grant",
+      "template": "release",
+      "patch": [
+        {"op": "replace", "path": "/authenticationMethods", "value": [4]},
+        {"op": "replace", "path": "/credentialRoles/0/authenticationMethod", "value": 4},
+        {"op": "replace", "path": "/identityProbe/subjectKind", "value": 2},
+        {"op": "remove", "path": "/userExchange"},
+        {
+          "op": "add",
+          "path": "/clientCredentials",
+          "value": {"expectedRecipient": "api.example.invalid", "resources": [{"value": "https://api.example.invalid"}]}
+        },
+        {"op": "replace", "path": "/oauth/clientAuthenticationMethods", "value": [1]}
+      ],
+      "violations": ["a broker client-credentials profile requires"]
+    },
+    {"name": "own-grant configuration pins requester app", "template": "own"},
+    {
+      "name": "own-grant configuration refuses missing requester",
+      "template": "own",
+      "patch": [{"op": "remove", "path": "/providerAppRef"}],
+      "violations": ["own-grant consent pins a provider app"]
+    },
+    {"name": "headless provider client pins a signing-key reference", "template": "client"},
+    {
+      "name": "headless client requires bound authentication material",
+      "template": "client",
+      "patch": [{"op": "remove", "path": "/signingKey"}],
+      "violations": ["oneof"]
+    },
+    {"name": "verified person provisions a federated exchange", "template": "provision"},
+    {
+      "name": "noninteractive requalification uses observed revision and generation",
+      "template": "provision",
+      "patch": [
+        {"op": "remove", "path": "/create"},
+        {
+          "op": "add",
+          "path": "/requalify",
+          "value": {
+            "connection": {"connectionId": {"value": "one"}, "resourceParent": {"projectId": {"value": "project"}}},
+            "expectedAuthorizationGeneration": "1"
+          }
+        },
+        {"op": "add", "path": "/mutation/expectedRevision", "value": "7"}
+      ]
+    },
+    {
+      "name": "new machine grant refuses a person owner",
+      "template": "provision",
+      "patch": [
+        {"op": "remove", "path": "/create/federatedUserExchange"},
+        {"op": "add", "path": "/create/clientCredentials", "value": {}}
+      ],
+      "violations": ["machine grants require a non-person owner"]
+    },
+    {"name": "own-grant interactive consent uses a person owner", "template": "consent"},
+    {
+      "name": "own-grant consent cannot assign a project owner",
+      "template": "consent",
+      "patch": [{"op": "replace", "path": "/owner", "value": {"project": {"projectId": {"value": "project"}}}}],
+      "violations": ["own-grant consent requires a person owner"]
+    },
+    {"name": "account claim accepts a provisioning receipt without a browser attempt", "template": "claim"},
+    {
+      "name": "provisioning claim cannot move to another connection",
+      "template": "claim",
+      "patch": [{"op": "replace", "path": "/holder/value", "value": "other"}],
+      "violations": ["the provisioning evidence identifies"]
+    },
+    {"name": "headless connection activation consumes its exact qualification", "template": "activation"},
+    {
+      "name": "headless activation refuses absent qualification",
+      "template": "activation",
+      "patch": [{"op": "remove", "path": "/authorization/provisioning"}],
+      "violations": ["headless exchange requires custody qualification"]
+    },
+    {
+      "name": "own-grant activation needs its browser promotion receipt",
+      "template": "activation",
+      "patch": [
+        {"op": "replace", "path": "/configuration/configuration/authentication/userExchange", "value": {"ownGrant": {}}},
+        {"op": "remove", "path": "/authorization/provisioning"}
+      ],
+      "violations": ["the OAuth, MCP and app installation methods name their attempt"]
+    },
+    {"name": "qualification returns safe evidence for a single operation", "template": "settled"},
+    {
+      "name": "qualification cannot settle another operation's probe",
+      "template": "settled",
+      "patch": [{"op": "replace", "path": "/qualified/authorization/provisioning/operationId/value", "value": "other"}],
+      "violations": ["successful qualification must match"]
+    },
+    {
+      "name": "grant setup pins one eligible requester when registrations share an issuer",
+      "template": "provision",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/create/apps",
+          "value": {
+            "requester": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}}
+          }
+        }
+      ]
+    },
+    {
+      "name": "grant setup rejects cross-project requester",
+      "template": "provision",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/create/apps",
+          "value": {
+            "requester": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "other"}}}}
+          }
+        }
+      ],
+      "violations": ["project apps belong to this custody project"]
+    },
+    {
+      "name": "machine setup cannot request an actor app",
+      "template": "provision",
+      "patch": [
+        {"op": "replace", "path": "/create/owner", "value": {"project": {"projectId": {"value": "project"}}}},
+        {"op": "remove", "path": "/create/federatedUserExchange"},
+        {"op": "add", "path": "/create/clientCredentials", "value": {}},
+        {
+          "op": "add",
+          "path": "/create/apps",
+          "value": {"actor": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}}}
+        }
+      ],
+      "violations": ["machine grant has no actor"]
+    },
+    {
+      "name": "own-grant consent pins an eligible requester and actor",
+      "template": "consent",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/target/ownGrantExchange/apps",
+          "value": {
+            "requester": {"providerAppId": {"value": "app"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}},
+            "actor": {"providerAppId": {"value": "actor"}, "resourceParent": {"project": {"projectId": {"value": "project"}}}}
+          }
+        }
+      ]
+    },
+    {"name": "own-grant callback pins the source role and actor app", "template": "attempt"},
+    {
+      "name": "own-grant callback refuses a replacement project owner",
+      "template": "attempt",
+      "patch": [{"op": "replace", "path": "/owner", "value": {"project": {"projectId": {"value": "project"}}}}],
+      "violations": ["own-grant consent belongs to a person"]
+    },
+    {"name": "own-grant activation command accepts protected browser stage", "template": "own_command"},
+    {"name": "own-grant activation event retains source and downstream bindings", "template": "own_activation"},
+    {
+      "name": "own-grant event rejects credentials collapsed into a single role",
+      "template": "own_activation",
+      "patch": [{"op": "remove", "path": "/authorization/bindings/1"}],
+      "violations": ["own-grant activation has separate source and access roles"]
+    },
+    {"name": "own-grant snapshot replays with a protected browser stage", "template": "own_state"},
+    {
+      "name": "own-grant snapshot cannot switch to a project owner",
+      "template": "own_state",
+      "patch": [{"op": "replace", "path": "/owner", "value": {"project": {"projectId": {"value": "project"}}}}],
+      "violations": ["a delegated exchange belongs to its person owner"]
+    },
+    {"name": "headless snapshot matches its immutable owner", "template": "headless_state"},
+    {
+      "name": "a requalified snapshot cannot change the person principal",
+      "template": "headless_state",
+      "patch": [{"op": "replace", "path": "/owner/person/principalId/value", "value": "other"}],
+      "violations": ["qualification belongs to the Connection reservation and its immutable owner"]
+    },
+    {
+      "name": "upgraded snapshot retains historical qualification until requalified",
+      "template": "headless_state",
+      "patch": [
+        {"op": "replace", "path": "/connectorReleaseRef/releaseId/value", "value": "successor"},
+        {"op": "replace", "path": "/configuration/configuration/connectorReleaseRef/releaseId/value", "value": "successor"}
+      ]
+    },
+    {
+      "name": "headless activation must match the prepared configuration",
+      "template": "activation",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/configuration/configurationDigest/value",
+          "value": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+        }
+      ],
+      "violations": ["qualification must identify the exact connection"]
+    },
+    {
+      "name": "requalification advances the same authorization generation on the same connection",
+      "template": "reconnect"
+    },
+    {
+      "name": "requalification refuses a different Connection",
+      "template": "reconnect",
+      "patch": [{"op": "replace", "path": "/authorization/provisioning/connection/connectionId/value", "value": "other"}],
+      "violations": ["requalification identifies the same connection"]
+    },
+    {
+      "name": "qualified exchange cannot substitute a foreign actor registration",
+      "template": "activation",
+      "patch": [{
+        "op": "add",
+        "path": "/configuration/configuration/authentication/userExchange/actorAppRef",
+        "value": {"providerAppId":{"value":"actor"},"resourceParent":{"project":{"projectId":{"value":"foreign"}}}}
+      }],
+      "violations": ["the exchange actor app is in the platform or custody project"]
+    }
+  ]
+}

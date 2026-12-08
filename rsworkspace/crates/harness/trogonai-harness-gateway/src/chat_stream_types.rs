@@ -16,7 +16,7 @@ use crate::anthropic_messages_reducer::AnthropicReducerError;
 use crate::chat_completions_protocol::{ChatCompletionsProtocolError, SystemMessages, ToolChoiceMode};
 use crate::chat_completions_reducer::Limits;
 use crate::openai_responses_error::OpenaiResponsesProtocolError;
-use crate::responses_stream::StreamFailureKind;
+use crate::stream_failure::StreamFailureKind;
 
 /// The events of one open configured stream.
 pub(crate) type ChatEventStream = std::pin::Pin<Box<dyn Stream<Item = Result<StreamEvent, ChatStreamError>> + Send>>;

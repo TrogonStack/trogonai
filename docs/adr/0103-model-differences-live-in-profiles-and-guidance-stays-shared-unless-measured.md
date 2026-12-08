@@ -64,7 +64,7 @@ Agent revision.
 ## Decision
 
 This decision covers the harness's shipped defaults. Tuning a particular
-Agent stays with ADR#0072.
+Agent stays with [ADR#0072](./0072-agents-improve-through-recorded-candidates.md).
 
 1. **Guidance is model-neutral by default.** A change to what the model sees
    (system prompt, per-turn notes, tool descriptions, send-backs) goes into
@@ -120,7 +120,7 @@ Agent stays with ADR#0072.
 - Per-agent tuning on the platform needs nothing new: a candidate over the
   agent's learned-layer settings is already measured blind before promotion.
   Profile settings a platform operator should tune per agent are exposed as
-  runtime settings paths, so ADR#0072 candidates can reach them; model
+  runtime settings paths, so [ADR#0072](./0072-agents-improve-through-recorded-candidates.md) candidates can reach them; model
   selection itself stays outside candidates.
 - Agent definitions stay one per agent, with per-model overrides as an
   optional layer, so an operator who replaces the definition keeps control

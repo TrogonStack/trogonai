@@ -41,6 +41,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'agent37',
   'instabox',
   'celesto',
+  'docker_sandboxes',
   'hyperlight',
   'v8_wasm',
   'wasmcloud',

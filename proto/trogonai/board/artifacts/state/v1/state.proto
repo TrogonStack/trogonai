@@ -1,0 +1,31 @@
+edition = "2024";
+
+package trogonai.board.artifacts.state.v1;
+
+import "trogonai/board/artifacts/v1/values.proto";
+
+// ArtifactsStateSnapshot is the complete rebuildable artifact aggregate state.
+message ArtifactsStateSnapshot {
+  uint64 last_number = 1 [features.field_presence = LEGACY_REQUIRED];
+  ArtifactOrder order = 2;
+  repeated trogonai.board.artifacts.v1.Artifact active = 3;
+  repeated AppliedActor applied = 4;
+}
+
+// ArtifactOrder preserves whether custom ordering has been established.
+message ArtifactOrder {
+  repeated uint64 numbers = 1;
+}
+
+// AppliedActor preserves the actor-scoped idempotency receipt map.
+message AppliedActor {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated AppliedReceipt receipts = 2;
+}
+
+message AppliedReceipt {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes fingerprint = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 number = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 4 [features.field_presence = LEGACY_REQUIRED];
+}

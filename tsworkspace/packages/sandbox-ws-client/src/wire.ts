@@ -14,6 +14,7 @@ export const providerKindSchema = z.enum([
   'agent37',
   'instabox',
   'celesto',
+  'docker_sandboxes',
   'fly',
   'proxmox',
   'hyperlight',

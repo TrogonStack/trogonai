@@ -132,10 +132,8 @@ pub use snapshot::{
     WriteSnapshotRequest, WriteSnapshotResponse,
 };
 pub use stream::{
-    AppendAtomicRequest, AppendAtomicResponse, AppendFailure, AppendStreamRequest, AppendStreamResponse,
-    AtomicStreamAppend, InvalidStreamPositionError, ReadAfterOverflowError, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StoreHead, StoreHeadRead, StoreWritePrecondition, StreamAppend, StreamAppendAtomic,
-    StreamPosition, StreamRead, StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, InvalidStreamPositionError, ReadAfterOverflowError,
+    ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 #[cfg(feature = "test-support")]
 pub use trogon_decider::testing;

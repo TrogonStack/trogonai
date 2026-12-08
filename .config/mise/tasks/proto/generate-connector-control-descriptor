@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Generate the Connector control wire descriptor"
+set -euo pipefail
+
+source "${MISE_PROJECT_ROOT:=$(git rev-parse --show-toplevel)}/.config/mise/lib/proto-wire-descriptor.sh"
+generate_proto_wire_descriptor rsworkspace/crates/connections/trogon-connector-control/src/control-descriptor.json \
+  --path proto/trogonai/connections/administration/v1alpha1/service.proto \
+  --path proto/trogonai/connections/control/v1alpha1/service.proto

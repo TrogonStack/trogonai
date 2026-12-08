@@ -1,6 +1,7 @@
 use super::*;
 use Permission::*;
 use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
+use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
 
 fn person(id: &str) -> Principal {
     Principal::Person(id.to_string().try_into().unwrap())
@@ -33,6 +34,10 @@ fn board() -> Board {
     board
 }
 
+fn snapshot_bytes(board: &Board) -> Vec<u8> {
+    <state_v1::BoardStateSnapshot as SnapshotPayloadEncode>::encode(board.snapshot_state()).unwrap()
+}
+
 fn grant(board: &mut Board, id: &str, pattern: &str, grantee: Grantee, permissions: &[Permission]) {
     apply(
         board,
@@ -43,6 +48,32 @@ fn grant(board: &mut Board, id: &str, pattern: &str, grantee: Grantee, permissio
             permissions: permissions.iter().copied().collect(),
         }),
     );
+}
+
+#[test]
+fn grant_entries_borrow_ids_from_native_and_bundled_grants() {
+    let mut board = board();
+    grant(&mut board, "native", "*", Grantee::Everyone, &[Read]);
+    let bundle = GrantBundle {
+        id: "bundle".into(),
+        grantees: vec![Grantee::AllPeople, Grantee::AllWorkloads],
+        can: BTreeMap::from([(ChannelPattern::Everywhere, GrantCan::All)]),
+        match_subject_first: true,
+    };
+    board
+        .apply(&board_event(v1::GrantBundleCreated {
+            grant: grant_bundle_to_proto(&bundle).into(),
+            ..Default::default()
+        }))
+        .unwrap();
+
+    let native_id = board.grants().next().unwrap().id.as_ptr();
+    let bundle_id = board.grant_bundles().next().unwrap().id.as_ptr();
+    let mut entries = board.view.grant_entries();
+    for expected in [native_id, bundle_id, bundle_id] {
+        assert_eq!(entries.next().unwrap().id.as_ptr(), expected);
+    }
+    assert!(entries.next().is_none());
 }
 
 #[test]
@@ -185,5 +216,90 @@ fn channels_and_grants_require_a_board_and_reject_duplicate_writes() {
     for invalid in ["", "/", "dev//ci", "dev/", "*", "../ci", "dev\nci"] {
         assert!(invalid.parse::<ChannelPath>().is_err());
         assert!(serde_json::from_value::<ChannelPath>(invalid.into()).is_err());
+    }
+}
+
+#[test]
+fn board_snapshot_payload_uses_the_generated_protobuf_state_contract() {
+    let mut board = board();
+    apply(
+        &mut board,
+        BoardAction::CreateChannel {
+            path: "ops".parse().unwrap(),
+        },
+    );
+    let state = board.snapshot_state();
+    assert_eq!(
+        <Board as SnapshotPayloadEncode>::encode(&board).unwrap(),
+        snapshot_bytes(&board)
+    );
+    assert_eq!(
+        <Board as SnapshotType>::snapshot_type().unwrap(),
+        <state_v1::BoardStateSnapshot as SnapshotType>::snapshot_type().unwrap()
+    );
+    let decoded = <Board as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&snapshot_bytes(&board))).unwrap();
+    assert_eq!(decoded, board);
+    assert_eq!(decoded.snapshot_state(), state);
+}
+
+#[test]
+fn board_snapshot_decode_rejects_domain_invalid_state() {
+    let mut board = board();
+    apply(
+        &mut board,
+        BoardAction::CreateChannel {
+            path: "ops".parse().unwrap(),
+        },
+    );
+    let mut state = board.snapshot_state().clone();
+    state.channels.push(state.channels[0].clone());
+    let encoded = <state_v1::BoardStateSnapshot as SnapshotPayloadEncode>::encode(&state).unwrap();
+    assert!(matches!(
+        <Board as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)),
+        Err(BoardSnapshotDecodeError::Domain(BoardStateError::Duplicate("channel")))
+    ));
+}
+
+#[test]
+fn applying_events_does_not_rebuild_the_protobuf_snapshot_each_time() {
+    let mut board = Board::default();
+    apply(&mut board, BoardAction::Create { name: "Perf".into() });
+    assert!(board.snapshot_state().channels.is_empty());
+    let name = board.name().unwrap().as_ptr();
+    for index in 0..64 {
+        apply(
+            &mut board,
+            BoardAction::CreateChannel {
+                path: format!("ops/{index}").parse().unwrap(),
+            },
+        );
+        assert!(board.state.get().is_none());
+        assert_eq!(board.name().unwrap().as_ptr(), name);
+    }
+    assert_eq!(board.snapshot_state().channels.len(), 64);
+}
+
+#[test]
+fn rejected_events_leave_the_board_and_its_snapshot_unchanged() {
+    let mut board = board();
+    apply(
+        &mut board,
+        BoardAction::CreateChannel {
+            path: "ops".parse().unwrap(),
+        },
+    );
+    let before = board.clone();
+    let state = board.snapshot_state().clone();
+    let invalid = [
+        BoardEvent { event: None },
+        board_event(v1::Created { name: "  ".to_owned() }),
+        board_event(v1::Granted {
+            grant: Default::default(),
+        }),
+    ];
+    for event in &invalid {
+        assert!(board.apply(event).is_err());
+        assert_eq!(board, before);
+        assert_eq!(board.snapshot_state(), &state);
     }
 }

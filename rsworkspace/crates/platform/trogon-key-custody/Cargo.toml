@@ -1,0 +1,61 @@
+[package]
+name = "trogon-key-custody"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = []
+test-support = []
+
+[lints]
+workspace = true
+
+[dependencies]
+async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
+base64 = { workspace = true }
+buffa = { workspace = true }
+buffa-types = { workspace = true }
+bytes = { workspace = true }
+getrandom = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+trogon-decider = { workspace = true }
+trogon-decider-nats = { workspace = true }
+trogon-decider-runtime = { workspace = true }
+trogon-key-management = { workspace = true }
+trogon-key-management-openbao = { workspace = true }
+trogon-nats = { workspace = true }
+trogonai-proto = { workspace = true, features = ["key-custody"] }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+trogon-decider = { workspace = true, features = ["test-support"] }
+trogon-decider-runtime = { workspace = true, features = ["test-support"] }
+testcontainers-modules = { workspace = true }
+trogon-nats = { workspace = true, features = ["test-support"] }
+wiremock = { workspace = true }
+
+[[test]]
+name = "admission_flow"
+path = "tests/admission_flow.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "jetstream_admission"
+path = "tests/jetstream_admission.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "openbao_binding_validation"
+path = "tests/openbao_binding_validation.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "assembly"
+path = "tests/assembly.rs"
+required-features = ["test-support"]

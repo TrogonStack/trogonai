@@ -1,0 +1,408 @@
+//! The daemon starts and owns the command. Losing the client starts cleanup.
+//!
+//! Backends, by how they know the whole family is gone:
+//! - `cgroup` (Linux): the command runs in its own systemd user scope; `cgroup.kill`
+//!   stops every descendant and the scope's cgroup disappearing is the receipt. No
+//!   `/proc` lookups, so it works under `hidepid`.
+//! - `supervisor` (Linux): the repository's command supervisor holds the root before
+//!   it executes and reports `family_absent`.
+//! - `process-group` (macOS): the daemon owns the command's process group.
+use crate::protocol::{self, ClientMsg, Reader};
+use crate::server::Lease;
+use anyhow::Context;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum Isolation {
+    /// Linux: `cgroup` when systemd user scopes work, else `supervisor`. Elsewhere `process-group`.
+    #[default]
+    Auto,
+    Cgroup,
+    Supervisor,
+    ProcessGroup,
+}
+
+impl Isolation {
+    pub fn resolve(self) -> anyhow::Result<Self> {
+        let linux = cfg!(target_os = "linux");
+        match self {
+            Isolation::Auto if !linux => Ok(Isolation::ProcessGroup),
+            Isolation::Auto if systemd_scopes_work() => Ok(Isolation::Cgroup),
+            Isolation::Auto => Ok(Isolation::Supervisor),
+            Isolation::Cgroup | Isolation::Supervisor if !linux => {
+                anyhow::bail!("{self:?} isolation needs Linux")
+            }
+            Isolation::ProcessGroup if linux => {
+                anyhow::bail!("on Linux use cgroup or supervisor isolation")
+            }
+            other => Ok(other),
+        }
+    }
+}
+
+fn systemd_scopes_work() -> bool {
+    std::process::Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect", "--", "true"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A shell's view of how the command ended: its code, or 128 + the signal.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+}
+
+pub async fn run(
+    lease: &mut Lease,
+    endpoint: &Path,
+    client: &mut Reader,
+) -> anyhow::Result<(i32, bool)> {
+    match lease.isolation() {
+        #[cfg(target_os = "linux")]
+        Isolation::Cgroup => run_cgroup(lease, endpoint, client).await,
+        #[cfg(target_os = "linux")]
+        Isolation::Supervisor | Isolation::Auto => run_supervisor(lease, endpoint, client).await,
+        #[cfg(not(target_os = "linux"))]
+        _ => run_process_group(lease, endpoint, client).await,
+        #[cfg(target_os = "linux")]
+        Isolation::ProcessGroup => anyhow::bail!("process-group isolation is macOS-only"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn scope_cgroup(pid: u32, unit: &str) -> Option<std::path::PathBuf> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let path = text.lines().find_map(|l| l.strip_prefix("0::"))?;
+    path.ends_with(&format!("/{unit}.scope"))
+        .then(|| Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/')))
+}
+
+#[cfg(target_os = "linux")]
+fn cgroup_gone(cgroup: &Path) -> bool {
+    match std::fs::read_to_string(cgroup.join("cgroup.events")) {
+        Ok(events) => events.lines().any(|l| l == "populated 0"),
+        // systemd removed the empty scope.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        // Anything else proves nothing: keep waiting, and keep the lease held if it never clears.
+        Err(_) => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn run_cgroup(
+    lease: &mut Lease,
+    endpoint: &Path,
+    client: &mut Reader,
+) -> anyhow::Result<(i32, bool)> {
+    use std::time::{Duration, Instant};
+    let unit = format!("host-budget-{}-{}", std::process::id(), lease.id);
+    let mut cmd = tokio::process::Command::new("systemd-run");
+    cmd.args(["--user", "--scope", "--quiet", "--collect"])
+        .arg(format!("--unit={unit}"));
+    if let Some(mb) = lease.memory_high_mb() {
+        cmd.arg(format!("--property=MemoryHigh={mb}M"));
+    }
+    // systemd-run moves itself into the scope, then execs the helper, which execs the
+    // command: the root never runs outside its cgroup. Its own process group lets
+    // terminal signals reach the job the way a shell would deliver them.
+    cmd.arg("--")
+        .arg(self_exe()?)
+        .arg("--attach-stdio")
+        .arg(endpoint)
+        .process_group(0);
+    let mut child = cmd.spawn().context("start systemd-run")?;
+    let pid = child.id().context("missing child pid")?;
+    lease.started(pid);
+    lease.retain_on_failure();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let cgroup = loop {
+        if let Some(cg) = scope_cgroup(pid, &unit) {
+            break cg;
+        }
+        if let Some(status) = child.try_wait()? {
+            // It never reached the scope, so nothing of the command can be running.
+            lease.confirm_absent();
+            anyhow::bail!("systemd-run exited ({status}) before its scope appeared");
+        }
+        if Instant::now() > deadline {
+            crate::host::kill_group(pid, libc::SIGKILL);
+            child.wait().await?;
+            lease.confirm_absent();
+            anyhow::bail!("scope {unit} did not appear within 10 s");
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    lease.in_cgroup(cgroup.clone());
+    let kill_all = || {
+        let _ = std::fs::write(cgroup.join("cgroup.kill"), "1");
+    };
+
+    let mut connected = true;
+    let status = loop {
+        tokio::select! {
+            status = child.wait() => break status?,
+            signal = client_signal(client), if connected => match signal {
+                // The root is unreaped, so its pid still names this process group.
+                Some(signal) => crate::host::kill_group(pid, signal),
+                None => { connected = false; kill_all(); }
+            },
+        }
+    };
+    if let Some(peak) = crate::host::cgroup_mb(&cgroup, "memory.peak") {
+        lease.record_peak(peak);
+    }
+    // Nothing the command started may outlive its lease.
+    kill_all();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !cgroup_gone(&cgroup) {
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "scope {unit} still populated after 30 s"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    lease.confirm_absent();
+    Ok((exit_code(status), connected))
+}
+
+async fn client_signal(client: &mut Reader) -> Option<i32> {
+    match protocol::recv(client).await {
+        Ok(Some(ClientMsg::Signal { signal }))
+            if matches!(signal, libc::SIGINT | libc::SIGTERM) =>
+        {
+            Some(signal)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn run_supervisor(
+    lease: &mut Lease,
+    endpoint: &Path,
+    client: &mut Reader,
+) -> anyhow::Result<(i32, bool)> {
+    use sandbox_command_supervisor::protocol::{
+        self as supervisor, CommandWire, EventWire, ExecutionId,
+    };
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+    let execution = ExecutionId::new(lease.id.to_string())?;
+    let exe = self_exe()?;
+    let argv = vec![
+        exe.to_str().context("non-UTF8 executable path")?.to_owned(),
+        "--attach-stdio".into(),
+        endpoint.to_str().context("non-UTF8 endpoint")?.to_owned(),
+    ];
+    let mut helper = Command::new(exe)
+        .args(["--execution-id", execution.as_str()])
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = helper.stdin.take();
+    let mut events =
+        BufReader::new(helper.stdout.take().context("missing supervisor output")?).lines();
+    let mut sequence = 0;
+    let mut connected = true;
+    let mut released = false;
+    let mut absent = false;
+    let mut failure = None;
+    let mut early_signal = None;
+    let result = async {
+        loop {
+            let frame = tokio::select! {
+                biased;
+                signal = client_signal(client), if connected => {
+                    if let Some(signal) = signal && released {
+                        sequence += 1;
+                        let command = CommandWire::Signal {
+                            execution_id: execution.clone(), request_id: sequence, signal,
+                        };
+                        write_control(&mut input, &command).await?;
+                    } else {
+                        early_signal = signal;
+                        connected = false;
+                        drop(input.take()); // Control EOF drains even a held root.
+                    }
+                    continue;
+                }
+                line = events.next_line() => line?,
+            };
+            let Some(frame) = frame else {
+                if !connected && !released {
+                    break Ok((early_signal.map_or(0, |s| 128 + s), early_signal.is_some()));
+                }
+                anyhow::bail!("supervisor exited before confirming family_absent");
+            };
+            let command = match supervisor::decode_event(frame.as_bytes())?.into_wire() {
+                EventWire::Hello { version, .. } if connected => CommandWire::Init {
+                    version,
+                    execution_id: execution.clone(),
+                    argv: argv.clone(),
+                    env: Default::default(),
+                    cwd: None,
+                    timeout_ms: None,
+                    release_timeout_ms: None,
+                },
+                EventWire::Ready { root, .. } if connected => {
+                    lease.started(root.pid);
+                    lease.retain_on_failure();
+                    released = true;
+                    CommandWire::Release {
+                        execution_id: execution.clone(),
+                    }
+                }
+                EventWire::RootExited { .. } if connected => {
+                    sequence += 1;
+                    CommandWire::Signal {
+                        execution_id: execution.clone(),
+                        request_id: sequence,
+                        signal: libc::SIGKILL,
+                    }
+                }
+                EventWire::FamilyAbsent {
+                    root_exit_code,
+                    root_signal,
+                    ..
+                } => {
+                    absent = true;
+                    if input.is_some() {
+                        write_control(
+                            &mut input,
+                            &CommandWire::Acknowledge {
+                                execution_id: execution.clone(),
+                            },
+                        )
+                        .await?;
+                    }
+                    if let Some(signal) = early_signal {
+                        break Ok((128 + signal, true));
+                    }
+                    if !connected {
+                        break Ok((0, false));
+                    }
+                    let exit = root_exit_code.or_else(|| root_signal.map(|signal| 128 + signal));
+                    let code = exit.with_context(|| {
+                        format!(
+                            "supervisor could not launch the command: {}",
+                            failure.as_deref().unwrap_or("no root exit status")
+                        )
+                    })?;
+                    break Ok((code, true));
+                }
+                EventWire::Error { code, .. } => {
+                    failure = Some(code.to_string());
+                    eprintln!("host-budget: supervisor: {code}");
+                    continue;
+                }
+                EventWire::Output { data, .. } => {
+                    // Attached workloads write directly to the caller. This is helper output.
+                    use std::io::Write;
+                    std::io::stderr().write_all(&data)?;
+                    continue;
+                }
+                _ => continue,
+            };
+            write_control(&mut input, &command).await?;
+        }
+    }
+    .await;
+    drop(input);
+    drop(events);
+    let waited = helper.wait().await;
+    if absent {
+        lease.confirm_absent();
+    }
+    waited?;
+    result
+}
+
+#[cfg(target_os = "linux")]
+async fn write_control(
+    input: &mut Option<tokio::process::ChildStdin>,
+    command: &sandbox_command_supervisor::CommandWire,
+) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut bytes = Vec::new();
+    sandbox_command_supervisor::protocol::write_command(&mut bytes, command)?;
+    input
+        .as_mut()
+        .context("closed supervisor input")?
+        .write_all(&bytes)
+        .await?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn run_process_group(
+    lease: &mut Lease,
+    endpoint: &Path,
+    client: &mut Reader,
+) -> anyhow::Result<(i32, bool)> {
+    let mut child = tokio::process::Command::new(self_exe()?)
+        .arg("--attach-stdio")
+        .arg(endpoint)
+        .process_group(0)
+        .spawn()?;
+    let pid = child.id().context("missing child pid")?;
+    lease.started(pid);
+    lease.retain_on_failure();
+    let mut connected = true;
+    // Keep the exited leader waitable until the final signal. Its pid cannot be
+    // recycled into an unrelated process group while it is still our child.
+    let mut exited = tokio::task::spawn_blocking(move || {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let leader = Pid::from_raw(pid as i32).context("invalid child pid")?;
+        rustix::io::retry_on_intr(|| {
+            waitid(
+                WaitId::Pid(leader),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+            )
+        })?;
+        anyhow::Ok(())
+    });
+    loop {
+        tokio::select! {
+            result = &mut exited => { result??; break; },
+            signal = client_signal(client), if connected => {
+                if signal.is_none() { connected = false; }
+                crate::host::kill_group(pid,signal.unwrap_or(libc::SIGKILL));
+            }
+        }
+    }
+    crate::host::kill_group(pid, libc::SIGKILL);
+    let status = child.wait().await?;
+    loop {
+        // SAFETY: signal zero only checks whether the tracked group still exists.
+        if unsafe { libc::killpg(pid as i32, 0) } < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::ESRCH) {
+                break;
+            }
+            return Err(err.into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    lease.confirm_absent();
+    Ok((exit_code(status), connected))
+}
+
+/// The daemon's own executable, for re-running it as each command's root. On Linux this
+/// is `/proc/<pid>/exe`, which still opens after the file is deleted or replaced (a build
+/// cache pruning the target dir, an upgrade) while the daemon runs.
+fn self_exe() -> std::io::Result<std::path::PathBuf> {
+    if cfg!(target_os = "linux") {
+        Ok(format!("/proc/{}/exe", std::process::id()).into())
+    } else {
+        std::env::current_exe()
+    }
+}

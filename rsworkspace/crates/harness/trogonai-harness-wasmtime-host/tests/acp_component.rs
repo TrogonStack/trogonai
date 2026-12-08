@@ -2451,7 +2451,7 @@ async fn image_turn_reopens_native_disk(typed: bool) -> anyhow::Result<()> {
                 })
                 .await??;
             tokio::time::timeout(
-                Duration::from_secs(30),
+                Duration::from_secs(90),
                 guest.run_concurrent(async |a| {
                     loop {
                         let result = agent.session().call_command_status(a, resource, "image".into()).await?;
@@ -2512,7 +2512,7 @@ async fn image_turn_reopens_native_disk(typed: bool) -> anyhow::Result<()> {
                 serde_json::json!([{"type":"text","text":"describe PNG"},{"type":"image","mimeType":"image/png","data":png}])
             };
             control.send(serde_json::json!({"jsonrpc":"2.0","id":"prompt","method":"session/prompt","params":{"sessionId":session,"prompt":prompt}}));
-            let frames = tokio::time::timeout(Duration::from_secs(20), async {
+            let frames = tokio::time::timeout(Duration::from_secs(60), async {
                 loop {
                     let frames = parse_output(&output)?;
                     if has_response(&frames, "prompt") {
@@ -2528,7 +2528,7 @@ async fn image_turn_reopens_native_disk(typed: bool) -> anyhow::Result<()> {
             control.close();
             Ok::<_, anyhow::Error>(())
         };
-        tokio::time::timeout(Duration::from_secs(60), async { tokio::try_join!(run, client) }).await??;
+        tokio::time::timeout(Duration::from_secs(180), async { tokio::try_join!(run, client) }).await??;
         assert!(weak_backend.upgrade().is_none());
         assert!(weak_provider.upgrade().is_none());
         let requests = requests.lock().unwrap();

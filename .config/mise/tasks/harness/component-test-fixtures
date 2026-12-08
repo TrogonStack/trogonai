@@ -30,9 +30,9 @@ for variant in second invalid observer-only status; do
   printed="$("$wasm_tools_bin" component wit "$artifact")"
   # A status hook may add the pane-bound multiplexer channel and nothing else.
   if [ "$variant" = status ]; then
-    allowed_imports='^[[:space:]]*import trogonstack:trogonai-hook/(types|multiplexer)@0[.]2[.]0;$'
+    allowed_imports='^[[:space:]]*import trogonstack:trogonai-hook/(types|multiplexer)@0[.]3[.]0;$'
   else
-    allowed_imports='^[[:space:]]*import trogonstack:trogonai-hook/types@0[.]2[.]0;$'
+    allowed_imports='^[[:space:]]*import trogonstack:trogonai-hook/types@0[.]3[.]0;$'
   fi
   unexpected_imports="$(printf '%s\n' "$printed" | awk -v allowed="$allowed_imports" '/^[[:space:]]*import / && $0 !~ allowed')"
   if [ -n "$unexpected_imports" ]; then
@@ -40,7 +40,7 @@ for variant in second invalid observer-only status; do
     echo "hook fixture imports host authority" >&2
     exit 1
   fi
-  hook_types="wit/deps/trogonstack-trogonai-hook-0.2.0/types.wit"
+  hook_types="wit/deps/trogonstack-trogonai-hook-0.3.0/types.wit"
   if [ ! -r "$hook_types" ]; then
     echo "pure hook types dependency is unreadable" >&2
     exit 1

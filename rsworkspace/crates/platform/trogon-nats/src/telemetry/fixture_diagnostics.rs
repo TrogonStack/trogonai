@@ -83,7 +83,20 @@ impl FixtureDiagnostics {
         })
     }
 
+    #[cfg(test)]
     pub(crate) async fn start(&self, request: ContainerRequest<Nats>) -> ContainerAsync<Nats> {
+        match self.try_start(request).await {
+            Ok(container) => container,
+            Err(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
+        }
+    }
+
+    /// Starts the container, recording any failure and handing the error back, so a caller can decide whether
+    /// it is worth another attempt.
+    pub(crate) async fn try_start(
+        &self,
+        request: ContainerRequest<Nats>,
+    ) -> Result<ContainerAsync<Nats>, TestcontainersError> {
         let consumer = self.clone();
         let request = request
             .with_container_name(&self.name)
@@ -104,7 +117,7 @@ impl FixtureDiagnostics {
         match result {
             Ok(container) => {
                 guard.completed = true;
-                container
+                Ok(container)
             }
             Err(error) => {
                 self.record(FixtureObservation::StartupResult {
@@ -113,7 +126,7 @@ impl FixtureDiagnostics {
                     client_operation: client_operation(&error),
                     docker_status: docker_status(&error),
                 });
-                panic!("start NATS testcontainer failed; retained diagnostics follow");
+                Err(error)
             }
         }
     }
@@ -420,6 +433,13 @@ fn client_operation(error: &TestcontainersError) -> Option<&'static str> {
         ClientError::RemoveContainer(_) => "remove_container",
         _ => "other",
     })
+}
+
+/// Whether Docker answered a create or start with a server error. A daemon under heavy parallel load
+/// answers some of those with a 5xx and takes the next identical request, so the caller may try again.
+pub(crate) fn is_transient_docker_failure(error: &TestcontainersError) -> bool {
+    matches!(client_operation(error), Some("create_container" | "start_container"))
+        && docker_status(error).is_some_and(|status| (500..600).contains(&status))
 }
 
 fn docker_status(error: &TestcontainersError) -> Option<i64> {

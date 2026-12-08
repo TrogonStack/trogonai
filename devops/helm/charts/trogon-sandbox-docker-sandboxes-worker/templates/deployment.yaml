@@ -1,0 +1,104 @@
+{{- if .Values.enabled }}
+{{- if ne (int .Values.replicaCount) 1 }}
+{{- fail "Docker Sandboxes requires one replica per stable worker identity and state directory" }}
+{{- end }}
+{{- if eq (empty .Values.endpointOrigin) (empty .Values.endpointDomain) }}
+{{- fail "Docker Sandboxes requires exactly one of endpointOrigin or endpointDomain" }}
+{{- end }}
+{{- $dispatchAuth := required "Docker Sandboxes requires global.dispatchAuth with verify=require" .Values.global.dispatchAuth }}
+{{- if ne $dispatchAuth.verify "require" }}
+{{- fail "Docker Sandboxes requires global.dispatchAuth.verify=require" }}
+{{- end }}
+{{- $claim := required "Docker Sandboxes requires persistence.existingClaim for the dispatch ledger" .Values.persistence.existingClaim }}
+{{- $mount := clean .Values.persistence.mountPath }}
+{{- $state := clean .Values.stateDir }}
+{{- if or (not (hasPrefix "/" $mount)) (eq $mount "/") (not (hasPrefix (printf "%s/" $mount) $state)) }}
+{{- fail "Docker Sandboxes stateDir must be a private subdirectory of persistence.mountPath" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "trogon-sandbox-docker-sandboxes-worker.fullname" . }}
+  labels:
+    {{- include "trogon-sandbox-docker-sandboxes-worker.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "trogon-sandbox-docker-sandboxes-worker.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+      labels:
+        {{- include "trogon-sandbox-docker-sandboxes-worker.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "trogon-sandbox-docker-sandboxes-worker.fullname" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "trogon-sandbox-library.image" (dict "image" .Values.serviceImage "name" "trogon-sandbox-docker-sandboxes-worker" "global" .Values.global "path" "trogon-sandbox-docker-sandboxes-worker.serviceImage") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "trogon-sandbox-docker-sandboxes-worker.fullname" . }}
+          env:
+            {{- with .Values.natsUrlSecret.name }}
+            - name: TROGON_SANDBOX_NATS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ required "natsUrlSecret.key is required" $.Values.natsUrlSecret.key | quote }}
+            {{- end }}
+            - name: DOCKER_SANDBOXES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "credentialsSecret.name is required" .Values.credentialsSecret.name | quote }}
+                  key: {{ required "credentialsSecret.userKey is required" .Values.credentialsSecret.userKey | quote }}
+            - name: DOCKER_SANDBOXES_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentialsSecret.name | quote }}
+                  key: {{ required "credentialsSecret.patKey is required" .Values.credentialsSecret.patKey | quote }}
+            - name: SANDBOX_DISPATCH_PUBLIC_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "global.dispatchAuth.secretName is required" $dispatchAuth.secretName | quote }}
+                  key: {{ required "global.dispatchAuth.publicKeysKey is required" $dispatchAuth.publicKeysKey | quote }}
+          ports:
+            - name: private
+              containerPort: {{ .Values.metricsPort }}
+          startupProbe:
+            httpGet:
+              path: /-/liveness
+              port: private
+            periodSeconds: 5
+            failureThreshold: {{ .Values.startupProbe.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /-/liveness
+              port: private
+            periodSeconds: 30
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /-/readiness
+              port: private
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: state
+              mountPath: {{ $mount | quote }}
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ $claim | quote }}
+{{- end }}
