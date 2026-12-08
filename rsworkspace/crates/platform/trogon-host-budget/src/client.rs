@@ -67,10 +67,10 @@ pub async fn run_on(daemon: Daemon, req: Request, argv: &[String], mask: libc::m
         match reply(&mut lines).await? {
             ServerMsg::Granted { lease, cpu, jobserver } => break (lease, cpu, jobserver),
             ServerMsg::Queued { lease, position } => {
-                eprintln!("host-budget: {label}: lease {lease} queued at position {position}");
+                notice(format_args!("{label}: lease {lease} queued at position {position}"));
             }
             ServerMsg::Refused { reason } => {
-                eprintln!("host-budget: {label}: refused: {reason}");
+                notice(format_args!("{label}: refused: {reason}"));
                 return Ok(75); // EX_TEMPFAIL
             }
             other => anyhow::bail!("unexpected reply {other:?}"),
@@ -107,4 +107,13 @@ pub async fn run_on(daemon: Daemon, req: Request, argv: &[String], mask: libc::m
             _ = term.recv() => protocol::send(&mut w, &ClientMsg::Signal { signal: libc::SIGTERM }).await?,
         }
     }
+}
+
+/// Tells the person running a command why it waits, did not run, or runs unmanaged.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the caller reads this on its terminal")
+)]
+pub fn notice(msg: std::fmt::Arguments<'_>) {
+    eprintln!("host-budget: {msg}");
 }

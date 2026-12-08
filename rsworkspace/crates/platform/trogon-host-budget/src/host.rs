@@ -1,6 +1,7 @@
 //! What the operating system says about memory, processes and disk.
 
 use std::collections::HashMap;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -141,7 +142,6 @@ pub fn kill_group(pgid: u32, sig: libc::c_int) {
 
 /// Free bytes on the filesystem holding `path`.
 pub fn free_bytes(path: &Path) -> std::io::Result<u64> {
-    use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: `c` is a valid NUL-terminated path and `st` is a writable statvfs.
@@ -152,10 +152,4 @@ pub fn free_bytes(path: &Path) -> std::io::Result<u64> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn reads_psi_some_avg10() {
-        let text = "some avg10=12.50 avg60=3.00 avg300=1.00 total=1\nfull avg10=1.00 avg60=0 avg300=0 total=1\n";
-        assert_eq!(super::parse_psi_some_avg10(text), Some(12.5));
-    }
-}
+mod tests;

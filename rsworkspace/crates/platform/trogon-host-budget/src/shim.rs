@@ -12,19 +12,21 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{client, ledger, sizing};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
+
+use crate::{client, constants, ledger, sizing};
 
 /// The program this binary was invoked as, when it is one it stands in for.
 pub fn invoked_as() -> Option<String> {
     let argv0 = std::env::args_os().next()?;
     let name = Path::new(&argv0).file_name()?.to_str()?;
-    sizing::PROGRAMS.contains(&name).then(|| name.to_owned())
+    constants::PROGRAMS.contains(&name).then(|| name.to_owned())
 }
 
 /// The real `name` on `PATH`: the first executable file that is not this binary.
 fn real_program(name: &str) -> anyhow::Result<PathBuf> {
     let me = std::env::current_exe()?.metadata()?;
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = SystemEnv.var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .map(|dir| dir.join(name))
         .find(|p| {
@@ -43,7 +45,7 @@ pub fn run(name: &str, socket: &Path, mask: libc::mode_t) -> anyhow::Result<i32>
     let build = std::iter::once(Some(name.to_owned()))
         .chain(args.iter().map(|a| a.to_str().map(String::from)))
         .collect::<Option<Vec<String>>>()
-        .filter(|argv| std::env::var_os("HOSTBUDGET_LEASE").is_none() && sizing::is_build(argv));
+        .filter(|argv| SystemEnv.var_os("HOSTBUDGET_LEASE").is_none() && sizing::is_build(argv));
     let Some(mut argv) = build else {
         return exec_real();
     };
@@ -51,7 +53,7 @@ pub fn run(name: &str, socket: &Path, mask: libc::mode_t) -> anyhow::Result<i32>
     let daemon = match runtime.block_on(client::connect(socket)) {
         Ok(daemon) => daemon,
         Err(e) => {
-            eprintln!("host-budget: {e:#}; running {name} unmanaged");
+            client::notice(format_args!("{e:#}; running {name} unmanaged"));
             return exec_real();
         }
     };

@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, ensure};
 use rustix::net::{self, RecvAncillaryBuffer, RecvAncillaryMessage, SendAncillaryBuffer, SendAncillaryMessage};
 use serde::{Deserialize, Serialize};
+use trogon_std::env::{EnumerateEnv as _, SystemEnv};
 
 #[derive(Deserialize, Serialize)]
 pub struct CommandSpec {
@@ -36,7 +37,9 @@ impl CommandSpec {
             argv: argv.to_vec(),
             cwd: std::env::current_dir()?,
             mask,
-            env: std::env::vars_os()
+            env: SystemEnv
+                .vars_os()
+                .into_iter()
                 .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
                 .collect(),
             lease,

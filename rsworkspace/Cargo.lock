@@ -12326,6 +12326,9 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-std",
 ]
 
 [[package]]

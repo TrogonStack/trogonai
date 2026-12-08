@@ -2,9 +2,13 @@
 
 //! Drives the real binary: a daemon plus several `run` clients.
 
+use std::io::Write as _;
+use std::os::unix::{fs::PermissionsExt as _, process::CommandExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 /// Absolute, so clients started in another directory still find it: Bazel hands the
 /// test a path relative to its runfiles.
@@ -95,10 +99,12 @@ impl Drop for Daemon {
 }
 
 /// `HOSTBUDGET_TEST_ISOLATION=supervisor` runs the suite against another Linux backend.
+fn isolation() -> Option<String> {
+    SystemEnv.var("HOSTBUDGET_TEST_ISOLATION").ok()
+}
+
 fn isolation_override() -> Vec<String> {
-    std::env::var("HOSTBUDGET_TEST_ISOLATION")
-        .map(|v| vec!["--isolation".into(), v])
-        .unwrap_or_default()
+    isolation().map(|v| vec!["--isolation".into(), v]).unwrap_or_default()
 }
 
 fn wait_until(limit: Duration, mut f: impl FnMut() -> bool) {
@@ -255,9 +261,7 @@ fn gc_spares_the_checkout_a_lease_is_working_in() {
 
 #[test]
 fn command_keeps_stdio_environment_directory_and_exit_code() {
-    use std::io::Write;
     let d = Daemon::start(&["--lane", "all=slots", "--cpu", "2"]);
-    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
     let mut cmd = d.cmd();
     // Set the caller's mask independently of the daemon.
     unsafe {
@@ -409,7 +413,7 @@ fn memory_pressure_holds_new_work_until_it_eases() {
 #[cfg(target_os = "linux")]
 #[test]
 fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
-    if std::env::var("HOSTBUDGET_TEST_ISOLATION").is_ok_and(|v| v != "cgroup") {
+    if isolation().is_some_and(|v| v != "cgroup") {
         return;
     }
     // A sandbox without the user's systemd bus (Bazel clears the environment) has no
@@ -469,7 +473,6 @@ fn leases_still_start_after_the_daemon_binary_is_deleted() {
 
 /// A stand-in build tool named `make` that prints the lease it runs under.
 fn fake_make(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
     let make = dir.join("make");
     std::fs::write(

@@ -1,12 +1,21 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "the server hands each granted Lease to lifecycle, which runs its command and reports back through it"
+    )
+)]
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 mod attachment;
 mod client;
+mod constants;
 mod gc;
 mod host;
 mod jobserver;
@@ -54,7 +63,7 @@ enum Cmd {
         /// ,min-cpu=N (default 1) and ,max=N. A lane with no SIZE gets --cpu. A request
         /// goes to the lane with the highest min-cpu at or below what it asks for.
         /// Slots only: --lane all=slots
-        #[arg(long = "lane", default_values_t = lane::DEFAULT_LANES.map(String::from))]
+        #[arg(long = "lane", default_values_t = constants::DEFAULT_LANES.map(String::from))]
         lanes: Vec<String>,
         #[arg(long, value_enum, default_value_t = lifecycle::Isolation::Auto)]
         isolation: lifecycle::Isolation,
@@ -129,6 +138,15 @@ fn gb_limit(s: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("{s:?} is not a finite, not negative number of GB"))
 }
 
+/// A command's result, written to stdout for the caller to read or pipe.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "status and gc print their results as the command's output")
+)]
+fn output(line: std::fmt::Arguments<'_>) {
+    println!("{line}");
+}
+
 fn gb(v: f64) -> u64 {
     (v * (1u64 << 30) as f64) as u64
 }
@@ -139,7 +157,9 @@ fn main() -> anyhow::Result<()> {
     unsafe { libc::umask(mask) };
     // Before the internal flags: a shimmed tool's own arguments are not ours.
     if let Some(name) = shim::invoked_as() {
-        let socket = std::env::var_os("HOSTBUDGET_SOCKET").map_or_else(default_socket, PathBuf::from);
+        let socket = SystemEnv
+            .var_os("HOSTBUDGET_SOCKET")
+            .map_or_else(default_socket, PathBuf::from);
         std::process::exit(shim::run(&name, &socket, mask)?);
     }
     let mut args = std::env::args_os().skip(1);
@@ -173,6 +193,13 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             log,
             tick_ms,
         } => {
+            tracing_subscriber::fmt()
+                .with_writer(std::io::stderr)
+                .with_env_filter(
+                    tracing_subscriber::EnvFilter::try_from_default_env()
+                        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+                )
+                .init();
             let cpu = cpu.unwrap_or_else(host::cpu_count);
             let lanes = lanes
                 .iter()
@@ -222,7 +249,10 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
         }
         Cmd::Release { lease, force: _ } => client::force_release(&cli.socket, lease).await,
         Cmd::Status => {
-            println!("{}", serde_json::to_string_pretty(&client::status(&cli.socket).await?)?);
+            output(format_args!(
+                "{}",
+                serde_json::to_string_pretty(&client::status(&cli.socket).await?)?
+            ));
             Ok(())
         }
         Cmd::Gc {
@@ -250,11 +280,11 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             };
             let plan = gc::plan(targets, &busy, host::free_bytes(&root[0]).unwrap_or(u64::MAX), &limits);
             let show = |verb: &str, t: &gc::TargetDir| {
-                println!(
+                output(format_args!(
                     "{verb:9} {:8.2} GB  {}",
                     t.bytes as f64 / (1u64 << 30) as f64,
                     t.path.display()
-                )
+                ))
             };
             plan.protected.iter().for_each(|t| show("protected", t));
             plan.kept.iter().for_each(|t| show("keep", t));

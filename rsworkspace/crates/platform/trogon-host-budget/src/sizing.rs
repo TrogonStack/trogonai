@@ -9,6 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
+use trogon_std::env::{ReadEnv as _, SystemEnv};
+
+use crate::constants;
 use crate::gc::holds_cargo_build;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,66 +41,6 @@ pub struct Size {
     pub mem_mb: u64,
 }
 
-const COLD_CPU: u32 = 8;
-
-/// Build tools: the programs the shim stands in for.
-pub const PROGRAMS: &[&str] = &["cargo", "bazel", "bazelisk", "make", "gmake", "ninja"];
-
-/// Cargo subcommands that compile or run tests.
-const CARGO_BUILDS: &[&str] = &[
-    "b", "bench", "build", "c", "check", "clippy", "doc", "fix", "install", "llvm-cov", "mutants", "nextest", "r",
-    "run", "rustc", "rustdoc", "t", "test",
-];
-
-/// Cargo options that take a value as the next argument, before the subcommand.
-const CARGO_VALUE_OPTS: &[&str] = &["-C", "--config", "-Z", "--color"];
-
-/// Bazel commands; the first argument naming one is the command, past startup options
-/// and their values.
-const BAZEL_COMMANDS: &[&str] = &[
-    "analyze-profile",
-    "aquery",
-    "build",
-    "canonicalize-flags",
-    "clean",
-    "config",
-    "coverage",
-    "cquery",
-    "dump",
-    "fetch",
-    "help",
-    "info",
-    "license",
-    "mobile-install",
-    "mod",
-    "print_action",
-    "query",
-    "run",
-    "shutdown",
-    "sync",
-    "test",
-    "vendor",
-    "version",
-];
-
-/// Make and Ninja options that only print or check, never build.
-const MAKE_INFO: &[&str] = &[
-    "-h",
-    "--help",
-    "-v",
-    "--version",
-    "-n",
-    "--dry-run",
-    "--just-print",
-    "--recon",
-    "-q",
-    "--question",
-    "-p",
-    "--print-data-base",
-];
-/// Ninja's, besides `-t TOOL` (or `-tTOOL`).
-const NINJA_INFO: &[&str] = &["-h", "--help", "--version", "-n"];
-
 /// The arguments for the build tool itself: those before `--`, which go to what it runs.
 fn own_args(argv: &[String]) -> &[String] {
     argv.iter().position(|a| a == "--").map_or(argv, |end| &argv[..end])
@@ -113,15 +56,15 @@ fn program(argv: &[String]) -> &str {
 pub fn is_build(argv: &[String]) -> bool {
     let rest = own_args(argv.get(1..).unwrap_or_default());
     match program(argv) {
-        "cargo" => cargo_subcommand(rest).is_some_and(|s| CARGO_BUILDS.contains(&s)),
+        "cargo" => cargo_subcommand(rest).is_some_and(|s| constants::CARGO_BUILDS.contains(&s)),
         "bazel" | "bazelisk" => rest
             .iter()
-            .find(|a| BAZEL_COMMANDS.contains(&a.as_str()))
+            .find(|a| constants::BAZEL_COMMANDS.contains(&a.as_str()))
             .is_some_and(|s| matches!(s.as_str(), "build" | "test" | "run" | "coverage")),
-        "make" | "gmake" => !rest.iter().any(|a| MAKE_INFO.contains(&a.as_str())),
+        "make" | "gmake" => !rest.iter().any(|a| constants::MAKE_INFO.contains(&a.as_str())),
         "ninja" => !rest
             .iter()
-            .any(|a| NINJA_INFO.contains(&a.as_str()) || a.starts_with("-t")),
+            .any(|a| constants::NINJA_INFO.contains(&a.as_str()) || a.starts_with("-t")),
         _ => false,
     }
 }
@@ -129,7 +72,7 @@ pub fn is_build(argv: &[String]) -> bool {
 fn cargo_subcommand(args: &[String]) -> Option<&str> {
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        if CARGO_VALUE_OPTS.contains(&arg.as_str()) {
+        if constants::CARGO_VALUE_OPTS.contains(&arg.as_str()) {
             it.next();
         } else if !arg.starts_with('-') && !arg.starts_with('+') {
             return Some(arg);
@@ -163,7 +106,7 @@ pub struct CargoEnv {
 
 impl CargoEnv {
     pub fn from_process() -> Self {
-        let var = |k| std::env::var_os(k).map(PathBuf::from);
+        let var = |k| SystemEnv.var_os(k).map(PathBuf::from);
         Self {
             target_dir: var("CARGO_TARGET_DIR").or_else(|| var("CARGO_BUILD_TARGET_DIR")),
             home: var("CARGO_HOME").or_else(|| var("HOME").map(|h| h.join(".cargo"))),
@@ -246,7 +189,7 @@ fn size_with(argv: &[String], cwd: &Path, env: &CargoEnv) -> Size {
     let (kind, cpu, mem_mb) = if program(argv) == "cargo" && warm_target(argv, cwd, env) {
         (Kind::Rebuild, 2, 1000)
     } else {
-        (Kind::Cold, COLD_CPU, 3000)
+        (Kind::Cold, constants::COLD_CPU, 3000)
     };
     Size {
         kind,
@@ -256,131 +199,4 @@ fn size_with(argv: &[String], cwd: &Path, env: &CargoEnv) -> Size {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn argv(s: &str) -> Vec<String> {
-        s.split_whitespace().map(String::from).collect()
-    }
-
-    fn sized(s: &str, cwd: &Path) -> Size {
-        size_with(&argv(s), cwd, &CargoEnv::default())
-    }
-
-    #[test]
-    fn builds_and_tests_are_told_apart_from_other_commands() {
-        for build in [
-            "cargo build",
-            "/usr/bin/cargo +nightly -C sub nextest run",
-            "cargo --config x=1 clippy --all-targets",
-            "cargo fix --allow-dirty",
-            "bazel --batch test //...",
-            "bazel --output_user_root /cache build //...",
-            "make -C dir",
-            "make test -- -n",
-            "ninja -C out",
-        ] {
-            assert!(is_build(&argv(build)), "{build}");
-        }
-        for light in [
-            "cargo fmt",
-            "cargo metadata",
-            "cargo",
-            "bazel query //...",
-            "bazel --output_base /ob info",
-            "git status",
-            "sh -c make",
-            "make --version",
-            "make -n all",
-            "ninja -t targets",
-            "ninja -tclean",
-        ] {
-            assert!(!is_build(&argv(light)), "{light}");
-        }
-    }
-
-    #[test]
-    fn a_build_over_an_existing_target_is_a_rebuild() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join(".git")).unwrap();
-        let member = root.path().join("crates/a");
-        std::fs::create_dir_all(&member).unwrap();
-        let cold = sized("cargo build", &member);
-        assert_eq!((cold.kind, cold.cpu, cold.mem_mb), (Kind::Cold, 8, 3000));
-
-        std::fs::create_dir(root.path().join("target")).unwrap();
-        std::fs::write(root.path().join("target/CACHEDIR.TAG"), "").unwrap();
-        let warm = sized("cargo test -p a", &member);
-        assert_eq!((warm.kind, warm.cpu, warm.mem_mb), (Kind::Rebuild, 2, 1000));
-
-        assert_eq!(sized("cargo build --target-dir fresh", &member).kind, Kind::Cold);
-        assert_eq!(
-            sized("cargo test -- --target-dir fresh", &member).kind,
-            Kind::Rebuild,
-            "arguments after -- are the test binary's"
-        );
-    }
-
-    #[test]
-    fn the_target_dir_is_found_where_cargo_looks() {
-        let root = tempfile::tempdir().unwrap();
-        let shared = root.path().join("shared-target");
-        std::fs::create_dir(&shared).unwrap();
-        std::fs::write(shared.join("CACHEDIR.TAG"), "").unwrap();
-        let project = root.path().join("project");
-        std::fs::create_dir_all(project.join(".cargo")).unwrap();
-        std::fs::create_dir(project.join(".git")).unwrap();
-        std::fs::write(
-            project.join(".cargo/config.toml"),
-            "[build]\ntarget-dir = \"../shared-target\"\n",
-        )
-        .unwrap();
-        assert_eq!(sized("cargo check", &project).kind, Kind::Rebuild, "config.toml");
-
-        let elsewhere = root.path().join("elsewhere");
-        std::fs::create_dir(&elsewhere).unwrap();
-        assert_eq!(sized("cargo check", &elsewhere).kind, Kind::Cold);
-        assert_eq!(sized("cargo -C ../project check", &elsewhere).kind, Kind::Rebuild, "-C");
-        assert_eq!(
-            sized("cargo check --manifest-path ../project/Cargo.toml", &elsewhere).kind,
-            Kind::Rebuild,
-            "--manifest-path"
-        );
-        let env = CargoEnv {
-            target_dir: Some(shared),
-            home: None,
-        };
-        assert_eq!(
-            size_with(&argv("cargo check"), &elsewhere, &env).kind,
-            Kind::Rebuild,
-            "environment"
-        );
-        let home = CargoEnv {
-            target_dir: None,
-            home: Some(project.join(".cargo")),
-        };
-        assert_eq!(
-            size_with(&argv("cargo check"), &elsewhere, &home).kind,
-            Kind::Rebuild,
-            "Cargo home"
-        );
-    }
-
-    #[test]
-    fn asked_jobs_set_the_cpu() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(sized("cargo build -j 3", dir.path()).cpu, 3);
-        assert_eq!(sized("make -j12", dir.path()).cpu, 12);
-        assert_eq!(
-            sized("cargo build --jobs=40", dir.path()).cpu,
-            40,
-            "the daemon cuts it to a lane"
-        );
-        assert_eq!(
-            sized("cargo run -- -j 12", dir.path()).cpu,
-            8,
-            "-j after -- is the program's"
-        );
-        assert_eq!(sized("git log -j 9", dir.path()).cpu, 1, "light work stays light");
-    }
-}
+mod tests;
