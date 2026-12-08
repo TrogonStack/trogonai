@@ -110,6 +110,8 @@ enum Family {
     Issues,
     Reservation,
     IssueForm,
+    IssueHome,
+    IssueOwner,
     IssueTransfer,
     TransferThread,
     TaskBatch,
@@ -150,7 +152,7 @@ impl StreamSubjectResolver<str> for Resolver {
         let valid = match self.family {
             Family::Artifacts => id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-")),
             Family::Board => id == self.board,
-            Family::Thread | Family::TransferThread => valid_id(id, "thr-"),
+            Family::Thread | Family::TransferThread | Family::IssueHome | Family::IssueOwner => valid_id(id, "thr-"),
             Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
@@ -326,6 +328,8 @@ impl Store {
             Family::Reservation => "reservation",
             Family::IssueForm => "issue_form",
             Family::IssueTransfer => "issue_transfer",
+            Family::IssueHome => "issue_home",
+            Family::IssueOwner => "issue_owner",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
             SubjectScope::new("trogonai.board.v1.events")?

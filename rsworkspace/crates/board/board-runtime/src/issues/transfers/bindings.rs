@@ -1,0 +1,178 @@
+use std::convert::Infallible;
+
+use anyhow::Result;
+use buffa::Message;
+use trogon_decider::{
+    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity, Headers};
+use trogonai_proto::issues::v1;
+
+use crate::{Family, Store, issues::StoredIssueRecord};
+
+#[derive(Clone, Debug, PartialEq)]
+enum Binding {
+    Home(v1::IssueLocation),
+    Owner(v1::Transfer),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BindingError {
+    #[error("issue binding already recorded")]
+    AlreadyBound,
+    #[error("older issue owner revision")]
+    Stale,
+    #[error("conflicting issue binding")]
+    Conflict,
+    #[error("invalid issue binding payload")]
+    Invalid,
+}
+
+impl EventIdentity for Binding {}
+
+impl EventType for Binding {
+    type Error = Infallible;
+    fn event_type(&self) -> Result<&'static str, Self::Error> {
+        Ok(match self {
+            Self::Home(_) => "issue.home",
+            Self::Owner(_) => "issue.owner",
+        })
+    }
+}
+
+impl EventEncode for Binding {
+    type Error = Infallible;
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        Ok(match self {
+            Self::Home(home) => home.encode_to_vec(),
+            Self::Owner(owner) => owner.encode_to_vec(),
+        })
+    }
+}
+
+impl EventDecode for Binding {
+    type Error = BindingError;
+    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        let event = match data.event_type {
+            "issue.home" => {
+                Self::Home(v1::IssueLocation::read_record(data.payload).map_err(|_| BindingError::Invalid)?)
+            }
+            "issue.owner" => Self::Owner(v1::Transfer::read_record(data.payload).map_err(|_| BindingError::Invalid)?),
+            _ => return Err(BindingError::Invalid),
+        };
+        Ok(EventDecodeOutcome::Decoded(event))
+    }
+}
+
+#[derive(Default)]
+struct Bound(Option<Binding>);
+
+impl Bound {
+    fn compare(&self, next: &Binding) -> Result<(), BindingError> {
+        match (&self.0, next) {
+            (None, _) => Ok(()),
+            (Some(Binding::Home(home)), Binding::Home(proposed))
+                if home.board == proposed.board && (home.id.is_empty() || home == proposed) =>
+            {
+                Err(BindingError::AlreadyBound)
+            }
+            (Some(Binding::Owner(prior)), Binding::Owner(new)) if prior.receipt.revision < new.receipt.revision => {
+                Ok(())
+            }
+            (Some(Binding::Owner(prior)), Binding::Owner(new)) if prior.receipt.revision > new.receipt.revision => {
+                Err(BindingError::Stale)
+            }
+            (Some(prior), proposed) if prior == proposed => Err(BindingError::AlreadyBound),
+            _ => Err(BindingError::Conflict),
+        }
+    }
+}
+
+impl Evolve<Binding> for Bound {
+    type Error = BindingError;
+    fn evolve(mut self, event: &Binding) -> Result<Self, BindingError> {
+        match self.compare(event) {
+            Ok(()) => self.0 = Some(event.clone()),
+            Err(BindingError::AlreadyBound | BindingError::Stale) => {}
+            Err(error) => return Err(error),
+        }
+        Ok(self)
+    }
+}
+
+struct Bind<'a> {
+    issue: &'a str,
+    binding: Binding,
+}
+
+impl Decider for Bind<'_> {
+    type StreamId = str;
+    type Event = Binding;
+    type State = Bound;
+    type DecideError = BindingError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+    fn stream_id(&self) -> &str {
+        self.issue
+    }
+    fn decide(state: &Bound, cmd: &Self) -> Result<Decision<Self>, BindingError> {
+        state.compare(&cmd.binding)?;
+        Ok(Decision::event(cmd.binding.clone()))
+    }
+}
+
+impl Store {
+    async fn bind_issue_record(&self, board: &str, actor: &str, issue: &str, binding: Binding) -> Result<()> {
+        let family = match binding {
+            Binding::Home(_) => Family::IssueHome,
+            Binding::Owner(_) => Family::IssueOwner,
+        };
+        let adapter = self.aggregate(board, family)?;
+        let command = Bind { issue, binding };
+        match CommandExecution::new(&adapter, &command)
+            .with_headers(Headers::from_entries([("actor", actor)])?)
+            .with_conflict_retry(ConflictRetryLimit::try_new(16)?)
+            .execute()
+            .await
+        {
+            Ok(_) | Err(CommandError::Decide(BindingError::AlreadyBound | BindingError::Stale)) => Ok(()),
+            Err(CommandError::Decide(error)) => Err(error.into()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub(super) async fn record_transfer_ownership(
+        &self,
+        source: &Store,
+        target: &Store,
+        transfer: &super::Transfer,
+    ) -> Result<()> {
+        let owner = crate::issues::proto::transfer_to_proto(transfer);
+        let id = &transfer.receipt.source.id;
+        let home = v1::IssueLocation {
+            board: transfer.home.clone(),
+            id: id.clone(),
+            number: transfer.home_number,
+        };
+        let canonical = self.for_board(&transfer.home).await?;
+        canonical
+            .bind_issue_record(&transfer.home, &transfer.actor, id, Binding::Owner(owner.clone()))
+            .await?;
+        for (store, board) in [
+            (source, &transfer.receipt.source.board),
+            (target, &transfer.receipt.destination.board),
+        ] {
+            if board != &transfer.home {
+                store
+                    .bind_issue_record(&transfer.home, &transfer.actor, id, Binding::Owner(owner.clone()))
+                    .await?;
+            }
+            store
+                .bind_issue_record(board, &transfer.actor, id, Binding::Home(home.clone()))
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests;

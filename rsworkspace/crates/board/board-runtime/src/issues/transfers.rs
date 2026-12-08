@@ -7,13 +7,13 @@ use board_domain::issue_book::{
     TransferArrival, TransferCommand, TransferDecision, TransferIdentity, TransferLock, TransferRejection,
     TransferSagaError, TransferSagaEvent,
 };
-use buffa::Message;
 use trogonai_proto::issues::v1;
 
 pub(crate) use super::{Transfer, TransferEvent, Transfers};
 pub use board_domain::issue_book::{IssueLocation, TransferId, TransferReceipt, TransferRetry};
 
 mod arrival;
+mod bindings;
 mod claims;
 pub(crate) mod constants;
 pub mod content;

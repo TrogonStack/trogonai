@@ -839,7 +839,7 @@ impl Store {
             })
             .await?;
         }
-        self.record_ownership(source, target, transfer).await?;
+        self.record_transfer_ownership(source, target, transfer).await?;
         self.relocate_relationships(source, target, transfer).await?;
         append_source_command(
             source,
@@ -900,89 +900,9 @@ impl Store {
         Ok(())
     }
 
-    async fn record_ownership(&self, source: &Store, target: &Store, transfer: &Transfer) -> Result<()> {
-        let board = transfer.receipt.source.board.as_str();
-        let id = &transfer.receipt.source.id;
-        let location = v1::IssueLocation {
-            board: transfer.home.clone(),
-            id: id.clone(),
-            number: transfer.home_number,
-        }
-        .encode_to_vec();
-        let owner = super::proto::transfer_to_proto(transfer).encode_to_vec();
-        for (store, home_board) in [(source, board), (target, transfer.receipt.destination.board.as_str())] {
-            write_last_proto(
-                store,
-                format!("trogonai.board.v1.events.{home_board}.issue_home.{id}"),
-                "issue.home",
-                &transfer.actor,
-                &location,
-            )
-            .await?;
-        }
-        let owner_subject = format!("trogonai.board.v1.events.{}.issue_owner.{id}", transfer.home);
-        let mut stores = vec![source, target];
-        if transfer.home != board && transfer.home != transfer.receipt.destination.board {
-            stores.push(self.for_board(&transfer.home).await?);
-        }
-        for store in stores {
-            write_owner_if_newer(store, owner_subject.clone(), &transfer.actor, transfer, &owner).await?;
-        }
-        Ok(())
-    }
-
     async fn relocate_relationships(&self, source: &Store, target: &Store, transfer: &Transfer) -> Result<()> {
         super::relationships::relocate(source, target, transfer).await
     }
-}
-
-async fn write_last_proto(
-    store: &Store,
-    subject: String,
-    kind: &'static str,
-    actor: &str,
-    payload: &[u8],
-) -> Result<()> {
-    if let Ok(existing) = store.stream.get_last_raw_message_by_subject(&subject).await
-        && existing.payload.as_ref() == payload
-    {
-        return Ok(());
-    }
-    for _ in 0..10 {
-        let head = store.stream.get_info().await?.state.last_sequence;
-        if store
-            .append_board_event_at(head, subject.clone(), kind, actor, payload.to_vec())
-            .await?
-        {
-            return Ok(());
-        }
-    }
-    Err(IssueError::RevisionConflict.into())
-}
-
-async fn write_owner_if_newer(
-    store: &Store,
-    subject: String,
-    actor: &str,
-    transfer: &Transfer,
-    payload: &[u8],
-) -> Result<()> {
-    for _ in 0..10 {
-        let head = store.stream.get_info().await?.state.last_sequence;
-        if let Some(existing) = last_proto::<v1::Transfer>(&store.stream, subject.clone()).await? {
-            let existing = super::proto::transfer_from_proto(&existing)?;
-            if existing.receipt.revision >= transfer.receipt.revision {
-                return Ok(());
-            }
-        }
-        if store
-            .append_board_event_at(head, subject.clone(), "issue.owner", actor, payload.to_vec())
-            .await?
-        {
-            return Ok(());
-        }
-    }
-    Err(IssueError::RevisionConflict.into())
 }
 
 pub(super) async fn abandon_destination(
