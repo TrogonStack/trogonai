@@ -2,6 +2,7 @@
 name = "trogon-connection-audit"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 description = "Protected ConnectionAuditFact acceptance history for relay and identity-probe execution"
 publish = false
 

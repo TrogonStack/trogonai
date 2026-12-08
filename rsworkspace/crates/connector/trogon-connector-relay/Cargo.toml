@@ -2,6 +2,7 @@
 name = "trogon-connector-relay"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 description = "Protected Connector relay and MCP execution: broker-only credential acquisition over scoped NATS, sealed reply verification, and admitted invocation execution"
 publish = false
 
