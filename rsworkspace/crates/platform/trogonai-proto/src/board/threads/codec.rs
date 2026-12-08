@@ -257,7 +257,7 @@ pub const fn task_event_kind(event: &super::TaskEventCase) -> &'static str {
         super::TaskEventCase::Reopened(_) => "task.reopened",
         super::TaskEventCase::Assigned(_) => "task.assigned",
         super::TaskEventCase::NeedsChanged(_) => "task.needs_changed",
-        super::TaskEventCase::DependencyChanged(change) if change.position_only == Some(true) => {
+        super::TaskEventCase::DependencyChanged(change) if matches!(change.position_only, Some(true)) => {
             "task.dependency_observed"
         }
         super::TaskEventCase::DependencyChanged(_) => "task.dependency_changed",
