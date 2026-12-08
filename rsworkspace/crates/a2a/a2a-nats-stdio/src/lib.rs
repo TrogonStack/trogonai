@@ -3,8 +3,8 @@
 //!
 //! The binary reads newline-delimited JSON-RPC 2.0 requests from stdin,
 //! dispatches each one to the matching A2aClient method, and writes the
-//! response (or streamed notifications for `message/stream` /
-//! `tasks/resubscribe`) back to stdout.
+//! response (or streamed notifications for `SendStreamingMessage` /
+//! `SubscribeToTask`) back to stdout.
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 

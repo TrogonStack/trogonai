@@ -35,6 +35,8 @@ pub enum SlackInboundError {
     Full,
     #[error("the Slack reply is not queued")]
     Unknown,
+    #[error("the Slack reply id is already used by another reply")]
+    DuplicateId,
     #[error("invalid Slack inbound {0}")]
     Invalid(&'static str),
 }
@@ -203,7 +205,7 @@ impl Decider for ReceiveSlackReply {
             return Err(SlackInboundError::AlreadyRecorded);
         }
         if state.has_id(&item.id) {
-            return Err(SlackInboundError::Invalid("duplicate reply id"));
+            return Err(SlackInboundError::DuplicateId);
         }
         if command.enforce_capacity
             && (state.pending().len() >= MAX_PENDING_PER_THREAD

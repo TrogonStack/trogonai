@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 //! Failed dispatches always carry provider-readable text.
 
 use std::sync::Arc;

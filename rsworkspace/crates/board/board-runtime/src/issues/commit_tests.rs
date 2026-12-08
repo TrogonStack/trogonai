@@ -210,3 +210,57 @@ async fn abandoned_issue_reservation_is_cancelled_after_deadline() {
         1
     );
 }
+
+fn create(board: board_domain::board::Board, caller: &Caller, title: &str) -> Mutation {
+    Mutation {
+        validated_canonical: None,
+        request: Request::Create(new_issue(title)),
+        caller: caller.clone(),
+        board,
+        create_id: new_issue_id(),
+        now: 1,
+        receipt: None,
+    }
+}
+
+#[tokio::test]
+async fn concurrent_first_writes_on_an_empty_ledger_admit_exactly_one() {
+    let server = Server::start().await;
+    let store = std::sync::Arc::new(Store::open(server.jetstream().await).await.unwrap());
+    let caller = author();
+    store
+        .mutate_board(BOARD, &caller, BoardAction::Create { name: "Issues".into() })
+        .await
+        .unwrap();
+    let (_, at) = store.issue_book_at(BOARD).await.unwrap();
+    assert_eq!(at, 0, "a new board has an empty issue ledger");
+
+    let board = store.board_state(BOARD).await.unwrap();
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    let writers = ["left", "right"].map(|title| {
+        let (store, barrier, caller) = (store.clone(), barrier.clone(), caller.clone());
+        let command = create(board.clone(), &caller, title);
+        tokio::spawn(async move {
+            barrier.wait().await;
+            store.commit_at(BOARD, &command, &caller.actor(), at).await.unwrap()
+        })
+    });
+    let mut committed = 0;
+    for writer in writers {
+        committed += usize::from(writer.await.unwrap());
+    }
+    assert_eq!(committed, 1, "exactly one write gathered from the empty ledger appends");
+    let (book, at) = store.issue_book_at(BOARD).await.unwrap();
+    assert_eq!(book.issues.len(), 1, "the losing write appended nothing");
+
+    let stale = create(store.board_state(BOARD).await.unwrap(), &caller, "stale");
+    assert!(
+        !store.commit_at(BOARD, &stale, &caller.actor(), 0).await.unwrap(),
+        "a write gathered from an empty ledger conflicts once the ledger has events"
+    );
+    let regathered = create(store.board_state(BOARD).await.unwrap(), &caller, "regathered");
+    assert!(
+        store.commit_at(BOARD, &regathered, &caller.actor(), at).await.unwrap(),
+        "the loser commits once it gathers again"
+    );
+}

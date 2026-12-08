@@ -747,6 +747,7 @@ fn a_failed_response_settles_the_turn_as_a_classified_provider_failure() {
     for (code, cause) in [
         ("server_error", None),
         ("capacity_exceeded", None),
+        ("model_backend_error", None),
         ("overloaded", None),
         ("overloaded_error", None),
         ("service_unavailable", None),

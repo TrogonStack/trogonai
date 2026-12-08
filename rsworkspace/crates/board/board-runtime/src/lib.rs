@@ -15,6 +15,7 @@ mod family_guard;
 #[cfg(test)]
 mod fixture_events;
 mod legacy_journal;
+mod on_empty;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;
@@ -228,6 +229,8 @@ impl StreamSubjectResolver<str> for Resolver {
 
 #[derive(Clone)]
 pub struct Store {
+    #[cfg(feature = "test-support")]
+    skip_link_reconcile: bool,
     deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
@@ -277,6 +280,8 @@ impl Store {
                 stream.clone(),
                 snapshots.clone(),
             )?),
+            #[cfg(feature = "test-support")]
+            skip_link_reconcile: false,
             board_stores: None,
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),

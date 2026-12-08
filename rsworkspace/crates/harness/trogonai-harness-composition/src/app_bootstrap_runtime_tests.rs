@@ -311,6 +311,7 @@ fn startup_state() -> StartupState {
         subagent_worktrees: true,
         project_notes: false,
         session_history: false,
+        notes_review: false,
         max_tool_result_bytes: OutputLimit::resolved(Some(131_072)),
         context_limits: trogonai_harness_config::context_limits::Limits::default(),
         context_enabled: false,

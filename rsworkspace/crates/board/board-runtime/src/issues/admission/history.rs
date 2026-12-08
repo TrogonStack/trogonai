@@ -67,7 +67,7 @@ impl Store {
         anyhow::ensure!(
             self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint), || async { Ok(None) })
                 .await?
-                == Reserved::Held,
+                .is_owned(),
             board_domain::thread::ThreadError::ThreadExists
         );
         self.reserve_message_id(board, thread, thread, Some(fingerprint)).await
@@ -130,7 +130,7 @@ impl Store {
                 anyhow::ensure!(
                     self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint), || async { Ok(None) })
                         .await?
-                        == Reserved::Held,
+                        .is_owned(),
                     board_domain::thread::ThreadError::ThreadExists
                 );
             }
@@ -153,7 +153,7 @@ impl Store {
         ensure!(
             self.reserve_fingerprinted(board, &identity, thread, fingerprint, legacy)
                 .await?
-                == Reserved::Held,
+                .is_owned(),
             ThreadError::MessageExists
         );
         Ok(())

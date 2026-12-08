@@ -719,4 +719,6 @@ impl Store {
     }
 }
 #[cfg(test)]
+mod fence_tests;
+#[cfg(test)]
 mod tests;

@@ -275,6 +275,17 @@ impl Store {
                 );
             }
         }
+        // Without a receipt id, the reply id comes from the external message it copies, so a retry of
+        // one logical import is the same reservation owner as the attempt it repeats.
+        let reply_id = match (&receipt_key, reply, &input.origin) {
+            (None, Some(_), Some(origin)) => crate::connector_identity::imported_reply_id(
+                caller,
+                &thread,
+                origin.subthread().unwrap_or(origin.thread()),
+                origin.message(),
+            )?,
+            _ => String::new(),
+        };
         let mut content = input.content;
         let (markdown, mentioned) = rewrite_mentions(caller, key.as_str(), &content.markdown, input.mentioned)?;
         content.markdown = markdown;
@@ -310,7 +321,7 @@ impl Store {
         };
         let action = if reply.is_some() {
             ThreadAction::ImportConnectorReply {
-                id: String::new(),
+                id: reply_id,
                 content,
                 labels: input.labels,
                 metadata,

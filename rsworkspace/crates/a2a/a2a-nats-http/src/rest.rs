@@ -15,7 +15,6 @@ use a2a::types::{
     ListTaskPushNotificationConfigsRequest, ListTasksRequest, SendMessageRequest, TaskPushNotificationConfig,
 };
 use a2a_nats::client::{A2aClient, ClientError};
-use a2a_nats::error::*;
 use a2a_nats::task_id::A2aTaskId;
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -23,14 +22,14 @@ use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use futures::{Stream, StreamExt};
-use jsonrpc_nats::{INTERNAL_ERROR, INVALID_PARAMS, ResponseId};
+use futures::Stream;
+use jsonrpc_nats::INVALID_PARAMS;
 use serde::Deserialize;
 use trogon_nats::RequestClient;
 use trogon_nats::jetstream::{JetStreamCreateConsumer, JetStreamGetStream, JsAck, JsMessageOf, JsMessageRef};
 
-use crate::sse::{client_error_to_jsonrpc_code, typed_event_stream_to_sse};
-use crate::wire::{self, RestError};
+use crate::sse::{client_error_to_jsonrpc_code, rest_event_stream_to_sse};
+use crate::wire::RestError;
 
 /// Build a `Router` of REST routes that can be merged into the top-level router.
 pub fn router<N, J>() -> axum::Router<Arc<A2aClient<N, J>>>
@@ -45,19 +44,19 @@ where
     <<<J as JetStreamGetStream>::Stream as JetStreamCreateConsumer>::Consumer as trogon_nats::jetstream::JetStreamConsumer>::StreamError: std::fmt::Display + Send + 'static,
 {
     axum::Router::new()
-        .route("/v1/card", get(get_card::<N, J>))
-        .route("/v1/message:send", post(post_message_send::<N, J>))
-        .route("/v1/message:stream", post(post_message_stream::<N, J>))
-        .route("/v1/tasks", get(get_tasks_list::<N, J>))
-        .route("/v1/tasks/{id}", get(get_task::<N, J>))
-        .route("/v1/tasks/{id}/cancel", post(post_task_cancel::<N, J>))
-        .route("/v1/tasks/{id}/subscribe", get(get_task_subscribe::<N, J>))
+        .route("/extendedAgentCard", get(get_card::<N, J>))
+        .route("/message:send", post(post_message_send::<N, J>))
+        .route("/message:stream", post(post_message_stream::<N, J>))
+        .route("/tasks", get(get_tasks_list::<N, J>))
+        .route("/tasks/{id}", get(get_task::<N, J>))
+        .route("/tasks/{id}/cancel", post(post_task_cancel::<N, J>))
+        .route("/tasks/{id}/subscribe", post(post_task_subscribe::<N, J>))
         .route(
-            "/v1/tasks/{id}/pushNotificationConfigs",
+            "/tasks/{id}/pushNotificationConfigs",
             post(post_push_set::<N, J>).get(get_push_list::<N, J>),
         )
         .route(
-            "/v1/tasks/{id}/pushNotificationConfigs/{configId}",
+            "/tasks/{id}/pushNotificationConfigs/{configId}",
             get(get_push_config::<N, J>).delete(delete_push_config::<N, J>),
         )
 }
@@ -112,33 +111,17 @@ where
 {
     match client.message_stream(&req).await {
         Ok((bootstrap, stream)) => {
-            // Mirror the JSON-RPC handler: emit the unary SendMessageResponse
-            // as the first SSE frame so REST callers get the task handle that
-            // anchors the subsequent JetStream notifications.
-            let bootstrap_event = sse_envelope(&bootstrap);
-            let bootstrap_sse = futures::stream::once(async move {
-                Ok::<Event, std::convert::Infallible>(Event::default().data(bootstrap_event))
-            });
-            sse_response(bootstrap_sse.chain(typed_event_stream_to_sse(stream, ResponseId::Null)))
+            // The unary SendMessageResponse opens the stream so REST callers get
+            // the task handle that anchors the subsequent JetStream events.
+            sse_response(rest_event_stream_to_sse(&bootstrap, stream))
         }
         Err(e) => rest_error_response(&e),
     }
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct ListTasksQuery {
-    #[serde(default)]
-    tenant: Option<String>,
-    #[serde(default)]
-    page_size: Option<i32>,
-    #[serde(default)]
-    page_token: Option<String>,
-}
-
-async fn get_tasks_list<N, J>(
-    State(client): State<Arc<A2aClient<N, J>>>,
-    Query(q): Query<ListTasksQuery>,
-) -> Response
+/// `GET /tasks` names every `ListTasksRequest` field as a camelCase query
+/// parameter (§11.5), which is the request's own JSON naming.
+async fn get_tasks_list<N, J>(State(client): State<Arc<A2aClient<N, J>>>, Query(req): Query<ListTasksRequest>) -> Response
 where
     N: RequestClient + Clone + Send + Sync + 'static,
     J: JetStreamGetStream + Clone + Send + Sync + 'static,
@@ -149,16 +132,6 @@ where
     <<<J as JetStreamGetStream>::Stream as JetStreamCreateConsumer>::Consumer as trogon_nats::jetstream::JetStreamConsumer>::MessagesError: std::fmt::Display + Send + 'static,
     <<<J as JetStreamGetStream>::Stream as JetStreamCreateConsumer>::Consumer as trogon_nats::jetstream::JetStreamConsumer>::StreamError: std::fmt::Display + Send + 'static,
 {
-    let req = ListTasksRequest {
-        tenant: q.tenant,
-        context_id: None,
-        status: None,
-        page_size: q.page_size,
-        page_token: q.page_token,
-        history_length: None,
-        status_timestamp_after: None,
-        include_artifacts: None,
-    };
     match client.tasks_list(&req).await {
         Ok(result) => (StatusCode::OK, Json(result)).into_response(),
         Err(e) => rest_error_response(&e),
@@ -237,7 +210,7 @@ struct SubscribeQuery {
     last_event_id: Option<u64>,
 }
 
-async fn get_task_subscribe<N, J>(
+async fn post_task_subscribe<N, J>(
     State(client): State<Arc<A2aClient<N, J>>>,
     Path(id): Path<String>,
     Query(q): Query<SubscribeQuery>,
@@ -255,22 +228,11 @@ where
     let task_id = match A2aTaskId::new(id) {
         Ok(t) => t,
         Err(e) => {
-            // Match the other REST routes — return JSON {"error":{code, message}}
-            // so clients can parse the failure uniformly instead of getting a
-            // bare text body for this one path.
-            let body = RestError::new(INVALID_PARAMS, e.to_string());
-            return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+            return RestError::new(INVALID_PARAMS, e.to_string()).into_response();
         }
     };
     match client.tasks_resubscribe(&task_id, q.last_event_id.unwrap_or(0)).await {
-        Ok((snapshot, stream)) => {
-            // Match the JSON-RPC handler envelope so subscribe doesn't mix
-            // bare {result} frames with full JSON-RPC frames downstream.
-            let snapshot_event = sse_envelope(&snapshot);
-            let snapshot_sse =
-                futures::stream::once(async move { Ok::<Event, Infallible>(Event::default().data(snapshot_event)) });
-            sse_response(snapshot_sse.chain(typed_event_stream_to_sse(stream, ResponseId::Null)))
-        }
+        Ok((snapshot, stream)) => sse_response(rest_event_stream_to_sse(&snapshot, stream)),
         Err(e) => rest_error_response(&e),
     }
 }
@@ -294,8 +256,7 @@ where
     // task instead of letting untrusted JSON pick the write target. Untyped
     // JSON crosses the boundary here; this is the one conversion site.
     if !req.task_id.is_empty() && req.task_id != id {
-        let body = RestError::new(INVALID_PARAMS, "task id in body does not match path");
-        return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+        return RestError::new(INVALID_PARAMS, "task id in body does not match path").into_response();
     }
     req.task_id = id;
     match client.push_set(&req).await {
@@ -387,35 +348,9 @@ where
     }
 }
 
-/// Serialized opening SSE frame for a REST subscribe route.
-///
-/// REST callers get the same JSON-RPC envelope the JSON-RPC routes emit so a
-/// stream never mixes bare `{result}` frames with enveloped ones. There is no
-/// caller-supplied id on a REST route, hence [`ResponseId::Null`].
-fn sse_envelope<T: serde::Serialize>(result: &T) -> String {
-    wire::success(&ResponseId::Null, result)
-        .unwrap_or_else(|e| wire::error(&ResponseId::Null, INTERNAL_ERROR, format!("serialize error: {e}")))
-        .to_string()
-}
-
 pub(crate) fn rest_error_response(err: &ClientError) -> Response {
     let (code, message) = client_error_to_jsonrpc_code(err);
-    let status = http_status_for_jsonrpc_code(code);
-    (status, Json(RestError::new(code, message))).into_response()
-}
-
-pub(crate) fn http_status_for_jsonrpc_code(code: i32) -> StatusCode {
-    match code {
-        TASK_NOT_FOUND => StatusCode::NOT_FOUND,
-        TASK_NOT_CANCELABLE => StatusCode::CONFLICT,
-        PUSH_NOTIFICATION_NOT_SUPPORTED | UNSUPPORTED_OPERATION => StatusCode::NOT_IMPLEMENTED,
-        CONTENT_TYPE_NOT_SUPPORTED => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        EXTENDED_AGENT_CARD_NOT_CONFIGURED => StatusCode::NOT_FOUND,
-        EXTENSION_SUPPORT_REQUIRED | VERSION_NOT_SUPPORTED => StatusCode::BAD_REQUEST,
-        AGENT_UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
-        INVALID_AGENT_RESPONSE => StatusCode::BAD_GATEWAY,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
-    }
+    RestError::new(code, message).into_response()
 }
 
 fn sse_response<S>(stream: S) -> Response

@@ -7,13 +7,12 @@ use jsonrpc_nats::{
 use serde::{Serialize, de::DeserializeOwned};
 use trogon_nats::{NatsError, RequestClient, build_request_headers};
 
-use crate::nats::markers::Requestable;
 use crate::wire::WireError;
 
 /// JSON-RPC canonical request/reply over core NATS (ADR#0056).
 pub async fn jsonrpc_request_with_timeout<N, Req, Res>(
     client: &N,
-    subject: &impl Requestable,
+    subject: &str,
     method: &str,
     request: &Req,
     timeout: Duration,
@@ -24,11 +23,10 @@ where
     Res: DeserializeOwned,
     N::RequestError: 'static,
 {
-    let subject = subject.to_string();
     let request_id = RequestId::String(uuid::Uuid::now_v7().to_string());
     match shared_jsonrpc_request_with_timeout(
         client,
-        &subject,
+        subject,
         method,
         request_id,
         request,
@@ -44,11 +42,11 @@ where
             code, message, data, ..
         }) => Err(JsonRpcRequestError::Agent(Error::new(code, message).data(data))),
         Ok(_) => Err(JsonRpcRequestError::Wire(WireError::UnexpectedMessage)),
-        Err(error) => Err(map_transport_error(error, &subject)),
+        Err(error) => Err(map_transport_error(error)),
     }
 }
 
-fn map_transport_error(error: TransportError, _subject: &str) -> JsonRpcRequestError {
+fn map_transport_error(error: TransportError) -> JsonRpcRequestError {
     match error {
         TransportError::Codec(error) => JsonRpcRequestError::Wire(WireError::Codec(error)),
         TransportError::UnexpectedResponse => JsonRpcRequestError::Wire(WireError::UnexpectedMessage),
@@ -72,16 +70,4 @@ pub enum JsonRpcRequestError {
     Wire(#[from] WireError),
     #[error("agent returned a structured error")]
     Agent(#[from] agent_client_protocol::Error),
-}
-
-impl JsonRpcRequestError {
-    pub fn into_nats_error(self, subject: &str) -> NatsError {
-        match self {
-            Self::Nats(error) => error,
-            Self::Wire(error) => NatsError::Other(format!("{subject}: {error}")),
-            Self::Agent(error) => {
-                NatsError::Other(format!("agent error {} on {subject}: {}", error.code, error.message))
-            }
-        }
-    }
 }

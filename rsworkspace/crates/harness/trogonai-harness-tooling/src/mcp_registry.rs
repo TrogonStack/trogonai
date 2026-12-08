@@ -71,6 +71,7 @@ struct EmptyObjectSchema {
 #[derive(Serialize)]
 struct EmptyProperties {}
 
+#[expect(clippy::expect_used, reason = "an object schema of fixed strings always serializes")]
 fn empty_object_schema() -> serde_json::Value {
     serde_json::to_value(EmptyObjectSchema {
         kind: "object",

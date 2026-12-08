@@ -874,7 +874,7 @@ pub(super) async fn stage_old_archive(
         .ok_or(ConversationStorageError::MigrationIncomplete)?;
     if intent.phase != Phase::Rollback
         || !(metadata.schema_version == CANONICAL_CHECKPOINT_METADATA_SCHEMA_VERSION
-            || (metadata.schema_version == crate::session_metadata::TOOL_MEMORY_METADATA_SCHEMA_VERSION
+            || (metadata.schema_version >= crate::session_metadata::TOOL_MEMORY_METADATA_SCHEMA_VERSION
                 && metadata.tool_memory.is_some()
                 && metadata.read_projection.is_none()))
         || metadata.id.as_str() != intent.session_id
@@ -1147,7 +1147,7 @@ async fn cleanup_committed(store: &PrivateStore, intent: &ImportIntent) -> Resul
         .await?
         .ok_or(ConversationStorageError::MigrationIncomplete)?;
     if !(metadata.schema_version == CANONICAL_CHECKPOINT_METADATA_SCHEMA_VERSION
-        || (metadata.schema_version == crate::session_metadata::TOOL_MEMORY_METADATA_SCHEMA_VERSION
+        || (metadata.schema_version >= crate::session_metadata::TOOL_MEMORY_METADATA_SCHEMA_VERSION
             && metadata.tool_memory.is_some()
             && metadata.read_projection.is_none()))
         || metadata.id.as_str() != intent.session_id

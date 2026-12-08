@@ -4,8 +4,7 @@ use std::fmt::Write as _;
 
 use trogonai_harness_contracts::ProviderError;
 use trogonai_harness_contracts::provider::VerifiedAttachments;
-use trogonai_harness_images::{ImageProviderFamily, ProviderImageLimits, family_for_model, family_for_provider};
-use trogonai_harness_types::{ImageAttachment, Message, ModelId, ProviderId};
+use trogonai_harness_types::{ImageAttachment, Message, ModelFamily, ModelId, ModelProfile, ProviderId};
 
 use crate::network_record::failure_kind_from_provider_error;
 use crate::provider_stream_failure::ProviderStreamFailureKind;
@@ -54,19 +53,16 @@ impl RequestImageLimits {
     /// The limits for a request to `model` through `provider`, with whatever
     /// lower body limit an earlier rejection taught this turn.
     ///
-    /// The model slug names its vendor more often than the route does, so it
-    /// is asked first. A vendor neither names falls back to the strictest
-    /// documented count rather than to the capture floor, which bounds what a
-    /// single tool call may produce, not what a whole conversation may carry.
+    /// The route's profile names the vendor. A vendor neither the model nor
+    /// the route names falls back to the strictest documented count rather
+    /// than to the capture floor, which bounds what a single tool call may
+    /// produce, not what a whole conversation may carry.
     #[must_use]
     pub fn for_route(provider: &ProviderId, model: &ModelId, learned: Option<RequestByteLimit>) -> Self {
-        let family = match family_for_model(model.as_str()) {
-            ImageProviderFamily::Unknown => family_for_provider(provider),
-            family => family,
-        };
-        let max_images = match family {
-            ImageProviderFamily::Unknown => DEFAULT_MAX_REQUEST_IMAGES,
-            family => ProviderImageLimits::for_family(family).max_images_per_request,
+        let profile = ModelProfile::for_route(provider, model);
+        let max_images = match profile.family {
+            ModelFamily::Unknown => DEFAULT_MAX_REQUEST_IMAGES,
+            _ => profile.image_limits.max_images_per_request,
         };
         Self {
             max_request_bytes: learned.map_or(RequestByteLimit::DEFAULT, |limit| limit.min(RequestByteLimit::DEFAULT)),

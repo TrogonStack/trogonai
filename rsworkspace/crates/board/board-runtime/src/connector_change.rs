@@ -248,7 +248,7 @@ impl Store {
             ConnectorMutationInput::Edit { revision, .. } | ConnectorMutationInput::Delete { revision } => *revision,
             _ => None,
         };
-        for _ in 0..8 {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             if let Some(intake) = intake {
                 self.refresh_connector_intake(board, caller, intake).await?;
             }

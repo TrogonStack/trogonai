@@ -5,7 +5,8 @@ package trogonai.board.reservations.state.v1;
 import "trogonai/board/reservations/v1/events.proto";
 
 // ReservationStateSnapshot is the complete rebuildable reservation state. An
-// empty owner is the initial state before a Reserved event.
+// empty owner is the initial state before a Reserved event, and the state after
+// a Released event.
 message ReservationStateSnapshot {
   string owner = 1;
   bytes fingerprint = 4;

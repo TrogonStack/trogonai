@@ -40,10 +40,9 @@ fn the_prompt_does_not_end_in_blank_space() {
 }
 
 #[test]
-fn the_policy_carries_the_prompt_and_no_overlay() {
+fn the_policy_carries_the_prompt() {
     let policy = policy();
     assert_eq!(policy.system_prompt(), gateway_system_prompt());
-    assert!(policy.model_prompt_overlay("anything").is_none());
 }
 
 #[test]
