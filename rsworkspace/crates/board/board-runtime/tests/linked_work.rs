@@ -68,11 +68,16 @@ async fn setup(store: &Store, owner: &Caller) -> Result<Issue> {
             None,
         )
         .await?;
+    create_task(store, owner, TASK).await?;
+    Ok(issue)
+}
+
+async fn create_task(store: &Store, owner: &Caller, id: &str) -> Result<()> {
     store
         .write_message(
             BOARD,
             owner,
-            TASK,
+            id,
             None,
             ThreadAction::CreateTask {
                 channel: "eng".into(),
@@ -86,7 +91,7 @@ async fn setup(store: &Store, owner: &Caller) -> Result<Issue> {
             },
         )
         .await?;
-    Ok(issue)
+    Ok(())
 }
 fn task(cmd: TaskCommand, now_ms: u64) -> ThreadAction {
     ThreadAction::Task { command: cmd, now_ms }

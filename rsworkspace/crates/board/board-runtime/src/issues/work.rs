@@ -270,6 +270,13 @@ impl Store {
         for _ in 0..10 {
             let (book, at) = self.issue_book_at(board).await?;
             if book.deleted.contains_key(id) {
+                tracing::warn!(
+                    board,
+                    issue = id,
+                    task = task_id,
+                    reason = "issue deleted",
+                    "skipping work link"
+                );
                 return Ok(());
             }
             let Some(link) = book
@@ -287,12 +294,24 @@ impl Store {
                 None => {
                     current = self.thread_state(board, task_id).await?;
                     (
-                        current.task().ok_or(IssueError::Missing)?,
+                        current
+                            .task()
+                            .ok_or(IssueError::Missing)
+                            .context("linked thread has no task")?,
                         current.root().is_none_or(|root| root.is_deleted()),
                     )
                 }
             };
             let Some((state, resolver, epoch)) = outcome(task, link, deleted, actor) else {
+                if task.status().is_completed() {
+                    tracing::warn!(
+                        board,
+                        issue = id,
+                        task = task_id,
+                        reason = "completion proof does not match link",
+                        "skipping work link"
+                    );
+                }
                 return Ok(());
             };
             let mut link = link.clone();
@@ -316,6 +335,15 @@ impl Store {
             let ledger = event.ledger_event().map_err(IssueError::from)?;
             let prepared = Prepared { event: ledger };
             if self.commit_at(board, &prepared, &event.actor, at).await? {
+                if deleted {
+                    tracing::warn!(
+                        board,
+                        issue = id,
+                        task = task_id,
+                        reason = "task deleted",
+                        "superseded work link"
+                    );
+                }
                 return Ok(());
             }
         }

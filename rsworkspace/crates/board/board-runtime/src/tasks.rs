@@ -111,7 +111,9 @@ impl<'a> TaskQueue<'a> {
     pub async fn tick(&self, board: &str) -> Result<()> {
         self.store.reconcile_issue_deletions(board).await?;
         self.recover_vercel_batches(board).await?;
-        self.store.reconcile_recorded_work_links(board).await?;
+        if let Err(error) = self.store.reconcile_recorded_work_links(board).await {
+            tracing::warn!(board, reason = %error, "work-link reconciliation will retry");
+        }
         self.tick_rows(board).await
     }
 

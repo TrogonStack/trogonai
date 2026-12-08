@@ -4,6 +4,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::Barrier;
+use trogon_decider_nats::{StreamSubject, append_stream};
+use trogon_decider_runtime::{Event, Headers};
+use trogon_std::{NowV7, UuidV7Generator};
 
 /// Where the task's completion lands relative to `link_issue_work`.
 #[derive(Clone, Copy, Debug)]
@@ -119,29 +122,7 @@ async fn interrupted_link_commit_is_repaired_once_after_restart() -> Result<()> 
     let mut store = Store::open(broker.jetstream().await).await?;
     let owner = caller(false);
     let issue = setup(&store, &owner).await?;
-    write(&store, &owner, TaskCommand::Claim { lease_ms: 60000 }, "claim").await?;
-    store.interrupt_after_link_commit();
-    let result = store
-        .link_issue_work(
-            BOARD,
-            &owner,
-            LinkRequest {
-                issue_id: &issue.id,
-                task_id: TASK,
-                kind: WorkKind::Execution,
-                closes_issue: true,
-                if_revision: issue.revision,
-            },
-            |_, _, _| async {
-                write(&store, &owner, TaskCommand::Complete { epoch: 1 }, "finish").await?;
-                TaskQueue::open(&store).await?.tick(BOARD).await?;
-                Ok(caller(false))
-            },
-        )
-        .await;
-    assert!(result.is_err());
-    let links = store.list_issue_work(BOARD, &owner, &issue.id).await?;
-    assert_eq!(links[0].state, WorkState::Active);
+    let revision = interrupted_link(&mut store, &owner, &issue.id, issue.revision).await?;
     drop(store);
     for replay in [false, true] {
         if replay {
@@ -157,7 +138,126 @@ async fn interrupted_link_commit_is_repaired_once_after_restart() -> Result<()> 
         assert_eq!(repaired[0].state, WorkState::Completed);
         let settled = reopened.get_issue(BOARD, &owner, &issue.id).await?;
         assert_eq!(settled.data.status, IssueStatus::Done);
-        assert_eq!(settled.revision, links[0].issue_revision + 1);
+        assert_eq!(settled.revision, revision + 1);
     }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+async fn interrupted_link(store: &mut Store, owner: &Caller, issue: &str, revision: u64) -> Result<u64> {
+    write(store, owner, TaskCommand::Claim { lease_ms: 60000 }, "claim").await?;
+    store.interrupt_after_link_commit();
+    let result = store
+        .link_issue_work(
+            BOARD,
+            owner,
+            LinkRequest {
+                issue_id: issue,
+                task_id: TASK,
+                kind: WorkKind::Execution,
+                closes_issue: true,
+                if_revision: revision,
+            },
+            |_, _, _| async {
+                write(store, owner, TaskCommand::Complete { epoch: 1 }, "finish").await?;
+                TaskQueue::open(store).await?.tick(BOARD).await?;
+                Ok(caller(false))
+            },
+        )
+        .await;
+    assert!(result.is_err());
+    let links = store.list_issue_work(BOARD, owner, issue).await?;
+    let link = links.iter().find(|link| link.task_id == TASK).unwrap();
+    assert_eq!(link.state, WorkState::Active);
+    Ok(link.issue_revision)
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn a_missing_linked_task_does_not_block_later_links() -> Result<()> {
+    const MISSING: &str = "thr-01jd0000000000000000000002";
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let mut store = Store::open(js.clone()).await?;
+    let owner = caller(false);
+    let issue = setup(&store, &owner).await?;
+    create_task(&store, &owner, MISSING).await?;
+    let first = store
+        .link_issue_work(
+            BOARD,
+            &owner,
+            LinkRequest {
+                issue_id: &issue.id,
+                task_id: MISSING,
+                kind: WorkKind::Execution,
+                closes_issue: false,
+                if_revision: issue.revision,
+            },
+            async |_, _, _| Ok(caller(false)),
+        )
+        .await?;
+    let good_revision = interrupted_link(&mut store, &owner, &issue.id, first.issue_revision).await?;
+    js.get_stream("BOARD_EVENTS")
+        .await?
+        .purge()
+        .filter(format!("trogonai.board.v1.events.{BOARD}.thread.{MISSING}"))
+        .await?;
+    js.get_key_value("board-snapshots")
+        .await?
+        .delete(format!("board.work-links.v1.{BOARD}"))
+        .await?;
+    TaskQueue::open(&store).await?.tick(BOARD).await?;
+    let settled = store.get_issue(BOARD, &owner, &issue.id).await?;
+    assert_eq!(settled.data.status, IssueStatus::Done);
+    assert_eq!(settled.revision, good_revision + 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_rows_advance_when_the_work_link_checkpoint_is_unreadable() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    setup(&store, &caller(false)).await?;
+    let checkpoints = js.get_key_value("board-snapshots").await?;
+    let key = format!("board.work-links.v1.{BOARD}");
+    checkpoints.put(&key, vec![0xff].into()).await?;
+    let high = js
+        .get_stream("BOARD_EVENTS")
+        .await?
+        .get_info()
+        .await?
+        .state
+        .last_sequence;
+    TaskQueue::open(&store).await?.tick(BOARD).await?;
+    let needs = js.get_key_value("board-task-needs").await?;
+    let cursor = needs.get(format!("v2.reactor.{BOARD}")).await?.unwrap();
+    assert!(serde_json::from_slice::<u64>(&cursor)? >= high);
+    assert_eq!(checkpoints.get(&key).await?.unwrap().as_ref(), &[0xff]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_undecodable_legacy_mutation_is_checkpointed() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let event = Event {
+        id: UuidV7Generator.now_v7().into(),
+        r#type: "issue.updated".into(),
+        headers: Headers::from_entries([("actor", "holder")])?,
+        content: b"{".to_vec(),
+    };
+    let position = append_stream(
+        &js,
+        StreamSubject::new(format!("trogonai.board.v1.events.{BOARD}.issue.issues"))?,
+        Some(0),
+        &[event],
+    )
+    .await?;
+    TaskQueue::open(&store).await?.tick(BOARD).await?;
+    let checkpoints = js.get_key_value("board-snapshots").await?;
+    let cursor = checkpoints.get(format!("board.work-links.v1.{BOARD}")).await?.unwrap();
+    assert_eq!(cursor.as_ref(), position.as_u64().to_be_bytes());
     Ok(())
 }
