@@ -704,3 +704,6 @@ mod saga_tests;
 
 #[path = "issue_transfer/snapshots.rs"]
 mod snapshot_tests;
+
+#[path = "issue_transfer/legacy_deletion.rs"]
+mod legacy_deletion_tests;

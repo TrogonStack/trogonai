@@ -256,7 +256,7 @@ impl Store {
                 js.clone(),
                 stream.clone(),
                 snapshots.clone(),
-            )),
+            )?),
             #[cfg(feature = "test-support")]
             skip_link_reconcile: false,
             board_stores: None,

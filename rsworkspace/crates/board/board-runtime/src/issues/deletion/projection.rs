@@ -1,48 +1,55 @@
 use anyhow::{Context, Result};
-use async_nats::jetstream::{
-    self, kv,
-    stream::{LastRawMessageErrorKind, RawMessageErrorKind},
-};
+use async_nats::jetstream::{self, kv, stream::RawMessageErrorKind};
 use buffa::Message;
 use trogon_decider_nats::{
-    CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector, StreamStoreError, StreamSubject,
-    TROGON_EVENT_TYPE, append_stream, subject_current_position,
+    CheckpointSequence, JetStreamStore, ProjectionApply, ProjectionCheckpointStore, Projector, StreamSubject,
+    TROGON_EVENT_TYPE, subject_current_position,
 };
-use trogon_decider_runtime::{Event, Headers, StreamEvent};
-use trogon_std::{NowV7, UuidV7Generator};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, Headers, StreamEvent};
 use trogonai_proto::issues::v1;
 
+use super::constants::STEP_RETRIES;
+use super::fence::FenceDeletedIssue;
+use super::fence::FenceError;
+use super::process::DeletionProcessError;
+use super::process::{DeletionStep, RecordDeletionStep};
+use super::subjects::DeletionSubjects;
 use super::{DeletedIssue, DeletedThread};
-use crate::issues::{last_proto, proto};
+use crate::issues::proto;
 use crate::lookup_index::{Checkpoint, ProjectionError};
 use crate::{Store, board_id};
 
+/// Drives the deletion process manager and tracks how far the issue ledger has been reacted to.
+///
+/// The checkpoint is only a consumer cursor over the ledger: every fact the
+/// process depends on lives in the ledger or in the process manager stream.
 pub(crate) struct DeletionProjection {
-    js: jetstream::Context,
     stream: jetstream::stream::Stream,
     checkpoints: kv::Store,
+    store: JetStreamStore<DeletionSubjects>,
 }
 
 impl DeletionProjection {
-    pub(crate) fn new(js: jetstream::Context, stream: jetstream::stream::Stream, checkpoints: kv::Store) -> Self {
-        Self {
-            js,
+    pub(crate) fn new(
+        js: jetstream::Context,
+        stream: jetstream::stream::Stream,
+        checkpoints: kv::Store,
+    ) -> Result<Self> {
+        let store = JetStreamStore::builder(js, stream.clone(), checkpoints.clone())
+            .with_subject_resolver(DeletionSubjects::new()?);
+        Ok(Self {
             stream,
             checkpoints,
-        }
+            store,
+        })
     }
 
     pub(crate) async fn deleted(&self, board: &str, id: &str) -> Result<bool> {
-        // A checkpoint can only advance after its marker and both fences exist.
-        // Read it before the marker so a concurrent projector cannot hide a decision.
+        // A checkpoint can only advance after the process manager completed.
+        // Read it before the process stream so a concurrent projector cannot hide a decision.
         let mut cursor = self.checkpoint(board).load().await?.as_u64();
-        if last_proto::<v1::DeletedIssue>(
-            &self.stream,
-            format!("trogonai.board.v1.events.{board}.issue_deleted.{id}"),
-        )
-        .await?
-        .is_some()
-        {
+        let process = StreamSubject::new(format!("trogonai.board.v1.events.{board}.issue_deleted.{id}"))?;
+        if subject_current_position(&self.stream, &process).await?.is_some() {
             return Ok(true);
         }
         let ledger = StreamSubject::new(format!("trogonai.board.v1.events.{board}.issue.issues"))?;
@@ -97,67 +104,81 @@ impl DeletionProjection {
         Ok(())
     }
 
+    /// Runs the deletion process manager for `record` until it completes.
+    ///
+    /// Every step is idempotent, so a caller that crashed at any point resumes
+    /// by running the process again: recorded steps are skipped and a fence
+    /// that already exists is not written twice.
     pub(super) async fn project(&self, board: &str, record: &DeletedIssue) -> Result<()> {
         crate::thread_id(&record.id)?;
-        let prefix = format!("trogonai.board.v1.events.{board}");
+        let process = format!("{board}.issue_deleted.{}", record.id);
+        let state = proto::deleted_issue_to_proto(record);
+        self.record(&process, DeletionStep::Started, &state, &record.actor)
+            .await?;
         let thread = DeletedThread {
             board: board.into(),
             channel: record.channel.clone(),
         };
-        let artifact = v1::IssueLocation {
+        self.fence(
+            format!("{board}.thread.{}", record.id),
+            thread.encode_proto(),
+            &record.actor,
+        )
+        .await?;
+        self.record(&process, DeletionStep::ThreadFenced, &state, &record.actor)
+            .await?;
+        let artifacts = v1::IssueLocation {
             board: board.into(),
             id: record.id.clone(),
             number: record.number,
         };
-        for (subject, kind, content) in [
-            (
-                format!("{prefix}.thread.{}", record.id),
-                "issue.deletion_fence",
-                thread.encode_proto(),
-            ),
-            (
-                format!("{prefix}.artifacts.artifacts-{}", record.id),
-                "issue.deletion_fence",
-                artifact.encode_to_vec(),
-            ),
-            (
-                format!("{prefix}.issue_deleted.{}", record.id),
-                "issue.deleted",
-                record.encode_proto(),
-            ),
-        ] {
-            let event = Event {
-                id: UuidV7Generator.now_v7().into(),
-                r#type: kind.into(),
-                headers: Headers::from_entries([("actor", record.actor.as_str())])?,
-                content,
-            };
-            self.append_once(StreamSubject::new(subject)?, &event).await?;
-        }
-        Ok(())
+        self.fence(
+            format!("{board}.artifacts.artifacts-{}", record.id),
+            artifacts.encode_to_vec(),
+            &record.actor,
+        )
+        .await?;
+        self.record(&process, DeletionStep::ArtifactsFenced, &state, &record.actor)
+            .await?;
+        self.record(&process, DeletionStep::Completed, &state, &record.actor)
+            .await
     }
 
-    async fn append_once(&self, subject: StreamSubject, event: &Event) -> Result<()> {
-        loop {
-            let expected = match self.stream.get_last_raw_message_by_subject(subject.as_str()).await {
-                Ok(msg)
-                    if msg
-                        .headers
-                        .get(TROGON_EVENT_TYPE)
-                        .is_some_and(|h| h.as_str() == event.r#type)
-                        && msg.payload.as_ref() == event.content =>
-                {
-                    return Ok(());
-                }
-                Ok(msg) => msg.sequence,
-                Err(error) if error.kind() == LastRawMessageErrorKind::NoMessageFound => 0,
-                Err(error) => return Err(error.into()),
-            };
-            match append_stream(&self.js, subject.clone(), Some(expected), std::slice::from_ref(event)).await {
-                Ok(_) => return Ok(()),
-                Err(StreamStoreError::WrongExpectedVersion) => continue,
-                Err(error) => return Err(error.into()),
-            }
+    async fn record(&self, process: &str, step: DeletionStep, record: &v1::DeletedIssue, actor: &str) -> Result<()> {
+        let command = RecordDeletionStep {
+            stream_id: process.to_owned(),
+            step,
+            record: record.clone(),
+        };
+        let result = Box::pin(
+            CommandExecution::new(&self.store, &command)
+                .with_headers(Headers::from_entries([("actor", actor)])?)
+                .with_conflict_retry(ConflictRetryLimit::try_new(STEP_RETRIES)?)
+                .execute(),
+        )
+        .await;
+        match result {
+            Ok(_) => Ok(()),
+            // A resumed or concurrent run already recorded this step.
+            Err(CommandError::Decide(DeletionProcessError::AlreadyRecorded)) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn fence(&self, stream_id: String, payload: Vec<u8>, actor: &str) -> Result<()> {
+        let command = FenceDeletedIssue { stream_id, payload };
+        let result = Box::pin(
+            CommandExecution::new(&self.store, &command)
+                .with_headers(Headers::from_entries([("actor", actor)])?)
+                .with_conflict_retry(ConflictRetryLimit::try_new(STEP_RETRIES)?)
+                .execute(),
+        )
+        .await;
+        match result {
+            Ok(_) => Ok(()),
+            // A resumed process finds the fence it wrote before the crash.
+            Err(CommandError::Decide(FenceError::AlreadyFenced)) => Ok(()),
+            Err(error) => Err(error.into()),
         }
     }
 }
