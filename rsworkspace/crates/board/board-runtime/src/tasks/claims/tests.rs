@@ -115,7 +115,10 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
         idempotency_key: "race".into(),
     };
     let id = claim_id(&req).unwrap();
-    queue.open_claim(board, &id, "unused", &req).await.unwrap();
+    queue
+        .open_claim(board, &id, "unused", &req, Opening::Existing)
+        .await
+        .unwrap();
     let pin = v1::ClaimPinned {
         attempt: 1,
         thread: thread.into(),
@@ -194,7 +197,10 @@ async fn overflowing_lease_rejects_new_claims_and_retires_existing_pins() {
         Some(&board_domain::task::TaskError::InvalidDuration)
     );
     assert_eq!(queue.claim_state(board, &id).await.unwrap().0, TaskClaimState::Empty);
-    queue.open_claim(board, &id, "unused", &req).await.unwrap();
+    queue
+        .open_claim(board, &id, "unused", &req, Opening::Existing)
+        .await
+        .unwrap();
     queue
         .advance_claim(
             board,

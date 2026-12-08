@@ -840,7 +840,7 @@ async fn renewal_racing_expiry_never_expires_the_extended_lease() {
 }
 
 #[tokio::test]
-async fn imports_an_idle_slot_and_recovers_a_legacy_winner_from_its_thread_receipt() {
+async fn claim_poll_imports_an_idle_slot_and_recovers_a_legacy_winner_even_if_duration_now_overflows() {
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
@@ -873,6 +873,7 @@ async fn imports_an_idle_slot_and_recovers_a_legacy_winner_from_its_thread_recei
     assert!(queue.claim_next(BOARD, &first).await.unwrap().is_none());
     assert!(kv.get(&idle).await.unwrap().is_none());
     let req = ClaimNext {
+        lease_ms: u64::MAX - 1,
         idempotency_key: "w".into(),
         ..first
     };
@@ -900,7 +901,11 @@ async fn imports_an_idle_slot_and_recovers_a_legacy_winner_from_its_thread_recei
     )
     .await
     .unwrap();
-    let (id, state) = queue.claim_next(BOARD, &req).await.unwrap().unwrap();
+    let (id, state) = queue
+        .claim_next(BOARD, &req)
+        .await
+        .expect("recover the stored grant")
+        .expect("legacy winner");
     assert_eq!(id, WORK);
     assert_eq!(state.task().unwrap().attempts(), 1);
     assert!(kv.get(&won).await.unwrap().is_none());
@@ -1174,6 +1179,19 @@ async fn resume_pin(missing: bool) {
         kv.delete(format!("claim.{BOARD}.YQ.aw")).await.unwrap();
         before.interrupt_at(board_runtime::tasks::TaskInterruption::AfterPin);
         assert!(before.claim_next(BOARD, &req).await.is_err());
+        let stream = js.get_stream("BOARD_EVENTS").await.unwrap();
+        let subject = format!("trogonai.board.v1.events.{BOARD}.task_claim.*");
+        let record = stream
+            .get_last_raw_message_by_subject(&subject)
+            .await
+            .expect("persisted claim pin");
+        assert_eq!(
+            record.headers.get("Trogon-Event-Type").map(|v| v.as_str()),
+            Some("trogonai.board.tasks.v1.ClaimPinned")
+        );
+        let pin = <trogonai_proto::board::tasks::v1::ClaimPinned as buffa::Message>::decode_from_slice(&record.payload)
+            .unwrap();
+        assert_eq!(pin.thread, WORK);
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     }
     let dispatch = crate_time();
@@ -1259,4 +1277,38 @@ async fn reactor_imports_legacy_cursor_once_and_checkpoints_empty_ranges() {
         stream.get_last_raw_message_by_subject(&subject).await.unwrap().sequence,
         checkpoint.sequence
     );
+}
+
+#[tokio::test]
+async fn claim_poll_leaves_an_empty_queue_without_claim_subjects() -> anyhow::Result<()> {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "idle".into() },
+        })
+        .await?;
+    let queue = TaskQueue::open(&store).await?;
+    let mut req = ClaimNext {
+        actor: "worker".into(),
+        channel: "dev".into(),
+        labels: Default::default(),
+        lease_ms: 1000,
+        wait_ms: 0,
+        idempotency_key: "first".into(),
+    };
+    assert!(queue.claim_next(BOARD, &req).await?.is_none());
+    req.idempotency_key = "second".into();
+    assert!(queue.claim_next(BOARD, &req).await?.is_none());
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let message = stream
+        .raw_message_builder()
+        .sequence(1)
+        .next_by_subject(format!("trogonai.board.v1.events.{BOARD}.task_claim.*"))
+        .send()
+        .await;
+    assert!(matches!(message, Err(ref e) if e.kind() == stream::RawMessageErrorKind::NoMessageFound));
+    Ok(())
 }
