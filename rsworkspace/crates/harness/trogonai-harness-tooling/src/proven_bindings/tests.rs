@@ -193,6 +193,13 @@ fn a_link_on_the_way_leads_to_the_repository_it_points_into() {
 }
 
 #[test]
+fn a_directory_that_cannot_be_resolved_leaves_the_list_incomplete() {
+    let files = two_repositories().with_link("/w/loop", "/w/loop");
+    let bindings = fetch_in(&files, "git -C /w/loop fetch");
+    assert!(bindings.repository_git_programs_incomplete);
+}
+
+#[test]
 fn a_scan_that_left_something_out_leaves_the_list_incomplete() {
     let files = two_repositories().with_file("/w/.git/config", "#".repeat(70 * 1024));
     assert!(fetch_in(&files, "git fetch origin").repository_git_programs_incomplete);

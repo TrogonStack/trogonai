@@ -35,8 +35,15 @@ pub async fn proven_bindings_for_action(
     for dir in &targets.dirs {
         // Git looks for its repository from the directory it is really in,
         // so a link on the way there leads it to the repository the link
-        // points into, not the one around the link.
-        let dir = &files.canonicalize(dir).await.unwrap_or_else(|_| dir.clone());
+        // points into, not the one around the link. A directory that cannot
+        // be resolved is scanned as written, but that is only a guess.
+        let dir = &match files.canonicalize(dir).await {
+            Ok(real) => real,
+            Err(_) => {
+                bindings.repository_git_programs_incomplete = true;
+                dir.clone()
+            }
+        };
         let found = repository_git_programs(files, dir).await;
         bindings.repository_git_programs_incomplete |= !found.complete;
         bindings
