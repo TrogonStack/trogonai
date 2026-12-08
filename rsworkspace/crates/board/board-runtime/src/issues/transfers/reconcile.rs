@@ -38,6 +38,17 @@ pub(super) async fn reconcile_issue_transfers(root: &Store) -> Result<()> {
                     if state.is_complete() {
                         continue;
                     }
+                    if state.lock().is_some() && state.plan().is_none() {
+                        // Older writers committed departure before retiring content and had no process plan.
+                        root.retire_transfer_content(
+                            &board,
+                            &transfer.receipt.source.id,
+                            transfer.receipt.transfer_id.as_str(),
+                            transfer.receipt.revision,
+                        )
+                        .await?;
+                        continue;
+                    }
                     if let (Some(lock), Some(plan)) = (state.lock(), state.plan()) {
                         let lock = crate::issues::proto::transfer_lock_from_proto(lock)?;
                         let decision = crate::issues::proto::transfer_decision_from_proto(&plan.decision)?;
