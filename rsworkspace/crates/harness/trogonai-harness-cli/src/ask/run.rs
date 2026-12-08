@@ -1612,9 +1612,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         }
         self.learn_image_support().await;
         let model = ModelId::new(self.model.clone()).map_err(io::Error::other)?;
-        let limits = trogonai_harness_images::ProviderImageLimits::for_family(
-            trogonai_harness_images::family_for_model(model.as_str()),
-        );
+        let limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
         let snapshots = self
             .image_snapshot_storage_dir()
             .await

@@ -2,23 +2,21 @@
 //!
 //! [`request_body`] writes whatever a request says. This is the layer above it
 //! that decides what an agent's request should say in the first place: which
-//! tools a turn advertises once vision is in the picture, and which model wants
-//! to be told who is asking.
+//! tools a turn advertises once vision is in the picture, and whether the
+//! model's profile wants it told who is asking.
 //!
 //! [`request_body`]: crate::request_body::request_body
 
 use serde_json::Value;
 use trogonai_harness_contracts::provider::{ProviderRequest, ToolChoice, ToolSelection, VisionMode};
 use trogonai_harness_contracts::tool::ToolSpec;
+use trogonai_harness_types::ModelProfile;
 
 use crate::provider::USER_AGENT;
 use crate::request_body::{
     MalformedRequestError, NotAnObjectBodyError, advertised_request_body, dynamic_function_declaration,
     tool_declaration, tool_name_selected,
 };
-
-mod constants;
-pub use constants::IDENTIFIED_MODEL;
 
 /// Why an agent turn could not be written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -135,9 +133,10 @@ pub fn agent_tools_json(
     Ok(out)
 }
 
-/// The same body, saying which program is asking, for the model that reads it.
+/// The same body, saying which program is asking, for a model whose profile
+/// reads it.
 fn identified(request: &ProviderRequest, body: String) -> Result<String, NotAnObjectBodyError> {
-    if request.model.as_str() != IDENTIFIED_MODEL {
+    if !ModelProfile::for_model(&request.model).sends_request_user_agent {
         return Ok(body);
     }
     crate::request_body::with_request_user_agent(&body, USER_AGENT)

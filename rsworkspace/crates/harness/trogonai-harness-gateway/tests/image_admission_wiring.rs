@@ -14,10 +14,10 @@ use trogonai_harness_contracts::provider::{ProviderRequest, RequestOptions, Tool
 use trogonai_harness_gateway::{request_body, resolve_turn_images};
 use trogonai_harness_host::Mode;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
+use trogonai_harness_images::CaptureBudget;
 use trogonai_harness_images::store::SnapshotDirectory;
-use trogonai_harness_images::{CaptureBudget, ProviderImageLimits, family_for_model};
-use trogonai_harness_types::ModelId;
 use trogonai_harness_types::chat::{ImageAttachment, Message};
+use trogonai_harness_types::{ModelId, ModelProfile};
 
 /// A solid 2200x2200 PNG: past the conservative fallback's 2000px bound, but
 /// within Anthropic's 8000px one, so one family admits it as captured and
@@ -89,7 +89,7 @@ fn an_image_within_its_family_limit_reaches_the_request_unchanged() {
     }];
 
     let model = "anthropic/claude-sonnet-4-5";
-    let limits = ProviderImageLimits::for_family(family_for_model(model));
+    let limits = ModelProfile::for_model(&ModelId::new(model).expect("valid model id")).image_limits;
     let images = block_on(resolve_turn_images(
         &dir,
         &mut messages,
@@ -127,7 +127,7 @@ fn an_image_over_its_family_limit_reaches_the_request_downscaled() {
     // conservative fallback the way a configured provider nobody mapped
     // would reach it.
     let model = "some-unmapped-vendor/their-model";
-    let limits = ProviderImageLimits::for_family(family_for_model(model));
+    let limits = ModelProfile::for_model(&ModelId::new(model).expect("valid model id")).image_limits;
     assert_eq!(limits.max_dimension_px, Some(2000));
 
     let images = block_on(resolve_turn_images(
@@ -172,7 +172,7 @@ fn an_undecodable_image_is_withheld_with_guidance_rather_than_failing_the_reques
     }];
 
     let model = "anthropic/claude-sonnet-4-5";
-    let limits = ProviderImageLimits::for_family(family_for_model(model));
+    let limits = ModelProfile::for_model(&ModelId::new(model).expect("valid model id")).image_limits;
     let images = block_on(resolve_turn_images(
         &dir,
         &mut messages,

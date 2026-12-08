@@ -73,7 +73,7 @@ mod wire;
 pub mod xai_grok;
 pub mod xai_grok_models;
 
-pub use agent_request::{AgentRequestError, IDENTIFIED_MODEL, agent_request_body, agent_tools_json};
+pub use agent_request::{AgentRequestError, agent_request_body, agent_tools_json};
 pub use anthropic_messages_protocol::{
     AnthropicMessagesOptions, AnthropicMessagesProtocolError, AnthropicVersion, InvalidAnthropicVersion,
     InvalidAnthropicVersionError, ThinkingBinding, ThinkingMode,
