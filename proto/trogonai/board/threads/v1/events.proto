@@ -124,6 +124,7 @@ message TaskDependencyChangedEvent {
   string dependency = 1 [features.field_presence = LEGACY_REQUIRED];
   bool completed = 2 [features.field_presence = LEGACY_REQUIRED];
   uint64 observed_position = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool position_only = 4;
 }
 
 message TaskExpiredEvent {}

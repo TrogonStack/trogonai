@@ -256,7 +256,11 @@ impl TaskQueue<'_> {
         if target.kind == "dependency"
             && seen.state.task().is_none_or(|task| {
                 !task.needs().contains(&target.dependency)
-                    || task.completed_needs().contains(&target.dependency) == target.completed
+                    || task.status().is_completed()
+                    || task
+                        .observed_positions
+                        .get(&target.dependency)
+                        .is_some_and(|pos| *pos >= target.observed_position)
             })
         {
             return Ok(());

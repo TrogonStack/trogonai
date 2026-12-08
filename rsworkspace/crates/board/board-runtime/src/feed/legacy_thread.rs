@@ -460,7 +460,12 @@ fn task_event(event: &v1::TaskEvent) -> Value {
             value.insert("completed".into(), string_set(changed.completed.as_option()));
         }
         Some(TaskEventCase::DependencyChanged(change)) => {
-            value.insert("event".into(), json!("dependency_changed"));
+            let kind = if change.position_only == Some(true) {
+                "dependency_observed"
+            } else {
+                "dependency_changed"
+            };
+            value.insert("event".into(), json!(kind));
             value.insert("dependency".into(), json!(change.dependency));
             value.insert("completed".into(), json!(change.completed));
             value.insert("observed_position".into(), json!(change.observed_position));

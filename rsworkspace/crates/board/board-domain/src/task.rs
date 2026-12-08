@@ -819,6 +819,7 @@ impl TaskExt for Task {
                         dependency: dependency.clone(),
                         completed: *completed,
                         observed_position: *observed_position,
+                        position_only: Some(self.completed_needs().contains(dependency) == *completed),
                     },
                 )))
             }

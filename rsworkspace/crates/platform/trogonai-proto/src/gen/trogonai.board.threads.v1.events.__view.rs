@@ -8229,6 +8229,8 @@ pub struct TaskDependencyChangedEventView<'a> {
     pub completed: bool,
     /// Field 3: `observed_position`
     pub observed_position: u64,
+    /// Field 4: `position_only`
+    pub position_only: ::core::option::Option<bool>,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -8312,6 +8314,13 @@ impl<'a> ::buffa::MessageView<'a> for TaskDependencyChangedEventView<'a> {
                 view.observed_position = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 4u64;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.position_only = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -8341,6 +8350,7 @@ impl<'a> ::buffa::MessageView<'a> for TaskDependencyChangedEventView<'a> {
             dependency: self.dependency.to_string(),
             completed: self.completed,
             observed_position: self.observed_position,
+            position_only: self.position_only,
             ..::core::default::Default::default()
         })
     }
@@ -8354,6 +8364,9 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskDependencyChangedEventView<'a> {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.dependency) as u64;
         size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.observed_position) as u64;
+        if self.position_only.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -8367,6 +8380,9 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskDependencyChangedEventView<'a> {
         ::buffa::types::put_string_field(1u32, &self.dependency, buf);
         ::buffa::types::put_bool_field(2u32, self.completed, buf);
         ::buffa::types::put_uint64_field(3u32, self.observed_position, buf);
+        if let Some(v) = self.position_only {
+            ::buffa::types::put_bool_field(4u32, v, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -8399,6 +8415,9 @@ impl<'__a> ::serde::Serialize for TaskDependencyChangedEventView<'__a> {
                     "observedPosition",
                     &::buffa::json_helpers::ProtoJson(&self.observed_position),
                 )?;
+        }
+        if let ::core::option::Option::Some(__v) = self.position_only {
+            __map.serialize_entry("positionOnly", &__v)?;
         }
         __map.end()
     }
@@ -8509,6 +8528,11 @@ impl TaskDependencyChangedEventOwnedView {
     #[must_use]
     pub fn observed_position(&self) -> u64 {
         self.0.reborrow().observed_position
+    }
+    /// Field 4: `position_only`
+    #[must_use]
+    pub fn position_only(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().position_only
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TaskDependencyChangedEventView<'static>>>

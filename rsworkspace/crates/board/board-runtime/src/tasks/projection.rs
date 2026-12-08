@@ -280,7 +280,10 @@ impl TaskQueue<'_> {
         };
         if dependent.status().is_completed()
             || !dependent.needs().iter().any(|n| n == need)
-            || dependent.completed_needs().iter().any(|n| n == need) == completed
+            || dependent
+                .observed_positions
+                .get(need)
+                .is_some_and(|pos| *pos >= row.seq)
         {
             return Ok(None);
         }

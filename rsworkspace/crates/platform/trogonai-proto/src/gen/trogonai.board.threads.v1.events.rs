@@ -3949,6 +3949,13 @@ pub struct TaskDependencyChangedEvent {
         with = "::buffa::json_helpers::uint64"
     )]
     pub observed_position: u64,
+    /// Field 4: `position_only`
+    #[serde(
+        rename = "positionOnly",
+        alias = "position_only",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub position_only: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for TaskDependencyChangedEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3956,6 +3963,7 @@ impl ::core::fmt::Debug for TaskDependencyChangedEvent {
             .field("dependency", &self.dependency)
             .field("completed", &self.completed)
             .field("observed_position", &self.observed_position)
+            .field("position_only", &self.position_only)
             .finish()
     }
 }
@@ -3965,6 +3973,15 @@ impl TaskDependencyChangedEvent {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskDependencyChangedEvent";
+}
+impl TaskDependencyChangedEvent {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::position_only`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_position_only(mut self, value: bool) -> Self {
+        self.position_only = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(TaskDependencyChangedEvent);
 impl ::buffa::MessageName for TaskDependencyChangedEvent {
@@ -3989,6 +4006,9 @@ impl ::buffa::Message for TaskDependencyChangedEvent {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.dependency) as u64;
         size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.observed_position) as u64;
+        if self.position_only.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -4001,6 +4021,9 @@ impl ::buffa::Message for TaskDependencyChangedEvent {
         ::buffa::types::put_string_field(1u32, &self.dependency, buf);
         ::buffa::types::put_bool_field(2u32, self.completed, buf);
         ::buffa::types::put_uint64_field(3u32, self.observed_position, buf);
+        if let Some(v) = self.position_only {
+            ::buffa::types::put_bool_field(4u32, v, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -4034,6 +4057,15 @@ impl ::buffa::Message for TaskDependencyChangedEvent {
                 )?;
                 self.observed_position = ::buffa::types::decode_uint64(buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.position_only = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -4044,6 +4076,7 @@ impl ::buffa::Message for TaskDependencyChangedEvent {
         self.dependency.clear();
         self.completed = false;
         self.observed_position = 0u64;
+        self.position_only = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskDependencyChangedEvent {
