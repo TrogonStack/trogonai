@@ -76,9 +76,8 @@ impl Store {
         Fut: std::future::Future<Output = Result<Caller>> + Send,
     {
         for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
             let grants = self.board_state(board).await?;
-            let book = self.issue_book(board).await?;
+            let (book, at) = self.issue_book_at(board).await?;
             let issue = book.get(request.issue_id)?;
             ensure!(
                 can_read(&grants, &caller.access, &issue.data.channel),
@@ -157,16 +156,8 @@ impl Store {
             let status = (request.kind == WorkKind::Review).then_some(IssueStatus::InReview);
             let event = write_event(issue, status, &caller.actor(), link)?;
             let ledger = event.ledger_event().map_err(IssueError::from)?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    ledger.event_type()?,
-                    &event.actor,
-                    ledger.encode()?,
-                )
-                .await?
-            {
+            let prepared = Prepared { event: ledger };
+            if self.commit_at(board, &prepared, &event.actor, at).await? {
                 return Ok(*event.work.context("missing work link")?);
             }
         }
@@ -259,8 +250,7 @@ impl Store {
         accepted: Option<&Task>,
     ) -> Result<()> {
         for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
-            let book = self.issue_book(board).await?;
+            let (book, at) = self.issue_book_at(board).await?;
             if book.deleted.contains_key(id) {
                 return Ok(());
             }
@@ -306,16 +296,8 @@ impl Store {
             };
             let event = write_event(issue, status, &resolver, link)?;
             let ledger = event.ledger_event().map_err(IssueError::from)?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    ledger.event_type()?,
-                    &event.actor,
-                    ledger.encode()?,
-                )
-                .await?
-            {
+            let prepared = Prepared { event: ledger };
+            if self.commit_at(board, &prepared, &event.actor, at).await? {
                 return Ok(());
             }
         }

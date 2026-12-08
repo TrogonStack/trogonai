@@ -192,29 +192,12 @@ impl StreamAppend<str> for Feed {
             .map_err(|error| FeedError::Decode(error.to_string()))?;
         event.content = change.encode().map_err(|error| FeedError::Encode(error.to_string()))?;
 
-        let mut message = PublishMessage::build()
-            .payload(event.content.clone().into())
-            .message_id(event.id.to_string())
-            .header(TROGON_EVENT_TYPE, event.r#type.as_str());
-        for (name, value) in event.headers.iter() {
-            message = message.header(
-                format!("{TROGON_EVENT_HEADER_PREFIX}{}", name.as_str()),
-                value
-                    .as_str()
-                    .parse::<async_nats::HeaderValue>()
-                    .map_err(|error| FeedError::Header(error.to_string()))?,
-            );
-        }
-        let message = match request.stream_write_precondition {
-            StreamWritePrecondition::At(position) => message
-                .expected_last_subject_sequence(position.as_u64())
-                .header("Nats-Expected-Last-Subject-Sequence-Subject", FILTER),
-            StreamWritePrecondition::NoStream => message
-                .expected_last_subject_sequence(0)
-                .header("Nats-Expected-Last-Subject-Sequence-Subject", FILTER),
-            _ => message,
+        let guard = match request.stream_write_precondition {
+            StreamWritePrecondition::At(position) => Some((FILTER, position.as_u64())),
+            StreamWritePrecondition::NoStream => Some((FILTER, 0)),
+            _ => None,
         };
-        let published = self.stream_publish(message).await?;
+        let published = publish_guarded(&self.js, self.subject(), &event, guard).await?;
         Ok(AppendStreamResponse {
             stream_position: StreamPosition::try_new(published)?,
         })
@@ -228,21 +211,43 @@ impl StreamAppend<str> for Feed {
     }
 }
 
-impl Feed {
-    async fn stream_publish(&self, message: PublishMessage) -> Result<u64, FeedError> {
-        match self.js.send_publish(self.subject(), message).await?.await {
-            Ok(ack) if ack.duplicate => Err(FeedError::Duplicate),
-            Ok(ack) => Ok(ack.sequence),
-            Err(error)
-                if error.kind() == PublishErrorKind::WrongLastSequence
-                    || std::error::Error::source(&error)
-                        .and_then(|e| e.downcast_ref::<async_nats::jetstream::Error>())
-                        .is_some_and(|e| e.error_code() == ErrorCode::STREAM_WRONG_LAST_SEQUENCE_CONSTANT) =>
-            {
-                Err(FeedError::Conflict)
-            }
-            Err(error) => Err(error.into()),
+/// Publishes one event, guarded by the last sequence of every subject matching `guard.0`.
+pub(crate) async fn publish_guarded(
+    js: &jetstream::Context,
+    subject: String,
+    event: &trogon_decider_runtime::Event,
+    guard: Option<(&str, u64)>,
+) -> Result<u64, FeedError> {
+    let mut message = PublishMessage::build()
+        .payload(event.content.clone().into())
+        .message_id(event.id.to_string())
+        .header(TROGON_EVENT_TYPE, event.r#type.as_str());
+    for (name, value) in event.headers.iter() {
+        message = message.header(
+            format!("{TROGON_EVENT_HEADER_PREFIX}{}", name.as_str()),
+            value
+                .as_str()
+                .parse::<async_nats::HeaderValue>()
+                .map_err(|error| FeedError::Header(error.to_string()))?,
+        );
+    }
+    if let Some((filter, expected)) = guard {
+        message = message
+            .expected_last_subject_sequence(expected)
+            .header("Nats-Expected-Last-Subject-Sequence-Subject", filter);
+    }
+    match js.send_publish(subject, message).await?.await {
+        Ok(ack) if ack.duplicate => Err(FeedError::Duplicate),
+        Ok(ack) => Ok(ack.sequence),
+        Err(error)
+            if error.kind() == PublishErrorKind::WrongLastSequence
+                || std::error::Error::source(&error)
+                    .and_then(|e| e.downcast_ref::<async_nats::jetstream::Error>())
+                    .is_some_and(|e| e.error_code() == ErrorCode::STREAM_WRONG_LAST_SEQUENCE_CONSTANT) =>
+        {
+            Err(FeedError::Conflict)
         }
+        Err(error) => Err(error.into()),
     }
 }
 

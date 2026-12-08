@@ -15,7 +15,7 @@ use trogon_decider_runtime::{
 };
 use trogon_std::UuidV7Generator;
 
-use crate::{Store, aggregate::Aggregate};
+use crate::Store;
 
 mod constants;
 pub(super) use constants::PAGE;
@@ -41,11 +41,11 @@ impl Store {
 }
 
 impl AggregateSnapshot {
-    pub(super) fn command<'a, C: Decider<StreamId = str>>(
+    pub(super) fn command<'a, E, C: Decider<StreamId = str>>(
         &'a self,
-        adapter: &'a Aggregate,
+        adapter: &'a E,
         command: &'a C,
-    ) -> CommandExecution<'a, Aggregate, C, CommandSnapshots<'a>, UuidV7Generator> {
+    ) -> CommandExecution<'a, E, C, CommandSnapshots<'a>, UuidV7Generator> {
         CommandExecution::new(adapter, command)
             .with_snapshot(Snapshots::new(self, FrequencySnapshot::new(PAGE)))
             .with_task_runtime(TokioSnapshotTaskScheduler)

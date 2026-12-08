@@ -11,6 +11,7 @@ mod clock;
 mod constants;
 mod cursor;
 mod dependency_action;
+mod family_guard;
 mod projection;
 mod relationship_graph;
 mod relationship_scope;
@@ -445,6 +446,20 @@ impl Store {
         <S as Evolve<E>>::Error: std::error::Error + Send + Sync + 'static,
         E::Error: std::error::Error + Send + Sync + 'static,
     {
+        Ok(self.state_at::<S, E>(board, family, id).await?.0)
+    }
+
+    async fn state_at<S, E>(&self, board: &str, family: Family, id: &str) -> Result<(S, u64)>
+    where
+        S: Default + Evolve<E> + StateSnapshot,
+        S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
+        E: EventDecode,
+        <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotPayloadEncode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+        <S as Evolve<E>>::Error: std::error::Error + Send + Sync + 'static,
+        E::Error: std::error::Error + Send + Sync + 'static,
+    {
         let adapter = self.aggregate(board, family)?;
         let snapshots = self.snapshot(board);
         let cached = snapshots.load::<S>(id).await;
@@ -502,6 +517,6 @@ impl Store {
         if processed >= snapshot::PAGE.get() || (rebuild_snapshot && processed > 0) {
             let _ = snapshots.save(id, position, &state).await;
         }
-        Ok(state)
+        Ok((state, position))
     }
 }
