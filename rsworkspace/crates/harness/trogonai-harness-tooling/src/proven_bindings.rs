@@ -107,7 +107,7 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
                         && !next.value.starts_with('-')
                         && command_lex::redirection_kind(&next.value).is_none() =>
                 {
-                    dir = join(&dir, &next.value);
+                    dir = directory_after(&dir, &next.value, targets);
                     // The new directory holds for the git after it only when
                     // the change is a link of one `&&` chain: then git runs
                     // after it, in the same shell, and only if it worked.
@@ -132,13 +132,13 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
                 }
                 if let Some(attached) = option.value.strip_prefix("-C").filter(|rest| !rest.is_empty()) {
                     match literal_shell_token(option.raw) {
-                        true => git_dir = git_directory(&git_dir, attached, targets),
+                        true => git_dir = directory_after(&git_dir, attached, targets),
                         false => targets.certain = false,
                     }
                 } else if GIT_OPTIONS_WITH_VALUE.contains(&option.value.as_str()) {
                     match argv.get(index + 1) {
                         Some(next) if option.value == "-C" && literal_shell_token(next.raw) => {
-                            git_dir = git_directory(&git_dir, &next.value, targets);
+                            git_dir = directory_after(&git_dir, &next.value, targets);
                         }
                         Some(_) if option.value == "-C" => targets.certain = false,
                         _ => {}
@@ -202,12 +202,13 @@ fn mentions_git(text: &str) -> bool {
         .any(is_git)
 }
 
-/// Where `git -C path` moves git from `base`.
+/// Where `git -C path` or `cd path` moves from `base`.
 ///
-/// Git changes directory the way the system does, so a `..` after a link
-/// leaves the directory the link points into, not the one the text names.
-/// Read without asking the disk, such a path is only a guess.
-fn git_directory(base: &Path, path: &str, targets: &mut GitTargets) -> PathBuf {
+/// Git changes directory the way the system does, and so does `cd` once
+/// `set -P` or `cd -P` asks it to, so a `..` after a link leaves the
+/// directory the link points into, not the one the text names. Read without
+/// asking the disk, such a path is only a guess.
+fn directory_after(base: &Path, path: &str, targets: &mut GitTargets) -> PathBuf {
     if Path::new(path)
         .components()
         .any(|component| component == Component::ParentDir)

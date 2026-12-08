@@ -84,7 +84,6 @@ fn the_repository_shown_is_the_one_git_runs_in() {
         "git --no-pager -C /b fetch origin",
         "git -C / -C b fetch origin",
         "cd /b && git fetch origin",
-        "cd ../../b && git fetch origin",
         "git -C/b fetch origin",
         "git -C/ -Cb fetch origin",
         "sh -c 'git -C /b fetch origin'",
@@ -179,10 +178,16 @@ fn a_link_on_the_way_leads_to_the_repository_it_points_into() {
         );
         assert!(!bindings.repository_git_programs_incomplete, "{command}");
     }
-    for command in ["git -C /w/link/.. fetch", "git -C.. fetch", "git -C / -C w/.. fetch"] {
+    for command in [
+        "git -C /w/link/.. fetch",
+        "git -C.. fetch",
+        "git -C / -C w/.. fetch",
+        "set -P && cd /w/link/.. && git fetch",
+        "cd ../../b && git fetch",
+    ] {
         assert!(
             fetch_in(&files, command).repository_git_programs_incomplete,
-            "git leaves a link by `..` where the link points, so {command} is a guess"
+            "a `..` taken after a link leads where the link points, so {command} is a guess"
         );
     }
 }
