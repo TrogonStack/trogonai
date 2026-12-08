@@ -13,6 +13,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use sha2::{Digest, Sha256};
+
 use trogonai_harness_contracts::provider::{AttemptOwner, ProviderOptions, RequestOptions, ToolChoice, VerifiedImages};
 use trogonai_harness_contracts::{ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_gateway::capabilities::Capabilities;
@@ -34,13 +36,15 @@ use constants::{
     USER_WORDS_LIMIT_BYTES,
 };
 
-/// How far each earlier session has been checked against the notes: how
-/// many of its turns, by session id.
+/// How far each earlier session has been checked against the notes: a digest
+/// of the last turn checked, by session id.
 ///
-/// A session still running elsewhere when it was checked can gain turns
-/// later; only those are checked next time.
+/// A digest rather than a count, because compaction replaces a session's early
+/// turns with a summary and a count would then point past turns never shown.
+/// When the turn is gone, the whole session is checked again: a review shown
+/// something twice costs a call, one that skips it keeps a wrong note.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Reviewed(BTreeMap<String, usize>);
+struct Reviewed(BTreeMap<String, String>);
 
 impl Reviewed {
     /// The record as written in the file; lines it cannot read are skipped.
@@ -48,8 +52,9 @@ impl Reviewed {
         Self(
             text.lines()
                 .filter_map(|line| {
-                    let (id, turns) = line.trim().split_once(' ')?;
-                    Some((id.to_owned(), turns.trim().parse().ok()?))
+                    let (id, digest) = line.trim().split_once(' ')?;
+                    let digest = digest.trim();
+                    (!digest.is_empty() && !digest.contains(' ')).then(|| (id.to_owned(), digest.to_owned()))
                 })
                 .collect(),
         )
@@ -57,8 +62,8 @@ impl Reviewed {
 
     /// The record as the file holds it.
     fn render(&self) -> String {
-        self.0.iter().fold(String::new(), |mut text, (id, turns)| {
-            let _ = writeln!(text, "{id} {turns}");
+        self.0.iter().fold(String::new(), |mut text, (id, digest)| {
+            let _ = writeln!(text, "{id} {digest}");
             text
         })
     }
@@ -68,7 +73,13 @@ impl Reviewed {
         earlier
             .iter()
             .filter_map(|session| {
-                let from = self.0.get(session.id.as_str()).copied().unwrap_or(0);
+                let from = self.0.get(session.id.as_str()).map_or(0, |checked| {
+                    session
+                        .turns
+                        .iter()
+                        .rposition(|turn| turn_digest(turn) == *checked)
+                        .map_or(0, |last| last + 1)
+                });
                 (session.turns.len() > from).then_some(Pending { session, from })
             })
             .collect()
@@ -77,10 +88,26 @@ impl Reviewed {
     /// Records `pending` as checked.
     fn record(&mut self, pending: &[Pending<'_>]) {
         for checked in pending {
-            self.0
-                .insert(checked.session.id.as_str().to_owned(), checked.session.turns.len());
+            if let Some(last) = checked.session.turns.last() {
+                self.0.insert(checked.session.id.as_str().to_owned(), turn_digest(last));
+            }
         }
     }
+}
+
+/// What a turn said and did, reduced to a short stable name for it.
+fn turn_digest(turn: &TranscriptTurn) -> String {
+    let mut hasher = Sha256::new();
+    for entry in &turn.entries {
+        hasher.update(format!("{:?}", entry.speaker).as_bytes());
+        hasher.update([0]);
+        hasher.update(entry.text.as_bytes());
+        hasher.update([0]);
+    }
+    hasher.finalize()[..8].iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
 }
 
 /// An earlier session with turns not yet checked against the notes.
@@ -195,7 +222,8 @@ fn review_request(model: ModelId, provider: ProviderOptions, notes: &str, sessio
 }
 
 /// The notes a review answered with, or nothing when the answer cannot be
-/// notes: empty, or longer than a turn is shown.
+/// notes: empty, or too long for a turn to be shown once its closing newline
+/// is added. Notes one byte over would stop every later review from reading them.
 fn notes_from_answer(answer: &str) -> Option<String> {
     let mut text = answer.trim();
     if let Some(fenced) = text.strip_prefix("```")
@@ -203,7 +231,7 @@ fn notes_from_answer(answer: &str) -> Option<String> {
     {
         text = fenced.split_once('\n').map_or("", |(_, body)| body).trim();
     }
-    (!text.is_empty() && text.len() <= NOTES_LIMIT_BYTES).then(|| format!("{text}\n"))
+    (!text.is_empty() && text.len() < NOTES_LIMIT_BYTES).then(|| format!("{text}\n"))
 }
 
 /// How a review came out.

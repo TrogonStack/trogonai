@@ -38,9 +38,14 @@ fn pending_ids<'a>(pending: &[Pending<'a>]) -> Vec<(&'a str, usize)> {
 
 #[test]
 fn the_record_of_checked_sessions_reads_back_what_it_wrote_and_skips_lines_it_cannot_read() {
-    let record = Reviewed::parse("a 2\nnot a record\nb x\n\nc 5\n");
+    let record = Reviewed::parse("a 0f1e
+not-a-record
+b two words
 
-    assert_eq!(record.render(), "a 2\nc 5\n");
+c 9a
+");
+
+    assert_eq!(record.render(), "a 0f1e\nc 9a\n");
     assert_eq!(Reviewed::parse(&record.render()), record);
 }
 
@@ -51,9 +56,23 @@ fn only_sessions_with_turns_not_yet_checked_are_reviewed_from_their_first_unchec
         session("grew", vec![said("one"), said("two"), said("three")]),
         session("new", vec![said("one")]),
     ];
-    let reviewed = Reviewed::parse("checked 1\ngrew 1\n");
+    let one = turn_digest(&said("one"));
+    let reviewed = Reviewed::parse(&format!("checked {one}\ngrew {one}\n"));
 
     assert_eq!(pending_ids(&reviewed.pending(&earlier)), [("grew", 1), ("new", 0)]);
+}
+
+#[test]
+fn a_session_whose_checked_turns_were_compacted_away_is_checked_again_in_full() {
+    let mut reviewed = Reviewed::default();
+    let before = [session("a", vec![said("one"), said("two"), said("three")])];
+    reviewed.record(&reviewed.pending(&before));
+    let compacted = [session(
+        "a",
+        vec![turn(vec![entry(Speaker::Summary, "one, two, three")]), said("four")],
+    )];
+
+    assert_eq!(pending_ids(&reviewed.pending(&compacted)), [("a", 0)]);
 }
 
 #[test]
@@ -185,4 +204,12 @@ fn an_empty_or_overlong_answer_is_not_taken_as_the_notes() {
     assert_eq!(notes_from_answer(" \n"), None);
     assert_eq!(notes_from_answer("```\n```"), None);
     assert_eq!(notes_from_answer(&"n".repeat(NOTES_LIMIT_BYTES + 1)), None);
+}
+
+#[test]
+fn notes_taken_from_an_answer_always_fit_what_the_next_review_reads() {
+    let longest = notes_from_answer(&"n".repeat(NOTES_LIMIT_BYTES - 1)).expect("notes");
+
+    assert_eq!(longest.len(), NOTES_LIMIT_BYTES);
+    assert_eq!(notes_from_answer(&"n".repeat(NOTES_LIMIT_BYTES)), None);
 }
