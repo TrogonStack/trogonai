@@ -244,16 +244,26 @@ impl Store {
             return Ok(());
         };
         for link in links.values().filter(|l| l.state == WorkState::Active) {
-            self.reconcile_work_link(board, &link.issue_id, task_id, actor).await?;
+            self.reconcile_work_link(board, &link.issue_id, task_id, actor, None)
+                .await?;
         }
         Ok(())
     }
 
-    async fn reconcile_work_link(&self, board: &str, id: &str, task_id: &str, actor: &str) -> Result<()> {
+    pub(super) async fn reconcile_work_link(
+        &self,
+        board: &str,
+        id: &str,
+        task_id: &str,
+        actor: &str,
+        accepted: Option<&Task>,
+    ) -> Result<()> {
         for _ in 0..10 {
             let head = self.stream.get_info().await?.state.last_sequence;
             let book = self.issue_book(board).await?;
-            let issue = book.get(id)?;
+            if book.deleted.contains_key(id) {
+                return Ok(());
+            }
             let Some(link) = book
                 .work
                 .get(task_id)
@@ -262,11 +272,19 @@ impl Store {
             else {
                 return Ok(());
             };
-            let thread = self.thread_state(board, task_id).await?;
-            let task = thread.task().ok_or(IssueError::Missing)?;
-            let Some((state, resolver, epoch)) =
-                outcome(task, link, thread.root().is_none_or(|root| root.is_deleted()), actor)
-            else {
+            let issue = book.get(id)?;
+            let current;
+            let (task, deleted) = match accepted {
+                Some(task) => (task, false),
+                None => {
+                    current = self.thread_state(board, task_id).await?;
+                    (
+                        current.task().ok_or(IssueError::Missing)?,
+                        current.root().is_none_or(|root| root.is_deleted()),
+                    )
+                }
+            };
+            let Some((state, resolver, epoch)) = outcome(task, link, deleted, actor) else {
                 return Ok(());
             };
             let mut link = link.clone();

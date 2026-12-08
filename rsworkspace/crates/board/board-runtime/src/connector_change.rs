@@ -430,16 +430,16 @@ impl Store {
                 let batch = events
                     .iter()
                     .map(|event| {
-                        Ok(crate::batch::Append::encoded(
-                            subject.subject.as_str().to_owned(),
+                        Ok(crate::batch::SubjectEvent::encoded(
                             event.event_type()?,
                             event.encode()?,
                         ))
                     })
                     .collect::<Result<Vec<_>>>()?;
                 if !self
-                    .append_batch_at(
+                    .append_subject_batch_at(
                         head.context("connector change head is missing")?,
+                        subject.subject.as_str(),
                         &command.actor,
                         &batch,
                     )

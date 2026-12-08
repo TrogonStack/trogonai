@@ -39,6 +39,7 @@ pub mod __buffa {
         reg.register_json_any(super::__UPLOAD_JSON_ANY);
         reg.register_json_any(super::__ARTIFACT_RECEIPT_JSON_ANY);
         reg.register_json_any(super::__ARTIFACT_JSON_ANY);
+        reg.register_json_any(super::__TASK_OUTPUT_RECEIPT_JSON_ANY);
         reg.register_json_any(super::__ARTIFACT_EVENT_JSON_ANY);
         reg.register_json_any(super::__ARTIFACT_OUTCOME_JSON_ANY);
         reg.register_json_any(super::__DELETED_ARTIFACT_JSON_ANY);
@@ -65,6 +66,10 @@ pub use self::__buffa::view::ArtifactReceiptOwnedView;
 pub use self::__buffa::view::ArtifactView;
 #[doc(inline)]
 pub use self::__buffa::view::ArtifactOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskOutputReceiptView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskOutputReceiptOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ArtifactEventView;
 #[doc(inline)]

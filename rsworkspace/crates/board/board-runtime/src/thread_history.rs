@@ -43,7 +43,7 @@ fn recorded_at(record: &trogon_decider_runtime::StreamEvent) -> DateTime<Utc> {
     record
         .event
         .headers
-        .get_str(crate::issues::transfers::constants::ORIGINAL_RECORDED_AT)
+        .get_str(crate::constants::ORIGINAL_RECORDED_AT)
         .and_then(|value| value.parse::<i64>().ok())
         .map(DateTime::from_timestamp_nanos)
         .unwrap_or(record.recorded_at)

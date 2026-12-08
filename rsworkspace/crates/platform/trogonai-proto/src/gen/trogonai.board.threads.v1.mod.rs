@@ -112,6 +112,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_RENEWED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_RELEASED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_COMPLETED_EVENT_JSON_ANY);
+        reg.register_json_any(super::__TASK_OUTPUT_INTENT_JSON_ANY);
         reg.register_json_any(super::__TASK_FAILED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_BLOCKED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_UNBLOCKED_EVENT_JSON_ANY);
@@ -121,6 +122,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_NEEDS_CHANGED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EXPIRED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EVENT_JSON_ANY);
+        reg.register_json_any(super::__TASK_BATCH_MANIFEST_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -428,6 +430,10 @@ pub use self::__buffa::view::TaskCompletedEventView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskCompletedEventOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::TaskOutputIntentView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskOutputIntentOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::TaskFailedEventView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskFailedEventOwnedView;
@@ -463,5 +469,9 @@ pub use self::__buffa::view::TaskExpiredEventOwnedView;
 pub use self::__buffa::view::TaskEventView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskEventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskBatchManifestView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskBatchManifestOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

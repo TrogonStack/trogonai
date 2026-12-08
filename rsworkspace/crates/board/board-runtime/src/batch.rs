@@ -1,29 +1,30 @@
 use crate::Store;
 use anyhow::{Result, ensure};
-use serde::Serialize;
+use trogon_decider_nats::{StreamStoreError, StreamSubject, append_stream};
+use trogon_decider_runtime::{Event, Headers};
 use trogon_std::{NowV7, UuidV7Generator};
 
-pub(crate) struct Append {
-    subject: String,
+pub(crate) struct SubjectEvent {
     kind: &'static str,
     bytes: Vec<u8>,
 }
-impl Append {
-    pub(crate) fn new(subject: String, kind: &'static str, record: &impl Serialize) -> Result<Self> {
-        Ok(Self {
-            subject,
-            kind,
-            bytes: serde_json::to_vec(record)?,
-        })
-    }
 
-    pub(crate) fn encoded(subject: String, kind: &'static str, bytes: Vec<u8>) -> Self {
-        Self { subject, kind, bytes }
+impl SubjectEvent {
+    pub(crate) fn encoded(kind: &'static str, bytes: Vec<u8>) -> Self {
+        Self { kind, bytes }
     }
 }
 
 impl Store {
-    pub(crate) async fn append_batch_at(&self, head: u64, actor: &str, batch: &[Append]) -> Result<bool> {
+    pub(crate) async fn append_subject_batch_at(
+        &self,
+        head: u64,
+        subject: &str,
+        actor: &str,
+        batch: &[SubjectEvent],
+    ) -> Result<bool> {
+        ensure!(!batch.is_empty(), "empty Board event batch");
+        let subject = StreamSubject::new(subject)?;
         let id = UuidV7Generator.now_v7().to_string();
         let actor = actor.parse::<async_nats::HeaderValue>()?;
         for (i, event) in batch.iter().enumerate() {
@@ -43,7 +44,7 @@ impl Store {
             let ack = self
                 .js
                 .client()
-                .request_with_headers(event.subject.clone(), headers, event.bytes.clone().into())
+                .request_with_headers(subject.clone(), headers, event.bytes.clone().into())
                 .await?;
             if ack.payload.is_empty() && !final_record {
                 continue;
@@ -61,5 +62,29 @@ impl Store {
             );
         }
         Ok(true)
+    }
+
+    pub(crate) async fn append_after_subject_sequence(
+        &self,
+        subject: &str,
+        sequence: u64,
+        actor: &str,
+        events: Vec<SubjectEvent>,
+    ) -> Result<bool> {
+        let headers = Headers::from_entries([("actor", actor)])?;
+        let events = events
+            .into_iter()
+            .map(|event| Event {
+                id: UuidV7Generator.now_v7().into(),
+                r#type: event.kind.into(),
+                content: event.bytes,
+                headers: headers.clone(),
+            })
+            .collect::<Vec<_>>();
+        match append_stream(&self.js, StreamSubject::new(subject)?, Some(sequence), &events).await {
+            Ok(_) => Ok(true),
+            Err(StreamStoreError::WrongExpectedVersion) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
     }
 }

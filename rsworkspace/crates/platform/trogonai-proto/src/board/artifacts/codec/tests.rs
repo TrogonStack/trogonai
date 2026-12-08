@@ -49,6 +49,12 @@ fn event(outcome: ArtifactOutcomeCase) -> v1::ArtifactEvent {
         issue_id: "issue-1".to_owned(),
         actor: "actor".to_owned(),
         receipt: receipt().into(),
+        task_outputs: v1::TaskOutputReceipt {
+            task_id: "task".into(),
+            epoch: 1,
+            numbers: vec![1, 2],
+        }
+        .into(),
         outcome: v1::ArtifactOutcome { outcome: Some(outcome) }.into(),
     }
 }
@@ -197,6 +203,11 @@ fn event_decode_rejects_malformed_payload() {
 fn state() -> state_v1::ArtifactsStateSnapshot {
     state_v1::ArtifactsStateSnapshot {
         last_number: 2,
+        task_outputs: vec![v1::TaskOutputReceipt {
+            task_id: "task".into(),
+            epoch: 1,
+            numbers: vec![1, 2],
+        }],
         order: state_v1::ArtifactOrder { numbers: vec![2, 1] }.into(),
         active: vec![artifact(1), artifact(2)],
         applied: vec![state_v1::AppliedActor {
@@ -305,6 +316,7 @@ fn legacy_event(
         actor: "actor".to_owned(),
         receipt: receipt.into(),
         outcome: v1::ArtifactOutcome { outcome: Some(outcome) }.into(),
+        task_outputs: Default::default(),
     }
 }
 

@@ -416,3 +416,6 @@ async fn task_reactor_recovers_terminal_evidence_after_real_restart_and_never_ap
     assert!(store.get_issue(BOARD, &owner, "1").await?.is_open());
     Ok(())
 }
+
+#[path = "linked_work/outputs_tests.rs"]
+mod outputs_tests;

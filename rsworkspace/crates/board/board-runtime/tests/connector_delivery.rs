@@ -940,6 +940,56 @@ async fn copy_and_subthread_aliases_resolve_to_the_canonical_native_message() ->
 }
 
 #[tokio::test]
+async fn import_and_delivery_commit_only_the_native_thread_subject() -> anyhow::Result<()> {
+    let mut fixture = Fixture::start().await?;
+    let competitor = fixture.native().await?;
+    let stream = fixture.broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
+    let before = stream.get_info().await?.state.last_sequence;
+    let root = fixture.imported().await?;
+    let external = "delivery:destination:copied";
+    let mut refusal = JournalRefusal::start(&fixture).await?;
+    let refused = fixture.attach(&competitor, external, ConnectorTargetKind::Thread).await;
+    refusal.restore().await?;
+    assert!(refused.is_err());
+    assert_eq!(
+        fixture
+            .store
+            .find_connector_root(BOARD, &fixture.connector, external, None)
+            .await?,
+        None
+    );
+
+    fixture.attach(&root, external, ConnectorTargetKind::Thread).await?;
+    let after = stream.get_info().await?.state.last_sequence;
+    let subject = format!("trogonai.board.v1.events.{BOARD}.thread.{root}");
+    assert!(after >= before + 2);
+    for sequence in before + 1..=after {
+        assert_eq!(stream.get_raw_message(sequence).await?.subject.as_str(), subject);
+    }
+
+    fixture.broker = fixture.broker.restart().await;
+    fixture.store = Store::open(fixture.broker.jetstream().await).await?;
+    let retry = fixture
+        .attach(&competitor, external, ConnectorTargetKind::Thread)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        retry.downcast_ref::<ConnectorDeliveryError>(),
+        Some(ConnectorDeliveryError::AlreadySynced)
+    ));
+    for (target, message) in [("delivery:room:root", Some("external/root")), (external, None)] {
+        assert_eq!(
+            fixture
+                .store
+                .find_connector_root(BOARD, &fixture.connector, target, message)
+                .await?,
+            Some((root.clone(), root.clone()))
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn import_and_receipt_share_one_atomic_external_thread_claim() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
     let root = fixture.native().await?;

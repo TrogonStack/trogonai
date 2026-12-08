@@ -41,6 +41,16 @@ impl v1::ThreadEvent {
         self.change.as_option()
     }
 
+    pub fn completed_mut(&mut self) -> Option<&mut v1::TaskCompletedEvent> {
+        let ThreadChangeCase::Task(change) = self.change.as_option_mut()?.change.as_mut()? else {
+            return None;
+        };
+        match change.event.as_option_mut()?.event.as_mut()? {
+            TaskEventCase::Completed(completed) => Some(completed),
+            _ => None,
+        }
+    }
+
     pub fn message(&self) -> Option<&v1::Message> {
         self.message.as_option()
     }

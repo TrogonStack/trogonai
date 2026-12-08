@@ -989,3 +989,192 @@ pub const __ARTIFACT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::t
     from_json: ::buffa::type_registry::any_from_json::<Artifact>,
     is_wkt: false,
 };
+/// Identifies the artifact numbers allocated for one accepted task completion.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TaskOutputReceipt {
+    /// Field 1: `task_id`
+    #[serde(
+        rename = "taskId",
+        alias = "task_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub task_id: ::buffa::alloc::string::String,
+    /// Field 2: `epoch`
+    #[serde(rename = "epoch", with = "::buffa::json_helpers::uint64")]
+    pub epoch: u64,
+    /// Field 3: `numbers`
+    #[serde(
+        rename = "numbers",
+        with = "::buffa::json_helpers::proto_seq",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec"
+    )]
+    pub numbers: ::buffa::alloc::vec::Vec<u64>,
+}
+impl ::core::fmt::Debug for TaskOutputReceipt {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TaskOutputReceipt")
+            .field("task_id", &self.task_id)
+            .field("epoch", &self.epoch)
+            .field("numbers", &self.numbers)
+            .finish()
+    }
+}
+impl TaskOutputReceipt {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.artifacts.v1.TaskOutputReceipt";
+}
+::buffa::impl_default_instance!(TaskOutputReceipt);
+impl ::buffa::MessageName for TaskOutputReceipt {
+    const PACKAGE: &'static str = "trogonai.board.artifacts.v1";
+    const NAME: &'static str = "TaskOutputReceipt";
+    const FULL_NAME: &'static str = "trogonai.board.artifacts.v1.TaskOutputReceipt";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.artifacts.v1.TaskOutputReceipt";
+}
+impl ::buffa::Message for TaskOutputReceipt {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.task_id) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.epoch) as u64;
+        if !self.numbers.is_empty() {
+            let payload: u64 = self
+                .numbers
+                .iter()
+                .map(|&v| ::buffa::types::uint64_encoded_len(v) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.task_id, buf);
+        ::buffa::types::put_uint64_field(2u32, self.epoch, buf);
+        if !self.numbers.is_empty() {
+            let payload: u64 = self
+                .numbers
+                .iter()
+                .map(|&v| ::buffa::types::uint64_encoded_len(v) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(3u32, payload, buf);
+            for &v in &self.numbers {
+                ::buffa::types::encode_uint64(v, buf);
+            }
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.task_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.epoch = ::buffa::types::decode_uint64(buf)?;
+            }
+            3u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let len = ::buffa::encoding::decode_varint(buf)?;
+                    let len = usize::try_from(len)
+                        .map_err(|_| ::buffa::DecodeError::MessageTooLarge)?;
+                    if buf.remaining() < len {
+                        return ::core::result::Result::Err(
+                            ::buffa::DecodeError::UnexpectedEof,
+                        );
+                    }
+                    if buf.chunk().len() >= len {
+                        ::buffa::types::extend_packed_uint64(
+                            &buf.chunk()[..len],
+                            &mut self.numbers,
+                            len,
+                        )?;
+                        buf.advance(len);
+                    } else {
+                        self.numbers.reserve(len);
+                        let mut limited = buf.take(len);
+                        while limited.has_remaining() {
+                            self.numbers
+                                .push(::buffa::types::decode_uint64_packed(&mut limited)?);
+                        }
+                        let leftover = limited.remaining();
+                        if leftover > 0 {
+                            limited.advance(leftover);
+                        }
+                    }
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    self.numbers.push(::buffa::types::decode_uint64(buf)?);
+                } else {
+                    return ::core::result::Result::Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.task_id.clear();
+        self.epoch = 0u64;
+        self.numbers.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TaskOutputReceipt {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TASK_OUTPUT_RECEIPT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.artifacts.v1.TaskOutputReceipt",
+    to_json: ::buffa::type_registry::any_to_json::<TaskOutputReceipt>,
+    from_json: ::buffa::type_registry::any_from_json::<TaskOutputReceipt>,
+    is_wkt: false,
+};

@@ -3,6 +3,7 @@ use std::ops::Deref;
 
 pub mod legacy_json;
 pub mod media;
+pub mod task_outputs;
 
 use crate::issue_form::Upload;
 use media::MediaChange;
@@ -44,7 +45,7 @@ pub enum ArtifactError {
     Applied { number: u64, revision: u64 },
 }
 
-fn validate_content(content: &NewArtifact) -> Result<(), ArtifactError> {
+pub fn validate_content(content: &NewArtifact) -> Result<(), ArtifactError> {
     if content.name.trim().is_empty() || content.name.len() > 1024 {
         return Err(ArtifactError::Invalid("name"));
     }
@@ -257,6 +258,7 @@ impl ArtifactCommand {
 
     fn event(&self, uploads: Vec<Upload>, outcome: ArtifactOutcomeCase) -> ArtifactEvent {
         ArtifactEvent {
+            task_outputs: Default::default(),
             uploads: uploads
                 .into_iter()
                 .map(|upload| v1::Upload {
@@ -277,6 +279,31 @@ impl ArtifactCommand {
             outcome: Self::outcome(outcome).into(),
         }
     }
+}
+
+fn create_artifact(
+    last_number: u64,
+    issue_id: &str,
+    new_id: &str,
+    actor: &str,
+    now_ms: u64,
+    content: &NewArtifact,
+) -> Result<Artifact, ArtifactError> {
+    let number = last_number
+        .checked_add(1)
+        .ok_or(ArtifactError::Invalid("number overflow"))?;
+    Ok(Artifact {
+        media: Vec::new(),
+        id: new_id.into(),
+        number,
+        issue_id: issue_id.into(),
+        revision: 1,
+        creator: actor.into(),
+        updated_by: actor.into(),
+        created_at_ms: now_ms,
+        updated_at_ms: now_ms,
+        content: content.clone().into(),
+    })
 }
 
 impl Decider for ArtifactCommand {
@@ -327,24 +354,14 @@ impl Decider for ArtifactCommand {
                     order_token: Self::State::order_token(&cmd.issue_id, &next),
                 }))
             }
-            ArtifactRequest::Create(content) => {
-                let number = state
-                    .last_number
-                    .checked_add(1)
-                    .ok_or(ArtifactError::Invalid("number overflow"))?;
-                ArtifactOutcomeCase::Saved(Box::new(Artifact {
-                    media: Vec::new(),
-                    id: cmd.new_id.clone(),
-                    number,
-                    issue_id: cmd.issue_id.clone(),
-                    revision: 1,
-                    creator: cmd.actor.clone(),
-                    updated_by: cmd.actor.clone(),
-                    created_at_ms: cmd.now_ms,
-                    updated_at_ms: cmd.now_ms,
-                    content: content.clone().into(),
-                }))
-            }
+            ArtifactRequest::Create(content) => ArtifactOutcomeCase::Saved(Box::new(create_artifact(
+                state.last_number,
+                &cmd.issue_id,
+                &cmd.new_id,
+                &cmd.actor,
+                cmd.now_ms,
+                content,
+            )?)),
             ArtifactRequest::Update { number, expected, .. } | ArtifactRequest::Delete { number, expected } => {
                 let current = state.get(*number)?;
                 if expected.is_some_and(|r| r != current.revision) {
@@ -425,6 +442,9 @@ impl Evolve<ArtifactEvent> for Artifacts {
             ArtifactOutcomeCase::Moved(moved) => {
                 self.set_order(self.moved_order(number, moved.before)?);
             }
+        }
+        if let Some(receipt) = event.task_outputs.as_option() {
+            self.0.task_outputs.push(receipt.clone());
         }
         if let Some(receipt) = event.receipt.as_option() {
             self.record_applied(event.actor.clone(), receipt, number, revision);

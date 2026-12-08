@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, ensure};
-use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
-    board::{BoardAction, ChannelPath, Permission, Principal},
+    board::{ChannelPath, Permission, Principal},
     task::{TaskError, VercelTaskStart},
     thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState, VercelTaskRoot},
 };
+use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider::{EventEncode, EventType};
+use trogon_decider::EventEncode;
+use trogonai_proto::board::threads::v1::TaskBatchManifest;
 use ulid::Ulid;
 
 use super::{PlanNeed, plan::order};
@@ -17,9 +18,13 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     attachments::AttachmentClaims,
-    batch::Append,
+    batch::SubjectEvent,
     board_id,
 };
+
+mod constants;
+mod journal;
+use constants::{ACCEPTED, STAGED_THREAD_EVENT};
 
 pub struct VercelBatchTask {
     pub key: Option<String>,
@@ -56,21 +61,13 @@ fn receipt_subject(board: &str, actor: &str, id: Option<&str>) -> Result<String>
 }
 
 impl Store {
-    async fn read_batch_receipt(&self, subject: &str) -> Result<Option<VercelBatchReceipt>> {
-        match self.stream().get_last_raw_message_by_subject(subject).await {
-            Ok(raw) => Ok(Some(serde_json::from_slice(&raw.payload)?)),
-            Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
     pub async fn vercel_batch_receipt(
         &self,
         board: &str,
         caller: &Caller,
         id: &str,
     ) -> Result<Option<VercelBatchReceipt>> {
-        self.read_batch_receipt(&receipt_subject(board, &caller.actor(), Some(id))?)
+        self.finish_batch(board, &receipt_subject(board, &caller.actor(), Some(id))?)
             .await
     }
 
@@ -80,6 +77,13 @@ impl Store {
         caller: &Caller,
         input: VercelBatch,
     ) -> Result<VercelBatchReceipt> {
+        let subject = self.accept_vercel_batch(board, caller, input).await?;
+        self.finish_batch(board, &subject)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("accepted task batch is missing"))
+    }
+
+    async fn accept_vercel_batch(&self, board: &str, caller: &Caller, input: VercelBatch) -> Result<String> {
         let actor = caller.actor();
         let subject = receipt_subject(board, &actor, input.id.as_deref())?;
         ensure!(
@@ -98,10 +102,10 @@ impl Store {
         order(input.tasks.iter().map(|task| task.needs.as_slice()), &keys)
             .map_err(|_| TaskError::InvalidDependencies)?;
 
-        let receipt = VercelBatchReceipt {
-            channel: input.channel.clone(),
+        let manifest = TaskBatchManifest {
+            channel: input.channel.as_str().to_owned(),
             request: input.request,
-            threads: input
+            thread_ids: input
                 .tasks
                 .iter()
                 .map(|_| format!("thr-{}", Ulid::new().to_string().to_lowercase()))
@@ -109,9 +113,9 @@ impl Store {
         };
         for _ in 0..10 {
             let head = self.stream.get_info().await?.state.last_sequence;
-            if let Some(existing) = self.read_batch_receipt(&subject).await? {
-                ensure!(existing.request == receipt.request, ThreadError::KeyConflict);
-                return Ok(existing);
+            if let Some(existing) = self.batch_decision(&subject).await? {
+                ensure!(existing.manifest.request == manifest.request, ThreadError::KeyConflict);
+                return Ok(subject);
             }
             let state = self.board_state(board).await?;
             let rights = state.resolve(&caller.access, &input.channel).permissions;
@@ -145,23 +149,14 @@ impl Store {
             }
 
             let mut batch = Vec::new();
-            if !state.channels().contains(&input.channel) {
-                let event = state.decide(&BoardAction::CreateChannel {
-                    path: input.channel.clone(),
-                })?;
-                batch.push(Append::encoded(
-                    format!("trogonai.board.v1.events.{board}.board.{board}"),
-                    event.event_type()?,
-                    event.encode()?,
-                ));
-            }
-            for (task, thread) in input.tasks.iter().zip(&receipt.threads) {
+            // Listing follows creation order, so the threads are staged in the order the caller gave.
+            for (task, thread) in input.tasks.iter().zip(&manifest.thread_ids) {
                 let needs: BTreeSet<_> = task
                     .needs
                     .iter()
                     .map(|need| match need {
                         PlanNeed::ThreadId(id) => id.clone(),
-                        PlanNeed::Key(key) => receipt.threads[keys[key.as_str()]].clone(),
+                        PlanNeed::Key(key) => manifest.thread_ids[keys[key.as_str()]].clone(),
                     })
                     .collect();
                 let satisfied = needs
@@ -201,21 +196,17 @@ impl Store {
                     },
                 };
                 for event in ThreadState::default().decide(&command)? {
-                    batch.push(Append::encoded(
-                        format!("trogonai.board.v1.events.{board}.thread.{thread}"),
-                        event.event_type()?,
-                        event.encode()?,
-                    ));
+                    batch.push(SubjectEvent::encoded(STAGED_THREAD_EVENT, EventEncode::encode(&event)?));
                 }
             }
-            batch.push(Append::new(subject.clone(), "task.batch_created", &receipt)?);
-            match self.append_batch_at(head, &actor, &batch).await {
-                Ok(true) => return Ok(receipt),
+            batch.push(SubjectEvent::encoded(ACCEPTED, manifest.encode_to_vec()));
+            match self.append_subject_batch_at(head, &subject, &actor, &batch).await {
+                Ok(true) => return Ok(subject),
                 Ok(false) => continue,
                 Err(error) => {
-                    if let Some(existing) = self.read_batch_receipt(&subject).await? {
-                        ensure!(existing.request == receipt.request, ThreadError::KeyConflict);
-                        return Ok(existing);
+                    if let Some(existing) = self.batch_decision(&subject).await? {
+                        ensure!(existing.manifest.request == manifest.request, ThreadError::KeyConflict);
+                        return Ok(subject);
                     }
                     return Err(error);
                 }

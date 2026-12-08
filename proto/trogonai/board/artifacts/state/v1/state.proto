@@ -10,6 +10,7 @@ message ArtifactsStateSnapshot {
   ArtifactOrder order = 2;
   repeated trogonai.board.artifacts.v1.Artifact active = 3;
   repeated AppliedActor applied = 4;
+  repeated trogonai.board.artifacts.v1.TaskOutputReceipt task_outputs = 5;
 }
 
 // ArtifactOrder preserves whether custom ordering has been established.

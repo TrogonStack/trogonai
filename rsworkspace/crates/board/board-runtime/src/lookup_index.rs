@@ -1,4 +1,5 @@
 pub(crate) mod attachments;
+pub(crate) mod connector_locations;
 
 use crate::{Store, board_id, thread_id};
 use anyhow::{Context, Result, ensure};
@@ -246,7 +247,13 @@ impl Lookups {
     }
 
     pub(crate) async fn thread_event(&self, board: &str, seq: u64) -> Result<ThreadEvent> {
-        let record = self.store.stream().get_raw_message(seq).await?;
+        self.store.thread_event(board, seq).await
+    }
+}
+
+impl Store {
+    async fn thread_event(&self, board: &str, seq: u64) -> Result<ThreadEvent> {
+        let record = self.stream().get_raw_message(seq).await?;
         let header = record
             .headers
             .get(TROGON_EVENT_TYPE)

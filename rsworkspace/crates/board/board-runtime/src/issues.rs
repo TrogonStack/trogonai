@@ -1272,17 +1272,6 @@ impl Store {
     }
 }
 
-pub(super) async fn last<T: serde::de::DeserializeOwned>(
-    stream: &async_nats::jetstream::stream::Stream,
-    subject: String,
-) -> Result<Option<T>> {
-    match stream.get_last_raw_message_by_subject(&subject).await {
-        Ok(msg) => Ok(Some(serde_json::from_slice(&msg.payload)?)),
-        Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-
 pub(super) async fn last_proto<T: buffa::Message + Default>(
     stream: &async_nats::jetstream::stream::Stream,
     subject: String,
@@ -1404,16 +1393,16 @@ impl Store {
         let route = transfers::binding(&self.stream, board, id).await?;
         let home = route.as_ref().map_or(board, |t| t.home.as_str());
         let destination = route.as_ref().map(|t| t.receipt.destination.board.as_str());
-        if deletion::deleted(&self.stream, home, id).await? {
+        if Box::pin(self.deletions.deleted(home, id)).await? {
             return Ok(None);
         }
-        if home != board && deletion::deleted(&self.stream, board, id).await? {
+        if home != board && Box::pin(self.deletions.deleted(board, id)).await? {
             return Ok(None);
         }
         if let Some(destination) = destination
             && destination != home
             && destination != board
-            && deletion::deleted(&self.stream, destination, id).await?
+            && Box::pin(self.deletions.deleted(destination, id)).await?
         {
             return Ok(None);
         }

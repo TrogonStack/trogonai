@@ -20,6 +20,11 @@ pub struct ArtifactsStateSnapshotView<'a> {
         'a,
         super::super::__buffa::view::AppliedActorView<'a>,
     >,
+    /// Field 5: `task_outputs`
+    pub task_outputs: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::v1::__buffa::view::TaskOutputReceiptView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -132,6 +137,26 @@ impl<'a> ::buffa::MessageView<'a> for ArtifactsStateSnapshotView<'a> {
                         )?,
                     );
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::v1::__buffa::view::TaskOutputReceiptView,
+                    >(),
+                )?;
+                view.task_outputs
+                    .push(
+                        <super::super::super::super::v1::__buffa::view::TaskOutputReceiptView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -178,6 +203,11 @@ impl<'a> ::buffa::MessageView<'a> for ArtifactsStateSnapshotView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            task_outputs: self
+                .task_outputs
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             ..::core::default::Default::default()
         })
     }
@@ -206,6 +236,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ArtifactsStateSnapshotView<'a> {
                     + inner_size as u64;
         }
         for v in &self.applied {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.task_outputs {
             let __slot = __cache.reserve();
             let inner_size = v.compute_size(__cache);
             __cache.set(__slot, inner_size);
@@ -248,6 +286,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ArtifactsStateSnapshotView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        for v in &self.task_outputs {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -285,6 +331,9 @@ impl<'__a> ::serde::Serialize for ArtifactsStateSnapshotView<'__a> {
         }
         if !self.applied.is_empty() {
             __map.serialize_entry("applied", &*self.applied)?;
+        }
+        if !self.task_outputs.is_empty() {
+            __map.serialize_entry("taskOutputs", &*self.task_outputs)?;
         }
         __map.end()
     }
@@ -409,6 +458,16 @@ impl ArtifactsStateSnapshotOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::AppliedActorView<'_>> {
         &self.0.reborrow().applied
+    }
+    /// Field 5: `task_outputs`
+    #[must_use]
+    pub fn task_outputs(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::v1::__buffa::view::TaskOutputReceiptView<'_>,
+    > {
+        &self.0.reborrow().task_outputs
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ArtifactsStateSnapshotView<'static>>>

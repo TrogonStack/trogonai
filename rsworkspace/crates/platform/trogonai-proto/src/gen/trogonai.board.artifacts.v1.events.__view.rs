@@ -18,6 +18,10 @@ pub struct ArtifactEventView<'a> {
     pub outcome: ::buffa::MessageFieldView<
         super::super::__buffa::view::ArtifactOutcomeView<'a>,
     >,
+    /// Field 6: `task_outputs`
+    pub task_outputs: ::buffa::MessageFieldView<
+        super::super::__buffa::view::TaskOutputReceiptView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -135,6 +139,27 @@ impl<'a> ::buffa::MessageView<'a> for ArtifactEventView<'a> {
                     }
                 }
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.task_outputs.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.task_outputs = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::TaskOutputReceiptView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -198,6 +223,15 @@ impl<'a> ::buffa::MessageView<'a> for ArtifactEventView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            task_outputs: match self.task_outputs.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::TaskOutputReceipt,
+                        ::buffa::Inline<super::super::TaskOutputReceipt>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -229,6 +263,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ArtifactEventView<'a> {
         if self.outcome.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.outcome.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.task_outputs.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.task_outputs.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -270,6 +312,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ArtifactEventView<'a> {
             );
             self.outcome.write_to(__cache, buf);
         }
+        if self.task_outputs.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.task_outputs.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -307,6 +357,11 @@ impl<'__a> ::serde::Serialize for ArtifactEventView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.outcome.as_option() {
                 __map.serialize_entry("outcome", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.task_outputs.as_option() {
+                __map.serialize_entry("taskOutputs", __v)?;
             }
         }
         __map.end()
@@ -434,6 +489,15 @@ impl ArtifactEventOwnedView {
         super::super::__buffa::view::ArtifactOutcomeView<'_>,
     > {
         &self.0.reborrow().outcome
+    }
+    /// Field 6: `task_outputs`
+    #[must_use]
+    pub fn task_outputs(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::TaskOutputReceiptView<'_>,
+    > {
+        &self.0.reborrow().task_outputs
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ArtifactEventView<'static>>>

@@ -19,7 +19,7 @@ use trogonai_proto::board::threads::{
 use crate::{
     Family, Store,
     access::{AccessError, Caller},
-    batch::Append,
+    batch::SubjectEvent,
     connector_authorization::owner,
 };
 
@@ -244,8 +244,6 @@ fn delivery(caller: &Caller, input: ConnectorReceiptInput) -> Result<(String, Co
         delivery_from(owner(caller)?.clone(), target.try_into()?, action)?,
     ))
 }
-
-pub(crate) use crate::connector_claims::ConnectorLocation;
 
 impl Store {
     pub async fn connector_retained_delivery(
@@ -668,68 +666,17 @@ impl Store {
                 .subject_resolver()
                 .resolve_subject_state(&self.stream, &root)
                 .await?;
+            Box::pin(self.validate_connector_locations(board, caller, &key, &events)).await?;
             let mut batch = Vec::new();
-            match delivery.action() {
-                Some(ConnectorDeliveryActionCase::Thread(thread))
-                    if thread.target_kind.as_known() == Some(ConnectorTargetKind::Thread) =>
-                {
-                    self.claim_for_delivery(
-                        board,
-                        caller,
-                        ConnectorLocation {
-                            key: &key,
-                            thread: delivery.target(),
-                            external_message: None,
-                            root: &root,
-                            message: None,
-                        },
-                        &mut batch,
-                    )
-                    .await?
-                }
-                Some(ConnectorDeliveryActionCase::Message(delivered)) => {
-                    let Some(external) = delivered.external.as_option() else {
-                        continue;
-                    };
-                    self.claim_for_delivery(
-                        board,
-                        caller,
-                        ConnectorLocation {
-                            key: &key,
-                            thread: external.thread(),
-                            external_message: None,
-                            root: &root,
-                            message: None,
-                        },
-                        &mut batch,
-                    )
-                    .await?;
-                    self.claim_for_delivery(
-                        board,
-                        caller,
-                        ConnectorLocation {
-                            key: &key,
-                            thread: external.thread(),
-                            external_message: Some(external.message()),
-                            root: &root,
-                            message: Some(&id),
-                        },
-                        &mut batch,
-                    )
-                    .await?;
-                }
-                _ => {}
-            }
             for event in events {
-                batch.push(Append::encoded(
-                    physical.subject.as_str().into(),
-                    event.event_type()?,
-                    event.encode()?,
-                ));
+                batch.push(SubjectEvent::encoded(event.event_type()?, event.encode()?));
             }
-            self.authorize_connector(board, caller, &view.channel, delivery.key())
+            self.authorize_connector(board, caller, &view.channel, key.as_str())
                 .await?;
-            if self.append_batch_at(head, &caller.actor(), &batch).await? {
+            if self
+                .append_subject_batch_at(head, physical.subject.as_str(), &caller.actor(), &batch)
+                .await?
+            {
                 return Ok(ConnectorReceiptOutcome { attached });
             }
         }

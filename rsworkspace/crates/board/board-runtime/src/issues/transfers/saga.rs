@@ -223,8 +223,7 @@ async fn append_arrival(
     let mut batch = Vec::with_capacity(suggestions.len() + 1);
     for suggestion in &suggestions {
         let event = TransferEvent::Suggestion(Box::new(suggestion.clone()));
-        batch.push(Append::encoded(
-            subject.clone(),
+        batch.push(SubjectEvent::encoded(
             event.kind(),
             EventEncode::encode(&event.ledger_event())?,
         ));
@@ -233,12 +232,11 @@ async fn append_arrival(
         transfer: arrival.transfer.clone(),
         issue: arrival.issue.clone(),
     };
-    batch.push(Append::encoded(
-        subject,
+    batch.push(SubjectEvent::encoded(
         event.kind(),
         EventEncode::encode(&event.ledger_event())?,
     ));
-    destination.append_batch_at(head, actor, &batch).await
+    destination.append_subject_batch_at(head, &subject, actor, &batch).await
 }
 
 async fn ensure_destination_channel(target: &Store, board: &str, channel: &ChannelPath, actor: &str) -> Result<()> {
