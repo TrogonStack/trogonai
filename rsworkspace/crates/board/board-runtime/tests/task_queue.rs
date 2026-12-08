@@ -344,7 +344,12 @@ async fn concurrent_dependency_commands_cannot_create_a_cycle() {
     store.thread(BOARD, &create(REVIEW)).await.unwrap();
     let a = set_needs(WORK, REVIEW);
     let b = set_needs(REVIEW, WORK);
-    let (first, second) = tokio::join!(store.thread(BOARD, &a), store.thread(BOARD, &b));
+    let barrier = tokio::sync::Barrier::new(2);
+    let apply = async |cmd: &ThreadCommand| {
+        barrier.wait().await;
+        store.thread(BOARD, cmd).await
+    };
+    let (first, second) = tokio::join!(apply(&a), apply(&b));
     assert_ne!(first.is_ok(), second.is_ok());
     let work_state = store.thread_state(BOARD, WORK).await.unwrap();
     let review_state = store.thread_state(BOARD, REVIEW).await.unwrap();
@@ -614,4 +619,46 @@ async fn imports_legacy_claim_slots_and_requires_a_receipt_for_a_winner() {
     let (_, won) = queue.claim_next(BOARD, &req).await.unwrap().unwrap();
     assert_eq!(won.task().unwrap().attempts(), 1);
     assert!(bucket.get(&key).await.unwrap().is_none());
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn tick_finishes_graph_proposals_interrupted_before_or_after_the_thread_effect() {
+    for point in [
+        board_runtime::tasks::ClaimInterruption::AfterProposal,
+        board_runtime::tasks::ClaimInterruption::AfterGraphThreadAppend,
+    ] {
+        let server = common::Server::start().await;
+        let store = Store::open(server.jetstream().await).await.unwrap();
+        store
+            .board(&BoardCommand {
+                board_id: BOARD.into(),
+                action: BoardAction::Create { name: "recover".into() },
+            })
+            .await
+            .unwrap();
+        store.thread(BOARD, &create(WORK)).await.unwrap();
+        store.thread(BOARD, &create(REVIEW)).await.unwrap();
+        let mut before = TaskQueue::open(&store).await.unwrap();
+        before.interrupt_claim_at(point);
+        let edit = set_needs(WORK, REVIEW);
+        assert!(
+            before
+                .interruptible_graph_command(BOARD, &edit)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("interrupted after graph")
+        );
+        let recovered = TaskQueue::open(&store).await.unwrap();
+        recovered.tick(BOARD).await.unwrap();
+        let state = store.thread_state(BOARD, WORK).await.unwrap();
+        assert_eq!(state.task().unwrap().needs(), &[REVIEW]);
+        let revision = state.root().unwrap().revision;
+        recovered.tick(BOARD).await.unwrap();
+        assert_eq!(
+            store.thread_state(BOARD, WORK).await.unwrap().root().unwrap().revision,
+            revision
+        );
+    }
 }

@@ -23,7 +23,7 @@ pub(super) fn claim_id(req: &ClaimNext) -> Result<String> {
         hash.update(u32::try_from(part.len())?.to_be_bytes());
         hash.update(part.as_bytes());
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex::encode(hash.finalize()))
 }
 
 fn opening(req: &ClaimNext) -> v1::ClaimOpened {

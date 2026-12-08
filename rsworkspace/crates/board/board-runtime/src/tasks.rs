@@ -3,28 +3,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::{kv, stream::RawMessageErrorKind};
+use async_nats::jetstream::kv;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{AccessContext, ChannelPath},
-    task::{TaskCommand, VercelTaskCommand, VercelTaskStart},
+    task::TaskCommand,
     task_claim::TaskClaimState,
     thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::time::Instant;
-use trogon_decider::{EventData, EventDecode, Events, Evolve};
-use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, ensure_bucket, subject_current_position};
-use trogon_decider_runtime::{ExecutionResult, StreamPosition};
+use trogon_decider::{EventData, EventDecode, Evolve};
+use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, ensure_bucket};
+use trogon_decider_runtime::StreamPosition;
 
 use trogonai_proto::board::tasks::v1::ClaimPinned;
 
 use crate::{Store, board_id, thread_id};
 
 mod claims;
+mod constants;
 pub use claims::LegacyClaimCorrupt;
+mod graph;
 mod index;
+mod legacy_graph;
 mod plan;
 mod projection;
 mod vercel_batch;
@@ -67,6 +70,8 @@ struct GraphIntent {
 pub enum ClaimInterruption {
     AfterPin,
     AfterThreadAppend,
+    AfterProposal,
+    AfterGraphThreadAppend,
 }
 
 pub struct TaskQueue<'a> {
@@ -136,6 +141,7 @@ impl<'a> TaskQueue<'a> {
     pub async fn tick(&self, board: &str) -> Result<()> {
         self.store.reconcile_issue_deletions(board).await?;
         self.recover_vercel_batches(board).await?;
+        self.recover_graph(board).await?;
         self.tick_rows(board).await
     }
 
@@ -173,172 +179,6 @@ impl<'a> TaskQueue<'a> {
         Ok(StreamSubject::new(format!(
             "trogonai.board.v1.events.{board}.thread.{thread}"
         ))?)
-    }
-
-    // Helpers can finish a peer's accepted graph change after its process exits.
-    pub(crate) async fn graph_command(
-        &self,
-        board: &str,
-        cmd: &ThreadCommand,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
-        let subject = self.subject(board, &cmd.thread_id).await?;
-        let key = format!("graph.{board}");
-        loop {
-            let (rev, stored) = load::<Option<GraphIntent>>(&self.needs, &key).await?;
-            if let Some(intent) = stored.flatten() {
-                match self.finish_graph(board, &key, rev, &intent).await {
-                    Ok(_) => {}
-                    Err(error) => {
-                        // A peer's obsolete intent can be cleared once its fenced append is impossible.
-                        let (latest, _) = load::<Option<GraphIntent>>(&self.needs, &key).await?;
-                        if rev == latest {
-                            return Err(error);
-                        }
-                    }
-                }
-                continue;
-            }
-            self.project_rows(board).await?;
-            let mut command = cmd.clone();
-            let vercel = matches!(
-                &command.action,
-                ThreadAction::VercelTask { .. } | ThreadAction::StartVercelTask { .. }
-            );
-            let needs = match &mut command.action {
-                ThreadAction::CreateTask { needs, .. } => needs,
-                ThreadAction::Task {
-                    command: TaskCommand::SetNeeds { needs, completed },
-                    ..
-                }
-                | ThreadAction::VercelTask {
-                    command: VercelTaskCommand::SetNeeds { needs, completed },
-                    ..
-                }
-                | ThreadAction::StartVercelTask {
-                    start: VercelTaskStart { needs, completed, .. },
-                    ..
-                } => {
-                    completed.clear();
-                    for id in needs.iter() {
-                        if self.completed_row(board, id).await? {
-                            completed.insert(id.clone());
-                        }
-                    }
-                    needs
-                }
-                _ => anyhow::bail!("expected dependency graph command"),
-            };
-            for id in needs.iter() {
-                thread_id(id)?;
-            }
-            let needs = needs.clone();
-            let expected = subject_current_position(self.store.stream(), &subject).await?;
-            if command.idempotency_key.is_none() {
-                command.idempotency_key = Some(format!("board.graph.{rev}"));
-            }
-            let state = self.store.thread_state(board, &command.thread_id).await?;
-            // Preserve the original receipt even when the graph later changed.
-            if state.decide(&command)?.is_empty() {
-                return Err(ThreadError::NoChange.into());
-            }
-            self.check_needs_rows(board, &command.thread_id, &needs, vercel).await?;
-            let intent = GraphIntent { command, expected };
-            match self.needs.update(&key, serde_json::to_vec(&intent)?.into(), rev).await {
-                Ok(locked) => return self.finish_graph(board, &key, locked, &intent).await,
-                Err(err) if err.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
-                Err(err) => return Err(err.into()),
-            }
-        }
-    }
-
-    async fn finish_graph(
-        &self,
-        board: &str,
-        key: &str,
-        revision: u64,
-        intent: &GraphIntent,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
-        let result = match self.store.append_thread(board, &intent.command, intent.expected).await {
-            Ok(value) => Ok(value),
-            Err(error) => {
-                let subject = self.subject(board, &intent.command.thread_id).await?;
-                let position = subject_current_position(self.store.stream(), &subject).await?;
-                if position == intent.expected {
-                    return Err(error);
-                }
-                // The guarded append may already have succeeded before its acknowledgement arrived.
-                self.recovered_graph_result(board, intent).await?.ok_or(error)
-            }
-        };
-        save(&self.needs, key, revision, &Option::<GraphIntent>::None).await?;
-        result
-    }
-
-    async fn recovered_graph_result(
-        &self,
-        board: &str,
-        intent: &GraphIntent,
-    ) -> Result<Option<ExecutionResult<ThreadState, ThreadEvent>>> {
-        let subject = self.subject(board, &intent.command.thread_id).await?;
-        let Some(last) = subject_current_position(self.store.stream(), &subject).await? else {
-            return Ok(None);
-        };
-        let mut from = 1;
-        let mut state = ThreadState::default();
-        let mut batch = Vec::new();
-        let expected = intent.expected.map_or(0, |p| p.as_u64());
-        loop {
-            if from > last.as_u64() {
-                return Ok(None);
-            }
-            let raw = match self
-                .store
-                .stream()
-                .raw_message_builder()
-                .sequence(from)
-                .next_by_subject(subject.as_str())
-                .send()
-                .await
-            {
-                Ok(raw) => raw,
-                Err(err) if err.kind() == RawMessageErrorKind::NoMessageFound => return Ok(None),
-                Err(err) => return Err(err.into()),
-            };
-            let kind = raw
-                .headers
-                .get(TROGON_EVENT_TYPE)
-                .context("missing graph event type")?
-                .as_str();
-            if crate::issues::deletion::is_issue_fence(kind) {
-                from = raw
-                    .sequence
-                    .checked_add(1)
-                    .context("exhausted transfer fence sequence")?;
-                continue;
-            }
-            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("unknown graph event")?;
-            state = state.evolve(&event)?;
-            if raw.sequence > expected {
-                let found = event.actor == intent.command.actor
-                    && event
-                        .receipt()
-                        .is_some_and(|r| Some(&r.key) == intent.command.idempotency_key.as_ref());
-                batch.push(event);
-                if found {
-                    return Ok(Some(ExecutionResult {
-                        stream_position: StreamPosition::try_new(raw.sequence)?,
-                        events: Events::from_vec(batch).context("missing graph command events")?,
-                        state,
-                    }));
-                }
-                if batch.last().is_some_and(|e| e.receipt().is_some()) {
-                    return Ok(None);
-                }
-            }
-            from = raw.sequence.checked_add(1).context("exhausted stream sequence")?;
-        }
     }
 
     /// Caller authenticates the actor and authorizes read and post in the requested channel.

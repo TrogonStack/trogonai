@@ -1,0 +1,223 @@
+use super::{GraphIntent, TaskQueue};
+use crate::{Family, thread_revision::is_revision_conflict};
+use anyhow::{Context, Result, ensure};
+use board_domain::{
+    task::{TaskCommand, TaskError, VercelTaskCommand},
+    task_graph::{GraphError, TaskGraph, TaskGraphCommand},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
+};
+use std::collections::BTreeSet;
+use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult, Headers, StreamPosition};
+use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_graph_event::Event};
+
+type ThreadResult = ExecutionResult<ThreadState, ThreadEvent>;
+
+impl TaskQueue<'_> {
+    async fn record_graph(&self, board: &str, event: impl Into<Event>) -> Result<()> {
+        let adapter = self.store.aggregate(board, Family::TaskGraph)?;
+        let snapshots = self.store.family_snapshot(board, Family::TaskGraph);
+        let command = TaskGraphCommand(event.into());
+        match snapshots
+            .command(&adapter, &command)
+            .with_conflict_retry(ConflictRetryLimit::try_new(super::constants::GRAPH_RETRIES)?)
+            .with_headers(Headers::from_entries([("board", board)])?)
+            .execute()
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                let error = anyhow::Error::from(error);
+                if error
+                    .chain()
+                    .any(|c| c.downcast_ref::<GraphError>() == Some(&GraphError::AlreadyApplied))
+                {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    pub(super) async fn recover_graph(&self, board: &str) -> Result<()> {
+        self.drain_legacy_graph(board).await?;
+        let state = self
+            .store
+            .state::<TaskGraph, v1::TaskGraphEvent>(board, Family::TaskGraph, "graph")
+            .await?;
+        for p in &state.0.pending {
+            self.finish_proposal(board, p).await?;
+        }
+        Ok(())
+    }
+
+    async fn finish_proposal(&self, board: &str, p: &v1::TaskNeedsProposed) -> Result<Option<ThreadResult>> {
+        let command: ThreadCommand = serde_json::from_slice(&p.frozen_command)?;
+        let expected = Some(StreamPosition::try_new(p.expected_position)?);
+        let intent = GraphIntent { command, expected };
+        let mut result = self.recovered_graph_result(board, &intent).await?;
+        let mut reason = "revision_conflict";
+        if result.is_none() {
+            let seen = self.store.observe_thread(board, &p.task).await?;
+            if seen.position == expected {
+                match seen.state.decide(&intent.command) {
+                    Ok(events) if !events.is_empty() => {
+                        match self.store.append_thread(board, &intent.command, expected).await {
+                            Ok(value) => result = Some(value),
+                            Err(error) if is_revision_conflict(&error) => (),
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    _ => {
+                        let close = ThreadCommand {
+                            idempotency_key: Some(format!("board.graph.close.{}", p.proposal)),
+                            action: ThreadAction::CloseGraphEffect {
+                                proposal: p.proposal.clone(),
+                            },
+                            ..intent.command.clone()
+                        };
+                        if let Err(error) = self.store.append_thread(board, &close, expected).await
+                            && !is_revision_conflict(&error)
+                        {
+                            return Err(error);
+                        }
+                        reason = "rejected";
+                    }
+                }
+            }
+            if result.is_none() {
+                result = self.recovered_graph_result(board, &intent).await?;
+            }
+        }
+        #[cfg(feature = "test-support")]
+        ensure!(
+            result.is_none() || self.interrupt_at != Some(super::ClaimInterruption::AfterGraphThreadAppend),
+            "interrupted after graph thread append"
+        );
+        if let Some(applied) = &result {
+            self.record_graph(
+                board,
+                v1::TaskNeedsCommitted {
+                    proposal: p.proposal.clone(),
+                    thread_position: applied.stream_position.as_u64(),
+                },
+            )
+            .await?;
+        } else {
+            ensure!(
+                self.store.observe_thread(board, &p.task).await?.position != expected,
+                "graph effect remains pending"
+            );
+            self.record_graph(
+                board,
+                v1::TaskNeedsAbandoned {
+                    proposal: p.proposal.clone(),
+                    reason: reason.into(),
+                },
+            )
+            .await?;
+        }
+        Ok(result)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn interruptible_graph_command(&self, board: &str, cmd: &ThreadCommand) -> Result<ThreadResult> {
+        self.graph_command(board, cmd).await
+    }
+
+    pub(crate) async fn graph_command(&self, board: &str, input: &ThreadCommand) -> Result<ThreadResult> {
+        self.drain_legacy_graph(board).await?;
+        let mut command = input.clone();
+        let key = command
+            .idempotency_key
+            .get_or_insert_with(|| format!("board.graph.{}", ulid::Ulid::new()))
+            .clone();
+        for _ in 0..super::constants::GRAPH_RETRIES {
+            self.project_rows(board).await?;
+            let seen = self.store.observe_thread(board, &command.thread_id).await?;
+            let vercel = matches!(
+                command.action,
+                ThreadAction::VercelTask { .. } | ThreadAction::StartVercelTask { .. }
+            );
+            let (needs, now_ms, edit) = match &mut command.action {
+                ThreadAction::CreateTask { needs, .. } => (needs.clone(), 0, false),
+                ThreadAction::StartVercelTask { start, .. } => {
+                    start.completed = self.satisfied(board, &start.needs).await?;
+                    (start.needs.clone(), 0, false)
+                }
+                ThreadAction::Task {
+                    command: TaskCommand::SetNeeds { needs, completed },
+                    now_ms,
+                }
+                | ThreadAction::VercelTask {
+                    command: VercelTaskCommand::SetNeeds { needs, completed },
+                    now_ms,
+                } => {
+                    *completed = self.satisfied(board, needs).await?;
+                    (needs.clone(), *now_ms, true)
+                }
+                _ => anyhow::bail!("expected dependency graph command"),
+            };
+            ensure!(!seen.state.decide(&command)?.is_empty(), ThreadError::NoChange);
+            self.check_needs_rows(board, &command.thread_id, &needs, vercel).await?;
+            if !edit {
+                return self.store.append_thread(board, &command, seen.position).await;
+            }
+            let proposal = v1::TaskNeedsProposed {
+                proposal: ulid::Ulid::new().to_string(),
+                task: command.thread_id.clone(),
+                needs: needs.into_iter().collect(),
+                actor: command.actor.clone(),
+                key: key.clone(),
+                expected_position: seen.position.context("missing task position")?.as_u64(),
+                now_ms,
+                frozen_command: serde_json::to_vec(&command)?.into(),
+            };
+            match self.record_graph(board, proposal.clone()).await {
+                Ok(()) => {
+                    #[cfg(feature = "test-support")]
+                    ensure!(
+                        self.interrupt_at != Some(super::ClaimInterruption::AfterProposal),
+                        "interrupted after graph proposal"
+                    );
+                    if let Some(result) = self.finish_proposal(board, &proposal).await? {
+                        return Ok(result);
+                    }
+                }
+                Err(error) => match error.chain().find_map(|c| c.downcast_ref::<GraphError>()) {
+                    Some(GraphError::NotIndexed(ids)) => {
+                        for id in ids {
+                            let source = self.store.observe_thread(board, id).await?;
+                            let task = source.state.task().ok_or(TaskError::InvalidDependencies)?;
+                            let register = v1::TaskRegistered {
+                                task: id.clone(),
+                                needs: task.needs().to_vec(),
+                                thread_position: source.position.context("missing task position")?.as_u64(),
+                            };
+                            if let Err(error) = self.record_graph(board, register).await
+                                && !is_revision_conflict(&error)
+                            {
+                                return Err(error);
+                            }
+                        }
+                    }
+                    Some(GraphError::Pending) => self.recover_graph(board).await?,
+                    Some(GraphError::Cycle) => return Err(TaskError::InvalidDependencies.into()),
+                    _ if is_revision_conflict(&error) => continue,
+                    _ => return Err(error),
+                },
+            }
+        }
+        anyhow::bail!("dependency proposal conflict retry limit exceeded")
+    }
+
+    async fn satisfied(&self, board: &str, needs: &BTreeSet<String>) -> Result<BTreeSet<String>> {
+        let mut satisfied = BTreeSet::new();
+        for need in needs {
+            if self.completed_row(board, need).await? {
+                satisfied.insert(need.clone());
+            }
+        }
+        Ok(satisfied)
+    }
+}
