@@ -12,9 +12,11 @@ use trogon_decider_runtime::{
 };
 use trogonai_proto::board::views::{ViewCatalogEventCase, ViewCatalogStateSnapshotPayloadError, state_v1, v1};
 
-/// Most views one catalog holds.
-pub const VIEW_LIMIT: usize = 64;
-const NAME_LIMIT: usize = 160;
+pub use constants::VIEW_LIMIT;
+
+use constants::NAME_LIMIT;
+
+mod constants;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ViewCatalogError {

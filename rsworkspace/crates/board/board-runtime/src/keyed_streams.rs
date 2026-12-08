@@ -2,6 +2,7 @@
 //! request bindings, subscriptions and view catalogs. Each command touches exactly one subject and
 //! guards on that subject's expected version. State is rebuilt from the subject's own events.
 
+use crate::constants::KEYED_STREAM_KEY_LIMIT;
 use anyhow::{Result, bail};
 use async_nats::jetstream::{self, kv};
 use trogon_decider::Evolve;
@@ -11,12 +12,9 @@ use trogon_decider_nats::{
 };
 use trogon_decider_runtime::{EventDecode, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
 
-/// Longest aggregate key, in bytes.
-const KEY_LIMIT: usize = 256;
-
 /// True for one or more dot-separated subject tokens of URL-safe characters.
 fn valid_key(key: &str) -> bool {
-    key.len() <= KEY_LIMIT
+    key.len() <= KEYED_STREAM_KEY_LIMIT
         && key.split('.').all(|token| {
             !token.is_empty()
                 && token

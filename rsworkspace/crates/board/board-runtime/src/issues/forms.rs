@@ -24,8 +24,6 @@ use trogon_decider::Decider;
 use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
 use trogonai_proto::board::forms::v1;
 
-/// Retired KV bucket that held forms before the form stream. Read only for one-time backfill.
-
 /// Legacy KV record shape, decoded only to import it into the form stream.
 #[derive(Deserialize)]
 struct LegacyHead {

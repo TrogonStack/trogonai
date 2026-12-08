@@ -15,3 +15,5 @@ pub(crate) const LEGACY_FORMS_BUCKET: &str = "board-issue-forms";
 pub(crate) const LEGACY_SUBSCRIPTIONS_BUCKET: &str = "board-subscriptions";
 pub(crate) const LEGACY_REQUESTS_BUCKET: &str = "board-requests";
 pub(crate) const LEGACY_VIEWS_BUCKET: &str = "board-issue-views";
+/// Longest keyed stream aggregate key, in bytes.
+pub(crate) const KEYED_STREAM_KEY_LIMIT: usize = 256;

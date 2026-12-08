@@ -12,9 +12,9 @@ use trogon_decider_runtime::{
 };
 use trogonai_proto::board::forms::{IssueFormEventCase, IssueFormStateSnapshotPayloadError, state_v1, v1};
 
-/// Decide error returned when an import finds a stream that already has history.
-/// Callers treat it as a successful no-op.
-pub const FORM_ALREADY_IMPORTED: &str = "issue form already imported";
+pub use constants::FORM_ALREADY_IMPORTED;
+
+mod constants;
 
 /// Current form state rebuilt from one form's event stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
