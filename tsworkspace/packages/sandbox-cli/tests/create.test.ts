@@ -148,14 +148,23 @@ describe('sandbox create', () => {
     });
 
     const exitCode = await runCli(
-      baseArgv(gateway, ['create', '--image', 'docker.io/library/ubuntu:24.04', '--provider', 'docker_sandboxes', '--json']),
+      baseArgv(gateway, [
+        'create',
+        '--image',
+        'docker.io/library/ubuntu:24.04',
+        '--provider',
+        'docker_sandboxes',
+        '--json',
+      ]),
     );
 
     expect(exitCode).toBe(0);
     expect(payload).toMatchObject({
       provider_pref: ['docker_sandboxes'],
       tags: { client: 'sandbox-ws-client' },
-      spec: { image: { kind: 'registry', reference: { registry: 'docker.io', repository: 'library/ubuntu', tag: '24.04' } } },
+      spec: {
+        image: { kind: 'registry', reference: { registry: 'docker.io', repository: 'library/ubuntu', tag: '24.04' } },
+      },
     });
   });
 
