@@ -242,7 +242,10 @@ impl TaskQueue<'_> {
         };
         // Observe the receiver before checking ownership of the plan. A worker delayed
         // after this check can append only at the head it already observed.
-        let seen = self.store.observe_thread(board, &target.thread).await?;
+        let seen = match self.store.observe_thread(board, &target.thread).await {
+            Err(error) if crate::ResolveError::is_deleted(&error) => return Ok(()),
+            result => result?,
+        };
         let Some(head) = seen.position else {
             return Ok(());
         };

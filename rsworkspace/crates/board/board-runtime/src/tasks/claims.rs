@@ -190,7 +190,21 @@ impl TaskQueue<'_> {
     ) -> Result<()> {
         let (pin, pin_sequence) = attempt;
         let mut command = grant(req, pin, manage, workload);
-        let seen = self.store.observe_thread(board, &pin.thread).await?;
+        let seen = match self.store.observe_thread(board, &pin.thread).await {
+            Err(error) if crate::ResolveError::is_deleted(&error) => {
+                return self
+                    .advance_claim(
+                        board,
+                        id,
+                        v1::ClaimMissed {
+                            attempt: pin.attempt,
+                            reason: "deleted".into(),
+                        },
+                    )
+                    .await;
+            }
+            result => result?,
+        };
         let key = command.idempotency_key.as_deref().context("missing claim key")?;
         let expected = command.fingerprint()?;
         let close = ThreadCommand {

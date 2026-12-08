@@ -137,12 +137,22 @@ enum ResolveError {
     InvalidId,
     #[error("issue unavailable")]
     Displaced,
+    #[error("issue unavailable")]
+    Deleted,
     #[error(transparent)]
     Route(#[from] anyhow::Error),
     #[error(transparent)]
     Subject(#[from] async_nats::SubjectError),
     #[error(transparent)]
     Store(#[from] StreamStoreError),
+}
+
+impl ResolveError {
+    fn is_deleted(error: &anyhow::Error) -> bool {
+        error
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref::<Self>(), Some(Self::Deleted)))
+    }
 }
 
 impl StreamSubjectResolver<str> for Resolver {
@@ -222,7 +232,7 @@ impl StreamSubjectResolver<str> for Resolver {
             if Box::pin(self.deletions.deleted(&home, thread)).await?
                 || (home != self.board && Box::pin(self.deletions.deleted(&self.board, thread)).await?)
             {
-                return Err(ResolveError::Displaced);
+                return Err(ResolveError::Deleted);
             }
         }
         Ok(SubjectState {
@@ -514,8 +524,13 @@ impl Store {
                 if e.chain().any(|cause| {
                     matches!(
                         cause.downcast_ref::<aggregate::ReadError>(),
-                        Some(aggregate::ReadError::Resolve(ResolveError::Displaced))
-                    ) || matches!(cause.downcast_ref::<ResolveError>(), Some(ResolveError::Displaced))
+                        Some(aggregate::ReadError::Resolve(
+                            ResolveError::Displaced | ResolveError::Deleted
+                        ))
+                    ) || matches!(
+                        cause.downcast_ref::<ResolveError>(),
+                        Some(ResolveError::Displaced | ResolveError::Deleted)
+                    )
                 }) =>
             {
                 Ok(ThreadState::default())
