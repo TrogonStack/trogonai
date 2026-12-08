@@ -61,5 +61,20 @@ pub mod issue_book_event {
                 super::super::super::super::__buffa::view::IssueMetadataChangedView<'a>,
             >,
         ),
+        TransferLocked(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::IssueTransferLockedView<'a>,
+            >,
+        ),
+        TransferRejected(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::IssueTransferRejectedView<'a>,
+            >,
+        ),
+        TransferUnlocked(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::IssueTransferUnlockedView<'a>,
+            >,
+        ),
     }
 }

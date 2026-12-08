@@ -232,6 +232,7 @@ fn transferred_suggestion() -> v1::TransferredSuggestion {
 fn transfer() -> v1::Transfer {
     v1::Transfer {
         receipt: v1::TransferReceipt {
+            transfer_id: TRANSFER_ID.to_owned(),
             source: v1::IssueLocation {
                 board: "board-1".to_owned(),
                 id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
@@ -253,6 +254,52 @@ fn transfer() -> v1::Transfer {
         actor: "user-1".to_owned(),
         key: "transfer-1".to_owned(),
         expected: Some(3),
+    }
+}
+
+const TRANSFER_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn transfer_identity() -> v1::TransferIdentity {
+    v1::TransferIdentity {
+        source: v1::IssueLocation {
+            board: "board-1".to_owned(),
+            id: "thr-01hzy6m6w2x8v4k9n3q7r5t8bc".to_owned(),
+            number: 7,
+        }
+        .into(),
+        destination_board: "board-2".to_owned(),
+        actor: "user-1".to_owned(),
+        key: "transfer-1".to_owned(),
+        expected: Some(3),
+    }
+}
+
+fn transfer_lock() -> v1::TransferLock {
+    v1::TransferLock {
+        transfer_id: TRANSFER_ID.to_owned(),
+        identity: transfer_identity().into(),
+        issue: issue().into(),
+        home: "board-1".to_owned(),
+        home_number: 7,
+        deadline_ms: 1_000,
+    }
+}
+
+fn transfer_arrival() -> v1::TransferArrival {
+    let mut accepted = issue();
+    accepted.number = 9;
+    accepted.revision = 4;
+    v1::TransferArrival {
+        transfer: transfer().into(),
+        issue: accepted.into(),
+    }
+}
+
+fn transfer_rejection() -> v1::TransferRejection {
+    v1::TransferRejection {
+        transfer_id: TRANSFER_ID.to_owned(),
+        identity: transfer_identity().into(),
+        reason: "destination conflict".to_owned(),
     }
 }
 
@@ -318,6 +365,30 @@ fn full_state() -> state_v1::IssueBookState {
                     key: "transfer-1".to_owned(),
                     transfer: transfer().into(),
                 }],
+            }],
+            locks: vec![transfer_lock()],
+            decisions: vec![state_v1::TransferDecisionEntry {
+                id: TRANSFER_ID.to_owned(),
+                decision: v1::TransferDecision {
+                    decision: Some(v1::__buffa::oneof::transfer_decision::Decision::Accepted(Box::new(
+                        transfer_arrival(),
+                    ))),
+                }
+                .into(),
+            }],
+            completions: vec![state_v1::TransferCompletionEntry {
+                id: TRANSFER_ID.to_owned(),
+                completion: v1::TransferCompletion {
+                    completion: Some(v1::__buffa::oneof::transfer_completion::Completion::Unlocked(Box::new(
+                        transfer_rejection(),
+                    ))),
+                }
+                .into(),
+            }],
+            requests: vec![v1::TransferRequestEntry {
+                actor: "user-1".to_owned(),
+                key: "transfer-1".to_owned(),
+                transfer_id: TRANSFER_ID.to_owned(),
             }],
         }
         .into(),
@@ -455,6 +526,27 @@ fn every_issue_book_event_case_round_trips_with_its_public_kind() {
         .into(),
         "issue.metadata_changed",
     );
+    assert_case(
+        v1::IssueTransferLocked {
+            lock: transfer_lock().into(),
+        }
+        .into(),
+        "issue.transfer_locked",
+    );
+    assert_case(
+        v1::IssueTransferRejected {
+            rejection: transfer_rejection().into(),
+        }
+        .into(),
+        "issue.transfer_rejected",
+    );
+    assert_case(
+        v1::IssueTransferUnlocked {
+            rejection: transfer_rejection().into(),
+        }
+        .into(),
+        "issue.transfer_unlocked",
+    );
 }
 
 #[test]
@@ -485,6 +577,67 @@ fn event_decode_rejects_malformed_payload() {
     assert!(matches!(
         <v1::IssueBookEvent as EventDecode>::decode(EventData::new("issue.created", b"\0")),
         Err(IssueBookEventPayloadError::Decode(_))
+    ));
+}
+
+#[test]
+fn transfer_content_records_round_trip_as_typed_payloads() {
+    let state = v1::TransferContentState {
+        transfer_id: TRANSFER_ID.to_owned(),
+        revision: 7,
+        phase: v1::TransferContentPhase::Prepared.into(),
+    };
+    let encoded = EventEncode::encode(&state).unwrap();
+    assert_eq!(EventType::event_type(&state).unwrap(), "issue.transfer_content");
+    assert_eq!(
+        <v1::TransferContentState as EventDecode>::decode(EventData::new("issue.transfer_content", &encoded))
+            .unwrap()
+            .into_decoded(),
+        Some(state)
+    );
+
+    let fence = v1::TransferContentFence {
+        transfer_id: TRANSFER_ID.to_owned(),
+    };
+    let encoded = EventEncode::encode(&fence).unwrap();
+    assert_eq!(EventType::event_type(&fence).unwrap(), "issue.transfer_fence");
+    assert_eq!(
+        <v1::TransferContentFence as EventDecode>::decode(EventData::new("issue.transfer_fence", &encoded))
+            .unwrap()
+            .into_decoded(),
+        Some(fence)
+    );
+
+    let uploads = v1::TransferContentUploads {
+        transfer_id: TRANSFER_ID.to_owned(),
+        revision: 7,
+        uploads: vec![v1::Upload {
+            name: "large.bin".to_owned(),
+            content: vec![0x80, 0xff, 0x81],
+        }],
+    };
+    let encoded = EventEncode::encode(&uploads).unwrap();
+    assert_eq!(EventType::event_type(&uploads).unwrap(), "issue.attachment_content");
+    assert_eq!(
+        <v1::TransferContentUploads as EventDecode>::decode(EventData::new("issue.attachment_content", &encoded))
+            .unwrap()
+            .into_decoded(),
+        Some(uploads)
+    );
+}
+
+#[test]
+fn transfer_content_codecs_reject_json_and_wrong_event_types() {
+    assert!(matches!(
+        <v1::TransferContentState as EventDecode>::decode(EventData::new(
+            "issue.transfer_content",
+            br#"{"transfer_id":"old","revision":1,"phase":"prepared"}"#
+        )),
+        Err(TransferContentPayloadError::Decode(_))
+    ));
+    assert!(matches!(
+        <v1::TransferContentState as EventDecode>::decode(EventData::new("issue.transfer_fence", b"\0")),
+        Ok(EventDecodeOutcome::Skipped)
     ));
 }
 

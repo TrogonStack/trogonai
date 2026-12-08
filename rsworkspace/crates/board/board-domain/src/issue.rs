@@ -136,6 +136,8 @@ pub enum IssueError {
     RevisionConflict,
     #[error("idempotency key belongs to a different issue request")]
     KeyConflict,
+    #[error("issue is locked for transfer {transfer_id}")]
+    TransferLocked { transfer_id: String },
     #[error("duplicate references form a cycle")]
     DuplicateCycle,
 }

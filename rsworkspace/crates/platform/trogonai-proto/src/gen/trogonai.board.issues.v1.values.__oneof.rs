@@ -112,6 +112,105 @@ pub mod issue_status {
         }
     }
 }
+pub mod transfer_decision {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, PartialEq, Debug)]
+    pub enum Decision {
+        Accepted(::buffa::alloc::boxed::Box<super::super::super::TransferArrival>),
+        Rejected(::buffa::alloc::boxed::Box<super::super::super::TransferRejection>),
+    }
+    impl ::buffa::Oneof for Decision {}
+    impl From<super::super::super::TransferArrival> for Decision {
+        fn from(v: super::super::super::TransferArrival) -> Self {
+            Self::Accepted(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferArrival>
+    for ::core::option::Option<Decision> {
+        fn from(v: super::super::super::TransferArrival) -> Self {
+            Self::Some(Decision::from(v))
+        }
+    }
+    impl From<super::super::super::TransferRejection> for Decision {
+        fn from(v: super::super::super::TransferRejection) -> Self {
+            Self::Rejected(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferRejection>
+    for ::core::option::Option<Decision> {
+        fn from(v: super::super::super::TransferRejection) -> Self {
+            Self::Some(Decision::from(v))
+        }
+    }
+    impl ::serde::Serialize for Decision {
+        fn serialize<S: ::serde::Serializer>(
+            &self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            use ::serde::ser::SerializeMap;
+            let mut map = s.serialize_map(Some(1))?;
+            match self {
+                Self::Accepted(v) => {
+                    map.serialize_entry("accepted", &**v)?;
+                }
+                Self::Rejected(v) => {
+                    map.serialize_entry("rejected", &**v)?;
+                }
+            }
+            map.end()
+        }
+    }
+}
+pub mod transfer_completion {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, PartialEq, Debug)]
+    pub enum Completion {
+        Departed(::buffa::alloc::boxed::Box<super::super::super::Transfer>),
+        Unlocked(::buffa::alloc::boxed::Box<super::super::super::TransferRejection>),
+    }
+    impl ::buffa::Oneof for Completion {}
+    impl From<super::super::super::Transfer> for Completion {
+        fn from(v: super::super::super::Transfer) -> Self {
+            Self::Departed(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::Transfer> for ::core::option::Option<Completion> {
+        fn from(v: super::super::super::Transfer) -> Self {
+            Self::Some(Completion::from(v))
+        }
+    }
+    impl From<super::super::super::TransferRejection> for Completion {
+        fn from(v: super::super::super::TransferRejection) -> Self {
+            Self::Unlocked(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferRejection>
+    for ::core::option::Option<Completion> {
+        fn from(v: super::super::super::TransferRejection) -> Self {
+            Self::Some(Completion::from(v))
+        }
+    }
+    impl ::serde::Serialize for Completion {
+        fn serialize<S: ::serde::Serializer>(
+            &self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            use ::serde::ser::SerializeMap;
+            let mut map = s.serialize_map(Some(1))?;
+            match self {
+                Self::Departed(v) => {
+                    map.serialize_entry("departed", &**v)?;
+                }
+                Self::Unlocked(v) => {
+                    map.serialize_entry("unlocked", &**v)?;
+                }
+            }
+            map.end()
+        }
+    }
+}
 pub mod field_rule {
     #[allow(unused_imports)]
     use super::*;

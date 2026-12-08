@@ -18,6 +18,11 @@ use crate::{
     issue_relationships::{BoardCallers, IssueRef, OneBoard},
 };
 use anyhow::{Context, Result, ensure};
+pub use board_domain::issue_book::{
+    IssueLocation, Transfer, TransferArrival, TransferCommand, TransferCompletion, TransferDecision, TransferId,
+    TransferIdentity, TransferLock, TransferReceipt, TransferRejection, TransferRequestKey, TransferRetry,
+    TransferSaga, TransferSagaError, TransferSagaEvent, TransferSagaParts,
+};
 use board_domain::issue_catalog::{Catalog, CatalogKind, Definition};
 use board_domain::{
     board::{AccessContext, Board, ChannelPath, Permission, Principal},
@@ -82,43 +87,43 @@ impl CatalogEvent {
         }
     }
 
+    fn ensure_locked_issues_unchanged(&self, book: &Book) -> Result<(), IssueError> {
+        let old = book.catalog.entries.get(&self.id);
+        let mut catalog = book.catalog.clone();
+        self.apply_def(&mut catalog);
+        for issue in book.issues.values() {
+            let Some(lock) = book.transfers.saga.lock_for_issue(&issue.id) else {
+                continue;
+            };
+            let mut migrated = issue.clone();
+            self.migrate_issue(&mut migrated, old)?;
+            if migrated.data != issue.data
+                || (self.actor.is_some() && book.suggestions.catalog_invalidates(&issue.id, issue, &catalog))
+            {
+                return Err(IssueError::TransferLocked {
+                    transfer_id: lock.id.to_string(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn apply(&self, book: &mut Book) -> Result<(), IssueError> {
+        self.ensure_locked_issues_unchanged(book)?;
         let old = book.catalog.entries.get(&self.id);
         for issue in book.issues.values_mut() {
+            if book.transfers.saga.lock_for_issue(&issue.id).is_some() {
+                continue;
+            }
             self.migrate_issue(issue, old)?;
         }
         self.apply_def(&mut book.catalog);
         if let Some(actor) = &self.actor {
             book.suggestions
-                .on_catalog(&book.catalog, &book.issues, actor, self.at_ms);
+                .on_catalog(&book.catalog, &book.issues, actor, self.at_ms, &book.transfers.saga);
         }
         Ok(())
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IssueLocation {
-    pub board: String,
-    pub id: String,
-    pub number: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TransferReceipt {
-    pub source: IssueLocation,
-    pub destination: IssueLocation,
-    pub revision: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Transfer {
-    pub receipt: TransferReceipt,
-    pub home: String,
-    pub home_number: u64,
-    pub channel: ChannelPath,
-    pub(crate) actor: String,
-    pub(crate) key: String,
-    pub(crate) expected: Option<u64>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -126,36 +131,80 @@ pub(crate) struct Transfers {
     pub(crate) aliases: BTreeMap<u64, String>,
     pub(crate) moved: BTreeMap<String, Transfer>,
     pub(crate) receipts: BTreeMap<String, BTreeMap<String, Transfer>>,
+    pub(crate) saga: TransferSaga,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "the lock carries the complete issue needed for durable retries"
+)]
 pub(crate) enum TransferEvent {
     Suggestion(Box<TransferredSuggestion>),
+    Locked(TransferLock),
     Departed(Transfer),
     Arrived { transfer: Transfer, issue: Box<Issue> },
+    Rejected(TransferRejection),
+    Unlocked(TransferRejection),
 }
 
 impl TransferEvent {
-    fn apply(&self, book: &mut Book) {
+    fn apply(&self, book: &mut Book) -> Result<(), IssueError> {
         match self {
-            Self::Suggestion(item) => item.apply(&mut book.suggestions),
-            Self::Departed(t) => {
-                let source = &t.receipt.source;
+            Self::Suggestion(item) => {
+                item.apply(&mut book.suggestions);
+                Ok(())
+            }
+            Self::Locked(lock) => {
+                book.transfers.saga.apply(&TransferSagaEvent::Locked(lock.clone()))?;
+                Ok(())
+            }
+            Self::Rejected(rejection) => {
+                book.transfers
+                    .saga
+                    .apply(&TransferSagaEvent::Rejected(rejection.clone()))?;
+                Ok(())
+            }
+            Self::Unlocked(rejection) => {
+                book.transfers
+                    .saga
+                    .apply(&TransferSagaEvent::Unlocked(rejection.clone()))?;
+                Ok(())
+            }
+            Self::Departed(transfer) => {
+                if !book
+                    .transfers
+                    .saga
+                    .apply(&TransferSagaEvent::Departed(transfer.clone()))?
+                {
+                    return Ok(());
+                }
+                let source = &transfer.receipt.source;
                 book.suggestions.remove(&source.id);
                 book.issues.remove(&source.id);
                 book.numbers.remove(&source.number);
                 book.transfers.aliases.insert(source.number, source.id.clone());
-                book.transfers.moved.insert(source.id.clone(), t.clone());
+                book.transfers.moved.insert(source.id.clone(), transfer.clone());
                 book.transfers
                     .receipts
-                    .entry(t.actor.clone())
+                    .entry(transfer.actor.clone())
                     .or_default()
-                    .insert(t.key.clone(), t.clone());
+                    .insert(transfer.key.clone(), transfer.clone());
+                Ok(())
             }
-            Self::Arrived { issue, .. } => {
+            Self::Arrived { transfer, issue } => {
+                let arrival = TransferArrival::new(transfer.clone(), (**issue).clone())?;
+                let known = book.transfers.saga.decision(&arrival.id()).is_some();
+                if !known && book.issues.contains_key(&issue.id) {
+                    return Err(IssueError::Invalid("destination issue identifier collision"));
+                }
+                if !book.transfers.saga.apply(&TransferSagaEvent::Arrived(arrival))? {
+                    return Ok(());
+                }
                 book.numbers.insert(issue.number, issue.id.clone());
                 book.issues.insert(issue.id.clone(), (**issue).clone());
                 book.transfers.moved.remove(&issue.id);
+                Ok(())
             }
         }
     }
@@ -274,7 +323,7 @@ pub(crate) struct Suggestions {
     pub(crate) receipts: BTreeMap<String, ActorReceipts>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub(crate) struct TransferredSuggestion {
     pub(crate) item: Suggestion,
     pub(crate) retry: Option<(String, Receipt)>,
@@ -414,8 +463,12 @@ impl Suggestions {
         issues: &BTreeMap<String, Issue>,
         actor: &str,
         at_ms: u64,
+        transfers: &TransferSaga,
     ) {
         for (issue_id, records) in &mut self.by_issue {
+            if transfers.lock_for_issue(issue_id).is_some() {
+                continue;
+            }
             if let Some(issue) = issues.get(issue_id) {
                 for item in records.values_mut().filter(|s| s.state == State::Pending) {
                     if item.proposal.action.validate(issue, catalog).is_err() {
@@ -424,6 +477,19 @@ impl Suggestions {
                 }
             }
         }
+    }
+
+    fn catalog_invalidates(
+        &self,
+        issue_id: &str,
+        issue: &Issue,
+        catalog: &board_domain::issue_catalog::Catalog,
+    ) -> bool {
+        self.by_issue
+            .get(issue_id)
+            .into_iter()
+            .flat_map(|records| records.values())
+            .any(|item| item.state == State::Pending && item.proposal.action.validate(issue, catalog).is_err())
     }
 }
 
@@ -446,7 +512,7 @@ use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRe
 mod constants;
 use constants::STREAM;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Receipt {
     key: String,
     fingerprint: [u8; 32],
@@ -512,8 +578,18 @@ struct Applied {
 impl Book {
     fn get(&self, id: &str) -> Result<&Issue, IssueError> {
         let id = if let Ok(n) = id.strip_prefix('#').unwrap_or(id).parse::<u64>() {
+            if let Some(lock) = self.transfers.saga.lock_for_number(n) {
+                return Err(IssueError::TransferLocked {
+                    transfer_id: lock.id.to_string(),
+                });
+            }
             self.numbers.get(&n).ok_or(IssueError::Missing)?
         } else {
+            if let Some(lock) = self.transfers.saga.lock_for_issue(id) {
+                return Err(IssueError::TransferLocked {
+                    transfer_id: lock.id.to_string(),
+                });
+            }
             id
         };
         self.issues.get(id).ok_or(IssueError::Missing)
@@ -822,7 +898,7 @@ impl Store {
         Ok(book.issues.contains_key(id) || book.deleted.contains_key(id))
     }
     async fn issue_book(&self, board: &str) -> Result<Book> {
-        self.state::<Book, LedgerEvent>(board, Family::Issues, STREAM).await
+        Box::pin(self.state::<Book, LedgerEvent>(board, Family::Issues, STREAM)).await
     }
     pub(crate) async fn visible_issue_endpoints(
         &self,
@@ -908,6 +984,11 @@ impl Store {
             .iter()
             .position(|a| a.number == number)
             .ok_or(IssueError::Missing)?;
+        if let Some(uploads) =
+            crate::issues::transfers::content::local_issue_uploads(self.stream(), board, &issue.id).await?
+        {
+            return uploads.into_iter().nth(index).ok_or_else(|| IssueError::Missing.into());
+        }
         let origin = issue.attachment_origin.as_deref().ok_or(IssueError::Missing)?;
         let adapter = self.aggregate(origin, Family::Issues)?;
         let mut from = ReadFrom::Beginning;
@@ -1302,29 +1383,79 @@ impl Store {
 
 impl Store {
     pub(crate) async fn issue_storage_home(&self, board: &str, id: &str) -> Result<String> {
+        if let Some(state) = crate::issues::transfers::content::content_state(self.stream(), board, id).await? {
+            match state.phase {
+                crate::issues::transfers::content::ContentPhase::Active => return Ok(board.to_owned()),
+                crate::issues::transfers::content::ContentPhase::Prepared
+                | crate::issues::transfers::content::ContentPhase::Activating
+                | crate::issues::transfers::content::ContentPhase::Inactive => {
+                    return Err(IssueError::Missing.into());
+                }
+                crate::issues::transfers::content::ContentPhase::Discarded => {}
+            }
+        }
         if let Some(t) = transfers::binding(self.stream(), board, id).await? {
             ensure!(t.receipt.destination.board == board, IssueError::Missing);
-            Ok(t.home)
-        } else {
-            Ok(board.to_owned())
         }
+        Ok(board.to_owned())
     }
     pub(crate) async fn logical_issue_board(&self, board: &str, id: &str) -> Result<Option<String>> {
         let route = transfers::binding(&self.stream, board, id).await?;
         let home = route.as_ref().map_or(board, |t| t.home.as_str());
+        let destination = route.as_ref().map(|t| t.receipt.destination.board.as_str());
         if deletion::deleted(&self.stream, home, id).await? {
+            return Ok(None);
+        }
+        if home != board && deletion::deleted(&self.stream, board, id).await? {
+            return Ok(None);
+        }
+        if let Some(destination) = destination
+            && destination != home
+            && destination != board
+            && deletion::deleted(&self.stream, destination, id).await?
+        {
             return Ok(None);
         }
         Ok(Some(
             route.map_or_else(|| board.to_owned(), |t| t.receipt.destination.board),
         ))
     }
+
+    /// Routing for physical thread/artifact copies. Inactive or in-flight
+    /// local content is hidden even when the issue-book binding still points
+    /// at this board.
+    pub(crate) async fn logical_content_board(&self, board: &str, id: &str) -> Result<Option<String>> {
+        let content = crate::issues::transfers::content::content_state(self.stream(), board, id).await?;
+        if let Some(state) = &content
+            && matches!(
+                state.phase,
+                crate::issues::transfers::content::ContentPhase::Prepared
+                    | crate::issues::transfers::content::ContentPhase::Activating
+                    | crate::issues::transfers::content::ContentPhase::Inactive
+            )
+        {
+            return Ok(None);
+        }
+        self.logical_issue_board(board, id).await
+    }
 }
 
 impl Lookups {
     pub(crate) async fn message_homes(&self, board: &str) -> Result<std::collections::BTreeSet<String>> {
         let mut homes = std::collections::BTreeSet::from([board.to_owned()]);
-        homes.extend(self.store.incoming_transfers(board).await?.into_iter().map(|t| t.home));
+        for transfer in self.store.incoming_transfers(board).await? {
+            let local = crate::issues::transfers::content::content_state(
+                self.store.stream(),
+                board,
+                &transfer.receipt.destination.id,
+            )
+            .await?;
+            if local.is_none()
+                || local.is_some_and(|state| state.phase == crate::issues::transfers::content::ContentPhase::Discarded)
+            {
+                homes.insert(transfer.home);
+            }
+        }
         for home in &homes {
             self.catch_up(home).await?;
         }
@@ -1343,7 +1474,13 @@ impl Lookups {
             };
             let seq = sequence(&value)?;
             let event = self.thread_event(home, seq).await?;
-            if self.store.logical_issue_board(home, &event.thread_id).await?.as_deref() == Some(board) {
+            if self
+                .store
+                .logical_content_board(home, &event.thread_id)
+                .await?
+                .as_deref()
+                == Some(board)
+            {
                 ensure!(
                     event.message.id == id && posted(&event),
                     "message index points to the wrong event"

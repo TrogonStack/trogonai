@@ -2,6 +2,7 @@
 
 include!("trogonai.board.issues.v1.values.rs");
 include!("trogonai.board.issues.v1.events.rs");
+include!("trogonai.board.issues.v1.transfer_content.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -21,6 +22,7 @@ pub mod __buffa {
         use super::*;
         include!("trogonai.board.issues.v1.values.__view.rs");
         include!("trogonai.board.issues.v1.events.__view.rs");
+        include!("trogonai.board.issues.v1.transfer_content.__view.rs");
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
@@ -56,6 +58,13 @@ pub mod __buffa {
         reg.register_json_any(super::__LINKED_WORK_JSON_ANY);
         reg.register_json_any(super::__ISSUE_LOCATION_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_RECEIPT_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_IDENTITY_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_LOCK_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_ARRIVAL_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_REJECTION_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_DECISION_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_COMPLETION_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_REQUEST_ENTRY_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_JSON_ANY);
         reg.register_json_any(super::__DELETED_ISSUE_JSON_ANY);
         reg.register_json_any(super::__LABEL_DEFINITION_JSON_ANY);
@@ -96,7 +105,13 @@ pub mod __buffa {
         reg.register_json_any(super::__SUGGESTION_TRANSFERRED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_TRANSFERRED_OUT_JSON_ANY);
         reg.register_json_any(super::__ISSUE_TRANSFERRED_IN_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_TRANSFER_LOCKED_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_TRANSFER_REJECTED_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_TRANSFER_UNLOCKED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_METADATA_CHANGED_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_CONTENT_STATE_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_CONTENT_FENCE_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_CONTENT_UPLOADS_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -175,6 +190,34 @@ pub use self::__buffa::view::IssueLocationOwnedView;
 pub use self::__buffa::view::TransferReceiptView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferReceiptOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferIdentityView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferIdentityOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferLockView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferLockOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferArrivalView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferArrivalOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferRejectionView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferRejectionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferDecisionView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferDecisionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferCompletionView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferCompletionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferRequestEntryView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferRequestEntryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferView;
 #[doc(inline)]
@@ -316,8 +359,32 @@ pub use self::__buffa::view::IssueTransferredInView;
 #[doc(inline)]
 pub use self::__buffa::view::IssueTransferredInOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::IssueTransferLockedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueTransferLockedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueTransferRejectedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueTransferRejectedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueTransferUnlockedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueTransferUnlockedOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::IssueMetadataChangedView;
 #[doc(inline)]
 pub use self::__buffa::view::IssueMetadataChangedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferContentStateView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferContentStateOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferContentFenceView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferContentFenceOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferContentUploadsView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferContentUploadsOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

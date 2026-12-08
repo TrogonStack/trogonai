@@ -92,7 +92,7 @@ impl Lookups {
                 .and_then(|s| s.split_once(".thread."))
                 .context("invalid issue comment subject")?;
             ensure!(thread == event.thread_id, "issue comment subject mismatch");
-            if self.store.logical_issue_board(home, thread).await?.as_deref() != Some(board) {
+            if self.store.logical_content_board(home, thread).await?.as_deref() != Some(board) {
                 continue;
             }
             if event.thread_id == event.message.id {

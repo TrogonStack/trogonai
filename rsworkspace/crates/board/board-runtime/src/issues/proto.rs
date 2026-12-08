@@ -7,8 +7,12 @@ use board_domain::{
 use board_v1::__buffa::oneof::principal::Kind as PrincipalKind;
 use buffa::Message;
 use trogon_decider::{EventEncode, Evolve, StateSnapshot};
+use trogon_decider_runtime::{
+    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
+    SnapshotTypeName,
+};
 use trogonai_proto::board::v1 as board_v1;
-use trogonai_proto::issues::{IssueBookEventCase, state_v1, v1};
+use trogonai_proto::issues::{IssueBookEventCase, IssueBookStateSnapshotPayloadError, state_v1, v1};
 use v1::__buffa::oneof::close_reason::Reason as CloseReasonKind;
 use v1::__buffa::oneof::definition::Definition as ProtoDefinition;
 use v1::__buffa::oneof::field_rule::Rule as FieldRuleKind;
@@ -459,6 +463,7 @@ fn location_from_proto(value: &v1::IssueLocation) -> IssueLocation {
 
 fn transfer_receipt_to_proto(value: &TransferReceipt) -> v1::TransferReceipt {
     v1::TransferReceipt {
+        transfer_id: value.transfer_id.to_string(),
         source: location_to_proto(&value.source).into(),
         destination: location_to_proto(&value.destination).into(),
         revision: value.revision,
@@ -467,10 +472,149 @@ fn transfer_receipt_to_proto(value: &TransferReceipt) -> v1::TransferReceipt {
 
 fn transfer_receipt_from_proto(value: &v1::TransferReceipt) -> Result<TransferReceipt, IssueCodecError> {
     Ok(TransferReceipt {
+        transfer_id: transfer_id_from_proto(&value.transfer_id)?,
         source: location_from_proto(required(value.source.as_option(), "transfer source")?),
         destination: location_from_proto(required(value.destination.as_option(), "transfer destination")?),
         revision: value.revision,
     })
+}
+
+fn transfer_id_from_proto(value: &str) -> Result<TransferId, IssueCodecError> {
+    TransferId::parse(value).map_err(|_| IssueCodecError::Invalid("transfer id"))
+}
+
+fn transfer_identity_to_proto(value: &TransferIdentity) -> v1::TransferIdentity {
+    v1::TransferIdentity {
+        source: location_to_proto(&value.source).into(),
+        destination_board: value.destination_board.clone(),
+        actor: value.actor.clone(),
+        key: value.key.clone(),
+        expected: value.expected,
+    }
+}
+
+fn transfer_identity_from_proto(value: &v1::TransferIdentity) -> Result<TransferIdentity, IssueCodecError> {
+    TransferIdentity::new(
+        location_from_proto(required(value.source.as_option(), "transfer identity source")?),
+        value.destination_board.clone(),
+        value.actor.clone(),
+        value.key.clone(),
+        value.expected,
+    )
+    .map_err(|_| IssueCodecError::Invalid("transfer identity"))
+}
+
+fn transfer_lock_to_proto(value: &TransferLock) -> v1::TransferLock {
+    v1::TransferLock {
+        transfer_id: value.id.to_string(),
+        identity: transfer_identity_to_proto(&value.identity).into(),
+        issue: issue_to_proto(&value.issue).into(),
+        home: value.home.clone(),
+        home_number: value.home_number,
+        deadline_ms: value.deadline_ms,
+    }
+}
+
+fn transfer_lock_from_proto(value: &v1::TransferLock) -> Result<TransferLock, IssueCodecError> {
+    let id = transfer_id_from_proto(&value.transfer_id)?;
+    let lock = TransferLock::new(
+        transfer_identity_from_proto(required(value.identity.as_option(), "transfer lock identity")?)?,
+        issue_from_proto(required(value.issue.as_option(), "transfer lock issue")?)?,
+        value.home.clone(),
+        value.home_number,
+        value.deadline_ms,
+    )
+    .map_err(|_| IssueCodecError::Invalid("transfer lock"))?;
+    if lock.id != id {
+        return Err(IssueCodecError::Invalid("transfer lock id"));
+    }
+    Ok(lock)
+}
+
+fn transfer_arrival_to_proto(value: &TransferArrival) -> v1::TransferArrival {
+    v1::TransferArrival {
+        transfer: transfer_to_proto(&value.transfer).into(),
+        issue: issue_to_proto(&value.issue).into(),
+    }
+}
+
+fn transfer_arrival_from_proto(value: &v1::TransferArrival) -> Result<TransferArrival, IssueCodecError> {
+    TransferArrival::new(
+        transfer_from_proto(required(value.transfer.as_option(), "transfer arrival transfer")?)?,
+        issue_from_proto(required(value.issue.as_option(), "transfer arrival issue")?)?,
+    )
+    .map_err(|_| IssueCodecError::Invalid("transfer arrival"))
+}
+
+fn transfer_rejection_to_proto(value: &TransferRejection) -> v1::TransferRejection {
+    v1::TransferRejection {
+        transfer_id: value.id.to_string(),
+        identity: transfer_identity_to_proto(&value.identity).into(),
+        reason: value.reason.clone(),
+    }
+}
+
+fn transfer_rejection_from_proto(value: &v1::TransferRejection) -> Result<TransferRejection, IssueCodecError> {
+    let id = transfer_id_from_proto(&value.transfer_id)?;
+    let rejection = TransferRejection::new(
+        transfer_identity_from_proto(required(value.identity.as_option(), "transfer rejection identity")?)?,
+        value.reason.clone(),
+    )
+    .map_err(|_| IssueCodecError::Invalid("transfer rejection"))?;
+    if rejection.id != id {
+        return Err(IssueCodecError::Invalid("transfer rejection id"));
+    }
+    Ok(rejection)
+}
+
+fn transfer_decision_to_proto(value: &TransferDecision) -> v1::TransferDecision {
+    let decision = match value {
+        TransferDecision::Accepted(arrival) => {
+            v1::__buffa::oneof::transfer_decision::Decision::Accepted(Box::new(transfer_arrival_to_proto(arrival)))
+        }
+        TransferDecision::Rejected(rejection) => {
+            v1::__buffa::oneof::transfer_decision::Decision::Rejected(Box::new(transfer_rejection_to_proto(rejection)))
+        }
+    };
+    v1::TransferDecision {
+        decision: Some(decision),
+    }
+}
+
+fn transfer_decision_from_proto(value: &v1::TransferDecision) -> Result<TransferDecision, IssueCodecError> {
+    match required(value.decision.as_ref(), "transfer decision")? {
+        v1::__buffa::oneof::transfer_decision::Decision::Accepted(arrival) => {
+            Ok(TransferDecision::Accepted(transfer_arrival_from_proto(arrival)?))
+        }
+        v1::__buffa::oneof::transfer_decision::Decision::Rejected(rejection) => {
+            Ok(TransferDecision::Rejected(transfer_rejection_from_proto(rejection)?))
+        }
+    }
+}
+
+fn transfer_completion_to_proto(value: &TransferCompletion) -> v1::TransferCompletion {
+    let completion = match value {
+        TransferCompletion::Departed(transfer) => {
+            v1::__buffa::oneof::transfer_completion::Completion::Departed(Box::new(transfer_to_proto(transfer)))
+        }
+        TransferCompletion::Unlocked(rejection) => v1::__buffa::oneof::transfer_completion::Completion::Unlocked(
+            Box::new(transfer_rejection_to_proto(rejection)),
+        ),
+    };
+    v1::TransferCompletion {
+        completion: Some(completion),
+    }
+}
+
+fn transfer_completion_from_proto(value: &v1::TransferCompletion) -> Result<TransferCompletion, IssueCodecError> {
+    match required(value.completion.as_ref(), "transfer completion")? {
+        v1::__buffa::oneof::transfer_completion::Completion::Departed(transfer) => {
+            Ok(TransferCompletion::Departed(transfer_from_proto(transfer)?))
+        }
+        v1::__buffa::oneof::transfer_completion::Completion::Unlocked(rejection) => {
+            Ok(TransferCompletion::Unlocked(transfer_rejection_from_proto(rejection)?))
+        }
+    }
 }
 
 pub(crate) fn transfer_to_proto(value: &Transfer) -> v1::Transfer {
@@ -1000,6 +1144,15 @@ impl TransferEvent {
                 transfer: transfer_to_proto(transfer).into(),
                 issue: issue_to_proto(issue).into(),
             })),
+            Self::Locked(lock) => IssueBookEventCase::TransferLocked(Box::new(v1::IssueTransferLocked {
+                lock: transfer_lock_to_proto(lock).into(),
+            })),
+            Self::Rejected(rejection) => IssueBookEventCase::TransferRejected(Box::new(v1::IssueTransferRejected {
+                rejection: transfer_rejection_to_proto(rejection).into(),
+            })),
+            Self::Unlocked(rejection) => IssueBookEventCase::TransferUnlocked(Box::new(v1::IssueTransferUnlocked {
+                rejection: transfer_rejection_to_proto(rejection).into(),
+            })),
         };
         LedgerEvent { event: Some(case) }
     }
@@ -1070,6 +1223,15 @@ pub(crate) fn decode_transfer(event: &LedgerEvent) -> Result<Option<TransferEven
                 "transferred issue",
             )?)?),
         }),
+        Some(IssueBookEventCase::TransferLocked(event)) => Some(TransferEvent::Locked(transfer_lock_from_proto(
+            required(event.lock.as_option(), "transfer lock")?,
+        )?)),
+        Some(IssueBookEventCase::TransferRejected(event)) => Some(TransferEvent::Rejected(
+            transfer_rejection_from_proto(required(event.rejection.as_option(), "transfer rejection")?)?,
+        )),
+        Some(IssueBookEventCase::TransferUnlocked(event)) => Some(TransferEvent::Unlocked(
+            transfer_rejection_from_proto(required(event.rejection.as_option(), "transfer unlock")?)?,
+        )),
         _ => None,
     })
 }
@@ -1252,10 +1414,52 @@ fn transfers_from_state(state: Option<&state_v1::TransferState>) -> Result<Trans
                 ))
             })
             .collect::<Result<_, IssueCodecError>>()?,
+        saga: TransferSaga::from_parts(TransferSagaParts {
+            locks: state
+                .locks
+                .iter()
+                .map(transfer_lock_from_proto)
+                .collect::<Result<_, _>>()?,
+            decisions: state
+                .decisions
+                .iter()
+                .map(|entry| {
+                    Ok((
+                        transfer_id_from_proto(&entry.id)?,
+                        transfer_decision_from_proto(required(entry.decision.as_option(), "transfer decision")?)?,
+                    ))
+                })
+                .collect::<Result<_, IssueCodecError>>()?,
+            completions: state
+                .completions
+                .iter()
+                .map(|entry| {
+                    Ok((
+                        transfer_id_from_proto(&entry.id)?,
+                        transfer_completion_from_proto(required(entry.completion.as_option(), "transfer completion")?)?,
+                    ))
+                })
+                .collect::<Result<_, IssueCodecError>>()?,
+            requests: state
+                .requests
+                .iter()
+                .map(|entry| {
+                    Ok((
+                        TransferRequestKey {
+                            actor: entry.actor.clone(),
+                            key: entry.key.clone(),
+                        },
+                        transfer_id_from_proto(&entry.transfer_id)?,
+                    ))
+                })
+                .collect::<Result<_, IssueCodecError>>()?,
+        })
+        .map_err(|_| IssueCodecError::Invalid("transfer saga state"))?,
     })
 }
 
 fn transfers_to_state(value: &Transfers) -> state_v1::TransferState {
+    let saga = value.saga.to_parts();
     state_v1::TransferState {
         aliases: value
             .aliases
@@ -1285,6 +1489,32 @@ fn transfers_to_state(value: &Transfers) -> state_v1::TransferState {
                         transfer: transfer_to_proto(transfer).into(),
                     })
                     .collect(),
+            })
+            .collect(),
+        locks: saga.locks.iter().map(transfer_lock_to_proto).collect(),
+        decisions: saga
+            .decisions
+            .iter()
+            .map(|(id, decision)| state_v1::TransferDecisionEntry {
+                id: id.to_string(),
+                decision: transfer_decision_to_proto(decision).into(),
+            })
+            .collect(),
+        completions: saga
+            .completions
+            .iter()
+            .map(|(id, completion)| state_v1::TransferCompletionEntry {
+                id: id.to_string(),
+                completion: transfer_completion_to_proto(completion).into(),
+            })
+            .collect(),
+        requests: saga
+            .requests
+            .iter()
+            .map(|(key, id)| v1::TransferRequestEntry {
+                actor: key.actor.clone(),
+                key: key.key.clone(),
+                transfer_id: id.to_string(),
             })
             .collect(),
     }
@@ -1401,13 +1631,15 @@ fn suggestions_to_state(value: &Suggestions) -> state_v1::SuggestionState {
     }
 }
 
-impl StateSnapshot for Book {
-    type Payload = state_v1::IssueBookState;
-}
-
 impl AsRef<state_v1::IssueBookState> for Book {
     fn as_ref(&self) -> &state_v1::IssueBookState {
         &self.state
+    }
+}
+
+impl AsRef<Book> for Book {
+    fn as_ref(&self) -> &Book {
+        self
     }
 }
 
@@ -1419,9 +1651,51 @@ impl From<state_v1::IssueBookState> for Book {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum BookSnapshotDecodeError {
+    #[error("issue book snapshot payload is not valid protobuf: {0}")]
+    Proto(#[from] IssueBookStateSnapshotPayloadError),
+    #[error("issue book snapshot payload is not a valid issue book: {0}")]
+    Domain(#[from] IssueCodecError),
+}
+
+impl StateSnapshot for Book {
+    type Payload = Self;
+}
+
+impl SnapshotType for Book {
+    type Error = InvalidSnapshotTypeNameError;
+
+    fn snapshot_type() -> Result<SnapshotTypeName, Self::Error> {
+        <state_v1::IssueBookState as SnapshotType>::snapshot_type()
+    }
+}
+
+impl SnapshotPayloadEncode for Book {
+    type Error = std::convert::Infallible;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        Ok(self.state.encode_to_vec())
+    }
+}
+
+impl SnapshotPayloadDecode for Book {
+    type Error = BookSnapshotDecodeError;
+
+    fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        let state = <state_v1::IssueBookState as SnapshotPayloadDecode>::decode(payload)?;
+        Ok(Self::from_state(state)?)
+    }
+}
+
 fn apply_issue(book: &mut Book, mutation: &v1::IssueMutation, kind: Kind) -> Result<(), IssueError> {
     let event = issue_mutation_from_proto(mutation, kind)?;
     let issue = &event.issue;
+    if let Some(lock) = book.transfers.saga.lock_for_issue(&issue.id) {
+        return Err(IssueError::TransferLocked {
+            transfer_id: lock.id.to_string(),
+        });
+    }
     if book.deleted.contains_key(&issue.id) {
         return Ok(());
     }
@@ -1462,6 +1736,11 @@ impl Evolve<LedgerEvent> for Book {
         match record.event.as_ref() {
             Some(IssueBookEventCase::Deleted(event)) => {
                 let tombstone = deleted_issue_from_proto(required(event.deleted.as_option(), "deleted event")?)?;
+                if let Some(lock) = self.transfers.saga.lock_for_issue(&tombstone.id) {
+                    return Err(IssueError::TransferLocked {
+                        transfer_id: lock.id.to_string(),
+                    });
+                }
                 self.issues.remove(&tombstone.id);
                 self.suggestions.remove(&tombstone.id);
                 for links in self.work.values_mut() {
@@ -1470,21 +1749,30 @@ impl Evolve<LedgerEvent> for Book {
                 self.deleted.insert(tombstone.id.clone(), tombstone);
             }
             Some(IssueBookEventCase::SuggestionChanged(event)) => {
-                self.suggestions.apply(&suggestion_event_from_proto(required(
-                    event.event.as_option(),
-                    "suggestion event",
-                )?)?);
+                let event = suggestion_event_from_proto(required(event.event.as_option(), "suggestion event")?)?;
+                if let Some(lock) = self.transfers.saga.lock_for_issue(&event.suggestion.issue_id) {
+                    return Err(IssueError::TransferLocked {
+                        transfer_id: lock.id.to_string(),
+                    });
+                }
+                self.suggestions.apply(&event);
             }
             Some(IssueBookEventCase::SuggestionTransferred(event)) => {
-                transferred_suggestion_from_proto(required(event.suggestion.as_option(), "suggestion transfer")?)?
-                    .apply(&mut self.suggestions);
+                let suggestion =
+                    transferred_suggestion_from_proto(required(event.suggestion.as_option(), "suggestion transfer")?)?;
+                if let Some(lock) = self.transfers.saga.lock_for_issue(&suggestion.item.issue_id) {
+                    return Err(IssueError::TransferLocked {
+                        transfer_id: lock.id.to_string(),
+                    });
+                }
+                suggestion.apply(&mut self.suggestions);
             }
             Some(IssueBookEventCase::TransferredOut(event)) => {
                 TransferEvent::Departed(transfer_from_proto(required(
                     event.transfer.as_option(),
                     "transfer out",
                 )?)?)
-                .apply(&mut self);
+                .apply(&mut self)?;
             }
             Some(IssueBookEventCase::TransferredIn(event)) => {
                 TransferEvent::Arrived {
@@ -1494,7 +1782,28 @@ impl Evolve<LedgerEvent> for Book {
                         "transferred issue",
                     )?)?),
                 }
-                .apply(&mut self);
+                .apply(&mut self)?;
+            }
+            Some(IssueBookEventCase::TransferLocked(event)) => {
+                TransferEvent::Locked(transfer_lock_from_proto(required(
+                    event.lock.as_option(),
+                    "transfer lock",
+                )?)?)
+                .apply(&mut self)?;
+            }
+            Some(IssueBookEventCase::TransferRejected(event)) => {
+                TransferEvent::Rejected(transfer_rejection_from_proto(required(
+                    event.rejection.as_option(),
+                    "transfer rejection",
+                )?)?)
+                .apply(&mut self)?;
+            }
+            Some(IssueBookEventCase::TransferUnlocked(event)) => {
+                TransferEvent::Unlocked(transfer_rejection_from_proto(required(
+                    event.rejection.as_option(),
+                    "transfer unlock",
+                )?)?)
+                .apply(&mut self)?;
             }
             Some(IssueBookEventCase::MetadataChanged(event)) => {
                 let event = required(event.event.as_option(), "catalog event")?;
@@ -1538,3 +1847,6 @@ impl Evolve<LedgerEvent> for Book {
         Ok(self)
     }
 }
+
+#[cfg(test)]
+mod tests;

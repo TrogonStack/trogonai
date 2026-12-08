@@ -1,6 +1,6 @@
 # Run Board for a tenant
 
-Run one gateway per tenant. Prepare a tenant NATS account with durable
+Run the gateway in the tenant's identity and authorization scope. Prepare a tenant NATS account with durable
 JetStream storage and a server that supports atomic batch publishing. The
 integration suite exercises NATS Server 2.14.10. Use an OIDC issuer and
 audience for callers and provision the tenant graph in SpiceDB before
@@ -35,6 +35,7 @@ Set these variables using the service environment or credential manager.
 | --- | --- |
 | `BOARD_TENANT` | Tenant NATS account identifier used for canonical caller IDs and SpiceDB relationships |
 | `BOARD_NATS_URL`, `BOARD_NATS_CREDS` | NATS endpoint and path to the tenant service credentials file |
+| `BOARD_STORE_PEERS` | Optional JSON array mapping board IDs to independent stores in the same tenant |
 | `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
 | `BOARD_SPICEDB_ENDPOINT`, `BOARD_SPICEDB_TOKEN` | SpiceDB HTTP endpoint and service credential |
 | `BOARD_LISTEN` | HTTP listen address, default `127.0.0.1:8080` |
@@ -53,6 +54,31 @@ mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin boa
 
 The gateway starts the task and delivery workers and provisions starter issue
 definitions before serving requests.
+
+### Boards in independent stores
+
+Run the usual gateway and workers for each physical store. On gateways
+that serve requests for peer boards, configure `BOARD_STORE_PEERS` with
+the board IDs, the peer endpoint, and its service credentials file. All
+routes must belong to the same `BOARD_TENANT`. Keep the mapping consistent
+across replicas. Each board has one authoritative store.
+
+```json
+[
+  {
+    "boards": ["brd-01jd0000000000000000000051"],
+    "natsUrl": "tls://board-peer:4222",
+    "credentialsFile": "/run/secrets/board-peer.creds"
+  }
+]
+```
+
+A board absent from the map uses the gateway's local store. The gateway
+opens a configured peer store on first use. A failed connection returns
+an error to the request so it can retry against the same authority.
+Tenant-wide administration and background workers run against the local
+store. Configure the optional protocol compatibility mount on the gateway
+local to its board.
 
 ## Verify with an authenticated client
 

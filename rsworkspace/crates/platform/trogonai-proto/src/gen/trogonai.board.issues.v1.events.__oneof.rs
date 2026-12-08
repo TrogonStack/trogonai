@@ -29,6 +29,15 @@ pub mod issue_book_event {
         MetadataChanged(
             ::buffa::alloc::boxed::Box<super::super::super::IssueMetadataChanged>,
         ),
+        TransferLocked(
+            ::buffa::alloc::boxed::Box<super::super::super::IssueTransferLocked>,
+        ),
+        TransferRejected(
+            ::buffa::alloc::boxed::Box<super::super::super::IssueTransferRejected>,
+        ),
+        TransferUnlocked(
+            ::buffa::alloc::boxed::Box<super::super::super::IssueTransferUnlocked>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::IssueCreated> for Event {
@@ -146,6 +155,39 @@ pub mod issue_book_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::IssueTransferLocked> for Event {
+        fn from(v: super::super::super::IssueTransferLocked) -> Self {
+            Self::TransferLocked(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::IssueTransferLocked>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::IssueTransferLocked) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::IssueTransferRejected> for Event {
+        fn from(v: super::super::super::IssueTransferRejected) -> Self {
+            Self::TransferRejected(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::IssueTransferRejected>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::IssueTransferRejected) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::IssueTransferUnlocked> for Event {
+        fn from(v: super::super::super::IssueTransferUnlocked) -> Self {
+            Self::TransferUnlocked(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::IssueTransferUnlocked>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::IssueTransferUnlocked) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -186,6 +228,15 @@ pub mod issue_book_event {
                 }
                 Self::MetadataChanged(v) => {
                     map.serialize_entry("metadataChanged", &**v)?;
+                }
+                Self::TransferLocked(v) => {
+                    map.serialize_entry("transferLocked", &**v)?;
+                }
+                Self::TransferRejected(v) => {
+                    map.serialize_entry("transferRejected", &**v)?;
+                }
+                Self::TransferUnlocked(v) => {
+                    map.serialize_entry("transferUnlocked", &**v)?;
                 }
             }
             map.end()

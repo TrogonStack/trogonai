@@ -244,7 +244,7 @@ impl Store {
         channel: Option<&ChannelPath>,
         scope: Option<&GrantScope>,
     ) -> Result<bool> {
-        let candidates = crate::lookup::attachments::thread_candidates(self, board, attachment).await?;
+        let candidates = crate::lookup_index::attachments::thread_candidates(self, board, attachment).await?;
         for thread in candidates {
             let state = match self.read_thread(board, caller, &thread).await {
                 Ok(state) => state,
@@ -276,6 +276,87 @@ impl Store {
         }
         Ok(false)
     }
+
+    /// Copy a referenced attachment into this store's board-local namespace.
+    /// Returns false when an identical destination object already exists.
+    pub(crate) async fn copy_attachment_for_transfer(
+        &self,
+        source: &Store,
+        source_board: &str,
+        destination_board: &str,
+        id: &str,
+    ) -> Result<bool> {
+        board_id(source_board)?;
+        board_id(destination_board)?;
+        let source_key = attachment_key(source_board, id)?;
+        let destination_key = attachment_key(destination_board, id)?;
+        let source_store = source.attachment_blobs().await?;
+        let (source_info, source_key) = match attachment_info(source_store, &source_key).await {
+            Ok(info) => (info, source_key),
+            Err(error) if missing_attachment(&error) => {
+                let key = source
+                    .finished_attachment_key(source_board, id)
+                    .await?
+                    .ok_or(AttachmentError::Missing)?;
+                let info = attachment_info(source_store, &key).await?;
+                (info, key)
+            }
+            Err(error) => return Err(error),
+        };
+        let stored = stored_attachment(&source_info)?;
+        ensure!(
+            stored.attachment.id == id,
+            "attachment record does not match stored bytes"
+        );
+        let bytes = read_blob(source_store, &source_key, source_info.size).await?;
+        let destination_store = self.attachment_blobs().await?;
+        match attachment_info(destination_store, &destination_key).await {
+            Ok(info) => {
+                let existing = stored_attachment(&info)?;
+                let existing_bytes = read_blob(destination_store, &destination_key, info.size).await?;
+                ensure!(
+                    existing.attachment == stored.attachment && existing_bytes == bytes,
+                    "attachment identifier collision"
+                );
+                return Ok(false);
+            }
+            Err(error) if missing_attachment(&error) => {}
+            Err(error) => return Err(error),
+        }
+        destination_store
+            .put(
+                ObjectMetadata {
+                    name: destination_key,
+                    description: Some(serde_json::to_string(&stored)?),
+                    ..Default::default()
+                },
+                &mut Cursor::new(bytes),
+            )
+            .await?;
+        Ok(true)
+    }
+}
+
+fn missing_attachment(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref::<AttachmentError>(), Some(AttachmentError::Missing))
+}
+
+fn stored_attachment(info: &ObjectInfo) -> Result<StoredAttachment> {
+    let stored: StoredAttachment =
+        serde_json::from_str(info.description.as_deref().context("attachment record is missing")?)?;
+    ensure!(
+        stored.attachment.size == info.size as u64,
+        "attachment record does not match stored bytes"
+    );
+    Ok(stored)
+}
+
+async fn read_blob(store: &ObjectStore, key: &str, size: usize) -> Result<Vec<u8>> {
+    let object = store.get(key).await?;
+    let mut bytes = Vec::with_capacity(size);
+    object.take(size as u64 + 1).read_to_end(&mut bytes).await?;
+    ensure!(bytes.len() == size, "incomplete attachment");
+    Ok(bytes)
 }
 
 fn scope_reads_channel(scope: &GrantScope, channel: ChannelPath) -> bool {

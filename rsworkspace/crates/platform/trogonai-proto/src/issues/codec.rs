@@ -13,6 +13,47 @@ pub struct IssueBookStateSnapshotPayloadError(#[source] buffa::DecodeError);
 
 pub type IssueBookEventPayloadError = EventPayloadError<buffa::DecodeError>;
 
+pub type TransferContentPayloadError = EventPayloadError<buffa::DecodeError>;
+
+macro_rules! impl_transfer_content_codec {
+    ($record:ty, $event_type:literal) => {
+        impl EventEncode for $record {
+            type Error = TransferContentPayloadError;
+
+            fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+                Ok(self.encode_to_vec())
+            }
+        }
+
+        impl EventDecode for $record {
+            type Error = TransferContentPayloadError;
+
+            fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+                if event.event_type != $event_type {
+                    return Ok(EventDecodeOutcome::Skipped);
+                }
+                Self::decode_from_slice(event.payload)
+                    .map(EventDecodeOutcome::Decoded)
+                    .map_err(TransferContentPayloadError::Decode)
+            }
+        }
+
+        impl EventType for $record {
+            type Error = TransferContentPayloadError;
+
+            fn event_type(&self) -> Result<&'static str, Self::Error> {
+                Ok($event_type)
+            }
+        }
+
+        impl EventIdentity for $record {}
+    };
+}
+
+impl_transfer_content_codec!(v1::TransferContentState, "issue.transfer_content");
+impl_transfer_content_codec!(v1::TransferContentFence, "issue.transfer_fence");
+impl_transfer_content_codec!(v1::TransferContentUploads, "issue.attachment_content");
+
 pub const fn ledger_event_type(event: &IssueBookEventCase) -> &'static str {
     match event {
         IssueBookEventCase::Created(_) => "issue.created",
@@ -26,6 +67,9 @@ pub const fn ledger_event_type(event: &IssueBookEventCase) -> &'static str {
         IssueBookEventCase::TransferredOut(_) => "issue.transferred_out",
         IssueBookEventCase::TransferredIn(_) => "issue.transferred_in",
         IssueBookEventCase::MetadataChanged(_) => "issue.metadata_changed",
+        IssueBookEventCase::TransferLocked(_) => "issue.transfer_locked",
+        IssueBookEventCase::TransferRejected(_) => "issue.transfer_rejected",
+        IssueBookEventCase::TransferUnlocked(_) => "issue.transfer_unlocked",
     }
 }
 
@@ -78,6 +122,15 @@ impl EventDecode for v1::IssueBookEvent {
             }
             "issue.metadata_changed" => {
                 decode_case::<v1::IssueMetadataChanged>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.transfer_locked" => {
+                decode_case::<v1::IssueTransferLocked>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.transfer_rejected" => {
+                decode_case::<v1::IssueTransferRejected>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.transfer_unlocked" => {
+                decode_case::<v1::IssueTransferUnlocked>(event.payload).map(IssueBookEventCase::from)
             }
             _ => return Ok(EventDecodeOutcome::Skipped),
         };
@@ -155,6 +208,9 @@ fn encode_ledger_event_case(event: &IssueBookEventCase) -> Vec<u8> {
         IssueBookEventCase::TransferredOut(inner) => inner.encode_to_vec(),
         IssueBookEventCase::TransferredIn(inner) => inner.encode_to_vec(),
         IssueBookEventCase::MetadataChanged(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::TransferLocked(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::TransferRejected(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::TransferUnlocked(inner) => inner.encode_to_vec(),
     }
 }
 

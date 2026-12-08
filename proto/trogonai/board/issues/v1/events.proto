@@ -18,6 +18,9 @@ message IssueBookEvent {
     IssueTransferredOut transferred_out = 9;
     IssueTransferredIn transferred_in = 10;
     IssueMetadataChanged metadata_changed = 11;
+    IssueTransferLocked transfer_locked = 12;
+    IssueTransferRejected transfer_rejected = 13;
+    IssueTransferUnlocked transfer_unlocked = 14;
   }
 }
 
@@ -71,6 +74,18 @@ message IssueTransferredOut {
 message IssueTransferredIn {
   Transfer transfer = 1 [features.field_presence = LEGACY_REQUIRED];
   Issue issue = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueTransferLocked {
+  TransferLock lock = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueTransferRejected {
+  TransferRejection rejection = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueTransferUnlocked {
+  TransferRejection rejection = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message IssueMetadataChanged {

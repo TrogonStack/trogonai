@@ -71,6 +71,10 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             let code = match e {
                 IssueError::Invalid(_) => ErrorCode::InvalidArgument,
                 IssueError::Missing => ErrorCode::NotFound,
+                // The lock is visible to the ledger before the caller's channel grant is checked.
+                IssueError::TransferLocked { .. } => {
+                    return ConnectError::new(ErrorCode::NotFound, IssueError::Missing.to_string());
+                }
                 IssueError::RevisionConflict => ErrorCode::Aborted,
                 IssueError::KeyConflict => ErrorCode::AlreadyExists,
                 IssueError::DuplicateCycle => ErrorCode::FailedPrecondition,

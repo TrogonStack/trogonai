@@ -14,6 +14,7 @@ fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
 }
 
 mod constants;
+mod store_routes;
 use constants::{VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
 
 #[derive(Deserialize)]
@@ -106,6 +107,7 @@ async fn main() -> Result<()> {
     let nc = options.connect(required(&env, "BOARD_NATS_URL")?).await?;
     let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
     store.provision_starter_definitions().await?;
+    let store = store_routes::configure(store, &env).await?;
     let queue = TaskQueue::open(&store).await?;
     let reactors = board_server::reactors::Reactors::open_with_env(&store, &env).await?;
     let gateway = Arc::new(Gateway {
@@ -190,6 +192,16 @@ async fn main() -> Result<()> {
             }
         }
     };
+    let transfer_worker = async {
+        let mut clock = tokio::time::interval(Duration::from_secs(10));
+        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            clock.tick().await;
+            if let Err(error) = store.reconcile_issue_transfers().await {
+                tracing::warn!(%error, "issue transfer reconciliation will retry");
+            }
+        }
+    };
     let wake_worker = async {
         let Some(wakes) = wakes else {
             return std::future::pending().await;
@@ -219,6 +231,7 @@ async fn main() -> Result<()> {
     tokio::select! {
         result=axum::serve(listener,router).with_graceful_shutdown(trogon_std::signal::shutdown_signal())=>result?,
         ()=worker=>{},
+        ()=transfer_worker=>{},
         ()=wake_worker=>{},
         ()=slack_worker=>{},
     }

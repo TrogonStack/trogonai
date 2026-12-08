@@ -4,7 +4,7 @@ use board_client::trogonai::board::v1::BoardServiceExt;
 use board_runtime::handles::{MAX_TTL_SECONDS, now};
 use board_runtime::{Store, access::Caller};
 use connectrpc::{ConnectError, ErrorCode, RequestContext};
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 pub mod auth;
 mod inspector_sync;
 mod preview;
@@ -28,6 +28,18 @@ pub struct Gateway {
 }
 
 impl Gateway {
+    async fn for_board(&self, board: &str) -> Result<Cow<'_, Self>, ConnectError> {
+        Ok(
+            match self.store.scoped_to_board(board).await.map_err(rpc::service_error)? {
+                Cow::Borrowed(_) => Cow::Borrowed(self),
+                Cow::Owned(store) => Cow::Owned(Self {
+                    store,
+                    auth: self.auth.clone(),
+                }),
+            },
+        )
+    }
+
     pub async fn tick_slack_replies(&self, board: &str) -> anyhow::Result<()> {
         self.store
             .tick_slack_replies(board, async |owner| self.auth.recall(&self.store, board, owner).await)
@@ -50,6 +62,7 @@ impl Gateway {
         if !board_id.is_empty() {
             board_runtime::board_id(board_id).map_err(rpc::service_error)?;
         }
+        let store = self.store.for_board(board_id).await.map_err(rpc::service_error)?;
         let profile = ctx
             .headers()
             .get("board-profile")
@@ -58,8 +71,7 @@ impl Gateway {
             .map_err(|_| ConnectError::new(ErrorCode::InvalidArgument, "invalid profile selector"))?;
         if bearer.starts_with(board_runtime::handles::PREFIX) {
             let invalid = || ConnectError::new(ErrorCode::Unauthenticated, "invalid or expired handle");
-            let owner = self
-                .store
+            let owner = store
                 .handles
                 .resolve(bearer, board_id)
                 .await
@@ -73,12 +85,12 @@ impl Gateway {
             }
             return self
                 .auth
-                .recall(&self.store, board_id, &owner)
+                .recall(store, board_id, &owner)
                 .await
                 .map_err(|_| ConnectError::new(ErrorCode::Unavailable, "membership service unavailable"))?
                 .ok_or_else(invalid);
         }
-        self.auth.caller(&self.store, board_id, bearer, profile).await
+        self.auth.caller(store, board_id, bearer, profile).await
     }
 
     pub async fn narrow_handle_credential(

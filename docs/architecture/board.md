@@ -17,6 +17,23 @@ that fences an earlier worker after expiry or reassignment. Workers coordinate
 dependencies, lease expiry, scheduled delivery, and watcher delivery outside
 the originating command.
 
+### Moving an issue between boards
+
+A transfer changes which board accepts edits. The issue keeps its ID and
+receives a number from the destination board. Its old number remains an
+alias. Resolving that alias checks read access on both boards.
+
+The source records a transfer lock against the issue revision. A competing
+edit or transfer must observe the lock. The destination checks its own
+grants, prepares the issue's discussion and artifacts, and records its
+decision under the same transfer identity. Acceptance assigns the number
+and makes the destination the writer. The source then records departure.
+
+If the destination rejects the transfer, its durable rejection allows the
+source to release the lock. If a reply is lost, the source keeps the lock
+and retries with the same identity to learn the recorded decision. An
+acceptance may already have committed when a network request times out.
+
 ## Event log and views
 
 Each tenant uses its own NATS account. Within the account, `BOARD_EVENTS`

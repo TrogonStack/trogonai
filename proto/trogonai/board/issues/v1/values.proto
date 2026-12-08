@@ -158,6 +158,55 @@ message TransferReceipt {
   IssueLocation source = 1 [features.field_presence = LEGACY_REQUIRED];
   IssueLocation destination = 2 [features.field_presence = LEGACY_REQUIRED];
   uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  string transfer_id = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferIdentity {
+  IssueLocation source = 1 [features.field_presence = LEGACY_REQUIRED];
+  string destination_board = 2 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 3 [features.field_presence = LEGACY_REQUIRED];
+  string key = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 expected = 5;
+}
+
+message TransferLock {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  TransferIdentity identity = 2 [features.field_presence = LEGACY_REQUIRED];
+  Issue issue = 3 [features.field_presence = LEGACY_REQUIRED];
+  string home = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 home_number = 5 [features.field_presence = LEGACY_REQUIRED];
+  uint64 deadline_ms = 6 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferArrival {
+  Transfer transfer = 1 [features.field_presence = LEGACY_REQUIRED];
+  Issue issue = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferRejection {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  TransferIdentity identity = 2 [features.field_presence = LEGACY_REQUIRED];
+  string reason = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferDecision {
+  oneof decision {
+    TransferArrival accepted = 1;
+    TransferRejection rejected = 2;
+  }
+}
+
+message TransferCompletion {
+  oneof completion {
+    Transfer departed = 1;
+    TransferRejection unlocked = 2;
+  }
+}
+
+message TransferRequestEntry {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  string key = 2 [features.field_presence = LEGACY_REQUIRED];
+  string transfer_id = 3 [features.field_presence = LEGACY_REQUIRED];
 }
 
 message Transfer {

@@ -24,7 +24,13 @@ use serde::{Deserialize, Serialize};
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::{TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE};
 
-use crate::{Store, access::WORKFLOW_REPOSITORY_HEADER, board_id, issues::LedgerEvent, thread_id};
+use crate::{
+    Store,
+    access::WORKFLOW_REPOSITORY_HEADER,
+    board_id,
+    issues::{LedgerEvent, transfers::feed::stage_subject_filter},
+    thread_id,
+};
 
 pub use crate::cursor::Cursor;
 
@@ -179,6 +185,12 @@ struct RecentWindow {
     pending: u64,
 }
 
+#[derive(Clone, Copy)]
+struct OpenOptions {
+    scoped: bool,
+    include_history: bool,
+}
+
 impl RecentWindow {
     async fn next(&mut self) -> Result<Option<(u64, Message)>> {
         if self.pending == 0 {
@@ -211,9 +223,9 @@ impl<'a> Feed<'a> {
         after: Option<&Cursor>,
         filter: &EventFilter,
         initial: DeliverPolicy,
-        scoped: bool,
+        options: OpenOptions,
     ) -> Result<(Tail, u64)> {
-        Box::pin(self.open_consumer(board, caller, after, filter, initial, scoped)).await
+        Box::pin(self.open_consumer(board, caller, after, filter, initial, options)).await
     }
 
     async fn open_consumer(
@@ -223,7 +235,7 @@ impl<'a> Feed<'a> {
         after: Option<&Cursor>,
         filter: &EventFilter,
         initial: DeliverPolicy,
-        scoped: bool,
+        options: OpenOptions,
     ) -> Result<(Tail, u64)> {
         board_id(board)?;
         let mut filter = filter.clone();
@@ -245,8 +257,11 @@ impl<'a> Feed<'a> {
         subjects.push("trogonai.board.v1.events.*.issue.issues".into());
         subjects.push(format!(
             "trogonai.board.v1.events.{}.issue_relationships.relationships",
-            if scoped { "*" } else { board }
+            if options.scoped { "*" } else { board }
         ));
+        if options.include_history {
+            subjects.push(stage_subject_filter(board, filter.thread.as_deref()));
+        }
         let deliver_policy = match after {
             Some(cursor) => DeliverPolicy::ByStartSequence {
                 start_sequence: cursor.next_sequence(board)?,
@@ -304,7 +319,10 @@ impl<'a> Feed<'a> {
                 DeliverPolicy::ByStartSequence {
                     start_sequence: sequence,
                 },
-                true,
+                OpenOptions {
+                    scoped: true,
+                    include_history: true,
+                },
             )
             .await?;
         if pending == 0 {
@@ -324,7 +342,17 @@ impl<'a> Feed<'a> {
     ) -> Result<Vec<FeedEvent>> {
         ensure!(limit > 0, "read limit must be positive");
         let (mut tail, pending) = self
-            .open(board, caller, after, filter, DeliverPolicy::All, false)
+            .open(
+                board,
+                caller,
+                after,
+                filter,
+                DeliverPolicy::All,
+                OpenOptions {
+                    scoped: false,
+                    include_history: true,
+                },
+            )
             .await?;
         let mut result = Vec::new();
         for _ in 0..pending {
@@ -348,7 +376,17 @@ impl<'a> Feed<'a> {
         limit: usize,
     ) -> Result<Vec<ScannedEvent>> {
         let (mut tail, pending) = self
-            .open(board, caller, after, filter, DeliverPolicy::All, false)
+            .open(
+                board,
+                caller,
+                after,
+                filter,
+                DeliverPolicy::All,
+                OpenOptions {
+                    scoped: false,
+                    include_history: true,
+                },
+            )
             .await?;
         let mut events = Vec::new();
         for _ in 0..pending.min(limit as u64) {
@@ -370,7 +408,17 @@ impl<'a> Feed<'a> {
         A: AsyncFn() -> Result<Option<AccessContext>>,
     {
         let (mut tail, pending) = self
-            .open(board, caller, Some(after), filter, DeliverPolicy::All, false)
+            .open(
+                board,
+                caller,
+                Some(after),
+                filter,
+                DeliverPolicy::All,
+                OpenOptions {
+                    scoped: false,
+                    include_history: false,
+                },
+            )
             .await?;
         let mut last = None;
         for _ in 0..pending.min(128) {
@@ -431,7 +479,17 @@ impl<'a> Feed<'a> {
     {
         ensure!(page.limit > 0, "read limit must be positive");
         let (mut tail, pending) = self
-            .open(board, caller, page.after, filter, DeliverPolicy::All, remote.is_some())
+            .open(
+                board,
+                caller,
+                page.after,
+                filter,
+                DeliverPolicy::All,
+                OpenOptions {
+                    scoped: remote.is_some(),
+                    include_history: true,
+                },
+            )
             .await?;
         let mut result = Vec::new();
         for _ in 0..pending {
@@ -462,7 +520,7 @@ impl<'a> Feed<'a> {
         let mut events = VecDeque::new();
         for bounds in self.recent_bounds(2_000).await? {
             let mut records = self
-                .open_recent_window(board, caller, filter, bounds, remote.is_some())
+                .open_recent_window(board, caller, filter, bounds, remote.is_some(), true)
                 .await?;
             let remaining = page.limit - events.len();
             let mut window = VecDeque::new();
@@ -513,10 +571,21 @@ impl<'a> Feed<'a> {
         filter: &EventFilter,
         (lower, upper): (u64, u64),
         scoped: bool,
+        include_history: bool,
     ) -> Result<RecentWindow> {
         let after = (lower > 0).then(|| Cursor::at(board, lower));
         let (tail, pending) = self
-            .open(board, caller, after.as_ref(), filter, DeliverPolicy::All, scoped)
+            .open(
+                board,
+                caller,
+                after.as_ref(),
+                filter,
+                DeliverPolicy::All,
+                OpenOptions {
+                    scoped,
+                    include_history,
+                },
+            )
             .await?;
         Ok(RecentWindow { tail, upper, pending })
     }
@@ -542,7 +611,9 @@ impl<'a> Feed<'a> {
             ..Default::default()
         };
         for bounds in self.recent_bounds(128).await? {
-            let mut records = self.open_recent_window(board, caller, &filter, bounds, false).await?;
+            let mut records = self
+                .open_recent_window(board, caller, &filter, bounds, false, false)
+                .await?;
             let mut window = BTreeMap::new();
             while let Some((position, record)) = records.next().await? {
                 if let Some(FeedEvent {
@@ -576,7 +647,17 @@ impl<'a> Feed<'a> {
         filter: &EventFilter,
     ) -> Result<Tail> {
         Ok(self
-            .open(board, caller, after, filter, DeliverPolicy::New, false)
+            .open(
+                board,
+                caller,
+                after,
+                filter,
+                DeliverPolicy::New,
+                OpenOptions {
+                    scoped: false,
+                    include_history: false,
+                },
+            )
             .await?
             .0)
     }
@@ -589,7 +670,17 @@ impl<'a> Feed<'a> {
         filter: &EventFilter,
     ) -> Result<Tail> {
         Ok(self
-            .open(board, caller, after, filter, DeliverPolicy::New, true)
+            .open(
+                board,
+                caller,
+                after,
+                filter,
+                DeliverPolicy::New,
+                OpenOptions {
+                    scoped: true,
+                    include_history: false,
+                },
+            )
             .await?
             .0)
     }
@@ -782,6 +873,131 @@ impl Visibility {
         Box::pin(self.visible_scoped(message, caller, None::<&OneBoard<'_>>, None)).await
     }
 
+    async fn superseded_by_history(&self, issue_id: &str, revision: u64) -> Result<bool> {
+        let Some(state) =
+            crate::issues::transfers::content::content_state(self.store.stream(), &self.board, issue_id).await?
+        else {
+            return Ok(false);
+        };
+        Ok(matches!(state.phase, crate::issues::transfers::content::ContentPhase::Active) && revision < state.revision)
+    }
+
+    async fn transfer_history_visible(&self, issue_id: &str, transfer_id: &str) -> Result<bool> {
+        let Some(state) =
+            crate::issues::transfers::content::content_state(self.store.stream(), &self.board, issue_id).await?
+        else {
+            return Ok(false);
+        };
+        if state.transfer_id != transfer_id
+            || !matches!(state.phase, crate::issues::transfers::content::ContentPhase::Active)
+        {
+            return Ok(false);
+        }
+        match self.store.logical_content_board(&self.board, issue_id).await {
+            Ok(board) => Ok(board.as_deref() == Some(self.board.as_str())),
+            // Active local content is authoritative when the destination
+            // store does not have the source-side owner record.
+            Err(_) => Ok(true),
+        }
+    }
+
+    async fn transfer_history_payload(
+        &self,
+        caller: &AccessContext,
+        transfer_id: &str,
+        issue_id: &str,
+        input: EventData<'_>,
+        remote: Option<&impl BoardCallers>,
+        actor: &mut Option<String>,
+    ) -> Result<Option<FeedPayload>> {
+        let event_type = input.event_type;
+        if !self.transfer_history_visible(issue_id, transfer_id).await? {
+            return Ok(None);
+        }
+        let ledger = LedgerEvent::decode(input)?
+            .into_decoded()
+            .context("unrecognized transfer feed event")?;
+        if let Some(event) = crate::issues::proto::decode_issue(&ledger)? {
+            ensure!(event.issue.id == issue_id, "transfer feed issue mismatch");
+            if let Some(entry) = self.duplicate_relationship(&event, &self.board, caller, remote).await? {
+                *actor = Some(event.actor.clone());
+                return Ok(Some(entry));
+            }
+            let issue = &event.issue;
+            let channel = &issue.data.channel;
+            if !self
+                .store
+                .channel_access(&self.board, caller, channel)
+                .await?
+                .permissions
+                .contains(&Permission::Read)
+            {
+                return Ok(None);
+            }
+            let status_change = if event.kind() == "issue.created" {
+                board_domain::issue_status::StatusChange::capture(None, issue)
+            } else {
+                event.status_change.clone()
+            };
+            let matches_lifecycle = self.filter.matches_issue(event.kind(), issue, &event.actor);
+            let matches_transition =
+                status_change.is_some() && self.filter.matches_issue("issue.status_changed", issue, &event.actor);
+            if !(matches_lifecycle || matches_transition) {
+                return Ok(None);
+            }
+            *actor = Some(event.actor.clone());
+            return Ok(Some(FeedPayload::Issue {
+                status_change: status_change.map(Box::new),
+                current_status: self.store.current_feed_status(&self.board, &issue.id).await?,
+                id: issue.id.clone(),
+                number: issue.number,
+                revision: issue.revision,
+                channel: channel.clone(),
+                kind: event.kind().into(),
+            }));
+        }
+        if event_type != "issue.transferred_in" {
+            return Ok(None);
+        }
+        let Some(crate::issues::transfers::TransferEvent::Arrived { transfer, issue }) =
+            crate::issues::proto::decode_transfer(&ledger)?
+        else {
+            return Ok(None);
+        };
+        ensure!(issue.id == issue_id, "transfer feed arrival mismatch");
+        let coordinate = &transfer.receipt.destination;
+        if !self
+            .store
+            .channel_access(&self.board, caller, &transfer.channel)
+            .await?
+            .permissions
+            .contains(&Permission::Read)
+            || self.filter.thread.as_ref().is_some_and(|id| id != &coordinate.id)
+            || self
+                .filter
+                .channel
+                .as_ref()
+                .is_some_and(|p| !p.matches(&transfer.channel))
+            || (!self.filter.kinds.is_empty() && !self.filter.kinds.contains(event_type))
+            || self.filter.author.as_ref().is_some_and(|a| Some(a) != actor.as_ref())
+            || self.filter.text.is_some()
+            || self.filter.mention.is_some()
+            || !self.filter.labels.is_empty()
+            || !self.filter.task_states.is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(FeedPayload::Issue {
+            id: coordinate.id.clone(),
+            status_change: None,
+            current_status: self.store.current_feed_status(&self.board, issue_id).await?,
+            number: coordinate.number,
+            revision: transfer.receipt.revision,
+            channel: transfer.channel.clone(),
+            kind: event_type.into(),
+        }))
+    }
+
     async fn visible_scoped(
         &self,
         message: Message,
@@ -817,7 +1033,7 @@ impl Visibility {
             _ => None,
         };
         if let Some(storage_id) = storage_id {
-            if self.store.logical_issue_board(origin, storage_id).await?.as_deref() != Some(self.board.as_str()) {
+            if self.store.logical_content_board(origin, storage_id).await?.as_deref() != Some(self.board.as_str()) {
                 return Ok(None);
             }
         } else if origin != self.board && (family != "issue" && (family != "issue_relationships" || remote.is_none())) {
@@ -830,6 +1046,18 @@ impl Visibility {
             .and_then(|headers| headers.get("Trogon-Header-actor"))
             .map(|value| value.as_str().to_owned());
         let event = match family {
+            "transfer_stage" => {
+                ensure!(origin == self.board, "transfer feed board mismatch");
+                let (transfer_id, issue_id) = id.split_once(".feed.").context("invalid transfer feed subject")?;
+                thread_id(issue_id)?;
+                let Some(payload) = self
+                    .transfer_history_payload(caller, transfer_id, issue_id, input, remote, &mut actor)
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                payload
+            }
             "artifacts" => {
                 let event = board_domain::artifact::ArtifactEvent::decode(input)?
                     .into_decoded()
@@ -985,7 +1213,17 @@ impl Visibility {
                 let t = crate::issues::proto::decode_transfer(&event)
                     .context("unrecognized issue transfer event")?
                     .context("unrecognized issue transfer event")?;
-                let (t, coordinate) = match &t {
+                let (issue_id, revision) = match &t {
+                    crate::issues::transfers::TransferEvent::Departed(t) => (&t.receipt.source.id, t.receipt.revision),
+                    crate::issues::transfers::TransferEvent::Arrived { transfer, .. } => {
+                        (&transfer.receipt.destination.id, transfer.receipt.revision)
+                    }
+                    _ => return Ok(None),
+                };
+                if self.superseded_by_history(issue_id, revision).await? {
+                    return Ok(None);
+                }
+                let (t, coordinate, status_store) = match &t {
                     crate::issues::transfers::TransferEvent::Suggestion(_) => return Ok(None),
                     crate::issues::transfers::TransferEvent::Departed(t) => {
                         let Some(remote) = remote else {
@@ -994,8 +1232,8 @@ impl Visibility {
                         let Some(who) = remote.caller(&t.receipt.destination.board).await? else {
                             return Ok(None);
                         };
-                        if self
-                            .store
+                        let destination = self.store.for_board(&t.receipt.destination.board).await?;
+                        if destination
                             .visible_issue_endpoints(
                                 &t.receipt.destination.board,
                                 &who.access,
@@ -1005,8 +1243,8 @@ impl Visibility {
                             .is_none()
                         {
                             return Ok(None);
-                        };
-                        (t, &t.receipt.source)
+                        }
+                        (t, &t.receipt.source, destination)
                     }
                     crate::issues::transfers::TransferEvent::Arrived { transfer, .. } => {
                         if self
@@ -1018,8 +1256,11 @@ impl Visibility {
                         {
                             return Ok(None);
                         }
-                        (transfer, &transfer.receipt.destination)
+                        (transfer, &transfer.receipt.destination, &self.store)
                     }
+                    crate::issues::transfers::TransferEvent::Locked(_)
+                    | crate::issues::transfers::TransferEvent::Rejected(_)
+                    | crate::issues::transfers::TransferEvent::Unlocked(_) => return Ok(None),
                 };
                 if !self
                     .store
@@ -1041,8 +1282,7 @@ impl Visibility {
                 FeedPayload::Issue {
                     id: coordinate.id.clone(),
                     status_change: None,
-                    current_status: self
-                        .store
+                    current_status: status_store
                         .current_feed_status(&t.receipt.destination.board, &t.receipt.destination.id)
                         .await?,
                     number: coordinate.number,
@@ -1052,6 +1292,14 @@ impl Visibility {
                 }
             }
             "issue" if matches!(event_type, "issue.suggestion_changed" | "issue.suggestion_transferred") => {
+                return Ok(None);
+            }
+            "issue"
+                if matches!(
+                    event_type,
+                    "issue.transfer_locked" | "issue.transfer_rejected" | "issue.transfer_unlocked"
+                ) =>
+            {
                 return Ok(None);
             }
             "issue" if origin != self.board && event_type == "issue.metadata_changed" => {
@@ -1089,6 +1337,12 @@ impl Visibility {
                 let event = crate::issues::proto::decode_issue(&event)
                     .context("unrecognized issue event")?
                     .context("unrecognized issue event")?;
+                if self
+                    .superseded_by_history(&event.issue.id, event.issue.revision)
+                    .await?
+                {
+                    return Ok(None);
+                }
                 if let Some(entry) = self.duplicate_relationship(&event, origin, caller, remote).await? {
                     actor = Some(event.actor.clone());
                     entry

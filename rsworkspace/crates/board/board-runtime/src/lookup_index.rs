@@ -1,3 +1,5 @@
+pub(crate) mod attachments;
+
 use crate::{Store, board_id, thread_id};
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{
@@ -179,11 +181,11 @@ impl Lookups {
         board_id(board)?;
         let checkpoint = Checkpoint {
             bucket: &self.store.snapshots,
-            key: format!("board.lookups.v3.{board}"),
+            key: format!("board.lookups.v4.{board}"),
             replay_all,
         };
         Projector::new(self.store.stream().clone(), "board-lookups", checkpoint)
-            .with_filter_subject(format!("trogonai.board.v1.events.{board}.>"))
+            .with_filter_subject(format!("trogonai.board.v1.events.{board}.*.*"))
             .catch_up(Apply { index: self, board })
             .await?;
         Ok(())

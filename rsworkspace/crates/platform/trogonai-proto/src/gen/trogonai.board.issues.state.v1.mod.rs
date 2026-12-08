@@ -33,6 +33,8 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_ENTRY_JSON_ANY);
         reg.register_json_any(super::__ACTOR_TRANSFERS_ENTRY_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_RECEIPT_ENTRY_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_DECISION_ENTRY_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_COMPLETION_ENTRY_JSON_ANY);
         reg.register_json_any(super::__SUGGESTION_STATE_JSON_ANY);
         reg.register_json_any(super::__ISSUE_SUGGESTIONS_ENTRY_JSON_ANY);
         reg.register_json_any(super::__SUGGESTION_ENTRY_JSON_ANY);
@@ -88,6 +90,14 @@ pub use self::__buffa::view::ActorTransfersEntryOwnedView;
 pub use self::__buffa::view::TransferReceiptEntryView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferReceiptEntryOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferDecisionEntryView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferDecisionEntryOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferCompletionEntryView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferCompletionEntryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::SuggestionStateView;
 #[doc(inline)]

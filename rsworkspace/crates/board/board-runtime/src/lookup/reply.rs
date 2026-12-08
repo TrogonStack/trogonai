@@ -234,7 +234,7 @@ async fn finish(
             }
             // Once the subject revision changes an old helper can no longer append under this claim.
             let owner = store
-                .logical_issue_board(home, &cmd.thread_id)
+                .logical_content_board(home, &cmd.thread_id)
                 .await?
                 .ok_or(board_domain::issue::IssueError::Missing)?;
             let adapter = store.aggregate(&owner, Family::Thread)?;

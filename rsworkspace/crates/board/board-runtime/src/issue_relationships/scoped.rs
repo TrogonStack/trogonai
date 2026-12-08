@@ -67,10 +67,11 @@ impl Store {
     ) -> Result<String> {
         let reference = IssueRef::parse(local, reference)?;
         let caller = callers.caller(reference.board).await?.ok_or(AccessError::Denied)?;
+        let store = self.for_board(reference.board).await?;
         let id = if edit {
-            self.editable_issue(reference.board, &caller, reference.id).await?.id
+            store.editable_issue(reference.board, &caller, reference.id).await?.id
         } else {
-            self.readable_issue_id(reference.board, &caller, reference.id).await?
+            store.readable_issue_id(reference.board, &caller, reference.id).await?
         };
         Ok(IssueRef {
             board: reference.board,
@@ -238,7 +239,12 @@ impl Store {
         let mut visible = BTreeMap::<String, Issue>::new();
         for (target, ids) in boards {
             if let Some(caller) = callers.caller(target).await? {
-                for issue in self.visible_relationship_issues(target, &caller, &ids).await? {
+                for issue in self
+                    .for_board(target)
+                    .await?
+                    .visible_relationship_issues(target, &caller, &ids)
+                    .await?
+                {
                     visible.insert(
                         IssueRef {
                             board: target,

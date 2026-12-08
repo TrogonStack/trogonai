@@ -1,6 +1,5 @@
 //! Rebuildable lookup keys. Rows contain coordinates into the log, never message content.
 
-pub(crate) mod attachments;
 pub mod comments;
 mod reply;
 
@@ -42,7 +41,7 @@ pub struct ActorObservation {
 
 pub(crate) use crate::lookup_index::LookupBuckets;
 pub use crate::lookup_index::Lookups;
-use crate::lookup_index::{Checkpoint, ProjectionError, bucket, component, dimension, observe, posted, rows, sequence};
+use crate::lookup_index::{bucket, component, dimension, posted, rows, sequence};
 
 impl Store {
     pub async fn resolve_thread_id(&self, board: &str, caller: &AccessContext, id: &str) -> Result<String> {
@@ -369,7 +368,7 @@ impl Lookups {
                     if includes(&channel)
                         && self
                             .store
-                            .logical_issue_board(&home, &event.thread_id)
+                            .logical_content_board(&home, &event.thread_id)
                             .await?
                             .as_deref()
                             == Some(board)

@@ -1,0 +1,37 @@
+edition = "2024";
+
+package trogonai.board.issues.v1;
+
+import "trogonai/board/issues/v1/values.proto";
+
+// TransferContentPhase is the durable lifecycle of one destination-local
+// content handoff attempt.
+enum TransferContentPhase {
+  option features.enum_type = CLOSED;
+
+  TRANSFER_CONTENT_PHASE_UNSPECIFIED = 0;
+  TRANSFER_CONTENT_PHASE_PREPARED = 1;
+  TRANSFER_CONTENT_PHASE_ACTIVATING = 2;
+  TRANSFER_CONTENT_PHASE_ACTIVE = 3;
+  TRANSFER_CONTENT_PHASE_DISCARDED = 4;
+  TRANSFER_CONTENT_PHASE_INACTIVE = 5;
+}
+
+// TransferContentState is the compare-and-swap record for a content handoff.
+message TransferContentState {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+  TransferContentPhase phase = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// TransferContentFence prevents stale writers from extending fenced history.
+message TransferContentFence {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// TransferContentUploads carries form-upload bytes through a handoff.
+message TransferContentUploads {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated Upload uploads = 3;
+}

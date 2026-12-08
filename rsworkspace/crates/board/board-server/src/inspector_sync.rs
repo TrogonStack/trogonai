@@ -134,6 +134,10 @@ pub(crate) async fn read(
     Path((board, thread)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
+    let gateway = match gateway.for_board(&board).await {
+        Ok(scoped) => scoped,
+        Err(error) => return failure(error),
+    };
     let caller = match gateway.caller(&RequestContext::new(headers), &board).await {
         Ok(caller) => caller,
         Err(error) => return failure(error),

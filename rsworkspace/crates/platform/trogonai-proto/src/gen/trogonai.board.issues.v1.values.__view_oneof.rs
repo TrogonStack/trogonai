@@ -61,6 +61,40 @@ pub mod issue_status {
         ),
     }
 }
+pub mod transfer_decision {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, Debug)]
+    pub enum Decision<'a> {
+        Accepted(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferArrivalView<'a>,
+            >,
+        ),
+        Rejected(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferRejectionView<'a>,
+            >,
+        ),
+    }
+}
+pub mod transfer_completion {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, Debug)]
+    pub enum Completion<'a> {
+        Departed(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferView<'a>,
+            >,
+        ),
+        Unlocked(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferRejectionView<'a>,
+            >,
+        ),
+    }
+}
 pub mod field_rule {
     #[allow(unused_imports)]
     use super::*;
