@@ -467,6 +467,9 @@ impl StoreViolationSink {
             EgressViolationReason::SecretSigv4Unsignable => {
                 "the request cannot be re-signed after substituting a masked AWS credential".to_string()
             }
+            EgressViolationReason::SecretSigv4ForeignKey => {
+                "the request is signed with an AWS key the sandbox was not given".to_string()
+            }
             EgressViolationReason::SecretJwtMalformed => "a masked JWT credential is malformed".to_string(),
             EgressViolationReason::SecretJwtClaimsUnmatched => {
                 "the claims of a masked JWT credential do not match this request".to_string()

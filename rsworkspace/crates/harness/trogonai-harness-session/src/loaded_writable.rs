@@ -842,6 +842,7 @@ pub async fn open_conversation_writable_session(
                 files: Vec::new(),
                 turn_summary: None,
                 cancellation_origin: trogonai_harness_types::CancellationOrigin::Turn,
+                definition: None,
             });
             let seq = conversation_writer.append(timestamp_ms, interrupted.clone()).await?;
             replay_scan

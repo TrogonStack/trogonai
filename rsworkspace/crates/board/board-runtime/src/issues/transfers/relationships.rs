@@ -3,12 +3,15 @@ use std::collections::BTreeSet;
 use anyhow::Result;
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::issue::IssueError;
-use board_domain::issue_relationships::{IssueGraph, RelationshipEvent, RelationshipEventCase, v1 as relationship_v1};
+use board_domain::issue_relationships::{
+    IssueGraph, RelationshipCommand, RelationshipEvent, RelationshipEventCase, v1 as relationship_v1,
+};
 use trogon_decider::{EventData, EventDecode, EventEncode, EventType, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 
 use super::Transfer;
 use crate::Store;
+use crate::relationship_graph::Guarded;
 use crate::relationship_scope::{IssueRef, map_references};
 
 #[derive(Default)]
@@ -319,6 +322,43 @@ async fn append_relationship(store: &Store, board: &str, actor: &str, event: &Re
     Err(IssueError::RevisionConflict.into())
 }
 
+/// Captures the issue's edges and records its departure, guarded by the relationship cursor
+/// the edges were read at.
+///
+/// An edit that passed its checks before the transfer lock can still land after it. Fencing the
+/// departure on the capture cursor makes such an edit either land first, so the capture sees it,
+/// or conflict, so it regathers and finds the issue locked. The edges never miss it.
+async fn relocate_source(
+    source: &Store,
+    board: &str,
+    actor: &str,
+    source_issue: &str,
+    destination_issue: &str,
+) -> Result<TransferEdges> {
+    let command = RelationshipCommand {
+        event: relocated(source_issue, destination_issue),
+    };
+    for _ in 0..10 {
+        let (cursor, edges) = capture(source, source_issue, destination_issue).await?;
+        match source.commit_relationship_at(board, actor, &command, cursor).await? {
+            Guarded::Committed => return Ok(edges),
+            Guarded::Moved => {}
+            Guarded::Rejected(error) => return Err(error.into()),
+        }
+    }
+    Err(IssueError::RevisionConflict.into())
+}
+
+/// Reads the issue's edges with the relationship cursor they were read at.
+async fn capture(source: &Store, source_issue: &str, destination_issue: &str) -> Result<(u64, TransferEdges)> {
+    let head = source.stream().get_info().await?.state.last_sequence;
+    let (cursor, graph) = source.tenant_graph_at(head).await?;
+    Ok((
+        cursor,
+        TransferEdges::from_graph(&graph, source_issue, destination_issue),
+    ))
+}
+
 async fn previous_copy(destination: &Store, board: &str, id: &str) -> Result<Option<(String, TransferEdges)>> {
     let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
     let mut sequence = 1;
@@ -398,11 +438,15 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
     let destination = &transfer.receipt.destination.board;
     let source_issue = format!("{board}/{id}");
     let destination_issue = format!("{destination}/{id}");
-    let head = source.stream().get_info().await?.state.last_sequence;
-    let graph = source.tenant_graph(head).await?;
-    let edges = TransferEdges::from_graph(&graph, &source_issue, &destination_issue);
     let baseline = Box::pin(previous_copy(target, destination, id)).await?;
-    append_relationship(source, board, &transfer.actor, &relocated(id, &destination_issue)).await?;
+    let edges = Box::pin(relocate_source(
+        source,
+        board,
+        &transfer.actor,
+        &source_issue,
+        &destination_issue,
+    ))
+    .await?;
     append_relationship(
         target,
         destination,
@@ -434,5 +478,7 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
     Ok(())
 }
 
+#[cfg(test)]
+mod fence_tests;
 #[cfg(test)]
 mod tests;

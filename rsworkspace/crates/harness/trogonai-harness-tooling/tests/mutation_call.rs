@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 //! Reading a tool call as a change to a file.
 
 use std::sync::Arc;

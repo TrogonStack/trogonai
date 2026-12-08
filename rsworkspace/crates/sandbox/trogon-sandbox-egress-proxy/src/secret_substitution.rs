@@ -254,6 +254,29 @@ impl SubstitutionScope {
         Scanner::new(&self.request)
     }
 
+    /// `value` with each sentinel this scope replaces swapped for its real
+    /// value, and what is left of `value` once those sentinels are cut out.
+    /// `None` when `value` holds none of them.
+    pub(crate) fn split_sentinels(&self, value: &str) -> Option<(String, String)> {
+        let mut substituted = String::with_capacity(value.len());
+        let mut rest = String::new();
+        let mut pos = 0;
+        let mut replaced = false;
+        for found in self.request.automaton.find_iter(value) {
+            let Action::Replace { real, .. } = &self.request.actions[found.pattern().as_usize()] else {
+                continue;
+            };
+            substituted.push_str(&value[pos..found.start()]);
+            rest.push_str(&value[pos..found.start()]);
+            substituted.push_str(real.expose());
+            pos = found.end();
+            replaced = true;
+        }
+        substituted.push_str(&value[pos..]);
+        rest.push_str(&value[pos..]);
+        replaced.then_some((substituted, rest))
+    }
+
     pub(crate) fn response_rules(&self) -> Option<ResponseRules<'_>> {
         self.response.as_ref().map(ResponseRules)
     }

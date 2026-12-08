@@ -16,3 +16,10 @@ pub const MAX_LISTED_SKILL_FILE_BYTES: usize = 2048;
 /// Bounds the I/O a load spends on a skill that vendors a large tree, such as
 /// a `node_modules`, which would otherwise be walked in full on every load.
 pub const MAX_VISITED_SKILL_ENTRIES: usize = 512;
+
+/// Directory names a listing does not descend into.
+///
+/// These hold a skill's dependencies or build output, not files its text
+/// names; listing them would spend the caps on vendor files. Hidden
+/// directories such as `.venv` are already skipped.
+pub const VENDORED_DIRECTORIES: [&str; 3] = ["node_modules", "__pycache__", "venv"];

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What dispatch remembers about a result the model can no longer see whole.
 //!
 //! The transcript keeps the clamped text and nothing else. A result cut at the

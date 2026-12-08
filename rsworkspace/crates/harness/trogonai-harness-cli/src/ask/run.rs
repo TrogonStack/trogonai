@@ -125,7 +125,7 @@ pub struct Config<'cfg, T: HttpTransport + Clone + 'static> {
     pub run_modifiers: crate::surface::parse::LaunchModifiers,
     /// Secret store for the run's credentials.
     pub secret_store: &'cfg dyn SecretStore,
-    /// Supplies the system prompt and per-model prompt overlays.
+    /// Supplies the system prompt and per-turn guidance.
     pub prompt_policy: PromptPolicy,
     /// Directory names the list tool skips.
     pub ignored_list_entries: Vec<String>,
@@ -1064,8 +1064,12 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) project_notes: bool,
     /// Whether the agent searches the transcripts of the project's earlier sessions.
     pub(crate) session_history: bool,
-    /// How many earlier sessions the search tool was given, once it is registered.
-    pub(crate) session_history_earlier: Option<usize>,
+    /// Whether the notes are checked against earlier sessions before a new session's first turn.
+    pub(crate) notes_review: bool,
+    /// The earlier sessions the notes are checked against, once they are read.
+    pub(crate) notes_review_earlier: Option<Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
+    /// The note about the earlier sessions the search tool was given, once it is registered.
+    pub(crate) session_history_note: Option<String>,
     pub(crate) max_tool_result_bytes: usize,
     pub(crate) context_limits: context_limits::Limits,
     pub(crate) fast_mode: bool,
@@ -1309,7 +1313,9 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             subagent_worktrees: true,
             project_notes: false,
             session_history: false,
-            session_history_earlier: None,
+            notes_review: false,
+            notes_review_earlier: None,
+            session_history_note: None,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
             fast_mode: false,
@@ -1612,9 +1618,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         }
         self.learn_image_support().await;
         let model = ModelId::new(self.model.clone()).map_err(io::Error::other)?;
-        let limits = trogonai_harness_images::ProviderImageLimits::for_family(
-            trogonai_harness_images::family_for_model(model.as_str()),
-        );
+        let limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
         let snapshots = self
             .image_snapshot_storage_dir()
             .await
@@ -2976,6 +2980,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.subagent_worktrees = startup.subagent_worktrees;
         ctx.project_notes = startup.project_notes;
         ctx.session_history = startup.session_history;
+        ctx.notes_review = startup.notes_review;
         ctx.max_tool_result_bytes = startup.max_tool_result_bytes.max_bytes;
         ctx.context_limits = startup.context_limits;
         ctx.context_limits.apply_command_line(&ctx.cfg.context_limit_overrides);
@@ -3628,11 +3633,6 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
         system_prompt,
         custom_tool_guidance,
         skills_section: skills_prompt_section,
-        model_overlay: ctx
-            .cfg
-            .prompt_policy
-            .model_prompt_overlay(&ctx.model)
-            .map(str::to_owned),
         explicit_skills_section: explicit_skills_prompt_section,
         turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
         definition: Some(ctx.cfg.prompt_policy.digest()),
@@ -3656,10 +3656,14 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     });
     // A `--tools` list can take the search away again, and a note sending the
     // agent to a tool it does not have would cost it a call every turn.
-    config.session_history = ctx.session_history_earlier.filter(|_| {
+    config.session_history_note = ctx.session_history_note.clone().filter(|_| {
         trogonai_harness_types::ToolName::new("search_session_history")
             .is_ok_and(|name| ctx.deps.tool_registry.get(&name).is_some())
     });
+    config.notes_review = ctx
+        .notes_review_earlier
+        .clone()
+        .filter(|_| config.project_notes.is_some());
     config.workspace_root = Some(workspace_root.clone());
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();

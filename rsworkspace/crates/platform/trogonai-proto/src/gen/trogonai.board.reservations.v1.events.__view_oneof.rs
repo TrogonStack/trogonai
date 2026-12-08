@@ -11,5 +11,10 @@ pub mod reservation_event {
                 super::super::super::super::__buffa::view::ReservedView<'a>,
             >,
         ),
+        Released(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ReleasedView<'a>,
+            >,
+        ),
     }
 }

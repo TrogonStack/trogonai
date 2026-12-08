@@ -38,8 +38,6 @@ pub struct SystemPreamble {
     pub custom_tool_guidance: String,
     /// The skills the agent may reach for, described once.
     pub skills_section: String,
-    /// What this particular model needs said that the others do not.
-    pub model_overlay: Option<String>,
     /// Full named-skill instructions bound to the originating user turn.
     pub explicit_skills_section: String,
     /// Guidance attached once to each user turn as a context note, which a
@@ -67,9 +65,6 @@ impl SystemPreamble {
             if !section.is_empty() {
                 messages.push(Message::system(section.clone()));
             }
-        }
-        if let Some(overlay) = &self.model_overlay {
-            messages.push(Message::system(overlay.clone()));
         }
         messages
     }
@@ -264,10 +259,12 @@ pub struct RuntimeConfig {
     /// turn is shown them and asked to update them before a turn that changed
     /// files ends.
     pub project_notes: Option<crate::project_notes::ProjectNotes>,
-    /// How many of the project's earlier sessions the agent can search, when
-    /// it searches them: each turn is told to before it starts and to check
-    /// its work against what the user said there.
-    pub session_history: Option<usize>,
+    /// The note opening each turn about the project's earlier sessions, with
+    /// what the user asked in each, when the agent can search them.
+    pub session_history_note: Option<String>,
+    /// The project's earlier sessions, when the notes are checked against them
+    /// before a new session's first turn. Only read with `project_notes`.
+    pub notes_review: Option<std::sync::Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
     /// The project, when the run has one.
     pub workspace_root: Option<WorkspaceRoot>,
     /// The directories this run may reach, when the run is scoped.
@@ -303,7 +300,8 @@ impl RuntimeConfig {
             review_enabled: false,
             finish_review: false,
             project_notes: None,
-            session_history: None,
+            session_history_note: None,
+            notes_review: None,
             workspace_root: None,
             access_scope: None,
             authority: RootAuthority::root(),

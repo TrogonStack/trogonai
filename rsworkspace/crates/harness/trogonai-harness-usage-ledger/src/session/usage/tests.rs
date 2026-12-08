@@ -73,7 +73,7 @@ const SECOND_ID: &str = "gen_01ARZ3NDEKTSV4RRFFQ69G5FAW";
 
 fn snapshot() -> Snapshot {
     Snapshot {
-        billing: Availability::Complete,
+        billing: Completeness::Complete,
         api_duration_complete: true,
         wall_duration_complete: true,
         code_complete: true,
@@ -113,7 +113,7 @@ fn pending(id: &str, sequence_number: u64) -> PendingGeneration {
 
 fn waiting() -> Snapshot {
     let mut waiting = snapshot();
-    waiting.billing = Availability::Pending;
+    waiting.billing = Completeness::Pending;
     waiting.pending = vec![pending(FIRST_ID, 2)];
     waiting
 }
@@ -131,13 +131,13 @@ fn record(id: &str) -> GenerationRecord {
 
 fn rich(snapshot: &Snapshot) -> String {
     let mut out = String::new();
-    write_rich_snapshot(&mut out, snapshot).expect("a snapshot that adds up");
+    write_snapshot(&mut out, snapshot, Shape::Rich).expect("a snapshot that adds up");
     out
 }
 
 fn rollback(snapshot: &Snapshot) -> String {
     let mut out = String::new();
-    write_snapshot(&mut out, snapshot).expect("a snapshot that adds up");
+    write_snapshot(&mut out, snapshot, Shape::Rollback).expect("a snapshot that adds up");
     out
 }
 
@@ -169,7 +169,7 @@ fn the_rollback_shape_forgets_what_it_cannot_carry() {
         "a session restored from the older shape has to bill the same",
     );
     assert!(
-        !snapshot_eql(&original, &restored),
+        original != restored,
         "and it has to admit it no longer counts reasoning or requests",
     );
     assert_eq!(restored.tokens.reasoning(), None);
@@ -219,20 +219,20 @@ fn a_sequence_counts_from_one() {
 #[test]
 fn a_ledger_saying_it_is_complete_cannot_still_be_waiting_on_something() {
     let mut contradictory = waiting();
-    contradictory.billing = Availability::Complete;
+    contradictory.billing = Completeness::Complete;
     assert_eq!(validate(&contradictory), Err(SnapshotError::Malformed));
 }
 
 #[test]
 fn a_ledger_saying_it_is_waiting_has_to_be_waiting_on_something() {
     let mut contradictory = snapshot();
-    contradictory.billing = Availability::Pending;
+    contradictory.billing = Completeness::Pending;
     assert_eq!(validate(&contradictory), Err(SnapshotError::Malformed));
 }
 
 #[test]
 fn only_the_two_answers_that_name_the_wait_are_held_to_it() {
-    for billing in [Availability::Incomplete, Availability::Legacy] {
+    for billing in [Completeness::Incomplete, Completeness::Legacy] {
         let mut settled = snapshot();
         settled.billing = billing;
         assert_eq!(validate(&settled), Ok(()), "nothing outstanding is allowed");
@@ -463,7 +463,7 @@ fn the_billing_projection_ignores_what_a_rollback_cannot_see() {
     forgetful.models[0].request_count = None;
 
     assert!(billing_projection_eql(&original, &forgetful));
-    assert!(!snapshot_eql(&original, &forgetful));
+    assert!(original != forgetful);
 }
 
 #[test]
@@ -480,7 +480,10 @@ fn a_ledger_that_contradicts_itself_is_never_written_down() {
     let mut contradictory = snapshot();
     contradictory.settled_through_sequence = 9;
     let mut out = String::new();
-    assert_eq!(write_snapshot(&mut out, &contradictory), Err(SnapshotError::Malformed),);
+    assert_eq!(
+        write_snapshot(&mut out, &contradictory, Shape::Rollback),
+        Err(SnapshotError::Malformed),
+    );
     assert!(out.is_empty());
 }
 
@@ -562,7 +565,7 @@ fn legacy_usage_preserves_valid_snapshots_and_refuses_strict_cache_mismatch() {
 
         let unavailable = parse_legacy_snapshot(&tampered).expect("legacy path");
         validate(&unavailable).expect("the empty legacy ledger still validates");
-        assert_eq!(unavailable.billing, Availability::Legacy);
+        assert_eq!(unavailable.billing, Completeness::Legacy);
         assert!(unavailable.models.is_empty());
         assert!(unavailable.pending.is_empty());
         assert_eq!(parse_snapshot_value(&tampered), Err(SnapshotError::Malformed),);

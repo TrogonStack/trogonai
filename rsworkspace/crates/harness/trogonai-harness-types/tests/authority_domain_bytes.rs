@@ -1,5 +1,7 @@
 //! Credential authority digests are pinned so the hash domains cannot drift by accident.
 
+#![allow(clippy::unwrap_used)]
+
 use trogonai_harness_types::{CredentialAccountId, CredentialAuthority, CredentialSource};
 
 #[test]

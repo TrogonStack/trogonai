@@ -1,5 +1,5 @@
 use super::*;
-use crate::session::usage::MAX_USAGE_INCIDENTS;
+use crate::session::constants::MAX_USAGE_INCIDENTS;
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_types::gateway::GatewayTimestamp;
 use trogonai_harness_types::id::ModelId;
@@ -52,11 +52,11 @@ fn a_request_still_in_flight_leaves_the_ledger_unable_to_vouch_for_itself() {
 
     let taken = ledger.snapshot();
 
-    assert_eq!(taken.billing, Availability::Incomplete);
+    assert_eq!(taken.billing, Completeness::Incomplete);
     assert!(!taken.api_duration_complete);
     assert_eq!(
         ledger.billing(),
-        Availability::Complete,
+        Completeness::Complete,
         "the ledger itself has not lost anything yet: only a snapshot taken now is unusable"
     );
 }
@@ -69,7 +69,7 @@ fn a_request_proven_not_to_bill_leaves_the_account_whole() {
     ledger.finish_invocation(sequence, Duration::from_millis(40), DeliveryOutcome::Unbilled);
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Complete);
+    assert_eq!(taken.billing, Completeness::Complete);
     assert!(taken.api_duration_complete);
     assert_eq!(taken.api_duration, Duration::from_millis(40));
     assert_eq!(taken.settled_through_sequence, sequence.get());
@@ -83,7 +83,7 @@ fn a_delivery_nobody_can_prove_either_way_is_written_down_as_an_incident() {
     ledger.finish_invocation(sequence, Duration::from_millis(5), DeliveryOutcome::AmbiguousDelivery);
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Incomplete);
+    assert_eq!(taken.billing, Completeness::Incomplete);
     assert_eq!(taken.incidents.len(), 1);
     assert_eq!(taken.incidents[0].kind, IncidentKind::Incomplete);
 }
@@ -95,7 +95,7 @@ fn a_number_the_ledger_never_handed_out_means_it_has_already_lost_track() {
 
     ledger.finish_invocation(never_reserved, Duration::from_millis(5), DeliveryOutcome::Unbilled);
 
-    assert_eq!(ledger.billing(), Availability::Incomplete);
+    assert_eq!(ledger.billing(), Completeness::Incomplete);
     assert!(!ledger.snapshot().api_duration_complete);
 }
 
@@ -123,7 +123,7 @@ fn the_ledger_keeps_its_first_account_of_an_invocation_it_already_settled() {
         taken.api_duration, settled,
         "a retried hand-back must not bill the same request's time twice"
     );
-    assert_eq!(taken.billing, Availability::Pending);
+    assert_eq!(taken.billing, Completeness::Pending);
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn a_generation_settles_into_the_model_row_it_named_and_stops_being_waited_on() 
         .expect("a reportable record");
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Complete);
+    assert_eq!(taken.billing, Completeness::Complete);
     assert!(taken.pending.is_empty());
     assert_eq!(taken.models.len(), 1);
     assert_eq!(taken.models[0].model.as_str(), "anthropic/claude");
@@ -246,7 +246,7 @@ fn more_generations_than_the_ledger_can_wait_on_leave_it_unable_to_vouch() {
     );
 
     assert_eq!(refused, Err(LedgerError::CapacityExceeded));
-    assert_eq!(ledger.billing(), Availability::Incomplete);
+    assert_eq!(ledger.billing(), Completeness::Incomplete);
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn a_generation_given_up_on_is_marked_at_the_moment_it_was_first_seen() {
 
     let taken = ledger.snapshot();
     assert!(taken.pending.is_empty());
-    assert_eq!(taken.billing, Availability::Incomplete);
+    assert_eq!(taken.billing, Completeness::Incomplete);
     assert_eq!(taken.incidents[0].occurred_at, observed_at);
 }
 
@@ -346,11 +346,11 @@ fn a_snapshot_that_is_not_a_ledger_is_refused_rather_than_restored() {
     let (clock, mut ledger) = ledger();
     observe(&mut ledger, "1");
     let mut broken = ledger.snapshot();
-    broken.billing = Availability::Complete;
+    broken.billing = Completeness::Complete;
 
     let mut reopened = Ledger::fresh(Arc::clone(&clock) as Arc<dyn Clock>);
     assert_eq!(reopened.restore(&broken, None), Err(SnapshotError::Malformed));
-    assert_eq!(reopened.billing(), Availability::Complete);
+    assert_eq!(reopened.billing(), Completeness::Complete);
     assert!(reopened.snapshot().models.is_empty());
 }
 
@@ -402,7 +402,7 @@ fn a_legacy_ledger_reports_a_total_it_never_claims_to_have_counted() {
     let mut ledger = Ledger::legacy(Arc::clone(&clock) as Arc<dyn Clock>);
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Legacy);
+    assert_eq!(taken.billing, Completeness::Legacy);
     assert_eq!(taken.request_count, None);
     assert_eq!(taken.tokens.reasoning(), None);
 
@@ -455,7 +455,7 @@ fn a_ledger_that_is_emptied_forgets_what_it_was_waiting_on() {
     ledger.reset_fresh();
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Complete);
+    assert_eq!(taken.billing, Completeness::Complete);
     assert_eq!(taken.next_sequence, Sequence::FIRST);
     assert!(taken.pending.is_empty());
     assert_eq!(taken.lines_added, 0);
@@ -469,7 +469,7 @@ fn an_emptied_legacy_ledger_still_declines_to_claim_a_total() {
     ledger.reset_legacy();
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Legacy);
+    assert_eq!(taken.billing, Completeness::Legacy);
     assert_eq!(taken.request_count, None);
     assert!(!taken.code_complete);
 }
@@ -512,7 +512,7 @@ fn a_request_that_came_back_named_is_the_one_the_ledger_can_follow_up_on() {
         .expect("a generation nothing else claims");
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Pending);
+    assert_eq!(taken.billing, Completeness::Pending);
     assert_eq!(taken.pending.len(), 1);
     assert_eq!(taken.api_duration, Duration::from_millis(250));
 }
@@ -528,7 +528,7 @@ fn a_request_that_succeeded_without_saying_what_it_was_leaves_a_hole() {
 
     assert_eq!(
         ledger.billing(),
-        Availability::Incomplete,
+        Completeness::Incomplete,
         "something was almost certainly billed that the ledger cannot name"
     );
     assert!(ledger.pending().is_empty());
@@ -543,7 +543,7 @@ fn a_request_the_gateway_refused_billed_nothing() {
         .complete(&mut ledger, HttpStatus::new(429), &completion(None), &origin(), None)
         .expect("an invocation that can still be handed back");
 
-    assert_eq!(ledger.billing(), Availability::Complete);
+    assert_eq!(ledger.billing(), Completeness::Complete);
 }
 
 #[test]
@@ -560,7 +560,7 @@ fn a_delivery_the_transport_cannot_vouch_for_outranks_the_status_it_carried() {
     let taken = ledger.snapshot();
     assert_eq!(
         taken.billing,
-        Availability::Incomplete,
+        Completeness::Incomplete,
         "an earlier delivery may have billed under an identity trogonai will never see"
     );
     assert_eq!(
@@ -581,7 +581,7 @@ fn an_identity_the_gateway_contradicted_itself_about_is_not_followed_up_on() {
         .complete(&mut ledger, HttpStatus::new(200), &answered, &origin(), None)
         .expect("an invocation that can still be handed back");
 
-    assert_eq!(ledger.billing(), Availability::Incomplete);
+    assert_eq!(ledger.billing(), Completeness::Incomplete);
     assert!(ledger.pending().is_empty());
 }
 
@@ -597,7 +597,7 @@ fn a_price_that_arrived_on_the_stream_settles_the_turn_without_a_second_request(
         .expect("a generation nothing else claims");
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Complete);
+    assert_eq!(taken.billing, Completeness::Complete);
     assert!(taken.pending.is_empty());
     assert_eq!(taken.cost.amount(), 0.75);
     assert_eq!(taken.tokens.input(), 300);
@@ -616,7 +616,7 @@ fn a_price_whose_counts_contradict_each_other_is_left_for_reconciliation() {
         .expect("the turn is not failed by a price the ledger could not take");
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Pending);
+    assert_eq!(taken.billing, Completeness::Pending);
     assert_eq!(
         taken.pending.len(),
         1,
@@ -634,7 +634,7 @@ fn a_request_that_never_reached_the_gateway_billed_nothing() {
     observation.fail(&mut ledger, DeliveryOutcome::Unbilled);
 
     let taken = ledger.snapshot();
-    assert_eq!(taken.billing, Availability::Complete);
+    assert_eq!(taken.billing, Completeness::Complete);
     assert_eq!(taken.api_duration, Duration::from_millis(90));
     assert!(taken.api_duration_complete);
 }
@@ -646,7 +646,7 @@ fn a_request_that_may_have_reached_the_gateway_before_it_broke_leaves_a_hole() {
 
     observation.fail(&mut ledger, DeliveryOutcome::AmbiguousDelivery);
 
-    assert_eq!(ledger.billing(), Availability::Incomplete);
+    assert_eq!(ledger.billing(), Completeness::Incomplete);
     assert_eq!(ledger.snapshot().incidents.len(), 1);
 }
 

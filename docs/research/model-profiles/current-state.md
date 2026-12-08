@@ -41,8 +41,8 @@ implements. Behaviour tuned on one model is applied to every model.
 |---|---|---|
 | Name-keyed tables | `trogonai-harness-gateway/src/vercel_model_policy.rs` | Context windows per family, `xai/` parallel tool calls. `context_window_size`, `capabilities_for_model` and `resolve_gateway_provider_options` have no non-test callers |
 | Name-keyed tables | `trogonai-harness-gateway/src/model_catalog.rs` | Picker ranking and family grouping (opus, sonnet, gpt-5, codex, deepseek, minimax) |
-| Name-keyed tables | `trogonai-harness-images/src/provider_limits.rs` (`family_for_label`) | Image limits by substring: claude, openai, gemini, grok, zai |
-| Hard-coded id | `trogonai-harness-gateway/src/agent_request.rs` | `zai/glm-5.2` is the only model that gets a `user_agent` in its body |
+| Resolved profile | `trogonai-harness-types/src/model_profile.rs` (`ModelProfile::for_model`, `ModelProfile::for_route`) | Image limits per `ModelFamily`, read from the model slug (and, for the request image count, the route when the slug names no family) by substring: claude, openai, gemini, grok, zai. The one place image limits and the request user agent read a model name |
+| Profile flag | `trogonai-harness-gateway/src/agent_request.rs` | Adds a `user_agent` to the body when `ModelProfile::sends_request_user_agent` is set; only the `model/zai/glm-5.2` profile sets it (exact match) |
 | Hard-coded id | `trogonai-harness-gateway/src/premium_latency.rs` | Ultrafast tier allowlist |
 | Hard-coded id | `trogonai-harness-agent/src/vision/constants.rs` | One image model for every conversation model |
 | Per-server wire setting | `configured_provider.rs` `SystemMessages::Single` | Merge instructions into one leading system message (Qwen's chat template) |

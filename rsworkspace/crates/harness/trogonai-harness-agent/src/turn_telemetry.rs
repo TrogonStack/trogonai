@@ -24,7 +24,7 @@ use trogonai_harness_telemetry::{
     TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
 };
 use trogonai_harness_types::web::{ToolNetworkCall, ToolNetworkCallKind};
-use trogonai_harness_types::{ContentHash, ProviderUsage, SessionId, ToolCall, ToolCallId};
+use trogonai_harness_types::{ContentHash, ModelProfile, ProviderUsage, SessionId, ToolCall, ToolCallId};
 
 use crate::context_rule_report::ContextRuleReport;
 use crate::finalization::PromptOutcome;
@@ -211,8 +211,8 @@ pub struct TurnTelemetry {
     span: SpanPosition,
     trace_state: Option<TraceState>,
     previous_turn: Option<SpanContext>,
-    /// When the turn opened, and the definition it opened under.
-    opened: Mutex<Option<(SystemTime, Option<String>)>>,
+    /// When the turn opened, and what it opened under.
+    opened: Mutex<Option<Opened>>,
     finished: AtomicBool,
     tools: Mutex<HashMap<ToolCallId, OpenToolCall>>,
     /// Each finished call and its span, so a request it sent that is written
@@ -226,6 +226,14 @@ pub struct TurnTelemetry {
 /// reported late is better than a turn that cannot report at all.
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// When a turn opened, and what it opened under, for its ending to repeat.
+#[derive(Clone)]
+struct Opened {
+    at: SystemTime,
+    agent_version: Option<String>,
+    model_profile: &'static str,
 }
 
 /// A tool call that has started and not yet finished.
@@ -244,25 +252,30 @@ impl TurnTelemetry {
     }
 
     /// Reports that the turn opened under `definition`, the digest of the
-    /// agent definition its prompt came from. Only the first call counts.
-    pub(crate) fn started(&self, definition: Option<ContentHash>) {
-        let (at, agent_version) = {
+    /// agent definition its prompt came from, and under `profile`, the model
+    /// profile of its provider and model. Only the first call counts.
+    pub(crate) fn started(&self, definition: Option<ContentHash>, profile: &ModelProfile) {
+        let opening = {
             let mut opened = held(&self.opened);
             if self.detached || opened.is_some() {
                 return;
             }
-            let at = self.clock.now();
-            let agent_version = definition.map(|digest| format!("sha256:{digest}"));
-            *opened = Some((at, agent_version.clone()));
-            (at, agent_version)
+            let opening = Opened {
+                at: self.clock.now(),
+                agent_version: definition.map(|digest| format!("sha256:{digest}")),
+                model_profile: profile.id,
+            };
+            *opened = Some(opening.clone());
+            opening
         };
         self.sink.record(TelemetryRecord::TurnStarted(TurnStartedRecord {
             span: self.span,
             scope: self.scope(TraceContext::new()),
-            started_at: at,
+            started_at: opening.at,
             trace_state: self.trace_state.clone(),
             previous_turn: self.previous_turn,
-            agent_version,
+            agent_version: opening.agent_version,
+            model_profile: Some(opening.model_profile.to_owned()),
         }));
     }
 
@@ -273,7 +286,14 @@ impl TurnTelemetry {
             return;
         }
         let now = self.clock.now();
-        let (started_at, agent_version) = held(&self.opened).clone().unwrap_or((now, None));
+        let (started_at, agent_version, model_profile) = match held(&self.opened).clone() {
+            Some(Opened {
+                at,
+                agent_version,
+                model_profile,
+            }) => (at, agent_version, Some(model_profile.to_owned())),
+            None => (now, None, None),
+        };
         self.sink.record(TelemetryRecord::TurnFinished(TurnFinishedRecord {
             span: self.span,
             scope: self.scope(TraceContext::new()),
@@ -281,6 +301,7 @@ impl TurnTelemetry {
             duration: now.duration_since(started_at).unwrap_or_default(),
             outcome: turn_outcome(outcome),
             agent_version,
+            model_profile,
         }));
     }
 

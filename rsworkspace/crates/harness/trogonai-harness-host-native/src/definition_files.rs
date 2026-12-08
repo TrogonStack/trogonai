@@ -7,7 +7,9 @@ use std::io::{self, Read as _};
 use std::path::Path;
 
 mod constants;
-pub use constants::{MAX_DEFINITION_BYTES, MAX_DEFINITION_NAME_BYTES};
+pub use constants::MAX_DEFINITION_BYTES;
+// The name rule is the interface's, so a guest serving parts checks it too.
+pub use trogonai_harness_agent_definition::{MAX_DEFINITION_NAME_BYTES, is_definition_name};
 
 /// Why a part could not be read.
 #[derive(Debug, thiserror::Error)]
@@ -29,19 +31,6 @@ pub enum DefinitionReadError {
         /// The read failure.
         source: io::Error,
     },
-}
-
-/// Whether `name` has the shape a definition part name must have.
-///
-/// Checked before the name is joined onto a path, so no name can reach a file
-/// outside the directory.
-#[must_use]
-pub fn is_definition_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_DEFINITION_NAME_BYTES
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// The text of part `name` in `directory`, or `None` when it has no file.
