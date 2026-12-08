@@ -42,7 +42,7 @@ use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::{Attempt, FinishReason, StepId, ToolName, TurnId, TurnPresentationOutcome};
-use trogonai_harness_types::{Message, ProviderReplay, ProviderSelection};
+use trogonai_harness_types::{Message, ModelProfile, ProviderReplay, ProviderSelection};
 
 use crate::answer_accepted::{AcceptedAnswerSeams, SettledCalls, accept_answer, settle_provider_calls};
 use crate::assistant_stream::{
@@ -635,7 +635,10 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
     };
     let telemetry = seams.accounting.telemetry;
     if let Some(telemetry) = telemetry {
-        telemetry.started(turn.config.preamble.definition);
+        // The route-aware profile: a slug that names no vendor still resolves
+        // to the family its provider route fronts.
+        let profile = ModelProfile::for_route(&turn.job.provider, &turn.job.route.model);
+        telemetry.started(turn.config.preamble.definition, &profile);
     }
     let opened = open_turn(
         TurnExecutionSeams {

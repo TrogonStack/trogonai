@@ -94,6 +94,9 @@ pub struct TurnStartedRecord {
     /// The agent definition the turn ran under: `sha256:` and the hex of its
     /// digest. Absent when the turn ran under no served definition.
     pub agent_version: Option<String>,
+    /// The id of the model profile the turn ran under, such as
+    /// `family/anthropic` or `model/zai/glm-5.2`.
+    pub model_profile: Option<String>,
 }
 
 /// A turn ended.
@@ -118,6 +121,8 @@ pub struct TurnFinishedRecord {
     pub outcome: TurnOutcome,
     /// The agent definition the turn ran under, as its opening reported it.
     pub agent_version: Option<String>,
+    /// The model profile the turn ran under, as its opening reported it.
+    pub model_profile: Option<String>,
 }
 
 /// How a turn ended.

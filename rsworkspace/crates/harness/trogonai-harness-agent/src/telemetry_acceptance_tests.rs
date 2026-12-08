@@ -33,12 +33,13 @@ fn session(rig: &Rig, sink: &Arc<CapturingTelemetrySink>) -> SessionTelemetry {
 }
 
 fn run(rig: &Rig, attempts: Vec<Vec<Result<StreamEvent, ProviderError>>>, telemetry: &TurnTelemetry) {
-    run_under(rig, &a_config(), attempts, telemetry);
+    run_under(rig, &a_config(), &a_named_job(), attempts, telemetry);
 }
 
 fn run_under(
     rig: &Rig,
     config: &RuntimeConfig,
+    job: &QueuedPrompt,
     attempts: Vec<Vec<Result<StreamEvent, ProviderError>>>,
     telemetry: &TurnTelemetry,
 ) {
@@ -47,7 +48,7 @@ fn run_under(
     run_recording_with_controls(
         rig,
         config,
-        &a_named_job(),
+        job,
         &provider,
         &storage,
         None,
@@ -172,7 +173,7 @@ fn a_turn_reports_the_definition_its_preamble_came_from_at_both_ends() {
     let mut config = a_config();
     config.preamble.definition = Some(definition);
 
-    run_under(&rig, &config, vec![terminal("Done.")], &turn);
+    run_under(&rig, &config, &a_named_job(), vec![terminal("Done.")], &turn);
 
     let version = Some(format!("sha256:{definition}"));
     let records = sink.records();
@@ -184,6 +185,50 @@ fn a_turn_reports_the_definition_its_preamble_came_from_at_both_ends() {
     };
     assert_eq!(started.agent_version, version);
     assert_eq!(finished.agent_version, version);
+}
+
+/// The model profile a run of `job` reports at the opening and the ending of its turn.
+fn reported_profiles(job: &QueuedPrompt) -> (Option<String>, Option<String>) {
+    let rig = Rig::new();
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let turn = session(&rig, &sink).turn(NonZeroU64::MIN, None);
+
+    run_under(&rig, &a_config(), job, vec![terminal("Done.")], &turn);
+
+    let records = sink.records();
+    let Some(TelemetryRecord::TurnStarted(started)) = records.first() else {
+        unreachable!("the first record opens the turn");
+    };
+    let Some(TelemetryRecord::TurnFinished(finished)) = records.last() else {
+        unreachable!("the last record closes the turn");
+    };
+    (started.model_profile.clone(), finished.model_profile.clone())
+}
+
+#[test]
+fn a_turn_on_an_anthropic_model_reports_the_anthropic_family_profile() {
+    let profile = Some("family/anthropic".to_owned());
+
+    assert_eq!(reported_profiles(&a_named_job()), (profile.clone(), profile));
+}
+
+#[test]
+fn a_turn_on_a_model_with_its_own_profile_reports_that_profile() {
+    let mut job = a_named_job();
+    job.route.model = ModelId::new("zai/glm-5.2").expect("a well-formed model id");
+    let profile = Some("model/zai/glm-5.2".to_owned());
+
+    assert_eq!(reported_profiles(&job), (profile.clone(), profile));
+}
+
+#[test]
+fn a_turn_on_a_slug_that_names_no_vendor_reports_its_routes_family() {
+    let mut job = a_named_job();
+    job.provider = trogonai_harness_types::ProviderId::Codex;
+    job.route.model = ModelId::new("gpt-5.5").expect("a well-formed model id");
+    let profile = Some("family/openai".to_owned());
+
+    assert_eq!(reported_profiles(&job), (profile.clone(), profile));
 }
 
 #[test]

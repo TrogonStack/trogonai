@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_telemetry::CapturingTelemetrySink;
-use trogonai_harness_types::{ToolCallId, ToolName, ToolUsage};
+use trogonai_harness_types::{ModelId, ToolCallId, ToolName, ToolUsage};
 
 use super::*;
 use trogonai_harness_types::web::{ToolNetworkCall, ToolNetworkCallKind};
@@ -27,6 +27,10 @@ fn turn() -> (TurnTelemetry, Arc<CapturingTelemetrySink>) {
     (session.turn(NonZeroU64::MIN, None), sink)
 }
 
+fn profile() -> ModelProfile {
+    ModelProfile::for_model(&ModelId::new("a-model").unwrap())
+}
+
 fn call(id: &str) -> ToolCall {
     ToolCall::local(
         ToolCallId::new(id).unwrap(),
@@ -39,8 +43,8 @@ fn call(id: &str) -> ToolCall {
 fn a_turn_reports_its_opening_and_its_ending_once_each() {
     let (turn, sink) = turn();
 
-    turn.started(None);
-    turn.started(None);
+    turn.started(None, &profile());
+    turn.started(None, &profile());
     turn.finished(PromptOutcome::Interrupted);
     turn.finished(PromptOutcome::Error);
 
@@ -57,7 +61,7 @@ fn the_definition_a_turn_opened_under_is_reported_at_both_ends() {
     let (turn, sink) = turn();
     let definition = ContentHash::of(b"definition");
 
-    turn.started(Some(definition));
+    turn.started(Some(definition), &profile());
     turn.finished(PromptOutcome::Assistant);
 
     let version = Some(format!("sha256:{definition}"));
@@ -71,6 +75,27 @@ fn the_definition_a_turn_opened_under_is_reported_at_both_ends() {
     };
     assert_eq!(started.agent_version, version);
     assert_eq!(finished.agent_version, version);
+}
+
+#[test]
+fn the_model_profile_a_turn_opened_under_is_reported_at_both_ends() {
+    let (turn, sink) = turn();
+    let glm = ModelProfile::for_model(&ModelId::new("zai/glm-5.2").unwrap());
+
+    turn.started(None, &glm);
+    turn.finished(PromptOutcome::Assistant);
+
+    let profile = Some("model/zai/glm-5.2".to_owned());
+    let records = sink.records();
+    let [
+        TelemetryRecord::TurnStarted(started),
+        TelemetryRecord::TurnFinished(finished),
+    ] = &records[..]
+    else {
+        unreachable!("an opening and an ending");
+    };
+    assert_eq!(started.model_profile, profile);
+    assert_eq!(finished.model_profile, profile);
 }
 
 #[test]
@@ -139,7 +164,7 @@ fn a_request_outside_any_turn_is_the_root_of_a_trace_of_its_own() {
         failure: None,
     };
 
-    detached.started(None);
+    detached.started(None, &profile());
     detached.model_call(call());
     detached.model_call(call());
     detached.finished(PromptOutcome::Assistant);
@@ -150,7 +175,7 @@ fn a_request_outside_any_turn_is_the_root_of_a_trace_of_its_own() {
     assert!(spans.iter().all(|span| span.parent.is_none()));
     assert_ne!(spans[0].context.trace_id, spans[1].context.trace_id);
     let later = session.turn(NonZeroU64::MIN, None);
-    later.started(None);
+    later.started(None, &profile());
     let TelemetryRecord::TurnStarted(started) = &sink.records()[2] else {
         unreachable!("the turn opened");
     };
@@ -189,7 +214,7 @@ fn a_childs_turn_continues_the_parents_trace_under_the_spawning_call() {
     };
 
     let child_turn = child.turn(NonZeroU64::new(3).unwrap());
-    child_turn.started(None);
+    child_turn.started(None, &profile());
 
     let TelemetryRecord::TurnStarted(started) = &sink.records()[0] else {
         unreachable!("the child turn opened");
