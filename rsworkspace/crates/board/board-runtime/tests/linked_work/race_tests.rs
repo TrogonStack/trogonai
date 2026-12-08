@@ -28,11 +28,11 @@ async fn race(order: Order) -> Result<()> {
         let (store, owner, barrier) = (store.clone(), owner.clone(), barrier.clone());
         async move {
             barrier.wait().await;
-            write(&store, &owner, TaskCommand::Complete { epoch: 1 }, "finish").await?;
+            let result = write(&store, &owner, TaskCommand::Complete { epoch: 1 }, "finish").await;
             if matches!(order, Order::BetweenReadAndCommit) {
                 barrier.wait().await;
             }
-            Ok::<_, anyhow::Error>(())
+            result
         }
     });
 

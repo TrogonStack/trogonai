@@ -80,6 +80,21 @@ impl Store {
         .qualified())
     }
 
+    async fn require_removable_parent(&self, local: &str, callers: &impl BoardCallers, parent: &str) -> Result<()> {
+        let at = IssueRef::parse(local, parent)?;
+        if self
+            .for_board(at.board)
+            .await?
+            .deletions
+            .deleted(at.board, at.id)
+            .await?
+        {
+            return Ok(());
+        }
+        self.relationship_issue(local, callers, parent, true).await?;
+        Ok(())
+    }
+
     async fn scoped_change_event(
         &self,
         local: &str,
@@ -100,7 +115,7 @@ impl Store {
                 if let Some(previous) = &previous_parent
                     && previous != &parent
                 {
-                    self.relationship_issue(local, callers, previous, true).await?;
+                    self.require_removable_parent(local, callers, previous).await?;
                 }
                 child_placed(source.into(), parent, anchor(before).await?, previous_parent)
             }
@@ -112,7 +127,8 @@ impl Store {
             ),
             A::RemoveParent => {
                 let parent = graph.parent(source).ok_or(RelationshipError::Missing)?;
-                child_removed(source.into(), edit(parent).await?)
+                self.require_removable_parent(local, callers, parent).await?;
+                child_removed(source.into(), parent.into())
             }
             A::AddBlockedBy { blocker } => dependency_added(source.into(), edit(&blocker).await?),
             A::RemoveBlockedBy { blocker } => dependency_removed(source.into(), edit(&blocker).await?),
