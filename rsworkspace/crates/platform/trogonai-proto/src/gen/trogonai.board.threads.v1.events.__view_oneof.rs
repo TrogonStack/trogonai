@@ -58,6 +58,16 @@ pub mod thread_change {
                 super::super::super::super::__buffa::view::TaskChangeView<'a>,
             >,
         ),
+        ClaimAttemptClosed(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ClaimAttemptClosedView<'a>,
+            >,
+        ),
+        GraphEffectClosed(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::GraphEffectClosedView<'a>,
+            >,
+        ),
     }
 }
 pub mod task_event {
@@ -128,6 +138,13 @@ pub mod task_event {
         Expired(
             ::buffa::alloc::boxed::Box<
                 super::super::super::super::__buffa::view::TaskExpiredEventView<'a>,
+            >,
+        ),
+        DependencyChanged(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TaskDependencyChangedEventView<
+                    'a,
+                >,
             >,
         ),
     }

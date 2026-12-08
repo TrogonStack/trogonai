@@ -100,6 +100,7 @@ fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
         1,
     );
     let completed = TaskCommand::DependencyChanged {
+        observed_position: 0,
         dependency: "work".into(),
         completed: true,
     };
@@ -113,6 +114,7 @@ fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
     apply(
         &mut task,
         TaskCommand::DependencyChanged {
+            observed_position: 0,
             dependency: "work".into(),
             completed: false,
         },
@@ -167,4 +169,20 @@ fn claim_candidates_prefer_assignments_preserve_age_and_limit_scan() {
         labels,
     });
     assert_eq!(claim_candidates(items, "ada", &matching, 4), vec!["mine", "old", "new"]);
+}
+
+#[test]
+fn latest_dependency_observation_survives_reordered_completion_and_reopen() {
+    let mut task = Task::create(BTreeSet::from(["need".into()]));
+    let observed = |position, completed| TaskCommand::DependencyChanged {
+        dependency: "need".into(),
+        completed,
+        observed_position: position,
+    };
+    apply(&mut task, observed(3, false), "reactor", 1);
+    assert!(apply(&mut task, observed(2, true), "reactor", 2).is_empty());
+    assert!(task.completed_needs().is_empty());
+    apply(&mut task, observed(4, true), "reactor", 3);
+    assert!(apply(&mut task, observed(3, false), "reactor", 4).is_empty());
+    assert_eq!(task.completed_needs(), &["need"]);
 }

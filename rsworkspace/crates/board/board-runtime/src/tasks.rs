@@ -3,25 +3,34 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::{kv, stream::RawMessageErrorKind};
+use async_nats::jetstream::kv;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{AccessContext, ChannelPath},
-    task::{TaskCommand, VercelTaskCommand, VercelTaskStart},
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
+    task_claim::TaskClaimState,
+    thread::{ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::time::Instant;
-use trogon_decider::{EventData, EventDecode, Events, Evolve};
-use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, ensure_bucket, subject_current_position};
-use trogon_decider_runtime::{ExecutionResult, StreamPosition};
+use trogon_decider::{EventData, EventDecode, Evolve};
+use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, ensure_bucket};
+use trogon_decider_runtime::StreamPosition;
+
+use trogonai_proto::board::tasks::v1::ClaimPinned;
 
 use crate::{Store, board_id, thread_id};
 
+mod claims;
+mod constants;
+pub use claims::LegacyClaimCorruptError as LegacyClaimCorrupt;
+mod graph;
 mod index;
+mod legacy_graph;
+pub use legacy_graph::LegacyGraphIntentDecodeError;
 mod plan;
 mod projection;
+mod reactor;
 mod vercel_batch;
 pub use plan::{PlanNeed, PlanTask};
 pub use vercel_batch::{VercelBatch, VercelBatchReceipt, VercelBatchTask};
@@ -57,7 +66,20 @@ struct GraphIntent {
     expected: Option<StreamPosition>,
 }
 
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskInterruption {
+    AfterPin,
+    AfterThreadAppend,
+    AfterProposal,
+    AfterGraphThreadAppend,
+    BeforeReactionSettle,
+    AfterExpiryPlan,
+}
+
 pub struct TaskQueue<'a> {
+    #[cfg(feature = "test-support")]
+    interrupt_at: Option<TaskInterruption>,
     store: &'a Store,
     ready: kv::Store,
     needs: kv::Store,
@@ -97,7 +119,18 @@ impl<'a> TaskQueue<'a> {
         };
         let ready = ensure_bucket(&store.js, bucket("board-ready-tasks")).await?;
         let needs = ensure_bucket(&store.js, bucket("board-task-needs")).await?;
-        Ok(Self { store, ready, needs })
+        Ok(Self {
+            store,
+            ready,
+            needs,
+            #[cfg(feature = "test-support")]
+            interrupt_at: None,
+        })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn interrupt_at(&mut self, point: TaskInterruption) {
+        self.interrupt_at = Some(point);
     }
 
     /// Refresh projections and dispatch due or dependency-driven transitions. Safe to retry.
@@ -111,31 +144,11 @@ impl<'a> TaskQueue<'a> {
     pub async fn tick(&self, board: &str) -> Result<()> {
         self.store.reconcile_issue_deletions(board).await?;
         self.recover_vercel_batches(board).await?;
+        self.recover_graph(board).await?;
         if let Err(error) = self.store.reconcile_recorded_work_links(board).await {
             tracing::warn!(board, reason = %error, "work-link reconciliation will retry");
         }
         self.tick_rows(board).await
-    }
-
-    async fn react(&self, board: &str, thread: &str, command: TaskCommand, now_ms: u64) -> Result<()> {
-        let cmd = ThreadCommand {
-            actor_profile: None,
-            actor_is_workload: false,
-            can_write_locked: true,
-            thread_id: thread.into(),
-            actor: "board.reactor".into(),
-            idempotency_key: None,
-            action: ThreadAction::Task { command, now_ms },
-        };
-        if let Err(err) = self.store.thread(board, &cmd).await {
-            let state = self.store.thread_state(board, thread).await?;
-            match state.decide(&cmd) {
-                Err(ThreadError::NoChange | ThreadError::Deleted) => {}
-                Ok(events) if events.is_empty() => {}
-                _ => return Err(err),
-            }
-        }
-        Ok(())
     }
 
     pub async fn validate_needs(&self, board: &str, thread: &str, needs: &BTreeSet<String>) -> Result<()> {
@@ -151,172 +164,6 @@ impl<'a> TaskQueue<'a> {
         Ok(StreamSubject::new(format!(
             "trogonai.board.v1.events.{board}.thread.{thread}"
         ))?)
-    }
-
-    // Helpers can finish a peer's accepted graph change after its process exits.
-    pub(crate) async fn graph_command(
-        &self,
-        board: &str,
-        cmd: &ThreadCommand,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
-        let subject = self.subject(board, &cmd.thread_id).await?;
-        let key = format!("graph.{board}");
-        loop {
-            let (rev, stored) = load::<Option<GraphIntent>>(&self.needs, &key).await?;
-            if let Some(intent) = stored.flatten() {
-                match self.finish_graph(board, &key, rev, &intent).await {
-                    Ok(_) => {}
-                    Err(error) => {
-                        // A peer's obsolete intent can be cleared once its fenced append is impossible.
-                        let (latest, _) = load::<Option<GraphIntent>>(&self.needs, &key).await?;
-                        if rev == latest {
-                            return Err(error);
-                        }
-                    }
-                }
-                continue;
-            }
-            self.project_rows(board).await?;
-            let mut command = cmd.clone();
-            let vercel = matches!(
-                &command.action,
-                ThreadAction::VercelTask { .. } | ThreadAction::StartVercelTask { .. }
-            );
-            let needs = match &mut command.action {
-                ThreadAction::CreateTask { needs, .. } => needs,
-                ThreadAction::Task {
-                    command: TaskCommand::SetNeeds { needs, completed },
-                    ..
-                }
-                | ThreadAction::VercelTask {
-                    command: VercelTaskCommand::SetNeeds { needs, completed },
-                    ..
-                }
-                | ThreadAction::StartVercelTask {
-                    start: VercelTaskStart { needs, completed, .. },
-                    ..
-                } => {
-                    completed.clear();
-                    for id in needs.iter() {
-                        if self.completed_row(board, id).await? {
-                            completed.insert(id.clone());
-                        }
-                    }
-                    needs
-                }
-                _ => anyhow::bail!("expected dependency graph command"),
-            };
-            for id in needs.iter() {
-                thread_id(id)?;
-            }
-            let needs = needs.clone();
-            let expected = subject_current_position(self.store.stream(), &subject).await?;
-            if command.idempotency_key.is_none() {
-                command.idempotency_key = Some(format!("board.graph.{rev}"));
-            }
-            let state = self.store.thread_state(board, &command.thread_id).await?;
-            // Preserve the original receipt even when the graph later changed.
-            if state.decide(&command)?.is_empty() {
-                return Err(ThreadError::NoChange.into());
-            }
-            self.check_needs_rows(board, &command.thread_id, &needs, vercel).await?;
-            let intent = GraphIntent { command, expected };
-            match self.needs.update(&key, serde_json::to_vec(&intent)?.into(), rev).await {
-                Ok(locked) => return self.finish_graph(board, &key, locked, &intent).await,
-                Err(err) if err.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
-                Err(err) => return Err(err.into()),
-            }
-        }
-    }
-
-    async fn finish_graph(
-        &self,
-        board: &str,
-        key: &str,
-        revision: u64,
-        intent: &GraphIntent,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
-        let result = match self.store.append_thread(board, &intent.command, intent.expected).await {
-            Ok(value) => Ok(value),
-            Err(error) => {
-                let subject = self.subject(board, &intent.command.thread_id).await?;
-                let position = subject_current_position(self.store.stream(), &subject).await?;
-                if position == intent.expected {
-                    return Err(error);
-                }
-                // The guarded append may already have succeeded before its acknowledgement arrived.
-                self.recovered_graph_result(board, intent).await?.ok_or(error)
-            }
-        };
-        save(&self.needs, key, revision, &Option::<GraphIntent>::None).await?;
-        result
-    }
-
-    async fn recovered_graph_result(
-        &self,
-        board: &str,
-        intent: &GraphIntent,
-    ) -> Result<Option<ExecutionResult<ThreadState, ThreadEvent>>> {
-        let subject = self.subject(board, &intent.command.thread_id).await?;
-        let Some(last) = subject_current_position(self.store.stream(), &subject).await? else {
-            return Ok(None);
-        };
-        let mut from = 1;
-        let mut state = ThreadState::default();
-        let mut batch = Vec::new();
-        let expected = intent.expected.map_or(0, |p| p.as_u64());
-        loop {
-            if from > last.as_u64() {
-                return Ok(None);
-            }
-            let raw = match self
-                .store
-                .stream()
-                .raw_message_builder()
-                .sequence(from)
-                .next_by_subject(subject.as_str())
-                .send()
-                .await
-            {
-                Ok(raw) => raw,
-                Err(err) if err.kind() == RawMessageErrorKind::NoMessageFound => return Ok(None),
-                Err(err) => return Err(err.into()),
-            };
-            let kind = raw
-                .headers
-                .get(TROGON_EVENT_TYPE)
-                .context("missing graph event type")?
-                .as_str();
-            if crate::issues::deletion::is_issue_fence(kind) {
-                from = raw
-                    .sequence
-                    .checked_add(1)
-                    .context("exhausted transfer fence sequence")?;
-                continue;
-            }
-            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("unknown graph event")?;
-            state = state.evolve(&event)?;
-            if raw.sequence > expected {
-                let found = event.actor == intent.command.actor
-                    && event
-                        .receipt()
-                        .is_some_and(|r| Some(&r.key) == intent.command.idempotency_key.as_ref());
-                batch.push(event);
-                if found {
-                    return Ok(Some(ExecutionResult {
-                        stream_position: StreamPosition::try_new(raw.sequence)?,
-                        events: Events::from_vec(batch).context("missing graph command events")?,
-                        state,
-                    }));
-                }
-                if batch.last().is_some_and(|e| e.receipt().is_some()) {
-                    return Ok(None);
-                }
-            }
-            from = raw.sequence.checked_add(1).context("exhausted stream sequence")?;
-        }
     }
 
     /// Caller authenticates the actor and authorizes read and post in the requested channel.
@@ -401,8 +248,8 @@ impl<'a> TaskQueue<'a> {
         board_id(board)?;
         let channel: ChannelPath = req.channel.parse()?;
         ensure!(
-            !req.actor.trim().is_empty() && !req.idempotency_key.trim().is_empty() && req.lease_ms > 0,
-            "actor, idempotency key and positive lease are required"
+            !req.actor.trim().is_empty() && !req.idempotency_key.trim().is_empty(),
+            "actor and idempotency key are required"
         );
         let end = Instant::now()
             .checked_add(Duration::from_millis(req.wait_ms))
@@ -412,6 +259,8 @@ impl<'a> TaskQueue<'a> {
             URL_SAFE_NO_PAD.encode(&req.actor),
             URL_SAFE_NO_PAD.encode(&req.idempotency_key)
         );
+        let id = claims::claim_id(req)?;
+        let mut opened = false;
         let mut watch = self
             .ready
             .watch(format!("v2.wake.{}", channel_key(board, &req.channel)))
@@ -429,19 +278,31 @@ impl<'a> TaskQueue<'a> {
             } else {
                 (false, false)
             };
-            let (rev, stored) = load::<Reservation>(&self.needs, &key).await?;
-            let mut receipt = stored.unwrap_or_else(|| Reservation {
-                request: req.clone(),
-                candidate: None,
-                won: false,
-            });
-            ensure!(
-                &receipt.request == req,
-                "claim idempotency key reused for different request"
-            );
-            if let Some(candidate) = receipt.candidate.as_ref() {
-                if receipt.won {
-                    let state = self.claimed_state(board, &candidate.thread, req).await?;
+            if req.lease_ms == 0 || clock_ms()?.checked_add(req.lease_ms).is_none() {
+                // A request admitted by an older writer may still own a pin.
+                // Recover its receiver decision before rejecting another dispatch.
+                let (state, sequence) = self.claim_state(board, &id).await?;
+                match state {
+                    TaskClaimState::Pinned { request, pin } if request == claims::opening(req) => {
+                        self.finish_pin(board, &id, req, (&pin, sequence), can_write_locked, actor_is_workload)
+                            .await?;
+                        continue;
+                    }
+                    TaskClaimState::Won { request, .. } if request == claims::opening(req) => (),
+                    _ => return Err(board_domain::task::TaskError::InvalidDuration.into()),
+                }
+            }
+            if !opened {
+                opened = self.open_claim(board, &id, &key, req).await?;
+                if !opened {
+                    continue;
+                }
+            }
+            let (state, pin_sequence) = self.claim_state(board, &id).await?;
+            match state {
+                TaskClaimState::Empty => continue,
+                TaskClaimState::Won { pin, .. } => {
+                    let state = self.claimed_state(board, &pin.thread, req).await?;
                     if state
                         .task()
                         .and_then(|task| task.lease_is_workload)
@@ -452,65 +313,45 @@ impl<'a> TaskQueue<'a> {
                     if state.task().is_some_and(|task| task.workload_only()) && !actor_is_workload {
                         return Err(crate::access::AccessError::Denied.into());
                     }
-                    return Ok(Some((candidate.thread.clone(), state)));
+                    return Ok(Some((pin.thread.clone(), state)));
                 }
-                let cmd = ThreadCommand {
-                    actor_profile: None,
-                    actor_is_workload,
-                    can_write_locked,
-                    thread_id: candidate.thread.clone(),
-                    actor: req.actor.clone(),
-                    idempotency_key: Some(format!("board.claim-next.{}", req.idempotency_key)),
-                    action: ThreadAction::ClaimReady {
-                        if_revision: candidate.revision,
-                        lease_ms: req.lease_ms,
-                        now_ms: clock_ms()?,
-                    },
-                };
-                if !self
-                    .store
-                    .linked_task_claims(
+                TaskClaimState::Pinned { pin, .. } => {
+                    self.finish_pin(
                         board,
-                        std::slice::from_ref(&candidate.thread),
-                        &req.actor,
+                        &id,
+                        req,
+                        (&pin, pin_sequence),
+                        can_write_locked,
                         actor_is_workload,
                     )
-                    .await?
-                    .is_empty()
-                {
-                    receipt.candidate = None;
-                    save(&self.needs, &key, rev, &receipt).await?;
+                    .await?;
                     continue;
                 }
-                match self.store.thread(board, &cmd).await {
-                    Ok(_) => receipt.won = true,
-                    Err(error) => {
-                        let state = self.store.thread_state(board, &candidate.thread).await?;
-                        match state.decide(&cmd) {
-                            Err(ThreadError::AlreadyApplied { .. }) => receipt.won = true,
-                            Err(
-                                ThreadError::RevisionConflict
-                                | ThreadError::Locked
-                                | ThreadError::WorkloadRequired
-                                | ThreadError::Deleted
-                                | ThreadError::NoThread
-                                | ThreadError::Task(board_domain::task::TaskError::InvalidState),
-                            ) => receipt.candidate = None,
-                            _ => return Err(error),
-                        }
+                TaskClaimState::Idle { last_attempt, .. } => {
+                    self.tick(board).await?;
+                    if let Some(candidate) = self
+                        .choose_rows(board, req, can_write_locked, actor_is_workload)
+                        .await?
+                    {
+                        self.advance_claim(
+                            board,
+                            &id,
+                            ClaimPinned {
+                                attempt: last_attempt.checked_add(1).context("claim attempts exhausted")?,
+                                root_revision: candidate.revision,
+                                thread: candidate.thread,
+                                now_ms: clock_ms()?,
+                            },
+                        )
+                        .await?;
+                        #[cfg(feature = "test-support")]
+                        ensure!(
+                            self.interrupt_at != Some(TaskInterruption::AfterPin),
+                            "interrupted after claim pin"
+                        );
+                        continue;
                     }
                 }
-                save(&self.needs, &key, rev, &receipt).await?;
-                continue;
-            }
-            self.tick(board).await?;
-            if let Some(candidate) = self
-                .choose_rows(board, req, can_write_locked, actor_is_workload)
-                .await?
-            {
-                receipt.candidate = Some(candidate);
-                save(&self.needs, &key, rev, &receipt).await?;
-                continue;
             }
             if Instant::now() >= end {
                 return Ok(None);

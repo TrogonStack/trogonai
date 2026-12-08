@@ -373,6 +373,7 @@ fn task_status_from_legacy(value: &Value) -> Result<v1::TaskStatus, String> {
 fn task_from_legacy(value: &Value) -> Result<v1::Task, String> {
     let value = value.as_object().ok_or_else(|| "expected task".to_owned())?;
     Ok(v1::Task {
+        observed_positions: Default::default(),
         lease_is_workload: value.get("lease_is_workload").and_then(Value::as_bool),
         completion: match value.get("completion") {
             None | Some(Value::Null) => Default::default(),
