@@ -48,12 +48,16 @@ mod legacy;
 mod quarantine;
 mod reply;
 mod resolver;
+mod scan;
 
-use constants::{CONFLICT_RETRIES, CURSOR_KEY_PREFIX, LEGACY_BUCKET, LEGACY_DRAIN_ATTEMPTS, SCAN_LIMIT, SERVICE_ACTOR};
+use constants::{
+    CONFLICT_RETRIES, CURSOR_KEY_PREFIX, LEGACY_BUCKET, LEGACY_DRAIN_ATTEMPTS, SCAN_IDLE, SCAN_LIMIT, SERVICE_ACTOR,
+};
 use cursor::InboundCursor;
 use legacy::LegacyPending;
 use quarantine::{LegacyEntry, QuarantineReason, Slot};
 use resolver::InboundResolver;
+use scan::ScanEntry;
 
 /// What one process manager step did with the oldest reply of a thread.
 enum Step {
@@ -207,21 +211,26 @@ impl Store {
         if count == 0 {
             return Ok((position, threads));
         }
-        let mut messages = consumer.messages().await?;
-        for _ in 0..count {
-            let message = messages.next().await.context("Slack inbound consumer ended")??;
-            let thread = message
+        let messages = consumer.messages().await?.map(|message| {
+            let message = message?;
+            let info = message
+                .info()
+                .map_err(|e| anyhow::anyhow!("invalid Slack inbound event metadata: {e}"))?;
+            Ok(ScanEntry {
+                subject: message.subject.to_string(),
+                sequence: info.stream_sequence,
+                pending: info.pending,
+            })
+        });
+        for entry in scan::collect(messages, count, SCAN_IDLE).await? {
+            let thread = entry
                 .subject
-                .as_str()
                 .strip_prefix(&prefix)
                 .context("invalid Slack inbound subject")?;
             if !threads.iter().any(|known| known == thread) {
                 threads.push(thread.to_owned());
             }
-            position = message
-                .info()
-                .map_err(|e| anyhow::anyhow!("invalid Slack inbound event metadata: {e}"))?
-                .stream_sequence;
+            position = entry.sequence;
         }
         Ok((position, threads))
     }
