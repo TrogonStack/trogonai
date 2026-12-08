@@ -75,9 +75,14 @@ impl Store {
         )
     }
 
-    /// Runs one queue command. The outer error is a store failure, the inner
-    /// one the queue's own answer.
-    async fn run_slack_inbound<C>(&self, board: &str, actor: &str, command: &C) -> Result<Result<(), SlackInboundError>>
+    /// Runs one queue command and returns the queue state after it. The outer
+    /// error is a store failure, the inner one the queue's own answer.
+    async fn run_slack_inbound<C>(
+        &self,
+        board: &str,
+        actor: &str,
+        command: &C,
+    ) -> Result<Result<SlackInboundState, SlackInboundError>>
     where
         C: Decider<
                 StreamId = str,
@@ -98,7 +103,7 @@ impl Store {
         )
         .await;
         match result {
-            Ok(_) => Ok(Ok(())),
+            Ok(executed) => Ok(Ok(executed.state)),
             Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
@@ -148,7 +153,7 @@ impl Store {
             enforce_capacity: true,
         };
         match self.run_slack_inbound(board, &caller.actor(), &command).await? {
-            Ok(()) | Err(SlackInboundError::AlreadyRecorded) => Ok(()),
+            Ok(_) | Err(SlackInboundError::AlreadyRecorded) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -290,13 +295,12 @@ impl Store {
             outcome,
             reason: reason.to_owned(),
         };
-        match self.run_slack_inbound(board, SERVICE_ACTOR, &command).await? {
-            Ok(()) | Err(SlackInboundError::AlreadySettled) => {}
+        let settled = match self.run_slack_inbound(board, SERVICE_ACTOR, &command).await? {
+            Ok(settled) => settled,
+            Err(SlackInboundError::AlreadySettled) => self.slack_inbound_state(board, thread).await?,
             Err(error) => return Err(error.into()),
-        }
-        // Replies queued after the scan land after the new cursor position, so
-        // only the ones already in this state keep the thread waiting.
-        Ok(state.pending().len() > 1)
+        };
+        Ok(!settled.pending().is_empty())
     }
 
     async fn apply_queued_slack_reply(
@@ -415,7 +419,7 @@ impl Store {
                 enforce_capacity: false,
             };
             let (reason, error) = match self.run_slack_inbound(legacy.board, SERVICE_ACTOR, &command).await? {
-                Ok(()) | Err(SlackInboundError::AlreadyRecorded) => continue,
+                Ok(_) | Err(SlackInboundError::AlreadyRecorded) => continue,
                 Err(error @ SlackInboundError::DuplicateId) => (QuarantineReason::DuplicateId, error),
                 Err(error) => (QuarantineReason::Invalid, error),
             };
