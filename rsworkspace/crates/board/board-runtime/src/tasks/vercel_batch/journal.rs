@@ -241,20 +241,32 @@ impl Store {
                         InvalidBatchJournalError("batch item identity mismatch")
                     );
                     let key = format!("board.task-batch.{hash}.{}", item.request_key);
-                    ensure!(
-                        !self.deletions.deleted(board, &item.thread_id).await?,
-                        ThreadError::Deleted
-                    );
                     let cmd = super::item_command(item, &decision.manifest.channel, Some(key.clone()));
                     if let Err(error) =
                         Box::pin(self.execute_thread_command(board, &cmd, None, Some(&item.actor))).await
                     {
-                        let state = self.thread_state(board, &item.thread_id).await?;
-                        if !state
-                            .receipt(&item.actor, &key)
-                            .is_some_and(|r| cmd.fingerprint().is_ok_and(|fp| fp.as_slice() == r.fingerprint))
-                        {
-                            return Err(error);
+                        if self.deletions.deleted(board, &item.thread_id).await? {
+                            if self
+                                .batch_decision(subject)
+                                .await?
+                                .is_some_and(|d| d.complete || d.ready > index)
+                            {
+                                continue;
+                            }
+                            // A deletion fence hides aggregate state, including the original command receipt.
+                            let creation = ThreadState::default().decide(&cmd)?;
+                            ensure!(
+                                self.matches_thread_prefix(board, &item.thread_id, &creation).await?,
+                                ThreadError::Deleted
+                            );
+                        } else {
+                            let state = self.thread_state(board, &item.thread_id).await?;
+                            if !state
+                                .receipt(&item.actor, &key)
+                                .is_some_and(|r| cmd.fingerprint().is_ok_and(|fp| fp.as_slice() == r.fingerprint))
+                            {
+                                return Err(error);
+                            }
                         }
                     }
                     self.ready_batch_thread(
@@ -460,8 +472,13 @@ impl Store {
             .first()
             .context(InvalidBatchJournalError("empty staged task"))?
             .thread_id;
-        let subject = format!("trogonai.board.v1.events.{board}.thread.{thread}");
-        ensure!(!self.deletions.deleted(board, thread).await?, ThreadError::Deleted);
+        if self.deletions.deleted(board, thread).await? {
+            ensure!(
+                self.matches_thread_prefix(board, thread, group).await?,
+                ThreadError::Deleted
+            );
+            return Ok(());
+        }
         let command = ApplyLegacyBatchPrefix {
             batch,
             index,
@@ -480,36 +497,36 @@ impl Store {
         } else {
             return Ok(());
         }
-        // Another helper may have populated this thread and a caller may already have edited it.
-        // Only the original, immutable prefix proves that this batch created it.
+        ensure!(
+            self.matches_thread_prefix(board, thread, group).await?,
+            LegacyBatchPrefixConflictError {
+                batch: command.batch.into(),
+                index: command.index
+            }
+        );
+        Ok(())
+    }
+
+    async fn matches_thread_prefix(&self, board: &str, thread: &str, group: &[ThreadEvent]) -> Result<bool> {
+        let subject = format!("trogonai.board.v1.events.{board}.thread.{thread}");
         let mut next = 1;
         for event in group {
             let record = match self.stream().get_first_raw_message_by_subject(&subject, next).await {
                 Ok(record) => record,
                 Err(e) if e.kind() == RawMessageErrorKind::NoMessageFound => {
-                    return Err(LegacyBatchPrefixConflictError {
-                        batch: batch.into(),
-                        index,
-                    }
-                    .into());
+                    return Ok(false);
                 }
                 Err(e) => return Err(e.into()),
             };
             let kind = event.event_type()?;
-            ensure!(
-                record
-                    .headers
-                    .get(TROGON_EVENT_TYPE)
-                    .is_some_and(|v| v.as_str() == kind)
-                    && record.payload.as_ref() == EventEncode::encode(event)?,
-                LegacyBatchPrefixConflictError {
-                    batch: command.batch.into(),
-                    index: command.index
-                }
-            );
+            if record.headers.get(TROGON_EVENT_TYPE).is_none_or(|v| v.as_str() != kind)
+                || record.payload.as_ref() != EventEncode::encode(event)?
+            {
+                return Ok(false);
+            }
             next = record.sequence + 1;
         }
-        Ok(())
+        Ok(true)
     }
 }
 

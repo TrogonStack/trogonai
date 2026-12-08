@@ -811,3 +811,35 @@ async fn batch_dependency_decode_failure_retains_recovery_cursor() -> Result<()>
     assert_eq!(u64::from_be_bytes(saved.as_ref().try_into()?), accepted - 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn deleted_batch_item_creation_receipt_finishes_the_batch() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = store
+        .accept_vercel_batch(BOARD, &caller, batch(None, "deleted")?)
+        .await?;
+    let decision = store.batch_decision(&subject).await?.unwrap();
+    let item = &decision.manifest.items[0];
+    let hash = subject.rsplit('.').next().unwrap();
+    let key = format!("board.task-batch.{hash}.{}", item.request_key);
+    let command = super::super::item_command(item, &decision.manifest.channel, Some(key));
+    store
+        .execute_thread_command(BOARD, &command, None, Some(&item.actor))
+        .await?;
+    store
+        .js
+        .publish(
+            format!("trogonai.board.v1.events.{BOARD}.issue_deleted.{}", item.thread_id),
+            Vec::new().into(),
+        )
+        .await?
+        .await?;
+    let receipt = store.finish_batch(BOARD, &subject).await;
+    assert!(
+        receipt.is_ok(),
+        "creation receipt must survive deletion: {receipt:?}",
+        receipt = receipt.as_ref().err()
+    );
+    assert!(store.batch_decision(&subject).await?.unwrap().complete);
+    Ok(())
+}
