@@ -19,8 +19,12 @@ use super::{
 use crate::{Store, access::Caller, board_id, constants::LEGACY_UPLOADS_BUCKET, handles::now, legacy_bucket};
 
 mod constants;
+#[cfg(test)]
+pub(crate) mod import_test_hook;
+#[cfg(test)]
+mod tests;
 pub use constants::DIRECT_ATTACHMENT_LIMIT;
-use constants::TICKET_LIFETIME;
+use constants::{IMPORT_ROUNDS, TICKET_LIFETIME};
 
 pub struct DirectUpload {
     pub id: String,
@@ -62,21 +66,21 @@ enum LegacyStage {
     Finished(String),
 }
 
-impl From<LegacyTicket> for UploadAction {
+impl From<LegacyTicket> for (UploadTicket, UploadStage) {
     fn from(legacy: LegacyTicket) -> Self {
-        Self::Import {
-            ticket: UploadTicket {
+        (
+            UploadTicket {
                 attachment: legacy.attachment,
                 uploader: legacy.uploader,
                 proof: legacy.proof,
                 expires_at: legacy.expires_at,
             },
-            stage: match legacy.state {
+            match legacy.state {
                 LegacyStage::Pending => UploadStage::Pending,
                 LegacyStage::Uploaded(key) => UploadStage::Uploaded(key),
                 LegacyStage::Finished(key) => UploadStage::Finished(key),
             },
-        }
+        )
     }
 }
 
@@ -97,34 +101,56 @@ impl Store {
         }
     }
 
-    /// Reads one upload, importing its legacy stored ticket once.
-    async fn upload(&self, board: &str, id: &str) -> Result<UploadState> {
-        let key = upload_key(board, id)?;
-        let state = self.uploads.state::<UploadState, v1::UploadEvent>(&key).await?;
-        if state.ticket().is_some() {
-            return Ok(state);
-        }
+    /// Reads one upload's ticket and stage from the retired bucket, if it holds one.
+    async fn legacy_upload(&self, key: &str) -> Result<Option<(UploadTicket, UploadStage)>> {
         let Some(bucket) = legacy_bucket::open(self.uploads.js(), LEGACY_UPLOADS_BUCKET).await? else {
-            return Ok(state);
+            return Ok(None);
         };
-        let Some(entry) = bucket.entry(&key).await? else {
-            return Ok(state);
+        let Some(entry) = bucket.entry(key).await? else {
+            return Ok(None);
         };
         if entry.operation != kv::Operation::Put {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::from_slice::<LegacyTicket>(&entry.value)?.into()))
+    }
+
+    /// Reads one upload, importing its legacy stored ticket until the stream holds the ticket's
+    /// latest stage. An imported upload keeps catching up until the legacy ticket finishes, so a
+    /// legacy finish that lands after an import is never hidden behind the imported stage.
+    async fn upload(&self, board: &str, id: &str) -> Result<UploadState> {
+        let key = upload_key(board, id)?;
+        for _ in 0..IMPORT_ROUNDS {
+            let state = self.uploads.state::<UploadState, v1::UploadEvent>(&key).await?;
+            if state.ticket().is_some()
+                && (!state.imported() || matches!(state.stage(), Some(UploadStage::Finished(_))))
+            {
+                return Ok(state);
+            }
+            let Some(legacy) = self.legacy_upload(&key).await? else {
+                return Ok(state);
+            };
+            #[cfg(test)]
+            if let Some(hook) = import_test_hook::get() {
+                hook.hold(&key).await;
+            }
+            let (ticket, stage) = legacy.clone();
+            let command = UploadCommand {
+                key: key.clone(),
+                action: UploadAction::Import { ticket, stage },
+            };
+            let state = match self.run_upload(&command).await? {
+                Ok(state) => state,
+                Err(UploadError::AlreadyStarted) => self.uploads.state(&key).await?,
+                Err(error) => return Err(error.into()),
+            };
+            // The legacy ticket may have moved on while it was imported; import its newer stage.
+            if self.legacy_upload(&key).await?.as_ref() != Some(&legacy) {
+                continue;
+            }
             return Ok(state);
         }
-        let legacy: LegacyTicket = serde_json::from_slice(&entry.value)?;
-        let command = UploadCommand {
-            key,
-            action: legacy.into(),
-        };
-        match self.run_upload(&command).await? {
-            Ok(state) => Ok(state),
-            Err(UploadError::AlreadyStarted) => {
-                Ok(self.uploads.state::<UploadState, v1::UploadEvent>(&command.key).await?)
-            }
-            Err(error) => Err(error.into()),
-        }
+        Ok(self.uploads.state(&key).await?)
     }
 
     pub async fn start_attachment_upload(
@@ -240,7 +266,6 @@ impl Store {
             key: upload_key(board, id)?,
             action: UploadAction::Select {
                 object_key: object_key.clone(),
-                now: now()?,
             },
         };
         match self.run_upload(&command).await {
@@ -315,7 +340,7 @@ fn upload_key(board: &str, id: &str) -> Result<String> {
 /// Reports a domain rejection as the error callers of the upload endpoints already handle.
 fn direct_error(error: UploadError) -> anyhow::Error {
     match error {
-        UploadError::Missing | UploadError::Expired => DirectUploadError::Missing.into(),
+        UploadError::Missing => DirectUploadError::Missing.into(),
         UploadError::AlreadyUploaded => DirectUploadError::AlreadyUploaded.into(),
         UploadError::NotUploaded => DirectUploadError::NotUploaded.into(),
         error => error.into(),

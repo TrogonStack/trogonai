@@ -1,7 +1,8 @@
 //! Direct attachment upload aggregate: one event stream per board and attachment id.
 //!
-//! A ticket admits bytes until it expires. The first payload to land is selected, and finishing
-//! publishes that payload as the attachment. The stream's expected version serializes racing
+//! A ticket admits bytes until it expires; the expiry is checked when a payload is admitted, not
+//! when it is selected. The first payload to land is selected, and finishing publishes that
+//! payload as the attachment. The stream's expected version serializes racing
 //! payloads, so exactly one is ever selected.
 use std::convert::Infallible;
 use trogon_decider::{Decider, Decision, Events, Evolve, StateSnapshot, WritePrecondition};
@@ -23,8 +24,6 @@ pub enum UploadError {
     Missing,
     #[error("upload already started")]
     AlreadyStarted,
-    #[error("upload ticket expired")]
-    Expired,
     #[error("the upload already has bytes")]
     AlreadyUploaded,
     #[error("no bytes have been uploaded yet")]
@@ -68,6 +67,8 @@ impl UploadStage {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UploadState {
     upload: Option<(UploadTicket, UploadStage)>,
+    /// Whether the upload was imported from a legacy stored ticket, which may still advance.
+    imported: bool,
 }
 
 impl UploadState {
@@ -77,6 +78,10 @@ impl UploadState {
 
     pub fn stage(&self) -> Option<&UploadStage> {
         self.upload.as_ref().map(|(_, stage)| stage)
+    }
+
+    pub fn imported(&self) -> bool {
+        self.imported
     }
 }
 
@@ -90,6 +95,7 @@ impl Evolve<v1::UploadEvent> for UploadState {
                     return Err(UploadError::AlreadyStarted);
                 }
                 self.upload = Some((ticket_from_proto(started)?, UploadStage::Pending));
+                self.imported = started.imported;
             }
             UploadEventCase::Selected(selected) => match &mut self.upload {
                 Some((_, stage @ UploadStage::Pending)) => *stage = UploadStage::Uploaded(selected.object_key.clone()),
@@ -113,11 +119,13 @@ impl Evolve<v1::UploadEvent> for UploadState {
 pub enum UploadAction {
     /// Issues a fresh ticket.
     Start(UploadTicket),
-    /// Selects the object a payload landed in, while the ticket is pending and unexpired at `now`.
-    Select { object_key: String, now: u64 },
+    /// Selects the object a payload landed in while the ticket is pending. The payload was
+    /// admitted before the ticket expired, so selection does not check the expiry again.
+    Select { object_key: String },
     /// Publishes the selected object.
     Finish { object_key: String },
-    /// Copies a legacy stored ticket and its stage once into an empty stream.
+    /// Copies a legacy stored ticket and its stage into the stream: once into an empty stream, then
+    /// only the stages an imported upload has not recorded yet.
     Import { ticket: UploadTicket, stage: UploadStage },
 }
 
@@ -146,11 +154,8 @@ impl Decider for UploadCommand {
                 }
                 Ok(Decision::event(started(ticket, false)))
             }
-            UploadAction::Select { object_key, now } => {
-                let (ticket, stage) = state.upload.as_ref().ok_or(UploadError::Missing)?;
-                if *now >= ticket.expires_at {
-                    return Err(UploadError::Expired);
-                }
+            UploadAction::Select { object_key } => {
+                let (_, stage) = state.upload.as_ref().ok_or(UploadError::Missing)?;
                 if *stage != UploadStage::Pending {
                     return Err(UploadError::AlreadyUploaded);
                 }
@@ -163,21 +168,39 @@ impl Decider for UploadCommand {
                 UploadStage::Uploaded(_) => Err(UploadError::OtherObject),
             },
             UploadAction::Import { ticket, stage } => {
-                if state.upload.is_some() {
-                    return Err(UploadError::AlreadyStarted);
-                }
-                let mut events = vec![started(ticket, true)];
-                if let Some(object_key) = stage.object_key() {
-                    events.push(selected(object_key));
-                }
-                if let UploadStage::Finished(object_key) = stage {
-                    events.push(finished(object_key));
-                }
+                let events = match &state.upload {
+                    None => {
+                        let mut events = vec![started(ticket, true)];
+                        events.extend(advance(&UploadStage::Pending, stage)?);
+                        events
+                    }
+                    Some((current, recorded)) if state.imported && current == ticket => advance(recorded, stage)?,
+                    Some(_) => return Err(UploadError::AlreadyStarted),
+                };
+                // Nothing left to import means the stream already holds the legacy stage.
                 Events::from_vec(events)
                     .map(Decision::events)
-                    .ok_or(UploadError::Invalid("upload import"))
+                    .ok_or(UploadError::AlreadyStarted)
             }
         }
+    }
+}
+
+/// The events that move an upload from the `recorded` stage to the legacy `stage`. A legacy stage
+/// behind the recorded one adds nothing; one that selected another object conflicts.
+fn advance(recorded: &UploadStage, stage: &UploadStage) -> Result<Vec<v1::UploadEvent>, UploadError> {
+    match (recorded, stage) {
+        (_, UploadStage::Pending) => Ok(Vec::new()),
+        (UploadStage::Pending, UploadStage::Uploaded(key)) => Ok(vec![selected(key)]),
+        (UploadStage::Pending, UploadStage::Finished(key)) => Ok(vec![selected(key), finished(key)]),
+        (UploadStage::Uploaded(recorded), UploadStage::Finished(key)) if recorded == key => Ok(vec![finished(key)]),
+        (UploadStage::Uploaded(recorded) | UploadStage::Finished(recorded), UploadStage::Uploaded(key))
+        | (UploadStage::Finished(recorded), UploadStage::Finished(key))
+            if recorded == key =>
+        {
+            Ok(Vec::new())
+        }
+        _ => Err(UploadError::OtherObject),
     }
 }
 
@@ -261,7 +284,11 @@ impl SnapshotPayloadEncode for UploadState {
         let snapshot = match &self.upload {
             None => state_v1::UploadStateSnapshot::default(),
             Some((ticket, stage)) => state_v1::UploadStateSnapshot {
-                ticket: ticket_to_proto(ticket).into(),
+                ticket: v1::UploadStarted {
+                    imported: self.imported,
+                    ..ticket_to_proto(ticket)
+                }
+                .into(),
                 object_key: stage.object_key().map(str::to_owned),
                 finished: matches!(stage, UploadStage::Finished(_)),
             },
@@ -294,6 +321,7 @@ impl SnapshotPayloadDecode for UploadState {
         };
         Ok(Self {
             upload: Some((ticket_from_proto(started)?, stage)),
+            imported: started.imported,
         })
     }
 }
