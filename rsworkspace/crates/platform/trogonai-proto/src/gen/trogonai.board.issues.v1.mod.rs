@@ -121,6 +121,8 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_CONTENT_STATE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_FENCE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_UPLOADS_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_STAGE_SEAL_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_CONTENT_CANCELLED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_EFFECT_CONFIRMED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_PROCESS_DECISION_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_SOURCE_ADMISSION_JSON_ANY);
@@ -421,6 +423,14 @@ pub use self::__buffa::view::TransferContentFenceOwnedView;
 pub use self::__buffa::view::TransferContentUploadsView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferContentUploadsOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferStageSealView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferStageSealOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferContentCancelledView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferContentCancelledOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferEffectConfirmedView;
 #[doc(inline)]

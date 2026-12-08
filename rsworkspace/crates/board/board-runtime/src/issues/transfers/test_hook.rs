@@ -7,6 +7,8 @@ pub enum CrashAfter {
     ThreadFence,
     Permit,
     DestinationDecision,
+    StagesSealed,
+    ContentCopied,
 }
 
 tokio::task_local! {

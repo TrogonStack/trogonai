@@ -1603,7 +1603,8 @@ impl Store {
         if let Some(state) = crate::issues::transfers::content::content_state(self.stream(), board, id).await? {
             match state.phase {
                 crate::issues::transfers::content::ContentPhase::Active => return Ok(board.to_owned()),
-                crate::issues::transfers::content::ContentPhase::Prepared
+                crate::issues::transfers::content::ContentPhase::Staging
+                | crate::issues::transfers::content::ContentPhase::Prepared
                 | crate::issues::transfers::content::ContentPhase::Activating
                 | crate::issues::transfers::content::ContentPhase::Inactive => {
                     return Err(IssueError::Missing.into());
@@ -1647,7 +1648,8 @@ impl Store {
         if let Some(state) = &content
             && matches!(
                 state.phase,
-                crate::issues::transfers::content::ContentPhase::Prepared
+                crate::issues::transfers::content::ContentPhase::Staging
+                    | crate::issues::transfers::content::ContentPhase::Prepared
                     | crate::issues::transfers::content::ContentPhase::Activating
                     | crate::issues::transfers::content::ContentPhase::Inactive
             )

@@ -61,6 +61,8 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             let code = match e {
                 ArtifactError::Invalid(_) => ErrorCode::InvalidArgument,
                 ArtifactError::Missing => ErrorCode::NotFound,
+                ArtifactError::TransferFenceConflict => ErrorCode::FailedPrecondition,
+                ArtifactError::AlreadyFenced => ErrorCode::AlreadyExists,
                 ArtifactError::RevisionConflict => ErrorCode::Aborted,
                 ArtifactError::KeyConflict => ErrorCode::AlreadyExists,
                 ArtifactError::Applied { .. } => ErrorCode::Internal,

@@ -20,6 +20,8 @@ message ArtifactOutcome {
     Artifact saved = 1;
     DeletedArtifact deleted = 2;
     MovedArtifact moved = 3;
+    ArtifactTransferFenced transfer_fenced = 4;
+    ArtifactTransferReleased transfer_released = 5;
   }
 }
 
@@ -33,4 +35,12 @@ message MovedArtifact {
   uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
   uint64 before = 3;
   string order_token = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ArtifactTransferFenced {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ArtifactTransferReleased {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
 }

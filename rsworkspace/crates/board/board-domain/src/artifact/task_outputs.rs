@@ -42,6 +42,7 @@ impl Decider for SaveTaskOutputs {
         {
             return Err(SaveTaskOutputsError::Applied(receipt.numbers.clone()));
         }
+        state.require_writable()?;
         let mut last_number = state.last_number;
         let mut events = Vec::with_capacity(cmd.outputs.len());
         let mut numbers = Vec::with_capacity(cmd.outputs.len());

@@ -21,11 +21,13 @@ pub(crate) mod errors;
 pub(crate) mod feed;
 mod incoming;
 mod ledger;
+mod lifecycle_event;
 mod permit;
 mod process;
 mod reconcile;
 mod relationships;
 mod saga;
+mod stage;
 #[cfg(feature = "test-support")]
 pub mod test_hook;
 mod thread_fence;

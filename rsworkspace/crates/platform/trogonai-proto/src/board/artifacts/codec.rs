@@ -58,7 +58,9 @@ impl v1::ArtifactOutcome {
             Some(ArtifactOutcomeCase::Saved(artifact)) => Ok((artifact.number, artifact.revision)),
             Some(ArtifactOutcomeCase::Deleted(deleted)) => Ok((deleted.number, deleted.revision)),
             Some(ArtifactOutcomeCase::Moved(moved)) => Ok((moved.number, moved.revision)),
-            None => Err(ArtifactEventPayloadError::MissingEvent),
+            Some(ArtifactOutcomeCase::TransferFenced(_) | ArtifactOutcomeCase::TransferReleased(_)) | None => {
+                Err(ArtifactEventPayloadError::MissingEvent)
+            }
         }
     }
 }
@@ -83,13 +85,22 @@ impl EventDecode for v1::ArtifactEvent {
                 .map(EventDecodeOutcome::Decoded)
                 .map_err(|error| ArtifactEventPayloadError::Decode(ArtifactEventDecodeError::LegacyJson(error)));
         }
-        if event.event_type != event_type::<Self>() {
+        if ![
+            event_type::<Self>(),
+            event_type::<v1::ArtifactTransferFenced>(),
+            event_type::<v1::ArtifactTransferReleased>(),
+        ]
+        .contains(&event.event_type)
+        {
             return Ok(EventDecodeOutcome::Skipped);
         }
         let decoded = Self::decode_from_slice(event.payload)
             .map_err(|error| ArtifactEventPayloadError::Decode(ArtifactEventDecodeError::Protobuf(error)))?;
         if !decoded.has_transition() {
             return Err(ArtifactEventPayloadError::MissingEvent);
+        }
+        if decoded.event_type()? != event.event_type {
+            return Err(ArtifactEventPayloadError::unknown_event_type(event.event_type));
         }
         Ok(EventDecodeOutcome::Decoded(decoded))
     }
@@ -102,7 +113,11 @@ impl EventType for v1::ArtifactEvent {
         if !self.has_transition() {
             return Err(ArtifactEventPayloadError::MissingEvent);
         }
-        Ok(event_type::<Self>())
+        Ok(match self.outcome.outcome.as_ref() {
+            Some(ArtifactOutcomeCase::TransferFenced(_)) => event_type::<v1::ArtifactTransferFenced>(),
+            Some(ArtifactOutcomeCase::TransferReleased(_)) => event_type::<v1::ArtifactTransferReleased>(),
+            _ => event_type::<Self>(),
+        })
     }
 }
 
@@ -147,6 +162,8 @@ pub const fn artifact_event_kind(event: &ArtifactOutcomeCase) -> &'static str {
         ArtifactOutcomeCase::Saved(artifact) if artifact.revision == 1 => "issue.artifact_created",
         ArtifactOutcomeCase::Saved(_) => "issue.artifact_updated",
         ArtifactOutcomeCase::Deleted(_) => "issue.artifact_deleted",
+        ArtifactOutcomeCase::TransferFenced(_) => "issue.artifacts_transfer_fenced",
+        ArtifactOutcomeCase::TransferReleased(_) => "issue.artifacts_transfer_released",
         ArtifactOutcomeCase::Moved(_) => "issue.artifact_moved",
     }
 }

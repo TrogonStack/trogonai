@@ -114,6 +114,8 @@ enum Family {
     IssueOwner,
     IssueTransfer,
     TransferThread,
+    TransferArtifacts,
+    TransferContent,
     TaskBatch,
 }
 
@@ -150,9 +152,15 @@ impl StreamSubjectResolver<str> for Resolver {
         id: &str,
     ) -> Result<SubjectState, ResolveError> {
         let valid = match self.family {
-            Family::Artifacts => id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-")),
+            Family::Artifacts | Family::TransferArtifacts => {
+                id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-"))
+            }
             Family::Board => id == self.board,
-            Family::Thread | Family::TransferThread | Family::IssueHome | Family::IssueOwner => valid_id(id, "thr-"),
+            Family::TransferContent
+            | Family::Thread
+            | Family::TransferThread
+            | Family::IssueHome
+            | Family::IssueOwner => valid_id(id, "thr-"),
             Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
@@ -165,7 +173,9 @@ impl StreamSubjectResolver<str> for Resolver {
         }
         let physical = match self.family {
             Family::Thread => Some((id, "thread")),
-            Family::Artifacts => id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts")),
+            Family::Artifacts => {
+                id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts"))
+            }
             _ => None,
         };
         let subject = if let Some((thread, family)) = physical {
@@ -182,7 +192,8 @@ impl StreamSubjectResolver<str> for Resolver {
             if let Some(state) = &content
                 && matches!(
                     state.phase,
-                    issues::transfers::content::ContentPhase::Prepared
+                    issues::transfers::content::ContentPhase::Staging
+                        | issues::transfers::content::ContentPhase::Prepared
                         | issues::transfers::content::ContentPhase::Activating
                         | issues::transfers::content::ContentPhase::Inactive
                 )
@@ -319,7 +330,8 @@ impl Store {
     fn aggregate(&self, board: &str, family: Family) -> Result<aggregate::Aggregate> {
         board_id(board)?;
         let kind = match family {
-            Family::Artifacts => "artifacts",
+            Family::Artifacts | Family::TransferArtifacts => "artifacts",
+            Family::TransferContent => "transfer_content",
             Family::Board => "board",
             Family::Thread | Family::TransferThread => "thread",
             Family::TaskBatch => "task_batch",
