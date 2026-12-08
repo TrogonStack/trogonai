@@ -13,7 +13,9 @@ use crate::Store;
 use crate::relationship_scope::{IssueRef, map_references};
 
 mod constants;
+mod feed;
 use constants::{FILTER, SNAPSHOT};
+pub(crate) use feed::FeedError;
 
 fn cached_graph(value: &[u8], head: u64) -> Option<(u64, IssueGraph)> {
     let (cursor, state) = match EncodedSnapshot::from_bytes(value) {
@@ -39,6 +41,10 @@ fn cached_graph(value: &[u8], head: u64) -> Option<(u64, IssueGraph)> {
 
 impl Store {
     pub(crate) async fn tenant_graph(&self, head: u64) -> Result<IssueGraph> {
+        Ok(self.tenant_graph_at(head).await?.1)
+    }
+
+    pub(crate) async fn tenant_graph_at(&self, head: u64) -> Result<(u64, IssueGraph)> {
         let cached = self.snapshots.entry(SNAPSHOT).await?;
         let expected = cached.as_ref().map_or(0, |entry| entry.revision);
         let (mut cursor, mut graph) = cached
@@ -76,7 +82,7 @@ impl Store {
             let value = EncodedSnapshot::new(snapshot_type.as_str(), position, payload).into_bytes()?;
             let _ = self.snapshots.update(SNAPSHOT, value.into(), expected).await;
         }
-        Ok(graph)
+        Ok((cursor, graph))
     }
 }
 

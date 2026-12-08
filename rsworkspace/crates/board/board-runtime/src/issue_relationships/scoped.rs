@@ -5,13 +5,14 @@ use anyhow::{Result, ensure};
 use board_domain::{
     issue::{Issue, IssueChange, IssueStatus},
     issue_relationships::{
-        IssueGraph, IssueRelationships, Progress, RelationshipAction, RelationshipError, RelationshipEvent,
-        RelationshipEventCase as E, v1,
+        IssueGraph, IssueRelationships, Progress, RelationshipAction, RelationshipCommand, RelationshipError,
+        RelationshipEvent, RelationshipEventCase as E, v1,
     },
 };
-use trogon_decider::{EventEncode, EventType, Evolve};
+use trogon_decider::Evolve;
+use trogon_decider_runtime::{CommandError, Headers, StreamPosition};
 
-use crate::relationship_scope::map_references;
+use crate::relationship_graph::FeedError;
 use crate::{InvalidRequest, Store, access::AccessError};
 
 use crate::relationship_scope::{BoardCallers, IssueRef};
@@ -170,27 +171,30 @@ impl Store {
             .await?;
             return self.scoped_relationships(board, callers, &issue.id).await;
         }
+        let feed = self.relationship_feed(board);
         for _ in 0..8 {
             let head = self.stream.get_info().await?.state.last_sequence;
             let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
             let source = self.editable_issue(board, &caller, id).await?;
-            let graph = self.tenant_graph(head).await?;
+            let (cursor, graph) = self.tenant_graph_at(head).await?;
             let source_key = IssueRef { board, id: &source.id }.qualified();
-            let mut event =
-                Box::pin(self.scoped_change_event(board, callers, &source_key, &graph, action.clone())).await?;
+            let event = Box::pin(self.scoped_change_event(board, callers, &source_key, &graph, action.clone())).await?;
             graph.evolve(&event)?;
-            map_references(&mut event, |id| Ok(IssueRef::parse(board, id)?.relative(board)))?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
-                    event.event_type()?,
-                    &caller.actor(),
-                    event.encode()?,
-                )
-                .await?
-            {
-                return self.scoped_relationships(board, callers, id).await;
+            let command = RelationshipCommand { event };
+            let execution = feed
+                .command(&command)
+                .with_headers(Headers::from_entries([("actor", caller.actor())])?);
+            let execution = match StreamPosition::try_new(cursor) {
+                Ok(position) => execution.with_expected_revision(position),
+                Err(_) => execution,
+            };
+            match execution.execute().await {
+                Ok(_) => return self.scoped_relationships(board, callers, id).await,
+                Err(CommandError::Append(FeedError::Conflict))
+                | Err(CommandError::Decide(RelationshipError::ParentChanged))
+                | Err(CommandError::PreconditionConflict(_)) => {}
+                Err(CommandError::Decide(error)) => return Err(error.into()),
+                Err(error) => return Err(error.into()),
             }
         }
         Err(RelationshipError::ParentChanged.into())
