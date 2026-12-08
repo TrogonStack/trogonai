@@ -1,0 +1,61 @@
+use super::*;
+use trogonai_proto::issues::v1::TransferRejection;
+
+fn event(value: Event) -> TransferProcessEvent {
+    TransferProcessEvent { event: Some(value) }
+}
+
+#[test]
+fn rejection_replay_requires_every_subject_and_its_original_digest() {
+    let id = "a".repeat(64);
+    let lock = TransferLock {
+        transfer_id: id.clone(),
+        ..Default::default()
+    };
+    let decision = TransferDecision {
+        decision: Some(
+            TransferRejection {
+                transfer_id: id,
+                ..Default::default()
+            }
+            .into(),
+        ),
+    };
+    let effects: Vec<_> = [
+        TransferStep::SourceRejected,
+        TransferStep::SourceUnlocked,
+        TransferStep::ContentDiscarded,
+    ]
+    .into_iter()
+    .map(|step| TransferEffectConfirmed {
+        step,
+        board: "source".into(),
+        subject: "subject".into(),
+        input_digest: vec![1; 32],
+    })
+    .collect();
+    let started = event(Event::Started(Box::new(lock)));
+    let planned = event(Event::Decided(Box::new(TransferProcessDecision {
+        decision: decision.clone().into(),
+        required_effects: effects.clone(),
+    })));
+    let completed = event(Event::Completed(Box::new(decision)));
+    let mut state = TransferProcess::default()
+        .evolve(&started)
+        .unwrap()
+        .evolve(&planned)
+        .unwrap();
+    assert_eq!(state.clone().evolve(&completed).unwrap_err(), ProcessError::OutOfOrder);
+    assert_eq!(state.validate_confirmation(&effects[1]), Err(ProcessError::OutOfOrder));
+    for effect in &effects {
+        state = state
+            .evolve(&event(Event::Confirmed(Box::new(effect.clone()))))
+            .unwrap();
+        assert_eq!(state.validate_confirmation(effect), Err(ProcessError::AlreadyRecorded));
+        let mut divergent = effect.clone();
+        divergent.input_digest[0] = 2;
+        assert_eq!(state.validate_confirmation(&divergent), Err(ProcessError::Conflict));
+    }
+    let finished = state.evolve(&completed).unwrap();
+    assert_eq!(finished.evolve(&completed).unwrap_err(), ProcessError::AlreadyRecorded);
+}

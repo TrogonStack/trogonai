@@ -210,6 +210,8 @@ fn event_decode_rejects_malformed_payload() {
 
 fn state() -> state_v1::ArtifactsStateSnapshot {
     state_v1::ArtifactsStateSnapshot {
+        transfer_fence: Some("transfer".into()),
+        released_transfers: vec!["prior-transfer".into()],
         last_number: 2,
         task_outputs: vec![v1::TaskOutputReceipt {
             task_id: "task".into(),

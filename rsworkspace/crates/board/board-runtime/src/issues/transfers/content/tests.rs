@@ -4,6 +4,8 @@ use std::time::Duration;
 use tokio::sync::{Barrier, Semaphore, mpsc};
 use tokio::task::JoinSet;
 
+#[cfg(feature = "test-support")]
+use super::super::test_hook::{CrashAfter, INTERRUPT};
 use super::*;
 
 #[cfg(feature = "test-support")]
@@ -41,11 +43,14 @@ async fn state_write_cas_uses_the_observed_record() -> Result<()> {
     let _reset = ResetHook;
 
     let mut tasks = JoinSet::new();
-    for transfer_id in ["11".repeat(32), "22".repeat(32)] {
+    for (source, transfer_id) in [
+        (A, "11".repeat(32)),
+        ("brd-01jd0000000000000000000065", "22".repeat(32)),
+    ] {
         let store = store.clone();
         tasks.spawn(async move {
             store
-                .prepare_transfer_content(&store, A, B, ISSUE, &transfer_id, 1)
+                .prepare_transfer_content(&store, source, B, ISSUE, &transfer_id, 1)
                 .await
         });
     }
@@ -80,6 +85,7 @@ async fn a_terminal_attempt_can_be_replaced_without_reopening_it() -> Result<()>
         .prepare_transfer_content(&store, A, B, RETRY_ISSUE, &first, 1)
         .await?;
     store.discard_transfer_content(B, RETRY_ISSUE, &first).await?;
+    store.transfer_artifact_fence(A, RETRY_ISSUE, &first, true).await?;
     store
         .prepare_transfer_content(&store, A, B, RETRY_ISSUE, &second, 1)
         .await?;
@@ -109,15 +115,22 @@ async fn stale_upload_records_do_not_displace_the_current_attempt() -> Result<()
         revision: 2,
         phase: ContentPhase::Active,
     };
-    write_state_if(&store, B, UPLOAD_ISSUE, |_| Ok(true), &first_state).await?;
-    write_state_if(
-        &store,
-        B,
-        UPLOAD_ISSUE,
-        |current| Ok(current == Some(&first_state)),
-        &second_state,
-    )
-    .await?;
+    for state in [&first_state, &second_state] {
+        for phase in [
+            ContentPhase::Staging,
+            ContentPhase::Prepared,
+            ContentPhase::Activating,
+            ContentPhase::Active,
+        ] {
+            lifecycle::change_phase(
+                &store,
+                B,
+                UPLOAD_ISSUE,
+                &TransferContentState { phase, ..state.clone() },
+            )
+            .await?;
+        }
+    }
 
     let expected = Upload {
         name: "current.bin".into(),
@@ -133,10 +146,11 @@ async fn stale_upload_records_do_not_displace_the_current_attempt() -> Result<()
             revision: state.revision,
             uploads: vec![upload_to_proto(upload)],
         };
-        publish_at_subject(
+        super::super::stage::upload_record(
             &store,
             &attachments_subject(B, UPLOAD_ISSUE, &state.transfer_id),
-            encode_record(&record, ATTACHMENT_CONTENT_EVENT)?,
+            &record,
+            None,
         )
         .await?;
     }
@@ -144,6 +158,94 @@ async fn stale_upload_records_do_not_displace_the_current_attempt() -> Result<()
     assert_eq!(
         local_issue_uploads(store.stream(), B, UPLOAD_ISSUE).await?,
         Some(vec![expected])
+    );
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn sealed_and_copied_content_resume_after_a_restart() -> Result<()> {
+    let server = test_support::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let id = "77".repeat(32);
+    let error = INTERRUPT
+        .scope(
+            CrashAfter::StagesSealed,
+            store.prepare_transfer_content(&store, A, B, RETRY_ISSUE, &id, 1),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("simulated transfer interruption"),
+        "{error:#}"
+    );
+    let first = Store::open(js.clone()).await?;
+    let second = Store::open(js.clone()).await?;
+    let subjects = [
+        stage_subject(B, &id, "thread"),
+        stage_subject(B, &id, "artifacts"),
+        stage_subject(B, &id, "uploads"),
+        feed::stage_subject(B, &id, RETRY_ISSUE),
+    ];
+    let mut seals = Vec::new();
+    for subject in &subjects {
+        let record = first.stream().get_last_raw_message_by_subject(subject).await?;
+        assert_eq!(
+            record
+                .headers
+                .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+                .unwrap()
+                .as_str(),
+            super::super::constants::STAGE_SEAL
+        );
+        seals.push(record.sequence);
+    }
+    let barrier = Barrier::new(2);
+    tokio::try_join!(
+        async {
+            barrier.wait().await;
+            first.prepare_transfer_content(&first, A, B, RETRY_ISSUE, &id, 1).await
+        },
+        async {
+            barrier.wait().await;
+            second
+                .prepare_transfer_content(&second, A, B, RETRY_ISSUE, &id, 1)
+                .await
+        }
+    )?;
+    for (subject, sequence) in subjects.iter().zip(seals) {
+        assert_eq!(
+            store.stream().get_last_raw_message_by_subject(subject).await?.sequence,
+            sequence
+        );
+    }
+    let error = INTERRUPT
+        .scope(
+            CrashAfter::ContentCopied,
+            store.activate_transfer_content(B, RETRY_ISSUE, &id, 1),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("simulated transfer interruption"),
+        "{error:#}"
+    );
+    let target = attachments_subject(B, RETRY_ISSUE, &id);
+    let copied = store.stream().get_last_raw_message_by_subject(&target).await?.sequence;
+    let resumed = Store::open(js).await?;
+    resumed.activate_transfer_content(B, RETRY_ISSUE, &id, 1).await?;
+    assert_eq!(
+        resumed
+            .stream()
+            .get_last_raw_message_by_subject(&target)
+            .await?
+            .sequence,
+        copied
+    );
+    assert_eq!(
+        content_state(resumed.stream(), B, RETRY_ISSUE).await?.unwrap().phase,
+        ContentPhase::Active
     );
     Ok(())
 }

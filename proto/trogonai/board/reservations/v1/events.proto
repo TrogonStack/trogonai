@@ -9,11 +9,14 @@ message ReservationEvent {
   oneof event {
     Reserved reserved = 1;
     Released released = 2;
+    TransferClaimAcquired transfer_claim_acquired = 4;
+    TransferClaimSettled transfer_claim_settled = 3;
   }
 }
 
 // Reserved records the thread that owns the reservation key.
 message Reserved {
+  bytes fingerprint = 2;
   string owner = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
@@ -21,4 +24,18 @@ message Reserved {
 // write relied on it, so the key is free to reserve again.
 message Released {
   string owner = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferClaim {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string owner = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferClaimAcquired {
+  TransferClaim claim = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferClaimSettled {
+  TransferClaim claim = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool accepted = 2 [features.field_presence = LEGACY_REQUIRED];
 }

@@ -128,6 +128,8 @@ pub enum IssueChange {
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum IssueError {
+    #[error("issue admission attempt cancelled")]
+    AdmissionCancelled,
     #[error("invalid {0}")]
     Invalid(&'static str),
     #[error("issue not found")]

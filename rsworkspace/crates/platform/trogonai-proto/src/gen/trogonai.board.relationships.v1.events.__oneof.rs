@@ -17,6 +17,9 @@ pub mod relationship_event {
         DependencyRemoved(
             ::buffa::alloc::boxed::Box<super::super::super::DependencyRemoved>,
         ),
+        TransferDecided(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferRelationshipDecision>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::Relocated> for Event {
@@ -89,6 +92,17 @@ pub mod relationship_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::TransferRelationshipDecision> for Event {
+        fn from(v: super::super::super::TransferRelationshipDecision) -> Self {
+            Self::TransferDecided(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferRelationshipDecision>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferRelationshipDecision) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -117,6 +131,9 @@ pub mod relationship_event {
                 }
                 Self::DependencyRemoved(v) => {
                     map.serialize_entry("dependencyRemoved", &**v)?;
+                }
+                Self::TransferDecided(v) => {
+                    map.serialize_entry("transferDecided", &**v)?;
                 }
             }
             map.end()

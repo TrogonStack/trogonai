@@ -1,4 +1,6 @@
 use crate::lookup_index::{Lookups, component, posted, sequence};
+pub(crate) mod admission;
+pub use admission::{RootError, history::HistoricalRootConflictError};
 pub mod artifacts;
 pub mod catalog;
 pub mod cloning;
@@ -578,6 +580,7 @@ impl IssueEvent {
 }
 #[derive(Clone, Default)]
 struct Book {
+    root_attempts: BTreeMap<String, trogonai_proto::issues::state_v1::IssueRootAttemptEntry>,
     deleted: BTreeMap<String, deletion::DeletedIssue>,
     work: BTreeMap<String, BTreeMap<String, work::LinkedWork>>,
     transfers: transfers::Transfers,
@@ -718,6 +721,7 @@ impl Request {
     }
 }
 struct Mutation {
+    root_attempt: Option<trogonai_proto::issues::v1::IssueRootAttempt>,
     validated_canonical: Option<String>,
     request: Request,
     caller: Caller,
@@ -737,7 +741,22 @@ impl Decider for Mutation {
     }
     fn decide(book: &Book, cmd: &Self) -> Result<Decision<Self>, MutationError> {
         let event = Self::issue_event(book, cmd)?;
-        Ok(Decision::event(event.ledger_event().map_err(IssueError::from)?))
+        let mut record = event.ledger_event().map_err(IssueError::from)?;
+        if let Some(attempt) = &cmd.root_attempt {
+            let entry = book
+                .root_attempts
+                .get(&attempt.attempt_id)
+                .ok_or(IssueError::AdmissionCancelled)?;
+            if entry.phase != admission::Phase::Started || entry.attempt.as_option() != Some(attempt) {
+                return Err(IssueError::AdmissionCancelled.into());
+            }
+            if let Some(trogonai_proto::issues::IssueBookEventCase::Created(created)) = record.event.as_mut() {
+                created.root_attempt_id = Some(attempt.attempt_id.clone());
+            } else {
+                return Err(IssueError::Invalid("unexpected root admission event").into());
+            }
+        }
+        Ok(Decision::event(record))
     }
 }
 
@@ -939,6 +958,10 @@ impl Mutation {
 // be issue conversations. This prevents a concurrent post stealing the ID
 // after the issue is committed and before its root has been materialized.
 fn new_issue_id() -> String {
+    #[cfg(all(test, feature = "test-support"))]
+    if let Ok(root) = admission::TEST_ROOT.try_with(Clone::clone) {
+        return root;
+    }
     let mut id = format!("thr-{}", ulid::Ulid::new().to_string().to_ascii_lowercase());
     id.replace_range(14..17, "brd");
     id
@@ -1291,7 +1314,8 @@ impl Store {
                 })
             })
             .transpose()?;
-        let cmd = Mutation {
+        let mut cmd = Mutation {
+            root_attempt: None,
             validated_canonical: None,
             request,
             caller: caller.clone(),
@@ -1300,6 +1324,27 @@ impl Store {
             now: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?,
             receipt,
         };
+        if !matches!(cmd.request, Request::Update { .. }) {
+            let book = self.issue_book(board).await?;
+            match Mutation::issue_event(&book, &cmd) {
+                Ok(_) => {
+                    let attempt = trogonai_proto::issues::v1::IssueRootAttempt {
+                        attempt_id: ulid::Ulid::new().to_string(),
+                        root: cmd.create_id.clone(),
+                        deadline_ms: cmd.now.saturating_add(admission::constants::ADMISSION_TIMEOUT_MS),
+                    };
+                    self.start_issue_root(board, &attempt).await?;
+                    #[cfg(all(test, feature = "test-support"))]
+                    if admission::TEST_STOP_AFTER_ROOT.try_with(|_| ()).is_ok() {
+                        anyhow::bail!("stopped after root reservation");
+                    }
+                    cmd.root_attempt = Some(attempt);
+                }
+                Err(MutationError::Applied { .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let attempt = cmd.root_attempt.clone();
         let adapter = self.aggregate(board, Family::Issues)?;
         let guarded = matches!(&cmd.request, Request::Update {changes, ..} if changes.iter().any(|change| matches!(change, IssueChange::Status(_))));
         let result: anyhow::Result<Issue> = if guarded {
@@ -1321,6 +1366,16 @@ impl Store {
                         .issue)
                 })
         };
+        if let Some(attempt) = &attempt {
+            #[cfg(all(test, feature = "test-support"))]
+            if result.is_ok() && admission::TEST_STOP_AFTER_CREATE.try_with(|_| ()).is_ok() {
+                anyhow::bail!("stopped after issue creation");
+            }
+            if result.is_err() {
+                self.cancel_issue_root(board, attempt).await?;
+            }
+            self.recover_issue_root(board, attempt).await?;
+        }
         let issue = match result {
             Ok(issue) => issue,
             Err(error) => {
@@ -1369,30 +1424,41 @@ impl Store {
         self.present_duplicate(board, callers, issue).await
     }
     async fn ensure_issue_conversation(&self, board: &str, issue: &Issue) -> Result<()> {
+        let book = self.issue_book(board).await?;
+        if let Some(entry) = book
+            .root_attempts
+            .values()
+            .find(|entry| entry.attempt.root == issue.id && entry.phase == admission::Phase::Created)
+        {
+            return self.recover_issue_root(board, &entry.attempt).await;
+        }
+        self.materialize_issue_conversation(board, issue, false).await
+    }
+
+    async fn materialize_issue_conversation(
+        &self,
+        board: &str,
+        issue: &Issue,
+        admission_holds_root: bool,
+    ) -> Result<()> {
+        if let Some(conflict) = self.historical_issue_conflict(board, &issue.id).await? {
+            return Err(conflict.into());
+        }
         let home_number = transfers::binding(&self.stream, board, &issue.id)
             .await?
             .map_or(issue.number, |t| t.home_number);
-        let cmd = ThreadCommand {
-            actor_profile: None,
-            actor_is_workload: false,
-            can_write_locked: false,
-            thread_id: issue.id.clone(),
-            actor: issue.author.clone(),
-            idempotency_key: Some(format!("board.issue.{}", issue.id)),
-            action: ThreadAction::Post {
-                channel: issue.data.channel.as_str().into(),
-                content: Content {
-                    markdown: format!("Conversation for issue #{home_number}"),
-                    ..Default::default()
-                },
-                labels: Default::default(),
-            },
-        };
+        let cmd = issue_root_command(issue, home_number);
         let current = self.thread_state(board, &issue.id).await?;
         match current.decide(&cmd) {
             Err(ThreadError::AlreadyApplied { .. }) => {}
             Ok(_) => {
-                if let Err(error) = self.thread(board, &cmd).await
+                let written = if admission_holds_root {
+                    self.schemas.check_action(&cmd.action).await?;
+                    self.execute_thread_command(board, &cmd, None, None).await
+                } else {
+                    self.thread(board, &cmd).await
+                };
+                if let Err(error) = written
                     && !matches!(
                         self.thread_state(board, &issue.id).await?.decide(&cmd),
                         Err(ThreadError::AlreadyApplied { .. })
@@ -1408,6 +1474,25 @@ impl Store {
                 .await?;
         }
         Ok(())
+    }
+}
+
+pub(crate) fn issue_root_command(issue: &Issue, home_number: u64) -> ThreadCommand {
+    ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        thread_id: issue.id.clone(),
+        actor: issue.author.clone(),
+        idempotency_key: Some(format!("board.issue.{}", issue.id)),
+        action: ThreadAction::Post {
+            channel: issue.data.channel.as_str().into(),
+            content: Content {
+                markdown: format!("Conversation for issue #{home_number}"),
+                ..Default::default()
+            },
+            labels: Default::default(),
+        },
     }
 }
 
@@ -1550,7 +1635,8 @@ impl Store {
         if let Some(state) = crate::issues::transfers::content::content_state(self.stream(), board, id).await? {
             match state.phase {
                 crate::issues::transfers::content::ContentPhase::Active => return Ok(board.to_owned()),
-                crate::issues::transfers::content::ContentPhase::Prepared
+                crate::issues::transfers::content::ContentPhase::Staging
+                | crate::issues::transfers::content::ContentPhase::Prepared
                 | crate::issues::transfers::content::ContentPhase::Activating
                 | crate::issues::transfers::content::ContentPhase::Inactive => {
                     return Err(IssueError::Missing.into());
@@ -1594,7 +1680,8 @@ impl Store {
         if let Some(state) = &content
             && matches!(
                 state.phase,
-                crate::issues::transfers::content::ContentPhase::Prepared
+                crate::issues::transfers::content::ContentPhase::Staging
+                    | crate::issues::transfers::content::ContentPhase::Prepared
                     | crate::issues::transfers::content::ContentPhase::Activating
                     | crate::issues::transfers::content::ContentPhase::Inactive
             )

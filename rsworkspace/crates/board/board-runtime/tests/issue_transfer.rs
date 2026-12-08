@@ -705,5 +705,39 @@ mod saga_tests;
 #[path = "issue_transfer/snapshots.rs"]
 mod snapshot_tests;
 
+#[path = "issue_transfer/admission.rs"]
+mod admission_tests;
+
+#[tokio::test]
+async fn old_departure_without_a_plan_retires_source_content() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let who = owner();
+    boards(&store, &who).await?;
+    let issue = store.create_issue(A, &who, data("old departure"), None).await?;
+    let receipt = store
+        .transfer_issue(A, &Credentials(who, None), &issue.id, B, None, "old-departure")
+        .await?;
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let process = format!("trogonai.board.v1.events.{A}.issue_transfer.{}", receipt.transfer_id);
+    let content = format!("trogonai.board.v1.events.{A}.transfer_content.{}", issue.id);
+    // Retain the old binary's durable ledger and remove everything it could not have written before the crash.
+    stream.purge().filter(process).await?;
+    stream.purge().filter(content.clone()).await?;
+    drop(store);
+    let recovered = Store::open(js).await?;
+    recovered.reconcile_issue_transfers().await?;
+    let retired = stream.get_last_raw_message_by_subject(&content).await;
+    assert!(retired.is_ok(), "the old departure left source content active");
+    let retired = retired?;
+    recovered.reconcile_issue_transfers().await?;
+    assert_eq!(
+        stream.get_last_raw_message_by_subject(&content).await?.sequence,
+        retired.sequence
+    );
+    Ok(())
+}
+
 #[path = "issue_transfer/legacy_deletion.rs"]
 mod legacy_deletion_tests;

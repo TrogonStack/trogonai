@@ -1,5 +1,7 @@
 use anyhow::Result;
+use board_domain::issue_relationships::RelationshipCommand;
 use board_domain::issue_relationships::{IssueGraph, RelationshipEventCase as Case, v1};
+use tokio::sync::Barrier;
 
 use super::*;
 
@@ -117,6 +119,63 @@ fn a_return_keeps_destination_order_when_the_source_order_is_unchanged() -> Resu
     assert_eq!(
         graph.relationships("parent").children,
         ["child-c", "child-a", "child-b"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_concurrent_relocation_replays_the_quarantined_edge_after_restart() -> Result<()> {
+    let server = crate::test_support::Server::start().await;
+    let store = Store::open(server.jetstream().await).await?;
+    let board = "brd-01jd0000000000000000000050";
+    let depends = |from: &str, to: &str| {
+        relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
+            relationship_v1::DependencyAdded {
+                blocked: format!("{board}/{from}"),
+                blocker: format!("{board}/{to}"),
+            },
+        )))
+    };
+    let graph = store.relationship_feed(board);
+    let existing = RelationshipCommand {
+        event: depends("A", "B"),
+    };
+    graph.command(&existing).execute().await?;
+    let input = TransferGraphCommand {
+        transfer_id: "transfer".into(),
+        step: "copy".into(),
+        input_digest: vec![7; 32],
+        changes: vec![depends("X", "A"), depends("B", "X")],
+    };
+    let barrier = Barrier::new(2);
+    let attempt = || async {
+        barrier.wait().await;
+        execute_graph_step(&store, board, "owner", &input).await
+    };
+    let (left, right) = tokio::join!(attempt(), attempt());
+    let result = left?;
+    assert_eq!(result, right?);
+    assert_eq!(result.applied, [depends("B", "X")]);
+    assert_eq!(result.quarantined.len(), 1);
+    let skipped = &result.quarantined[0];
+    assert_eq!(skipped.from_id, format!("{board}/X"));
+    assert_eq!(skipped.to_id, format!("{board}/A"));
+    assert_eq!(
+        skipped.conflicting_path,
+        ["A", "B", "X"].map(|id| format!("{board}/{id}"))
+    );
+    let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
+    let position = store.stream().get_last_raw_message_by_subject(&subject).await?.sequence;
+    drop(store);
+    let opened = Store::open(server.jetstream().await).await?;
+    assert_eq!(result, execute_graph_step(&opened, board, "owner", &input).await?);
+    assert_eq!(
+        position,
+        opened
+            .stream()
+            .get_last_raw_message_by_subject(&subject)
+            .await?
+            .sequence
     );
     Ok(())
 }

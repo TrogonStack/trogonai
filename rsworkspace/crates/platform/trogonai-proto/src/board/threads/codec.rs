@@ -275,6 +275,10 @@ pub fn thread_change_kind(change: &super::ThreadChangeCase) -> &'static str {
         }
         super::ThreadChangeCase::ClaimAttemptClosed(_) => "task.claim_attempt_closed",
         super::ThreadChangeCase::GraphEffectClosed(_) => "task.graph_effect_closed",
+        super::ThreadChangeCase::TaskQuarantined(_) => "task.quarantined",
+        super::ThreadChangeCase::TransferFenceAcquired(_) => "issue.thread_fenced",
+        super::ThreadChangeCase::TransferFenceReleased(_) => "issue.thread_unfenced",
+        super::ThreadChangeCase::TransferFenceDeclined(_) => "issue.thread_fence_declined",
         super::ThreadChangeCase::Posted(_) => "message.posted",
         super::ThreadChangeCase::Edited(_) => "message.edited",
         super::ThreadChangeCase::Linked(_) => "message.linked",
@@ -291,7 +295,13 @@ impl EventEncode for v1::ThreadEvent {
 
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         self.event_type()?;
-        Ok(self.encode_to_vec())
+        match self.change.change.as_ref() {
+            Some(super::ThreadChangeCase::TaskQuarantined(fence)) => Ok(fence.encode_to_vec()),
+            Some(super::ThreadChangeCase::TransferFenceAcquired(fence)) => Ok(fence.encode_to_vec()),
+            Some(super::ThreadChangeCase::TransferFenceReleased(fence)) => Ok(fence.encode_to_vec()),
+            Some(super::ThreadChangeCase::TransferFenceDeclined(fence)) => Ok(fence.encode_to_vec()),
+            _ => Ok(self.encode_to_vec()),
+        }
     }
 }
 
@@ -342,6 +352,27 @@ impl EventDecode for v1::ThreadEvent {
         }
         if !is_known_event_type(event.event_type) {
             return Ok(EventDecodeOutcome::Skipped);
+        }
+        let fence = match event.event_type {
+            <v1::TaskQuarantined as buffa::MessageName>::FULL_NAME => {
+                Some(v1::TaskQuarantined::decode_from_slice(event.payload)?.into())
+            }
+            <v1::TransferFenceAcquired as buffa::MessageName>::FULL_NAME => {
+                Some(v1::TransferFenceAcquired::decode_from_slice(event.payload)?.into())
+            }
+            <v1::TransferFenceReleased as buffa::MessageName>::FULL_NAME => {
+                Some(v1::TransferFenceReleased::decode_from_slice(event.payload)?.into())
+            }
+            <v1::TransferFenceDeclined as buffa::MessageName>::FULL_NAME => {
+                Some(v1::TransferFenceDeclined::decode_from_slice(event.payload)?.into())
+            }
+            _ => None,
+        };
+        if let Some(change) = fence {
+            return Ok(EventDecodeOutcome::Decoded(v1::ThreadEvent {
+                change: v1::ThreadChange { change: Some(change) }.into(),
+                ..Default::default()
+            }));
         }
         let decoded = v1::ThreadEvent::decode_from_slice(event.payload)?;
         if decoded.event_type()? != event.event_type {
@@ -404,6 +435,10 @@ fn thread_event_type(change: &v1::ThreadChange) -> Option<&'static str> {
         super::ThreadChangeCase::Collaboration(change) => change.action.as_option().and_then(conversation_event_type),
         super::ThreadChangeCase::ClaimAttemptClosed(_) => Some(event_type::<v1::ClaimAttemptClosed>()),
         super::ThreadChangeCase::GraphEffectClosed(_) => Some(event_type::<v1::GraphEffectClosed>()),
+        super::ThreadChangeCase::TaskQuarantined(_) => Some(event_type::<v1::TaskQuarantined>()),
+        super::ThreadChangeCase::TransferFenceAcquired(_) => Some(event_type::<v1::TransferFenceAcquired>()),
+        super::ThreadChangeCase::TransferFenceReleased(_) => Some(event_type::<v1::TransferFenceReleased>()),
+        super::ThreadChangeCase::TransferFenceDeclined(_) => Some(event_type::<v1::TransferFenceDeclined>()),
         super::ThreadChangeCase::Posted(_) => Some(event_type::<v1::PostedChange>()),
         super::ThreadChangeCase::Edited(_) => Some(event_type::<v1::EditedChange>()),
         super::ThreadChangeCase::Linked(_) => Some(event_type::<v1::LinkedChange>()),
@@ -475,6 +510,10 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::ConversationRemoveReaction as buffa::MessageName>::FULL_NAME
             | <v1::ClaimAttemptClosed as buffa::MessageName>::FULL_NAME
             | <v1::GraphEffectClosed as buffa::MessageName>::FULL_NAME
+            | <v1::TaskQuarantined as buffa::MessageName>::FULL_NAME
+            | <v1::TransferFenceAcquired as buffa::MessageName>::FULL_NAME
+            | <v1::TransferFenceReleased as buffa::MessageName>::FULL_NAME
+            | <v1::TransferFenceDeclined as buffa::MessageName>::FULL_NAME
             | <v1::PostedChange as buffa::MessageName>::FULL_NAME
             | <v1::EditedChange as buffa::MessageName>::FULL_NAME
             | <v1::LinkedChange as buffa::MessageName>::FULL_NAME

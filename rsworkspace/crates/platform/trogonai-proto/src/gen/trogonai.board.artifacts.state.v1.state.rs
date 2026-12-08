@@ -41,6 +41,21 @@ pub struct ArtifactsStateSnapshot {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub task_outputs: ::buffa::alloc::vec::Vec<super::super::v1::TaskOutputReceipt>,
+    /// Field 6: `transfer_fence`
+    #[serde(
+        rename = "transferFence",
+        alias = "transfer_fence",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub transfer_fence: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 7: `released_transfers`
+    #[serde(
+        rename = "releasedTransfers",
+        alias = "released_transfers",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub released_transfers: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ArtifactsStateSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -50,6 +65,8 @@ impl ::core::fmt::Debug for ArtifactsStateSnapshot {
             .field("active", &self.active)
             .field("applied", &self.applied)
             .field("task_outputs", &self.task_outputs)
+            .field("transfer_fence", &self.transfer_fence)
+            .field("released_transfers", &self.released_transfers)
             .finish()
     }
 }
@@ -59,6 +76,18 @@ impl ArtifactsStateSnapshot {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.artifacts.state.v1.ArtifactsStateSnapshot";
+}
+impl ArtifactsStateSnapshot {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::transfer_fence`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_transfer_fence(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.transfer_fence = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(ArtifactsStateSnapshot);
 impl ::buffa::MessageName for ArtifactsStateSnapshot {
@@ -113,6 +142,12 @@ impl ::buffa::Message for ArtifactsStateSnapshot {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.transfer_fence {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.released_transfers {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -154,6 +189,12 @@ impl ::buffa::Message for ArtifactsStateSnapshot {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.transfer_fence {
+            ::buffa::types::put_string_field(6u32, v, buf);
+        }
+        for v in &self.released_transfers {
+            ::buffa::types::put_string_field(7u32, v, buf);
         }
     }
     fn merge_field(
@@ -221,6 +262,29 @@ impl ::buffa::Message for ArtifactsStateSnapshot {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.task_outputs.push(elem);
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .transfer_fence
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.released_transfers.push(__elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -233,6 +297,8 @@ impl ::buffa::Message for ArtifactsStateSnapshot {
         self.active.clear();
         self.applied.clear();
         self.task_outputs.clear();
+        self.transfer_fence = ::core::option::Option::None;
+        self.released_transfers.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ArtifactsStateSnapshot {

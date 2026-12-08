@@ -1,7 +1,20 @@
 #![cfg(feature = "test-support")]
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use anyhow::Context;
+use board_domain::{
+    issue::{IssueStatus, NewIssue},
+    thread::ThreadError,
+};
+use board_runtime::{
+    issue_relationships::BoardCallers,
+    issues::transfers::{TransferError, test_hook::BOUND_REPLY},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+use tokio::sync::Barrier;
 
 use board_domain::{
     board::{
@@ -1389,4 +1402,109 @@ async fn generic_distinct_subthreads_may_reuse_external_message_ids_without_recl
             .is_err()
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn transfer_and_connector_import_compete_for_one_message_id() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let manager = caller(Principal::Person("manager".to_owned().try_into()?));
+    let store = &fixture.store;
+    let root = store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let source_board = "brd-01jd0000000000000000000009";
+    store
+        .mutate_board(source_board, &manager, BoardAction::Create { name: "Source".into() })
+        .await?;
+    let issue = store
+        .create_issue(
+            source_board,
+            &manager,
+            NewIssue {
+                title: "Transfer".into(),
+                channel: fixture.channel.clone(),
+                body: String::new(),
+                status: IssueStatus::Todo,
+                labels: Default::default(),
+                assignees: Default::default(),
+                fields: Default::default(),
+                issue_type: None,
+                milestone: None,
+                tenant: Default::default(),
+            },
+            None,
+        )
+        .await?;
+    let mut input = fixture.post();
+    input.id = Some("reply-race");
+    input.origin.as_mut().unwrap().message = "reply-race".into();
+    input.origin.as_mut().unwrap().subthread = None;
+    let (ids, mut pinned) = tokio::sync::mpsc::channel(1);
+    let barrier = Arc::new(Barrier::new(2));
+    let transfer = async {
+        let id = pinned.recv().await.context("connector binding missing")?;
+        store
+            .write_message(
+                source_board,
+                &manager,
+                &issue.id,
+                None,
+                ThreadAction::Reply {
+                    no_sync: None,
+                    reply_to: None,
+                    id,
+                    after: None,
+                    content: Content {
+                        markdown: "moving reply".into(),
+                        ..Default::default()
+                    },
+                    labels: Default::default(),
+                },
+            )
+            .await?;
+        barrier.wait().await;
+        store
+            .transfer_issue(
+                source_board,
+                &BothBoards(manager.clone()),
+                &issue.id,
+                BOARD,
+                None,
+                "transfer-race",
+            )
+            .await
+    };
+    let connector = BOUND_REPLY.scope(
+        (ids, barrier.clone()),
+        store.import_connector_reply(BOARD, &fixture.connector, &root.thread_id, input),
+    );
+    let (moved, imported) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::join!(transfer, connector)
+    })
+    .await?;
+    match (moved, imported) {
+        (Ok(_), Err(error)) => assert!(
+            error
+                .chain()
+                .any(|cause| cause.downcast_ref::<ThreadError>() == Some(&ThreadError::MessageExists)),
+            "{error:#}"
+        ),
+        (Err(error), Ok(_)) => assert!(
+            matches!(
+                error.downcast_ref::<TransferError>(),
+                Some(TransferError::MessageConflict)
+            ),
+            "{error:#}"
+        ),
+        _ => anyhow::bail!("connector and transfer must have exactly one winner"),
+    }
+    Ok(())
+}
+
+struct BothBoards(Caller);
+
+impl BoardCallers for BothBoards {
+    async fn caller(&self, _: &str) -> anyhow::Result<Option<Caller>> {
+        Ok(Some(self.0.clone()))
+    }
 }

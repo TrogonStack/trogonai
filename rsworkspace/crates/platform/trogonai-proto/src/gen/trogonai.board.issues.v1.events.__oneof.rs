@@ -38,6 +38,15 @@ pub mod issue_book_event {
         TransferUnlocked(
             ::buffa::alloc::boxed::Box<super::super::super::IssueTransferUnlocked>,
         ),
+        RootAttemptStarted(
+            ::buffa::alloc::boxed::Box<super::super::super::IssueRootAttemptStarted>,
+        ),
+        RootAttemptCancelled(
+            ::buffa::alloc::boxed::Box<super::super::super::IssueRootAttemptCancelled>,
+        ),
+        RootAttemptFinished(
+            ::buffa::alloc::boxed::Box<super::super::super::IssueRootAttemptFinished>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::IssueCreated> for Event {
@@ -188,6 +197,39 @@ pub mod issue_book_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::IssueRootAttemptStarted> for Event {
+        fn from(v: super::super::super::IssueRootAttemptStarted) -> Self {
+            Self::RootAttemptStarted(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::IssueRootAttemptStarted>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::IssueRootAttemptStarted) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::IssueRootAttemptCancelled> for Event {
+        fn from(v: super::super::super::IssueRootAttemptCancelled) -> Self {
+            Self::RootAttemptCancelled(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::IssueRootAttemptCancelled>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::IssueRootAttemptCancelled) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::IssueRootAttemptFinished> for Event {
+        fn from(v: super::super::super::IssueRootAttemptFinished) -> Self {
+            Self::RootAttemptFinished(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::IssueRootAttemptFinished>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::IssueRootAttemptFinished) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -237,6 +279,15 @@ pub mod issue_book_event {
                 }
                 Self::TransferUnlocked(v) => {
                     map.serialize_entry("transferUnlocked", &**v)?;
+                }
+                Self::RootAttemptStarted(v) => {
+                    map.serialize_entry("rootAttemptStarted", &**v)?;
+                }
+                Self::RootAttemptCancelled(v) => {
+                    map.serialize_entry("rootAttemptCancelled", &**v)?;
+                }
+                Self::RootAttemptFinished(v) => {
+                    map.serialize_entry("rootAttemptFinished", &**v)?;
                 }
             }
             map.end()

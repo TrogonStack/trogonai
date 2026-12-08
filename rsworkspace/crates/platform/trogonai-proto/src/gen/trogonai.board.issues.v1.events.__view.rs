@@ -472,6 +472,99 @@ impl<'a> ::buffa::MessageView<'a> for IssueBookEventView<'a> {
                     );
                 }
             }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptStarted(
+                        ref mut existing,
+                    ),
+                ) = view.event
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.event = Some(
+                        super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptStarted(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::IssueRootAttemptStartedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptCancelled(
+                        ref mut existing,
+                    ),
+                ) = view.event
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.event = Some(
+                        super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptCancelled(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::IssueRootAttemptCancelledView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptFinished(
+                        ref mut existing,
+                    ),
+                ) = view.event
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.event = Some(
+                        super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptFinished(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::IssueRootAttemptFinishedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -617,6 +710,33 @@ impl<'a> ::buffa::MessageView<'a> for IssueBookEventView<'a> {
                                 v,
                             ) => {
                                 super::super::__buffa::oneof::issue_book_event::Event::TransferUnlocked(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptStarted(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::issue_book_event::Event::RootAttemptStarted(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptCancelled(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::issue_book_event::Event::RootAttemptCancelled(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptFinished(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::issue_book_event::Event::RootAttemptFinished(
                                     ::buffa::alloc::boxed::Box::new(
                                         v.to_owned_from_source(__buffa_src)?,
                                     ),
@@ -779,6 +899,36 @@ impl<'a> ::buffa::ViewEncode<'a> for IssueBookEventView<'a> {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptStarted(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptCancelled(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptFinished(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -933,6 +1083,36 @@ impl<'a> ::buffa::ViewEncode<'a> for IssueBookEventView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptStarted(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        15u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptCancelled(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        16u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptFinished(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        17u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
             }
         }
     }
@@ -1026,6 +1206,21 @@ impl<'__a> ::serde::Serialize for IssueBookEventView<'__a> {
                     v,
                 ) => {
                     __map.serialize_entry("transferUnlocked", v)?;
+                }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptStarted(
+                    v,
+                ) => {
+                    __map.serialize_entry("rootAttemptStarted", v)?;
+                }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptCancelled(
+                    v,
+                ) => {
+                    __map.serialize_entry("rootAttemptCancelled", v)?;
+                }
+                super::super::__buffa::view::oneof::issue_book_event::Event::RootAttemptFinished(
+                    v,
+                ) => {
+                    __map.serialize_entry("rootAttemptFinished", v)?;
                 }
             }
         }
@@ -1842,6 +2037,8 @@ impl ::serde::Serialize for IssueMutationOwnedView {
 }
 #[derive(Clone, Debug, Default)]
 pub struct IssueCreatedView<'a> {
+    /// Field 2: `root_attempt_id`
+    pub root_attempt_id: ::core::option::Option<&'a str>,
     /// Field 1: `event`
     pub event: ::buffa::MessageFieldView<
         super::super::__buffa::view::IssueMutationView<'a>,
@@ -1887,6 +2084,13 @@ impl<'a> ::buffa::MessageView<'a> for IssueCreatedView<'a> {
         let view = self;
         let mut cur = cur;
         match tag.field_number() {
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.root_attempt_id = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -1928,6 +2132,7 @@ impl<'a> ::buffa::MessageView<'a> for IssueCreatedView<'a> {
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::IssueCreated {
+            root_attempt_id: self.root_attempt_id.map(|s| s.to_string()),
             event: match self.event.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
@@ -1955,6 +2160,9 @@ impl<'a> ::buffa::ViewEncode<'a> for IssueCreatedView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.root_attempt_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -1972,6 +2180,9 @@ impl<'a> ::buffa::ViewEncode<'a> for IssueCreatedView<'a> {
                 buf,
             );
             self.event.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.root_attempt_id {
+            ::buffa::types::put_string_field(2u32, v, buf);
         }
     }
 }
@@ -1993,6 +2204,9 @@ impl<'__a> ::serde::Serialize for IssueCreatedView<'__a> {
     ) -> ::core::result::Result<__S::Ok, __S::Error> {
         use ::serde::ser::SerializeMap as _;
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if let ::core::option::Option::Some(__v) = self.root_attempt_id {
+            __map.serialize_entry("rootAttemptId", __v)?;
+        }
         {
             if let ::core::option::Option::Some(__v) = self.event.as_option() {
                 __map.serialize_entry("event", __v)?;
@@ -2088,6 +2302,11 @@ impl IssueCreatedOwnedView {
     #[must_use]
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
+    }
+    /// Field 2: `root_attempt_id`
+    #[must_use]
+    pub fn root_attempt_id(&self) -> ::core::option::Option<&'_ str> {
+        self.0.reborrow().root_attempt_id
     }
     /// Field 1: `event`
     #[must_use]
@@ -6055,6 +6274,903 @@ impl ::buffa::HasMessageView for super::super::IssueMetadataChanged {
     type ViewHandle = IssueMetadataChangedOwnedView;
 }
 impl ::serde::Serialize for IssueMetadataChangedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct IssueRootAttemptStartedView<'a> {
+    /// Field 1: `attempt`
+    pub attempt: ::buffa::MessageFieldView<
+        super::super::__buffa::view::IssueRootAttemptView<'a>,
+    >,
+}
+impl<'a> IssueRootAttemptStartedView<'a> {
+    /**Whether required field `attempt` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attempt(&self) -> bool {
+        self.attempt.is_set()
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for IssueRootAttemptStartedView<'a> {
+    type Owned = super::super::IssueRootAttemptStarted;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.attempt.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.attempt = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::IssueRootAttemptView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::IssueRootAttemptStarted,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::IssueRootAttemptStarted,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::IssueRootAttemptStarted {
+            attempt: match self.attempt.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::IssueRootAttempt,
+                        ::buffa::Inline<super::super::IssueRootAttempt>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for IssueRootAttemptStartedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.attempt.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.attempt.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.attempt.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.attempt.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for IssueRootAttemptStartedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            if let ::core::option::Option::Some(__v) = self.attempt.as_option() {
+                __map.serialize_entry("attempt", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for IssueRootAttemptStartedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "IssueRootAttemptStarted";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.IssueRootAttemptStarted";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptStarted";
+}
+::buffa::impl_default_view_instance!(IssueRootAttemptStartedView);
+::buffa::impl_view_reborrow!(IssueRootAttemptStartedView);
+/** Self-contained, `'static` owned view of a `IssueRootAttemptStarted` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`IssueRootAttemptStartedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`IssueRootAttemptStartedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct IssueRootAttemptStartedOwnedView(
+    ::buffa::OwnedView<IssueRootAttemptStartedView<'static>>,
+);
+impl IssueRootAttemptStartedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptStartedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptStartedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::IssueRootAttemptStarted,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptStartedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`IssueRootAttemptStartedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &IssueRootAttemptStartedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::IssueRootAttemptStarted {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `attempt`
+    #[must_use]
+    pub fn attempt(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::IssueRootAttemptView<'_>,
+    > {
+        &self.0.reborrow().attempt
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<IssueRootAttemptStartedView<'static>>>
+for IssueRootAttemptStartedOwnedView {
+    fn from(inner: ::buffa::OwnedView<IssueRootAttemptStartedView<'static>>) -> Self {
+        IssueRootAttemptStartedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<IssueRootAttemptStartedOwnedView>
+for ::buffa::OwnedView<IssueRootAttemptStartedView<'static>> {
+    fn from(wrapper: IssueRootAttemptStartedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<IssueRootAttemptStartedView<'static>>>
+for IssueRootAttemptStartedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<IssueRootAttemptStartedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::IssueRootAttemptStarted {
+    type View<'a> = IssueRootAttemptStartedView<'a>;
+    type ViewHandle = IssueRootAttemptStartedOwnedView;
+}
+impl ::serde::Serialize for IssueRootAttemptStartedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct IssueRootAttemptCancelledView<'a> {
+    /// Field 1: `attempt`
+    pub attempt: ::buffa::MessageFieldView<
+        super::super::__buffa::view::IssueRootAttemptView<'a>,
+    >,
+}
+impl<'a> IssueRootAttemptCancelledView<'a> {
+    /**Whether required field `attempt` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attempt(&self) -> bool {
+        self.attempt.is_set()
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for IssueRootAttemptCancelledView<'a> {
+    type Owned = super::super::IssueRootAttemptCancelled;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.attempt.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.attempt = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::IssueRootAttemptView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::IssueRootAttemptCancelled,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::IssueRootAttemptCancelled,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::IssueRootAttemptCancelled {
+            attempt: match self.attempt.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::IssueRootAttempt,
+                        ::buffa::Inline<super::super::IssueRootAttempt>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for IssueRootAttemptCancelledView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.attempt.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.attempt.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.attempt.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.attempt.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for IssueRootAttemptCancelledView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            if let ::core::option::Option::Some(__v) = self.attempt.as_option() {
+                __map.serialize_entry("attempt", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for IssueRootAttemptCancelledView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "IssueRootAttemptCancelled";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.IssueRootAttemptCancelled";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptCancelled";
+}
+::buffa::impl_default_view_instance!(IssueRootAttemptCancelledView);
+::buffa::impl_view_reborrow!(IssueRootAttemptCancelledView);
+/** Self-contained, `'static` owned view of a `IssueRootAttemptCancelled` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`IssueRootAttemptCancelledView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`IssueRootAttemptCancelledView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct IssueRootAttemptCancelledOwnedView(
+    ::buffa::OwnedView<IssueRootAttemptCancelledView<'static>>,
+);
+impl IssueRootAttemptCancelledOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptCancelledOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptCancelledOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::IssueRootAttemptCancelled,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptCancelledOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`IssueRootAttemptCancelledView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &IssueRootAttemptCancelledView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::IssueRootAttemptCancelled {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `attempt`
+    #[must_use]
+    pub fn attempt(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::IssueRootAttemptView<'_>,
+    > {
+        &self.0.reborrow().attempt
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<IssueRootAttemptCancelledView<'static>>>
+for IssueRootAttemptCancelledOwnedView {
+    fn from(inner: ::buffa::OwnedView<IssueRootAttemptCancelledView<'static>>) -> Self {
+        IssueRootAttemptCancelledOwnedView(inner)
+    }
+}
+impl ::core::convert::From<IssueRootAttemptCancelledOwnedView>
+for ::buffa::OwnedView<IssueRootAttemptCancelledView<'static>> {
+    fn from(wrapper: IssueRootAttemptCancelledOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<IssueRootAttemptCancelledView<'static>>>
+for IssueRootAttemptCancelledOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<IssueRootAttemptCancelledView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::IssueRootAttemptCancelled {
+    type View<'a> = IssueRootAttemptCancelledView<'a>;
+    type ViewHandle = IssueRootAttemptCancelledOwnedView;
+}
+impl ::serde::Serialize for IssueRootAttemptCancelledOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct IssueRootAttemptFinishedView<'a> {
+    /// Field 1: `attempt`
+    pub attempt: ::buffa::MessageFieldView<
+        super::super::__buffa::view::IssueRootAttemptView<'a>,
+    >,
+}
+impl<'a> IssueRootAttemptFinishedView<'a> {
+    /**Whether required field `attempt` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attempt(&self) -> bool {
+        self.attempt.is_set()
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for IssueRootAttemptFinishedView<'a> {
+    type Owned = super::super::IssueRootAttemptFinished;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.attempt.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.attempt = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::IssueRootAttemptView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::IssueRootAttemptFinished,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::IssueRootAttemptFinished,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::IssueRootAttemptFinished {
+            attempt: match self.attempt.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::IssueRootAttempt,
+                        ::buffa::Inline<super::super::IssueRootAttempt>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for IssueRootAttemptFinishedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.attempt.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.attempt.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.attempt.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.attempt.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for IssueRootAttemptFinishedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            if let ::core::option::Option::Some(__v) = self.attempt.as_option() {
+                __map.serialize_entry("attempt", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for IssueRootAttemptFinishedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "IssueRootAttemptFinished";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.IssueRootAttemptFinished";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptFinished";
+}
+::buffa::impl_default_view_instance!(IssueRootAttemptFinishedView);
+::buffa::impl_view_reborrow!(IssueRootAttemptFinishedView);
+/** Self-contained, `'static` owned view of a `IssueRootAttemptFinished` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`IssueRootAttemptFinishedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`IssueRootAttemptFinishedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct IssueRootAttemptFinishedOwnedView(
+    ::buffa::OwnedView<IssueRootAttemptFinishedView<'static>>,
+);
+impl IssueRootAttemptFinishedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptFinishedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptFinishedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::IssueRootAttemptFinished,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            IssueRootAttemptFinishedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`IssueRootAttemptFinishedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &IssueRootAttemptFinishedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::IssueRootAttemptFinished {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `attempt`
+    #[must_use]
+    pub fn attempt(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::IssueRootAttemptView<'_>,
+    > {
+        &self.0.reborrow().attempt
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<IssueRootAttemptFinishedView<'static>>>
+for IssueRootAttemptFinishedOwnedView {
+    fn from(inner: ::buffa::OwnedView<IssueRootAttemptFinishedView<'static>>) -> Self {
+        IssueRootAttemptFinishedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<IssueRootAttemptFinishedOwnedView>
+for ::buffa::OwnedView<IssueRootAttemptFinishedView<'static>> {
+    fn from(wrapper: IssueRootAttemptFinishedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<IssueRootAttemptFinishedView<'static>>>
+for IssueRootAttemptFinishedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<IssueRootAttemptFinishedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::IssueRootAttemptFinished {
+    type View<'a> = IssueRootAttemptFinishedView<'a>;
+    type ViewHandle = IssueRootAttemptFinishedOwnedView;
+}
+impl ::serde::Serialize for IssueRootAttemptFinishedOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

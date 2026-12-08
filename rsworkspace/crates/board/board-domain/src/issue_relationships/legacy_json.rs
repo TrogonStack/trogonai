@@ -3,6 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Debug, Serialize, Deserialize)]
 enum RelationshipEventJson {
+    TransferDecided(Box<v1::TransferRelationshipDecision>),
     Relocated {
         previous: String,
         current: String,
@@ -45,6 +46,7 @@ impl TryFrom<&RelationshipEvent> for RelationshipEventJson {
     fn try_from(value: &RelationshipEvent) -> Result<Self, Self::Error> {
         let event = value.event.as_ref().ok_or(MissingRelationshipEventError)?;
         Ok(match event {
+            RelationshipEventCase::TransferDecided(receipt) => Self::TransferDecided(receipt.clone()),
             RelationshipEventCase::Relocated(event) => Self::Relocated {
                 previous: event.previous.clone(),
                 current: event.current.clone(),
@@ -82,6 +84,7 @@ impl TryFrom<&RelationshipEvent> for RelationshipEventJson {
 impl From<RelationshipEventJson> for RelationshipEvent {
     fn from(value: RelationshipEventJson) -> Self {
         let event = match value {
+            RelationshipEventJson::TransferDecided(receipt) => RelationshipEventCase::TransferDecided(receipt),
             RelationshipEventJson::Relocated { previous, current } => {
                 RelationshipEventCase::Relocated(Box::new(v1::Relocated { previous, current }))
             }

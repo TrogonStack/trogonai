@@ -72,8 +72,8 @@ async fn release(bucket: &kv::Store, key: &str, revision: u64) -> Result<()> {
 
 /// Records `thread` as the owner of `id` in its reservation subject. A reservation that already
 /// names another thread is the authority, so the drained claim adds nothing to it.
-async fn adopt(store: &Store, board: &str, thread: &str, id: &str) -> Result<()> {
-    match store.reserve_message_id(board, thread, id).await {
+async fn adopt(store: &Store, board: &str, thread: &str, id: &str, fingerprint: Option<[u8; 32]>) -> Result<()> {
+    match store.reserve_message_id(board, thread, id, fingerprint).await {
         Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::MessageExists)) => Ok(()),
         other => other,
     }
@@ -132,7 +132,7 @@ impl Lookups {
                 Claim::Committed { thread } => {
                     // The claim named the thread that owns the id. Its reservation subject records
                     // that from now on, so the claim can go.
-                    adopt(store, board, &thread, id).await?;
+                    adopt(store, board, &thread, id, None).await?;
                     release(&claims, &key, revision).await?;
                 }
                 Claim::Pending {
@@ -209,7 +209,7 @@ async fn finish(
         }
     };
     if result.is_ok() {
-        adopt(store, board, &cmd.thread_id, id).await?;
+        adopt(store, board, &cmd.thread_id, id, Some(cmd.fingerprint()?)).await?;
     }
     // Finished or released, the claim is drained either way.
     release(claims, key, revision).await?;
@@ -245,6 +245,18 @@ async fn landed_reply(
             .into_decoded()
             .context("unknown thread event")?;
         if event.message.id == id && posted(&event) {
+            let fingerprint = cmd.fingerprint()?;
+            if let Some(key) = &cmd.idempotency_key {
+                ensure!(
+                    event.actor == cmd.actor
+                        && event.receipt().is_some_and(|receipt| receipt.key == *key
+                            && receipt.fingerprint.as_slice() == fingerprint
+                            && receipt
+                                .actor_is_workload
+                                .is_none_or(|kind| kind == cmd.actor_is_workload)),
+                    ThreadError::MessageExists
+                );
+            }
             return Ok(Some(Outcome {
                 stream_position: record.stream_position,
                 events: Events::one(event),
@@ -285,7 +297,9 @@ async fn execute(
         // may be stale, so it reserves only after `finish` proves the reply landed.
         let seen = store.observe_thread(board, &cmd.thread_id).await?;
         if expected.is_none() && seen.state.decide(cmd).is_ok() {
-            store.reserve_message_id(board, &cmd.thread_id, id).await?;
+            store
+                .reserve_message_id(board, &cmd.thread_id, id, Some(cmd.fingerprint()?))
+                .await?;
         }
         #[cfg(test)]
         if let Some(hook) = race_test_hook::get() {

@@ -26,6 +26,23 @@ pub mod board_event {
             ::buffa::alloc::boxed::Box<super::super::super::WatcherRegistered>,
         ),
         WatcherRevoked(::buffa::alloc::boxed::Box<super::super::super::WatcherRevoked>),
+        TransferPermitAcquired(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferPermitAcquired>,
+        ),
+        TransferPermitReleased(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferPermitReleased>,
+        ),
+        AuthorizationChangePending(
+            ::buffa::alloc::boxed::Box<super::super::super::AuthorizationChangePending>,
+        ),
+        AuthorizationChangeCompleted(
+            ::buffa::alloc::boxed::Box<super::super::super::AuthorizationChangeCompleted>,
+        ),
+        SourceTransferAdmissionRecorded(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::SourceTransferAdmissionRecorded,
+            >,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::Created> for Event {
@@ -132,6 +149,61 @@ pub mod board_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::TransferPermitAcquired> for Event {
+        fn from(v: super::super::super::TransferPermitAcquired) -> Self {
+            Self::TransferPermitAcquired(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferPermitAcquired>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferPermitAcquired) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TransferPermitReleased> for Event {
+        fn from(v: super::super::super::TransferPermitReleased) -> Self {
+            Self::TransferPermitReleased(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferPermitReleased>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferPermitReleased) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::AuthorizationChangePending> for Event {
+        fn from(v: super::super::super::AuthorizationChangePending) -> Self {
+            Self::AuthorizationChangePending(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AuthorizationChangePending>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::AuthorizationChangePending) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::AuthorizationChangeCompleted> for Event {
+        fn from(v: super::super::super::AuthorizationChangeCompleted) -> Self {
+            Self::AuthorizationChangeCompleted(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AuthorizationChangeCompleted>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::AuthorizationChangeCompleted) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::SourceTransferAdmissionRecorded> for Event {
+        fn from(v: super::super::super::SourceTransferAdmissionRecorded) -> Self {
+            Self::SourceTransferAdmissionRecorded(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::SourceTransferAdmissionRecorded>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::SourceTransferAdmissionRecorded) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -169,6 +241,21 @@ pub mod board_event {
                 }
                 Self::WatcherRevoked(v) => {
                     map.serialize_entry("watcherRevoked", &**v)?;
+                }
+                Self::TransferPermitAcquired(v) => {
+                    map.serialize_entry("transferPermitAcquired", &**v)?;
+                }
+                Self::TransferPermitReleased(v) => {
+                    map.serialize_entry("transferPermitReleased", &**v)?;
+                }
+                Self::AuthorizationChangePending(v) => {
+                    map.serialize_entry("authorizationChangePending", &**v)?;
+                }
+                Self::AuthorizationChangeCompleted(v) => {
+                    map.serialize_entry("authorizationChangeCompleted", &**v)?;
+                }
+                Self::SourceTransferAdmissionRecorded(v) => {
+                    map.serialize_entry("sourceTransferAdmissionRecorded", &**v)?;
                 }
             }
             map.end()

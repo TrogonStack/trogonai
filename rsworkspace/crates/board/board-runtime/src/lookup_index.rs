@@ -193,6 +193,9 @@ impl Lookups {
     }
 
     async fn index(&self, board: &str, stored: &StreamEvent) -> Result<()> {
+        if crate::fences::is_issue_fence(&stored.event.r#type) {
+            return Ok(());
+        }
         let seq = stored.stream_position.as_u64();
         if let Some(BoardEventCase::ChannelCreated(event)) = stored
             .decode::<BoardEvent>()?

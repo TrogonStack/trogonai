@@ -76,5 +76,26 @@ pub mod issue_book_event {
                 super::super::super::super::__buffa::view::IssueTransferUnlockedView<'a>,
             >,
         ),
+        RootAttemptStarted(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::IssueRootAttemptStartedView<
+                    'a,
+                >,
+            >,
+        ),
+        RootAttemptCancelled(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::IssueRootAttemptCancelledView<
+                    'a,
+                >,
+            >,
+        ),
+        RootAttemptFinished(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::IssueRootAttemptFinishedView<
+                    'a,
+                >,
+            >,
+        ),
     }
 }

@@ -44,6 +44,8 @@ pub mod __buffa {
         reg.register_json_any(super::__ARTIFACT_OUTCOME_JSON_ANY);
         reg.register_json_any(super::__DELETED_ARTIFACT_JSON_ANY);
         reg.register_json_any(super::__MOVED_ARTIFACT_JSON_ANY);
+        reg.register_json_any(super::__ARTIFACT_TRANSFER_FENCED_JSON_ANY);
+        reg.register_json_any(super::__ARTIFACT_TRANSFER_RELEASED_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -86,5 +88,13 @@ pub use self::__buffa::view::DeletedArtifactOwnedView;
 pub use self::__buffa::view::MovedArtifactView;
 #[doc(inline)]
 pub use self::__buffa::view::MovedArtifactOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ArtifactTransferFencedView;
+#[doc(inline)]
+pub use self::__buffa::view::ArtifactTransferFencedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ArtifactTransferReleasedView;
+#[doc(inline)]
+pub use self::__buffa::view::ArtifactTransferReleasedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;
