@@ -8,7 +8,6 @@ use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceReque
 fn output(a: Artifact) -> api::IssueArtifact {
     let content = a.content.into_option().unwrap_or_default();
     let kind = match content.kind {
-        ArtifactKind::ARTIFACT_KIND_UNSPECIFIED => api::IssueArtifactKind::Unspecified,
         ArtifactKind::Generic => api::IssueArtifactKind::Generic,
         ArtifactKind::Link => api::IssueArtifactKind::Link,
         ArtifactKind::Plan => api::IssueArtifactKind::Plan,
