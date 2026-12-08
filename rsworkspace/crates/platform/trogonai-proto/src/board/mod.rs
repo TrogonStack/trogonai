@@ -1,6 +1,7 @@
 pub mod artifacts;
 mod codec;
 pub mod relationships;
+pub mod reservations;
 pub mod schedules;
 pub mod threads;
 

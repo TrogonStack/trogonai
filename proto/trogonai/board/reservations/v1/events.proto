@@ -1,0 +1,17 @@
+edition = "2024";
+
+package trogonai.board.reservations.v1;
+
+// ReservationEvent is the persisted event stream of one uniqueness
+// reservation. One stream guards one cross-thread unique key, such as an
+// external connector location or a message id.
+message ReservationEvent {
+  oneof event {
+    Reserved reserved = 1;
+  }
+}
+
+// Reserved records the thread that owns the reservation key.
+message Reserved {
+  string owner = 1 [features.field_presence = LEGACY_REQUIRED];
+}

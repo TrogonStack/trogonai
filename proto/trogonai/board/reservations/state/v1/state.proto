@@ -1,0 +1,9 @@
+edition = "2024";
+
+package trogonai.board.reservations.state.v1;
+
+// ReservationStateSnapshot is the complete rebuildable reservation state. An
+// empty owner is the initial state before a Reserved event.
+message ReservationStateSnapshot {
+  string owner = 1;
+}
