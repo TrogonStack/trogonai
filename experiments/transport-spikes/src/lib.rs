@@ -34,6 +34,12 @@ pub struct ServerSpec {
     pub leaf_advertise: Option<u16>,
     /// Connect as a leaf node to a hub on this port.
     pub leaf_remote: Option<u16>,
+    /// Raw config appended as-is (e.g. an `accounts { ... }` block).
+    pub extra: String,
+    /// `user:pass` the leaf presents to the hub, and the local account it binds.
+    pub leaf_remote_auth: Option<(String, String)>,
+    /// `user:pass` that `url()` (and the readiness probe) connects with.
+    pub client_auth: Option<String>,
 }
 
 impl ServerSpec {
@@ -46,6 +52,9 @@ impl ServerSpec {
             leaf_listen: None,
             leaf_advertise: None,
             leaf_remote: None,
+            extra: String::new(),
+            leaf_remote_auth: None,
+            client_auth: None,
         }
     }
 
@@ -69,10 +78,15 @@ impl ServerSpec {
             cfg += "}\n";
         }
         if let Some(p) = self.leaf_remote {
+            let (creds, account) = match &self.leaf_remote_auth {
+                Some((up, acc)) => (format!("{up}@"), format!(", account: {acc}")),
+                None => (String::new(), String::new()),
+            };
             cfg += &format!(
-                "leafnodes {{\n  reconnect: 1\n  remotes: [ {{ url: \"nats-leaf://127.0.0.1:{p}\" }} ]\n}}\n"
+                "leafnodes {{\n  reconnect: 1\n  remotes: [ {{ url: \"nats-leaf://{creds}127.0.0.1:{p}\"{account} }} ]\n}}\n"
             );
         }
+        cfg += &self.extra;
         cfg
     }
 }
@@ -110,10 +124,24 @@ impl EmbeddedNats {
         format!("nats://127.0.0.1:{}", self.spec.port)
     }
 
+    /// A client logged in as the spec's `client_auth`, if any.
+    pub async fn connect(&self) -> Result<async_nats::Client> {
+        self.connect_as(self.spec.client_auth.as_deref()).await
+    }
+
+    /// A client logged in as `user:pass` (async-nats ignores a login written into the URL).
+    pub async fn connect_as(&self, auth: Option<&str>) -> Result<async_nats::Client> {
+        let mut opts = async_nats::ConnectOptions::new();
+        if let Some((user, pass)) = auth.and_then(|a| a.split_once(':')) {
+            opts = opts.user_and_password(user.into(), pass.into());
+        }
+        Ok(opts.connect(self.url()).await?)
+    }
+
     async fn wait_ready(&self, timeout: Duration) -> Result<()> {
         let start = Instant::now();
         loop {
-            if let Ok(c) = async_nats::connect(self.url()).await {
+            if let Ok(c) = self.connect().await {
                 // JetStream answers once its store is loaded.
                 if async_nats::jetstream::new(c).query_account().await.is_ok() {
                     return Ok(());
