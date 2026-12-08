@@ -16,11 +16,7 @@ use trogon_connector_control::consent_redirect::PinnedConsentRedirect;
 use trogon_decider_runtime::CommandId;
 use trogonai_proto::connections::control::v1alpha1 as control_v1;
 
-fn control(
-    store: common::MemoryStore,
-    mutations: InMemoryConsentMutations,
-    principal: &str,
-) -> ConsentControl<
+type TestConsentControl = ConsentControl<
     common::MemoryStore,
     TestCustody,
     InMemoryConsentMutations,
@@ -36,7 +32,9 @@ fn control(
         FixtureTrust,
         trogon_connector_control::consent_redirect::PinnedAuthorizationMetadata,
     >,
-> {
+>;
+
+fn control(store: common::MemoryStore, mutations: InMemoryConsentMutations, principal: &str) -> TestConsentControl {
     let catalog = FixtureCatalog::with_release_app();
     let redirect = PinnedConsentRedirect::new(catalog.clone(), metadata(), TestSigner);
     let resolver = resolver(

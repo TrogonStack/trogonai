@@ -120,10 +120,11 @@ where
         {
             return Err(AttemptSourceError::Unavailable);
         }
-        if let Some(required) = self.required_phase {
-            if attempt.phase.as_known() != Some(required) {
-                return Ok(None);
-            }
+        if self
+            .required_phase
+            .is_some_and(|required| attempt.phase.as_known() != Some(required))
+        {
+            return Ok(None);
         }
         Ok(Some(attempt))
     }

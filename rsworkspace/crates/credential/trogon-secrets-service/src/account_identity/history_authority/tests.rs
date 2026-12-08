@@ -11,8 +11,8 @@ use trogonai_proto::connections::authorization_attempts::v1alpha1::{
 };
 use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
 use trogonai_proto::connections::catalog::v1alpha1::{
-    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, IdentityHttpGet, IdentityProbe,
-    IdentityProbeField, ProviderAccountAttribute, identity_probe,
+    AuthenticationMethod, ConnectorDefinition, ConnectorReleaseStanding, IdentityProbe, IdentityProbeField,
+    ProviderAccountAttribute, identity_probe,
 };
 use trogonai_proto::connections::connections::state::v1alpha1::Connection;
 use trogonai_proto::connections::connections::v1alpha1::{
@@ -228,7 +228,7 @@ fn definition() -> ConnectorDefinition {
                     attribute: ProviderAccountAttribute::SubjectId.into(),
                 },
             ],
-            request: Some(identity_probe::Request::HttpGet(Box::new(IdentityHttpGet::default()))),
+            request: Some(identity_probe::Request::HttpGet(Box::default())),
         }),
         ..Default::default()
     }
