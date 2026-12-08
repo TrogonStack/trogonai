@@ -5,7 +5,7 @@ use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogonai_proto::issues::{IssueBookEventCase, LedgerEvent, v1};
 
-use super::Transfer;
+use super::{Transfer, errors::InvalidDiscoveryRecordError};
 use crate::Store;
 
 impl Store {
@@ -30,9 +30,10 @@ impl Store {
             {
                 continue;
             }
-            let decoded = LedgerEvent::decode(EventData::new(kind, &record.payload))?
+            let decoded = LedgerEvent::decode(EventData::new(kind, &record.payload))
+                .map_err(|err| InvalidDiscoveryRecordError(err.to_string()))?
                 .into_decoded()
-                .context("invalid historical transfer record")?;
+                .ok_or_else(|| InvalidDiscoveryRecordError("invalid historical transfer record".into()))?;
             let observed = match decoded.event.as_ref() {
                 Some(IssueBookEventCase::TransferredOut(departure)) if departure.legacy_atomic => {
                     departure.transfer.as_option()
@@ -75,10 +76,10 @@ impl Store {
         let arrival = self
             .historical_transfer_record(&destination, &record, "issue.transferred_in")
             .await?
-            .context("missing arrival in historical atomic transfer")?;
+            .ok_or_else(|| InvalidDiscoveryRecordError("missing arrival in historical atomic transfer".into()))?;
         ensure!(
             arrival.sequence > departure.sequence,
-            "historical arrival precedes departure"
+            InvalidDiscoveryRecordError("historical arrival precedes departure".into())
         );
         self.record_transfer_progress(
             board,

@@ -7,64 +7,73 @@ pub(super) async fn reconcile_issue_transfers(root: &Store) -> Result<()> {
     let now = clock_ms()?;
     let boards = root.tenant_board_ids().await?;
     for board in boards {
-        let source = match root.for_board(&board).await {
-            Ok(store) => store,
-            Err(_) => {
-                continue;
-            }
-        };
-        source.reconcile_transfer_permits(&board, now).await?;
-        source.discover_transfer_processes(&board).await?;
-        let book = match source.issue_book(&board).await {
-            Ok(book) => book,
-            Err(_) => {
-                continue;
-            }
-        };
-        let locks: Vec<TransferLock> = book.transfers.saga.locks().cloned().collect();
-        for lock in locks {
-            let _ = reconcile_lock(root, source, &board, &lock, now).await;
+        if let Err(error) = reconcile_board(root, &board, now).await {
+            tracing::error!(board,%error,"transfer recovery failed for board");
         }
-        let completions: Vec<TransferCompletion> = book
-            .transfers
-            .saga
-            .completions()
-            .map(|(_, completion)| completion.clone())
-            .collect();
-        for completion in completions {
-            match completion {
-                TransferCompletion::Departed(transfer) => {
-                    let state = source.transfer_process_state(&board, &transfer.id()).await?;
-                    if state.is_complete() {
-                        continue;
-                    }
-                    if state.lock().is_some() && state.plan().is_none() {
-                        // Older writers committed departure before retiring content and had no process plan.
-                        root.retire_transfer_content(
-                            &board,
-                            &transfer.receipt.source.id,
-                            transfer.receipt.transfer_id.as_str(),
-                            transfer.receipt.revision,
-                        )
-                        .await?;
-                        continue;
-                    }
-                    if let (Some(lock), Some(plan)) = (state.lock(), state.plan()) {
-                        let lock = crate::issues::proto::transfer_lock_from_proto(lock)?;
-                        let decision = crate::issues::proto::transfer_decision_from_proto(&plan.decision)?;
-                        if let TransferDecision::Accepted(arrival) = decision
-                            && let Ok(target) = root.for_board(&transfer.receipt.destination.board).await
-                        {
-                            let _ = root.finish_accepted(source, target, &lock, &arrival).await;
-                        }
-                    }
+    }
+    Ok(())
+}
+
+async fn reconcile_board(root: &Store, board: &str, now: u64) -> Result<()> {
+    let source = root.for_board(board).await?;
+    if let Err(error) = source.reconcile_transfer_permits(board, now).await {
+        tracing::error!(board,%error,"transfer permit recovery failed");
+    }
+    if let Err(error) = source.discover_transfer_processes(board).await {
+        tracing::error!(board,%error,"transfer discovery failed");
+    }
+    let book = source.issue_book(board).await?;
+    let locks: Vec<TransferLock> = book.transfers.saga.locks().cloned().collect();
+    for lock in locks {
+        if let Err(error) = reconcile_lock(root, source, board, &lock, now).await {
+            tracing::error!(board,transfer_id=%lock.id,%error,"transfer lock recovery failed");
+        }
+    }
+    let completions: Vec<TransferCompletion> = book
+        .transfers
+        .saga
+        .completions()
+        .map(|(_, completion)| completion.clone())
+        .collect();
+    for completion in completions {
+        if let Err(error) = reconcile_completion(root, source, board, completion).await {
+            tracing::error!(board,%error,"transfer completion recovery failed");
+        }
+    }
+    Ok(())
+}
+
+async fn reconcile_completion(root: &Store, source: &Store, board: &str, completion: TransferCompletion) -> Result<()> {
+    match completion {
+        TransferCompletion::Departed(transfer) => {
+            let state = source.transfer_process_state(board, &transfer.id()).await?;
+            if state.is_complete() {
+                return Ok(());
+            }
+            if state.lock().is_some() && state.plan().is_none() {
+                // Older writers committed departure before retiring content and had no process plan.
+                root.retire_transfer_content(
+                    board,
+                    &transfer.receipt.source.id,
+                    transfer.receipt.transfer_id.as_str(),
+                    transfer.receipt.revision,
+                )
+                .await?;
+                return Ok(());
+            }
+            if let (Some(lock), Some(plan)) = (state.lock(), state.plan()) {
+                let lock = crate::issues::proto::transfer_lock_from_proto(lock)?;
+                let decision = crate::issues::proto::transfer_decision_from_proto(&plan.decision)?;
+                if let TransferDecision::Accepted(arrival) = decision {
+                    let target = root.for_board(&transfer.receipt.destination.board).await?;
+                    root.finish_accepted(source, target, &lock, &arrival).await?;
                 }
-                TransferCompletion::Unlocked(rejection) => {
-                    let state = source.transfer_process_state(&board, &rejection.id).await?;
-                    if !state.is_complete() && state.lock().is_some() {
-                        let _ = root.finish_rejected(source, &rejection).await;
-                    }
-                }
+            }
+        }
+        TransferCompletion::Unlocked(rejection) => {
+            let state = source.transfer_process_state(board, &rejection.id).await?;
+            if !state.is_complete() && state.lock().is_some() {
+                root.finish_rejected(source, &rejection).await?;
             }
         }
     }
