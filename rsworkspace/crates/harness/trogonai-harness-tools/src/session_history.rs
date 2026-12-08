@@ -148,8 +148,9 @@ impl SessionHistoryTool {
                 terms.join(" ")
             );
         }
-        // The most of the query first, then the user's own words; a stable sort keeps the order it was said in.
-        found.sort_by_key(|hit| (Reverse(hit.score), Reverse(hit.from_user)));
+        // The most of the query first, then the user's own words, then the newest session, whose
+        // words win over earlier ones; a stable sort keeps the order each session said them in.
+        found.sort_by_key(|hit| (Reverse(hit.score), Reverse(hit.from_user), Reverse(hit.session)));
         let total = found.len();
         let mut out = format!("{total} matching lines. {DATA_NOT_INSTRUCTIONS}\n\n");
         for hit in found.iter().take(MAX_MATCHES) {
@@ -223,12 +224,12 @@ pub fn listing(transcripts: &[ProjectTranscript]) -> Option<String> {
         transcripts.len()
     );
     let footer = "\nSearch with `query`, or read a whole session with `session`.\n";
-    let body = |cap: usize| -> String {
-        let mut body = String::new();
-        for (index, transcript) in transcripts.iter().enumerate() {
-            body.push_str(&session_block(index + 1, transcript, cap));
-        }
-        body
+    let blocks = |cap: usize| -> Vec<String> {
+        transcripts
+            .iter()
+            .enumerate()
+            .map(|(index, transcript)| session_block(index + 1, transcript, cap))
+            .collect()
     };
     let room = OUTPUT_BYTES.saturating_sub(header.len() + footer.len());
     // The longest share of each request at which everything still fits.
@@ -236,7 +237,7 @@ pub fn listing(transcripts: &[ProjectTranscript]) -> Option<String> {
     let (mut low, mut high) = (FAIR_MIN_BYTES, USER_WORDS_SHOWN_BYTES);
     while low <= high {
         let cap = (low + high).div_ceil(2);
-        let candidate = body(cap);
+        let candidate = blocks(cap).concat();
         if candidate.len() <= room {
             fits = Some(candidate);
             low = cap + 1;
@@ -244,29 +245,34 @@ pub fn listing(transcripts: &[ProjectTranscript]) -> Option<String> {
             high = cap - 1;
         }
     }
-    let body = fits.unwrap_or_else(|| newest_that_fit(&body(FAIR_MIN_BYTES), room));
+    let body = fits.unwrap_or_else(|| newest_that_fit(&blocks(FAIR_MIN_BYTES), room));
     Some(format!("{header}{body}{footer}"))
 }
 
-/// The end of `body` that fits in `room`, starting at a session. When even the
-/// newest session alone does not fit, it is kept at both ends: how it began and
-/// its latest requests.
-fn newest_that_fit(body: &str, room: usize) -> String {
+/// The newest whole sessions that fit in `room`. When even the newest one alone
+/// does not fit, it is kept at both ends: how it began and its latest requests.
+///
+/// It works on whole blocks, since a request quoted word for word can itself
+/// hold text that looks like a session heading.
+fn newest_that_fit(blocks: &[String], room: usize) -> String {
     let room = room.saturating_sub(EARLIER_CUT.len());
-    let from = backward_boundary(body, body.len().saturating_sub(room));
-    let (start, kept) = match body[from..].find(SESSION_HEADING) {
-        Some(at) => (from + at, body[from + at..].to_owned()),
-        None => {
-            let newest = body.rfind(SESSION_HEADING).unwrap_or(0);
-            (
-                newest,
-                clip_head_tail(&body[newest..], room, |_| SHORTENED.to_owned())
-                    .text
-                    .into_owned(),
-            )
+    let mut first = blocks.len();
+    let mut used = 0;
+    for block in blocks.iter().rev() {
+        if used + block.len() > room {
+            break;
         }
+        used += block.len();
+        first -= 1;
+    }
+    let kept = match blocks.last() {
+        Some(newest) if first == blocks.len() => {
+            first -= 1;
+            clip_head_tail(newest, room, |_| SHORTENED.to_owned()).text.into_owned()
+        }
+        _ => blocks[first..].concat(),
     };
-    let cut = if start > 0 { EARLIER_CUT } else { "" };
+    let cut = if first > 0 { EARLIER_CUT } else { "" };
     format!("{cut}{kept}")
 }
 
