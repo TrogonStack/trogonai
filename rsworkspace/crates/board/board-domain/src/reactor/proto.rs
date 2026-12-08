@@ -17,27 +17,31 @@ pub(super) fn issued(lane: &str, after: Option<&str>, pending: &Pending) -> v1::
             command: command_to_proto(pending.command).into(),
             command_id: pending.command_id.clone(),
             failures: pending.failures,
+            attempt: pending.attempt.clone(),
+            lease_until_ms: pending.lease_until_ms,
         }))),
     }
 }
 
-pub(super) fn settled(lane: &str, step: &str, outcome: StepOutcome) -> v1::ReactorEvent {
+pub(super) fn settled(lane: &str, step: &str, outcome: StepOutcome, attempt: Option<&str>) -> v1::ReactorEvent {
     v1::ReactorEvent {
         event: Some(ReactorEventCase::Settled(Box::new(v1::StepSettled {
             lane: lane.to_owned(),
             step: step.to_owned(),
             outcome: outcome_to_proto(outcome).into(),
+            attempt: attempt.unwrap_or_default().to_owned(),
         }))),
     }
 }
 
-pub(super) fn failed(lane: &str, retry: &Retry) -> v1::ReactorEvent {
+pub(super) fn failed(lane: &str, retry: &Retry, attempt: &str) -> v1::ReactorEvent {
     v1::ReactorEvent {
         event: Some(ReactorEventCase::Failed(Box::new(v1::StepFailed {
             lane: lane.to_owned(),
             step: retry.step.clone(),
             failures: retry.failures,
             next_at_ms: retry.next_at_ms,
+            attempt: attempt.to_owned(),
         }))),
     }
 }
@@ -48,6 +52,8 @@ pub(super) fn pending_from_issued(value: &v1::CommandIssued) -> Result<Pending, 
         command: command_from_proto(&value.command)?,
         command_id: value.command_id.clone(),
         failures: value.failures,
+        attempt: value.attempt.clone(),
+        lease_until_ms: value.lease_until_ms,
     })
 }
 
@@ -117,6 +123,8 @@ pub(super) fn lane_to_proto(id: &str, lane: &Lane) -> state_v1::LaneState {
                 command: command_to_proto(pending.command).into(),
                 command_id: pending.command_id.clone(),
                 failures: pending.failures,
+                attempt: pending.attempt.clone(),
+                lease_until_ms: pending.lease_until_ms,
             })
         }),
         retry: lane.retry.as_ref().map_or_else(MessageField::none, |retry| {
@@ -146,6 +154,8 @@ pub(super) fn lane_from_proto(value: &state_v1::LaneState) -> Result<Lane, React
                     command: command_from_proto(&pending.command)?,
                     command_id: pending.command_id.clone(),
                     failures: pending.failures,
+                    attempt: pending.attempt.clone(),
+                    lease_until_ms: pending.lease_until_ms,
                 })
             })
             .transpose()?,

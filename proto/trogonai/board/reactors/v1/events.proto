@@ -53,6 +53,12 @@ message CommandIssued {
   string command_id = 5 [features.field_presence = LEGACY_REQUIRED];
   // Delivery attempts that failed before this command was issued.
   uint32 failures = 6 [features.field_presence = LEGACY_REQUIRED];
+  // Identifies the worker attempt that holds the command. Only the holder
+  // settles or fails it, and a takeover replaces it by naming it.
+  string attempt = 7 [features.field_presence = LEGACY_REQUIRED];
+  // Until when, in Unix milliseconds, the holder keeps the command before
+  // another worker may take it over.
+  uint64 lease_until_ms = 8 [features.field_presence = LEGACY_REQUIRED];
 }
 
 // StepSettled records that a lane finished a step; the lane moves past it.
@@ -60,6 +66,9 @@ message StepSettled {
   string lane = 1 [features.field_presence = LEGACY_REQUIRED];
   string step = 2 [features.field_presence = LEGACY_REQUIRED];
   StepOutcome outcome = 3 [features.field_presence = LEGACY_REQUIRED];
+  // The attempt that held the settled command. Empty when the step settled
+  // without one, such as a feed event the watcher does not see.
+  string attempt = 4 [features.field_presence = IMPLICIT];
 }
 
 // StepFailed records a failed delivery that the lane retries after next_at_ms.
@@ -68,4 +77,6 @@ message StepFailed {
   string step = 2 [features.field_presence = LEGACY_REQUIRED];
   uint32 failures = 3 [features.field_presence = LEGACY_REQUIRED];
   uint64 next_at_ms = 4 [features.field_presence = LEGACY_REQUIRED];
+  // The attempt that held the failed command.
+  string attempt = 5 [features.field_presence = LEGACY_REQUIRED];
 }

@@ -744,6 +744,22 @@ pub struct CommandIssued {
     /// Field 6: `failures`
     #[serde(rename = "failures", with = "::buffa::json_helpers::uint32")]
     pub failures: u32,
+    /// Identifies the worker attempt that holds the command. Only the holder
+    /// settles or fails it, and a takeover replaces it by naming it.
+    ///
+    /// Field 7: `attempt`
+    #[serde(rename = "attempt", with = "::buffa::json_helpers::proto_string")]
+    pub attempt: ::buffa::alloc::string::String,
+    /// Until when, in Unix milliseconds, the holder keeps the command before
+    /// another worker may take it over.
+    ///
+    /// Field 8: `lease_until_ms`
+    #[serde(
+        rename = "leaseUntilMs",
+        alias = "lease_until_ms",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub lease_until_ms: u64,
 }
 impl ::core::fmt::Debug for CommandIssued {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -754,6 +770,8 @@ impl ::core::fmt::Debug for CommandIssued {
             .field("command", &self.command)
             .field("command_id", &self.command_id)
             .field("failures", &self.failures)
+            .field("attempt", &self.attempt)
+            .field("lease_until_ms", &self.lease_until_ms)
             .finish()
     }
 }
@@ -793,6 +811,8 @@ impl ::buffa::Message for CommandIssued {
         }
         size += 1u64 + ::buffa::types::string_encoded_len(&self.command_id) as u64;
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_until_ms) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -808,6 +828,8 @@ impl ::buffa::Message for CommandIssued {
         ::buffa::types::put_int32_field(4u32, self.command.to_i32(), buf);
         ::buffa::types::put_string_field(5u32, &self.command_id, buf);
         ::buffa::types::put_uint32_field(6u32, self.failures, buf);
+        ::buffa::types::put_string_field(7u32, &self.attempt, buf);
+        ::buffa::types::put_uint64_field(8u32, self.lease_until_ms, buf);
     }
     fn merge_field(
         &mut self,
@@ -864,6 +886,20 @@ impl ::buffa::Message for CommandIssued {
                 )?;
                 self.failures = ::buffa::types::decode_uint32(buf)?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.attempt, buf)?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.lease_until_ms = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -877,6 +913,8 @@ impl ::buffa::Message for CommandIssued {
         self.command = ::buffa::EnumValue::from(0);
         self.command_id.clear();
         self.failures = 0u32;
+        self.attempt.clear();
+        self.lease_until_ms = 0u64;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for CommandIssued {
@@ -913,6 +951,16 @@ pub struct StepSettled {
     /// Field 3: `outcome`
     #[serde(rename = "outcome", with = "::buffa::json_helpers::proto_enum")]
     pub outcome: ::buffa::EnumValue<StepOutcome>,
+    /// The attempt that held the settled command. Empty when the step settled
+    /// without one, such as a feed event the watcher does not see.
+    ///
+    /// Field 4: `attempt`
+    #[serde(
+        rename = "attempt",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub attempt: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for StepSettled {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -920,6 +968,7 @@ impl ::core::fmt::Debug for StepSettled {
             .field("lane", &self.lane)
             .field("step", &self.step)
             .field("outcome", &self.outcome)
+            .field("attempt", &self.attempt)
             .finish()
     }
 }
@@ -956,6 +1005,9 @@ impl ::buffa::Message for StepSettled {
             let val = self.outcome.to_i32();
             size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
         }
+        if !self.attempt.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -968,6 +1020,9 @@ impl ::buffa::Message for StepSettled {
         ::buffa::types::put_string_field(1u32, &self.lane, buf);
         ::buffa::types::put_string_field(2u32, &self.step, buf);
         ::buffa::types::put_int32_field(3u32, self.outcome.to_i32(), buf);
+        if !self.attempt.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.attempt, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -1003,6 +1058,13 @@ impl ::buffa::Message for StepSettled {
                     ::buffa::types::decode_int32(buf)?,
                 );
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.attempt, buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1013,6 +1075,7 @@ impl ::buffa::Message for StepSettled {
         self.lane.clear();
         self.step.clear();
         self.outcome = ::buffa::EnumValue::from(0);
+        self.attempt.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for StepSettled {
@@ -1056,6 +1119,11 @@ pub struct StepFailed {
         with = "::buffa::json_helpers::uint64"
     )]
     pub next_at_ms: u64,
+    /// The attempt that held the failed command.
+    ///
+    /// Field 5: `attempt`
+    #[serde(rename = "attempt", with = "::buffa::json_helpers::proto_string")]
+    pub attempt: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for StepFailed {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -1064,6 +1132,7 @@ impl ::core::fmt::Debug for StepFailed {
             .field("step", &self.step)
             .field("failures", &self.failures)
             .field("next_at_ms", &self.next_at_ms)
+            .field("attempt", &self.attempt)
             .finish()
     }
 }
@@ -1098,6 +1167,7 @@ impl ::buffa::Message for StepFailed {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.step) as u64;
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.next_at_ms) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1111,6 +1181,7 @@ impl ::buffa::Message for StepFailed {
         ::buffa::types::put_string_field(2u32, &self.step, buf);
         ::buffa::types::put_uint32_field(3u32, self.failures, buf);
         ::buffa::types::put_uint64_field(4u32, self.next_at_ms, buf);
+        ::buffa::types::put_string_field(5u32, &self.attempt, buf);
     }
     fn merge_field(
         &mut self,
@@ -1151,6 +1222,13 @@ impl ::buffa::Message for StepFailed {
                 )?;
                 self.next_at_ms = ::buffa::types::decode_uint64(buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.attempt, buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1162,6 +1240,7 @@ impl ::buffa::Message for StepFailed {
         self.step.clear();
         self.failures = 0u32;
         self.next_at_ms = 0u64;
+        self.attempt.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for StepFailed {

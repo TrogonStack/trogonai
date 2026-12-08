@@ -163,24 +163,30 @@ impl ProcessManager {
     }
 
     /// Records `pending` for `lane` before the reactor runs it. `after` is the step the lane
-    /// stood on when the reactor observed this one.
+    /// stood on when the reactor observed this one. A command already pending is replaced only
+    /// when `replaces` names its attempt, as of `now_ms`.
     pub(crate) async fn issue(
         &self,
         board: &str,
         lane: &str,
         after: Option<&str>,
         pending: Pending,
+        replaces: Option<&str>,
+        now_ms: u64,
     ) -> Result<Result<(), ReactorDecideError>> {
         self.execute(&IssueCommand {
             stream: self.key(board)?,
             lane: lane.to_owned(),
             after: after.map(str::to_owned),
             pending,
+            replaces: replaces.map(str::to_owned),
+            now_ms,
         })
         .await
     }
 
-    /// Records how `lane` finished `step`.
+    /// Records how `lane` finished `step`. `attempt` is the attempt that holds the pending
+    /// command, or `None` for a step the lane skips without one.
     pub(crate) async fn settle(
         &self,
         board: &str,
@@ -188,6 +194,7 @@ impl ProcessManager {
         after: Option<&str>,
         step: &str,
         outcome: StepOutcome,
+        attempt: Option<&str>,
     ) -> Result<Result<(), ReactorDecideError>> {
         self.execute(&SettleStep {
             stream: self.key(board)?,
@@ -195,16 +202,24 @@ impl ProcessManager {
             after: after.map(str::to_owned),
             step: step.to_owned(),
             outcome,
+            attempt: attempt.map(str::to_owned),
         })
         .await
     }
 
-    /// Records a failed delivery and when `lane` retries it.
-    pub(crate) async fn fail(&self, board: &str, lane: &str, retry: Retry) -> Result<Result<(), ReactorDecideError>> {
+    /// Records a failed delivery of the attempt that holds it and when `lane` retries it.
+    pub(crate) async fn fail(
+        &self,
+        board: &str,
+        lane: &str,
+        retry: Retry,
+        attempt: &str,
+    ) -> Result<Result<(), ReactorDecideError>> {
         self.execute(&FailStep {
             stream: self.key(board)?,
             lane: lane.to_owned(),
             retry,
+            attempt: attempt.to_owned(),
         })
         .await
     }

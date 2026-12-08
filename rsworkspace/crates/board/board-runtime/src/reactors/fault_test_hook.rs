@@ -1,7 +1,10 @@
 //! Test-only fault injection for reactor steps, so a test can crash a step between recording a
 //! command and running it, or between running it and settling it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use tokio::sync::Barrier;
 
@@ -10,6 +13,34 @@ use super::FaultPoint as Point;
 pub(crate) enum Action {
     Crash,
     Wait(Arc<Barrier>),
+    /// Holds the first step that reaches the point until the test resumes it. Later steps pass.
+    Pause(Arc<Pause>),
+}
+
+pub(crate) struct Pause {
+    taken: AtomicBool,
+    reached: Barrier,
+    resume: Barrier,
+}
+
+impl Pause {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            taken: AtomicBool::new(false),
+            reached: Barrier::new(2),
+            resume: Barrier::new(2),
+        })
+    }
+
+    /// Waits until a step is held at the point.
+    pub(crate) async fn reached(&self) {
+        self.reached.wait().await;
+    }
+
+    /// Lets the held step continue.
+    pub(crate) async fn resume(&self) {
+        self.resume.wait().await;
+    }
 }
 
 pub(crate) struct Fault {
@@ -53,6 +84,13 @@ pub(crate) async fn reach(board: &str, point: Point) -> anyhow::Result<()> {
         Some(Action::Crash) => anyhow::bail!("injected reactor crash at {point:?}"),
         Some(Action::Wait(barrier)) => {
             barrier.wait().await;
+            Ok(())
+        }
+        Some(Action::Pause(pause)) => {
+            if !pause.taken.swap(true, Ordering::SeqCst) {
+                pause.reached.wait().await;
+                pause.resume.wait().await;
+            }
             Ok(())
         }
         None => Ok(()),

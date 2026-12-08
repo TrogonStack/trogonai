@@ -453,6 +453,16 @@ pub struct CommandIssuedView<'a> {
     ///
     /// Field 6: `failures`
     pub failures: u32,
+    /// Identifies the worker attempt that holds the command. Only the holder
+    /// settles or fails it, and a takeover replaces it by naming it.
+    ///
+    /// Field 7: `attempt`
+    pub attempt: &'a str,
+    /// Until when, in Unix milliseconds, the holder keeps the command before
+    /// another worker may take it over.
+    ///
+    /// Field 8: `lease_until_ms`
+    pub lease_until_ms: u64,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -504,6 +514,22 @@ Distinguishes a field that was absent from one explicitly encoded with its defau
     #[inline]
     pub const fn has_failures(&self) -> bool {
         self.__buffa_required_seen_0 & 32u64 != 0
+    }
+    /**Whether required field `attempt` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attempt(&self) -> bool {
+        self.__buffa_required_seen_0 & 64u64 != 0
+    }
+    /**Whether required field `lease_until_ms` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_lease_until_ms(&self) -> bool {
+        self.__buffa_required_seen_0 & 128u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for CommandIssuedView<'a> {
@@ -586,6 +612,22 @@ impl<'a> ::buffa::MessageView<'a> for CommandIssuedView<'a> {
                 view.failures = ::buffa::types::decode_uint32(&mut cur)?;
                 view.__buffa_required_seen_0 |= 32u64;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.attempt = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 64u64;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.lease_until_ms = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 128u64;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -612,6 +654,8 @@ impl<'a> ::buffa::MessageView<'a> for CommandIssuedView<'a> {
             command: self.command,
             command_id: self.command_id.to_string(),
             failures: self.failures,
+            attempt: self.attempt.to_string(),
+            lease_until_ms: self.lease_until_ms,
             ..::core::default::Default::default()
         })
     }
@@ -631,6 +675,8 @@ impl<'a> ::buffa::ViewEncode<'a> for CommandIssuedView<'a> {
         }
         size += 1u64 + ::buffa::types::string_encoded_len(&self.command_id) as u64;
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_until_ms) as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -647,6 +693,8 @@ impl<'a> ::buffa::ViewEncode<'a> for CommandIssuedView<'a> {
         ::buffa::types::put_int32_field(4u32, self.command.to_i32(), buf);
         ::buffa::types::put_string_field(5u32, &self.command_id, buf);
         ::buffa::types::put_uint32_field(6u32, self.failures, buf);
+        ::buffa::types::put_string_field(7u32, &self.attempt, buf);
+        ::buffa::types::put_uint64_field(8u32, self.lease_until_ms, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -687,6 +735,16 @@ impl<'__a> ::serde::Serialize for CommandIssuedView<'__a> {
                 .serialize_entry(
                     "failures",
                     &::buffa::json_helpers::ProtoJson(&self.failures),
+                )?;
+        }
+        {
+            __map.serialize_entry("attempt", self.attempt)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "leaseUntilMs",
+                    &::buffa::json_helpers::ProtoJson(&self.lease_until_ms),
                 )?;
         }
         __map.end()
@@ -816,6 +874,22 @@ impl CommandIssuedOwnedView {
     pub fn failures(&self) -> u32 {
         self.0.reborrow().failures
     }
+    /// Identifies the worker attempt that holds the command. Only the holder
+    /// settles or fails it, and a takeover replaces it by naming it.
+    ///
+    /// Field 7: `attempt`
+    #[must_use]
+    pub fn attempt(&self) -> &'_ str {
+        self.0.reborrow().attempt
+    }
+    /// Until when, in Unix milliseconds, the holder keeps the command before
+    /// another worker may take it over.
+    ///
+    /// Field 8: `lease_until_ms`
+    #[must_use]
+    pub fn lease_until_ms(&self) -> u64 {
+        self.0.reborrow().lease_until_ms
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<CommandIssuedView<'static>>>
 for CommandIssuedOwnedView {
@@ -856,6 +930,11 @@ pub struct StepSettledView<'a> {
     pub step: &'a str,
     /// Field 3: `outcome`
     pub outcome: ::buffa::EnumValue<super::super::StepOutcome>,
+    /// The attempt that held the settled command. Empty when the step settled
+    /// without one, such as a feed event the watcher does not see.
+    ///
+    /// Field 4: `attempt`
+    pub attempt: &'a str,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -941,6 +1020,13 @@ impl<'a> ::buffa::MessageView<'a> for StepSettledView<'a> {
                 );
                 view.__buffa_required_seen_0 |= 4u64;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.attempt = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -964,6 +1050,7 @@ impl<'a> ::buffa::MessageView<'a> for StepSettledView<'a> {
             lane: self.lane.to_string(),
             step: self.step.to_string(),
             outcome: self.outcome,
+            attempt: self.attempt.to_string(),
             ..::core::default::Default::default()
         })
     }
@@ -980,6 +1067,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepSettledView<'a> {
             let val = self.outcome.to_i32();
             size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
         }
+        if !self.attempt.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -993,6 +1083,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepSettledView<'a> {
         ::buffa::types::put_string_field(1u32, &self.lane, buf);
         ::buffa::types::put_string_field(2u32, &self.step, buf);
         ::buffa::types::put_int32_field(3u32, self.outcome.to_i32(), buf);
+        if !self.attempt.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.attempt, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -1021,6 +1114,9 @@ impl<'__a> ::serde::Serialize for StepSettledView<'__a> {
         }
         {
             __map.serialize_entry("outcome", &self.outcome)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.attempt) {
+            __map.serialize_entry("attempt", self.attempt)?;
         }
         __map.end()
     }
@@ -1128,6 +1224,14 @@ impl StepSettledOwnedView {
     pub fn outcome(&self) -> ::buffa::EnumValue<super::super::StepOutcome> {
         self.0.reborrow().outcome
     }
+    /// The attempt that held the settled command. Empty when the step settled
+    /// without one, such as a feed event the watcher does not see.
+    ///
+    /// Field 4: `attempt`
+    #[must_use]
+    pub fn attempt(&self) -> &'_ str {
+        self.0.reborrow().attempt
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepSettledView<'static>>>
 for StepSettledOwnedView {
@@ -1170,6 +1274,10 @@ pub struct StepFailedView<'a> {
     pub failures: u32,
     /// Field 4: `next_at_ms`
     pub next_at_ms: u64,
+    /// The attempt that held the failed command.
+    ///
+    /// Field 5: `attempt`
+    pub attempt: &'a str,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -1205,6 +1313,14 @@ Distinguishes a field that was absent from one explicitly encoded with its defau
     #[inline]
     pub const fn has_next_at_ms(&self) -> bool {
         self.__buffa_required_seen_0 & 8u64 != 0
+    }
+    /**Whether required field `attempt` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attempt(&self) -> bool {
+        self.__buffa_required_seen_0 & 16u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for StepFailedView<'a> {
@@ -1269,6 +1385,14 @@ impl<'a> ::buffa::MessageView<'a> for StepFailedView<'a> {
                 view.next_at_ms = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 8u64;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.attempt = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 16u64;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -1293,6 +1417,7 @@ impl<'a> ::buffa::MessageView<'a> for StepFailedView<'a> {
             step: self.step.to_string(),
             failures: self.failures,
             next_at_ms: self.next_at_ms,
+            attempt: self.attempt.to_string(),
             ..::core::default::Default::default()
         })
     }
@@ -1307,6 +1432,7 @@ impl<'a> ::buffa::ViewEncode<'a> for StepFailedView<'a> {
         size += 1u64 + ::buffa::types::string_encoded_len(&self.step) as u64;
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.next_at_ms) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -1321,6 +1447,7 @@ impl<'a> ::buffa::ViewEncode<'a> for StepFailedView<'a> {
         ::buffa::types::put_string_field(2u32, &self.step, buf);
         ::buffa::types::put_uint32_field(3u32, self.failures, buf);
         ::buffa::types::put_uint64_field(4u32, self.next_at_ms, buf);
+        ::buffa::types::put_string_field(5u32, &self.attempt, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -1360,6 +1487,9 @@ impl<'__a> ::serde::Serialize for StepFailedView<'__a> {
                     "nextAtMs",
                     &::buffa::json_helpers::ProtoJson(&self.next_at_ms),
                 )?;
+        }
+        {
+            __map.serialize_entry("attempt", self.attempt)?;
         }
         __map.end()
     }
@@ -1471,6 +1601,13 @@ impl StepFailedOwnedView {
     #[must_use]
     pub fn next_at_ms(&self) -> u64 {
         self.0.reborrow().next_at_ms
+    }
+    /// The attempt that held the failed command.
+    ///
+    /// Field 5: `attempt`
+    #[must_use]
+    pub fn attempt(&self) -> &'_ str {
+        self.0.reborrow().attempt
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepFailedView<'static>>>

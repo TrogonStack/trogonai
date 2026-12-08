@@ -19,7 +19,7 @@ use board_runtime::{
     access::Caller,
     feed::{EventFilter, Feed, FeedEvent},
     schedules::Schedules,
-    watchers::{DeliveryOutcome, Watchers},
+    watchers::{DeliveryOutcome, Watchers, delivery_id},
 };
 use futures_util::StreamExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -201,7 +201,9 @@ async fn watcher_delivers_to_nats_and_suppresses_its_authenticated_callback() {
         .unwrap();
     let event: FeedEvent = serde_json::from_slice(&received.payload).unwrap();
     let headers = received.headers.unwrap();
-    assert_eq!(headers.get("Nats-Msg-Id").unwrap().as_str(), event.cursor.0);
+    let id = delivery_id(BOARD, "notifications", &event.cursor).unwrap();
+    assert_eq!(headers.get("Nats-Msg-Id").unwrap().as_str(), id);
+    assert_eq!(headers.get("Idempotency-Key").unwrap().as_str(), id);
     assert_eq!(headers.get("Board-Watcher").unwrap().as_str(), "notifications");
     store
         .write_watcher_message(
@@ -343,7 +345,14 @@ async fn concurrent_steps_dead_letter_a_delivery_once() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let outcomes = futures_util::future::join_all(workers.iter().map(|w| step_hook(w, &who, 0))).await;
-    assert!(outcomes.iter().all(|o| *o == DeliveryOutcome::DeadLettered));
+    // One worker holds the delivery; the others find it held or already dead-lettered.
+    assert!(outcomes.contains(&DeliveryOutcome::DeadLettered), "{outcomes:?}");
+    assert!(
+        outcomes
+            .iter()
+            .all(|o| matches!(o, DeliveryOutcome::DeadLettered | DeliveryOutcome::Idle)),
+        "{outcomes:?}"
+    );
     assert_eq!(dead_letter_count(&server).await, 1);
 }
 
@@ -412,7 +421,7 @@ async fn legacy_dead_letters_keep_their_delivery_unique() {
 }
 
 #[tokio::test]
-async fn trusted_http_origin_receives_the_same_cursor_as_the_event() {
+async fn trusted_http_origin_receives_the_delivery_id_of_the_event() {
     let (_server, store, who) = setup().await;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
@@ -422,7 +431,7 @@ async fn trusted_http_origin_receives_the_same_cursor_as_the_event() {
         let (stream, _) = listener.accept().await.unwrap();
         let mut stream = BufReader::new(stream);
         let mut head = String::new();
-        let mut cursor = None;
+        let mut key = None;
         let mut bytes = 0;
         loop {
             head.clear();
@@ -432,7 +441,7 @@ async fn trusted_http_origin_receives_the_same_cursor_as_the_event() {
             }
             if let Some((name, value)) = head.split_once(':') {
                 match name.to_ascii_lowercase().as_str() {
-                    "idempotency-key" => cursor = Some(value.trim().to_owned()),
+                    "idempotency-key" => key = Some(value.trim().to_owned()),
                     "content-length" => bytes = value.trim().parse().unwrap(),
                     _ => {}
                 }
@@ -446,7 +455,8 @@ async fn trusted_http_origin_receives_the_same_cursor_as_the_event() {
             .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();
-        assert_eq!(cursor.as_deref(), Some(event.cursor.0.as_str()));
+        let id = delivery_id(BOARD, "http", &event.cursor).unwrap();
+        assert_eq!(key.as_deref(), Some(id.as_str()));
         event
     });
     let target = Target::Http(format!("{origin}/callback").parse().unwrap());

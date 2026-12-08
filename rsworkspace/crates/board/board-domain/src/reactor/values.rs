@@ -39,6 +39,10 @@ pub struct Pending {
     pub command_id: String,
     /// Delivery attempts that failed before the command was issued.
     pub failures: u32,
+    /// The worker attempt that holds the command. Only the holder settles or fails it.
+    pub attempt: String,
+    /// Until when, in Unix milliseconds, no other worker may take the command over.
+    pub lease_until_ms: u64,
 }
 
 /// A failed step and when the lane may try it again.

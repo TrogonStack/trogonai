@@ -1022,6 +1022,10 @@ pub struct PendingCommandView<'a> {
     pub command_id: &'a str,
     /// Field 4: `failures`
     pub failures: u32,
+    /// Field 5: `attempt`
+    pub attempt: &'a str,
+    /// Field 6: `lease_until_ms`
+    pub lease_until_ms: u64,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -1057,6 +1061,22 @@ Distinguishes a field that was absent from one explicitly encoded with its defau
     #[inline]
     pub const fn has_failures(&self) -> bool {
         self.__buffa_required_seen_0 & 8u64 != 0
+    }
+    /**Whether required field `attempt` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attempt(&self) -> bool {
+        self.__buffa_required_seen_0 & 16u64 != 0
+    }
+    /**Whether required field `lease_until_ms` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_lease_until_ms(&self) -> bool {
+        self.__buffa_required_seen_0 & 32u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for PendingCommandView<'a> {
@@ -1123,6 +1143,22 @@ impl<'a> ::buffa::MessageView<'a> for PendingCommandView<'a> {
                 view.failures = ::buffa::types::decode_uint32(&mut cur)?;
                 view.__buffa_required_seen_0 |= 8u64;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.attempt = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 16u64;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.lease_until_ms = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 32u64;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -1147,6 +1183,8 @@ impl<'a> ::buffa::MessageView<'a> for PendingCommandView<'a> {
             command: self.command,
             command_id: self.command_id.to_string(),
             failures: self.failures,
+            attempt: self.attempt.to_string(),
+            lease_until_ms: self.lease_until_ms,
             ..::core::default::Default::default()
         })
     }
@@ -1164,6 +1202,8 @@ impl<'a> ::buffa::ViewEncode<'a> for PendingCommandView<'a> {
         }
         size += 1u64 + ::buffa::types::string_encoded_len(&self.command_id) as u64;
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_until_ms) as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -1178,6 +1218,8 @@ impl<'a> ::buffa::ViewEncode<'a> for PendingCommandView<'a> {
         ::buffa::types::put_int32_field(2u32, self.command.to_i32(), buf);
         ::buffa::types::put_string_field(3u32, &self.command_id, buf);
         ::buffa::types::put_uint32_field(4u32, self.failures, buf);
+        ::buffa::types::put_string_field(5u32, &self.attempt, buf);
+        ::buffa::types::put_uint64_field(6u32, self.lease_until_ms, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -1212,6 +1254,16 @@ impl<'__a> ::serde::Serialize for PendingCommandView<'__a> {
                 .serialize_entry(
                     "failures",
                     &::buffa::json_helpers::ProtoJson(&self.failures),
+                )?;
+        }
+        {
+            __map.serialize_entry("attempt", self.attempt)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "leaseUntilMs",
+                    &::buffa::json_helpers::ProtoJson(&self.lease_until_ms),
                 )?;
         }
         __map.end()
@@ -1328,6 +1380,16 @@ impl PendingCommandOwnedView {
     #[must_use]
     pub fn failures(&self) -> u32 {
         self.0.reborrow().failures
+    }
+    /// Field 5: `attempt`
+    #[must_use]
+    pub fn attempt(&self) -> &'_ str {
+        self.0.reborrow().attempt
+    }
+    /// Field 6: `lease_until_ms`
+    #[must_use]
+    pub fn lease_until_ms(&self) -> u64 {
+        self.0.reborrow().lease_until_ms
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<PendingCommandView<'static>>>

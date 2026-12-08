@@ -5,6 +5,8 @@ pub(crate) enum FaultPoint {
     Observed,
     /// The command is recorded, before the reactor runs it.
     Issued,
+    /// A step found a command another attempt recorded, before it takes the command over.
+    Resumed,
     /// The command ran, before the reactor records its outcome.
     Ran,
 }

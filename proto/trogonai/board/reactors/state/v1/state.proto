@@ -33,6 +33,8 @@ message PendingCommand {
   trogonai.board.reactors.v1.ReactorCommand command = 2 [features.field_presence = LEGACY_REQUIRED];
   string command_id = 3 [features.field_presence = LEGACY_REQUIRED];
   uint32 failures = 4 [features.field_presence = LEGACY_REQUIRED];
+  string attempt = 5 [features.field_presence = LEGACY_REQUIRED];
+  uint64 lease_until_ms = 6 [features.field_presence = LEGACY_REQUIRED];
 }
 
 // RetryStep is a failed step and when a lane may try it again.

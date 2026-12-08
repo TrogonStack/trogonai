@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use async_nats::jetstream;
+use async_nats::{Subscriber, jetstream};
 use board_domain::{
     board::{AccessContext, BoardAction, Permission, Principal},
     reactor::{
@@ -17,12 +17,13 @@ use board_domain::{
     thread::{Content, Labels, ThreadAction},
     watcher::{Target, Watcher},
 };
+use futures_util::StreamExt;
 use tokio::sync::Barrier;
 
 use super::{
     FaultPoint, ProcessManager, ReactorKind,
     constants::STREAM,
-    fault_test_hook::{self, Action, Fault},
+    fault_test_hook::{self, Action, Fault, Pause},
 };
 use crate::{
     Store,
@@ -30,12 +31,14 @@ use crate::{
     feed::{EventFilter, Feed},
     schedules::Schedules,
     test_support::Server,
-    watchers::{DeliveryOutcome, Egress, Watchers},
+    watchers::{DeliveryOutcome, Egress, Watchers, delivery_id},
 };
 
 const SCH: &str = "sch-01jd0000000000000000000002";
 const THREAD: &str = "thr-01jd0000000000000000000001";
 const TARGET: &str = "board.watchers.targets.reactors";
+/// How long a send counter waits for one more send before it concludes there are no more.
+const QUIET: Duration = Duration::from_millis(300);
 
 fn caller() -> Caller {
     Caller {
@@ -282,14 +285,54 @@ fn egress() -> Egress {
     Egress::new(["board.watchers.targets"], []).unwrap()
 }
 
+/// Subscribes to the watcher target, so a test counts every send a worker makes, including the
+/// copies a capturing stream would drop as duplicates.
+async fn sends(server: &Server) -> Subscriber {
+    let client = server.jetstream().await.client();
+    let subscriber = client.subscribe(TARGET).await.unwrap();
+    client.flush().await.unwrap();
+    subscriber
+}
+
+/// The delivery id of every send received so far, in order.
+async fn sent(subscriber: &mut Subscriber) -> Vec<String> {
+    let mut ids = Vec::new();
+    while let Ok(Some(message)) = tokio::time::timeout(QUIET, subscriber.next()).await {
+        let id = message.headers.as_ref().and_then(|headers| headers.get("Nats-Msg-Id"));
+        ids.push(id.unwrap().as_str().to_owned());
+    }
+    ids
+}
+
+fn outcomes(events: &[ReactorEvent], outcome: v1::StepOutcome) -> Vec<String> {
+    settled(events)
+        .iter()
+        .filter(|settled| settled.outcome.as_known() == Some(outcome))
+        .map(|settled| settled.step.clone())
+        .collect()
+}
+
+async fn post(store: &Store, board: &str, who: &Caller, thread: &str) {
+    let post = ThreadAction::Post {
+        channel: "dev".into(),
+        content: Content::default(),
+        labels: Labels::new(),
+    };
+    store.write_message(board, who, thread, None, post).await.unwrap();
+}
+
 #[tokio::test]
-async fn a_watcher_that_crashed_after_delivering_settles_without_a_second_message() {
+async fn a_watcher_that_crashed_after_delivering_resends_under_the_same_delivery_id() {
     let board = "brd-01jd0000000000000000000a04";
     let (server, store, who) = started(board).await;
     let mut captured = watched(&server, &store, board, &who).await;
-    let watchers = Watchers::with_egress(&store, egress()).await.unwrap();
+    let mut sends = sends(&server).await;
+    let crashed = Watchers::with_egress(&store, egress())
+        .await
+        .unwrap()
+        .with_attempt_lease(Duration::ZERO);
     let fault = crash(board, FaultPoint::Ran);
-    assert!(watcher_step(&watchers, board, &who).await.is_err());
+    assert!(watcher_step(&crashed, board, &who).await.is_err());
     drop(fault);
     let resumed = Watchers::with_egress(&store, egress()).await.unwrap();
     assert_eq!(
@@ -298,21 +341,22 @@ async fn a_watcher_that_crashed_after_delivering_settles_without_a_second_messag
     );
     // Later steps only pass events the watcher does not deliver.
     while watcher_step(&resumed, board, &who).await.unwrap() != DeliveryOutcome::Idle {}
+    // The send before the crash cannot be told from a lost one, so the event is sent again under
+    // the same delivery id, and the capturing stream keeps one copy.
+    let ids = sent(&mut sends).await;
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], ids[1]);
     assert_eq!(captured.info().await.unwrap().state.messages, 1);
     let events = reactor_events(&store, board, ReactorKind::Watchers).await;
-    assert_eq!(issued(&events).len(), 1);
-    let delivered = settled(&events)
-        .iter()
-        .filter(|settled| settled.outcome.as_known() == Some(v1::StepOutcome::STEP_OUTCOME_DELIVERED))
-        .count();
-    assert_eq!(delivered, 1);
+    assert_eq!(outcomes(&events, v1::StepOutcome::STEP_OUTCOME_DELIVERED).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn two_watcher_workers_record_one_delivery() {
+async fn two_watcher_workers_send_a_delivery_once() {
     let board = "brd-01jd0000000000000000000a05";
     let (server, store, who) = started(board).await;
     let mut captured = watched(&server, &store, board, &who).await;
+    let mut sends = sends(&server).await;
     let first = Watchers::with_egress(&store, egress()).await.unwrap();
     let second = Watchers::with_egress(&store, egress()).await.unwrap();
     let _barrier = fault_test_hook::install(Fault {
@@ -321,16 +365,129 @@ async fn two_watcher_workers_record_one_delivery() {
         action: Action::Wait(Arc::new(Barrier::new(2))),
     });
     let (left, right) = tokio::join!(watcher_step(&first, board, &who), watcher_step(&second, board, &who));
-    assert_eq!(left.unwrap(), DeliveryOutcome::Delivered);
-    assert_eq!(right.unwrap(), DeliveryOutcome::Delivered);
+    let outcomes = [left.unwrap(), right.unwrap()];
+    assert!(outcomes.contains(&DeliveryOutcome::Delivered), "{outcomes:?}");
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, DeliveryOutcome::Delivered | DeliveryOutcome::Idle)),
+        "{outcomes:?}"
+    );
+    assert_eq!(sent(&mut sends).await.len(), 1);
     assert_eq!(captured.info().await.unwrap().state.messages, 1);
     let events = reactor_events(&store, board, ReactorKind::Watchers).await;
     assert_eq!(issued(&events).len(), 1);
-    let delivered = settled(&events)
-        .iter()
-        .filter(|settled| settled.outcome.as_known() == Some(v1::StepOutcome::STEP_OUTCOME_DELIVERED))
-        .count();
-    assert_eq!(delivered, 1);
+    assert_eq!(
+        settled(&events)
+            .iter()
+            .filter(|settled| settled.outcome.as_known() == Some(v1::StepOutcome::STEP_OUTCOME_DELIVERED))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_workers_resuming_a_crashed_delivery_send_it_once() {
+    let board = "brd-01jd0000000000000000000a07";
+    let (server, store, who) = started(board).await;
+    watched(&server, &store, board, &who).await;
+    let mut sends = sends(&server).await;
+    let crashed = Watchers::with_egress(&store, egress())
+        .await
+        .unwrap()
+        .with_attempt_lease(Duration::ZERO);
+    let fault = crash(board, FaultPoint::Issued);
+    assert!(watcher_step(&crashed, board, &who).await.is_err());
+    drop(fault);
+    let first = Watchers::with_egress(&store, egress()).await.unwrap();
+    let second = Watchers::with_egress(&store, egress()).await.unwrap();
+    // Both workers find the recorded command before either takes it over.
+    let _barrier = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Resumed,
+        action: Action::Wait(Arc::new(Barrier::new(2))),
+    });
+    let (left, right) = tokio::join!(watcher_step(&first, board, &who), watcher_step(&second, board, &who));
+    let mut outcomes = [left.unwrap(), right.unwrap()];
+    outcomes.sort_by_key(|outcome| *outcome == DeliveryOutcome::Idle);
+    assert_eq!(outcomes, [DeliveryOutcome::Delivered, DeliveryOutcome::Idle]);
+    assert_eq!(sent(&mut sends).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_worker_never_takes_over_a_delivery_inside_its_lease() {
+    let board = "brd-01jd0000000000000000000a08";
+    let (server, store, who) = started(board).await;
+    watched(&server, &store, board, &who).await;
+    let mut sends = sends(&server).await;
+    let holder = Watchers::with_egress(&store, egress()).await.unwrap();
+    let other = Watchers::with_egress(&store, egress()).await.unwrap();
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Ran,
+        action: Action::Pause(pause.clone()),
+    });
+    // The holder sent the event and has not settled it when another worker steps the lane.
+    let (held, contended) = tokio::join!(watcher_step(&holder, board, &who), async {
+        pause.reached().await;
+        let contended = watcher_step(&other, board, &who).await;
+        pause.resume().await;
+        contended
+    });
+    assert_eq!(contended.unwrap(), DeliveryOutcome::Idle);
+    assert_eq!(held.unwrap(), DeliveryOutcome::Delivered);
+    assert_eq!(sent(&mut sends).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_stale_observation_never_skips_a_newer_delivery() {
+    let board = "brd-01jd0000000000000000000a09";
+    let (server, store, who) = started(board).await;
+    watched(&server, &store, board, &who).await;
+    post(&store, board, &who, "thr-01jd0000000000000000000002").await;
+    let mut sends = sends(&server).await;
+    let stale = Watchers::with_egress(&store, egress()).await.unwrap();
+    let current = Watchers::with_egress(&store, egress()).await.unwrap();
+    let crashing = Watchers::with_egress(&store, egress())
+        .await
+        .unwrap()
+        .with_attempt_lease(Duration::ZERO);
+    let pause = Pause::new();
+    let paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Observed,
+        action: Action::Pause(pause.clone()),
+    });
+    // The stale worker observed the first event. Meanwhile another worker delivers it, and a
+    // third records the second event and crashes before sending it.
+    let (observed, ()) = tokio::join!(watcher_step(&stale, board, &who), async {
+        pause.reached().await;
+        assert_eq!(
+            watcher_step(&current, board, &who).await.unwrap(),
+            DeliveryOutcome::Delivered
+        );
+        let fault = crash(board, FaultPoint::Issued);
+        assert!(watcher_step(&crashing, board, &who).await.is_err());
+        drop(fault);
+        pause.resume().await;
+    });
+    drop(paused);
+    assert_eq!(observed.unwrap(), DeliveryOutcome::Idle);
+    assert_eq!(
+        watcher_step(&current, board, &who).await.unwrap(),
+        DeliveryOutcome::Delivered
+    );
+    let events = reactor_events(&store, board, ReactorKind::Watchers).await;
+    assert!(outcomes(&events, v1::StepOutcome::STEP_OUTCOME_SKIPPED).is_empty());
+    let delivered = outcomes(&events, v1::StepOutcome::STEP_OUTCOME_DELIVERED);
+    assert_eq!(delivered.len(), 2);
+    let ids = sent(&mut sends).await;
+    assert_eq!(ids.len(), 2);
+    for (step, id) in delivered.iter().zip(&ids) {
+        let cursor = crate::feed::Cursor(step.clone());
+        assert_eq!(&delivery_id(board, "notifications", &cursor).unwrap(), id);
+    }
 }
 
 #[tokio::test]

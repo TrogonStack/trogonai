@@ -1,6 +1,6 @@
 use super::*;
 use board_domain::watcher::{Target, Watcher};
-use board_runtime::watchers::{DeliveryOutcome, Watchers};
+use board_runtime::watchers::{DeliveryOutcome, Watchers, delivery_id};
 use buffa::Message;
 use futures_util::StreamExt;
 use std::time::Duration;
@@ -138,7 +138,7 @@ async fn watcher_records_each_status_once_and_delivers_only_public_status_data()
         assert_eq!(payload["cursor"], event.cursor.0);
         assert_eq!(
             received.headers.unwrap().get("Nats-Msg-Id").unwrap().as_str(),
-            event.cursor.0
+            delivery_id(BOARD, "status", &event.cursor)?
         );
         assert!(!payload.to_string().contains("private-issue"));
         let body = &payload["event"]["event"];

@@ -4,6 +4,7 @@ mod egress;
 use crate::{
     Store,
     feed::{Cursor, Feed, FeedEvent},
+    legacy_bucket,
     legacy_journal::{Journal, LegacyEvent, LegacyRecord, legacy_event},
     reactors::{self, FaultPoint, ProcessManager, ReactorKind},
 };
@@ -11,7 +12,7 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use async_nats::{
     HeaderMap,
-    jetstream::{self, kv},
+    jetstream::{self, context::GetStreamByNameErrorKind, kv},
 };
 use board_domain::{
     board::{AccessContext, BoardEvent, BoardEventCase},
@@ -19,7 +20,7 @@ use board_domain::{
     watcher::{Owner, Target, Watcher},
     watcher_dead_letter::{DeadLetter, DeadLetterDecideError, DeadLetterDelivery, LegacyDeadLetter},
 };
-use constants::{DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM, LEGACY_STATE_BUCKET};
+use constants::{ATTEMPT_LEASE, DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM, LEGACY_STATE_BUCKET};
 pub use egress::Egress;
 use futures_util::StreamExt;
 use serde::Deserialize;
@@ -91,6 +92,8 @@ pub struct Watchers {
     reactor: ProcessManager,
     /// The delivery cursors an older release kept in KV, read once to seed a new lane.
     legacy_cursors: Option<kv::Store>,
+    /// How long a step holds a delivery before another worker may take it over.
+    attempt_lease: Duration,
     dead_letters: Journal,
     egress: Egress,
     audit: Option<Arc<audit::WatcherAudit>>,
@@ -108,7 +111,7 @@ impl Watchers {
         Self::with_egress(store, Egress::from_environment()?).await
     }
     pub async fn with_egress(store: &Store, egress: Egress) -> Result<Self> {
-        let legacy_cursors = store.js.get_key_value(LEGACY_STATE_BUCKET).await.ok();
+        let legacy_cursors = legacy_bucket::open(&store.js, LEGACY_STATE_BUCKET).await?;
         let dead_letters = ensure_stream(
             &store.js,
             jetstream::stream::Config {
@@ -122,11 +125,18 @@ impl Watchers {
             store: store.clone(),
             reactor: ProcessManager::open(store, ReactorKind::Watchers).await?,
             legacy_cursors,
+            attempt_lease: ATTEMPT_LEASE,
             dead_letters: Journal::new(store.js.clone(), dead_letters, DEAD_LETTER_STREAM, legacy),
             egress,
             audit: None,
             registrations: Default::default(),
         })
+    }
+
+    /// Sets how long a step holds a delivery before another worker may take it over.
+    pub fn with_attempt_lease(mut self, lease: Duration) -> Self {
+        self.attempt_lease = lease;
+        self
     }
 
     pub fn with_platform_audit(mut self, tenant: &str, project: &str) -> Result<Self> {
@@ -309,17 +319,16 @@ impl Watchers {
             initial_backoff,
             now,
         };
+        let visible = visible.filter(|event| event.watcher_origin.as_deref() != Some(id));
         if let Some(pending) = lane.pending {
-            let event =
-                visible.filter(|event| event.cursor.0 == pending.step && event.watcher_origin.as_deref() != Some(id));
-            return self.resume(&delivery, pending, event).await;
+            return self.take_over(&delivery, pending, visible).await;
         }
         let Some(cursor) = scanned else {
             return Ok(DeliveryOutcome::Idle);
         };
-        let Some(event) = visible.filter(|event| event.watcher_origin.as_deref() != Some(id)) else {
+        let Some(event) = visible else {
             reactors::fault(board, FaultPoint::Observed).await?;
-            return self.settle(&delivery, &cursor.0, StepOutcome::Skipped).await;
+            return self.settle(&delivery, &cursor.0, StepOutcome::Skipped, None).await;
         };
         let failures = retry
             .as_ref()
@@ -330,23 +339,68 @@ impl Watchers {
             command: StepCommand::DeliverEvent,
             command_id: event.cursor.0.clone(),
             failures,
+            attempt: ulid::Ulid::new().to_string(),
+            lease_until_ms: self.lease_until(now),
         };
         reactors::fault(board, FaultPoint::Observed).await?;
         match self
             .reactor
-            .issue(board, &lane_id, Some(&after.0), pending.clone())
+            .issue(board, &lane_id, Some(&after.0), pending.clone(), None, now)
             .await?
         {
             Ok(()) => {}
+            // Another worker moved the lane to a later step; this observation is out of date.
+            Err(ReactorDecideError::InFlight(recorded)) if recorded.step != event.cursor.0 => {
+                return Ok(DeliveryOutcome::Idle);
+            }
             Err(ReactorDecideError::InFlight(recorded)) => {
-                let event = (recorded.step == event.cursor.0).then_some(event);
-                return self.resume(&delivery, recorded, event).await;
+                return self.take_over(&delivery, recorded, Some(event)).await;
             }
             Err(ReactorDecideError::Settled(outcome)) => return Ok(settled(outcome)),
             Err(ReactorDecideError::Stale) => return Ok(DeliveryOutcome::Idle),
         }
         reactors::fault(board, FaultPoint::Issued).await?;
         self.resume(&delivery, pending, Some(event)).await
+    }
+
+    fn lease_until(&self, now: u64) -> u64 {
+        now.saturating_add(u64::try_from(self.attempt_lease.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    /// Takes over the command another attempt recorded once its lease lapsed, then runs it. Only
+    /// one worker wins a takeover, so only the current holder ever sends. `event` is the visible
+    /// feed event the step observed.
+    async fn take_over(
+        &self,
+        delivery: &Delivery<'_>,
+        recorded: Pending,
+        event: Option<FeedEvent>,
+    ) -> Result<DeliveryOutcome> {
+        reactors::fault(delivery.board, FaultPoint::Resumed).await?;
+        let held = Pending {
+            attempt: ulid::Ulid::new().to_string(),
+            lease_until_ms: self.lease_until(delivery.now),
+            ..recorded.clone()
+        };
+        match self
+            .reactor
+            .issue(
+                delivery.board,
+                delivery.lane,
+                None,
+                held.clone(),
+                Some(&recorded.attempt),
+                delivery.now,
+            )
+            .await?
+        {
+            Ok(()) => {
+                let event = event.filter(|event| event.cursor.0 == held.step);
+                self.resume(delivery, held, event).await
+            }
+            Err(ReactorDecideError::Settled(outcome)) => Ok(settled(outcome)),
+            Err(_) => Ok(DeliveryOutcome::Idle),
+        }
     }
 
     /// Reads the delivery state a watcher kept before its lane moved into the reactor stream.
@@ -361,8 +415,8 @@ impl Watchers {
         }
     }
 
-    /// Runs the command a lane recorded. `event` is the feed event at the recorded step when the
-    /// owner can still see it.
+    /// Runs the command this attempt holds. `event` is the feed event at the recorded step when
+    /// the owner can still see it.
     async fn resume(
         &self,
         delivery: &Delivery<'_>,
@@ -374,7 +428,9 @@ impl Watchers {
             return self.dead_letter_step(delivery, &pending).await;
         }
         let Some(event) = event else {
-            return self.settle(delivery, &pending.step, StepOutcome::Skipped).await;
+            return self
+                .settle(delivery, &pending.step, StepOutcome::Skipped, Some(&pending.attempt))
+                .await;
         };
         if !self
             .registration(board, delivery.id)
@@ -383,13 +439,16 @@ impl Watchers {
         {
             return Ok(DeliveryOutcome::Idle);
         }
-        let delivered = self.deliver(delivery.target, delivery.id, &event).await;
+        let delivered = self.deliver(delivery.target, delivery.board, delivery.id, &event).await;
         reactors::fault(board, FaultPoint::Ran).await?;
         if delivered.is_ok() {
-            return self.settle(delivery, &pending.step, StepOutcome::Delivered).await;
+            return self
+                .settle(delivery, &pending.step, StepOutcome::Delivered, Some(&pending.attempt))
+                .await;
         }
         let failures = pending.failures.saturating_add(1);
         if failures > delivery.retry_limit {
+            let held = pending.attempt.clone();
             let dead = Pending {
                 command: StepCommand::DeadLetterEvent,
                 failures,
@@ -397,13 +456,10 @@ impl Watchers {
             };
             return match self
                 .reactor
-                .issue(board, delivery.lane, Some(delivery.after), dead.clone())
+                .issue(board, delivery.lane, None, dead.clone(), Some(&held), delivery.now)
                 .await?
             {
                 Ok(()) => self.dead_letter_step(delivery, &dead).await,
-                Err(ReactorDecideError::InFlight(recorded)) if recorded.command == StepCommand::DeadLetterEvent => {
-                    self.dead_letter_step(delivery, &recorded).await
-                }
                 Err(ReactorDecideError::Settled(outcome)) => Ok(settled(outcome)),
                 Err(_) => Ok(DeliveryOutcome::Idle),
             };
@@ -415,11 +471,13 @@ impl Watchers {
             failures,
             next_at_ms: delivery.now.saturating_add(delay),
         };
-        Ok(match self.reactor.fail(board, delivery.lane, retry).await? {
-            Ok(()) => DeliveryOutcome::Retry,
-            Err(ReactorDecideError::Settled(outcome)) => settled(outcome),
-            Err(_) => DeliveryOutcome::Idle,
-        })
+        Ok(
+            match self.reactor.fail(board, delivery.lane, retry, &pending.attempt).await? {
+                Ok(()) => DeliveryOutcome::Retry,
+                Err(ReactorDecideError::Settled(outcome)) => settled(outcome),
+                Err(_) => DeliveryOutcome::Idle,
+            },
+        )
     }
 
     async fn dead_letter_step(&self, delivery: &Delivery<'_>, pending: &Pending) -> Result<DeliveryOutcome> {
@@ -438,14 +496,33 @@ impl Watchers {
         })
         .await?;
         reactors::fault(delivery.board, FaultPoint::Ran).await?;
-        self.settle(delivery, &pending.step, StepOutcome::DeadLettered).await
+        self.settle(
+            delivery,
+            &pending.step,
+            StepOutcome::DeadLettered,
+            Some(&pending.attempt),
+        )
+        .await
     }
 
-    async fn settle(&self, delivery: &Delivery<'_>, step: &str, outcome: StepOutcome) -> Result<DeliveryOutcome> {
+    async fn settle(
+        &self,
+        delivery: &Delivery<'_>,
+        step: &str,
+        outcome: StepOutcome,
+        attempt: Option<&str>,
+    ) -> Result<DeliveryOutcome> {
         Ok(
             match self
                 .reactor
-                .settle(delivery.board, delivery.lane, Some(delivery.after), step, outcome)
+                .settle(
+                    delivery.board,
+                    delivery.lane,
+                    Some(delivery.after),
+                    step,
+                    outcome,
+                    attempt,
+                )
                 .await?
             {
                 Ok(()) => settled(Some(outcome)),
@@ -465,27 +542,44 @@ impl Watchers {
         }
     }
 
-    async fn deliver(&self, target: &Target, id: &str, event: &FeedEvent) -> Result<()> {
+    /// Sends one feed event to a watcher target. Every send of the same event to the same watcher
+    /// carries the same delivery id, so a receiver drops the copy a resumed step sends again.
+    async fn deliver(&self, target: &Target, board: &str, id: &str, event: &FeedEvent) -> Result<()> {
+        let delivery_id = delivery_id(board, id, &event.cursor)?;
         match target {
             Target::Nats(subject) => {
                 let permitted = self.egress.permits_subject(subject);
                 self.record_egress(target, permitted).await?;
                 ensure!(permitted, "watcher subject is outside permitted output prefixes");
                 let mut headers = HeaderMap::new();
-                headers.insert("Nats-Msg-Id", event.cursor.0.as_str());
+                headers.insert("Nats-Msg-Id", delivery_id.as_str());
+                headers.insert("Idempotency-Key", delivery_id.as_str());
                 headers.insert("Board-Watcher", id);
-                let client = self.store.js.client();
-                client
-                    .publish_with_headers(subject.clone(), headers, serde_json::to_vec(event)?.into())
-                    .await?;
-                client.flush().await?;
+                let payload = serde_json::to_vec(event)?.into();
+                match self.store.js.stream_by_subject(subject.as_str()).await {
+                    // A stream captures the subject: its acknowledgement proves the event is stored,
+                    // and its duplicate window drops a resent delivery id.
+                    Ok(_) => {
+                        self.store
+                            .js
+                            .publish_with_headers(subject.clone(), headers, payload)
+                            .await?
+                            .await?;
+                    }
+                    Err(error) if matches!(error.kind(), GetStreamByNameErrorKind::NotFound) => {
+                        let client = self.store.js.client();
+                        client.publish_with_headers(subject.clone(), headers, payload).await?;
+                        client.flush().await?;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
             }
             Target::Http(url) => {
                 let client = self.egress.http_client(url).await;
                 self.record_egress(target, client.is_ok()).await?;
                 let response = client?
                     .post(url.clone())
-                    .header("Idempotency-Key", &event.cursor.0)
+                    .header("Idempotency-Key", &delivery_id)
                     .header("Board-Watcher", id)
                     .json(event)
                     .send()
@@ -496,4 +590,11 @@ impl Watchers {
         }
         Ok(())
     }
+}
+
+/// The id every send of `cursor`'s event to watcher `id` carries: the board, the watcher, and the
+/// board stream sequence of the event. The sequence alone names the event, since one board stream
+/// holds every board event, so it also fixes the source subject.
+pub fn delivery_id(board: &str, id: &str, cursor: &Cursor) -> Result<String> {
+    Ok(format!("{board}.{id}.{}", cursor.position(board)?))
 }

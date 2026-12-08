@@ -483,6 +483,16 @@ pub struct PendingCommand {
     /// Field 4: `failures`
     #[serde(rename = "failures", with = "::buffa::json_helpers::uint32")]
     pub failures: u32,
+    /// Field 5: `attempt`
+    #[serde(rename = "attempt", with = "::buffa::json_helpers::proto_string")]
+    pub attempt: ::buffa::alloc::string::String,
+    /// Field 6: `lease_until_ms`
+    #[serde(
+        rename = "leaseUntilMs",
+        alias = "lease_until_ms",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub lease_until_ms: u64,
 }
 impl ::core::fmt::Debug for PendingCommand {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -491,6 +501,8 @@ impl ::core::fmt::Debug for PendingCommand {
             .field("command", &self.command)
             .field("command_id", &self.command_id)
             .field("failures", &self.failures)
+            .field("attempt", &self.attempt)
+            .field("lease_until_ms", &self.lease_until_ms)
             .finish()
     }
 }
@@ -528,6 +540,8 @@ impl ::buffa::Message for PendingCommand {
         }
         size += 1u64 + ::buffa::types::string_encoded_len(&self.command_id) as u64;
         size += 1u64 + ::buffa::types::uint32_encoded_len(self.failures) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_until_ms) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -541,6 +555,8 @@ impl ::buffa::Message for PendingCommand {
         ::buffa::types::put_int32_field(2u32, self.command.to_i32(), buf);
         ::buffa::types::put_string_field(3u32, &self.command_id, buf);
         ::buffa::types::put_uint32_field(4u32, self.failures, buf);
+        ::buffa::types::put_string_field(5u32, &self.attempt, buf);
+        ::buffa::types::put_uint64_field(6u32, self.lease_until_ms, buf);
     }
     fn merge_field(
         &mut self,
@@ -583,6 +599,20 @@ impl ::buffa::Message for PendingCommand {
                 )?;
                 self.failures = ::buffa::types::decode_uint32(buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.attempt, buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.lease_until_ms = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -594,6 +624,8 @@ impl ::buffa::Message for PendingCommand {
         self.command = ::buffa::EnumValue::from(0);
         self.command_id.clear();
         self.failures = 0u32;
+        self.attempt.clear();
+        self.lease_until_ms = 0u64;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PendingCommand {
