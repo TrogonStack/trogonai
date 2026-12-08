@@ -5,48 +5,11 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    convert::Infallible,
     num::{NonZeroU32, NonZeroU64},
     time::Duration,
 };
-use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
-};
+use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::EventIdentity;
-
-impl trogon_decider::StateSnapshot for ScheduleState {
-    type Payload = Self;
-}
-
-impl AsRef<Self> for ScheduleState {
-    fn as_ref(&self) -> &Self {
-        self
-    }
-}
-
-impl trogon_decider_runtime::SnapshotType for ScheduleState {
-    type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
-
-    fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
-        trogon_decider_runtime::SnapshotTypeName::new("board.schedule.v1")
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadEncode for ScheduleState {
-    type Error = serde_json::Error;
-
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadDecode for ScheduleState {
-    type Error = serde_json::Error;
-
-    fn decode(payload: trogon_decider_runtime::SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        serde_json::from_slice(payload.payload)
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -169,38 +132,6 @@ impl ScheduleEvent {
     }
 }
 impl EventIdentity for ScheduleEvent {}
-impl EventType for ScheduleEvent {
-    type Error = Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        Ok(self.kind())
-    }
-}
-impl EventEncode for ScheduleEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-impl EventDecode for ScheduleEvent {
-    type Error = serde_json::Error;
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if !matches!(
-            data.event_type,
-            "schedule.created"
-                | "schedule.started"
-                | "schedule.delivered"
-                | "schedule.canceled"
-                | "schedule.access_revoked"
-        ) {
-            return Ok(EventDecodeOutcome::Skipped);
-        }
-        let event: Self = serde_json::from_slice(data.payload)?;
-        if event.kind() != data.event_type {
-            return Err(serde::de::Error::custom("schedule event type mismatch"));
-        }
-        Ok(EventDecodeOutcome::Decoded(event))
-    }
-}
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ScheduleError {
@@ -322,5 +253,8 @@ impl Decider for ScheduleCommand {
     }
 }
 
+mod proto;
 #[cfg(test)]
 mod tests;
+
+pub use proto::{ScheduleEventDecodeError, ScheduleProtoError, ScheduleSnapshotDecodeError};

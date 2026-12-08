@@ -1,0 +1,133 @@
+edition = "2024";
+
+package trogonai.board.schedules.v1;
+
+import "trogonai/board/board/v1/values.proto";
+
+// ScheduleTarget selects where a schedule occurrence posts.
+message ScheduleTarget {
+  message Post {
+    trogonai.board.board.v1.ChannelPath channel = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  message Reply {
+    string thread = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  oneof target {
+    Post post = 1;
+    Reply reply = 2;
+  }
+}
+
+// ScheduleSpec is the recurrence and delivery definition for a Board schedule.
+message ScheduleSpec {
+  uint64 first_at_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 every_ms = 2;
+  uint32 times = 3;
+  uint64 until_ms = 4;
+  ScheduleTarget target = 5 [features.field_presence = LEGACY_REQUIRED];
+  ScheduleContent content = 6 [features.field_presence = LEGACY_REQUIRED];
+  repeated ScheduleLabel labels = 7;
+}
+
+// ScheduleLabel is one entry in the deterministically ordered label map.
+message ScheduleLabel {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  string value = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ScheduleContent is the payload an occurrence posts.
+message ScheduleContent {
+  string markdown = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated ScheduleBlock blocks = 2;
+  repeated ScheduleAttachment attachments = 3;
+}
+
+// ScheduleBlock carries an opaque block document owned by its producer. The
+// data is JSON text so integer precision and object shape survive exactly.
+message ScheduleBlock {
+  string schema = 1 [features.field_presence = LEGACY_REQUIRED];
+  string data = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ScheduleAttachment {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string content_type = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 size = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ActorProfile {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  string avatar = 2;
+  string workflow_repository = 3;
+  string workflow_repository_id = 4;
+}
+
+// GrantScope preserves the channel-pattern-to-permissions map ordering.
+message GrantScope {
+  repeated GrantScopeEntry entries = 1;
+}
+
+message GrantScopeEntry {
+  trogonai.board.board.v1.ChannelPattern pattern = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Permissions permissions = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message VercelSchedule {
+  bool no_sync = 1 [features.field_presence = LEGACY_REQUIRED];
+  ActorProfile author_profile = 2;
+  GrantScope scope = 3;
+}
+
+enum ScheduleCancellationReason {
+  SCHEDULE_CANCELLATION_REASON_UNSPECIFIED = 0;
+  SCHEDULE_CANCELLATION_REASON_CANCELED = 1;
+  SCHEDULE_CANCELLATION_REASON_THREAD_DELETED = 2;
+}
+
+message ScheduleCancellation {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Principal principal = 2;
+  string workflow_repository_id = 3;
+  ScheduleCancellationReason reason = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ScheduleStatus is the occurrence lifecycle of one Board schedule.
+message ScheduleStatus {
+  message Pending {
+    uint64 due_at_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  message Delivering {
+    uint64 due_at_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+  }
+
+  message Finished {}
+
+  message Canceled {}
+
+  message AccessRevoked {}
+
+  oneof state {
+    Pending pending = 1;
+    Delivering delivering = 2;
+    Finished finished = 3;
+    Canceled canceled = 4;
+    AccessRevoked access_revoked = 5;
+  }
+}
+
+// ScheduleView is the complete state of one Board schedule aggregate.
+message ScheduleView {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.ChannelPath channel = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Owner owner = 3 [features.field_presence = LEGACY_REQUIRED];
+  ScheduleSpec spec = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 delivered = 5 [features.field_presence = LEGACY_REQUIRED];
+  string last_message = 6;
+  VercelSchedule vercel = 7;
+  ScheduleCancellation cancellation = 8;
+  ScheduleStatus status = 9 [features.field_presence = LEGACY_REQUIRED];
+}

@@ -10,12 +10,13 @@ workspace = true
 
 [dependencies]
 base64 = { workspace = true }
+buffa = { workspace = true }
+buffa-types = { workspace = true }
 chrono = { workspace = true, features = ["std"] }
 emojis = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-scheduler-domain = { workspace = true }
-buffa = { workspace = true }
 trogonai-proto = { workspace = true, features = ["board"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
