@@ -586,13 +586,14 @@ fn an_answer_already_settled_stays_in_front_of_the_one_that_was_cut_off() {
 
 #[test]
 fn recoverys_last_word_that_said_nothing_ends_the_turn_on_the_block() {
-    let mut silent = SilentSteps::new();
+    let mut silent = SilentAsks::new();
 
     let ending = SilentStepEnding::of(
         &mut silent,
         "  ",
         Disposition::Completed,
         Some(LastWord::PermissionRecovery),
+        true,
         true,
     );
 
@@ -604,13 +605,14 @@ fn recoverys_last_word_that_said_nothing_ends_the_turn_on_the_block() {
 
 #[test]
 fn recoverys_last_word_that_said_something_is_the_answer_the_turn_ends_on() {
-    let mut silent = SilentSteps::new();
+    let mut silent = SilentAsks::new();
 
     let ending = SilentStepEnding::of(
         &mut silent,
         "I cannot do that",
         Disposition::Completed,
         Some(LastWord::PermissionRecovery),
+        true,
         true,
     );
 
@@ -619,21 +621,7 @@ fn recoverys_last_word_that_said_something_is_the_answer_the_turn_ends_on() {
 
 #[test]
 fn a_due_report_that_said_nothing_is_asked_for_once_more_and_only_once() {
-    let mut silent = SilentSteps::new();
-
-    assert_eq!(
-        SilentStepEnding::of(&mut silent, "", Disposition::Completed, Some(LastWord::ReportDue), true),
-        SilentStepEnding::LastWordAskedAgain(LastWord::ReportDue)
-    );
-    assert_eq!(
-        SilentStepEnding::of(&mut silent, "", Disposition::Completed, Some(LastWord::ReportDue), true),
-        SilentStepEnding::LastWordFellThrough(LastWord::ReportDue)
-    );
-}
-
-#[test]
-fn a_due_report_with_no_step_left_is_not_asked_again() {
-    let mut silent = SilentSteps::new();
+    let mut silent = SilentAsks::new();
 
     assert_eq!(
         SilentStepEnding::of(
@@ -641,7 +629,36 @@ fn a_due_report_with_no_step_left_is_not_asked_again() {
             "",
             Disposition::Completed,
             Some(LastWord::ReportDue),
-            false
+            true,
+            true
+        ),
+        SilentStepEnding::LastWordAskedAgain(LastWord::ReportDue)
+    );
+    assert_eq!(
+        SilentStepEnding::of(
+            &mut silent,
+            "",
+            Disposition::Completed,
+            Some(LastWord::ReportDue),
+            true,
+            true
+        ),
+        SilentStepEnding::LastWordFellThrough(LastWord::ReportDue)
+    );
+}
+
+#[test]
+fn a_due_report_with_no_step_left_is_not_asked_again() {
+    let mut silent = SilentAsks::new();
+
+    assert_eq!(
+        SilentStepEnding::of(
+            &mut silent,
+            "",
+            Disposition::Completed,
+            Some(LastWord::ReportDue),
+            false,
+            true
         ),
         SilentStepEnding::LastWordFellThrough(LastWord::ReportDue)
     );
@@ -649,7 +666,7 @@ fn a_due_report_with_no_step_left_is_not_asked_again() {
 
 #[test]
 fn a_wrap_up_that_said_nothing_is_not_asked_again() {
-    let mut silent = SilentSteps::new();
+    let mut silent = SilentAsks::new();
 
     assert_eq!(
         SilentStepEnding::of(
@@ -657,6 +674,7 @@ fn a_wrap_up_that_said_nothing_is_not_asked_again() {
             "",
             Disposition::Completed,
             Some(LastWord::StepLimitWrapUp),
+            true,
             true
         ),
         SilentStepEnding::LastWordFellThrough(LastWord::StepLimitWrapUp)
@@ -665,16 +683,14 @@ fn a_wrap_up_that_said_nothing_is_not_asked_again() {
 
 #[test]
 fn a_model_that_worked_in_silence_is_asked_what_it_did_once() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
+    let mut silent = SilentAsks::new();
 
     assert_eq!(
-        SilentStepEnding::of(&mut silent, "", Disposition::Completed, None, true),
+        SilentStepEnding::of(&mut silent, "", Disposition::Completed, None, true, true),
         SilentStepEnding::AsksForAnAccount
     );
     assert_eq!(
-        SilentStepEnding::of(&mut silent, "", Disposition::Completed, None, true),
+        SilentStepEnding::of(&mut silent, "", Disposition::Completed, None, true, true),
         SilentStepEnding::Settles,
         "a turn that keeps asking the same thing is a turn that never ends"
     );
@@ -682,11 +698,9 @@ fn a_model_that_worked_in_silence_is_asked_what_it_did_once() {
 
 #[test]
 fn a_step_the_provider_cut_short_is_not_asked_for_an_account() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
+    let mut silent = SilentAsks::new();
 
-    let ending = SilentStepEnding::of(&mut silent, "", Disposition::LengthLimited, None, true);
+    let ending = SilentStepEnding::of(&mut silent, "", Disposition::LengthLimited, None, true, true);
 
     assert_eq!(ending, SilentStepEnding::Settles);
 }

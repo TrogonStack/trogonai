@@ -640,6 +640,14 @@ fn told(request: &ProviderRequest, text: &str) -> bool {
         .any(|message| message.content().is_some_and(|content| content.contains(text)))
 }
 
+/// Whether a request sends back an assistant message with neither text nor calls.
+fn carries_an_empty_reply(request: &ProviderRequest) -> bool {
+    request
+        .messages
+        .iter()
+        .any(|message| matches!(message, Message::Assistant { content: None, tool_calls, .. } if tool_calls.is_empty()))
+}
+
 fn told_to_wrap_up(request: &ProviderRequest) -> bool {
     told(request, crate::runtime_config::STEP_LIMIT_WRAP_UP_GUIDANCE)
 }
@@ -796,9 +804,7 @@ fn a_subagent_whose_due_report_comes_back_empty_is_asked_for_it_once_more() {
     assert!(told(&requests[2], crate::constants::REPORT_DUE_SILENT_RETRY));
     assert!(told(&requests[2], crate::runtime_config::REPORT_DUE_WRAP_UP_GUIDANCE));
     assert!(
-        !requests[2].messages.iter().any(
-            |message| matches!(message, Message::Assistant { content: None, tool_calls, .. } if tool_calls.is_empty())
-        ),
+        !carries_an_empty_reply(&requests[2]),
         "the empty reply is not sent back"
     );
     assert!(rig.traced().contains("last_word_asked_again"), "{}", rig.traced());
@@ -925,4 +931,54 @@ fn a_wrap_up_that_says_nothing_ends_as_the_step_limit_would_have() {
     assert_eq!(provider.requests.lock().unwrap().len(), 2);
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
     assert!(rig.said.text().contains(&config.steps.notice));
+}
+
+/// A tool step that read a file, first saying `narration` when there is any.
+fn narrated_provider_step(narration: Option<&str>) -> Vec<StreamEvent> {
+    vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+        tool_calls: vec![provider_call()],
+        ..answering(narration, FinishReason::ToolCalls)
+    }))]
+}
+
+const ACCOUNT: &str = "Read the file; nothing in it needs changing.";
+
+/// Runs a turn whose model takes `first` as its tool step, ends with an empty
+/// answer, and answers whatever it is asked next with [`ACCOUNT`].
+fn ending_empty_after(first: Vec<StreamEvent>) -> (Rig, Arc<Finishing>) {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![
+        first,
+        vec![finished(None, FinishReason::Stop)],
+        vec![finished(Some(ACCOUNT), FinishReason::Stop)],
+    ]);
+    run_offering_tools(&rig, &a_config(), &provider);
+    (rig, provider)
+}
+
+fn assert_asked_what_it_did(rig: &Rig, provider: &Finishing) {
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3, "one ask after the empty answer");
+    assert!(told(&requests[2], crate::constants::SUMMARIZE_WHAT_YOU_DID));
+    assert!(
+        !carries_an_empty_reply(&requests[2]),
+        "the empty answer is not sent back"
+    );
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    assert_eq!(finished[0].turn.assistant_text().unwrap_or_default(), ACCOUNT);
+}
+
+#[test]
+fn an_empty_answer_after_one_silent_tool_step_is_asked_what_it_did() {
+    let (rig, provider) = ending_empty_after(provider_step("p-1"));
+
+    assert_asked_what_it_did(&rig, &provider);
+}
+
+#[test]
+fn an_empty_answer_after_a_narrated_tool_step_is_asked_what_it_did() {
+    let (rig, provider) = ending_empty_after(narrated_provider_step(Some("Let me read it.")));
+
+    assert_asked_what_it_did(&rig, &provider);
 }
