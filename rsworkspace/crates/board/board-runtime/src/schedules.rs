@@ -606,8 +606,8 @@ impl Schedules {
         // moved past, never one this step's view of the schedule has not caught up with.
         let lane = self.reactor.lane(board, id).await?;
         reactors::fault(board, FaultPoint::Read).await?;
-        let view = Self::load(&self.store, board, id).await?;
         let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+        let view = Self::load(&self.store, board, id).await?;
         let current = match view.status {
             ScheduleStatus::Pending { due_at_ms } | ScheduleStatus::Delivering { due_at_ms } => Some(due_at_ms),
             _ => None,
@@ -1044,8 +1044,8 @@ impl Attempt {
     /// An attempt another step recorded, which this step runs again.
     fn resumed(pending: &Pending) -> Self {
         Self {
-            id: pending.attempt.clone(),
             elsewhere_until_ms: pending.lease_until_ms,
+            ..Self::issued(pending)
         }
     }
 

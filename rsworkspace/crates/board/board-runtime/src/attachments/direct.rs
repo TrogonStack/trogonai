@@ -243,6 +243,7 @@ impl Store {
         };
         let proof: [u8; 32] = Sha256::digest(key.as_bytes()).into();
         ensure!(bool::from(ticket.proof.ct_eq(&proof)), DirectUploadError::Missing);
+        // The ticket's expiry is judged once, when a request is admitted.
         ensure!(*stage == UploadStage::Pending, DirectUploadError::AlreadyUploaded);
         ensure!(
             content_type == ticket.attachment.content_type,
