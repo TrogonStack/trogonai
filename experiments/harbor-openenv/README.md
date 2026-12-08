@@ -140,6 +140,12 @@ The smoke asserts:
 - the full capture session ID is absent from the outcome and Harbor's saved
   configuration and result.
 
+## Real-repo bug-fix tasks
+
+`realrepo/tasks` holds sixteen Harbor tasks built from upstream bug fixes in
+sqlglot, networkx, tomlkit, more-itertools and click, each graded by the fix's
+hidden tests. See [realrepo/README.md](realrepo/README.md).
+
 ## Using the normal OpenEnv entry point
 
 The bootstrap registers the seam before delegating to OpenEnv's CLI:

@@ -1,0 +1,19 @@
+schema_version = "1.1"
+
+[task]
+name = "trogonai/realrepo-@TID@"
+description = "Fix @REPO@#@ISSUE@ (upstream PR #@PR@); graded by the fix's hidden tests."
+keywords = ["realrepo", "bug-fix", "python", "@PROJECT@"]
+
+[agent]
+timeout_sec = 2400.0
+
+[verifier]
+timeout_sec = 1200.0
+network_mode = "no-network"
+
+[environment]
+workdir = "/workspace"
+build_timeout_sec = 1200.0
+cpus = 3
+memory_mb = 6144

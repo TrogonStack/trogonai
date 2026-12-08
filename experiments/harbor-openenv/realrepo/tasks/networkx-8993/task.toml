@@ -1,0 +1,19 @@
+schema_version = "1.1"
+
+[task]
+name = "trogonai/realrepo-networkx-8993"
+description = "Fix networkx/networkx#8970 (upstream PR #8993); graded by the fix's hidden tests."
+keywords = ["realrepo", "bug-fix", "python", "networkx"]
+
+[agent]
+timeout_sec = 2400.0
+
+[verifier]
+timeout_sec = 1200.0
+network_mode = "no-network"
+
+[environment]
+workdir = "/workspace"
+build_timeout_sec = 1200.0
+cpus = 3
+memory_mb = 6144

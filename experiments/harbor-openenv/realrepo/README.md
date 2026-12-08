@@ -1,0 +1,77 @@
+# Real-repo bug-fix tasks
+
+Sixteen Harbor tasks built from bug fixes merged upstream between August and
+December 2026 in sqlglot, networkx, tomlkit, more-itertools and click. The
+agent gets the issue text and the tree from just before the fix. A task
+passes only when the tests from the fix's PR pass, graded SWE-bench style.
+
+The suite comes from an earlier benchmark rig that compared the native agent
+with pi and opencode on the same tasks. This directory carries those tasks
+over unchanged, so Harbor runs score the same work.
+
+## Layout
+
+Each `tasks/<project>-<pr>/` directory is a standard Harbor task:
+
+| Path | Contents |
+| --- | --- |
+| `instruction.md` | The issue, as the agent sees it |
+| `environment/Dockerfile` | Debian 13 with Python 3.13, pytest and the test dependencies; `/workspace` is the pre-fix tree as a one-commit repository, so neither the upstream history nor the fix is there |
+| `tests/` | `grade.py`, the hidden test files from the fix (`hidden/`), and `config.json` with the pytest arguments and the recorded test ids |
+| `solution/` | The fix's non-test files as merged, copied in by `solve.sh` for Harbor's `oracle` agent |
+
+`grade.py` copies the hidden tests into the workspace, runs pytest on the
+fix's test files, and writes reward 1 only when every `fail_to_pass` test
+passes and no `pass_to_pass` test breaks. The test ids were recorded by
+running the hidden tests on the base tree with and without the fix.
+`/logs/verifier/grade.json` lists what failed.
+
+The verifier runs with `network_mode = "no-network"`. The agent phase keeps
+the network so the agent can reach its model. Each environment gets 3 CPUs
+and 6 GiB, the tier the noise measurements settled on: at 1 CPU sqlglot
+tasks were killed for memory, and the score did not change above 3.
+
+## Excluded tasks
+
+Two of the original eighteen are left out because their hidden test checks
+a detail the issue never states, and every agent failed them:
+
+- `more-itertools-1383`: the test expects a `deque` back.
+- `networkx-8936`: the test matches an exact error message.
+
+## Running
+
+From `experiments/harbor-openenv`:
+
+```sh
+uv run harbor run -p realrepo/tasks -a oracle -n 4   # every task should score 1
+uv run harbor run -p realrepo/tasks -a nop -n 4      # every task should score 0
+```
+
+To run the native agent, use the adapter as described in the parent README,
+with `-p realrepo/tasks` (or one task directory) instead of the smoke task.
+
+When comparing agents, one attempt per task cannot separate gaps of two
+tasks or fewer: `click-3769`, `sqlglot-9330` and `tomlkit-677` each passed
+about half the time for the same agent. Token use between identical runs
+varied by up to 35%.
+
+## Regenerating
+
+`generate.py` rewrites `tasks/` from the original rig's task directories
+(`meta.json`, `prompt.txt`, `hidden/`, `fix/`) and the shared files in
+`template/`:
+
+```sh
+python realrepo/generate.py <rig tasks dir>
+```
+
+Edit `template/` rather than a task directory. `tests/test_realrepo.py`
+fails when a task's copy of a shared file drifts from the template.
+
+## Upstream code
+
+`tests/hidden/` and `solution/fix/` are verbatim files from the upstream
+projects, under their own licenses: sqlglot (MIT), tomlkit (MIT),
+more-itertools (MIT), networkx (BSD-3-Clause) and click (BSD-3-Clause).
+Each project's license text is in `licenses/`.
