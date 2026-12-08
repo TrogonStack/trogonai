@@ -31,7 +31,8 @@ use super::{MAX_APPROVAL_PROJECTION_BYTES, MAX_DELIVERY_CONTENT_BYTES};
 
 mod constants;
 
-use constants::{RUN_COMMAND_TOOL, TERMINAL_TOOL};
+use constants::TERMINAL_TOOL;
+use trogonai_harness_tooling::RUN_COMMAND_TOOL;
 
 /// What an approval is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -144,6 +144,6 @@ impl ObjectSchema {
 }
 
 /// The name of a tool this crate ships.
-pub(crate) fn shipped_name(name: &str) -> ToolName {
-    ToolName::new(name.to_owned()).expect("a shipped tool name is a tool name")
+pub(crate) const fn shipped_name(name: &'static str) -> ToolName {
+    ToolName::from_static(name)
 }

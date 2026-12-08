@@ -121,10 +121,6 @@ pub const fn host_disposition(outcome: &ParseOutcome) -> HostDisposition {
 }
 
 /// The one tool a reviewer is advertised, as the request advertises it.
-///
-/// # Panics
-///
-/// Panics if the tool's own name is not a name, which is a name written here.
 #[must_use]
 pub fn decision_tool() -> ToolSpec {
     ToolSpec {

@@ -13,7 +13,7 @@ use crate::tool_contracts::ToolExecutionResult;
 use crate::constants::{TIMEOUT_CLEANUP, WRITE_INTO_STRING_CANNOT_FAIL};
 
 fn shell() -> ToolName {
-    const { ToolName::from_static("shell") }
+    const { ToolName::from_static(crate::constants::SHELL_TOOL) }
 }
 
 /// What the model is told about a completed command.

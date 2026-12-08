@@ -173,7 +173,7 @@ fn preparation_failure(error: BoundCaptureError) -> Result<ToolExecutionResult, 
 /// The body names what went wrong and never the path it went wrong at.
 fn path_failure(error: BoundCaptureError) -> ToolExecutionResult {
     let body = ExecutionFailure::new(
-        const { ToolName::from_static("vision") },
+        const { ToolName::from_static(crate::constants::VISION_TOOL_NAME) },
         "Vision could not load an approved image path.",
     )
     .with_detail(Detail::text("error", error.label()))

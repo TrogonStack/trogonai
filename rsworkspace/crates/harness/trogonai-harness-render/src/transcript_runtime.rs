@@ -1826,8 +1826,10 @@ fn apply_provisional_lifecycle(
         );
         return Ok(LifecycleReduction::default());
     }
-    let fallback_name = const { ToolName::from_static("tool") };
-    let detail_name = provisional.tool_name.clone().unwrap_or_else(|| fallback_name.clone());
+    let detail_name = provisional
+        .tool_name
+        .clone()
+        .unwrap_or(const { ToolName::from_static("tool") });
     let entry_id = create_tool_activity(
         store,
         state,
