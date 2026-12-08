@@ -70,3 +70,58 @@ fn pending_edges_prevent_cycles_until_abandoned() {
     .unwrap();
     assert_eq!(graph.row("a").unwrap().thread_position, 8);
 }
+
+#[test]
+fn redelivering_a_pruned_proposal_preserves_the_latest_edges_and_position() {
+    let mut graph = TaskGraph::default();
+    for task in ["a", "b"] {
+        graph = apply(
+            &graph,
+            TaskRegistered {
+                task: task.into(),
+                thread_position: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let old = TaskNeedsProposed {
+        proposal: "old".into(),
+        task: "a".into(),
+        needs: vec!["b".into()],
+        expected_position: 1,
+        ..Default::default()
+    };
+    let old_commit = TaskNeedsCommitted {
+        proposal: "old".into(),
+        thread_position: 2,
+    };
+    let later = TaskNeedsProposed {
+        proposal: "later".into(),
+        needs: vec![],
+        expected_position: 2,
+        ..old.clone()
+    };
+    graph = apply(&graph, old.clone()).unwrap();
+    graph = apply(&graph, old_commit.clone()).unwrap();
+    graph = apply(&graph, later).unwrap();
+    graph = apply(
+        &graph,
+        TaskNeedsCommitted {
+            proposal: "later".into(),
+            thread_position: 3,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        TaskGraphCommand::decide(&graph, &TaskGraphCommand(old.clone().into())),
+        Err(GraphError::AlreadyApplied)
+    ));
+    assert!(matches!(
+        TaskGraphCommand::decide(&graph, &TaskGraphCommand(old_commit.clone().into())),
+        Err(GraphError::AlreadyApplied)
+    ));
+    // A stale pair already present in an older stream must still replay safely.
+    let replay = apply(&apply(&graph, old).unwrap(), old_commit).unwrap();
+    assert_eq!(graph, replay);
+}

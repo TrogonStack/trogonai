@@ -143,8 +143,10 @@ impl Evolve<TaskGraphEvent> for TaskGraph {
             Event::Committed(c) => {
                 let pending = self.take_pending(&c.proposal)?;
                 let row = &mut self.snapshot.tasks[*self.rows.get(&pending.task).ok_or(GraphError::Invalid)?];
-                row.needs = pending.needs;
-                row.thread_position = c.thread_position;
+                if c.thread_position > row.thread_position && c.thread_position > pending.expected_position {
+                    row.needs = pending.needs;
+                    row.thread_position = c.thread_position;
+                }
             }
             Event::Abandoned(a) => {
                 self.take_pending(&a.proposal)?;
@@ -165,6 +167,13 @@ impl Decider for TaskGraphCommand {
         "graph"
     }
     fn decide(state: &TaskGraph, command: &Self) -> Result<Decision<Self>, GraphError> {
+        if let Event::Proposed(proposal) = &command.0
+            && state
+                .row(&proposal.task)
+                .is_some_and(|row| row.thread_position > proposal.expected_position)
+        {
+            return Err(GraphError::AlreadyApplied);
+        }
         let event = TaskGraphEvent {
             event: Some(command.0.clone()),
         };
