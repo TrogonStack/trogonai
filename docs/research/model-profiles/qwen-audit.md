@@ -137,10 +137,15 @@ Every pass-rate gap is one or two runs, and a noise study on this suite put
 one-attempt gaps of two tasks or fewer, and token gaps under 40%, within
 rerun noise. Read with that caveat:
 
-- **Finish review (#1839, #1881).** Turning it off did not save the stronger
-  model anything: same pass count, 18% more input in total, cheaper in only
-  13 of 32 runs. The 28% cost measured on short tasks does not show up here.
-  It stays shared.
+- **Finish review (#1839, #1881).** It sends the answer back only after 50
+  steps, so it fired in just 5 of the 32 `main` runs, and the other 27 pairs
+  ran the same code: the arm totals above are noise for this question. In
+  all 5 runs where it fired, the stronger model only re-ran checks
+  afterwards (3 to 13 more calls each, 35 in all, 3% of the arm's calls) and
+  changed no file. On qwen's long interpreter runs it first fired at
+  steps 198 and 253 and qwen kept fixing until step 396. So on the stronger model it costs a little and buys
+  nothing here; a profile entry that turns it off needs a suite whose runs
+  pass 50 steps more often before the saving is worth measuring.
 - **Offload threshold (#1880).** At 16 KiB the stronger model read 33% more
   input and was cheaper in only 9 of 32 runs, the same direction as qwen's
   16% saving at 6 KiB. On the 9-task bench (3 attempts, 25 runs every arm
