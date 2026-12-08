@@ -259,6 +259,7 @@ impl Store {
                     .rsplit_once('.')
                     .context(InvalidBatchJournalError("invalid batch subject"))?
                     .1;
+                let progress = crate::state_cache::StateCache::default();
                 for (index, item) in plan.items.iter().enumerate().skip(decision.ready) {
                     ensure!(
                         decision.manifest.thread_ids.get(index) == Some(&item.thread_id),
@@ -300,6 +301,7 @@ impl Store {
                             index: index.try_into()?,
                             thread: item.thread_id.clone(),
                         },
+                        &progress,
                     )
                     .await?;
                     #[cfg(all(test, feature = "test-support"))]

@@ -83,14 +83,32 @@ impl EventDecode for AdmissionEvent {
     }
 }
 
-#[derive(Default)]
-struct AdmissionState {
+#[derive(Default, Clone)]
+pub(super) struct AdmissionState {
     current: Option<TaskBatchReservationAttempt>,
     cancelled: BTreeMap<String, TaskBatchReservationAttempt>,
     accepted: Option<TaskBatchManifest>,
     chunks: Vec<Vec<u8>>,
     ready: usize,
     complete: bool,
+}
+
+impl trogon_decider::StateSnapshot for AdmissionState {
+    type Payload = Self;
+}
+
+impl AsRef<Self> for AdmissionState {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+impl trogon_decider_runtime::SnapshotType for AdmissionState {
+    type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
+
+    fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
+        trogon_decider_runtime::SnapshotTypeName::new("board.batch.admission")
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -173,6 +191,8 @@ impl Evolve<AdmissionEvent> for AdmissionState {
                 self.chunks.push(chunk.plan_fragment.clone());
             }
             AdmissionEvent::Ready(ready) => {
+                #[cfg(all(test, feature = "test-support"))]
+                let _ = super::test_hook::READY_EVOLUTIONS.try_with(|count| count.set(count.get() + 1));
                 if self.ready != ready.index as usize
                     || self.accepted.as_ref().and_then(|m| m.thread_ids.get(self.ready)) != Some(&ready.thread)
                 {
@@ -199,6 +219,7 @@ impl Evolve<AdmissionEvent> for AdmissionState {
                 }
                 self.accepted = Some(manifest.clone());
                 self.current = None;
+                self.chunks.clear();
             }
         }
         Ok(self)
@@ -366,11 +387,24 @@ impl Store {
                 );
             }
         }
-        self.record_batch_event(board, subject, AdmissionEvent::Accepted(manifest), None, Some(actor))
-            .await
+        self.record_batch_event(
+            board,
+            subject,
+            AdmissionEvent::Accepted(manifest),
+            None,
+            Some(actor),
+            &Default::default(),
+        )
+        .await
     }
-    pub(super) async fn ready_batch_thread(&self, board: &str, subject: &str, ready: BatchThreadReady) -> Result<()> {
-        self.record_batch_attempt(board, subject, AdmissionEvent::Ready(ready), None)
+    pub(super) async fn ready_batch_thread(
+        &self,
+        board: &str,
+        subject: &str,
+        ready: BatchThreadReady,
+        progress: &crate::state_cache::StateCache<AdmissionState>,
+    ) -> Result<()> {
+        self.record_batch_event(board, subject, AdmissionEvent::Ready(ready), None, None, progress)
             .await
     }
     pub(super) async fn complete_batch_manifest(
@@ -389,7 +423,8 @@ impl Store {
         event: AdmissionEvent,
         cancellation: Option<Cancellation>,
     ) -> Result<()> {
-        self.record_batch_event(board, subject, event, cancellation, None).await
+        self.record_batch_event(board, subject, event, cancellation, None, &Default::default())
+            .await
     }
     async fn record_batch_event(
         &self,
@@ -398,6 +433,7 @@ impl Store {
         event: AdmissionEvent,
         cancellation: Option<Cancellation>,
         actor: Option<&str>,
+        progress: &crate::state_cache::StateCache<AdmissionState>,
     ) -> Result<()> {
         let key = subject.rsplit_once('.').context("invalid task batch subject")?.1;
         let adapter = self.aggregate(board, Family::TaskBatch)?;
@@ -412,12 +448,23 @@ impl Store {
             cancellation,
         };
         match CommandExecution::new(&adapter, &command)
+            .with_snapshot(trogon_decider_runtime::Snapshots::new(
+                progress,
+                trogon_decider_runtime::NoSnapshot,
+            ))
+            .with_task_runtime(trogon_decider_runtime::TokioSnapshotTaskScheduler)
             .with_headers(headers)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(BatchAdmissionError::AlreadyRecorded)) => Ok(()),
+            Ok(result) => {
+                if matches!(command.event, AdmissionEvent::Ready(_)) {
+                    progress.put(key, result.stream_position.as_u64(), std::sync::Arc::new(result.state));
+                }
+                Ok(())
+            }
+            Err(CommandError::Decide(BatchAdmissionError::AlreadyRecorded)) => Ok(()),
             Err(CommandError::Decide(error)) => Err(error.into()),
             Err(error) => Err(error.into()),
         }

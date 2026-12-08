@@ -1070,3 +1070,25 @@ async fn attached_batch_task_observes_already_processed_completion() -> Result<(
     assert!(state.task().context("attached task")?.completed_needs().contains(&need));
     Ok(())
 }
+
+#[tokio::test]
+async fn materialization_folds_ready_events_linearly() -> Result<()> {
+    use super::super::test_hook::READY_EVOLUTIONS;
+    let (_server, store, caller) = start().await?;
+    let mut input = batch(None, "progress")?;
+    input.tasks.clear();
+    for i in 0..12 {
+        let mut task = batch(None, "progress")?.tasks.pop().context("work item")?;
+        task.key = Some(format!("work-{i}"));
+        input.tasks.push(task);
+    }
+    let subject = store.accept_vercel_batch(BOARD, &caller, input).await?;
+    let count = READY_EVOLUTIONS
+        .scope(std::cell::Cell::new(0), async {
+            store.finish_batch(BOARD, &subject).await?;
+            anyhow::Ok(READY_EVOLUTIONS.with(std::cell::Cell::get))
+        })
+        .await?;
+    assert!(count <= 24, "folded {count} readiness events for 12 items");
+    Ok(())
+}

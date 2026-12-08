@@ -54,6 +54,7 @@ pub mod schema;
 pub mod slack_delivery;
 pub mod slack_inbound;
 mod snapshot;
+mod state_cache;
 pub mod tasks;
 pub mod tenant_definitions;
 #[cfg(feature = "test-support")]

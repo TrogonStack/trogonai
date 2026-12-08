@@ -1,25 +1,24 @@
-//! In-memory folded pull watcher journal states, used as decider snapshots.
+//! In-memory folded journal states, used as decider snapshots.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use board_domain::pull_watcher::PullWatcherState;
 use trogon_decider_runtime::{
     ReadSnapshotRequest, ReadSnapshotResponse, Snapshot, SnapshotRead, SnapshotWrite, StreamPosition,
     WriteSnapshotRequest, WriteSnapshotResponse,
 };
 
 /// A folded state and the stream revision it was folded through.
-type CachedState = (u64, Arc<PullWatcherState>);
+type CachedState<T> = (u64, Arc<T>);
 
 /// Folded journal states kept in memory, keyed by subject.
 #[derive(Clone, Default)]
-pub(super) struct StateCache {
-    states: Arc<Mutex<BTreeMap<String, CachedState>>>,
+pub(crate) struct StateCache<T> {
+    states: Arc<Mutex<BTreeMap<String, CachedState<T>>>>,
 }
 
-impl StateCache {
-    pub(super) fn get(&self, subject: &str) -> Option<CachedState> {
+impl<T> StateCache<T> {
+    pub(super) fn get(&self, subject: &str) -> Option<CachedState<T>> {
         self.states
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -27,7 +26,7 @@ impl StateCache {
             .cloned()
     }
 
-    pub(super) fn put(&self, subject: &str, revision: u64, state: Arc<PullWatcherState>) {
+    pub(super) fn put(&self, subject: &str, revision: u64, state: Arc<T>) {
         let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
         if states.get(subject).is_none_or(|(current, _)| *current <= revision) {
             states.insert(subject.to_owned(), (revision, state));
@@ -35,13 +34,13 @@ impl StateCache {
     }
 }
 
-impl SnapshotRead<PullWatcherState, str> for StateCache {
+impl<T: Clone + Send + Sync> SnapshotRead<T, str> for StateCache<T> {
     type Error = std::convert::Infallible;
 
     async fn read_snapshot(
         &self,
         request: ReadSnapshotRequest<'_, str>,
-    ) -> Result<ReadSnapshotResponse<PullWatcherState>, Self::Error> {
+    ) -> Result<ReadSnapshotResponse<T>, Self::Error> {
         let snapshot = self.get(request.snapshot_id).and_then(|(revision, state)| {
             StreamPosition::try_new(revision)
                 .ok()
@@ -51,12 +50,12 @@ impl SnapshotRead<PullWatcherState, str> for StateCache {
     }
 }
 
-impl SnapshotWrite<PullWatcherState, str> for StateCache {
+impl<T: Clone + Send + Sync> SnapshotWrite<T, str> for StateCache<T> {
     type Error = std::convert::Infallible;
 
     async fn write_snapshot(
         &self,
-        request: WriteSnapshotRequest<'_, PullWatcherState, str>,
+        request: WriteSnapshotRequest<'_, T, str>,
     ) -> Result<WriteSnapshotResponse, Self::Error> {
         self.put(
             request.snapshot_id,
