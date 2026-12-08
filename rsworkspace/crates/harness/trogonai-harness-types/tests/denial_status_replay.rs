@@ -1,5 +1,7 @@
 //! Persisted denial is explicit provenance, never a reinterpretation of old failure.
 
+#![allow(clippy::unwrap_used)]
+
 use trogonai_harness_types::result::ToolDeferral;
 use trogonai_harness_types::{PersistedToolResult, PersistedToolStatus, ToolCallId, ToolName, ToolStatus};
 

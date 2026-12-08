@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What admission learns about a call from the registry alone.
 
 use std::sync::Arc;

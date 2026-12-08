@@ -8,6 +8,8 @@
 
 pub mod snapshot;
 
+pub use crate::constants::UNKNOWN_DATE;
+use crate::constants::{MAX_MODEL_BYTES, MAX_MODELS, MONTH_NAMES};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt;
@@ -15,10 +17,6 @@ use std::time::Duration;
 
 use trogonai_harness_types::time::{CivilDate, UnixMillis};
 use trogonai_harness_types::{GenerationCost, GenerationRecord, ModelId};
-
-mod constants;
-pub use constants::UNKNOWN_DATE;
-use constants::{MAX_MODEL_BYTES, MAX_MODELS, MONTH_NAMES};
 
 /// How far back a report looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -120,6 +118,27 @@ pub enum Completeness {
     Legacy,
 }
 
+impl Completeness {
+    /// The name this goes by on disk and in JSON.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Pending => "pending",
+            Self::Incomplete => "incomplete",
+            Self::Legacy => "legacy",
+        }
+    }
+
+    /// Reads a name back off disk.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Complete, Self::Pending, Self::Incomplete, Self::Legacy]
+            .into_iter()
+            .find(|completeness| completeness.label() == text)
+    }
+}
+
 /// How much of the window the runtime was watching at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Coverage {
@@ -131,6 +150,18 @@ pub enum Coverage {
     Full,
 }
 
+impl Coverage {
+    /// How much of the window the runtime was watching, as a script reads it.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NotStarted => "not_started",
+            Self::Partial => "partial",
+            Self::Full => "full",
+        }
+    }
+}
+
 /// Why a window stopped being fully accountable, and when.
 ///
 /// Only the two answers that say something went wrong.
@@ -140,6 +171,25 @@ pub enum IncidentKind {
     Pending,
     /// Billing may have happened with no recoverable record.
     Incomplete,
+}
+
+impl IncidentKind {
+    /// The name this goes by on disk.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Incomplete => "incomplete",
+        }
+    }
+
+    /// Reads a name back off disk.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Pending, Self::Incomplete]
+            .into_iter()
+            .find(|kind| kind.label() == text)
+    }
 }
 
 /// One moment at which a window lost its account of itself.
@@ -311,6 +361,23 @@ impl UsageTokens {
         Self::new(self.input, self.output, self.cache_read, self.cache_write, reasoning)
     }
 
+    /// Nothing was spent, by a source that counts reasoning.
+    pub(crate) const COUNTED_ZERO: Self = Self {
+        reasoning: Some(0),
+        ..Self::ZERO
+    };
+
+    /// Whether two sums agree on everything but the reasoning count.
+    pub(crate) fn same_apart_from_reasoning(self, other: Self) -> bool {
+        Self {
+            reasoning: None,
+            ..self
+        } == Self {
+            reasoning: None,
+            ..other
+        }
+    }
+
     /// Read and written together, which fits by construction.
     #[must_use]
     pub const fn total(&self) -> u64 {
@@ -442,8 +509,13 @@ pub enum BuildError {
 /// because [`ModelId`] is any non-empty string and a report puts this one on a terminal.
 #[must_use]
 pub fn is_reportable_model(model: &ModelId) -> bool {
-    let raw = model.as_str();
-    !raw.is_empty() && raw.len() <= MAX_MODEL_BYTES && raw.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+    is_bounded_label(model.as_str(), MAX_MODEL_BYTES)
+}
+
+/// Non-empty printable ASCII with no spaces, no longer than `max`: what may go on a terminal
+/// unescaped and cannot be read as two words.
+pub(crate) fn is_bounded_label(raw: &str, max: usize) -> bool {
+    !raw.is_empty() && raw.len() <= max && raw.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// Whether a generation is one a report can account for.
@@ -617,17 +689,15 @@ pub fn build_rolling_snapshot(
         }
 
         totals.add(fact)?;
-        let index = match model_indexes.get(fact.model.as_str()) {
-            Some(index) => *index,
-            None => {
-                if model_rows.len() == MAX_MODELS {
-                    return Err(BuildError::UsageCapacityExceeded);
-                }
-                model_rows.push((&fact.model, Accumulator::new()));
-                let index = model_rows.len() - 1;
-                model_indexes.insert(fact.model.as_str(), index);
-                index
+        let index = if let Some(index) = model_indexes.get(fact.model.as_str()) {
+            *index
+        } else {
+            if model_rows.len() == MAX_MODELS {
+                return Err(BuildError::UsageCapacityExceeded);
             }
+            model_rows.push((&fact.model, Accumulator::new()));
+            model_indexes.insert(fact.model.as_str(), model_rows.len() - 1);
+            model_rows.len() - 1
         };
         model_rows[index].1.add(fact)?;
     }

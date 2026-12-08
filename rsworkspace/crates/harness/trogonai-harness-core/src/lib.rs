@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Application composition for trogonai.
 //!
 //! Lower crates implement agent turns, tools, permissions, sessions, and

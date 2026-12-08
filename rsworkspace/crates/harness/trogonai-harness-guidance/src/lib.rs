@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Checks that what instruction and skill files say still matches the workspace.
 //!
 //! An `AGENTS.md` is written once and then read on every turn by a model that

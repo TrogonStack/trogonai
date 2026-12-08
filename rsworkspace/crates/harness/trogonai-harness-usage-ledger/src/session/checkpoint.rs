@@ -14,19 +14,18 @@
 //! then the only bridge across a crash, and counting the cost would take it
 //! away.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use trogonai_harness_host::{Tracer, trace_log};
 use trogonai_harness_types::{GenerationId, GenerationRecord};
 
+use super::TRACE_SCOPE;
 use crate::report::is_reportable;
-use crate::session::ledger::{DeliveryOutcome, LedgerAccess, LedgerError};
+use crate::session::ledger::{DeliveryOutcome, Ledger, LedgerError};
 use crate::session::publication::{PublicationResult, Publisher};
 use crate::session::usage::{GatewayOrigin, Sequence, Snapshot, TeamName};
-
-mod constants;
-use constants::TRACE_SCOPE;
 
 /// Why a session's account was not written down.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -75,7 +74,7 @@ pub enum DurableError {
 
 /// A ledger that writes itself down as it changes.
 pub struct DurableLedger<'a> {
-    ledger: &'a dyn LedgerAccess,
+    ledger: &'a RefCell<Ledger>,
     checkpoints: &'a dyn CheckpointWriter,
     publisher: Option<&'a Publisher<'a>>,
     tracer: Tracer,
@@ -84,7 +83,7 @@ pub struct DurableLedger<'a> {
 impl<'a> DurableLedger<'a> {
     /// Builds a ledger that checkpoints itself through `checkpoints`.
     #[must_use]
-    pub fn new(ledger: &'a dyn LedgerAccess, checkpoints: &'a dyn CheckpointWriter) -> Self {
+    pub fn new(ledger: &'a RefCell<Ledger>, checkpoints: &'a dyn CheckpointWriter) -> Self {
         Self {
             ledger,
             checkpoints,
@@ -107,11 +106,6 @@ impl<'a> DurableLedger<'a> {
         self
     }
 
-    /// Writes the account down, and says whether it got there.
-    pub async fn persist_checkpoint(&self) -> bool {
-        self.persist_best_effort().await
-    }
-
     /// Takes an invocation number that survives a crash.
     ///
     /// The number is given back if the checkpoint cannot be written, because a
@@ -123,10 +117,10 @@ impl<'a> DurableLedger<'a> {
     /// [`DurableError::Ledger`] when there is no number to give out, and
     /// [`DurableError::Checkpoint`] when the reservation could not be recorded.
     pub async fn reserve_invocation(&self) -> Result<Sequence, DurableError> {
-        let sequence = self.ledger.ledger().reserve_invocation()?;
+        let sequence = self.ledger.borrow_mut().reserve_invocation()?;
         if let Err(error) = self.persist_required().await {
             self.ledger
-                .ledger()
+                .borrow_mut()
                 .finish_invocation(sequence, Duration::ZERO, DeliveryOutcome::Unbilled);
             return Err(error.into());
         }
@@ -135,8 +129,8 @@ impl<'a> DurableLedger<'a> {
 
     /// Hands an invocation number back and writes down what became of it.
     pub async fn finish_invocation(&self, sequence: Sequence, duration: Duration, outcome: DeliveryOutcome) {
-        self.ledger.ledger().finish_invocation(sequence, duration, outcome);
-        self.persist_best_effort().await;
+        self.ledger.borrow_mut().finish_invocation(sequence, duration, outcome);
+        self.persist_checkpoint().await;
         self.flush().await;
     }
 
@@ -156,14 +150,14 @@ impl<'a> DurableLedger<'a> {
         team: Option<&TeamName>,
     ) {
         let observed = {
-            let mut ledger = self.ledger.ledger();
+            let mut ledger = self.ledger.borrow_mut();
             let observed = ledger.finish_observed_invocation(sequence, duration, outcome, id, origin, team);
             if observed.is_err() {
                 ledger.mark_billing_incomplete();
             }
             observed
         };
-        self.persist_best_effort().await;
+        self.persist_checkpoint().await;
         if let Err(error) = observed {
             trace_log!(
                 self.tracer,
@@ -202,38 +196,32 @@ impl<'a> DurableLedger<'a> {
         };
 
         if !published {
-            let staged = self.ledger.ledger().stage_publication_backlog(record);
-            if let Err(error) = staged {
-                self.flush().await;
-                return Err(error.into());
-            }
-            if !self.persist_best_effort().await {
-                self.flush().await;
-                return Err(DurableError::RecoveryUnavailable);
-            }
+            let staged = self.ledger.borrow_mut().stage_publication_backlog(record);
+            let kept = match staged {
+                Err(error) => Err(error.into()),
+                Ok(()) if self.persist_checkpoint().await => Ok(()),
+                Ok(()) => Err(DurableError::RecoveryUnavailable),
+            };
             self.flush().await;
-            return Ok(());
+            return kept;
         }
 
-        let settled = self.ledger.ledger().settle_published_generation(record);
+        let settled = self.ledger.borrow_mut().settle_published_generation(record);
         if let Err(error) = settled {
             self.flush().await;
             return Err(error.into());
         }
-        self.persist_best_effort().await;
+        self.persist_checkpoint().await;
         Ok(())
     }
 
-    /// Writes the account down, and stops claiming a whole one if it cannot.
-    async fn persist_best_effort(&self) -> bool {
-        let snapshot = self.ledger.ledger().snapshot();
-        match self.checkpoints.persist(&snapshot).await {
-            Ok(()) => {
-                self.ledger.ledger().mark_clean(&snapshot);
-                true
-            }
+    /// Writes the account down, says whether it got there, and stops claiming a whole one if it
+    /// did not.
+    pub async fn persist_checkpoint(&self) -> bool {
+        match self.persist_required().await {
+            Ok(()) => true,
             Err(error) => {
-                self.ledger.ledger().mark_billing_incomplete();
+                self.ledger.borrow_mut().mark_billing_incomplete();
                 trace_log!(
                     self.tracer,
                     TRACE_SCOPE,
@@ -246,9 +234,9 @@ impl<'a> DurableLedger<'a> {
 
     /// Writes the account down, and reports a failure rather than absorbing it.
     async fn persist_required(&self) -> Result<(), CheckpointError> {
-        let snapshot = self.ledger.ledger().snapshot();
+        let snapshot = self.ledger.borrow_mut().snapshot();
         self.checkpoints.persist(&snapshot).await?;
-        self.ledger.ledger().mark_clean(&snapshot);
+        self.ledger.borrow_mut().mark_clean(&snapshot);
         Ok(())
     }
 

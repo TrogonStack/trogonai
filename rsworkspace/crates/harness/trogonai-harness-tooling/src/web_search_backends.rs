@@ -48,7 +48,13 @@ pub fn parallel_search() -> SearchBackendId {
 /// The backends the runtime tries, in the order it tries them.
 #[must_use]
 pub fn default_backend_order() -> Vec<SearchBackendId> {
-    vec![exa_search(), parallel_search()]
+    vec![default_backend(), parallel_search()]
+}
+
+/// The backend the runtime tries first.
+#[must_use]
+pub fn default_backend() -> SearchBackendId {
+    exa_search()
 }
 
 /// What each backend says it can do.
@@ -142,10 +148,7 @@ pub fn selected_backend(raw: Option<&str>) -> Result<SearchBackendId, UnknownSea
     {
         return Ok(first);
     }
-    Ok(default_backend_order()
-        .into_iter()
-        .next()
-        .expect("trogonai-agent offers at least one search backend"))
+    Ok(default_backend())
 }
 
 /// What the gateway calls the tool that runs this backend's search.
@@ -209,6 +212,10 @@ pub fn provider_tools_json(input: &ProviderToolInput) -> Result<String, Provider
 ///
 /// Returns [`ConflictingDomainFiltersError`] when both filters are set, and
 /// [`UnknownSearchBackendError`] for a backend the runtime does not offer.
+#[expect(
+    clippy::expect_used,
+    reason = "a provider tool of strings and numbers always serializes"
+)]
 pub fn provider_tools(input: &ProviderToolInput) -> Result<Vec<Value>, ProviderToolError> {
     if !input.allowed_domains.is_empty() && !input.blocked_domains.is_empty() {
         return Err(ProviderToolError::Conflicting(ConflictingDomainFiltersError));

@@ -372,10 +372,6 @@ async fn built_core_runs_under_the_definition_parts_its_host_serves() -> anyhow:
         "# House rules\n\n- Never touch main.\n",
     )?;
     std::fs::write(definitions.path().join("turn-guidance.md"), "Answer in one sentence.\n")?;
-    let backend = Arc::new(ScenarioBackend::new());
-    let input = QueuedInput::default();
-    let control = input.control();
-    let output = MemoryOutputPipe::new(512 * 1024);
     let workspace = core::trogonstack::trogonai::workspace::WorkspaceInfo {
         root: "/workspace".to_owned(),
         cwd: "/workspace".to_owned(),
@@ -384,15 +380,61 @@ async fn built_core_runs_under_the_definition_parts_its_host_serves() -> anyhow:
         ephemeral: true,
         permission: core::trogonstack::trogonai::workspace::CommandPermission::Prompt,
     };
+
+    let (system_prompt, request) = first_request_under(
+        &path,
+        NativeCapabilityOptions::default().with_workspace_info(workspace),
+        Some(definitions.path()),
+    )
+    .await?;
+
+    assert!(system_prompt.starts_with("# Identity and context"), "{system_prompt}");
+    assert!(
+        system_prompt.contains("# House rules\n\n- Never touch main."),
+        "{system_prompt}"
+    );
+    assert!(!system_prompt.contains("# Safety"), "{system_prompt}");
+    assert!(request.contains("Answer in one sentence."));
+    Ok(())
+}
+
+/// The core composed with the shipped definition runs the shipped prompt
+/// although its host serves no definition: the prompt comes from inside the
+/// composed component, not from the host.
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core-builtin.wasm")]
+#[tokio::test]
+async fn core_composed_with_the_shipped_definition_runs_it_with_no_host_source() -> anyhow::Result<()> {
+    let path = required_component("trogonai-core-builtin.wasm").expect("component required");
+
+    let (system_prompt, request) = first_request_under(&path, NativeCapabilityOptions::default(), None).await?;
+
+    let shipped = trogonai_harness_agent::builtin_prompt::AgentDefinition::builtin();
+    assert_eq!(system_prompt, shipped.system_prompt());
+    assert!(request.contains(shipped.policy().turn_guidance()));
+    Ok(())
+}
+
+/// Runs one prompt through the core at `path`, its host serving the
+/// definition in `definitions` if any, and returns the system prompt and the
+/// text of the first model request.
+async fn first_request_under(
+    path: &Path,
+    capabilities: NativeCapabilityOptions,
+    definitions: Option<&Path>,
+) -> anyhow::Result<(String, String)> {
+    let backend = Arc::new(ScenarioBackend::new());
+    let input = QueuedInput::default();
+    let control = input.control();
+    let output = MemoryOutputPipe::new(512 * 1024);
     let run = run_core_queued_with_capabilities(
-        PreparedCoreComponent::from_file(&path)?,
+        PreparedCoreComponent::from_file(path)?,
         HostStores::in_memory(),
         StoreScope::isolated(WorkspaceRoot::new("/workspace").expect("workspace")),
         provider_service(backend.clone()),
         CoreRunOptions {
-            capabilities: NativeCapabilityOptions::default().with_workspace_info(workspace),
+            capabilities,
             max_steps: "1",
-            definitions: Some(definitions.path()),
+            definitions,
         },
         input,
         output.clone(),
@@ -410,14 +452,7 @@ async fn built_core_runs_under_the_definition_parts_its_host_serves() -> anyhow:
     let Some(ProviderMessage::System { content: system_prompt }) = requests[0].messages.first() else {
         panic!("the request opens with no system prompt: {:?}", requests[0].messages);
     };
-    assert!(system_prompt.starts_with("# Identity and context"), "{system_prompt}");
-    assert!(
-        system_prompt.contains("# House rules\n\n- Never touch main."),
-        "{system_prompt}"
-    );
-    assert!(!system_prompt.contains("# Safety"), "{system_prompt}");
-    assert!(request_text(&requests[0]).contains("Answer in one sentence."));
-    Ok(())
+    Ok((system_prompt.clone(), request_text(&requests[0])))
 }
 
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-core.wasm")]

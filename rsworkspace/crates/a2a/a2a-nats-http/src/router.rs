@@ -7,11 +7,13 @@ use axum::http::Uri;
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::Response;
 use axum::routing::{get, post};
+use tower::Layer;
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 use trogon_nats::RequestClient;
 use trogon_nats::jetstream::{JetStreamCreateConsumer, JetStreamGetStream, JsAck, JsMessageOf, JsMessageRef};
 
+use crate::constants::{AGENT_CARD_PATH, JSONRPC_PATH};
 use crate::headers::{SpecNegotiationConfig, negotiate};
 use crate::{handlers, rest};
 
@@ -42,25 +44,29 @@ where
 {
     let state = Arc::new(client);
 
-    Router::new()
-        .route("/", post(handlers::handle_jsonrpc::<N, J>))
-        .route("/.well-known/agent-card.json", get(handlers::agent_card::<N, J>))
+    let routes = Router::new()
+        .route(JSONRPC_PATH, post(handlers::handle_jsonrpc::<N, J>))
+        .route(AGENT_CARD_PATH, get(handlers::agent_card::<N, J>))
         .merge(rest::router::<N, J>())
         .with_state(state)
-        .layer(from_fn_with_state(negotiation, negotiate))
-        .layer(from_fn(rewrite_a2a_custom_method))
+        .route_layer(from_fn_with_state(negotiation, negotiate));
+
+    // `Router::layer` middleware runs after routing, so the `:cancel` /
+    // `:subscribe` rewrite wraps the routes instead, to act before them.
+    Router::new()
+        .fallback_service(from_fn(rewrite_a2a_custom_method).layer(routes))
         .layer(TraceLayer::new_for_http())
         .layer(CompressionLayer::new())
 }
 
 async fn rewrite_a2a_custom_method(mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    let rewritten = if let Some(rest) = path.strip_prefix("/v1/tasks/")
+    let rewritten = if let Some(rest) = path.strip_prefix("/tasks/")
         && let Some((id, action)) = rest.split_once(':')
         && (action == "cancel" || action == "subscribe")
         && !id.contains('/')
     {
-        Some(format!("/v1/tasks/{id}/{action}"))
+        Some(format!("/tasks/{id}/{action}"))
     } else {
         None
     };

@@ -75,6 +75,7 @@ pub mod loop_state;
 pub mod model_cache_runtime;
 pub mod model_catalog_metrics;
 pub mod network_record;
+pub mod notes_review;
 pub mod observation;
 pub mod parallel_execution;
 pub mod permission_ladder;
@@ -187,7 +188,7 @@ pub use lifecycle::{
 pub use loop_::{Agent, AgentError, AgentEvent, TurnLimit, TurnReport};
 pub use recovery::{
     AttemptState, ContinuationProbe, ContinuationProbeOutcome, Decision, Delivery, Evidence, FailureCause,
-    MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, OutputEvidence, PAUSE_RETRY_AFTER, RATE_LIMIT_WAIT_WINDOW, RequiredAction,
+    MAX_PROVIDER_ATTEMPTS, MAX_RATE_LIMIT_RETRIES, MAX_RETRY_AFTER, OutputEvidence, PAUSE_RETRY_AFTER, RequiredAction,
     RetryPacing, Strategy, ToolEvidence, decide, exact_continuation_overlap, probe_continuation_extension, retry_delay,
     should_disable_fast_route,
 };

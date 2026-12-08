@@ -13,7 +13,6 @@ async-trait = { workspace = true }
 futures-util = { workspace = true, features = ["std"] }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-host = { workspace = true }
-trogonai-harness-session = { workspace = true }
 trogonai-harness-text = { workspace = true }
 trogonai-harness-types = { workspace = true }
 trogonai-harness-usage = { workspace = true }

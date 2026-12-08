@@ -202,8 +202,6 @@ pub struct Config<'call> {
     pub tools: ToolWorld<'call>,
     /// What the model is told it is.
     pub system_prompt: String,
-    /// What this particular model is told on top of that, when anything is.
-    pub model_prompt_overlay: Option<String>,
     /// The skills the model is told about.
     pub skills_prompt_section: String,
     /// The skills the model was told to use by name.

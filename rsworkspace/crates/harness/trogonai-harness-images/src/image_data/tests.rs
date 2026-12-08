@@ -32,3 +32,11 @@ fn a_header_shorter_than_the_magic_it_would_match_is_not_that_format() {
     assert_eq!(detect_media_type_from_bytes(b"\x89PNG"), None);
     assert_eq!(detect_media_type_from_bytes(b"RIFFQ7m2"), None);
 }
+
+#[test]
+fn the_conservative_request_image_count_is_what_one_result_may_carry() {
+    assert_eq!(
+        trogonai_harness_types::ProviderImageLimits::conservative_fallback().max_images_per_request,
+        MAX_TOOL_IMAGES
+    );
+}

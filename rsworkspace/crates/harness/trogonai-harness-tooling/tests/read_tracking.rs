@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What the session remembers about the files a call read.
 
 use std::sync::{Arc, Mutex};

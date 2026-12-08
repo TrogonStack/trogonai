@@ -875,6 +875,7 @@ fn default_state_for_test() -> StartupState {
         subagent_worktrees: true,
         project_notes: false,
         session_history: false,
+        notes_review: false,
         max_tool_result_bytes: OutputLimit::DEFAULT,
         context_limits: Limits::default(),
         context_enabled: true,

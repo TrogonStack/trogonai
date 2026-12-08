@@ -177,6 +177,7 @@ fn persisted(id: &str, output: String, status: PersistedToolStatus) -> Persisted
 
 fn turn(step: ToolExecutionStep) -> HistoryTurn {
     HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("do the thing"),
         assistant: "done".to_owned(),
         execution: ExecutionMemory {

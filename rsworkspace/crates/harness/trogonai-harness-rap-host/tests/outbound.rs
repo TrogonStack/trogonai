@@ -1,5 +1,7 @@
 //! Original wire conformance against a controlled service behind host HTTP.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

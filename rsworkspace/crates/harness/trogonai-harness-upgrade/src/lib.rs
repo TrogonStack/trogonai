@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Which build the runtime would install next.
 //!
 //! Fetching the manifest and installing the build are here too, and every part

@@ -228,6 +228,7 @@ impl RecoveryCheckpoint {
     pub fn interrupted_turn(&self) -> HistoryTurn {
         let assistant = self.assistant_source.as_str().filter(|text| !text.is_empty());
         HistoryTurn::from(InterruptedHistoryTurn {
+            definition: None,
             user: self.user.clone(),
             assistant: assistant.map(str::to_owned),
             tool_call: None,
@@ -258,6 +259,7 @@ impl RecoveryCheckpoint {
         let mut execution = self.execution.clone();
         crate::turn::answer_interrupted_calls(&mut execution);
         HistoryTurn::from(InterruptedHistoryTurn {
+            definition: None,
             user: self.user.clone(),
             assistant: None,
             tool_call: None,

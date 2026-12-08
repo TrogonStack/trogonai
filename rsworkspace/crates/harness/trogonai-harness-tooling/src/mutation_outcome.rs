@@ -42,6 +42,10 @@ fn admitted<'c>(authorization: FileExecutionAuthorization<'c>) -> PermissionOutc
 }
 
 /// What is left to decide about a change the rules did not settle.
+#[expect(
+    clippy::expect_used,
+    reason = "a change a reviewer may be asked about is prepared or retained"
+)]
 pub async fn settle_file_mutation<'c>(
     preflight: FileMutationPreflight<'c>,
     admission: &ResolvedAdmission<'_>,

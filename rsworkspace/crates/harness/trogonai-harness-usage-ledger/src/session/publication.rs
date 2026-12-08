@@ -13,15 +13,15 @@
 //! and the ledger dirty; a fact the totals then refuse is an incident, and the
 //! session stops claiming a total it cannot stand behind.
 
+use std::cell::RefCell;
+
 use async_trait::async_trait;
 use trogonai_harness_host::{Tracer, trace_log};
 use trogonai_harness_types::GenerationRecord;
 
+use super::TRACE_SCOPE;
 use crate::report::{Incident, PendingMarker, ProfileEvent, is_reportable};
-use crate::session::ledger::{LedgerAccess, LedgerError};
-
-mod constants;
-use constants::TRACE_SCOPE;
+use crate::session::ledger::{Ledger, LedgerError};
 
 /// Why the profile ledger did not take an event.
 ///
@@ -102,7 +102,7 @@ pub struct FlushOutcome {
 
 /// Hands a session's spending to the local profile.
 pub struct Publisher<'a> {
-    ledger: &'a dyn LedgerAccess,
+    ledger: &'a RefCell<Ledger>,
     sink: &'a dyn ProfilePublisher,
     tracer: Tracer,
 }
@@ -110,7 +110,7 @@ pub struct Publisher<'a> {
 impl<'a> Publisher<'a> {
     /// Builds a publisher that offers `ledger`'s facts to `sink`.
     #[must_use]
-    pub fn new(ledger: &'a dyn LedgerAccess, sink: &'a dyn ProfilePublisher) -> Self {
+    pub fn new(ledger: &'a RefCell<Ledger>, sink: &'a dyn ProfilePublisher) -> Self {
         Self {
             ledger,
             sink,
@@ -164,7 +164,7 @@ impl<'a> Publisher<'a> {
         let durable = self.publish_fact(record).await == PublicationResult::Durable;
 
         if !durable {
-            let staged = self.ledger.ledger().stage_publication_backlog(record);
+            let staged = self.ledger.borrow_mut().stage_publication_backlog(record);
             if let Err(error) = staged {
                 self.flush().await;
                 return Err(error);
@@ -172,7 +172,7 @@ impl<'a> Publisher<'a> {
         }
 
         let settled = {
-            let mut ledger = self.ledger.ledger();
+            let mut ledger = self.ledger.borrow_mut();
             if durable {
                 ledger.settle_published_generation(record)
             } else {
@@ -199,7 +199,7 @@ impl<'a> Publisher<'a> {
     /// does end a fact's life is the session's own totals refusing it after the
     /// profile took it: the cost is then lost, and the ledger says so.
     pub async fn flush(&self) -> FlushOutcome {
-        let batch = self.ledger.ledger().snapshot_profile_publications();
+        let batch = self.ledger.borrow_mut().snapshot_profile_publications();
 
         for marker in &batch.pending {
             if let Err(error) = self.sink.publish(&ProfileEvent::Pending(marker.clone())).await {
@@ -223,7 +223,7 @@ impl<'a> Publisher<'a> {
                 );
                 continue;
             }
-            self.ledger.ledger().remove_incident(*incident);
+            self.ledger.borrow_mut().remove_incident(*incident);
             published_any = true;
         }
 
@@ -237,7 +237,7 @@ impl<'a> Publisher<'a> {
                 );
                 continue;
             }
-            let mut ledger = self.ledger.ledger();
+            let mut ledger = self.ledger.borrow_mut();
             if let Err(error) = ledger.settle_published_generation(fact) {
                 ledger.abandon_publication(fact);
                 trace_log!(
@@ -263,7 +263,7 @@ impl<'a> Publisher<'a> {
     /// leave unsaid either.
     pub async fn flush_before_shutdown(&self) -> FlushOutcome {
         let outcome = self.flush().await;
-        let left_behind = self.ledger.ledger().publication_backlog().len();
+        let left_behind = self.ledger.borrow().publication_backlog().len();
         if left_behind > 0 {
             trace_log!(
                 self.tracer,
