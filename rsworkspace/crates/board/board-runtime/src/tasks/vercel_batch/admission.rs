@@ -60,7 +60,7 @@ impl EventEncode for AdmissionEvent {
     }
 }
 #[derive(Debug, thiserror::Error)]
-enum BatchDecodeError {
+pub(super) enum BatchDecodeError {
     #[error(transparent)]
     Attempt(#[from] buffa::DecodeError),
     #[error(transparent)]

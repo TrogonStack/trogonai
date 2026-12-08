@@ -68,8 +68,7 @@ fn is_permanent_batch_failure(error: &anyhow::Error) -> bool {
     error.is::<InvalidBatchJournalError>()
         || error.chain().any(|cause| {
             cause.is::<InvalidBatchJournalError>()
-                || cause.is::<buffa::DecodeError>()
-                || cause.is::<serde_json::Error>()
+                || cause.is::<super::admission::BatchDecodeError>()
                 || cause.is::<LegacyBatchPrefixConflictError>()
                 || cause.is::<crate::InvalidRequestError>()
                 || matches!(
@@ -97,12 +96,14 @@ impl Store {
             .as_str();
         match kind {
             RESERVATIONS_STARTED | RESERVATIONS_CANCELLED => Ok(Some((
-                TaskBatchReservationAttempt::decode_from_slice(&record.payload)?,
+                TaskBatchReservationAttempt::decode_from_slice(&record.payload)
+                    .context(InvalidBatchJournalError("invalid batch event payload"))?,
                 kind == RESERVATIONS_CANCELLED,
             ))),
             CHUNK => {
                 let chunk =
-                    trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(&record.payload)?;
+                    trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(&record.payload)
+                        .context(InvalidBatchJournalError("invalid batch event payload"))?;
                 let mut next = 1;
                 while next < record.sequence {
                     let prior = self.stream().get_first_raw_message_by_subject(subject, next).await?;
@@ -112,7 +113,8 @@ impl Store {
                         .get(TROGON_EVENT_TYPE)
                         .is_some_and(|v| v.as_str() == RESERVATIONS_STARTED)
                     {
-                        let attempt = TaskBatchReservationAttempt::decode_from_slice(&prior.payload)?;
+                        let attempt = TaskBatchReservationAttempt::decode_from_slice(&prior.payload)
+                            .context(InvalidBatchJournalError("invalid batch event payload"))?;
                         if attempt.attempt_id == chunk.attempt_id {
                             return Ok(Some((attempt, false)));
                         }
@@ -140,7 +142,10 @@ impl Store {
             return Ok(None);
         }
         let ready = if kind == READY {
-            trogonai_proto::board::threads::v1::BatchThreadReady::decode_from_slice(&record.payload)?.index as usize + 1
+            trogonai_proto::board::threads::v1::BatchThreadReady::decode_from_slice(&record.payload)
+                .context(InvalidBatchJournalError("invalid batch event payload"))?
+                .index as usize
+                + 1
         } else {
             0
         };
@@ -168,7 +173,8 @@ impl Store {
             matches!(kind, ACCEPTED | CREATED),
             InvalidBatchJournalError("incomplete task batch journal")
         );
-        let manifest = decode_manifest(kind, &record.payload)?;
+        let manifest =
+            decode_manifest(kind, &record.payload).context(InvalidBatchJournalError("invalid batch event payload"))?;
         let actor = manifest
             .items
             .first()
@@ -212,7 +218,8 @@ impl Store {
                             let chunk =
                                 trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(
                                     &prior.payload,
-                                )?;
+                                )
+                                .context(InvalidBatchJournalError("invalid batch event payload"))?;
                             if Some(&chunk.attempt_id) == decision.manifest.reservation_attempt_id.as_ref() {
                                 ensure!(
                                     chunk.index as usize == fragments.len(),
@@ -351,7 +358,10 @@ impl Store {
             let record = self.stream().get_first_raw_message_by_subject(subject, next).await?;
             match record.headers.get(TROGON_EVENT_TYPE).map(|kind| kind.as_str()) {
                 Some(RESERVATIONS_STARTED) => {
-                    pending = Some(TaskBatchReservationAttempt::decode_from_slice(&record.payload)?)
+                    pending = Some(
+                        TaskBatchReservationAttempt::decode_from_slice(&record.payload)
+                            .context(InvalidBatchJournalError("invalid batch event payload"))?,
+                    )
                 }
                 Some(RESERVATIONS_CANCELLED) => pending = None,
                 _ => {}
@@ -412,7 +422,8 @@ impl Store {
                         .is_some_and(|v| v.as_str() == STAGED_THREAD_EVENT),
                 InvalidBatchJournalError("invalid staged task event")
             );
-            let event = ThreadEvent::decode_from_slice(&record.payload)?;
+            let event = ThreadEvent::decode_from_slice(&record.payload)
+                .context(InvalidBatchJournalError("invalid batch event payload"))?;
             thread_id(&event.thread_id)?;
             ensure!(
                 event.actor == decision.actor && event.channel == decision.manifest.channel,
@@ -574,7 +585,8 @@ impl TaskQueue<'_> {
             self.store.finish_batch(board, record.subject.as_str()).await?;
         }
         if matches!(kind, RESERVATIONS_STARTED | RESERVATIONS_CANCELLED) {
-            let attempt = TaskBatchReservationAttempt::decode_from_slice(&record.payload)?;
+            let attempt = TaskBatchReservationAttempt::decode_from_slice(&record.payload)
+                .context(InvalidBatchJournalError("invalid batch event payload"))?;
             if kind == RESERVATIONS_CANCELLED {
                 self.store
                     .batch_claims(board, record.subject.as_str(), &attempt, ClaimAction::Release)

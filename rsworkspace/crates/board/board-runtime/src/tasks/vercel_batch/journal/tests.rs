@@ -792,3 +792,22 @@ async fn unreadable_batch_cursor_does_not_block_task_rows() -> Result<()> {
     assert_eq!(queue.needs.get(cursor).await?.unwrap().as_ref(), &[0xff]);
     Ok(())
 }
+
+#[tokio::test]
+async fn batch_dependency_decode_failure_retains_recovery_cursor() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = store.accept_vercel_batch(BOARD, &caller, batch(None, "retry")?).await?;
+    let accepted = store.batch_decision(&subject).await?.unwrap().sequence;
+    seed_staged_journal(
+        &store,
+        &format!("trogonai.board.v1.events.{BOARD}.issue.issues"),
+        &caller.actor(),
+        vec![("issue.deleted", vec![0xff])],
+    )
+    .await?;
+    let queue = TaskQueue::open(&store).await?;
+    queue.recover_vercel_batches(BOARD).await?;
+    let saved = queue.needs.get(format!("batch-recovery.{BOARD}")).await?.unwrap();
+    assert_eq!(u64::from_be_bytes(saved.as_ref().try_into()?), accepted - 1);
+    Ok(())
+}
