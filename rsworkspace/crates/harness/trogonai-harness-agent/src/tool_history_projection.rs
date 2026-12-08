@@ -308,7 +308,7 @@ pub fn project_terminal_request_messages(
             if legacy.mapped {
                 *target = Message::tool_result(
                     tool_call_id.clone(),
-                    ToolName::new("shell").expect("shell"),
+                    const { ToolName::from_static("shell") },
                     content.clone(),
                     target.tool_status(),
                 );
@@ -340,7 +340,7 @@ pub fn project_terminal_request_messages(
                     continue;
                 };
                 calls.push(ToolCall {
-                    name: ToolName::new("shell").expect("shell"),
+                    name: const { ToolName::from_static("shell") },
                     arguments_json,
                     ..call.clone()
                 });
@@ -475,7 +475,7 @@ pub fn project_subagent_request_messages(
             } else if let Some(compact) = project_subagent_result_content(content) {
                 *target = Message::tool_result(
                     tool_call_id.clone(),
-                    ToolName::new("subagent").expect("subagent"),
+                    const { ToolName::from_static("subagent") },
                     compact,
                     target.tool_status(),
                 );

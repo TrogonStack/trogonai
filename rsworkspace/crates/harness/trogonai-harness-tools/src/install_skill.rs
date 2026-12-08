@@ -246,7 +246,7 @@ impl CommandCompatibility for InstallSkillTool {
         let output = self.install(command, None, context).await.map_err(|error| {
             ToolError::Failed(
                 ExecutionFailure::new(
-                    ToolName::new(CAPTURED_COMMAND_TOOL).expect("static name"),
+                    const { ToolName::from_static(CAPTURED_COMMAND_TOOL) },
                     "terminal failed",
                 )
                 .with_detail(Detail::text("error", error.to_string()))

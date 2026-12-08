@@ -128,7 +128,7 @@ pub const fn host_disposition(outcome: &ParseOutcome) -> HostDisposition {
 #[must_use]
 pub fn decision_tool() -> ToolSpec {
     ToolSpec {
-        name: ToolName::new(TOOL_NAME).expect("the reviewer's tool is named"),
+        name: const { ToolName::from_static(TOOL_NAME) },
         description: "Return bounded safety advice for one exact trogonai action.".to_owned(),
         input_schema: verdict_schema().to_json(),
         risk: ToolRisk::ReadOnly,

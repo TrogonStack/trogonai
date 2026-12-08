@@ -646,7 +646,7 @@ impl LiveAuthority<'_> {
     /// the permission a person granted when they allowed the command to run.
     fn judged_as(tool: &ToolName, kind: TargetKind) -> ToolName {
         if kind == TargetKind::CommandCwd && tool.as_str() == TERMINAL_TOOL {
-            return ToolName::new(RUN_COMMAND_TOOL).expect("run_command names a tool");
+            return const { ToolName::from_static(RUN_COMMAND_TOOL) };
         }
         tool.clone()
     }

@@ -98,7 +98,7 @@ impl TaskContractTool {
     ) -> Self {
         Self {
             spec: ToolSpec {
-                name: ToolName::new(TASK_CONTRACT_TOOL).expect("static name"),
+                name: const { ToolName::from_static(TASK_CONTRACT_TOOL) },
                 description: DESCRIPTION.into(),
                 input_schema: schema(),
                 risk: ToolRisk::Reversible,
