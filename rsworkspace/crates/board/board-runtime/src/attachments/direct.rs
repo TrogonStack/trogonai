@@ -150,7 +150,7 @@ impl Store {
             }
             return Ok(state);
         }
-        Ok(self.uploads.state(&key).await?)
+        self.uploads.state(&key).await
     }
 
     pub async fn start_attachment_upload(
