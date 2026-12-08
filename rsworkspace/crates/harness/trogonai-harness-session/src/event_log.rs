@@ -720,7 +720,7 @@ pub fn decode_frame(line: &str) -> Result<Envelope, EventLogError> {
     )
     .map_err(|_| EventLogError::InvalidFrame)?;
     let schema = counted(field(root, "schema_version")?)?;
-    let newest = crate::format_requirement::FormatRequirement::ProviderChange.event_schema();
+    let newest = crate::format_requirement::FormatRequirement::NEWEST.event_schema();
     if !(SCHEMA_VERSION..=newest).contains(&schema) {
         return Err(EventLogError::UnsupportedSchema);
     }

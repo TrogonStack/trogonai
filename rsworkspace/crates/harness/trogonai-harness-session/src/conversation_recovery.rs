@@ -305,6 +305,7 @@ pub async fn copy_conversation_recovery_prefix(
                 files: Vec::new(),
                 turn_summary: None,
                 cancellation_origin: trogonai_harness_types::CancellationOrigin::Turn,
+                definition: None,
             }),
         })
         .map_err(|_| ConversationRecoveryError::BoundaryInvalid)?;

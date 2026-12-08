@@ -18,9 +18,19 @@ pub(crate) enum FormatRequirement {
     /// that reader refuses cleanly instead. Every other format already
     /// allowed the key, and stays where tool memory put it.
     ProviderChange,
+    /// A turn that names the agent definition it ran under.
+    ///
+    /// The digest lives on the turn, not in its execution memory, so execution
+    /// and recovery schemas stay where they were; every format that stores
+    /// whole turns moves past the readers that would refuse the turn's new key
+    /// as corruption.
+    TurnDefinition,
 }
 
 impl FormatRequirement {
+    /// The newest requirement any writer may publish, and so the newest schema any reader accepts.
+    pub(crate) const NEWEST: Self = Self::TurnDefinition;
+
     pub(crate) fn execution(execution: &ExecutionMemory) -> Self {
         if execution
             .tool_steps
@@ -59,10 +69,11 @@ impl FormatRequirement {
     }
 
     pub(crate) fn turn(turn: &HistoryTurn) -> Self {
-        match turn {
-            HistoryTurn::Assistant(turn) => Self::execution(&turn.execution),
-            HistoryTurn::Interrupted(turn) => Self::execution(&turn.execution),
-            HistoryTurn::CompactedSummary(_) => Self::Base,
+        let requirement = turn.execution().map_or(Self::Base, Self::execution);
+        if turn.definition().is_some() {
+            requirement.max(Self::TurnDefinition)
+        } else {
+            requirement
         }
     }
 
@@ -107,6 +118,7 @@ impl FormatRequirement {
             Self::ExternalObservation => 15,
             Self::ToolMemory => 16,
             Self::ProviderChange => 16,
+            Self::TurnDefinition => 16,
         }
     }
 
@@ -117,6 +129,7 @@ impl FormatRequirement {
             Self::ExternalObservation => 3,
             Self::ToolMemory => 4,
             Self::ProviderChange => 5,
+            Self::TurnDefinition => 6,
         }
     }
 
@@ -127,6 +140,7 @@ impl FormatRequirement {
             Self::ExternalObservation => 3,
             Self::ToolMemory => 4,
             Self::ProviderChange => 4,
+            Self::TurnDefinition => 5,
         }
     }
 
@@ -137,6 +151,7 @@ impl FormatRequirement {
             Self::ExternalObservation => 4,
             Self::ToolMemory => 5,
             Self::ProviderChange => 5,
+            Self::TurnDefinition => 5,
         }
     }
 
@@ -147,6 +162,7 @@ impl FormatRequirement {
             Self::ExternalObservation => 6,
             Self::ToolMemory => 9,
             Self::ProviderChange => 9,
+            Self::TurnDefinition => 10,
         }
     }
 }

@@ -53,6 +53,7 @@ fn worked_step() -> ToolExecutionStep {
 fn a_record_trogonai_wrote_reads_back_as_the_session_it_was_written_from() {
     let history = vec![
         HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+            definition: None,
             user: UserTurn {
                 text: "read a.txt".to_owned(),
                 images: vec![ImageAttachment {
@@ -84,6 +85,7 @@ fn a_record_trogonai_wrote_reads_back_as_the_session_it_was_written_from() {
             provider_replay: None,
         })),
         HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+            definition: None,
             user: UserTurn::new("and b.txt"),
             assistant: None,
             tool_call: Some(ToolCall::local(
@@ -136,6 +138,7 @@ fn a_change_a_call_committed_survives_being_written_down_and_read_back() {
         review_lines: None,
     };
     let history = vec![HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("edit it"),
         assistant: "done".to_owned(),
         execution: ExecutionMemory {
@@ -160,6 +163,7 @@ fn a_change_a_call_committed_survives_being_written_down_and_read_back() {
 #[test]
 fn an_answer_held_outside_the_transcript_keeps_both_halves_of_where_it_is() {
     let history = vec![HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("run it"),
         assistant: "done".to_owned(),
         execution: ExecutionMemory {
@@ -411,6 +415,7 @@ fn where_a_session_belongs_can_be_read_without_reading_the_session() {
 #[test]
 fn a_listing_reads_the_head_of_a_record_and_never_its_history() {
     let history = vec![HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("hello"),
         assistant: "hi".to_owned(),
         execution: ExecutionMemory::default(),

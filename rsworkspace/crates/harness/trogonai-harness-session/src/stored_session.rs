@@ -178,6 +178,7 @@ fn parse_history_turn(value: &Value) -> Result<HistoryTurn, SessionFormatError> 
     match require_str(entry, "kind")? {
         "compacted_summary" => parse_compacted_summary(entry).map(HistoryTurn::CompactedSummary),
         "assistant" => Ok(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+            definition: None,
             user: parse_user_turn(entry.get("user").ok_or(SessionFormatError::Malformed)?)?,
             assistant: require_str(entry, "assistant")?.to_owned(),
             execution: parse_execution(entry.get("execution"))?,
@@ -185,6 +186,7 @@ fn parse_history_turn(value: &Value) -> Result<HistoryTurn, SessionFormatError> 
         }))),
         "background_command" => parse_legacy_background_command(entry),
         "interrupted" => Ok(HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+            definition: None,
             user: parse_user_turn(entry.get("user").ok_or(SessionFormatError::Malformed)?)?,
             assistant: optional_string(entry.get("assistant"))?,
             tool_call: parse_optional_tool_call(entry.get("tool_call"))?,
@@ -302,6 +304,7 @@ fn parse_legacy_background_command(entry: &serde_json::Map<String, Value>) -> Re
     require_bool(entry, "expect_url")?;
     require_optional_background_record_id(entry.get("background_record_id"))?;
     Ok(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user,
         assistant: crate::durable_turn::legacy_background_assistant(spoken.as_deref(), &log_path, url.as_deref()),
         execution,

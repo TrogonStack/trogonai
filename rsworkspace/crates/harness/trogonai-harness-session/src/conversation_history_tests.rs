@@ -33,6 +33,7 @@ fn crash_interruption_frame(seq: u64) -> String {
     frame(
         seq,
         ConversationEvent::Interrupted(ConversationInterruption {
+            definition: None,
             reason: InterruptedTerminalReason::Failed,
             partial_text: None,
             command_replay_ref: None,
@@ -99,6 +100,7 @@ fn reasoning_only_assistant_units_stay_before_the_final_reply() {
         frame(
             4,
             ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+                definition: None,
                 files: Vec::new(),
                 turn_summary: None,
             }),
@@ -127,6 +129,7 @@ fn an_empty_final_response_is_still_a_distinct_boundary() {
     crate::conversation_event::append_history_turn_conversation_events(
         &mut events,
         &HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+            definition: None,
             user: UserTurn::new("question"),
             assistant: String::new(),
             execution: ExecutionMemory {
@@ -183,6 +186,7 @@ fn steering_arrives_as_its_own_event_between_assistant_prefixes() {
         frame(
             4,
             ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+                definition: None,
                 files: Vec::new(),
                 turn_summary: None,
             }),

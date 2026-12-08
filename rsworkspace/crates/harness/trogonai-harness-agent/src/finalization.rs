@@ -9,7 +9,7 @@ use trogonai_harness_types::chat::{Message, ProviderReplay};
 use trogonai_harness_types::context_note::ContextNoteKind;
 use trogonai_harness_types::execution::{ExecutionMemory, UserTurn};
 use trogonai_harness_types::history::{AssistantHistoryTurn, FinishedPrompt, HistoryTurn};
-use trogonai_harness_types::{Disposition, TurnId, TurnPresentationOutcome, TurnSummary};
+use trogonai_harness_types::{ContentHash, Disposition, TurnId, TurnPresentationOutcome, TurnSummary};
 
 use crate::execution_memory::ExecutionMemoryError;
 use crate::lifecycle::{LifecycleContext, PostTurnEndCheckpoint, dispatch_post_turn_end_checkpoint};
@@ -364,6 +364,7 @@ pub struct TurnFinalizationGuard<'a> {
     state: FinalizationState,
     lease_releaser: Option<&'a dyn AgentTerminalLeaseReleaser>,
     agent_terminal_leases: Vec<String>,
+    definition: Option<ContentHash>,
 }
 
 impl<'a> TurnFinalizationGuard<'a> {
@@ -383,7 +384,21 @@ impl<'a> TurnFinalizationGuard<'a> {
             state: FinalizationState::Open,
             lease_releaser: None,
             agent_terminal_leases: Vec::new(),
+            definition: None,
         }
+    }
+
+    /// Records `definition` on the history turn this guard ends the turn with.
+    #[must_use]
+    pub const fn under_definition(mut self, definition: Option<ContentHash>) -> Self {
+        self.definition = definition;
+        self
+    }
+
+    /// The definition the turn ran under, as its history turn records it.
+    #[must_use]
+    pub const fn definition(&self) -> Option<ContentHash> {
+        self.definition
     }
 
     /// Releases terminal leases through `releaser` when the turn ends.
@@ -593,6 +608,7 @@ async fn finish_assistant_terminal_with_presentation(
         trace_outcome,
     } = terminal;
     let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: finalization.definition(),
         user,
         assistant: assistant_text,
         execution,

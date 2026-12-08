@@ -611,6 +611,11 @@ pub const CANONICAL_CHECKPOINT_METADATA_SCHEMA_VERSION: u8 = 7;
 /// Reader requirement for complete typed tool-image and coverage memory.
 pub const TOOL_MEMORY_METADATA_SCHEMA_VERSION: u8 = 9;
 
+/// Reader requirement for turns that name the agent definition they ran under.
+///
+/// Carries everything [`TOOL_MEMORY_METADATA_SCHEMA_VERSION`] requires, tool memory included.
+pub const TURN_DEFINITION_METADATA_SCHEMA_VERSION: u8 = 10;
+
 /// The most a metadata record may hold, read or written.
 pub const MAX_SESSION_METADATA_BYTES: usize = 64 * 1024;
 

@@ -59,6 +59,7 @@ fn ran_one_command() -> ExecutionMemory {
 #[test]
 fn a_turn_the_model_answered_reads_as_the_question_the_work_and_the_answer() {
     let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("what is here"),
         assistant: "a readme".to_owned(),
         execution: ran_one_command(),
@@ -152,6 +153,7 @@ fn a_compacted_turn_reports_what_it_replaced_before_what_it_says() {
 #[test]
 fn an_interrupted_turn_names_the_call_that_was_running_and_the_ones_that_finished() {
     let turn = HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+        definition: None,
         user: UserTurn::new("build it"),
         assistant: Some("working".to_owned()),
         tool_call: Some(ToolCall::local(

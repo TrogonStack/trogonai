@@ -13,6 +13,7 @@ pub use crate::constants::PERMISSION_STATE_FILE;
 pub use crate::constants::RECOVERY_CHECKPOINT_FILE;
 pub use crate::constants::SESSION_METADATA_SCHEMA_VERSION;
 pub use crate::constants::TOOL_MEMORY_METADATA_SCHEMA_VERSION;
+pub use crate::constants::TURN_DEFINITION_METADATA_SCHEMA_VERSION;
 use serde_json::{Map, Value};
 use trogonai_harness_types::config::{ConversationLanguage, ReasoningEffort};
 use trogonai_harness_types::{ModelId, ProviderId, SessionId, UnixMillis};
@@ -163,8 +164,17 @@ impl SessionMetadata {
     }
 
     pub(crate) fn require_tool_memory(&mut self) {
-        self.schema_version = self.schema_version.max(TOOL_MEMORY_METADATA_SCHEMA_VERSION);
-        self.tool_memory = Some(ToolMemoryRequirement(()));
+        self.require_schema(TOOL_MEMORY_METADATA_SCHEMA_VERSION);
+    }
+
+    /// Raises the reader requirement to at least `schema`, with every marker that schema implies.
+    ///
+    /// Metadata versions are one line: a schema from tool memory on always carries its marker.
+    pub(crate) fn require_schema(&mut self, schema: u8) {
+        self.schema_version = self.schema_version.max(schema);
+        if self.schema_version >= TOOL_MEMORY_METADATA_SCHEMA_VERSION {
+            self.tool_memory = Some(ToolMemoryRequirement(()));
+        }
     }
 }
 
@@ -224,6 +234,7 @@ fn supported_schema_version(version: u8) -> bool {
         || version == CANONICAL_CHECKPOINT_METADATA_SCHEMA_VERSION
         || version == crate::logical_read::METADATA_SCHEMA
         || version == TOOL_MEMORY_METADATA_SCHEMA_VERSION
+        || version == TURN_DEFINITION_METADATA_SCHEMA_VERSION
 }
 
 /// Checks metadata constraints before writing or after reading.
@@ -238,7 +249,7 @@ pub fn validate_session_metadata(metadata: &SessionMetadata) -> Result<(), Sessi
     }
     if (metadata.schema_version == crate::logical_read::METADATA_SCHEMA && metadata.read_projection.is_none())
         || (metadata.schema_version < crate::logical_read::METADATA_SCHEMA && metadata.read_projection.is_some())
-        || ((metadata.schema_version == TOOL_MEMORY_METADATA_SCHEMA_VERSION) != metadata.tool_memory.is_some())
+        || ((metadata.schema_version >= TOOL_MEMORY_METADATA_SCHEMA_VERSION) != metadata.tool_memory.is_some())
         || (metadata
             .read_projection
             .is_some_and(ReadProjectionRequirement::supports_images)
@@ -348,18 +359,20 @@ fn parse_session_metadata(value: &Value) -> Result<SessionMetadata, SessionForma
         });
     }
     let read_projection = match (schema_version, object.get("read_projection")) {
-        (TOOL_MEMORY_METADATA_SCHEMA_VERSION, Some(Value::String(requirement))) if requirement == "logical-read-v3" => {
-            Some(ReadProjectionRequirement(ReadProjectionVersion::Images))
-        }
         (
-            crate::logical_read::METADATA_SCHEMA | TOOL_MEMORY_METADATA_SCHEMA_VERSION,
+            TOOL_MEMORY_METADATA_SCHEMA_VERSION..=TURN_DEFINITION_METADATA_SCHEMA_VERSION,
+            Some(Value::String(requirement)),
+        ) if requirement == "logical-read-v3" => Some(ReadProjectionRequirement(ReadProjectionVersion::Images)),
+        (
+            crate::logical_read::METADATA_SCHEMA..=TURN_DEFINITION_METADATA_SCHEMA_VERSION,
             Some(Value::String(requirement)),
         ) if requirement == "logical-read-v1" => Some(ReadProjectionRequirement(ReadProjectionVersion::Read)),
         (
-            crate::logical_read::METADATA_SCHEMA | TOOL_MEMORY_METADATA_SCHEMA_VERSION,
+            crate::logical_read::METADATA_SCHEMA..=TURN_DEFINITION_METADATA_SCHEMA_VERSION,
             Some(Value::String(requirement)),
         ) if requirement == "logical-read-v2" => Some(ReadProjectionRequirement(ReadProjectionVersion::Text)),
-        (crate::logical_read::METADATA_SCHEMA, _) | (TOOL_MEMORY_METADATA_SCHEMA_VERSION, Some(_)) => {
+        (crate::logical_read::METADATA_SCHEMA, _)
+        | (TOOL_MEMORY_METADATA_SCHEMA_VERSION..=TURN_DEFINITION_METADATA_SCHEMA_VERSION, Some(_)) => {
             return Err(SessionFormatError::UnsupportedSchema {
                 version: i64::from(schema_version),
             });
@@ -368,10 +381,11 @@ fn parse_session_metadata(value: &Value) -> Result<SessionMetadata, SessionForma
         (_, Some(_)) => return Err(SessionFormatError::Malformed),
     };
     let tool_memory = match (schema_version, object.get("tool_memory")) {
-        (TOOL_MEMORY_METADATA_SCHEMA_VERSION, Some(Value::String(requirement))) if requirement == "tool-memory-v1" => {
-            Some(ToolMemoryRequirement(()))
-        }
-        (TOOL_MEMORY_METADATA_SCHEMA_VERSION, _) => {
+        (
+            TOOL_MEMORY_METADATA_SCHEMA_VERSION..=TURN_DEFINITION_METADATA_SCHEMA_VERSION,
+            Some(Value::String(requirement)),
+        ) if requirement == "tool-memory-v1" => Some(ToolMemoryRequirement(())),
+        (TOOL_MEMORY_METADATA_SCHEMA_VERSION..=TURN_DEFINITION_METADATA_SCHEMA_VERSION, _) => {
             return Err(SessionFormatError::UnsupportedSchema {
                 version: i64::from(schema_version),
             });

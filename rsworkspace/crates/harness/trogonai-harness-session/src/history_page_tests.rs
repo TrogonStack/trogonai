@@ -150,6 +150,7 @@ fn history_page_digest_rejects_invalid_review_feedback() {
     let invalid = PersistedToolResult::new(call.clone(), tool.clone(), PersistedToolStatus::Success, "held")
         .with_review_feedback(true);
     let mut turns = [AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("inspect"),
         assistant: "held".to_owned(),
         execution: ExecutionMemory {

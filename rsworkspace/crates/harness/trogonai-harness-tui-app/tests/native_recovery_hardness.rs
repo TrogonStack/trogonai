@@ -325,6 +325,7 @@ fn seed_large_conversation(profile: &Profile, session: &str) -> String {
                 standalone_response: false,
             }),
             ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+                definition: None,
                 files: Vec::new(),
                 turn_summary: None,
             }),

@@ -256,7 +256,8 @@ pub async fn open_turn<'a>(
     context_enabled: bool,
 ) -> Result<TurnOpened<'a>, TurnExecutionError> {
     TurnLoopState::validate_recovery(job)?;
-    let mut finalization = TurnFinalizationGuard::new(seams.closing, seams.tracer, job.turn_id, seams.lifecycle);
+    let mut finalization = TurnFinalizationGuard::new(seams.closing, seams.tracer, job.turn_id, seams.lifecycle)
+        .under_definition(config.preamble.definition);
     let mut finish_trace = PromptFinishTrace::new(seams.tracer, seams.context)
         .reporting_to(seams.closing)
         .with_telemetry(seams.telemetry);

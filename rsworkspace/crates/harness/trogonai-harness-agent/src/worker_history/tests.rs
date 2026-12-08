@@ -43,6 +43,7 @@ fn optional_bytes_treat_absent_and_present_as_different() {
 #[test]
 fn assistant_turn_images_are_read_from_the_user_half() {
     let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn {
             text: "hi".to_owned(),
             images: vec![image(1, "/snap.png")],
