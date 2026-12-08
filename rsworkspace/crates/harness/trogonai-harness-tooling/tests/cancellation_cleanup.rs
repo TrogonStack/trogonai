@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Cancellation leaves started tools enough polls to settle their owned work.
 
 use std::future::{Future, poll_fn};

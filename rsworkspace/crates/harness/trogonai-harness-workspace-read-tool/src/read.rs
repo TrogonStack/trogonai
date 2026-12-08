@@ -100,9 +100,8 @@ impl Budget {
     }
 }
 
-#[expect(clippy::expect_used, reason = "READ_NAME is a valid tool name")]
-fn tool_name() -> ToolName {
-    ToolName::new(constants::READ_NAME).expect("static name")
+const fn tool_name() -> ToolName {
+    ToolName::from_static(constants::READ_NAME)
 }
 
 /// The body a failed read sends the model.

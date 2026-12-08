@@ -179,19 +179,20 @@ fn edited(preimage: &Preimage<String>, old_string: &str, new_string: &str) -> Re
         return Err(SemanticError::new(IDENTITY_CHANGED));
     };
 
-    let occurrences = occurrences_of(content, old_string);
-    if occurrences == 0 {
+    // An empty `old_string` is a call the model is told to fix, not an
+    // insertion at the front of the file.
+    let mut found = content.match_indices(old_string).map(|(start, _)| start);
+    let Some(start) = found.next().filter(|_| !old_string.is_empty()) else {
         return Err(SemanticError::new("edit_file failed: old_string not found in file"));
-    }
-    if occurrences > 1 {
+    };
+    let others = found.count();
+    if others > 0 {
         return Err(SemanticError::new(format!(
-            "edit_file failed: old_string is not unique (found {occurrences} occurrences), provide more context"
+            "edit_file failed: old_string is not unique (found {} occurrences), provide more context",
+            others + 1
         )));
     }
 
-    let start = content
-        .find(old_string)
-        .expect("a string counted once is a string that is there");
     let rest = start + old_string.len();
     let length = start
         .checked_add(new_string.len())
@@ -204,18 +205,6 @@ fn edited(preimage: &Preimage<String>, old_string: &str, new_string: &str) -> Re
     edited.push_str(new_string);
     edited.push_str(&content[rest..]);
     Ok(edited)
-}
-
-/// How many times `needle` occurs in `haystack`, counting no overlaps.
-///
-/// A needle of nothing occurs nowhere, which is what makes an edit with an empty
-/// `old_string` a call the model is told to fix rather than an insertion at the
-/// front of the file.
-fn occurrences_of(haystack: &str, needle: &str) -> usize {
-    if needle.is_empty() {
-        return 0;
-    }
-    haystack.matches(needle).count()
 }
 
 fn projection_charge(preview: &FileChangePreview<String>) -> Option<usize> {

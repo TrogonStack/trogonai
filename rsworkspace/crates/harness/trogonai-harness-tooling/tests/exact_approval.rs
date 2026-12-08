@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What stands for a call a person just approved, when the policy is read again.
 
 use std::path::Path;

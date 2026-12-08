@@ -52,14 +52,10 @@ impl CallPermissionIdentity {
     }
 
     /// The tool name the rules are read under.
-    ///
-    /// # Panics
-    ///
-    /// Never: [`RUN_COMMAND_TOOL`] is a valid tool name.
     #[must_use]
     pub fn tool_name(&self) -> ToolName {
         match self {
-            Self::Command => ToolName::new(RUN_COMMAND_TOOL).expect("run_command is a valid tool name"),
+            Self::Command => const { ToolName::from_static(RUN_COMMAND_TOOL) },
             Self::Named { name, .. } => name.clone(),
         }
     }
