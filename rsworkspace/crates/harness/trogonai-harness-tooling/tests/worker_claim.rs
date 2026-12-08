@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 //! Worker takeover at synchronous tool admission boundaries.
 
 use std::sync::Arc;

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a remembered answer about one file mutation covers.
 
 use std::sync::Arc;

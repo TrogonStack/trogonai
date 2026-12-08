@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `message/send` — unary JSON-RPC method delivering a single message and reading a response.
+/// `SendMessage` — unary JSON-RPC method delivering a single message and reading a response.
 #[derive(Debug)]
 pub struct MessageSendSubject {
     prefix: A2aPrefix,

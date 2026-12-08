@@ -419,11 +419,6 @@ where
             host,
             tools,
             system_prompt: handles.cfg.prompt_policy.system_prompt().to_owned(),
-            model_prompt_overlay: handles
-                .cfg
-                .prompt_policy
-                .model_prompt_overlay(admission.model.as_str())
-                .map(str::to_owned),
             skills_prompt_section,
             explicit_skills_prompt_section: explicit_skills.text,
             turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),

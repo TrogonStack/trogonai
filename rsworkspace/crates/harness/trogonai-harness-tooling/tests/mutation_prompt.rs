@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Putting a change to a file to a person, and what their answer lets it do.
 
 use std::sync::{Arc, Mutex};

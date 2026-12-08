@@ -132,8 +132,10 @@ fn event_codec_rejects_missing_outcome() {
 
 #[test]
 fn event_codec_rejects_outcome_without_transition() {
-    let mut event = v1::ArtifactEvent::default();
-    event.outcome = v1::ArtifactOutcome::default().into();
+    let event = v1::ArtifactEvent {
+        outcome: v1::ArtifactOutcome::default().into(),
+        ..Default::default()
+    };
 
     assert!(matches!(
         EventEncode::encode(&event),

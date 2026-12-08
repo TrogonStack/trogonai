@@ -138,6 +138,7 @@ pub fn path_contains_component_sequence(path: &str, expected: &[&str]) -> bool {
 
 /// The targets a reviewer or a rule writer is shown for this change.
 #[must_use]
+#[expect(clippy::expect_used, reason = "evaluated file targets always name the target itself")]
 pub fn file_mutation_permission_targets(targets: &PolicyEvaluatedFileTargets) -> CallTargets {
     let mut items = targets
         .items()

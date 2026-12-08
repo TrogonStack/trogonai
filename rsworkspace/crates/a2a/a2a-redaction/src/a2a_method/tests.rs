@@ -19,7 +19,7 @@ fn display_matches_as_str_for_all_variants() {
 fn serde_uses_canonical_wire_strings() {
     let method = A2aMethod::MessageSend;
     let wire = serde_json::to_string(&method).expect("serialize");
-    assert_eq!(wire, "\"message/send\"");
+    assert_eq!(wire, "\"SendMessage\"");
     let back: A2aMethod = serde_json::from_str(&wire).expect("deserialize");
     assert_eq!(back, method);
 }

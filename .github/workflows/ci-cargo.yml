@@ -46,7 +46,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
+          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:bytecodealliance/wac github:WebAssembly/wasi-sdk
 
       - name: Choose the cache writer
         id: cache-writer

@@ -18,7 +18,7 @@ fn sample_payload() -> serde_json::Value {
     serde_json::json!({
         "jsonrpc": "2.0",
         "id": "req-1",
-        "method": "message/send",
+        "method": "SendMessage",
         "params": {
             "message": {
                 "role": "user",
@@ -41,7 +41,7 @@ fn manifest_for(skill: &str, path: &str) -> Tier3SkillManifest {
 fn noop_gate_returns_allow_with_empty_rewrites() {
     let gate = NoopTier3RedactionGate;
     let mut ctx = Tier3EvaluationContext::new(
-        "message/send",
+        "SendMessage",
         Some("caller-1".into()),
         sample_payload(),
         BTreeMap::new(),
@@ -70,7 +70,7 @@ fn real_gate_records_rewrite_on_mock_host() {
     let invoker = MockTier3PartInvoker::with_output(skill.clone(), br#""[REDACTED]""#.to_vec());
     let gate = RealTier3RedactionGate::new(invoker);
 
-    let mut ctx = Tier3EvaluationContext::new("message/send", Some("caller-1".into()), sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", Some("caller-1".into()), sample_payload(), manifests);
 
     match gate.redact(&mut ctx) {
         Tier3RedactionDecision::Allow { rewrites } => {
@@ -96,7 +96,7 @@ fn real_gate_refusal_sentinel_returns_refuse() {
     let invoker = MockTier3PartInvoker::with_output(skill.clone(), sentinel);
     let gate = RealTier3RedactionGate::new(invoker);
 
-    let mut ctx = Tier3EvaluationContext::new("message/send", Some("caller-1".into()), sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", Some("caller-1".into()), sample_payload(), manifests);
 
     assert_eq!(
         gate.redact(&mut ctx),
@@ -116,7 +116,7 @@ fn real_gate_trap_maps_to_error() {
     let invoker = MockTier3PartInvoker::with_error(skill.clone(), RedactionError::WasmCall("trap".into()));
     let gate = RealTier3RedactionGate::new(invoker);
 
-    let mut ctx = Tier3EvaluationContext::new("message/send", Some("caller-1".into()), sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", Some("caller-1".into()), sample_payload(), manifests);
 
     assert_eq!(
         gate.redact(&mut ctx),
@@ -132,7 +132,7 @@ fn tier3_refused_response_uses_32802_and_rule_data() {
     // Canonical body carries the full JSON-RPC error object; `Jsonrpc-Error-Code`
     // is a derived projection. Assert both so a regression that flipped the
     // code header would still fail.
-    let payload = br#"{"jsonrpc":"2.0","id":"x","method":"message/send","params":{}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"x","method":"SendMessage","params":{}}"#;
     let headers = async_nats::HeaderMap::new();
     let bytes =
         ingress_gateway_tier3_refused_response_bytes(&headers, payload, "tier-3 skill refused part", "deny-part");
@@ -155,7 +155,7 @@ fn tier3_refused_response_uses_32802_and_rule_data() {
 
 #[test]
 fn tier3_engine_error_response_uses_32801() {
-    let payload = br#"{"jsonrpc":"2.0","id":"x","method":"message/send","params":{}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"x","method":"SendMessage","params":{}}"#;
     let headers = async_nats::HeaderMap::new();
     let bytes = ingress_gateway_policy_denied_response_bytes(&headers, payload, "tier-3 redaction engine error");
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -181,8 +181,8 @@ fn dispatch_path_tier3_allow_then_forward_payload_bytes() {
     let invoker = MockTier3PartInvoker::with_output(skill, br#""***""#.to_vec());
     let gate = RealTier3RedactionGate::new(invoker);
 
-    let raw = br#"{"jsonrpc":"2.0","id":"1","method":"message/send","params":{"message":{"parts":[{"text":"open"}]}}}"#;
-    let mut ctx = Tier3EvaluationContext::from_json_rpc_payload("message/send", Some("caller".into()), raw, manifests)
+    let raw = br#"{"jsonrpc":"2.0","id":"1","method":"SendMessage","params":{"message":{"parts":[{"text":"open"}]}}}"#;
+    let mut ctx = Tier3EvaluationContext::from_json_rpc_payload("SendMessage", Some("caller".into()), raw, manifests)
         .expect("valid test json payload");
 
     let decision = gate.redact(&mut ctx);
@@ -361,7 +361,7 @@ fn real_gate_invalid_payload_rewrite_value_yields_error() {
     manifests.insert(skill.clone(), manifest_for("bad-json", "/params/message/parts/0/text"));
     let invoker = MockTier3PartInvoker::with_output(skill.clone(), b"not-json".to_vec());
     let gate = RealTier3RedactionGate::new(invoker);
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, sample_payload(), manifests);
     assert_eq!(
         gate.redact(&mut ctx),
         Tier3RedactionDecision::Error {
@@ -378,7 +378,7 @@ fn real_gate_unchanged_value_produces_no_rewrite() {
     manifests.insert(skill.clone(), manifest_for("noop", "$.params.message.parts[0].text"));
     let invoker = MockTier3PartInvoker::with_output(skill, br#""secret@example.com""#.to_vec());
     let gate = RealTier3RedactionGate::new(invoker);
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, sample_payload(), manifests);
     match gate.redact(&mut ctx) {
         Tier3RedactionDecision::Allow { rewrites } => assert!(rewrites.is_empty()),
         other => panic!("expected allow with no rewrites, got {other:?}"),
@@ -392,7 +392,7 @@ fn real_gate_missing_path_skips_skill_without_error() {
     manifests.insert(skill.clone(), manifest_for("missing-path", "$.params.nonexistent"));
     let invoker = MockTier3PartInvoker::with_output(skill, b"\"x\"".to_vec());
     let gate = RealTier3RedactionGate::new(invoker);
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, sample_payload(), manifests);
     match gate.redact(&mut ctx) {
         Tier3RedactionDecision::Allow { rewrites } => assert!(rewrites.is_empty()),
         other => panic!("expected allow, got {other:?}"),
@@ -512,7 +512,7 @@ fn real_gate_maps_wasm_engine_error_to_wasm_abi() {
     );
     let invoker = MockTier3PartInvoker::with_error(skill.clone(), RedactionError::WasmEngine("boom".into()));
     let gate = RealTier3RedactionGate::new(invoker);
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, sample_payload(), manifests);
     assert_eq!(
         gate.redact(&mut ctx),
         Tier3RedactionDecision::Error {
@@ -539,7 +539,7 @@ fn real_gate_refusal_error_from_invoker_returns_refuse_with_reason() {
         RedactionError::Tier3Refusal(Some("UnauthorizedDataCategory".into())),
     );
     let gate = RealTier3RedactionGate::new(invoker);
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, sample_payload(), manifests);
     assert_eq!(
         gate.redact(&mut ctx),
         Tier3RedactionDecision::Refuse {
@@ -562,7 +562,7 @@ fn real_gate_refusal_error_with_unknown_tag_falls_back_to_skill_policy_denied() 
         RedactionError::Tier3Refusal(Some("MysteryReason".into())),
     );
     let gate = RealTier3RedactionGate::new(invoker);
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, sample_payload(), manifests);
     assert_eq!(
         gate.redact(&mut ctx),
         Tier3RedactionDecision::Refuse {
@@ -644,7 +644,7 @@ fn real_gate_engine_error_after_prior_allow_restores_original_payload() {
     }));
 
     let inbound = sample_payload();
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, inbound.clone(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, inbound.clone(), manifests);
     let decision = gate.redact(&mut ctx);
     assert_eq!(
         decision,
@@ -681,7 +681,7 @@ fn real_gate_invalid_output_after_prior_allow_restores_original_payload() {
     let gate = RealTier3RedactionGate::new(std::sync::Arc::new(invoker));
 
     let inbound = sample_payload();
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, inbound.clone(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, inbound.clone(), manifests);
     let decision = gate.redact(&mut ctx);
     assert_eq!(
         decision,
@@ -708,7 +708,7 @@ fn real_gate_replaced_kind_infers_from_values_on_redact() {
     );
     let invoker = MockTier3PartInvoker::with_output(skill.clone(), b"null".to_vec());
     let gate = RealTier3RedactionGate::new(invoker);
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, sample_payload(), manifests);
     match gate.redact(&mut ctx) {
         Tier3RedactionDecision::Allow { rewrites } => {
             assert_eq!(rewrites.len(), 1);
@@ -803,7 +803,7 @@ fn real_gate_refusal_after_prior_allow_restores_original_payload() {
     let gate = RealTier3RedactionGate::new(std::sync::Arc::new(invoker));
 
     let inbound = sample_payload();
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, inbound.clone(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, inbound.clone(), manifests);
     let decision = gate.redact(&mut ctx);
     assert!(matches!(decision, Tier3RedactionDecision::Refuse { .. }));
     assert_eq!(
@@ -835,7 +835,7 @@ fn real_gate_refusal_sentinel_with_no_tag_defaults_to_skill_policy_denied() {
     );
     let invoker = MockTier3PartInvoker::with_output(skill.clone(), TIER3_REFUSE_SENTINEL.to_vec());
     let gate = RealTier3RedactionGate::new(invoker);
-    let mut ctx = Tier3EvaluationContext::new("message/send", None, sample_payload(), manifests);
+    let mut ctx = Tier3EvaluationContext::new("SendMessage", None, sample_payload(), manifests);
     assert_eq!(
         gate.redact(&mut ctx),
         Tier3RedactionDecision::Refuse {

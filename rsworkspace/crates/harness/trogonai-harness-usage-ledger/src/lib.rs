@@ -14,6 +14,9 @@
     )
 )]
 
+mod constants;
+use constants::WRITE_CANNOT_FAIL;
+
 pub mod generation;
 pub mod local;
 pub mod profile;

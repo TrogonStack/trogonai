@@ -88,7 +88,10 @@ async fn reservation_events(store: &Store, identity: &str) -> u64 {
 async fn the_same_owner_reserving_again_appends_nothing() {
     let (_server, store) = started().await;
 
-    assert_eq!(store.reserve(BOARD, "key", LEFT, none).await.unwrap(), Reserved::Held);
+    assert_eq!(
+        store.reserve(BOARD, "key", LEFT, none).await.unwrap(),
+        Reserved::Acquired
+    );
     let landed = reservation_events(&store, "key").await;
     assert_ne!(landed, 0);
 
@@ -100,10 +103,36 @@ async fn the_same_owner_reserving_again_appends_nothing() {
 async fn a_different_owner_is_refused_and_told_the_holder() {
     let (_server, store) = started().await;
 
-    assert_eq!(store.reserve(BOARD, "key", LEFT, none).await.unwrap(), Reserved::Held);
+    assert_eq!(
+        store.reserve(BOARD, "key", LEFT, none).await.unwrap(),
+        Reserved::Acquired
+    );
     assert_eq!(
         store.reserve(BOARD, "key", RIGHT, none).await.unwrap(),
         Reserved::Taken { owner: LEFT.into() }
+    );
+}
+
+#[tokio::test]
+async fn only_the_holder_releases_and_the_key_is_then_free() {
+    let (_server, store) = started().await;
+
+    assert_eq!(
+        store.reserve(BOARD, "key", LEFT, none).await.unwrap(),
+        Reserved::Acquired
+    );
+    store.release(BOARD, "key", RIGHT).await.unwrap();
+    assert_eq!(
+        store.reservation_holder(BOARD, "key", none).await.unwrap().as_deref(),
+        Some(LEFT)
+    );
+
+    store.release(BOARD, "key", LEFT).await.unwrap();
+    assert_eq!(store.reservation_holder(BOARD, "key", none).await.unwrap(), None);
+    store.release(BOARD, "key", LEFT).await.unwrap();
+    assert_eq!(
+        store.reserve(BOARD, "key", RIGHT, none).await.unwrap(),
+        Reserved::Acquired
     );
 }
 
@@ -117,7 +146,13 @@ async fn concurrent_claims_by_different_owners_have_one_winner() {
     );
     let outcomes = [left.unwrap(), right.unwrap()];
 
-    assert_eq!(outcomes.iter().filter(|outcome| **outcome == Reserved::Held).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| **outcome == Reserved::Acquired)
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

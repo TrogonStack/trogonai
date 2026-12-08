@@ -9,8 +9,10 @@ Scenarios:
   own warm checkout (touch, build one crate, pause) until the cold builds finish. The
   question is the small-job latency over the whole run and what it costs the big builds.
 
-Arms: no daemon; reserved CPU slots (strict FIFO); slots with bounded backfill; one
-host jobserver. Peak RSS and the peak number of running rustc processes are sampled
+Arms: no daemon; reserved CPU slots only; slots for big builds plus a small jobserver
+pool for small work (the default, 2/4/8 tokens); one host jobserver for everything; the
+default lanes reached through the shim, which sizes each plain `cargo build` by its kind
+instead of the benchmark's --cpu/--mem-mb. Peak RSS and the peak number of running rustc processes are sampled
 every 0.2 s over the benchmark's own process tree plus the daemon's lease scopes
 (cgroup isolation runs commands outside this process tree).
 """
@@ -98,6 +100,10 @@ def cargo_env():
 
 
 def wrap(args, arm, sock, argv, cpu, mem_mb, label):
+    if arm.get("shim"):
+        # The shim directory first on PATH, as an agent session has it; no sizes given.
+        env = cargo_env()
+        return argv, dict(env, PATH=f"{sock.parent / 'shims'}:{env['PATH']}", HOSTBUDGET_SOCKET=str(sock))
     if arm["serve"] is None:
         return argv, dict(cargo_env(), CARGO_BUILD_JOBS=str(cpu))
     return ([args.bin, "--socket", str(sock), "run", "--cpu", str(cpu), "--mem-mb", str(mem_mb),
@@ -106,6 +112,9 @@ def wrap(args, arm, sock, argv, cpu, mem_mb, label):
 
 def run_arm(args, arm, work, quick_srcs):
     sock = work / "hb.sock"
+    if arm.get("shim"):
+        (work / "shims").mkdir()
+        (work / "shims" / "cargo").symlink_to(args.bin)
     builds = []
     for i in range(args.builds):
         src = work / f"wt{i}"
@@ -169,10 +178,15 @@ def run_arm(args, arm, work, quick_srcs):
             daemon.terminate()
             daemon.wait()
     waits = []
+    kinds = {}
     if daemon:
         for line in (work / "leases.jsonl").read_text().splitlines():
             entry = json.loads(line)
             waits.append(round(entry["granted_at"] - entry["queued_at"], 1))
+            # The shim starts each label with the kind it picked; count each size it gave.
+            if arm.get("shim"):
+                size = f"{entry['label'].split()[0]} {entry['cpu']}cpu/{entry['mem_mb']}MB"
+                kinds[size] = kinds.get(size, 0) + 1
         expected = len(builds) + (args.scenario == "quick") + len(small)
         # A managed arm whose commands never reached the daemon would measure nothing.
         assert len(waits) == expected, f"{arm['name']}: {len(waits)} leases, expected {expected}"
@@ -188,6 +202,8 @@ def run_arm(args, arm, work, quick_srcs):
         "peak_rustc": peak["rustc"],
         "min_mem_available_mb": round(peak["min_avail"]),
     }
+    if kinds:
+        result["lease_sizes"] = kinds
     if quick is not None:
         result["quick_s"] = quick
     if small:
@@ -217,8 +233,11 @@ def mixed(args, arm, sock, builds, quick_srcs, small):
         start = time.monotonic()
         futures = [pool.submit(timed, *b, start) for b in builds]
         agents = [pool.submit(agent, k, src) for k, src in enumerate(quick_srcs)]
-        done = [f.result()[1] for f in futures]
-        finished.set()
+        try:
+            done = [f.result()[1] for f in futures]
+        finally:
+            # A failed cold build must stop the agents too, or the executor waits on them forever.
+            finished.set()
         for a in agents:
             a.result()
     return done
@@ -226,13 +245,12 @@ def mixed(args, arm, sock, builds, quick_srcs, small):
 
 ARMS = {
     "free": {"name": "free-for-all", "serve": None},
-    "slots": {"name": "slots fifo", "serve": []},
-    "backfill": {"name": "slots backfill", "serve": ["--max-bypass", "4"]},
-    "jobserver": {"name": "jobserver", "serve": ["--jobserver"]},
-    "split": {"name": "slots + small pool 4", "serve": ["--small-pool", "4"]},
-    "split2": {"name": "slots + small pool 2", "serve": ["--small-pool", "2"]},
-    "split8": {"name": "slots + small pool 8", "serve": ["--small-pool", "8"]},
-    "hybrid": {"name": "jobserver + 2 large", "serve": ["--jobserver", "--max-large", "2"]},
+    "slots": {"name": "slots fifo", "serve": ["--lane", "all=slots"]},
+    "split": {"name": "slots + small pool 4", "serve": []},  # the daemon's default lanes
+    "split2": {"name": "slots + small pool 2", "serve": ["--lane", "big=slots,min-cpu=4", "--lane", "small=pool:2"]},
+    "split8": {"name": "slots + small pool 8", "serve": ["--lane", "big=slots,min-cpu=4", "--lane", "small=pool:8"]},
+    "jobserver": {"name": "jobserver", "serve": ["--lane", "all=pool"]},
+    "shim": {"name": "shim, kind defaults", "serve": [], "shim": True},
 }
 
 

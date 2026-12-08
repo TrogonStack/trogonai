@@ -110,10 +110,10 @@ fn qualify_event(board: &str, event: &mut RelationshipEvent) {
     }
 }
 
-async fn relationship_graph(js: &jetstream::Context, board: &str) -> Result<IssueGraph> {
+async fn relationship_events(js: &jetstream::Context, board: &str) -> Result<Vec<RelationshipEvent>> {
     let stream = js.get_stream("BOARD_EVENTS").await?;
     let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
-    let mut graph = IssueGraph::default();
+    let mut events = Vec::new();
     let mut sequence = 1;
     loop {
         let message = match stream.get_first_raw_message_by_subject(&subject, sequence).await {
@@ -130,9 +130,17 @@ async fn relationship_graph(js: &jetstream::Context, board: &str) -> Result<Issu
             .unwrap_or_default();
         if let Some(mut event) = RelationshipEvent::decode(EventData::new(kind, &message.payload))?.into_decoded() {
             qualify_event(board, &mut event);
-            graph = graph.evolve(&event)?;
+            events.push(event);
         }
         sequence = message.sequence + 1;
+    }
+    Ok(events)
+}
+
+async fn relationship_graph(js: &jetstream::Context, board: &str) -> Result<IssueGraph> {
+    let mut graph = IssueGraph::default();
+    for event in relationship_events(js, board).await? {
+        graph = graph.evolve(&event)?;
     }
     Ok(graph)
 }
@@ -563,5 +571,174 @@ async fn returning_through_a_third_board_does_not_leave_a_stale_child_coordinate
     assert_eq!(returned.parent, Some(parent.id.clone()));
     let parent_view = source.scoped_relationships(A, &all, &parent.id).await?;
     assert_eq!(parent_view.children, [child.id]);
+    Ok(())
+}
+
+/// Pauses a parent edit after it reads the new parent, before it checks the old parent.
+struct HeldEdit {
+    caller: Caller,
+    calls: std::sync::atomic::AtomicUsize,
+    gate: std::sync::Arc<tokio::sync::Barrier>,
+    wait_for_resume: bool,
+}
+
+impl BoardCallers for HeldEdit {
+    async fn caller(&self, _board: &str) -> Result<Option<Caller>> {
+        // The edit asks for the source, the new parent, and then the old parent; the third
+        // ask is its last check before the commit.
+        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
+            self.gate.wait().await;
+            if self.wait_for_resume {
+                self.gate.wait().await;
+            }
+        }
+        Ok(Some(self.caller.clone()))
+    }
+}
+
+#[tokio::test]
+async fn a_parent_edit_racing_the_transfer_lock_is_rejected_or_survives_the_move() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = std::sync::Arc::new(Store::open(broker.jetstream().await).await?);
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&store, &who).await?;
+    for (round, resume_after_transfer) in [true, false, false, false, false].into_iter().enumerate() {
+        let child = store.create_issue(A, &who, data("Child"), None).await?;
+        let old = store.create_issue(A, &who, data("Old parent"), None).await?;
+        let new = store.create_issue(A, &who, data("New parent"), None).await?;
+        store
+            .change_scoped_relationship(
+                A,
+                &all,
+                &child.id,
+                RelationshipAction::SetParent {
+                    parent: old.id.clone(),
+                    before: None,
+                },
+            )
+            .await?;
+        let gate = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let held = HeldEdit {
+            caller: who.clone(),
+            calls: Default::default(),
+            gate: gate.clone(),
+            wait_for_resume: resume_after_transfer,
+        };
+        let transfer = tokio::spawn({
+            let (store, who, id) = (store.clone(), who.clone(), child.id.clone());
+            async move {
+                gate.wait().await;
+                let receipt = store
+                    .transfer_issue(A, &Credentials(who, None), &id, B, None, &format!("race-{round}"))
+                    .await;
+                if resume_after_transfer {
+                    gate.wait().await;
+                }
+                receipt
+            }
+        });
+        let edit = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            store.change_scoped_relationship(
+                A,
+                &held,
+                &child.id,
+                RelationshipAction::SetParent {
+                    parent: new.id.clone(),
+                    before: None,
+                },
+            ),
+        )
+        .await
+        .expect("the held edit finished");
+        transfer.await??;
+        store.reconcile_issue_transfers().await?;
+
+        let moved = store.scoped_relationships(B, &all, &child.id).await?.parent;
+        let child_key = format!("{A}/{}", child.id);
+        let new_key = format!("{A}/{}", new.id);
+        let committed = relationship_events(&broker.jetstream().await, A)
+            .await?
+            .iter()
+            .any(|event| {
+                matches!(&event.event, Some(RelationshipEventCase::ChildPlaced(edge))
+                if edge.child == child_key && edge.parent == new_key)
+            });
+        assert!(edit.is_err() || committed, "a successful edit must have a placement");
+        let expected = if committed { new_key } else { format!("{A}/{}", old.id) };
+        assert_eq!(
+            moved,
+            Some(expected),
+            "round {round}: the transfer must preserve committed edits"
+        );
+        if resume_after_transfer {
+            assert!(
+                edit.is_err() && !committed,
+                "an edit resumed after the move must be rejected before commit"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_parent_deleted_after_gather_can_be_replaced_or_removed() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&store, &who).await?;
+    let old = store.create_issue(A, &who, data("Old parent"), None).await?;
+    let set_parent = |parent: &str| RelationshipAction::SetParent {
+        parent: parent.into(),
+        before: None,
+    };
+    for replace in [false, true] {
+        let child = store.create_issue(A, &who, data("Child"), None).await?;
+        let doomed = store.create_issue(A, &who, data("Parent to delete"), None).await?;
+        store
+            .change_scoped_relationship(A, &all, &child.id, set_parent(&old.id))
+            .await?;
+        let gate = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let held = HeldEdit {
+            caller: who.clone(),
+            calls: Default::default(),
+            gate: gate.clone(),
+            wait_for_resume: true,
+        };
+        let delete = async {
+            gate.wait().await;
+            let result = store.delete_issue(A, &who, &doomed.id, doomed.revision).await;
+            gate.wait().await;
+            result
+        };
+        let (edit, deletion) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            tokio::join!(
+                store.change_scoped_relationship(A, &held, &child.id, set_parent(&doomed.id)),
+                delete
+            )
+        })
+        .await?;
+        deletion?;
+        assert!(edit?.parent.is_none());
+        let key = format!("{A}/{}", child.id);
+        let js = broker.jetstream().await;
+        assert_eq!(
+            relationship_graph(&js, A).await?.parent(&key),
+            Some(format!("{A}/{}", doomed.id).as_str())
+        );
+        let action = if replace {
+            set_parent(&old.id)
+        } else {
+            RelationshipAction::RemoveParent
+        };
+        let repaired = store.change_scoped_relationship(A, &all, &child.id, action).await?;
+        assert_eq!(repaired.parent, replace.then(|| old.id.clone()));
+        assert_eq!(
+            relationship_graph(&js, A).await?.parent(&key),
+            replace.then(|| format!("{A}/{}", old.id)).as_deref()
+        );
+    }
     Ok(())
 }

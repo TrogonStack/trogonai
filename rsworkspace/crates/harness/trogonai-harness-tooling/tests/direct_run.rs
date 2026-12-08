@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a command that runs without a terminal runs in, and how it ends.
 
 use trogonai_harness_host::process::ExitStatus;

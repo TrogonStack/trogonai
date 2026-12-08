@@ -434,6 +434,7 @@ pub(crate) fn load_projected_conversation_archive_from_text(
             files: Vec::new(),
             turn_summary: None,
             cancellation_origin: trogonai_harness_types::CancellationOrigin::Turn,
+            definition: None,
         })?;
         reads.extend(builder.take_projected_results(turns.len()));
         turns.push(turn);

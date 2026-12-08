@@ -38,24 +38,12 @@ fn spend(store: &mut Store, event: &ProfileEvent, now_ms: i64) -> AppendOutcome 
     block_on(store.append_event(event, &clock, &timer, &CancelToken::new())).expect("a ledger trogonai can write")
 }
 
-#[allow(dead_code)]
-fn record_index(bytes: &[u8]) -> RecordIndex {
-    load_index_from_bytes(bytes).expect("a valid ledger")
-}
-
 fn index_from_loaded(loaded: &Loaded) -> RecordIndex {
     let mut index = RecordIndex {
         coverage_started_at: loaded.coverage_started_at,
-        facts: Vec::new(),
-        pending: Vec::new(),
         incidents: loaded.incidents.clone(),
-        fact_indexes: HashMap::new(),
-        pending_indexes: HashMap::new(),
         record_count: loaded.record_count,
-        boundary: 0,
-        tail_sample: [0; TAIL_SAMPLE_BYTES],
-        tail_sample_len: 0,
-        incremental_absorbs: 0,
+        ..RecordIndex::default()
     };
     for fact in &loaded.facts {
         keep_variant(&mut index.facts, &mut index.fact_indexes, fact.id.clone(), fact.clone());
@@ -512,28 +500,34 @@ fn two_accounts_of_one_generation_are_both_kept_and_a_third_is_not() {
     assert!(loaded.incidents.is_empty());
 
     assert_eq!(
-        classify_generation(&index_from_loaded(&loaded), &first),
+        classify_event(&index_from_loaded(&loaded), &ProfileEvent::Generation(first.clone())),
         AppendDecision {
             outcome: AppendOutcome::Duplicate,
             write: false,
         }
     );
     assert_eq!(
-        classify_generation(&index_from_loaded(&loaded), &third),
+        classify_event(&index_from_loaded(&loaded), &ProfileEvent::Generation(third.clone())),
         AppendDecision {
             outcome: AppendOutcome::Conflict,
             write: false,
         }
     );
     assert_eq!(
-        classify_generation(&index_with_facts(vec![first.clone()]), &second),
+        classify_event(
+            &index_with_facts(vec![first.clone()]),
+            &ProfileEvent::Generation(second.clone())
+        ),
         AppendDecision {
             outcome: AppendOutcome::Conflict,
             write: true,
         }
     );
     assert_eq!(
-        classify_generation(&index_with_facts(Vec::new()), &fact('C', NOW_MS, 0.0),),
+        classify_event(
+            &index_with_facts(Vec::new()),
+            &ProfileEvent::Generation(fact('C', NOW_MS, 0.0))
+        ),
         AppendDecision {
             outcome: AppendOutcome::Appended,
             write: true,
@@ -563,7 +557,7 @@ fn two_accounts_of_one_marker_are_an_incident_in_themselves() {
         }]
     );
     assert_eq!(
-        classify_pending(&index_from_loaded(&loaded), &third),
+        classify_event(&index_from_loaded(&loaded), &ProfileEvent::Pending(third.clone())),
         AppendDecision {
             outcome: AppendOutcome::Conflict,
             write: false,
@@ -735,6 +729,6 @@ fn a_ledger_holds_only_so_many_records() {
     assert_eq!(checked_record_count(MAX_RECORDS, 0), Ok(MAX_RECORDS));
     assert_eq!(checked_record_count(MAX_RECORDS, 1), Err(StoreError::CapacityExceeded));
     assert_eq!(checked_record_count(usize::MAX, 1), Err(StoreError::CapacityExceeded));
-    assert!(!exceeds_record_capacity(MAX_RECORDS, 0));
-    assert!(exceeds_record_capacity(MAX_RECORDS, 1));
+    assert!(checked_record_count(MAX_RECORDS, 0).is_ok());
+    assert!(checked_record_count(MAX_RECORDS, 1).is_err());
 }

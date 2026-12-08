@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build and validate the harness component artifacts, recording their provenance, without the cache"
-#MISE depends=["harness:component-test-fixtures", "harness:component-workspace-read-tool", "harness:component-search-tool", "harness:component-mutation-tool", "harness:component-process-tool", "harness:component-check-tool", "harness:component-pty-tool", "harness:component-http-tool", "harness:component-desktop-tool", "harness:component-lsp", "harness:component-contract-checker", "harness:component-contract-approver", "harness:component-reference-roles", "harness:component-herdr-hook", "harness:component-otlp-exporter", "harness:component-embed", "harness:component-term", "harness:component-proof", "harness:component-script-sandbox"]
+#MISE depends=["harness:component-test-fixtures", "harness:component-workspace-read-tool", "harness:component-search-tool", "harness:component-mutation-tool", "harness:component-process-tool", "harness:component-check-tool", "harness:component-pty-tool", "harness:component-http-tool", "harness:component-desktop-tool", "harness:component-lsp", "harness:component-contract-checker", "harness:component-contract-approver", "harness:component-reference-roles", "harness:component-herdr-hook", "harness:component-otlp-exporter", "harness:component-core-builtin", "harness:component-embed", "harness:component-term", "harness:component-proof", "harness:component-script-sandbox"]
 set -euo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
@@ -37,6 +37,8 @@ artifacts=(
   target/components/trogonai-herdr-hook.wasm
   target/components/trogonai-otlp-exporter.wasm
   target/components/trogonai-core.wasm
+  target/components/trogonai-definitions-builtin.wasm
+  target/components/trogonai-core-builtin.wasm
   target/components/trogonai-term.wasm
   target/components/trogonai-embed.wasm
   target/components/trogonai-durable-embed.wasm
