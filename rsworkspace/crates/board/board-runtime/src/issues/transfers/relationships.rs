@@ -509,6 +509,58 @@ impl TransferEdges {
     }
 }
 
+async fn depart_and_capture(
+    store: &Store,
+    board: &str,
+    actor: &str,
+    transfer_id: &str,
+    prior: &str,
+    current: &str,
+) -> Result<TransferEdges> {
+    let command = TransferGraphCommand {
+        transfer_id: transfer_id.into(),
+        step: "depart".into(),
+        input_digest: Sha256::digest(serde_json::to_vec(&(transfer_id, prior, current))?).to_vec(),
+        changes: vec![relocated(prior, current)],
+    };
+    let feed = store.relationship_feed(board);
+    let position = match feed
+        .command(&command)
+        .with_headers(Headers::from_entries([("actor", actor)])?)
+        .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
+        .execute()
+        .await
+    {
+        Ok(result) => result.stream_position.as_u64(),
+        Err(CommandError::Decide(TransferGraphError::Recorded(_))) => {
+            let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
+            let mut next = 1;
+            loop {
+                let record = store.stream().get_first_raw_message_by_subject(&subject, next).await?;
+                next = record.sequence + 1;
+                let kind = record
+                    .headers
+                    .get(TROGON_EVENT_TYPE)
+                    .map(|value| value.as_str())
+                    .unwrap_or_default();
+                let event =
+                    <RelationshipEvent as EventDecode>::decode(EventData::new(kind, &record.payload))?.into_decoded();
+                if matches!(event.and_then(|event| event.event), Some(RelationshipEventCase::TransferDecided(receipt)) if receipt.transfer_id == transfer_id && receipt.step == "depart")
+                {
+                    break record.sequence;
+                }
+            }
+        }
+        Err(error) => return Err(error.into()),
+    };
+    // Replay the graph immediately before the accepted departure, including on crash recovery.
+    Ok(TransferEdges::from_graph(
+        &store.tenant_graph(position - 1).await?,
+        prior,
+        current,
+    ))
+}
+
 pub(super) async fn capture(source: &Store, target: &Store, transfer: &Transfer) -> Result<TransferRelationshipIntent> {
     let board = &transfer.receipt.source.board;
     if let Some(intent) = source
@@ -516,14 +568,44 @@ pub(super) async fn capture(source: &Store, target: &Store, transfer: &Transfer)
         .await?
         .relationship_intent()
     {
+        // Older processes persisted their intent before submitting the departure.
+        let id = &transfer.receipt.source.id;
+        let prior = format!("{board}/{id}");
+        let current = format!("{}/{id}", transfer.receipt.destination.board);
+        let graph = source
+            .tenant_graph(source.stream().get_info().await?.state.last_sequence)
+            .await?;
+        if !graph
+            .transfers
+            .iter()
+            .any(|r| r.transfer_id == transfer.id().as_str() && r.step == "depart")
+        {
+            execute_graph_step(
+                source,
+                board,
+                &transfer.actor,
+                &TransferGraphCommand {
+                    transfer_id: transfer.id().as_str().into(),
+                    step: "depart".into(),
+                    input_digest: intent.input_digest.clone(),
+                    changes: vec![relocated(&prior, &current)],
+                },
+            )
+            .await?;
+        }
         return Ok(intent.clone());
     }
     let id = &transfer.receipt.source.id;
     let destination = &transfer.receipt.destination.board;
-    let graph = source
-        .tenant_graph(source.stream().get_info().await?.state.last_sequence)
-        .await?;
-    let edges = TransferEdges::from_graph(&graph, &format!("{board}/{id}"), &format!("{destination}/{id}"));
+    let edges = depart_and_capture(
+        source,
+        board,
+        &transfer.actor,
+        transfer.id().as_str(),
+        &format!("{board}/{id}"),
+        &format!("{destination}/{id}"),
+    )
+    .await?;
     let baseline = previous_copy(target, destination, id).await?;
     let mut input = TransferRelationshipIntent {
         source: edges.to_proto().into(),
@@ -559,13 +641,6 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
         input_digest: intent.input_digest.clone(),
         changes,
     };
-    execute_graph_step(
-        source,
-        board,
-        &transfer.actor,
-        &command("depart", vec![relocated(&prior, &current)]),
-    )
-    .await?;
     let mut relocations = vec![relocated(&prior, &current)];
     if let Some(earlier) = intent.previous_coordinate.as_deref()
         && earlier != prior

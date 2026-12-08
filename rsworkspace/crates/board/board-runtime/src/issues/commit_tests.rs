@@ -213,6 +213,7 @@ async fn abandoned_issue_reservation_is_cancelled_after_deadline() {
 
 fn create(board: board_domain::board::Board, caller: &Caller, title: &str) -> Mutation {
     Mutation {
+        root_attempt: None,
         validated_canonical: None,
         request: Request::Create(new_issue(title)),
         caller: caller.clone(),

@@ -8,6 +8,7 @@ use board_domain::issue_relationships::{RelationshipAction, RelationshipCommand}
 use super::*;
 use crate::access::Caller;
 use crate::issue_relationships::OneBoard;
+use crate::relationship_graph::Guarded;
 use crate::test_support::Server;
 
 const BOARD: &str = "brd-01jd0000000000000000000070";
@@ -69,7 +70,10 @@ async fn a_parent_edit_landing_after_the_capture_fences_the_departure_until_it_i
 
     let source_issue = format!("{BOARD}/{}", child.id);
     let destination_issue = format!("{DESTINATION}/{}", child.id);
-    let (cursor, stale) = capture(&store, &source_issue, &destination_issue).await?;
+    let (cursor, graph) = store
+        .tenant_graph_at(store.stream().get_info().await?.state.last_sequence)
+        .await?;
+    let stale = TransferEdges::from_graph(&graph, &source_issue, &destination_issue);
     assert_eq!(stale.parent, Some(format!("{BOARD}/{}", old.id)));
 
     // An edit that passed its checks before the transfer lock lands after the capture.
@@ -87,7 +91,18 @@ async fn a_parent_edit_landing_after_the_capture_fences_the_departure_until_it_i
         ),
         "a departure captured before the edit must not commit over it"
     );
-    let edges = relocate_source(&store, BOARD, "owner", &source_issue, &destination_issue).await?;
+    let depart = || {
+        depart_and_capture(
+            &store,
+            BOARD,
+            "owner",
+            "transfer-test",
+            &source_issue,
+            &destination_issue,
+        )
+    };
+    let edges = depart().await?;
     assert_eq!(edges.parent, Some(format!("{BOARD}/{}", new.id)));
+    assert_eq!(depart().await?.to_proto(), edges.to_proto());
     Ok(())
 }
