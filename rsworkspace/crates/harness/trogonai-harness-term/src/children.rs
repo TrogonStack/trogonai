@@ -36,7 +36,16 @@ impl Approval {
     /// again. A call that runs no command is asked about by its name and
     /// arguments.
     fn question(&self) -> Option<PermissionRequest> {
-        crate::interaction::described(&self.call)
+        let request = match &self.command {
+            Some(command) => PermissionRequest::new(0, crate::interaction::label(&self.call))
+                .ok()?
+                .about_a_command(command.clone()),
+            None => crate::interaction::described(&self.call)?,
+        };
+        Some(request.showing_repository_git_programs(
+            self.repository_git_programs.clone(),
+            self.repository_git_programs_incomplete,
+        ))
     }
 }
 struct Requests {
@@ -227,3 +236,6 @@ impl crate::Runtime {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
