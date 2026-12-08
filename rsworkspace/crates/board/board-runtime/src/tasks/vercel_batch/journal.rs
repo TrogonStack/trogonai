@@ -20,6 +20,18 @@ pub(super) struct BatchDecision {
     complete: bool,
 }
 
+fn decode_manifest(kind: &str, bytes: &[u8]) -> Result<TaskBatchManifest> {
+    if kind == CREATED && bytes.first() == Some(&b'{') {
+        let receipt: VercelBatchReceipt = serde_json::from_slice(bytes)?;
+        return Ok(TaskBatchManifest {
+            channel: receipt.channel.as_str().to_owned(),
+            request: receipt.request,
+            thread_ids: receipt.threads,
+        });
+    }
+    Ok(TaskBatchManifest::decode_from_slice(bytes)?)
+}
+
 impl Store {
     pub(super) async fn batch_decision(&self, subject: &str) -> Result<Option<BatchDecision>> {
         let record = match self.stream().get_last_raw_message_by_subject(subject).await {
@@ -34,7 +46,7 @@ impl Store {
             .as_str();
         ensure!(matches!(kind, ACCEPTED | CREATED), "incomplete task batch journal");
         Ok(Some(BatchDecision {
-            manifest: TaskBatchManifest::decode_from_slice(&record.payload)?,
+            manifest: decode_manifest(kind, &record.payload)?,
             actor: record
                 .headers
                 .get("Trogon-Header-actor")

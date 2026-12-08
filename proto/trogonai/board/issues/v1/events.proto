@@ -69,11 +69,15 @@ message SuggestionTransferred {
 
 message IssueTransferredOut {
   Transfer transfer = 1 [features.field_presence = LEGACY_REQUIRED];
+  // The original atomic transfer journal committed departure without a preceding lock.
+  bool legacy_atomic = 2 [features.field_presence = IMPLICIT];
 }
 
 message IssueTransferredIn {
   Transfer transfer = 1 [features.field_presence = LEGACY_REQUIRED];
   Issue issue = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The original atomic journal committed arrival in the same batch as departure.
+  bool legacy_atomic = 3 [features.field_presence = IMPLICIT];
 }
 
 message IssueTransferLocked {

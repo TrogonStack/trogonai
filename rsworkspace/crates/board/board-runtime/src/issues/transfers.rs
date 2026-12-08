@@ -87,6 +87,31 @@ impl Book {
     }
 }
 
+/// Before destination-local copies, the home record was a JSON board identifier.
+pub(crate) async fn legacy_storage_home(
+    stream: &jetstream::stream::Stream,
+    board: &str,
+    issue: &str,
+) -> Result<Option<String>> {
+    let subject = format!("trogonai.board.v1.events.{board}.issue_home.{issue}");
+    match stream.get_last_raw_message_by_subject(&subject).await {
+        Ok(record) if record.payload.first() == Some(&b'"') => {
+            if content::content_state(stream, board, issue)
+                .await?
+                .is_some_and(|state| state.phase == content::ContentPhase::Active)
+            {
+                return Ok(None);
+            }
+            let home: String = serde_json::from_slice(&record.payload)?;
+            crate::board_id(&home)?;
+            Ok(Some(home))
+        }
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub(crate) async fn binding(stream: &jetstream::stream::Stream, board: &str, issue: &str) -> Result<Option<Transfer>> {
     let Some(home) =
         last_proto::<v1::IssueLocation>(stream, format!("trogonai.board.v1.events.{board}.issue_home.{issue}")).await?

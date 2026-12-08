@@ -238,3 +238,23 @@ async fn tenant_reads_and_commands_replay_a_snapshot_with_an_invalid_definition(
     assert_eq!(store.tenant_definitions().await?.entries["problem"].name, "Incident");
     Ok(())
 }
+
+#[tokio::test]
+async fn deployed_tenant_catalog_cache_seeds_a_bounded_read() -> Result<()> {
+    let broker = Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    store
+        .snapshots
+        .put(
+            LEGACY_CATALOG_KEY,
+            include_bytes!("../issues/projection/fixtures/tenant.issue_definitions.v1.json")
+                .as_slice()
+                .into(),
+        )
+        .await?;
+    assert!(store.tenant_definitions_at(0).await?.entries.is_empty());
+    let catalog = store.tenant_definitions_at(1).await?;
+    assert_eq!(catalog.entries["kind"].name, "Kind");
+    assert_eq!(catalog.entries["kind"].revision, 1);
+    Ok(())
+}

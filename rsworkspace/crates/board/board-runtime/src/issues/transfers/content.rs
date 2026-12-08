@@ -583,8 +583,10 @@ impl Store {
         crate::thread_id(issue_id)?;
         validate_transfer_id(transfer_id)?;
         let source = self.for_board(source_board).await?;
-        append_fence(source, &thread_subject(source_board, issue_id), transfer_id).await?;
-        append_fence(source, &artifact_subject(source_board, issue_id), transfer_id).await?;
+        let legacy_home = super::legacy_storage_home(source.stream(), source_board, issue_id).await?;
+        let physical_board = legacy_home.as_deref().unwrap_or(source_board);
+        append_fence(source, &thread_subject(physical_board, issue_id), transfer_id).await?;
+        append_fence(source, &artifact_subject(physical_board, issue_id), transfer_id).await?;
         Ok(())
     }
 
@@ -638,8 +640,10 @@ impl Store {
 
         // The source fence is the consistency point for the copy. Once it is
         // durable, stale source writers fail their subject-sequence check.
-        append_fence(source, &thread_subject(source_board, issue_id), transfer_id).await?;
-        append_fence(source, &artifact_subject(source_board, issue_id), transfer_id).await?;
+        let legacy_home = super::legacy_storage_home(source.stream(), source_board, issue_id).await?;
+        let physical_board = legacy_home.as_deref().unwrap_or(source_board);
+        append_fence(source, &thread_subject(physical_board, issue_id), transfer_id).await?;
+        append_fence(source, &artifact_subject(physical_board, issue_id), transfer_id).await?;
 
         let next = TransferContentState {
             transfer_id: transfer_id.to_owned(),
@@ -674,8 +678,8 @@ impl Store {
         append_fence(destination, &thread_subject(destination_board, issue_id), transfer_id).await?;
         append_fence(destination, &artifact_subject(destination_board, issue_id), transfer_id).await?;
 
-        let thread = content_events(read_subject(source, &thread_subject(source_board, issue_id)).await?);
-        let artifacts = content_events(read_subject(source, &artifact_subject(source_board, issue_id)).await?);
+        let thread = content_events(read_subject(source, &thread_subject(physical_board, issue_id)).await?);
+        let artifacts = content_events(read_subject(source, &artifact_subject(physical_board, issue_id)).await?);
         let live_thread =
             content_events(read_subject(destination, &thread_subject(destination_board, issue_id)).await?);
         let live_artifacts =
@@ -700,13 +704,13 @@ impl Store {
         )
         .await?;
 
-        let uploads = read_source_uploads(source, source_board, issue_id).await?;
+        let uploads = read_source_uploads(source, physical_board, issue_id).await?;
         stage_uploads(destination, destination_board, transfer_id, revision, &uploads).await?;
 
         let mut attachment_blobs = 0;
         for id in referenced_attachments(&thread)? {
             if destination
-                .copy_attachment_for_transfer(source, source_board, destination_board, &id)
+                .copy_attachment_for_transfer(source, physical_board, destination_board, &id)
                 .await?
             {
                 attachment_blobs += 1;

@@ -1,0 +1,1 @@
+{"Departed":{"receipt":{"source":{"board":"source","id":"issue-1","number":1},"destination":{"board":"dest","id":"issue-1","number":1},"revision":2},"home":"source","home_number":1,"channel":"dev","actor":"owner","key":"request-1","expected":1}}

@@ -77,6 +77,29 @@ fn assert_case(change: ThreadChangeCase, public_kind: &str) {
         .unwrap();
     assert_eq!(decoded, event);
     assert_eq!(decoded.kind(), public_kind);
+
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/board/threads/codec/fixtures")
+        .join(format!("{public_kind}.json"));
+    let bytes = std::fs::read(fixture).unwrap();
+    let legacy = <v1::ThreadEvent as EventDecode>::decode(EventData::new(public_kind, &bytes))
+        .unwrap()
+        .into_decoded()
+        .expect("deployed thread event must participate in replay");
+    let mut expected = event;
+    if public_kind == "task.attached" {
+        expected.task = v1::Task {
+            status: v1::TaskStatus {
+                state: Some(TaskStatusCase::Created(Box::default())),
+            }
+            .into(),
+            needs: string_set(&["thr-2"]).into(),
+            completed_needs: string_set(&[]).into(),
+            ..Default::default()
+        }
+        .into();
+    }
+    assert_eq!(legacy, expected);
 }
 
 #[test]

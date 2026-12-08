@@ -79,6 +79,12 @@ fn assert_case(outcome: ArtifactOutcomeCase, public_kind: &str) {
     let decoded = decode(event.event_type().unwrap(), &encoded);
 
     assert_eq!(decoded, event);
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/board/artifacts/codec/fixtures")
+        .join(format!("{public_kind}.json"));
+    let mut expected = event;
+    expected.task_outputs = Default::default();
+    assert_eq!(decode(public_kind, &std::fs::read(fixture).unwrap()), expected);
 }
 
 #[test]

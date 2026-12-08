@@ -1,0 +1,1 @@
+{"thread_id":"thr-1","channel":"dev","actor":"ada","actor_is_workload":false,"change":{"task":{"event":"unblocked"}},"message":{"id":"thr-1","author":"ada","revision":1,"content":{"markdown":"hello","blocks":[]},"labels":{"team":"core"},"mentions":["ada"]},"root_labels":{"team":"core"},"task":null,"receipt":null}

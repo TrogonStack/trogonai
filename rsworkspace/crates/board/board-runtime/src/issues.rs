@@ -34,7 +34,7 @@ use board_domain::{
 };
 pub(crate) use trogonai_proto::issues::LedgerEvent;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct DeletedThread {
     pub(crate) board: String,
     pub(crate) channel: ChannelPath,
@@ -149,6 +149,28 @@ pub(crate) enum TransferEvent {
     Unlocked(TransferRejection),
 }
 
+impl Book {
+    fn record_arrival(&mut self, issue: Issue) {
+        self.numbers.insert(issue.number, issue.id.clone());
+        self.transfers.moved.remove(&issue.id);
+        self.issues.insert(issue.id.clone(), issue);
+    }
+
+    fn record_departure(&mut self, transfer: &Transfer) {
+        let source = &transfer.receipt.source;
+        self.suggestions.remove(&source.id);
+        self.issues.remove(&source.id);
+        self.numbers.remove(&source.number);
+        self.transfers.aliases.insert(source.number, source.id.clone());
+        self.transfers.moved.insert(source.id.clone(), transfer.clone());
+        self.transfers
+            .receipts
+            .entry(transfer.actor.clone())
+            .or_default()
+            .insert(transfer.key.clone(), transfer.clone());
+    }
+}
+
 impl TransferEvent {
     fn apply(&self, book: &mut Book) -> Result<(), IssueError> {
         match self {
@@ -180,17 +202,7 @@ impl TransferEvent {
                 {
                     return Ok(());
                 }
-                let source = &transfer.receipt.source;
-                book.suggestions.remove(&source.id);
-                book.issues.remove(&source.id);
-                book.numbers.remove(&source.number);
-                book.transfers.aliases.insert(source.number, source.id.clone());
-                book.transfers.moved.insert(source.id.clone(), transfer.clone());
-                book.transfers
-                    .receipts
-                    .entry(transfer.actor.clone())
-                    .or_default()
-                    .insert(transfer.key.clone(), transfer.clone());
+                book.record_departure(transfer);
                 Ok(())
             }
             Self::Arrived { transfer, issue } => {
@@ -202,9 +214,7 @@ impl TransferEvent {
                 if !book.transfers.saga.apply(&TransferSagaEvent::Arrived(arrival))? {
                     return Ok(());
                 }
-                book.numbers.insert(issue.number, issue.id.clone());
-                book.issues.insert(issue.id.clone(), (**issue).clone());
-                book.transfers.moved.remove(&issue.id);
+                book.record_arrival((**issue).clone());
                 Ok(())
             }
         }
@@ -1272,12 +1282,47 @@ impl Store {
     }
 }
 
-pub(super) async fn last_proto<T: buffa::Message + Default>(
+pub(super) trait StoredIssueRecord: buffa::Message + Default {
+    fn read_record(bytes: &[u8]) -> Result<Self>;
+}
+
+impl StoredIssueRecord for trogonai_proto::issues::v1::Transfer {
+    fn read_record(bytes: &[u8]) -> Result<Self> {
+        if bytes.first() == Some(&b'{') {
+            return Ok(trogonai_proto::issues::decode_legacy_owner(bytes)?);
+        }
+        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
+    }
+}
+
+impl StoredIssueRecord for trogonai_proto::issues::v1::DeletedIssue {
+    fn read_record(bytes: &[u8]) -> Result<Self> {
+        if bytes.first() == Some(&b'{') {
+            return Ok(trogonai_proto::issues::decode_legacy_tombstone(bytes)?);
+        }
+        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
+    }
+}
+
+impl StoredIssueRecord for trogonai_proto::issues::v1::IssueLocation {
+    fn read_record(bytes: &[u8]) -> Result<Self> {
+        if bytes.first() == Some(&b'"') {
+            let board = serde_json::from_slice(bytes)?;
+            return Ok(Self {
+                board,
+                ..Default::default()
+            });
+        }
+        Ok(<Self as buffa::Message>::decode_from_slice(bytes)?)
+    }
+}
+
+pub(super) async fn last_proto<T: StoredIssueRecord>(
     stream: &async_nats::jetstream::stream::Stream,
     subject: String,
 ) -> Result<Option<T>> {
     match stream.get_last_raw_message_by_subject(&subject).await {
-        Ok(msg) => Ok(Some(T::decode_from_slice(&msg.payload)?)),
+        Ok(msg) => Ok(Some(T::read_record(&msg.payload)?)),
         Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -1386,6 +1431,7 @@ impl Store {
         }
         if let Some(t) = transfers::binding(self.stream(), board, id).await? {
             ensure!(t.receipt.destination.board == board, IssueError::Missing);
+            return Ok(t.home);
         }
         Ok(board.to_owned())
     }

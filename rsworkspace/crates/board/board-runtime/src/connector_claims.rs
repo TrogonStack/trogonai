@@ -1,3 +1,4 @@
+mod legacy;
 use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::ConnectorKey,
@@ -40,7 +41,7 @@ impl Store {
             ensure!(target.key() == key, AccessError::Denied);
             Box::pin(self.catch_up_connector_locations(board)).await?;
             Ok(self
-                .connector_location(board, &caller.actor(), Location::Thread(external_thread))
+                .location_with_legacy(board, caller, Location::Thread(external_thread))
                 .await?
                 .map(|(root, _)| root))
         })
@@ -60,12 +61,11 @@ impl Store {
             let target: ConnectorTarget = external_thread.to_owned().try_into()?;
             ensure!(target.key() == key, AccessError::Denied);
             Box::pin(self.catch_up_connector_locations(board)).await?;
-            let actor = caller.actor();
             for location in [
                 Location::GroupMessage(external_thread, external_message),
                 Location::Message(external_thread, external_message),
             ] {
-                if let Some(found) = self.connector_location(board, &actor, location).await? {
+                if let Some(found) = self.location_with_legacy(board, caller, location).await? {
                     return Ok(Some(found));
                 }
             }
@@ -82,7 +82,6 @@ impl Store {
         events: &[ThreadEvent],
     ) -> Result<()> {
         owner(caller)?;
-        let actor = caller.actor();
         for event in events {
             let claims = locations(event);
             if claims.is_empty() {
@@ -94,7 +93,7 @@ impl Store {
             for location in claims {
                 let target: ConnectorTarget = location.thread().to_owned().try_into()?;
                 ensure!(target.key() == key.as_str(), AccessError::Denied);
-                if let Some((root, claimed_message)) = self.connector_location(board, &actor, location).await? {
+                if let Some((root, claimed_message)) = self.location_with_legacy(board, caller, location).await? {
                     ensure!(
                         root == event.thread_id
                             && (!matches!(location, Location::Message(..)) || claimed_message == message.id),

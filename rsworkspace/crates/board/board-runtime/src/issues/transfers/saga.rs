@@ -208,14 +208,17 @@ async fn append_rejection_for_lock(
 async fn append_arrival(
     destination: &Store,
     board: &str,
-    actor: &str,
+    lock: &TransferLock,
     arrival: &TransferArrival,
     suggestions: Vec<TransferredSuggestion>,
     head: u64,
 ) -> Result<bool> {
     let subject = format!("trogonai.board.v1.events.{board}.issue.issues");
     let book = destination.issue_book(board).await?;
-    match book.transfers.saga.decide(TransferCommand::Arrive(arrival.clone())) {
+    match book.transfers.saga.decide(TransferCommand::Arrive {
+        source_lock: Box::new(lock.clone()),
+        arrival: arrival.clone(),
+    }) {
         Ok(Some(_)) => {}
         Ok(None) | Err(TransferSagaError::DecisionConflict) => return Ok(false),
         Err(error) => return Err(saga_error(error)),
@@ -236,7 +239,9 @@ async fn append_arrival(
         event.kind(),
         EventEncode::encode(&event.ledger_event())?,
     ));
-    destination.append_subject_batch_at(head, &subject, actor, &batch).await
+    destination
+        .append_subject_batch_at(head, &subject, &lock.identity.actor, &batch)
+        .await
 }
 
 async fn ensure_destination_channel(target: &Store, board: &str, channel: &ChannelPath, actor: &str) -> Result<()> {
@@ -392,6 +397,19 @@ impl Store {
         let source_book = source.issue_book(board).await?;
         if let Some(retry) = source_book.transfers.saga.retry(&actor, key) {
             return self.resume_request(source, target, callers, &request, retry).await;
+        }
+        if let Some(transfer) = source_book
+            .transfers
+            .receipts
+            .get(&actor)
+            .and_then(|receipts| receipts.get(key))
+        {
+            ensure!(
+                request_matches(&transfer.identity(), input, destination, expected),
+                IssueError::KeyConflict
+            );
+            self.ensure_transfer_readable(source, target, callers, transfer).await?;
+            return Ok(transfer.receipt.clone());
         }
         let target_book = target.issue_book(destination).await?;
         if let Some(retry) = target_book.transfers.saga.retry(&actor, key) {
@@ -760,7 +778,7 @@ impl Store {
                     let Acceptance { arrival, suggestions } = *acceptance;
                     ensure_destination_channel(target, destination, &arrival.transfer.channel, &lock.identity.actor)
                         .await?;
-                    match append_arrival(target, destination, &lock.identity.actor, &arrival, suggestions, head).await {
+                    match append_arrival(target, destination, lock, &arrival, suggestions, head).await {
                         Ok(true) => return Ok(TransferDecision::Accepted(arrival)),
                         Ok(false) => {}
                         Err(error) if is_key_conflict(&error) => {

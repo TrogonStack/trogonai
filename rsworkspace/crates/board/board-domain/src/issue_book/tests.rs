@@ -163,7 +163,13 @@ fn arrival_records_one_durable_decision_and_ignores_exact_duplicates() {
     let arrival = arrival(&lock);
     let mut destination = TransferSaga::default();
 
-    assert!(apply(&mut destination, TransferCommand::Arrive(arrival.clone())));
+    assert!(apply(
+        &mut destination,
+        TransferCommand::Arrive {
+            source_lock: Box::new(lock.clone()),
+            arrival: arrival.clone()
+        }
+    ));
     assert_eq!(
         destination.decision(&arrival.id()),
         Some(&TransferDecision::Accepted(arrival.clone()))
@@ -172,12 +178,21 @@ fn arrival_records_one_durable_decision_and_ignores_exact_duplicates() {
         destination.retry("actor", "key"),
         Some(TransferRetry::Accepted(arrival.transfer.clone()))
     );
-    assert!(!apply(&mut destination, TransferCommand::Arrive(arrival.clone())));
+    assert!(!apply(
+        &mut destination,
+        TransferCommand::Arrive {
+            source_lock: Box::new(lock.clone()),
+            arrival: arrival.clone()
+        }
+    ));
 
     let mut conflicting = arrival.clone();
     conflicting.issue.data.title = "Different".to_owned();
     assert_eq!(
-        destination.decide(TransferCommand::Arrive(conflicting)),
+        destination.decide(TransferCommand::Arrive {
+            source_lock: Box::new(lock.clone()),
+            arrival: conflicting
+        }),
         Err(TransferSagaError::DecisionConflict)
     );
 }
@@ -268,7 +283,13 @@ fn a_losing_rejection_preserves_the_winning_request_claim() {
     let rejection = TransferRejection::new(loser_lock.identity.clone(), "key_conflict").unwrap();
     let mut saga = TransferSaga::default();
 
-    assert!(apply(&mut saga, TransferCommand::Arrive(winner.clone())));
+    assert!(apply(
+        &mut saga,
+        TransferCommand::Arrive {
+            source_lock: Box::new(winner_lock.clone()),
+            arrival: winner.clone()
+        }
+    ));
     assert_eq!(
         saga.decide(TransferCommand::Reject(rejection.clone())),
         Err(TransferSagaError::KeyConflict)
@@ -283,7 +304,10 @@ fn a_losing_rejection_preserves_the_winning_request_claim() {
         Some(&TransferDecision::Rejected(rejection))
     );
     assert_eq!(
-        saga.decide(TransferCommand::Arrive(arrival(&loser_lock))),
+        saga.decide(TransferCommand::Arrive {
+            source_lock: Box::new(loser_lock.clone()),
+            arrival: arrival(&loser_lock)
+        }),
         Err(TransferSagaError::DecisionConflict)
     );
 
@@ -364,6 +388,19 @@ fn snapshots_reject_two_accepted_decisions_for_one_request_key() {
 
     assert_eq!(
         TransferSaga::from_parts(parts),
+        Err(TransferSagaError::IdentityConflict)
+    );
+}
+
+#[test]
+fn arrival_command_rejects_a_different_source_lock() {
+    let source = lock("actor", "key");
+    let command = TransferCommand::Arrive {
+        source_lock: Box::new(competing_lock()),
+        arrival: arrival(&source),
+    };
+    assert_eq!(
+        TransferSaga::default().decide(command),
         Err(TransferSagaError::IdentityConflict)
     );
 }

@@ -37,6 +37,7 @@ pub mod feed;
 pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
+mod legacy_projection;
 pub mod lookup;
 mod lookup_index;
 pub mod pull_watchers;
@@ -149,8 +150,10 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Artifacts => id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts")),
             _ => None,
         };
-        let subject = if let Some((_, family)) = physical {
-            StreamSubject::new(format!("trogonai.board.v1.events.{}.{family}.{id}", self.board))?
+        let subject = if let Some((thread, family)) = physical {
+            let storage = issues::transfers::legacy_storage_home(stream, &self.board, thread).await?;
+            let board = storage.as_deref().unwrap_or(&self.board);
+            StreamSubject::new(format!("trogonai.board.v1.events.{board}.{family}.{id}"))?
         } else {
             StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
         };
@@ -444,9 +447,9 @@ impl Store {
     {
         let adapter = self.aggregate(board, family)?;
         let snapshots = self.snapshot(board);
-        let (mut position, mut state) = snapshots
-            .load::<S>(id)
-            .await
+        let cached = snapshots.load::<S>(id).await;
+        let rebuild_snapshot = cached.is_err();
+        let (mut position, mut state) = cached
             .ok()
             .flatten()
             .map(|snapshot| (snapshot.position.as_u64(), snapshot.payload))
@@ -496,7 +499,7 @@ impl Store {
                 break;
             }
         }
-        if processed >= snapshot::PAGE.get() {
+        if processed >= snapshot::PAGE.get() || (rebuild_snapshot && processed > 0) {
             let _ = snapshots.save(id, position, &state).await;
         }
         Ok(state)

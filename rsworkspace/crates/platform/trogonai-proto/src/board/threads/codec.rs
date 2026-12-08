@@ -17,6 +17,8 @@ pub struct ThreadStateSnapshotPayloadError(#[source] buffa::DecodeError);
 pub enum ThreadEventPayloadError {
     #[error("event carries no change")]
     MissingEvent,
+    #[error("invalid legacy thread event: {0}")]
+    LegacyJson(String),
     #[error("stored event type and payload differ")]
     TypeMismatch,
     #[error(transparent)]
@@ -291,6 +293,47 @@ impl EventDecode for v1::ThreadEvent {
     type Error = ThreadEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        if matches!(
+            event.event_type,
+            "comment.pinned"
+                | "comment.unpinned"
+                | "conversation.locked"
+                | "conversation.unlocked"
+                | "labels.changed"
+                | "message.deleted"
+                | "message.edited"
+                | "message.files_synced"
+                | "message.linked"
+                | "message.posted"
+                | "message.sync_failed"
+                | "message.synced"
+                | "reaction.added"
+                | "reaction.removed"
+                | "task.assigned"
+                | "task.attached"
+                | "task.blocked"
+                | "task.canceled"
+                | "task.claimed"
+                | "task.completed"
+                | "task.created"
+                | "task.expired"
+                | "task.failed"
+                | "task.needs_changed"
+                | "task.ready"
+                | "task.released"
+                | "task.renewed"
+                | "task.reopened"
+                | "task.unblocked"
+                | "thread.synced"
+        ) {
+            let value = serde_json::from_slice(event.payload)
+                .map_err(|error| ThreadEventPayloadError::LegacyJson(error.to_string()))?;
+            let decoded = super::legacy_json::from_legacy_event(&value).map_err(ThreadEventPayloadError::LegacyJson)?;
+            if decoded.kind() != event.event_type {
+                return Err(ThreadEventPayloadError::TypeMismatch);
+            }
+            return Ok(EventDecodeOutcome::Decoded(decoded));
+        }
         if !is_known_event_type(event.event_type) {
             return Ok(EventDecodeOutcome::Skipped);
         }

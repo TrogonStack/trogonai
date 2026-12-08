@@ -223,3 +223,12 @@ async fn task_batch_creates_threads_in_the_order_the_caller_gave() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn deployed_completed_batch_receipt_retains_its_thread_ids() -> Result<()> {
+    let manifest = super::decode_manifest(CREATED, include_bytes!("../fixtures/task.batch_created.json"))?;
+    assert_eq!(manifest.channel, "dev");
+    assert_eq!(manifest.request, "request-1");
+    assert_eq!(manifest.thread_ids, ["thr-1", "thr-2"]);
+    Ok(())
+}

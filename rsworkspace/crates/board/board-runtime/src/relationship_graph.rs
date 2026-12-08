@@ -16,13 +16,21 @@ mod constants;
 use constants::{FILTER, SNAPSHOT};
 
 fn cached_graph(value: &[u8], head: u64) -> Option<(u64, IssueGraph)> {
-    let encoded = EncodedSnapshot::from_bytes(value).ok()?;
-    let snapshot = decode_snapshot::<state_v1::IssueGraphSnapshot>(encoded).ok()?;
-    let cursor = snapshot.position.as_u64();
+    let (cursor, state) = match EncodedSnapshot::from_bytes(value) {
+        Ok(encoded) => {
+            let snapshot = decode_snapshot::<state_v1::IssueGraphSnapshot>(encoded).ok()?;
+            (snapshot.position.as_u64(), snapshot.payload)
+        }
+        Err(_) => {
+            let legacy: crate::legacy_projection::LegacyProjection<state_v1::IssueGraphSnapshot> =
+                serde_json::from_slice(value).ok()?;
+            (legacy.cursor, legacy.state)
+        }
+    };
     if cursor > head {
         return None;
     }
-    let graph = IssueGraph::from(snapshot.payload);
+    let graph = IssueGraph::from(state);
     if !graph.has_consistent_hierarchy() {
         return None;
     }
@@ -71,3 +79,6 @@ impl Store {
         Ok(graph)
     }
 }
+
+#[cfg(test)]
+mod tests;

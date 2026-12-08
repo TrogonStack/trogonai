@@ -12,7 +12,15 @@ use crate::codec::{decode_event_case, event_type, snapshot_type as proto_snapsho
 #[error("{0}")]
 pub struct TenantDefinitionsStateSnapshotPayloadError(#[source] buffa::DecodeError);
 
-pub type TenantDefinitionsEventPayloadError = EventPayloadError<buffa::DecodeError>;
+#[derive(Debug, thiserror::Error)]
+pub enum TenantDefinitionsDecodeError {
+    #[error(transparent)]
+    Protobuf(#[from] buffa::DecodeError),
+    #[error(transparent)]
+    LegacyJson(#[from] serde_json::Error),
+}
+
+pub type TenantDefinitionsEventPayloadError = EventPayloadError<TenantDefinitionsDecodeError>;
 
 impl v1::TenantDefinitionsEvent {
     /// Stable public kind string used by projections.
@@ -43,6 +51,11 @@ impl EventDecode for v1::TenantDefinitionsEvent {
     type Error = TenantDefinitionsEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        if let Some(legacy) = super::legacy_json::decode(event.event_type, event.payload)
+            .map_err(|error| TenantDefinitionsEventPayloadError::Decode(error.into()))?
+        {
+            return Ok(EventDecodeOutcome::Decoded(legacy));
+        }
         let Some(event) = decode_event_case::<v1::DefinitionChanged, TenantDefinitionsEventCase>(&event)
             .or_else(|| decode_event_case::<v1::StarterInitialized, TenantDefinitionsEventCase>(&event))
         else {
@@ -50,7 +63,7 @@ impl EventDecode for v1::TenantDefinitionsEvent {
         };
         event
             .map(|event| EventDecodeOutcome::Decoded(v1::TenantDefinitionsEvent { event: Some(event) }))
-            .map_err(TenantDefinitionsEventPayloadError::Decode)
+            .map_err(|error| TenantDefinitionsEventPayloadError::Decode(error.into()))
     }
 }
 
