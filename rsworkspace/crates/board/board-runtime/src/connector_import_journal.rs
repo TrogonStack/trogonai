@@ -9,6 +9,7 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
+    connector_claims::refused_before_write,
     thread_revision::is_revision_conflict,
 };
 
@@ -76,9 +77,16 @@ impl Store {
                 self.verify_connector_intake_command(board, caller, intake, command)
                     .await?;
             }
-            Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
-            if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
-                self.reserve_message_id(board, &command.thread_id, id).await?;
+            let acquired = Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
+            if let ThreadAction::ImportConnectorReply { id, .. } = &command.action
+                && let Err(error) = self.reserve_message_id(board, &command.thread_id, id).await
+            {
+                // Another thread holds the id, so this append cannot happen: give back the locations
+                // it would have claimed.
+                if refused_before_write(&error) {
+                    self.release_acquired(board, &acquired).await;
+                }
+                return Err(error);
             }
             #[cfg(test)]
             if append_fault_test_hook::take(&command.thread_id) {

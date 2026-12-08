@@ -24,6 +24,7 @@ impl v1::ReservationEvent {
 pub const fn reservation_event_kind(event: &ReservationEventCase) -> &'static str {
     match event {
         ReservationEventCase::Reserved(_) => "reservation.reserved",
+        ReservationEventCase::Released(_) => "reservation.released",
     }
 }
 
@@ -99,13 +100,16 @@ impl SnapshotPayloadDecode for state_v1::ReservationStateSnapshot {
 fn encode_reservation_event_case(event: &ReservationEventCase) -> Vec<u8> {
     match event {
         ReservationEventCase::Reserved(inner) => inner.encode_to_vec(),
+        ReservationEventCase::Released(inner) => inner.encode_to_vec(),
     }
 }
 
 fn decode_reservation_event_case(
     event: EventData<'_>,
 ) -> Result<Option<ReservationEventCase>, ReservationEventPayloadError> {
-    let Some(event) = decode_event_case::<v1::Reserved, ReservationEventCase>(&event) else {
+    let Some(event) = decode_event_case::<v1::Reserved, ReservationEventCase>(&event)
+        .or_else(|| decode_event_case::<v1::Released, ReservationEventCase>(&event))
+    else {
         return Ok(None);
     };
 
@@ -115,6 +119,7 @@ fn decode_reservation_event_case(
 fn reservation_event_case_type(event: &ReservationEventCase) -> &'static str {
     match event {
         ReservationEventCase::Reserved(_) => event_type::<v1::Reserved>(),
+        ReservationEventCase::Released(_) => event_type::<v1::Released>(),
     }
 }
 

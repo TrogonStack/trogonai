@@ -11,8 +11,9 @@ use board_domain::{
 
 use super::append_fault_test_hook;
 use crate::{
-    Store, access::Caller, connector_identity::imported_reply_id, connector_import::ConnectorPostInput,
-    pull_watchers::SyncRegistration, test_support::Server,
+    Store, access::Caller, connector_delivery::ConnectorDeliveryError, connector_identity::imported_reply_id,
+    connector_import::ConnectorPostInput, lookup_index::connector_locations::Location, pull_watchers::SyncRegistration,
+    reservation::Reserved, test_support::Server,
 };
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -201,5 +202,52 @@ async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> 
     .await;
     assert!(duplicate.is_err(), "an imported external message is not imported again");
     assert_eq!(copies_of(&store, &root, EXTERNAL_REPLY).await?, 1);
+    Ok(())
+}
+
+fn location_identity(caller: &Caller, location: Location<'_>) -> Result<String> {
+    Ok(serde_json::to_string(&(
+        "connector-location",
+        caller.actor().as_str(),
+        &location,
+    ))?)
+}
+
+#[tokio::test]
+async fn a_root_refused_for_a_taken_message_gives_back_the_thread_it_reserved() -> Result<()> {
+    let (_server, store, connector, channel) = started().await?;
+    let thread = "journal:room:refused";
+    let message = "external/refused";
+    // Another root already holds the external message, but not the external thread around it.
+    let blocker = store
+        .reserve(
+            BOARD,
+            &location_identity(&connector, Location::Message(thread, message))?,
+            "thr-01jd0000000000000000000001/msg-01jd0000000000000000000001",
+            || async { Ok(None) },
+        )
+        .await?;
+    assert!(matches!(blocker, Reserved::Acquired));
+
+    let refused =
+        Box::pin(store.import_connector_root(BOARD, &connector, input(&channel, Some("refused"), thread, message)))
+            .await;
+    assert!(matches!(
+        refused
+            .expect_err("the external message belongs to another root")
+            .downcast_ref::<ConnectorDeliveryError>(),
+        Some(ConnectorDeliveryError::AlreadySynced)
+    ));
+    assert_eq!(
+        store
+            .reservation_holder(
+                BOARD,
+                &location_identity(&connector, Location::Thread(thread))?,
+                || async { Ok(None) }
+            )
+            .await?,
+        None,
+        "the refused import gave back the external thread it reserved first"
+    );
     Ok(())
 }
