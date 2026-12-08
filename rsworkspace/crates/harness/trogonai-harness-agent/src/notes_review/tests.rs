@@ -38,12 +38,7 @@ fn pending_ids<'a>(pending: &[Pending<'a>]) -> Vec<(&'a str, usize)> {
 
 #[test]
 fn the_record_of_checked_sessions_reads_back_what_it_wrote_and_skips_lines_it_cannot_read() {
-    let record = Reviewed::parse("a 0f1e
-not-a-record
-b two words
-
-c 9a
-");
+    let record = Reviewed::parse("a 0f1e\nnot-a-record\nb two words\n\nc 9a\n");
 
     assert_eq!(record.render(), "a 0f1e\nc 9a\n");
     assert_eq!(Reviewed::parse(&record.render()), record);
