@@ -407,6 +407,41 @@ impl GraphIndex {
 }
 
 impl IssueGraph {
+    /// Check the redundant hierarchy indexes before trusting a persisted replay position.
+    pub fn has_consistent_hierarchy(&self) -> bool {
+        let parents: BTreeMap<_, _> = self
+            .parents
+            .iter()
+            .map(|edge| (edge.child.as_str(), edge.parent.as_str()))
+            .collect();
+        if parents.len() != self.parents.len() {
+            return false;
+        }
+        let mut child_lists = BTreeSet::new();
+        let mut children = BTreeSet::new();
+        for entry in &self.children {
+            if !child_lists.insert(entry.parent.as_str()) || entry.children.len() > MAX_CHILDREN {
+                return false;
+            }
+            for child in &entry.children {
+                if parents.get(child.as_str()) != Some(&entry.parent.as_str()) || !children.insert(child.as_str()) {
+                    return false;
+                }
+            }
+        }
+        children.len() == parents.len()
+            && parents.keys().all(|child| {
+                let mut ancestor = *child;
+                for _ in 0..MAX_SUB_LEVELS {
+                    let Some(parent) = parents.get(ancestor) else {
+                        return true;
+                    };
+                    ancestor = parent;
+                }
+                !parents.contains_key(ancestor)
+            })
+    }
+
     pub fn parent(&self, child: &str) -> Option<&str> {
         self.0
             .parents

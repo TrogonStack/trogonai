@@ -1,0 +1,79 @@
+edition = "2024";
+
+package trogonai.board.tenants.v1;
+
+// TenantDefinitionsEvent is the tenant definitions aggregate's persisted event stream.
+message TenantDefinitionsEvent {
+  oneof event {
+    DefinitionChanged definition_changed = 1;
+    StarterInitialized starter_initialized = 2;
+  }
+}
+
+// DefinitionChanged records a definition create, update, retire, or delete.
+message DefinitionChanged {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+  Definition definition = 3;
+}
+
+// StarterInitialized records that starter provisioning has run for this tenant.
+message StarterInitialized {}
+
+// Definition is the complete value of a tenant issue type or field.
+message Definition {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string description = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool retired = 5 [features.field_presence = LEGACY_REQUIRED];
+  oneof kind {
+    IssueType issue_type = 6;
+    FieldDefinition field = 7;
+  }
+}
+
+message IssueType {
+  string color = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message FieldDefinition {
+  FieldKind kind = 1 [features.field_presence = LEGACY_REQUIRED];
+  Visibility visibility = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated string pinned_type_ids = 3;
+  bool pin_untyped = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message FieldKind {
+  oneof kind {
+    TextField text = 1;
+    NumberField number = 2;
+    DateField date = 3;
+    OptionsField single_select = 4;
+    OptionsField multi_select = 5;
+  }
+}
+
+message TextField {}
+
+message NumberField {}
+
+message DateField {}
+
+message OptionsField {
+  repeated OptionDefinition options = 1;
+}
+
+message OptionDefinition {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string description = 3 [features.field_presence = LEGACY_REQUIRED];
+  string color = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool retired = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum Visibility {
+  VISIBILITY_UNSPECIFIED = 0;
+  VISIBILITY_RESTRICTED = 1;
+  VISIBILITY_PUBLIC = 2;
+}
