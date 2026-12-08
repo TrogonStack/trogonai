@@ -1,7 +1,7 @@
-//! Runtime adapter for the pull watcher journal: one stream subject per watcher owner.
-
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+//! Event journal adapter for streams that hold one decider subject per append.
+//!
+//! Streams that predate the decider runtime hold JSON records without a type header;
+//! each journal carries a decoder that turns those records into current protobuf events.
 
 use async_nats::jetstream::{
     self, ErrorCode,
@@ -9,121 +9,101 @@ use async_nats::jetstream::{
     message::{PublishMessage, StreamMessage},
     stream::{RawMessageError, RawMessageErrorKind},
 };
-use board_domain::pull_watcher::{LegacyEntry, PullWatcherEvent, PullWatcherState};
 use chrono::{DateTime, Utc};
-use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType, Evolve};
 use trogon_decider_nats::{
     StreamStoreError, StreamSubject, TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE, record_stream_message,
     subject_current_position,
 };
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, Event, EventId, Headers, ReadFrom, ReadSnapshotRequest,
-    ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse, Snapshot, SnapshotRead, SnapshotWrite, StreamAppend,
-    StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition, WriteSnapshotRequest, WriteSnapshotResponse,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, Event, EventId, Headers, ReadFrom, ReadStreamRequest,
+    ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 
-use super::constants::{LEGACY_EVENT_ID_PREFIX, STREAM};
+mod constants;
+
+use constants::LEGACY_EVENT_ID_PREFIX;
+
+/// A legacy record re-encoded as a current event: its type name and payload.
+pub(crate) struct LegacyEvent {
+    pub(crate) r#type: String,
+    pub(crate) content: Vec<u8>,
+}
+
+/// Turns one stored legacy JSON record into its current event.
+pub(crate) type LegacyDecoder = fn(&[u8]) -> Result<LegacyEvent, String>;
+
+/// Encodes a current event so a [`LegacyDecoder`] can return it.
+pub(crate) fn legacy_event<E: EventEncode + EventType>(event: &E) -> Result<LegacyEvent, String> {
+    Ok(LegacyEvent {
+        r#type: event.event_type().map_err(|error| error.to_string())?.to_owned(),
+        content: event.encode().map_err(|error| error.to_string())?,
+    })
+}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum JournalError {
-    #[error("the watcher journal changed since it was read")]
+    #[error("the journal subject changed since it was read")]
     Conflict,
     #[error(transparent)]
     Fetch(#[from] RawMessageError),
     #[error(transparent)]
     Record(#[from] StreamStoreError),
-    #[error("watcher journal subject is invalid: {0}")]
+    #[error("journal subject is invalid: {0}")]
     Subject(String),
-    #[error("legacy watcher journal entry could not be decoded: {0}")]
-    Legacy(#[from] serde_json::Error),
-    #[error("watcher journal event could not be encoded: {0}")]
-    Encode(String),
-    #[error("watcher journal record has an invalid timestamp")]
+    #[error("legacy journal record could not be decoded: {0}")]
+    Legacy(String),
+    #[error("journal record has an invalid timestamp")]
     Timestamp,
-    #[error("watcher journal append carries {0} events, exactly one is required")]
+    #[error("journal append carries {0} events, exactly one is required")]
     EventCount(usize),
-    #[error("watcher journal event header is invalid: {0}")]
+    #[error("journal event header is invalid: {0}")]
     Header(String),
-    #[error("watcher journal event identity was already recorded")]
+    #[error("journal event identity was already recorded")]
     Duplicate,
     #[error(transparent)]
     Publish(#[from] jetstream::context::PublishError),
     #[error(transparent)]
     Position(#[from] trogon_decider_runtime::InvalidStreamPositionError),
-    #[error("legacy watcher journal event id is invalid: {0}")]
+    #[error("legacy journal event id is invalid: {0}")]
     EventId(String),
 }
 
-/// Folded journal states kept in memory, keyed by subject.
-#[derive(Clone, Default)]
-pub(super) struct StateCache {
-    states: Arc<Mutex<BTreeMap<String, (u64, Arc<PullWatcherState>)>>>,
-}
-
-impl StateCache {
-    pub(super) fn get(&self, subject: &str) -> Option<(u64, Arc<PullWatcherState>)> {
-        self.states
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(subject)
-            .cloned()
-    }
-
-    pub(super) fn put(&self, subject: &str, revision: u64, state: Arc<PullWatcherState>) {
-        let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
-        if states.get(subject).is_none_or(|(current, _)| *current <= revision) {
-            states.insert(subject.to_owned(), (revision, state));
-        }
-    }
-}
-
-impl SnapshotRead<PullWatcherState, str> for StateCache {
-    type Error = std::convert::Infallible;
-
-    async fn read_snapshot(
-        &self,
-        request: ReadSnapshotRequest<'_, str>,
-    ) -> Result<ReadSnapshotResponse<PullWatcherState>, Self::Error> {
-        let snapshot = self.get(request.snapshot_id).and_then(|(revision, state)| {
-            StreamPosition::try_new(revision)
-                .ok()
-                .map(|position| Snapshot::new(position, (*state).clone()))
-        });
-        Ok(ReadSnapshotResponse { snapshot })
-    }
-}
-
-impl SnapshotWrite<PullWatcherState, str> for StateCache {
-    type Error = std::convert::Infallible;
-
-    async fn write_snapshot(
-        &self,
-        request: WriteSnapshotRequest<'_, PullWatcherState, str>,
-    ) -> Result<WriteSnapshotResponse, Self::Error> {
-        self.put(
-            request.snapshot_id,
-            request.snapshot.position.as_u64(),
-            Arc::new(request.snapshot.payload.clone()),
-        );
-        Ok(WriteSnapshotResponse)
-    }
-}
-
-/// The watcher journal stream, read and appended one owner subject at a time.
+/// An event stream, read and appended one subject at a time.
 #[derive(Clone)]
 pub(crate) struct Journal {
-    pub(super) js: jetstream::Context,
-    pub(super) stream: jetstream::stream::Stream,
+    js: jetstream::Context,
+    stream: jetstream::stream::Stream,
+    stream_name: &'static str,
+    legacy: LegacyDecoder,
 }
 
 impl Journal {
+    pub(crate) fn new(
+        js: jetstream::Context,
+        stream: jetstream::stream::Stream,
+        stream_name: &'static str,
+        legacy: LegacyDecoder,
+    ) -> Self {
+        Self {
+            js,
+            stream,
+            stream_name,
+            legacy,
+        }
+    }
+
+    pub(crate) fn stream(&self) -> &jetstream::stream::Stream {
+        &self.stream
+    }
+
     /// Replays one subject from `after` (exclusive) through its head into `state`.
-    pub(super) async fn replay(
-        &self,
-        subject: &StreamSubject,
-        after: u64,
-        state: PullWatcherState,
-    ) -> anyhow::Result<(u64, PullWatcherState)> {
+    pub(crate) async fn replay<E, S>(&self, subject: &StreamSubject, after: u64, state: S) -> anyhow::Result<(u64, S)>
+    where
+        E: EventDecode,
+        S: Evolve<E>,
+        S::Error: Send + Sync + 'static,
+    {
         let from = match StreamPosition::try_new(after.saturating_add(1)) {
             Ok(position) if after > 0 => ReadFrom::Position(position),
             _ => ReadFrom::Beginning,
@@ -137,10 +117,10 @@ impl Journal {
         let mut state = state;
         let mut revision = after;
         for recorded in response.events {
-            let event = PullWatcherEvent::decode(EventData::new(&recorded.event.r#type, &recorded.event.content))?
+            let event = E::decode(EventData::new(&recorded.event.r#type, &recorded.event.content))?
                 .into_decoded()
-                .ok_or_else(|| anyhow::anyhow!("unknown watcher journal event type {}", recorded.event.r#type))?;
-            state = trogon_decider::Evolve::evolve(state, &event)?;
+                .ok_or_else(|| anyhow::anyhow!("unknown journal event type {}", recorded.event.r#type))?;
+            state = state.evolve(&event)?;
             revision = recorded.stream_position.as_u64();
         }
         Ok((
@@ -156,16 +136,9 @@ fn subject(stream_id: &str) -> Result<StreamSubject, JournalError> {
     StreamSubject::new(stream_id.to_owned()).map_err(|error| JournalError::Subject(error.to_string()))
 }
 
-/// Entries written before the journal moved onto the decider runtime are JSON without a type header.
-fn legacy(message: StreamMessage, stream_id: &str) -> Result<StreamEvent, JournalError> {
-    let event = LegacyEntry::decode(&message.payload)?.into_event();
-    let r#type = event
-        .event_type()
-        .map_err(|error| JournalError::Encode(error.to_string()))?
-        .to_owned();
-    let content = event
-        .encode()
-        .map_err(|error| JournalError::Encode(error.to_string()))?;
+/// Records written before the stream moved onto the decider runtime are JSON without a type header.
+fn legacy(decode: LegacyDecoder, message: StreamMessage, stream_id: &str) -> Result<StreamEvent, JournalError> {
+    let LegacyEvent { r#type, content } = decode(&message.payload).map_err(JournalError::Legacy)?;
     let recorded_at = DateTime::<Utc>::from_timestamp(message.time.unix_timestamp(), message.time.nanosecond())
         .ok_or(JournalError::Timestamp)?;
     Ok(StreamEvent {
@@ -223,7 +196,7 @@ impl StreamRead<str> for Journal {
             let recorded = if message.headers.get(TROGON_EVENT_TYPE).is_some() {
                 record_stream_message(message, request.stream_id)?
             } else {
-                legacy(message, request.stream_id)?
+                legacy(self.legacy, message, request.stream_id)?
             };
             response.events.push(recorded);
         }
@@ -242,7 +215,7 @@ impl StreamAppend<str> for Journal {
             .payload(event.content.clone().into())
             .message_id(event.id.to_string())
             .header(TROGON_EVENT_TYPE, event.r#type.as_str())
-            .expected_stream(STREAM);
+            .expected_stream(self.stream_name);
         for (name, value) in event.headers.iter() {
             message = message.header(
                 format!("{TROGON_EVENT_HEADER_PREFIX}{}", name.as_str()),

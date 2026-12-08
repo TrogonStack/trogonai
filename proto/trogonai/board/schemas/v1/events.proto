@@ -1,0 +1,40 @@
+edition = "2024";
+
+package trogonai.board.schemas.v1;
+
+import "trogonai/board/board/v1/values.proto";
+import "trogonai/board/threads/v1/values.proto";
+
+// SchemaEvent is one change to the version history of a named block schema.
+message SchemaEvent {
+  oneof event {
+    SchemaVersionRegistered version_registered = 1;
+  }
+}
+
+// SchemaVersionRegistered records the immutable definition of one schema version.
+message SchemaVersionRegistered {
+  uint64 version = 1 [features.field_presence = LEGACY_REQUIRED];
+  // definition_json is the JSON Schema document as JSON text.
+  string definition_json = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// BoardSchemaEvent is one change to a board's data schema registry.
+message BoardSchemaEvent {
+  oneof event {
+    BoardSchemaRegistered registered = 1;
+  }
+}
+
+// BoardSchemaRegistered records the immutable definition of one board schema version.
+message BoardSchemaRegistered {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 version = 2 [features.field_presence = LEGACY_REQUIRED];
+  string description = 3;
+  // schema_json is the JSON Schema document as JSON text.
+  string schema_json = 4 [features.field_presence = LEGACY_REQUIRED];
+  string actor = 5 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Principal principal = 6;
+  trogonai.board.threads.v1.ActorProfile profile = 7;
+  uint64 at_ms = 8 [features.field_presence = LEGACY_REQUIRED];
+}

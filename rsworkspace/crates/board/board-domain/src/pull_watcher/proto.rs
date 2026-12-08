@@ -2,8 +2,6 @@
 
 use buffa::MessageField;
 use trogonai_proto::board::pull_watchers::{InboxChangeCase, MatchChangeCase, PullWatcherEventCase, v1};
-use trogonai_proto::board::v1 as board_v1;
-use trogonai_proto::board::v1::__buffa::oneof::principal::Kind as PrincipalKind;
 
 use super::{
     PullWatcherEvolveError,
@@ -12,7 +10,7 @@ use super::{
         SyncRegistration, VercelWakeTarget,
     },
 };
-use crate::board::{Principal, PrincipalId};
+use crate::principal_proto::{principal_from_proto, principal_to_proto};
 
 type Result<T> = std::result::Result<T, PullWatcherEvolveError>;
 
@@ -22,29 +20,6 @@ fn required<'a, T>(value: Option<&'a T>, field: &'static str) -> Result<&'a T> {
 
 fn attempts(value: u32) -> Result<u8> {
     u8::try_from(value).map_err(|_| PullWatcherEvolveError::Invalid("attempts"))
-}
-
-fn principal_to_proto(value: &Principal) -> board_v1::Principal {
-    let id = |id: &PrincipalId| {
-        Box::new(board_v1::PrincipalId {
-            value: id.as_str().to_owned(),
-        })
-    };
-    let kind = match value {
-        Principal::Person(value) => PrincipalKind::Person(id(value)),
-        Principal::Workload(value) => PrincipalKind::Workload(id(value)),
-    };
-    board_v1::Principal { kind: Some(kind) }
-}
-
-fn principal_from_proto(value: &board_v1::Principal) -> Result<Principal> {
-    let id = |id: &board_v1::PrincipalId| {
-        PrincipalId::try_from(id.value.clone()).map_err(|_| PullWatcherEvolveError::Invalid("owner"))
-    };
-    match required(value.kind.as_ref(), "owner")? {
-        PrincipalKind::Person(value) => Ok(Principal::Person(id(value)?)),
-        PrincipalKind::Workload(value) => Ok(Principal::Workload(id(value)?)),
-    }
 }
 
 pub(super) fn registration_to_proto(value: &Registration) -> v1::Registration {
@@ -84,7 +59,8 @@ pub(super) fn registration_to_proto(value: &Registration) -> v1::Registration {
 
 pub(super) fn registration_from_proto(value: &v1::Registration) -> Result<Registration> {
     Ok(Registration {
-        owner: principal_from_proto(required(value.owner.as_option(), "owner")?)?,
+        owner: principal_from_proto(required(value.owner.as_option(), "owner")?)
+            .ok_or(PullWatcherEvolveError::Invalid("owner"))?,
         workflow_repository_id: value.workflow_repository_id.clone(),
         wake: value.wake.as_option().map(|wake| VercelWakeTarget {
             team_id: wake.team_id.clone(),

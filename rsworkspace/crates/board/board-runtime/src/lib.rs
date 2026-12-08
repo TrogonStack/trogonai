@@ -12,6 +12,7 @@ mod constants;
 mod cursor;
 mod dependency_action;
 mod family_guard;
+mod legacy_journal;
 mod projection;
 mod relationship_graph;
 mod relationship_scope;

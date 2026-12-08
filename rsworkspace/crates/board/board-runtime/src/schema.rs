@@ -1,11 +1,20 @@
 use std::num::NonZeroU64;
 
-use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::{self, context::PublishErrorKind, message::PublishMessage};
+use anyhow::{Result, ensure};
+use async_nats::jetstream;
+use board_domain::schema_registry::{
+    LegacySchemaVersion, RegisterSchemaVersion, SchemaDecideError, SchemaVersions, v1::SchemaEvent,
+};
 use board_domain::thread::{Block, ThreadAction};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use trogon_decider_nats::{StreamSubject, ensure_stream, subject_current_position};
+use trogon_decider_nats::{StreamSubject, ensure_stream};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+
+use crate::legacy_journal::{Journal, JournalError, LegacyEvent, legacy_event};
+
+mod constants;
+
+use constants::{RETRIES, STREAM, SUBJECT_PREFIX};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SchemaError {
@@ -23,10 +32,10 @@ pub enum SchemaError {
     BlockMismatch { reference: String },
 }
 
+/// Registered versions of every named block schema, one stream subject per name.
 #[derive(Clone)]
 pub struct Schemas {
-    js: jetstream::Context,
-    stream: jetstream::stream::Stream,
+    journal: Journal,
 }
 
 struct Reference<'a> {
@@ -49,14 +58,17 @@ impl<'a> Reference<'a> {
         Ok(Self { name, version })
     }
     fn subject(&self) -> Result<StreamSubject> {
-        Ok(StreamSubject::new(format!("trogonai.board.v1.schemas.{}", self.name))?)
+        Ok(StreamSubject::new(format!("{SUBJECT_PREFIX}.{}", self.name))?)
     }
 }
 
-#[derive(Deserialize, Serialize)]
-struct RegisteredSchema {
-    version: NonZeroU64,
-    definition: Value,
+/// Versions registered before the decider runtime are JSON [`LegacySchemaVersion`] records.
+fn legacy(payload: &[u8]) -> Result<LegacyEvent, String> {
+    legacy_event(
+        &LegacySchemaVersion::decode(payload)
+            .map_err(|error| error.to_string())?
+            .into_event(),
+    )
 }
 
 impl Schemas {
@@ -64,70 +76,55 @@ impl Schemas {
         let stream = ensure_stream(
             &js,
             jetstream::stream::Config {
-                name: "BOARD_SCHEMAS".into(),
-                subjects: vec!["trogonai.board.v1.schemas.*".into()],
+                name: STREAM.into(),
+                subjects: vec![format!("{SUBJECT_PREFIX}.*")],
                 ..Default::default()
             },
         )
         .await?;
-        Ok(Self { js, stream })
+        Ok(Self {
+            journal: Journal::new(js, stream, STREAM, legacy),
+        })
     }
 
-    async fn find(&self, reference: &Reference<'_>) -> Result<(Option<Value>, u64)> {
-        let subject = reference.subject()?;
-        let head = subject_current_position(&self.stream, &subject)
-            .await?
-            .map(|p| p.as_u64())
-            .unwrap_or(0);
-        let mut next = 1;
-        while next <= head {
-            let msg = self
-                .stream
-                .get_first_raw_message_by_subject(subject.as_str(), next)
-                .await?;
-            let found: RegisteredSchema = serde_json::from_slice(&msg.payload)?;
-            if found.version == reference.version {
-                return Ok((Some(found.definition), head));
-            }
-            next = msg.sequence.checked_add(1).context("schema stream sequence overflow")?;
-        }
-        Ok((None, head))
+    async fn versions(&self, reference: &Reference<'_>) -> Result<SchemaVersions> {
+        let (_, versions) = self
+            .journal
+            .replay::<SchemaEvent, _>(&reference.subject()?, 0, SchemaVersions::default())
+            .await?;
+        Ok(versions)
     }
 
     pub async fn get(&self, name_version: &str) -> Result<Value> {
         let reference = Reference::parse(name_version)?;
-        self.find(&reference)
+        self.versions(&reference)
             .await?
-            .0
+            .get(reference.version)
+            .cloned()
             .ok_or_else(|| SchemaError::NotRegistered.into())
     }
 
+    /// Registers an immutable schema version. Registering the same definition again succeeds.
     pub async fn register(&self, name_version: &str, definition: Value) -> Result<()> {
         let reference = Reference::parse(name_version)?;
         jsonschema::validator_for(&definition).map_err(|_| SchemaError::InvalidDefinition)?;
-        let record = RegisteredSchema {
+        let command = RegisterSchemaVersion {
+            subject: reference.subject()?.as_str().to_owned(),
             version: reference.version,
             definition,
         };
-        let subject = reference.subject()?;
-        let payload = serde_json::to_vec(&record)?;
-        for _ in 0..8 {
-            let (current, head) = self.find(&reference).await?;
-            if let Some(existing) = current {
-                ensure!(existing == record.definition, SchemaError::DefinitionConflict);
-                return Ok(());
+        let execution =
+            CommandExecution::new(&self.journal, &command).with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
+        match Box::pin(execution.execute()).await {
+            Ok(_) | Err(CommandError::Decide(SchemaDecideError::AlreadyRegistered)) => Ok(()),
+            Err(CommandError::Decide(SchemaDecideError::DefinitionConflict)) => {
+                Err(SchemaError::DefinitionConflict.into())
             }
-            let message = PublishMessage::build()
-                .payload(payload.clone().into())
-                .expected_stream("BOARD_SCHEMAS")
-                .expected_last_subject_sequence(head);
-            match self.js.send_publish(subject.as_str().to_owned(), message).await?.await {
-                Ok(_) => return Ok(()),
-                Err(e) if e.kind() == PublishErrorKind::WrongLastSequence => continue,
-                Err(e) => return Err(e.into()),
+            Err(CommandError::Append(JournalError::Conflict) | CommandError::PreconditionConflict(_)) => {
+                Err(SchemaError::Contended.into())
             }
+            Err(error) => Err(error.into()),
         }
-        Err(SchemaError::Contended.into())
     }
 
     pub async fn validate(&self, block: &Block) -> Result<()> {

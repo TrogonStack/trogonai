@@ -9,24 +9,32 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::{Context as JetStream, context::PublishErrorKind, message::PublishMessage, stream};
+use anyhow::{Result, ensure};
+use async_nats::jetstream::{Context as JetStream, stream};
+use board_domain::schema_registry::{
+    BoardSchemaDecideError, BoardSchemaRegistry, LegacyBoardSchema, MAX_BOARD_SCHEMAS, RegisterBoardSchema,
+    RegisteredBoardSchema, v1::BoardSchemaEvent,
+};
 use board_domain::{board::Principal, thread::ActorProfile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::OnceCell;
-use trogon_decider_nats::{StreamSubject, ensure_stream, subject_current_position};
+use trogon_decider_nats::{StreamSubject, ensure_stream};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+
+use crate::legacy_journal::{Journal, JournalError, LegacyEvent, legacy_event};
 
 mod constants;
 use constants::{
-    COMMIT_SHA_PATTERN, DEPLOYMENT_URL_PATTERN, GIT_COMMIT, MAX_DESCRIPTION, MAX_NAME, MAX_SCHEMAS, MAX_VERSION,
-    STREAM, SUBJECT_PREFIX, VERCEL_DEPLOYMENT,
+    COMMIT_SHA_PATTERN, DEPLOYMENT_URL_PATTERN, GIT_COMMIT, MAX_DESCRIPTION, MAX_NAME, MAX_VERSION, RETRIES, STREAM,
+    SUBJECT_PREFIX, VERCEL_DEPLOYMENT,
 };
 
+/// Data schemas each board registers, one stream subject per board.
 #[derive(Clone)]
 pub struct BoardSchemas {
     js: JetStream,
-    stream: Arc<OnceCell<stream::Stream>>,
+    journal: Arc<OnceCell<Journal>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -84,27 +92,21 @@ pub enum BoardSchemaError {
     ImmutableDefinition,
     #[error("schema version is registered with another description")]
     ImmutableDescription,
-    #[error("a board can register up to {MAX_SCHEMAS} schema versions")]
+    #[error("a board can register up to {MAX_BOARD_SCHEMAS} schema versions")]
     TooMany,
     #[error("board schema registry changed concurrently; retry registration")]
     Contended,
 }
 
-#[derive(Deserialize, Serialize)]
-struct RegisteredSchema {
-    definition: NewSchema,
-    actor: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    principal: Option<Principal>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    profile: Option<ActorProfile>,
-    at_ms: u64,
-}
-
-impl From<RegisteredSchema> for DataSchema {
-    fn from(record: RegisteredSchema) -> Self {
+impl From<RegisteredBoardSchema> for DataSchema {
+    fn from(record: RegisteredBoardSchema) -> Self {
         Self {
-            definition: record.definition,
+            definition: NewSchema {
+                name: record.name,
+                version: record.version,
+                description: record.description,
+                schema: record.schema,
+            },
             registered_by: Some(record.actor),
             registered_principal: record.principal,
             registered_profile: record.profile,
@@ -113,18 +115,27 @@ impl From<RegisteredSchema> for DataSchema {
     }
 }
 
+/// Registrations recorded before the decider runtime are JSON [`LegacyBoardSchema`] records.
+fn legacy(payload: &[u8]) -> Result<LegacyEvent, String> {
+    legacy_event(
+        &LegacyBoardSchema::decode(payload)
+            .map_err(|error| error.to_string())?
+            .into_event(),
+    )
+}
+
 impl BoardSchemas {
     pub(crate) fn new(js: JetStream) -> Self {
         Self {
             js,
-            stream: Arc::default(),
+            journal: Arc::default(),
         }
     }
 
-    async fn stream(&self) -> Result<&stream::Stream> {
-        self.stream
+    async fn journal(&self) -> Result<&Journal> {
+        self.journal
             .get_or_try_init(|| async {
-                ensure_stream(
+                let stream = ensure_stream(
                     &self.js,
                     stream::Config {
                         name: STREAM.into(),
@@ -132,39 +143,24 @@ impl BoardSchemas {
                         ..Default::default()
                     },
                 )
-                .await
+                .await?;
+                anyhow::Ok(Journal::new(self.js.clone(), stream, STREAM, legacy))
             })
             .await
-            .map_err(Into::into)
     }
 
-    async fn registrations(&self, subject: &StreamSubject) -> Result<(Vec<RegisteredSchema>, u64)> {
-        let stream = self.stream().await?;
-        let head = subject_current_position(stream, subject)
+    async fn registry(&self, subject: &StreamSubject) -> Result<BoardSchemaRegistry> {
+        let (_, registry) = self
+            .journal()
             .await?
-            .map_or(0, |position| position.as_u64());
-        let mut registrations = Vec::new();
-        let mut next = 1;
-        while next <= head {
-            let message = stream.get_first_raw_message_by_subject(subject.as_str(), next).await?;
-            ensure!(message.sequence <= head, "schema registry history changed");
-            registrations.push(serde_json::from_slice(&message.payload)?);
-            next = message
-                .sequence
-                .checked_add(1)
-                .context("schema stream sequence overflow")?;
-        }
-        Ok((registrations, head))
+            .replay::<BoardSchemaEvent, _>(subject, 0, BoardSchemaRegistry::default())
+            .await?;
+        Ok(registry)
     }
 
     pub async fn list(&self, board: &str) -> Result<Vec<DataSchema>> {
-        let (mut registrations, _) = self.registrations(&board_subject(board)?).await?;
-        registrations.sort_unstable_by(|a, b| {
-            a.definition
-                .name
-                .cmp(&b.definition.name)
-                .then(a.definition.version.cmp(&b.definition.version))
-        });
+        let mut registrations = self.registry(&board_subject(board)?).await?.into_schemas();
+        registrations.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.version.cmp(&b.version)));
         Ok(built_ins()?
             .into_iter()
             .chain(registrations.into_iter().map(DataSchema::from))
@@ -180,11 +176,10 @@ impl BoardSchemas {
         {
             return Ok(schema);
         }
-        self.registrations(&subject)
+        self.registry(&subject)
             .await?
-            .0
-            .into_iter()
-            .find(|record| record.definition.name == name && record.definition.version == version)
+            .find(name, version)
+            .cloned()
             .map(DataSchema::from)
             .ok_or_else(|| BoardSchemaError::NotFound.into())
     }
@@ -240,52 +235,44 @@ impl BoardSchemas {
             BoardSchemaError::InvalidDefinition
         );
 
-        // All versions share one subject per board, so the same CAS protects the registry limit
-        // and version immutability across gateways.
-        for _ in 0..8 {
-            let (registrations, head) = self.registrations(&subject).await?;
-            let count = registrations.len();
-            if let Some(existing) = registrations.into_iter().find(|record| {
-                record.definition.name == definition.name && record.definition.version == definition.version
-            }) {
-                ensure!(
-                    definition::equivalent(&existing.definition.schema, &definition.schema),
-                    BoardSchemaError::ImmutableDefinition
-                );
-                ensure!(
-                    existing.definition.description == definition.description,
-                    BoardSchemaError::ImmutableDescription
-                );
-                return Ok(SchemaRegistration {
-                    schema: existing.into(),
-                    created: false,
-                });
-            }
-            ensure!(count < MAX_SCHEMAS, BoardSchemaError::TooMany);
-
-            let record = RegisteredSchema {
-                definition: definition.clone(),
+        // All versions share one subject per board, so the decider sees the whole registry
+        // and the subject's expected version protects the limit and immutability across gateways.
+        let command = RegisterBoardSchema {
+            subject: subject.as_str().to_owned(),
+            schema: RegisteredBoardSchema {
+                name: definition.name,
+                version: definition.version,
+                description: definition.description,
+                schema: definition.schema,
                 actor: actor.to_owned(),
                 principal: principal.cloned(),
-                profile: profile.clone(),
+                profile,
                 at_ms: u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?,
-            };
-            let publish = PublishMessage::build()
-                .payload(serde_json::to_vec(&record)?.into())
-                .expected_stream(STREAM)
-                .expected_last_subject_sequence(head);
-            match self.js.send_publish(subject.as_str().to_owned(), publish).await?.await {
-                Ok(_) => {
-                    return Ok(SchemaRegistration {
-                        schema: record.into(),
-                        created: true,
-                    });
-                }
-                Err(error) if error.kind() == PublishErrorKind::WrongLastSequence => continue,
-                Err(error) => return Err(error.into()),
+            },
+        };
+        let execution = CommandExecution::new(self.journal().await?, &command)
+            .with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
+        match Box::pin(execution.execute()).await {
+            Ok(_) => Ok(SchemaRegistration {
+                schema: command.schema.into(),
+                created: true,
+            }),
+            Err(CommandError::Decide(BoardSchemaDecideError::AlreadyRegistered(existing))) => Ok(SchemaRegistration {
+                schema: (*existing).into(),
+                created: false,
+            }),
+            Err(CommandError::Decide(BoardSchemaDecideError::ImmutableDefinition)) => {
+                Err(BoardSchemaError::ImmutableDefinition.into())
             }
+            Err(CommandError::Decide(BoardSchemaDecideError::ImmutableDescription)) => {
+                Err(BoardSchemaError::ImmutableDescription.into())
+            }
+            Err(CommandError::Decide(BoardSchemaDecideError::TooMany)) => Err(BoardSchemaError::TooMany.into()),
+            Err(CommandError::Append(JournalError::Conflict) | CommandError::PreconditionConflict(_)) => {
+                Err(BoardSchemaError::Contended.into())
+            }
+            Err(error) => Err(error.into()),
         }
-        Err(BoardSchemaError::Contended.into())
     }
 }
 

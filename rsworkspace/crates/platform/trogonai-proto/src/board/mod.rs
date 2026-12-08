@@ -4,6 +4,7 @@ pub mod pull_watchers;
 pub mod relationships;
 pub mod reservations;
 pub mod schedules;
+pub mod schemas;
 pub mod threads;
 
 pub use crate::r#gen::trogonai::board::board::state::v1 as state_v1;

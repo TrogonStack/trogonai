@@ -6,10 +6,14 @@ use board_runtime::{
     Store,
     board_schemas::{BoardSchemaError, DataSchema, NewSchema},
 };
+use futures_util::future::join_all;
 use serde_json::{Value, json};
+use trogon_decider_nats::TROGON_EVENT_TYPE;
 
 const STUDIO: &str = "brd-01jd0000000000000000000000";
 const LAB: &str = "brd-01jd0000000000000000000001";
+const STREAM: &str = "BOARD_SCOPED_SCHEMAS";
+const STUDIO_SUBJECT: &str = "trogonai.board.v1.scoped_schemas.brd-01jd0000000000000000000000";
 
 fn schema(name: &str, version: u32) -> NewSchema {
     NewSchema {
@@ -249,5 +253,112 @@ async fn registry_cap_applies_to_each_board_under_concurrent_writes() -> anyhow:
     );
     assert!(registry.register(LAB, "bob", schema("next", 1)).await?.created);
     assert_eq!(ids(&store, LAB).await.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_json_registrations_replay_and_keep_the_cap_under_concurrent_writes() -> anyhow::Result<()> {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let registry = &store.board_schemas;
+    registry.list(STUDIO).await?;
+    let fixture = schema("fixture", 1);
+    for version in 1..500u32 {
+        let record = json!({
+            "definition": {
+                "name": fixture.name,
+                "version": version,
+                "description": fixture.description,
+                "schema": fixture.schema,
+            },
+            "actor": "alice",
+            "principal": {"person": "alice"},
+            "profile": {"name": "Alice"},
+            "at_ms": 1_700_000_000_000u64 + u64::from(version),
+        });
+        js.publish(STUDIO_SUBJECT, serde_json::to_vec(&record)?.into())
+            .await?
+            .await?;
+    }
+
+    let legacy = registry.get(STUDIO, "fixture@7").await?;
+    assert_eq!(legacy.registered_by.as_deref(), Some("alice"));
+    assert!(legacy.registered_principal.is_some());
+    assert_eq!(
+        legacy.registered_profile.as_ref().map(|profile| profile.name.as_str()),
+        Some("Alice")
+    );
+    assert_eq!(legacy.registered_at_ms, Some(1_700_000_000_007));
+    assert_eq!(
+        legacy.definition,
+        NewSchema {
+            version: 7,
+            ..fixture.clone()
+        }
+    );
+    let repeated = registry
+        .register(
+            STUDIO,
+            "bob",
+            NewSchema {
+                version: 7,
+                ..fixture.clone()
+            },
+        )
+        .await?;
+    assert!(!repeated.created);
+    assert_eq!(repeated.schema.registered_by.as_deref(), Some("alice"));
+
+    let other_store = Store::open(js.clone()).await?;
+    let (left, right) = tokio::join!(
+        registry.register(STUDIO, "alice", schema("last-a", 1)),
+        other_store.board_schemas.register(STUDIO, "bob", schema("last-b", 1)),
+    );
+    let (winner, rejected) = match (left, right) {
+        (Ok(winner), Err(rejected)) | (Err(rejected), Ok(winner)) => (winner, rejected),
+        other => panic!("expected one registration at the remaining slot, got {other:?}"),
+    };
+    assert!(winner.created);
+    assert!(matches!(rejected.downcast_ref(), Some(BoardSchemaError::TooMany)));
+    assert_eq!(ids(&store, STUDIO).await.len(), 502);
+
+    let mut stream = js.get_stream(STREAM).await?;
+    assert_eq!(stream.info().await?.state.messages, 500);
+    let appended = stream.get_last_raw_message_by_subject(STUDIO_SUBJECT).await?;
+    assert!(appended.headers.get(TROGON_EVENT_TYPE).is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_identical_registrations_create_one_version() -> anyhow::Result<()> {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let stores = join_all((0..8).map(|_| Store::open(js.clone()))).await;
+    let stores = stores.into_iter().collect::<Result<Vec<_>, _>>()?;
+
+    let actors: Vec<_> = (0..stores.len()).map(|index| format!("actor-{index}")).collect();
+    let results = join_all(
+        stores
+            .iter()
+            .zip(&actors)
+            .map(|(store, actor)| store.board_schemas.register(STUDIO, actor, schema("fixture", 1))),
+    )
+    .await;
+    let results = results.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
+    assert_eq!(results.iter().filter(|registration| registration.created).count(), 1);
+    let creator = results
+        .iter()
+        .find(|registration| registration.created)
+        .and_then(|registration| registration.schema.registered_by.clone());
+    assert!(
+        results
+            .iter()
+            .all(|registration| registration.schema.registered_by == creator),
+        "every caller sees the one stored registration"
+    );
+
+    let mut stream = js.get_stream(STREAM).await?;
+    assert_eq!(stream.info().await?.state.messages, 1);
     Ok(())
 }

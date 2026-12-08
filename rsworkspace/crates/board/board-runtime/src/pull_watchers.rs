@@ -4,7 +4,8 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, stream};
 use board_domain::board::{AccessContext, Principal};
 use board_domain::pull_watcher::{
-    Pending, PullWatcherAction, PullWatcherCommand, PullWatcherDecideError, PullWatcherState, RegisterWatcher,
+    LegacyEntry, Pending, PullWatcherAction, PullWatcherCommand, PullWatcherDecideError, PullWatcherEvent,
+    PullWatcherState, RegisterWatcher,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -14,16 +15,17 @@ use trogon_decider_runtime::{
     ReplayChunkSize, Snapshots, StreamPosition, TokioSnapshotTaskScheduler,
 };
 
+use crate::legacy_journal::{Journal, JournalError, LegacyEvent, legacy_event};
 use crate::snapshot::PAGE;
 use crate::{Store, board_id};
 
 mod constants;
 mod inbox;
-mod journal;
+mod state_cache;
 pub use board_domain::pull_watcher::{MatchSource, Registration, SyncRegistration, VercelWakeTarget, WatchDefinitions};
 use constants::{PREFIX, RETRIES, STREAM};
 pub use inbox::{InboxAck, InboxDisposition, InboxError, InboxEvent, InboxLease, InboxMatch, InboxPushInput};
-use journal::{Journal, JournalError, StateCache};
+use state_cache::StateCache;
 
 #[derive(Clone, Debug)]
 pub struct Claimable {
@@ -129,6 +131,15 @@ fn lease_tokens(count: usize) -> Result<Vec<String>, getrandom::Error> {
     (0..count).map(|_| lease_token()).collect()
 }
 
+/// Journal entries written before the decider runtime are JSON [`LegacyEntry`] records.
+fn legacy(payload: &[u8]) -> Result<LegacyEvent, String> {
+    legacy_event(
+        &LegacyEntry::decode(payload)
+            .map_err(|error| error.to_string())?
+            .into_event(),
+    )
+}
+
 pub struct PullWatchers {
     journal: Journal,
     cache: StateCache,
@@ -154,13 +165,13 @@ impl PullWatchers {
         )
         .await?;
         Ok(Self {
-            journal: Journal { js, stream },
+            journal: Journal::new(js, stream, STREAM, legacy),
             cache: StateCache::default(),
         })
     }
 
     async fn load(&self, subject: StreamSubject) -> Result<WatchSnapshot> {
-        let head = subject_current_position(&self.journal.stream, &subject)
+        let head = subject_current_position(self.journal.stream(), &subject)
             .await?
             .map_or(0, StreamPosition::as_u64);
         let cached = self.cache.get(subject.as_str());
@@ -175,7 +186,10 @@ impl PullWatchers {
             || (0, PullWatcherState::default()),
             |(revision, state)| (revision, (*state).clone()),
         );
-        let (revision, state) = self.journal.replay(&subject, after, state).await?;
+        let (revision, state) = self
+            .journal
+            .replay::<PullWatcherEvent, _>(&subject, after, state)
+            .await?;
         let state = Arc::new(state);
         self.cache.put(subject.as_str(), revision, state.clone());
         Ok(WatchSnapshot {
@@ -239,7 +253,7 @@ impl PullWatchers {
         board_id(board)?;
         let mut subjects = self
             .journal
-            .stream
+            .stream()
             .info_with_subjects(format!("{PREFIX}.{board}.*"))
             .await?;
         let mut registrations = Vec::new();
@@ -413,7 +427,7 @@ impl PullWatchers {
                     .collect(),
             )),
             Outcome::Rejected(PullWatcherDecideError::NoChanges) => {
-                let head = subject_current_position(&self.journal.stream, &snapshot.subject)
+                let head = subject_current_position(self.journal.stream(), &snapshot.subject)
                     .await?
                     .map_or(0, StreamPosition::as_u64);
                 Ok((head == snapshot.revision).then(Vec::new))
