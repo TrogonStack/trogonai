@@ -343,12 +343,13 @@ impl TaskQueue<'_> {
             targets.retain(|target| super::reactor::target_order(target) > super::reactor::target_order(last));
         }
         let mut edges = BTreeMap::new();
-        if (matches!(change, Some(ThreadChangeCase::TaskCreated(_)))
-            || matches!(
-                action,
-                Some(TaskEventCase::NeedsChanged(_) | TaskEventCase::Reopened(_))
-            ))
-            && let Some(row) = self.row(board, id).await?
+        if (matches!(
+            change,
+            Some(ThreadChangeCase::TaskCreated(_) | ThreadChangeCase::TaskAttached(_))
+        ) || matches!(
+            action,
+            Some(TaskEventCase::NeedsChanged(_) | TaskEventCase::Reopened(_))
+        )) && let Some(row) = self.row(board, id).await?
         {
             for need in row.task.needs() {
                 edges.insert((id.clone(), need.clone()), None);

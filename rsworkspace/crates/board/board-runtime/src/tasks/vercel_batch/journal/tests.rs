@@ -141,13 +141,21 @@ async fn unkeyed_task_batch_recovers_after_one_thread_and_broker_restart() -> Re
         Some(CREATED),
         "maintenance must finish accepted work without a client retry"
     );
+    let observation = store
+        .stream()
+        .get_first_raw_message_by_subject(&first_subject, first_position + 1)
+        .await?;
+    assert_eq!(
+        observation.headers.get(TROGON_EVENT_TYPE).map(|v| v.as_str()),
+        Some("trogonai.board.threads.v1.TaskDependencyChangedEvent")
+    );
     assert_eq!(
         store
             .stream()
             .get_last_raw_message_by_subject(&first_subject)
             .await?
             .sequence,
-        first_position
+        observation.sequence
     );
     for (id, text) in decision.manifest.thread_ids.iter().zip(["review", "work"]) {
         let state = store.thread_state(BOARD, id).await?;
@@ -1040,5 +1048,25 @@ async fn chunk_retry_after_prerequisite_completion_preserves_attempt() -> Result
     let retry = store.create_vercel_batch(BOARD, &caller, input()?).await;
     assert!(retry.is_ok(), "retry failed: {:?}", retry.as_ref().err());
     assert_eq!(retry?.threads, prior.manifest.thread_ids);
+    Ok(())
+}
+
+#[tokio::test]
+async fn attached_batch_task_observes_already_processed_completion() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let need = prerequisite(&store, &caller).await?;
+    let mut input = batch(None, "attach")?;
+    input.tasks[0].needs = vec![PlanNeed::ThreadId(need.clone())];
+    let subject = store.accept_vercel_batch(BOARD, &caller, input).await?;
+    complete_prerequisite(&store, &caller, &need).await?;
+    let queue = TaskQueue::open(&store).await?;
+    queue.tick_rows(BOARD).await?;
+    let receipt = store
+        .finish_batch(BOARD, &subject)
+        .await?
+        .context("materialized batch")?;
+    queue.tick(BOARD).await?;
+    let state = store.thread_state(BOARD, &receipt.threads[0]).await?;
+    assert!(state.task().context("attached task")?.completed_needs().contains(&need));
     Ok(())
 }
