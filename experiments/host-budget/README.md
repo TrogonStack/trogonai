@@ -135,6 +135,24 @@ The natural next step is a hybrid: jobserver tokens for CPU, plus a cap on concu
 - **That work costs the big builds about 10%**: mean finish 46–53 s against 42–47 s with slots, because small work runs on top of the 16 slots.
 - **A pool of 8 bought nothing over 4.** The split and the hybrid are within noise of each other; the hybrid used about 0.5 GiB less memory.
 
+### Round 9: the shim's kind defaults
+
+`omarchy1-r9-*.json`: no daemon, the default lanes with the benchmark's hand-given sizes (`run --cpu 8 --mem-mb 3000` for cold builds, `--cpu 2 --mem-mb 1000` for edits), and the same lanes reached through the shim, three repetitions. In the shim arm every command is a plain `cargo build` with the shim first on `PATH`, sized by the kind table in the crate. The question is whether "a target dir already holds a build" sorts real work into the right lane. No other remote job ran, but the box was busy from outside (load before an arm 17–61), so the batch cells are noisy, the third repetition most of all.
+
+**Every lease got its intended size**: all 42 cold builds were `cold 8cpu/3000MB`, and all 194 agent edits were `rebuild 2cpu/1000MB`, the hand-given numbers.
+
+| Scenario | Arm | Mean build finish (s) | All builds (s) | Small jobs run | Small job p50 / p90 / max (s) | Peak RSS (GiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| mixed, 6 builds + 3 agents | no daemon | 75 / 77 / 75 | 75 / 78 / 77 | 43–49 | 3.1–3.4 / 3.9–4.9 / 4.8–5.7 | 11.1–11.6 |
+| | hand-sized | 49 / 47 / 48 | 75 / 73 / 73 | 64–72 | 1.0–1.4 / 1.6–2.5 / 2.0–2.7 | 4.4–4.7 |
+| | shim | 42 / 42 / 48 | 63 / 63 / 72 | 63–66 | 1.0–1.1 / 1.2–2.6 / 1.4–2.8 | 4.4–4.9 |
+| batch, 8 builds | no daemon | 89 / 98 / 94 | 90 / 100 / 94 | | | 14.0–14.6 |
+| | hand-sized | 57 / 61 / 67 | 93 / 99 / 114 | | | 3.9–4.2 |
+| | shim | 57 / 57 / 90 | 91 / 94 / 143 | | | 3.9–4.0 |
+
+- **The shim matches hand sizing.** Same lanes, same lease sizes, and results within the run-to-run spread; its third batch repetition started under the heaviest outside load.
+- **Going through the shim costs nothing measurable**: edits took about a second, as with hand-given sizes.
+
 Earlier results (`omarchy1-corrected-*.json`, `omarchy1-n*.jsonl`) came from the supervisor backend in a PID namespace; the `.jsonl` files used launch-order waits and overstate first and mean finish times.
 
 ## References

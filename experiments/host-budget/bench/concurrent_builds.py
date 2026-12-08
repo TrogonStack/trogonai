@@ -10,7 +10,9 @@ Scenarios:
   question is the small-job latency over the whole run and what it costs the big builds.
 
 Arms: no daemon; reserved CPU slots only; slots for big builds plus a small jobserver
-pool for small work (the default, 2/4/8 tokens); one host jobserver for everything. Peak RSS and the peak number of running rustc processes are sampled
+pool for small work (the default, 2/4/8 tokens); one host jobserver for everything; the
+default lanes reached through the shim, which sizes each plain `cargo build` by its kind
+instead of the benchmark's --cpu/--mem-mb. Peak RSS and the peak number of running rustc processes are sampled
 every 0.2 s over the benchmark's own process tree plus the daemon's lease scopes
 (cgroup isolation runs commands outside this process tree).
 """
@@ -98,6 +100,10 @@ def cargo_env():
 
 
 def wrap(args, arm, sock, argv, cpu, mem_mb, label):
+    if arm.get("shim"):
+        # The shim directory first on PATH, as an agent session has it; no sizes given.
+        env = cargo_env()
+        return argv, dict(env, PATH=f"{sock.parent / 'shims'}:{env['PATH']}", HOSTBUDGET_SOCKET=str(sock))
     if arm["serve"] is None:
         return argv, dict(cargo_env(), CARGO_BUILD_JOBS=str(cpu))
     return ([args.bin, "--socket", str(sock), "run", "--cpu", str(cpu), "--mem-mb", str(mem_mb),
@@ -106,6 +112,9 @@ def wrap(args, arm, sock, argv, cpu, mem_mb, label):
 
 def run_arm(args, arm, work, quick_srcs):
     sock = work / "hb.sock"
+    if arm.get("shim"):
+        (work / "shims").mkdir()
+        (work / "shims" / "cargo").symlink_to(args.bin)
     builds = []
     for i in range(args.builds):
         src = work / f"wt{i}"
@@ -169,10 +178,15 @@ def run_arm(args, arm, work, quick_srcs):
             daemon.terminate()
             daemon.wait()
     waits = []
+    kinds = {}
     if daemon:
         for line in (work / "leases.jsonl").read_text().splitlines():
             entry = json.loads(line)
             waits.append(round(entry["granted_at"] - entry["queued_at"], 1))
+            # The shim starts each label with the kind it picked; count each size it gave.
+            if arm.get("shim"):
+                size = f"{entry['label'].split()[0]} {entry['cpu']}cpu/{entry['mem_mb']}MB"
+                kinds[size] = kinds.get(size, 0) + 1
         expected = len(builds) + (args.scenario == "quick") + len(small)
         # A managed arm whose commands never reached the daemon would measure nothing.
         assert len(waits) == expected, f"{arm['name']}: {len(waits)} leases, expected {expected}"
@@ -188,6 +202,8 @@ def run_arm(args, arm, work, quick_srcs):
         "peak_rustc": peak["rustc"],
         "min_mem_available_mb": round(peak["min_avail"]),
     }
+    if kinds:
+        result["lease_sizes"] = kinds
     if quick is not None:
         result["quick_s"] = quick
     if small:
@@ -231,6 +247,7 @@ ARMS = {
     "split2": {"name": "slots + small pool 2", "serve": ["--lane", "big=slots,min-cpu=4", "--lane", "small=pool:2"]},
     "split8": {"name": "slots + small pool 8", "serve": ["--lane", "big=slots,min-cpu=4", "--lane", "small=pool:8"]},
     "jobserver": {"name": "jobserver", "serve": ["--lane", "all=pool"]},
+    "shim": {"name": "shim, kind defaults", "serve": [], "shim": True},
 }
 
 

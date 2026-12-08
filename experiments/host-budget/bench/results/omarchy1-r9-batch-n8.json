@@ -1,0 +1,318 @@
+{
+  "meta": {
+    "scenario": "batch",
+    "builds": 8,
+    "jobs": 8,
+    "mem_mb": 3000,
+    "host_cpu": 16,
+    "quick_cpu": 2,
+    "quick_delay": 3.0,
+    "agents": 3,
+    "agent_gap": 2.0,
+    "nproc": 16,
+    "load_before": [
+      22.14453125,
+      26.8408203125,
+      18.20849609375
+    ]
+  },
+  "results": [
+    {
+      "arm": "free-for-all",
+      "makespan_s": 89.8,
+      "mean_completion_s": 88.6,
+      "first_done_s": 86.2,
+      "build_end_s": [
+        86.2,
+        86.9,
+        88.7,
+        89.0,
+        89.3,
+        89.6,
+        89.6,
+        89.8
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 14916,
+      "peak_rustc": 64,
+      "min_mem_available_mb": 49151,
+      "rep": 0,
+      "load_before": [
+        22.1,
+        26.8,
+        18.2
+      ]
+    },
+    {
+      "arm": "slots + small pool 4",
+      "makespan_s": 92.6,
+      "mean_completion_s": 56.5,
+      "first_done_s": 21.9,
+      "build_end_s": [
+        21.9,
+        21.9,
+        43.9,
+        44.3,
+        67.2,
+        67.8,
+        92.2,
+        92.6
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        21.9,
+        21.9,
+        43.9,
+        44.2,
+        67.2,
+        67.8
+      ],
+      "peak_tree_rss_mb": 4024,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 53785,
+      "rep": 0,
+      "load_before": [
+        49.4,
+        35.7,
+        22.2
+      ]
+    },
+    {
+      "arm": "shim, kind defaults",
+      "makespan_s": 91.3,
+      "mean_completion_s": 56.7,
+      "first_done_s": 23.0,
+      "build_end_s": [
+        23.0,
+        23.5,
+        45.1,
+        45.6,
+        67.2,
+        67.9,
+        90.3,
+        91.3
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        23.0,
+        23.5,
+        45.1,
+        45.6,
+        67.2,
+        67.9
+      ],
+      "peak_tree_rss_mb": 4033,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 54250,
+      "lease_sizes": {
+        "cold 8cpu/3000MB": 8
+      },
+      "rep": 0,
+      "load_before": [
+        21.9,
+        30.1,
+        21.5
+      ]
+    },
+    {
+      "arm": "shim, kind defaults",
+      "makespan_s": 93.8,
+      "mean_completion_s": 57.0,
+      "first_done_s": 22.2,
+      "build_end_s": [
+        22.2,
+        22.2,
+        44.5,
+        44.6,
+        67.4,
+        67.5,
+        93.5,
+        93.8
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        22.2,
+        22.2,
+        44.5,
+        44.6,
+        67.4,
+        67.5
+      ],
+      "peak_tree_rss_mb": 4127,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 53949,
+      "lease_sizes": {
+        "cold 8cpu/3000MB": 8
+      },
+      "rep": 1,
+      "load_before": [
+        17.5,
+        26.6,
+        21.1
+      ]
+    },
+    {
+      "arm": "slots + small pool 4",
+      "makespan_s": 99.0,
+      "mean_completion_s": 61.1,
+      "first_done_s": 24.6,
+      "build_end_s": [
+        24.6,
+        24.9,
+        47.7,
+        48.4,
+        72.7,
+        72.9,
+        98.6,
+        99.0
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        24.6,
+        24.9,
+        47.7,
+        48.4,
+        72.7,
+        72.9
+      ],
+      "peak_tree_rss_mb": 4129,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 52723,
+      "rep": 1,
+      "load_before": [
+        17.0,
+        23.8,
+        20.6
+      ]
+    },
+    {
+      "arm": "free-for-all",
+      "makespan_s": 100.0,
+      "mean_completion_s": 97.8,
+      "first_done_s": 96.6,
+      "build_end_s": [
+        96.6,
+        96.8,
+        97.1,
+        97.7,
+        97.8,
+        98.0,
+        98.9,
+        100.0
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 14313,
+      "peak_rustc": 64,
+      "min_mem_available_mb": 48278,
+      "rep": 1,
+      "load_before": [
+        16.3,
+        21.8,
+        20.2
+      ]
+    },
+    {
+      "arm": "free-for-all",
+      "makespan_s": 94.1,
+      "mean_completion_s": 93.7,
+      "first_done_s": 92.8,
+      "build_end_s": [
+        92.8,
+        93.4,
+        93.7,
+        93.8,
+        93.9,
+        94.0,
+        94.0,
+        94.1
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 14911,
+      "peak_rustc": 64,
+      "min_mem_available_mb": 49385,
+      "rep": 2,
+      "load_before": [
+        52.7,
+        34.3,
+        25.0
+      ]
+    },
+    {
+      "arm": "slots + small pool 4",
+      "makespan_s": 114.1,
+      "mean_completion_s": 66.5,
+      "first_done_s": 22.1,
+      "build_end_s": [
+        22.1,
+        22.1,
+        47.5,
+        47.5,
+        82.3,
+        82.6,
+        113.7,
+        114.1
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        22.0,
+        22.1,
+        47.5,
+        47.5,
+        82.3,
+        82.6
+      ],
+      "peak_tree_rss_mb": 4265,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 51486,
+      "rep": 2,
+      "load_before": [
+        60.8,
+        43.1,
+        29.1
+      ]
+    },
+    {
+      "arm": "shim, kind defaults",
+      "makespan_s": 142.7,
+      "mean_completion_s": 90.0,
+      "first_done_s": 36.8,
+      "build_end_s": [
+        36.8,
+        37.8,
+        71.5,
+        74.7,
+        106.6,
+        108.0,
+        141.8,
+        142.7
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        36.8,
+        37.8,
+        71.5,
+        74.7,
+        106.5,
+        108.0
+      ],
+      "peak_tree_rss_mb": 4130,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 51196,
+      "lease_sizes": {
+        "cold 8cpu/3000MB": 8
+      },
+      "rep": 2,
+      "load_before": [
+        31.3,
+        37.4,
+        28.6
+      ]
+    }
+  ]
+}
