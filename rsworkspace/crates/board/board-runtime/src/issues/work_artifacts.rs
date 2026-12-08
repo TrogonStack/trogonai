@@ -152,7 +152,7 @@ impl Store {
                     outputs: outputs.clone(),
                 },
             };
-            let Some(event) = self.commit_task_completion(board, &command).await? else {
+            let Some(event) = self.commit_task_completion(board, &command, epoch).await? else {
                 continue;
             };
             let numbers = self
@@ -168,11 +168,15 @@ impl Store {
     ///
     /// Returns `None` when another writer moved the thread first, so the caller
     /// gathers its inputs again and either replays the accepted completion or
-    /// reports the conflict.
-    async fn commit_task_completion(
+    /// reports the conflict. A rejected decision counts as such a move when a
+    /// completion with outputs for `epoch` already landed: a concurrent retry
+    /// of the same completion committed between the caller's read and this
+    /// decision, and the caller replays its receipt.
+    pub(super) async fn commit_task_completion(
         &self,
         board: &str,
         command: &CompleteTaskWithOutputs,
+        epoch: u64,
     ) -> Result<Option<ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
@@ -190,6 +194,16 @@ impl Store {
                 Ok(None)
             }
             Err(CommandError::PreconditionConflict(_)) => Ok(None),
+            Err(CommandError::Decide(error)) => {
+                if self
+                    .accepted_output_event(board, &command.command.thread_id, epoch)
+                    .await?
+                    .is_some()
+                {
+                    return Ok(None);
+                }
+                Err(error.into())
+            }
             Err(error) => Err(error.into()),
         }
     }
