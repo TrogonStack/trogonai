@@ -154,7 +154,7 @@ mod completion_race {
         let first = store
             .complete_task_with_artifacts(BOARD, &who, &issue, TASK, 1, outputs())
             .await?;
-        assert!(store.commit_task_completion(BOARD, &retry, 1).await?.is_none());
+        assert!(store.commit_task_completion(BOARD, &retry).await?.is_none());
         assert_eq!(
             store
                 .complete_task_with_artifacts(BOARD, &who, &issue, TASK, 1, outputs())
@@ -172,7 +172,7 @@ mod completion_race {
         let issue = claimed(&store, &who).await?;
         let retry = completion(&who, &issue)?;
         task(&store, &who, TaskCommand::Complete { epoch: 1 }, "plain").await?;
-        let error = store.commit_task_completion(BOARD, &retry, 1).await.unwrap_err();
+        let error = store.commit_task_completion(BOARD, &retry).await.unwrap_err();
         assert!(
             error
                 .chain()
