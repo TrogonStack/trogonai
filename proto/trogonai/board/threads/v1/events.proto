@@ -85,10 +85,10 @@ message ThreadChange {
     TaskCreatedChange task_created = 8;
     TaskAttachedChange task_attached = 9;
     TaskChange task = 10;
-    TransferFenceAcquired transfer_fence_acquired = 11;
-    TransferFenceReleased transfer_fence_released = 12;
-    TransferFenceDeclined transfer_fence_declined = 13;
-    TaskQuarantined task_quarantined = 14;
+    TransferFenceAcquired transfer_fence_acquired = 13;
+    TransferFenceReleased transfer_fence_released = 14;
+    TransferFenceDeclined transfer_fence_declined = 15;
+    TaskQuarantined task_quarantined = 16;
   }
 }
 

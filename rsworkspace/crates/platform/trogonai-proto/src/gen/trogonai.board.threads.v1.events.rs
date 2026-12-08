@@ -2183,7 +2183,7 @@ impl ::buffa::Message for ThreadChange {
                     let inner = x.compute_size(__cache);
                     __cache.set(__slot, inner);
                     size
-                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
             }
@@ -2281,7 +2281,7 @@ impl ::buffa::Message for ThreadChange {
                 }
                 __buffa::oneof::thread_change::Change::TransferFenceAcquired(x) => {
                     ::buffa::types::put_len_delimited_header(
-                        11u32,
+                        13u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -2289,7 +2289,7 @@ impl ::buffa::Message for ThreadChange {
                 }
                 __buffa::oneof::thread_change::Change::TransferFenceReleased(x) => {
                     ::buffa::types::put_len_delimited_header(
-                        12u32,
+                        14u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -2297,7 +2297,7 @@ impl ::buffa::Message for ThreadChange {
                 }
                 __buffa::oneof::thread_change::Change::TransferFenceDeclined(x) => {
                     ::buffa::types::put_len_delimited_header(
-                        13u32,
+                        15u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -2305,7 +2305,7 @@ impl ::buffa::Message for ThreadChange {
                 }
                 __buffa::oneof::thread_change::Change::TaskQuarantined(x) => {
                     ::buffa::types::put_len_delimited_header(
-                        14u32,
+                        16u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -2531,7 +2531,7 @@ impl ::buffa::Message for ThreadChange {
                     );
                 }
             }
-            11u32 => {
+            13u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -2553,7 +2553,7 @@ impl ::buffa::Message for ThreadChange {
                     );
                 }
             }
-            12u32 => {
+            14u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -2575,7 +2575,7 @@ impl ::buffa::Message for ThreadChange {
                     );
                 }
             }
-            13u32 => {
+            15u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -2597,7 +2597,7 @@ impl ::buffa::Message for ThreadChange {
                     );
                 }
             }
-            14u32 => {
+            16u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
