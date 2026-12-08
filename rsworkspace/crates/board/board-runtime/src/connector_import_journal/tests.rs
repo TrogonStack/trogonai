@@ -6,12 +6,13 @@ use board_domain::{
         AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorSyncGrant, Grant, Grantee, Permission,
         Principal,
     },
-    thread::{ActorProfile, ConnectorActor, ConnectorActorKind, ConnectorOrigin, Content},
+    thread::{ActorProfile, ConnectorActor, ConnectorActorKind, ConnectorOrigin, Content, ThreadAction, ThreadError},
 };
 
 use super::append_fault_test_hook;
 use crate::{
-    Store, access::Caller, connector_delivery::ConnectorDeliveryError, connector_import::ConnectorPostInput,
+    Store, access::Caller, connector_claims::commit_pause_test_hook, connector_delivery::ConnectorDeliveryError,
+    connector_identity::imported_reply_id, connector_import::ConnectorPostInput,
     lookup_index::connector_locations::Location, pull_watchers::SyncRegistration, reservation::Reserved,
     test_support::Server,
 };
@@ -20,6 +21,8 @@ const BOARD: &str = "brd-01jd0000000000000000000000";
 const KEY: &str = "journal";
 const EXTERNAL_THREAD: &str = "journal:room:root";
 const EXTERNAL_REPLY: &str = "external/keyless";
+const CONFLICT_THREAD: &str = "journal:room:conflict";
+const RETRY_THREAD: &str = "journal:room:retry";
 
 struct Disarm;
 
@@ -85,6 +88,11 @@ fn input<'a>(channel: &'a ChannelPath, id: Option<&'a str>, thread: &str, messag
 }
 
 async fn started() -> Result<(Server, Store, Caller, ChannelPath)> {
+    let (server, store, _manager, connector, channel) = started_with_manager().await?;
+    Ok((server, store, connector, channel))
+}
+
+async fn started_with_manager() -> Result<(Server, Store, Caller, Caller, ChannelPath)> {
     let server = Server::start().await;
     let store = Store::open(server.jetstream().await).await?;
     let manager = caller(Principal::Person("manager".to_owned().try_into()?));
@@ -131,7 +139,7 @@ async fn started() -> Result<(Server, Store, Caller, ChannelPath)> {
             }],
         )
         .await?;
-    Ok((server, store, connector, channel))
+    Ok((server, store, manager, connector, channel))
 }
 
 async fn copies_of(store: &Store, root: &str, message: &str) -> Result<usize> {
@@ -248,6 +256,136 @@ async fn a_root_refused_for_a_taken_message_gives_back_the_thread_it_reserved() 
             .await?,
         None,
         "the refused import gave back the external thread it reserved first"
+    );
+    Ok(())
+}
+
+async fn holder(store: &Store, connector: &Caller, location: Location<'_>) -> Result<Option<String>> {
+    store
+        .reservation_holder(BOARD, &location_identity(connector, location)?, || async { Ok(None) })
+        .await
+}
+
+#[tokio::test]
+async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_reserved() -> Result<()> {
+    let (_server, store, manager, connector, channel) = started_with_manager().await?;
+    let external = "external/refused-after-conflict";
+    let root = Box::pin(store.import_connector_root(
+        BOARD,
+        &connector,
+        input(&channel, Some("root"), CONFLICT_THREAD, "external/root"),
+    ))
+    .await?
+    .thread_id;
+    let reply_id = imported_reply_id(&connector, &root, CONFLICT_THREAD, external)?;
+
+    // The first attempt reserves the external message, then a native reply takes its message id
+    // before it appends: the append hits a revision conflict and the retry is refused.
+    let pause = commit_pause_test_hook::arm(&root);
+    let (refused, native) = tokio::join!(
+        Box::pin(store.import_connector_reply(
+            BOARD,
+            &connector,
+            &root,
+            input(&channel, None, CONFLICT_THREAD, external),
+        )),
+        async {
+            pause.reached.notified().await;
+            let native = Box::pin(store.write_message(
+                BOARD,
+                &manager,
+                &root,
+                None,
+                ThreadAction::Reply {
+                    id: reply_id.clone(),
+                    content: Content {
+                        markdown: "native reply".into(),
+                        ..Default::default()
+                    },
+                    labels: Default::default(),
+                    no_sync: None,
+                    reply_to: None,
+                    after: None,
+                },
+            ))
+            .await;
+            pause.resume.notify_one();
+            native
+        }
+    );
+    native?;
+    let refused = refused.expect_err("the retry finds the message id taken");
+    assert!(
+        refused
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref::<ThreadError>(), Some(ThreadError::MessageExists))),
+        "{refused:?}"
+    );
+
+    let location = Location::Message(CONFLICT_THREAD, external);
+    assert_eq!(
+        holder(&store, &connector, location).await?,
+        None,
+        "the refused import gave back the external message it reserved before the conflict"
+    );
+    let other = store
+        .reserve(
+            BOARD,
+            &location_identity(&connector, location)?,
+            "thr-01jd0000000000000000000002/msg-01jd0000000000000000000002",
+            || async { Ok(None) },
+        )
+        .await?;
+    assert!(
+        matches!(other, Reserved::Acquired),
+        "another root can claim the external message"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reply_refused_by_its_own_landed_retry_keeps_the_location() -> Result<()> {
+    let (_server, store, connector, channel) = started().await?;
+    let external = "external/landed-by-retry";
+    let root = Box::pin(store.import_connector_root(
+        BOARD,
+        &connector,
+        input(&channel, Some("root"), RETRY_THREAD, "external/root"),
+    ))
+    .await?
+    .thread_id;
+    let reply_id = imported_reply_id(&connector, &root, RETRY_THREAD, external)?;
+
+    // A retry of the same import finds the paused attempt's reservation held and lands first, so the
+    // paused attempt is refused on its retry. The landed retry still relies on the reservation.
+    let pause = commit_pause_test_hook::arm(&root);
+    let (refused, landed) = tokio::join!(
+        Box::pin(
+            store.import_connector_reply(BOARD, &connector, &root, input(&channel, None, RETRY_THREAD, external),)
+        ),
+        async {
+            pause.reached.notified().await;
+            let landed = Box::pin(store.import_connector_reply(
+                BOARD,
+                &connector,
+                &root,
+                input(&channel, None, RETRY_THREAD, external),
+            ))
+            .await;
+            pause.resume.notify_one();
+            landed
+        }
+    );
+    assert_eq!(landed?.message_id, reply_id);
+    assert!(
+        refused.is_err(),
+        "the paused attempt finds its message already imported"
+    );
+    assert_eq!(copies_of(&store, &root, external).await?, 1);
+    assert_eq!(
+        holder(&store, &connector, Location::Message(RETRY_THREAD, external)).await?,
+        Some(format!("{root}/{reply_id}")),
+        "the location stays with the import that landed"
     );
     Ok(())
 }

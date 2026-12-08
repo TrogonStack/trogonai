@@ -9,7 +9,7 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
-    connector_claims::refused_before_write,
+    connector_claims::ClaimedLocation,
     thread_revision::is_revision_conflict,
 };
 
@@ -39,6 +39,28 @@ impl Store {
             command.actor_is_workload && caller.authored_message(&command.actor),
             AccessError::Denied
         );
+        let mut claimed = Vec::new();
+        let outcome =
+            Box::pin(self.append_connector_import_attempts(board, caller, command, expected, intake, &mut claimed))
+                .await;
+        Box::pin(self.settle_connector_claims(board, caller, &claimed, &outcome)).await;
+        outcome
+    }
+
+    /// Retries the import on revision conflicts, collecting in `claimed` every location it newly
+    /// reserved in any attempt.
+    ///
+    /// The message id reservation is not collected: its owner is the whole thread, not this write,
+    /// so another write into the same thread can rely on it and releasing it is never safe here.
+    async fn append_connector_import_attempts(
+        &self,
+        board: &str,
+        caller: &Caller,
+        command: &ThreadCommand,
+        expected: Option<StreamPosition>,
+        intake: Option<&ConnectorIntake>,
+        claimed: &mut Vec<ClaimedLocation>,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let seen = self.observe_thread(board, &command.thread_id).await?;
             ensure!(
@@ -77,21 +99,18 @@ impl Store {
                 self.verify_connector_intake_command(board, caller, intake, command)
                     .await?;
             }
-            let acquired = Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
-            if let ThreadAction::ImportConnectorReply { id, .. } = &command.action
-                && let Err(error) = self.reserve_message_id(board, &command.thread_id, id).await
-            {
-                // Another thread holds the id, so this append cannot happen: give back the locations
-                // it would have claimed.
-                if refused_before_write(&error) {
-                    self.release_acquired(board, &acquired).await;
-                }
-                return Err(error);
+            Box::pin(self.reserve_connector_locations(board, caller, &key, &events, claimed)).await?;
+            if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
+                // Another thread holding the id refuses the append, and the locations go back when
+                // the import settles.
+                self.reserve_message_id(board, &command.thread_id, id).await?;
             }
             #[cfg(test)]
             if append_fault_test_hook::take(&command.thread_id) {
                 anyhow::bail!("injected failure between reservation and append");
             }
+            #[cfg(test)]
+            crate::connector_claims::commit_pause_test_hook::wait(&command.thread_id).await;
             match Box::pin(self.commit_thread(board, command, &seen)).await {
                 Err(error) if is_revision_conflict(&error) => {}
                 result => return result,

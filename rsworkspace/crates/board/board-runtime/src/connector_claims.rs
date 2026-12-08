@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub(crate) mod commit_pause_test_hook;
 mod legacy;
 use anyhow::{Context, Result, ensure};
 use board_domain::{
@@ -12,6 +14,7 @@ use crate::{
     connector_authorization::owner,
     lookup_index::connector_locations::{Location, locations},
     reservation::{Acquired, Reserved},
+    thread_revision::is_revision_conflict,
 };
 
 /// The owner a location reservation records: the root, plus the native message for message locations.
@@ -23,16 +26,56 @@ fn location_owner(location: Location<'_>, root: &str, message: &str) -> String {
 }
 
 /// Whether `error` refused the write deterministically before its Thread append, so keys acquired
-/// for that append can be released. Transport and storage errors do not qualify.
+/// for that append can be released. A revision conflict qualifies too: the pinned append was
+/// rejected, so nothing was written. Transport and storage errors do not qualify.
+///
+/// The whole chain is searched, since the decider runtime wraps a refusal it decides at append time.
+/// `AlreadyApplied` never qualifies: it reports that this same write already landed.
 pub(crate) fn refused_before_write(error: &anyhow::Error) -> bool {
-    matches!(
-        error.downcast_ref::<ConnectorDeliveryError>(),
-        Some(ConnectorDeliveryError::AlreadySynced)
-    ) || matches!(error.downcast_ref::<AccessError>(), Some(AccessError::Denied))
-        || matches!(
-            error.downcast_ref::<board_domain::thread::ThreadError>(),
-            Some(board_domain::thread::ThreadError::MessageExists)
-        )
+    use board_domain::thread::ThreadError;
+
+    is_revision_conflict(error)
+        || error.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<ConnectorDeliveryError>(),
+                Some(ConnectorDeliveryError::AlreadySynced)
+            ) || matches!(cause.downcast_ref::<AccessError>(), Some(AccessError::Denied))
+                || matches!(
+                    cause.downcast_ref::<ThreadError>(),
+                    Some(ThreadError::MessageExists | ThreadError::ReplyConflict | ThreadError::KeyConflict)
+                )
+        })
+}
+
+/// A connector location one write newly reserved, kept until the write settles so the write can give
+/// it back when its Thread append never lands.
+pub(crate) struct ClaimedLocation {
+    location: OwnedLocation,
+    acquired: Acquired,
+}
+
+enum OwnedLocation {
+    Thread(String),
+    Message(String, String),
+    GroupMessage(String, String),
+}
+
+impl OwnedLocation {
+    fn new(location: Location<'_>) -> Self {
+        match location {
+            Location::Thread(thread) => Self::Thread(thread.to_owned()),
+            Location::Message(thread, message) => Self::Message(thread.to_owned(), message.to_owned()),
+            Location::GroupMessage(thread, message) => Self::GroupMessage(thread.to_owned(), message.to_owned()),
+        }
+    }
+
+    fn location(&self) -> Location<'_> {
+        match self {
+            Self::Thread(thread) => Location::Thread(thread),
+            Self::Message(thread, message) => Location::Message(thread, message),
+            Self::GroupMessage(thread, message) => Location::GroupMessage(thread, message),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,35 +146,17 @@ impl Store {
     /// group-message alias is not reserved: it always shares its external thread with the `Thread`
     /// location of the same event, which already pins the one root.
     ///
-    /// Returns the locations this call newly reserved. When one location is refused, the ones this
-    /// call already acquired are released before the refusal is returned, since the Thread append
-    /// they guarded will not happen.
+    /// Appends the locations this call newly reserved to `claimed`, which the write keeps across its
+    /// revision-conflict retries: a later attempt by the same owner finds them held and acquires
+    /// nothing new. The write hands `claimed` to [`Self::settle_connector_claims`] once it ends, which
+    /// gives them back when the Thread append they guarded never happened.
     pub(crate) async fn reserve_connector_locations(
         &self,
         board: &str,
         caller: &Caller,
         key: &ConnectorKey,
         events: &[ThreadEvent],
-    ) -> Result<Vec<Acquired>> {
-        let mut acquired = Vec::new();
-        match Box::pin(self.reserve_connector_locations_into(board, caller, key, events, &mut acquired)).await {
-            Ok(()) => Ok(acquired),
-            Err(error) => {
-                if refused_before_write(&error) {
-                    self.release_acquired(board, &acquired).await;
-                }
-                Err(error)
-            }
-        }
-    }
-
-    async fn reserve_connector_locations_into(
-        &self,
-        board: &str,
-        caller: &Caller,
-        key: &ConnectorKey,
-        events: &[ThreadEvent],
-        acquired: &mut Vec<Acquired>,
+        claimed: &mut Vec<ClaimedLocation>,
     ) -> Result<()> {
         owner(caller)?;
         let actor = caller.actor();
@@ -164,13 +189,56 @@ impl Store {
                         .await?;
                 }
                 match self.reserve(board, &identity, &owner, legacy).await? {
-                    Reserved::Acquired => acquired.push(Acquired::new(identity, owner)),
+                    Reserved::Acquired => claimed.push(ClaimedLocation {
+                        location: OwnedLocation::new(location),
+                        acquired: Acquired::new(identity, owner),
+                    }),
                     Reserved::Held => {}
                     Reserved::Taken { .. } => return Err(ConnectorDeliveryError::AlreadySynced.into()),
                 }
             }
         }
         Ok(())
+    }
+
+    /// Settles the locations a connector write reserved across all of its attempts.
+    ///
+    /// When the write was refused before its Thread append, including when it ran out of attempts on
+    /// revision conflicts, the locations go back so another root can claim them. An outcome that may
+    /// have written, such as a transport failure, keeps them: the append may have landed.
+    ///
+    /// A location the location index already attributes to a landed Thread event stays reserved too.
+    /// Owners are derived from the logical write, so a concurrent retry of the same write finds this
+    /// write's reservation held, lands, and moves the Thread under this one, which is then refused.
+    pub(crate) async fn settle_connector_claims<T>(
+        &self,
+        board: &str,
+        caller: &Caller,
+        claimed: &[ClaimedLocation],
+        outcome: &Result<T>,
+    ) {
+        if let Err(error) = outcome
+            && !claimed.is_empty()
+            && refused_before_write(error)
+        {
+            Box::pin(self.release_unlanded_locations(board, caller, claimed)).await;
+        }
+    }
+
+    /// Best effort, like [`Self::release_acquired`]: when the index cannot be read, every location
+    /// stays with its owner, which is the behavior without a release.
+    async fn release_unlanded_locations(&self, board: &str, caller: &Caller, claimed: &[ClaimedLocation]) {
+        if Box::pin(self.catch_up_connector_locations(board)).await.is_err() {
+            return;
+        }
+        let actor = caller.actor();
+        let mut unlanded = Vec::with_capacity(claimed.len());
+        for claim in claimed {
+            if let Ok(None) = self.connector_location(board, &actor, claim.location.location()).await {
+                unlanded.push(&claim.acquired);
+            }
+        }
+        self.release_acquired(board, unlanded).await;
     }
 
     async fn validate_unclaimed_connector_thread(

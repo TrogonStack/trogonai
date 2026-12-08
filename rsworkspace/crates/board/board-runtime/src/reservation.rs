@@ -12,9 +12,12 @@
 //! key now belongs to the first one. Owners are derived from the write itself, so a retry of one
 //! logical write is the same owner.
 //!
-//! When a later step of the same attempt is refused deterministically (another key is already
-//! taken), the keys this attempt newly acquired are released, because the Thread append they
-//! guarded can no longer happen. A transport failure releases nothing: the append may have landed.
+//! A write keeps the keys it acquired across its own revision-conflict retries, since a retry by the
+//! same owner finds them held. When the write ends without its Thread append because it was refused
+//! deterministically (another key is already taken, the decider refuses, or it runs out of attempts
+//! on revision conflicts), the keys it newly acquired in any attempt are released, because the
+//! append they guarded can no longer happen. A transport failure releases nothing: the append may
+//! have landed.
 //!
 //! Backfill: history written before reservations existed has no reservation events. On a
 //! reservation miss the rebuildable lookup index is consulted once, and what it holds is converted
@@ -54,7 +57,7 @@ impl Reserved {
     }
 }
 
-/// A key one attempt newly reserved, which it gives back if that attempt is refused before writing.
+/// A key one write newly reserved, which it gives back if that write is refused before its append.
 #[derive(Debug)]
 pub(crate) struct Acquired {
     identity: String,
@@ -191,8 +194,12 @@ impl Store {
     ///
     /// Best effort: a release that does not land leaves the key with its owner, whose retry of the
     /// same logical write reclaims it, which is the behavior without a release.
-    pub(crate) async fn release_acquired(&self, board: &str, acquired: &[Acquired]) {
-        for entry in acquired.iter().rev() {
+    pub(crate) async fn release_acquired<'a>(
+        &self,
+        board: &str,
+        acquired: impl IntoIterator<Item = &'a Acquired, IntoIter: DoubleEndedIterator>,
+    ) {
+        for entry in acquired.into_iter().rev() {
             let _released = self.release(board, &entry.identity, &entry.owner).await;
         }
     }
