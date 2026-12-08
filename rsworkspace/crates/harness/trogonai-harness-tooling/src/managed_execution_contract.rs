@@ -34,9 +34,9 @@ pub enum Persistence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalState {
     /// The process ended without a preceding stop request.
-    Completed,
-    /// The process ended after a stop request.
-    Stopped,
+    Completed(CommandStatus),
+    /// The process ended after a stop request, with its status when one was read.
+    Stopped(Option<CommandStatus>),
     /// The backend vanished before completion could be established.
     Lost,
 }
@@ -77,10 +77,10 @@ impl State {
             return Err(TombstoneError::DeliveryPending);
         }
 
-        let (terminal_state, status) = match self {
-            Self::Completed(status) => (TerminalState::Completed, Some(status)),
-            Self::Stopped(status) => (TerminalState::Stopped, status),
-            Self::Lost => (TerminalState::Lost, None),
+        let terminal_state = match self {
+            Self::Completed(status) => TerminalState::Completed(status),
+            Self::Stopped(status) => TerminalState::Stopped(status),
+            Self::Lost => TerminalState::Lost,
             Self::Starting | Self::Running | Self::Stopping => {
                 return Err(TombstoneError::NotTerminal);
             }
@@ -88,7 +88,6 @@ impl State {
 
         Ok(Tombstone {
             terminal_state,
-            status,
             delivered_output_end: delivery.committed,
         })
     }
@@ -355,8 +354,6 @@ impl DeliveryState {
 pub struct Tombstone {
     /// Terminal classification reached by the run.
     pub terminal_state: TerminalState,
-    /// Final process status when the terminal classification carries one.
-    pub status: Option<CommandStatus>,
     /// End of the output prefix known to have been delivered.
     pub delivered_output_end: u64,
 }

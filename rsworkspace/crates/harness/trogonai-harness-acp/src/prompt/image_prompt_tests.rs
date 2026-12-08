@@ -15,9 +15,9 @@ use futures_util::stream;
 use serde_json::json;
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_host::memory::OfflineTransport;
-use trogonai_harness_images::{MediaAdmission, ProviderImageLimits, admit_for_provider, family_for_model};
+use trogonai_harness_images::{MediaAdmission, admit_for_provider};
 use trogonai_harness_types::chat::Message;
-use trogonai_harness_types::{FinishReason, ProviderCompletion};
+use trogonai_harness_types::{FinishReason, ModelProfile, ProviderCompletion, ProviderImageLimits};
 
 use crate::fixture::{Collected, active_session, launch_config, server_host};
 use crate::jsonrpc::RequestId;
@@ -176,7 +176,7 @@ fn encoded_user_parts(request: &ProviderRequest) -> Vec<Vec<serde_json::Value>> 
 }
 
 fn session_limits(handles: &PromptHandles<OfflineTransport>) -> ProviderImageLimits {
-    ProviderImageLimits::for_family(family_for_model(handles.session.settings().model.as_str()))
+    ModelProfile::for_model(&handles.session.settings().model).image_limits
 }
 
 /// The width and height a PNG's own `IHDR` chunk claims.

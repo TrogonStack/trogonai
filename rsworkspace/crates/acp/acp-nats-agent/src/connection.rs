@@ -1,7 +1,6 @@
 use crate::client_gate::{AdmitAll, ClientGate, scope_request_client};
 use crate::constants::SESSION_READY_SUFFIX;
 use acp_nats::jetstream::consumers::agent_commands_consumer;
-use acp_nats::jetstream::streams::commands_stream_name;
 use acp_nats::nats::subscriptions::{AllAgentExtSubject, AllAgentSubject, GlobalAllSubject};
 use acp_nats::nats::{AcpStream, GlobalAgentMethod, ParsedAgentSubject, SessionAgentMethod, parse_agent_subject};
 use acp_nats::wire::{
@@ -807,7 +806,7 @@ where
     A: AgentHandler + Sync + 'static,
     G: ClientGate + 'static,
 {
-    let stream_name = commands_stream_name(prefix);
+    let stream_name = AcpStream::Commands.stream_name(prefix);
 
     info!(stream = %stream_name, "Starting JetStream consumer for COMMANDS stream");
 

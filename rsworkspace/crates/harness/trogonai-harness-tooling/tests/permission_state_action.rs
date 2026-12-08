@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What one call would be remembered as, once somebody confirms an answer.
 
 use std::path::{Path, PathBuf};

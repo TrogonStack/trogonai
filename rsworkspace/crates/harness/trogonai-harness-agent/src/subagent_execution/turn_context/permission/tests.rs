@@ -52,6 +52,7 @@ fn started(ledger: &mut Ledger, work: &OperationId, call: &str, at: i64) {
 
 fn turn(results: Vec<PersistedToolResult>) -> HistoryTurn {
     HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("do the thing"),
         assistant: "done".to_owned(),
         execution: ExecutionMemory {

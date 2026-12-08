@@ -281,6 +281,7 @@ fn query(_input: &Value, pattern: String) -> Result<Query, CallError> {
 
 /// The native body for a search root the operating system would not let
 /// the host read.
+#[expect(clippy::expect_used, reason = "the tool's NAME constant is a valid tool name")]
 fn access_denied(path: &str) -> Outcome {
     let name = trogonai_harness_types::ToolName::new(NAME).expect("a static tool name");
     Outcome {

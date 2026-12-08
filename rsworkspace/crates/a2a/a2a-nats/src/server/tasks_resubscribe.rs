@@ -1,11 +1,11 @@
 use tracing::{instrument, warn};
 use trogon_semconv::span::A2A_SERVER_TASKS_RESUBSCRIBE;
 
-use crate::constants::TASKS_RESUBSCRIBE_METHOD as METHOD;
 use crate::server::handler::{A2aError, A2aExecutor};
 use crate::server::wire::{
     encode_error_reply, encode_success_reply, is_notification, parse_request_params, publish_reply,
 };
+use a2a::jsonrpc::methods::SUBSCRIBE_TO_TASK as METHOD;
 
 #[instrument(
     name = A2A_SERVER_TASKS_RESUBSCRIBE,
@@ -26,7 +26,7 @@ pub async fn handle<H, N>(
     }
 
     let Some(reply) = reply_subject else {
-        warn!("tasks/resubscribe received without reply subject; dropping");
+        warn!("SubscribeToTask received without reply subject; dropping");
         return;
     };
 
@@ -39,10 +39,12 @@ pub async fn handle<H, N>(
         },
     };
     let encoded = match result {
-        Ok(resp) => encode_success_reply(headers, &resp),
+        // A2A v1 streams every SubscribeToTask frame as a StreamResponse, the
+        // opening task snapshot included, so the snapshot names its variant.
+        Ok(task) => encode_success_reply(headers, &a2a::event::StreamResponse::Task(task)),
         Err(e) => encode_error_reply(headers, e.code, e.message, None),
     };
-    publish_reply(nats, &reply, encoded, "tasks/resubscribe reply").await;
+    publish_reply(nats, &reply, encoded, "SubscribeToTask reply").await;
 }
 
 #[cfg(test)]

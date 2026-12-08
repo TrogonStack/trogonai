@@ -37,7 +37,7 @@ async fn dispatch_routes_agent_card_to_handler() {
     let handler = Arc::new(stub());
     handler.lock().unwrap().agent_card_result = Some(Err(A2aError::unsupported_operation("stub")));
 
-    let (headers, payload) = rpc_payload("agent/getAuthenticatedExtendedCard", 1);
+    let (headers, payload) = rpc_payload("GetExtendedAgentCard", 1);
     dispatch_message(
         &prefix(),
         &handler,
@@ -77,7 +77,7 @@ async fn dispatch_expecting_a_drop(subject: &str) -> AdvancedMockNatsClient {
     let nats = AdvancedMockNatsClient::new();
     let js = MockJetStreamPublisher::new();
     let handler = Arc::new(stub());
-    let (headers, payload) = rpc_payload_for("message/send");
+    let (headers, payload) = rpc_payload_for("SendMessage");
     dispatch_message(
         &prefix(),
         &handler,
@@ -91,32 +91,32 @@ async fn dispatch_expecting_a_drop(subject: &str) -> AdvancedMockNatsClient {
 
 #[tokio::test]
 async fn dispatch_routes_message_send_to_handler() {
-    let body = route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.message.send", "message/send").await;
+    let body = route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.message.send", "SendMessage").await;
     assert!(body["error"]["code"].is_i64());
 }
 
 #[tokio::test]
 async fn dispatch_routes_tasks_get_to_handler() {
-    let body = route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.tasks.get", "tasks/get").await;
+    let body = route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.tasks.get", "GetTask").await;
     assert!(body["error"]["code"].is_i64());
 }
 
 #[tokio::test]
 async fn dispatch_routes_tasks_list_to_handler() {
-    let body = route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.tasks.list", "tasks/list").await;
+    let body = route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.tasks.list", "ListTasks").await;
     assert!(body["error"]["code"].is_i64());
 }
 
 #[tokio::test]
 async fn dispatch_routes_tasks_cancel_to_handler() {
-    let body = route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.tasks.cancel", "tasks/cancel").await;
+    let body = route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.tasks.cancel", "CancelTask").await;
     assert!(body["error"]["code"].is_i64());
 }
 
 #[tokio::test]
 async fn dispatch_routes_tasks_resubscribe_to_handler() {
     let body =
-        route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.tasks.resubscribe", "tasks/resubscribe").await;
+        route_to_unsupported_handler("a2a.v1.agents.bot.person.alice.tasks.resubscribe", "SubscribeToTask").await;
     assert!(body["error"]["code"].is_i64());
 }
 
@@ -124,7 +124,7 @@ async fn dispatch_routes_tasks_resubscribe_to_handler() {
 async fn dispatch_routes_push_set_to_handler() {
     let body = route_to_unsupported_handler(
         "a2a.v1.agents.bot.person.alice.push.set",
-        "tasks/pushNotificationConfig/set",
+        "CreateTaskPushNotificationConfig",
     )
     .await;
     assert!(body["error"]["code"].is_i64());
@@ -134,7 +134,7 @@ async fn dispatch_routes_push_set_to_handler() {
 async fn dispatch_routes_push_get_to_handler() {
     let body = route_to_unsupported_handler(
         "a2a.v1.agents.bot.person.alice.push.get",
-        "tasks/pushNotificationConfig/get",
+        "GetTaskPushNotificationConfig",
     )
     .await;
     assert!(body["error"]["code"].is_i64());
@@ -144,7 +144,7 @@ async fn dispatch_routes_push_get_to_handler() {
 async fn dispatch_routes_push_list_to_handler() {
     let body = route_to_unsupported_handler(
         "a2a.v1.agents.bot.person.alice.push.list",
-        "tasks/pushNotificationConfig/list",
+        "ListTaskPushNotificationConfigs",
     )
     .await;
     assert!(body["error"]["code"].is_i64());
@@ -154,7 +154,7 @@ async fn dispatch_routes_push_list_to_handler() {
 async fn dispatch_routes_push_delete_to_handler() {
     let body = route_to_unsupported_handler(
         "a2a.v1.agents.bot.person.alice.push.delete",
-        "tasks/pushNotificationConfig/delete",
+        "DeleteTaskPushNotificationConfig",
     )
     .await;
     assert!(body["error"]["code"].is_i64());
@@ -166,7 +166,7 @@ async fn dispatch_routes_message_stream_to_handler() {
     let js = MockJetStreamPublisher::new();
     let handler = Arc::new(stub());
     let (headers, payload) = wire_request(
-        "message/stream",
+        "SendStreamingMessage",
         RequestId::String("req-1".into()),
         serde_json::json!({"message": {"messageId":"m","role":"ROLE_USER","parts":[]}}),
     );
@@ -219,7 +219,7 @@ async fn dispatch_publishes_task_events_under_the_principal_of_the_delivery_subj
     let caller = SubjectPrincipal::from_principal(PrincipalKind::Service, &PrincipalId::new("svc.billing").unwrap());
     let delivery = AgentDeliverySubject::new(&prefix(), &agent(), &caller, A2aMethod::MessageStream);
     let (headers, payload) = wire_request(
-        "message/stream",
+        "SendStreamingMessage",
         RequestId::String("req-1".into()),
         serde_json::json!({"message": {"messageId":"m","role":"ROLE_USER","parts":[]}}),
     );
@@ -294,7 +294,7 @@ async fn run_with_agent_id_dispatches_injected_message_then_exits_on_shutdown() 
     let shutdown_for_test = shutdown.clone();
     let handle = tokio::spawn(async move { bridge.run_with_agent_id(&agent(), shutdown_for_test).await });
 
-    let (headers, payload) = rpc_payload_for("agent/getAuthenticatedExtendedCard");
+    let (headers, payload) = rpc_payload_for("GetExtendedAgentCard");
     tx.unbounded_send(msg("a2a.v1.agents.bot.person.alice.card", Some("r"), headers, &payload))
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;

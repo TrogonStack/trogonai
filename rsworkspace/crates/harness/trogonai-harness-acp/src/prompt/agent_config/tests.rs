@@ -24,7 +24,7 @@ fn sections() -> AgentConfigSections {
 fn a_turn_with_no_external_prompt_speaks_for_the_person_at_the_terminal() {
     let handles = handles();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!(ReviewOrigin::Root, config.authority.origin);
     assert!(!config.authority.current_prompt_is_root_authority);
@@ -41,7 +41,7 @@ fn a_persistent_childs_turn_is_weighed_against_its_managers_words() {
         evidence_complete: true,
     };
 
-    let config = build_agent_config(&handles, "gpt", sections(), Some(&external));
+    let config = build_agent_config(&handles, sections(), Some(&external));
 
     assert_eq!(ReviewOrigin::Subagent, config.authority.origin);
     assert!(config.authority.current_prompt_is_root_authority);
@@ -61,7 +61,7 @@ fn a_clients_system_prompt_lands_after_the_hosts_own_instructions() {
     .expect("a client prompt");
     sections.client_system_prompt = Some(client_prompt);
 
-    let config = build_agent_config(&handles, "gpt", sections, None);
+    let config = build_agent_config(&handles, sections, None);
 
     assert!(
         config
@@ -75,7 +75,7 @@ fn a_clients_system_prompt_lands_after_the_hosts_own_instructions() {
 fn the_preamble_carries_every_section_it_was_handed() {
     let handles = handles();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!("skills", config.preamble.skills_section);
     assert_eq!("named skill", config.preamble.explicit_skills_section);
@@ -88,7 +88,7 @@ fn the_turns_settings_come_from_the_sessions_own_settings() {
     let handles = handles();
     handles.session.settings_mut().first_call_tool_choice = ToolChoice::Required;
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!(ToolChoice::Required, config.settings.first_call_tool_choice);
 }
@@ -102,7 +102,7 @@ fn the_sessions_gateway_routing_steers_its_turns() {
     );
     handles.session.settings_mut().provider_routing = routing.clone();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!(routing, config.settings.routing);
 }
@@ -111,7 +111,7 @@ fn the_sessions_gateway_routing_steers_its_turns() {
 fn the_cancel_token_reads_the_sessions_own_flag() {
     let handles = handles();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
     handles
         .session
         .cancel_flag
@@ -127,21 +127,26 @@ fn read_two_earlier_sessions(handles: &PromptHandles<trogonai_harness_host::memo
     let transcript = |id: &str| trogonai_harness_session::project_transcripts::ProjectTranscript {
         id: trogonai_harness_types::SessionId::new(id).expect("a session name"),
         created_at: trogonai_harness_types::UnixMillis::new(1),
+        updated_at: trogonai_harness_types::UnixMillis::new(1),
         turns: Vec::new(),
     };
-    *handles.session.earlier_sessions.borrow_mut() = Some(vec![transcript("a"), transcript("b")].into());
+    *handles.session.earlier_sessions.borrow_mut() = Some(crate::prompt::session_history::EarlierSessions::new(vec![
+        transcript("a"),
+        transcript("b"),
+    ]));
 }
 
 #[test]
-fn a_session_that_searches_earlier_ones_tells_each_turn_how_many_there_are() {
+fn a_session_that_searches_earlier_ones_shows_each_turn_what_was_asked_in_them() {
     let handles = handles();
     read_two_earlier_sessions(&handles);
     handles.connection.borrow_mut().session_history = true;
 
-    assert_eq!(
-        Some(2),
-        build_agent_config(&handles, "gpt", sections(), None).session_history
-    );
+    let note = build_agent_config(&handles, sections(), None)
+        .session_history_note
+        .expect("a note");
+    assert!(note.starts_with("You don't remember this project's 2 earlier sessions"));
+    assert!(note.contains("\n\n2 earlier sessions in this project"), "{note}");
 }
 
 #[test]
@@ -151,22 +156,50 @@ fn no_turn_is_sent_to_earlier_sessions_the_setting_or_the_clients_tools_leave_ou
 
     assert_eq!(
         None,
-        build_agent_config(&handles, "gpt", sections(), None).session_history
+        build_agent_config(&handles, sections(), None).session_history_note
     );
 
     handles.connection.borrow_mut().session_history = true;
     handles.connection.borrow_mut().host_tools_manifest = Some(serde_json::json!({"tools": []}));
     assert_eq!(
         None,
-        build_agent_config(&handles, "gpt", sections(), None).session_history
+        build_agent_config(&handles, sections(), None).session_history_note
     );
+}
+
+#[test]
+fn a_session_that_reviews_its_notes_hands_each_turn_the_earlier_sessions() {
+    let mut handles = handles();
+    handles.workspace_root =
+        Some(trogonai_harness_workspace::root::WorkspaceRoot::new(std::env::temp_dir()).expect("a workspace"));
+    read_two_earlier_sessions(&handles);
+    handles.connection.borrow_mut().project_notes = true;
+    handles.connection.borrow_mut().notes_review = true;
+
+    let config = build_agent_config(&handles, sections(), None);
+
+    assert!(config.project_notes.is_some());
+    assert_eq!(Some(2), config.notes_review.map(|earlier| earlier.len()));
+}
+
+#[test]
+fn notes_are_not_reviewed_when_the_setting_or_the_notes_are_off() {
+    let handles = handles();
+    read_two_earlier_sessions(&handles);
+    handles.connection.borrow_mut().notes_review = true;
+
+    assert_eq!(None, build_agent_config(&handles, sections(), None).notes_review);
+
+    handles.connection.borrow_mut().notes_review = false;
+    handles.connection.borrow_mut().project_notes = true;
+    assert_eq!(None, build_agent_config(&handles, sections(), None).notes_review);
 }
 
 #[test]
 fn the_preamble_names_the_definition_its_prompt_came_from() {
     let handles = handles();
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert_eq!(config.preamble.definition, Some(handles.cfg.prompt_policy.digest()));
 }

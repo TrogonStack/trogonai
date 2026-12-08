@@ -3,6 +3,7 @@
 //! Each such sign-in keeps its own ledger under `~/.trogonai-agent/usage-local/<key>/`, so
 //! one sign-in's completions never count toward another's.
 
+use crate::constants::CROCKFORD;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -14,9 +15,6 @@ use trogonai_harness_usage::local::{Completion, Ledger, LedgerUnavailable, Local
 
 use crate::profile::store::Store;
 use crate::report::ProfileEvent;
-
-mod constants;
-use constants::CROCKFORD;
 
 /// A [`Ledger`] kept in the user's home directory.
 ///

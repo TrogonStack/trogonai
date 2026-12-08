@@ -1209,8 +1209,7 @@ pub trait AppRuntimeComposition {
     }
     /// Snapshots the currently reachable workspace roots.
     fn workspace_access_scope(&self) -> AccessScope {
-        WorkspaceAccess::empty(false)
-            .scope(WorkspaceRoot::new("/").expect("the filesystem root is an absolute workspace root"))
+        WorkspaceAccess::empty(false).scope(WorkspaceRoot::filesystem_root())
     }
     /// Replaces workspace access without rebuilding the index.
     fn adopt_workspace_access(&self, _access: WorkspaceAccess) {}
@@ -2100,20 +2099,18 @@ impl<'host> App<'host> {
         self.pending_images.clear();
     }
 
-    /// Allocates the next application-wide image identifier.
+    /// Allocates the next application-wide image identifier, or `None` once
+    /// the identifier space is exhausted.
     #[must_use]
-    pub fn next_image_id(&mut self) -> usize {
-        self.next_image_id
-            .allocate()
-            .expect("the image identifier space is exhausted")
+    pub fn next_image_id(&mut self) -> Option<usize> {
+        self.next_image_id.allocate()
     }
 
-    /// Returns the next image identifier without allocating it.
+    /// Returns the next image identifier without allocating it, or `None`
+    /// once the identifier space is exhausted.
     #[must_use]
-    pub fn peek_next_image_id(&self) -> usize {
-        self.next_image_id
-            .peek()
-            .expect("the image identifier space is exhausted")
+    pub fn peek_next_image_id(&self) -> Option<usize> {
+        self.next_image_id.peek()
     }
 
     /// Requests a relaunch into an installed executable.
@@ -5525,6 +5522,10 @@ impl SubmitRuntimeHandler for NativeSubmitHandler<'_, '_> {
     }
 }
 
+#[expect(
+    clippy::panic,
+    reason = "evaluated in a const, so an invalid compiled channel fails the build rather than a running program"
+)]
 const fn compiled_update_channel() -> Channel {
     match option_env!("TROGONAI_AGENT_UPDATE_CHANNEL") {
         None => Channel::Stable,

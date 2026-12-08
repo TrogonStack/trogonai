@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use acp_nats::jetstream::consumers::COMMANDS_CONSUMER_DURABLE;
 use acp_nats::jetstream::provision::provision_streams;
-use acp_nats::jetstream::streams::commands_stream_name;
+use acp_nats::nats::AcpStream;
 use acp_nats::{AcpPrefix, AgentHandler};
 use acp_nats_agent::{AgentSideNatsConnection, ConnectionError};
 use agent_client_protocol::v1::schema::{
@@ -121,7 +121,7 @@ async fn publish_prompt(js: &jetstream::Context, prefix: &AcpPrefix, id: &str) -
 /// Keeps the rest of the durable's config, since NATS refuses to move its
 /// start position.
 async fn shorten_ack_wait(js: &jetstream::Context, prefix: &AcpPrefix) -> TestResult {
-    let stream = js.get_stream(commands_stream_name(prefix)).await?;
+    let stream = js.get_stream(AcpStream::Commands.stream_name(prefix)).await?;
     let mut config = stream.consumer_info(COMMANDS_CONSUMER_DURABLE).await?.config.clone();
     config.ack_wait = SHORT_ACK_WAIT;
     stream.create_consumer(config).await?;
@@ -176,7 +176,7 @@ async fn commands_consumers(
     js: &jetstream::Context,
     prefix: &AcpPrefix,
 ) -> Result<Vec<jetstream::consumer::Info>, Box<dyn Error + Send + Sync>> {
-    let stream = js.get_stream(commands_stream_name(prefix)).await?;
+    let stream = js.get_stream(AcpStream::Commands.stream_name(prefix)).await?;
     let mut consumers = stream.consumers();
     let mut infos = Vec::new();
     while let Some(info) = consumers.next().await {
@@ -188,7 +188,7 @@ async fn commands_consumers(
 /// Commands still in the COMMANDS work queue, that is, not settled.
 async fn commands_left(js: &jetstream::Context, prefix: &AcpPrefix) -> Result<u64, Box<dyn Error + Send + Sync>> {
     Ok(js
-        .get_stream(commands_stream_name(prefix))
+        .get_stream(AcpStream::Commands.stream_name(prefix))
         .await?
         .info()
         .await?
@@ -400,7 +400,7 @@ async fn deleted_consumer_is_recreated_under_a_running_agent_side() -> TestResul
             let sequence = publish_cancel(&js, &prefix, "before-loss").await?;
             wait_for_ack_floor(&js, &prefix, sequence).await?;
 
-            let stream = js.get_stream(commands_stream_name(&prefix)).await?;
+            let stream = js.get_stream(AcpStream::Commands.stream_name(&prefix)).await?;
             stream.delete_consumer(COMMANDS_CONSUMER_DURABLE).await?;
             // Published without waiting for the recreate: the recreated durable
             // starts after the last command this host saw, not at new ones.
@@ -453,7 +453,7 @@ async fn command_running_when_the_consumer_is_lost_still_reaches_the_next_host()
             publish_prompt(&js, &prefix, "prompt-1").await?;
             wait_for_prompts(&first, 1).await?;
 
-            let stream = js.get_stream(commands_stream_name(&prefix)).await?;
+            let stream = js.get_stream(AcpStream::Commands.stream_name(&prefix)).await?;
             stream.delete_consumer(COMMANDS_CONSUMER_DURABLE).await?;
             publish_cancel(&js, &prefix, "after-loss").await?;
             wait_for_cancels(&first, 1).await?;
@@ -505,7 +505,7 @@ async fn recreated_consumer_replays_no_command_this_host_settled() -> TestResult
             publish_cancel(&js, &prefix, "settled").await?;
             wait_for_cancels(&agent, 1).await?;
 
-            let stream = js.get_stream(commands_stream_name(&prefix)).await?;
+            let stream = js.get_stream(AcpStream::Commands.stream_name(&prefix)).await?;
             stream.delete_consumer(COMMANDS_CONSUMER_DURABLE).await?;
             let sequence = publish_cancel(&js, &prefix, "after-loss").await?;
             wait_for_cancels(&agent, 2).await?;
@@ -552,7 +552,7 @@ async fn host_starting_while_the_durable_is_gone_runs_what_was_left() -> TestRes
     .await?;
 
     // The durable is lost with no host running, and a command arrives meanwhile.
-    let stream = js.get_stream(commands_stream_name(&prefix)).await?;
+    let stream = js.get_stream(AcpStream::Commands.stream_name(&prefix)).await?;
     stream.delete_consumer(COMMANDS_CONSUMER_DURABLE).await?;
     publish_cancel(&js, &prefix, "while-gone").await?;
 
@@ -598,7 +598,7 @@ async fn deleted_stream_ends_serving_with_an_error() -> TestResult {
             );
             let io = tokio::task::spawn_local(io_task);
             wait_for_consumer(&js, &prefix).await?;
-            js.delete_stream(commands_stream_name(&prefix)).await?;
+            js.delete_stream(AcpStream::Commands.stream_name(&prefix)).await?;
             Ok::<_, Box<dyn Error + Send + Sync>>(tokio::time::timeout(WAIT, io).await??)
         })
         .await?;

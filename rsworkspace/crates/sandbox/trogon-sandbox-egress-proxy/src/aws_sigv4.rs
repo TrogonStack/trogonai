@@ -104,6 +104,16 @@ fn auth_field<'a>(auth: &'a str, name: &str) -> Option<&'a str> {
         .filter(|value| !value.is_empty())
 }
 
+/// The access key id an `Authorization` value signs with, when it is a SigV4
+/// or SigV4a header signature.
+pub(crate) fn signing_access_key_id(auth: &str) -> Option<String> {
+    let algorithm = auth.split_whitespace().next()?;
+    if algorithm != SIGV4_ALGORITHM && algorithm != SIGV4A_ALGORITHM {
+        return None;
+    }
+    credential_access_key_id(auth)
+}
+
 fn credential_access_key_id(auth: &str) -> Option<String> {
     let (access_key_id, _) = auth_field(auth, "Credential=")?.split_once('/')?;
     (!access_key_id.is_empty()).then(|| access_key_id.to_string())

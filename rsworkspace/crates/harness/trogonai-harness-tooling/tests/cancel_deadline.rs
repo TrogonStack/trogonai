@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! A cancelled call that never stops is abandoned at the cancel deadline.
 
 use std::future::{Future, pending};

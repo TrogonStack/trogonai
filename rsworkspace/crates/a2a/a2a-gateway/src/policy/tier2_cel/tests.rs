@@ -48,7 +48,7 @@ fn a_staged_bundle_refreshes_before_and_after_its_directory_is_created() {
     bundle.refresh_if_stale().unwrap();
     let evaluator = RealTier2CelEvaluator::new(bundle);
     assert_eq!(
-        evaluator.evaluate(&sample_ctx("message/send")),
+        evaluator.evaluate(&sample_ctx("SendMessage")),
         Tier2Decision::Deny {
             rule: RuleName::new("access").unwrap()
         }
@@ -116,7 +116,7 @@ fn bundle_refresh_fails_when_a_rule_path_becomes_unreadable() {
 fn evaluator_allow_path() {
     let (_dir, bundle) = bundle_with_rule("allow_all", "true");
     let evaluator = RealTier2CelEvaluator::new(bundle);
-    assert_eq!(evaluator.evaluate(&sample_ctx("message/send")), Tier2Decision::Allow);
+    assert_eq!(evaluator.evaluate(&sample_ctx("SendMessage")), Tier2Decision::Allow);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn evaluator_deny_path() {
     let (_dir, bundle) = bundle_with_rule("deny_guests", "false");
     let evaluator = RealTier2CelEvaluator::new(bundle);
     assert_eq!(
-        evaluator.evaluate(&sample_ctx("message/send")),
+        evaluator.evaluate(&sample_ctx("SendMessage")),
         Tier2Decision::Deny {
             rule: RuleName::new("deny_guests").expect("non-empty test rule name")
         }
@@ -136,7 +136,7 @@ fn evaluator_error_path_denies_closed() {
     let (_dir, bundle) = bundle_with_rule("bad_rule", "1 + true");
     let evaluator = RealTier2CelEvaluator::new(bundle);
     assert_eq!(
-        evaluator.evaluate(&sample_ctx("message/send")),
+        evaluator.evaluate(&sample_ctx("SendMessage")),
         Tier2Decision::Deny {
             rule: RuleName::evaluation_error()
         }
@@ -153,7 +153,7 @@ fn mock_engine_drives_decision() {
     let (_dir, bundle) = bundle_with_rule("block_rule", "true");
     let evaluator = RealTier2CelEvaluator::with_engine(bundle, Arc::new(MockCelEngine::new(outcomes)));
     assert_eq!(
-        evaluator.evaluate(&sample_ctx("message/send")),
+        evaluator.evaluate(&sample_ctx("SendMessage")),
         Tier2Decision::Deny {
             rule: RuleName::new("block_rule").expect("non-empty test rule name")
         }
@@ -208,7 +208,7 @@ fn deny_all_evaluator_returns_evaluation_error_rule() {
 fn evaluation_context_from_ingress_parses_json_rpc_params() {
     let mut headers = async_nats::HeaderMap::new();
     headers.insert("x-tenant-id", "acme");
-    let payload = br#"{"jsonrpc":"2.0","id":"r-1","method":"message/send","params":{"taskId":"t-9","echo":1}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"r-1","method":"SendMessage","params":{"taskId":"t-9","echo":1}}"#;
     let caller = SpiceDbSubject::new("caller-1");
     let ctx = super::evaluator::tier2_evaluation_context_from_ingress(
         A2aMethod::MessageSend,
@@ -217,7 +217,7 @@ fn evaluation_context_from_ingress_parses_json_rpc_params() {
         &headers,
         payload,
     );
-    assert_eq!(ctx.request_method().as_str(), "message/send");
+    assert_eq!(ctx.request_method().as_str(), "SendMessage");
     assert_eq!(ctx.task_id().map(A2aTaskId::as_str), Some("t-9"));
     assert_eq!(ctx.caller_id().map(SpiceDbSubject::as_str), Some("caller-1"));
     assert_eq!(ctx.agent_id().as_str(), "planner");
@@ -240,7 +240,7 @@ fn evaluation_context_from_ingress_accepts_snake_case_task_id() {
 
 #[test]
 fn evaluation_context_from_ingress_reads_task_methods_id() {
-    let payload = br#"{"jsonrpc":"2.0","id":"r-1","method":"tasks/get","params":{"id":"task-7"}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"r-1","method":"GetTask","params":{"id":"task-7"}}"#;
     let ctx = super::evaluator::tier2_evaluation_context_from_ingress(
         A2aMethod::TasksGet,
         &A2aAgentId::new("planner").expect("agent"),
@@ -290,7 +290,7 @@ fn evaluation_context_accessors_round_trip_constructor_args() {
         Some(A2aTaskId::new("task-1").expect("task id")),
         headers.clone(),
     );
-    assert_eq!(ctx.request_method().as_str(), "message/stream");
+    assert_eq!(ctx.request_method().as_str(), "SendStreamingMessage");
     assert_eq!(*ctx.request_params(), serde_json::json!({"a":1}));
     assert_eq!(ctx.caller_id().map(SpiceDbSubject::as_str), Some("user/alice"));
     assert_eq!(ctx.agent_id().as_str(), "planner");

@@ -547,6 +547,7 @@ fn retained_context_budgets_provider_replay_on_completed_exchanges() {
         parts_json: large_replay_json(),
     };
     let history = [HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("continue"),
         assistant: String::new(),
         execution: ExecutionMemory {
@@ -739,6 +740,7 @@ fn retained_context_selects_whole_parallel_tool_exchanges() {
             "old answer",
         ))),
         HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+            definition: None,
             user: UserTurn::new("current request"),
             assistant: String::new(),
             execution: ExecutionMemory {

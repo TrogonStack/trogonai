@@ -862,6 +862,10 @@ fn error_type_is(output: &str, expected: &str) -> bool {
         == Some(expected)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "every failure body is a struct of strings, numbers and string-keyed maps, which serde_json always serializes"
+)]
 fn write_body<T: Serialize>(error: &T) -> String {
     serde_json::to_string(&Body { error }).expect("a failure body serializes")
 }

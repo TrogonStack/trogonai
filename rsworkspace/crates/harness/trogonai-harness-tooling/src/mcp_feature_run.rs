@@ -234,6 +234,7 @@ struct UnsupportedFeature<'a> {
     message: String,
 }
 
+#[expect(clippy::expect_used, reason = "a payload of strings and booleans always serializes")]
 fn unsupported_feature_output(request: &FeatureRequest<'_>, feature: &str) -> String {
     serde_json::to_value(UnsupportedFeature {
         unsupported: true,

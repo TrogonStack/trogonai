@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Preparing an authorized call, from the file on disk to the prompt's rows.
 
 use std::path::Path;
