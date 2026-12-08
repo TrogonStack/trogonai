@@ -519,7 +519,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::{SystemTime, UNIX_EPOCH},
 };
-use trogon_decider::{Decider, Decision, EventDecode, EventEncode, WritePrecondition};
+use trogon_decider::{Decider, Decision, EventDecode, WritePrecondition};
 use trogon_decider_runtime::{
     AppendFailure, CommandError, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
     StreamPosition, StreamRead,

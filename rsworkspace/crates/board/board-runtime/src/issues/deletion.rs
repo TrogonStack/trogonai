@@ -1,5 +1,9 @@
 use super::*;
+mod constants;
+mod fence;
+mod process;
 mod projection;
+mod subjects;
 
 pub(crate) use projection::DeletionProjection;
 
@@ -76,8 +80,7 @@ impl Store {
 
     pub async fn delete_issue(&self, board: &str, caller: &Caller, id: &str, expected: u64) -> Result<DeletedIssue> {
         for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
-            let book = self.issue_book(board).await?;
+            let (book, at) = self.issue_book_at(board).await?;
             let grants = self.board_state(board).await?;
             let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?;
             let record = match book.decide_deletion(&grants, caller, id, expected, now)? {
@@ -88,16 +91,10 @@ impl Store {
                 }
             };
             self.issue_storage_home(board, &record.id).await?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    "issue.deleted",
-                    &record.actor,
-                    EventEncode::encode(&record.ledger_event())?,
-                )
-                .await?
-            {
+            let prepared = Prepared {
+                event: record.ledger_event(),
+            };
+            if self.commit_at(board, &prepared, &record.actor, at).await? {
                 Box::pin(self.deletions.project(board, &record)).await?;
                 return Ok(record);
             }

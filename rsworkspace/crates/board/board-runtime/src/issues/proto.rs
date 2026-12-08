@@ -995,7 +995,7 @@ pub(crate) fn transferred_suggestion_from_proto(
     })
 }
 
-fn deleted_issue_to_proto(value: &DeletedIssue) -> v1::DeletedIssue {
+pub(crate) fn deleted_issue_to_proto(value: &DeletedIssue) -> v1::DeletedIssue {
     v1::DeletedIssue {
         id: value.id.clone(),
         number: value.number,
@@ -1106,10 +1106,6 @@ impl DeletedIssue {
                 deleted: deleted_issue_to_proto(self).into(),
             }))),
         }
-    }
-
-    pub(crate) fn encode_proto(&self) -> Vec<u8> {
-        deleted_issue_to_proto(self).encode_to_vec()
     }
 }
 

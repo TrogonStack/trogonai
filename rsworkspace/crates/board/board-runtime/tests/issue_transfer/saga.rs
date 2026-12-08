@@ -44,6 +44,25 @@ async fn limit_issue_appends(js: &jetstream::Context, stream: &Stream, board: &s
     Ok(original)
 }
 
+async fn event_types(stream: &Stream, subject: &str) -> Result<Vec<String>> {
+    let mut types = Vec::new();
+    let mut next = 1;
+    loop {
+        let message = match stream.get_first_raw_message_by_subject(subject, next).await {
+            Ok(message) => message,
+            Err(error) if error.kind() == jetstream::stream::RawMessageErrorKind::NoMessageFound => return Ok(types),
+            Err(error) => return Err(error.into()),
+        };
+        types.push(
+            message
+                .headers
+                .get("Trogon-Event-Type")
+                .map_or_else(String::new, |kind| kind.as_str().to_owned()),
+        );
+        next = message.sequence + 1;
+    }
+}
+
 #[tokio::test]
 async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
     let source_server = common::Server::start().await;
@@ -667,7 +686,10 @@ async fn interrupted_deletion_recovers_each_fence_before_content_is_available() 
         first_fence.headers.get("Trogon-Event-Type").unwrap().as_str(),
         "issue.deletion_fence"
     );
-    assert!(stream.get_last_raw_message_by_subject(&marker).await.is_err());
+    assert_eq!(
+        event_types(&stream, &marker).await?,
+        ["issue.deletion_started", "issue.deletion_thread_fenced"]
+    );
     let stale_artifacts = stream.get_last_raw_message_by_subject(&artifacts).await?.sequence;
     drop((store, stream, js));
 
@@ -715,6 +737,25 @@ async fn interrupted_deletion_recovers_each_fence_before_content_is_available() 
         "issue.deletion_fence"
     );
     assert!(fence.sequence < marker_position);
+    assert_eq!(
+        event_types(&stream, &marker).await?,
+        [
+            "issue.deletion_started",
+            "issue.deletion_thread_fenced",
+            "issue.deletion_artifacts_fenced",
+            "issue.deleted",
+        ]
+    );
+    for subject in [&thread, &artifacts] {
+        assert_eq!(
+            event_types(&stream, subject)
+                .await?
+                .iter()
+                .filter(|kind| *kind == "issue.deletion_fence")
+                .count(),
+            1
+        );
+    }
     let stale = js
         .send_publish(
             artifacts,

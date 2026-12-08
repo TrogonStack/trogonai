@@ -253,7 +253,7 @@ impl Store {
                 js.clone(),
                 stream.clone(),
                 snapshots.clone(),
-            )),
+            )?),
             board_stores: None,
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
