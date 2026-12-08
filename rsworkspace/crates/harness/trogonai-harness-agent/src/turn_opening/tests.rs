@@ -1,8 +1,10 @@
 use std::cell::Cell;
 
 use async_trait::async_trait;
-use trogonai_harness_types::ModelId;
+use trogonai_harness_types::context_note::PersistedContextNote;
 use trogonai_harness_types::gateway::Credential;
+use trogonai_harness_types::history::AssistantHistoryTurn;
+use trogonai_harness_types::{ModelId, UserTurn};
 
 use super::*;
 use crate::prompt_queue::{PermissionSnapshot, PromptRoute};
@@ -208,4 +210,31 @@ fn a_turn_that_names_its_skill_is_not_reminded_of_others() {
     ));
     let opening = open(&Catalog::new(), &Surface("the machine"), &config, &job).expect("a turn nobody stopped");
     assert!(guidance_notes(&opening).is_empty());
+}
+
+#[test]
+fn the_session_history_listing_is_sent_once_while_an_earlier_turn_still_shows_it() {
+    let mut config = a_config();
+    config.session_history_note = Some("2 earlier sessions in this project".to_owned());
+    let first = open(&Catalog::new(), &Surface("the machine"), &config, &a_job()).expect("a turn nobody stopped");
+    assert_eq!(guidance_notes(&first), ["2 earlier sessions in this project"]);
+
+    let mut answered = AssistantHistoryTurn::new(UserTurn::new("rename the file"), "Renamed.");
+    answered.execution.context_notes.push(PersistedContextNote {
+        note: ContextNote {
+            kind: ContextNoteKind::RuntimeGuidance,
+            sources: Vec::new(),
+            text: "2 earlier sessions in this project".to_owned(),
+        },
+        after_tool_steps: 0,
+    });
+    let mut later = a_job();
+    later.history = vec![answered.into()];
+    let second = open(&Catalog::new(), &Surface("the machine"), &config, &later).expect("a turn nobody stopped");
+
+    assert!(guidance_notes(&second).is_empty(), "the earlier turn already shows it");
+    assert!(carries_guidance(
+        &second.history_messages,
+        "2 earlier sessions in this project"
+    ));
 }

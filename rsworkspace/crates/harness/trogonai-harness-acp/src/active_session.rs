@@ -296,7 +296,7 @@ pub struct ActiveSessionState {
     pub prompt_hooks: Rc<RefCell<Option<Rc<crate::prompt_hooks::PromptHooks>>>>,
     /// The project's earlier sessions, once a prompt has read them for the
     /// `session_history` or `notes_review` setting.
-    pub earlier_sessions: Rc<RefCell<Option<Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>>>,
+    pub earlier_sessions: Rc<RefCell<Option<crate::prompt::session_history::EarlierSessions>>>,
 }
 
 impl std::fmt::Debug for ActiveSessionState {

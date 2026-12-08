@@ -25,6 +25,7 @@ fn session(id: &str, turns: Vec<TranscriptTurn>) -> ProjectTranscript {
     ProjectTranscript {
         id: SessionId::new(id).expect("a session name"),
         created_at: UnixMillis::new(1),
+        updated_at: UnixMillis::new(1),
         turns,
     }
 }

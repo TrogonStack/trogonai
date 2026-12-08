@@ -259,10 +259,9 @@ pub struct RuntimeConfig {
     /// turn is shown them and asked to update them before a turn that changed
     /// files ends.
     pub project_notes: Option<crate::project_notes::ProjectNotes>,
-    /// How many of the project's earlier sessions the agent can search, when
-    /// it searches them: each turn is told to before it starts and to check
-    /// its work against what the user said there.
-    pub session_history: Option<usize>,
+    /// The note opening each turn about the project's earlier sessions, with
+    /// what the user asked in each, when the agent can search them.
+    pub session_history_note: Option<String>,
     /// The project's earlier sessions, when the notes are checked against them
     /// before a new session's first turn. Only read with `project_notes`.
     pub notes_review: Option<std::sync::Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
@@ -301,7 +300,7 @@ impl RuntimeConfig {
             review_enabled: false,
             finish_review: false,
             project_notes: None,
-            session_history: None,
+            session_history_note: None,
             notes_review: None,
             workspace_root: None,
             access_scope: None,

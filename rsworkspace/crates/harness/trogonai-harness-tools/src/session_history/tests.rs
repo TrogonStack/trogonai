@@ -14,6 +14,7 @@ fn session(id: &str, turns: Vec<TranscriptTurn>) -> ProjectTranscript {
     ProjectTranscript {
         id: SessionId::new(id).expect("a session name"),
         created_at: UnixMillis::new(1_700_000_000_000),
+        updated_at: UnixMillis::new(1_700_000_000_000),
         turns,
     }
 }
@@ -62,7 +63,12 @@ fn ledger() -> SessionHistoryTool {
 fn no_arguments_lists_what_the_user_asked_in_each_session_word_for_word() {
     let out = ledger().answer(&SessionHistoryRequest::decode(&json!({})).expect("valid"));
 
-    assert!(out.starts_with("2 earlier sessions in this project, oldest first."));
+    assert!(out.starts_with("2 earlier sessions in this project, in the order they were last used, most recent last."));
+    assert_eq!(
+        Some(out.clone()),
+        listing(&ledger().transcripts),
+        "the note carries the same listing"
+    );
     assert!(
         out.contains("## Session 1\nuser: Add total. User errors must exit with status 3, my cron wrapper pages me.\n")
     );
@@ -167,4 +173,108 @@ fn the_tool_only_reads() {
     assert_eq!(tool.spec().risk, ToolRisk::ReadOnly);
     assert!(!tool.requires_approval());
     assert!(tool.call_reads_only(&json!({})));
+}
+
+#[test]
+fn a_long_request_keeps_how_it_ends() {
+    let long = format!("start {} the last rule: exit with 4", "z".repeat(4_000));
+    let tool = SessionHistoryTool::new(vec![session(
+        "s1",
+        vec![turn(vec![entry(Speaker::User, &long)], false)],
+    )]);
+
+    let out = tool.answer(&SessionHistoryRequest::Overview);
+
+    assert!(out.contains("user: start "));
+    assert!(out.contains("the last rule: exit with 4"));
+    assert!(out.contains(SHORTENED));
+}
+
+#[test]
+fn a_listing_too_long_for_one_answer_keeps_every_session_shortened_at_both_ends() {
+    let request = |n: usize| {
+        session(
+            &format!("s{n}"),
+            vec![turn(
+                vec![entry(
+                    Speaker::User,
+                    &format!("rule {n} starts {} rule {n} ends", "y".repeat(1_000)),
+                )],
+                false,
+            )],
+        )
+    };
+    let tool = SessionHistoryTool::new((1..=30).map(request).collect::<Vec<_>>());
+
+    let out = tool.answer(&SessionHistoryRequest::Overview);
+
+    assert!(out.len() <= OUTPUT_BYTES, "{}", out.len());
+    for n in [1, 15, 30] {
+        assert!(
+            out.contains(&format!("## Session {n}\nuser: rule {n} starts")),
+            "session {n}"
+        );
+        assert!(out.contains(&format!("rule {n} ends")), "end of session {n}");
+    }
+    assert!(out.contains(SHORTENED));
+}
+
+#[test]
+fn there_is_no_listing_without_earlier_sessions() {
+    assert_eq!(listing(&[]), None);
+}
+
+#[test]
+fn a_listing_that_cannot_fit_even_shortened_cuts_the_oldest_sessions() {
+    let request = |n: usize| {
+        session(
+            &format!("s{n}"),
+            vec![turn(
+                vec![entry(Speaker::User, &format!("rule {n} {}", "y".repeat(500)))],
+                false,
+            )],
+        )
+    };
+    let transcripts: Vec<_> = (1..=80).map(request).collect();
+
+    let out = listing(&transcripts).expect("a listing");
+
+    assert!(out.len() <= OUTPUT_BYTES, "{}", out.len());
+    assert!(out.contains("## Session 80\nuser: rule 80"), "the newest session stays");
+    assert!(!out.contains("## Session 1\n"), "the oldest gives way");
+    assert!(out.contains(EARLIER_CUT));
+    assert!(out.ends_with("read a whole session with `session`.\n"));
+}
+
+#[test]
+fn a_newest_session_too_long_even_shortened_keeps_how_it_began_and_its_latest_requests() {
+    let requests: Vec<TranscriptTurn> = (1..=100)
+        .map(|n| {
+            turn(
+                vec![entry(Speaker::User, &format!("request {n} {}", "w".repeat(90)))],
+                false,
+            )
+        })
+        .collect();
+    let older = session("s0", vec![turn(vec![entry(Speaker::User, "an older rule")], false)]);
+
+    for transcripts in [
+        vec![session("s1", requests.clone())],
+        vec![older, session("s1", requests)],
+    ] {
+        let out = listing(&transcripts).expect("a listing");
+
+        assert!(out.len() <= OUTPUT_BYTES, "{}", out.len());
+        let newest = transcripts.len();
+        assert!(
+            out.contains(&format!("{SESSION_HEADING}{newest}\nuser: request 1 ")),
+            "{out}"
+        );
+        assert!(out.contains("user: request 100 "), "the latest request stays");
+        assert_eq!(
+            out.contains(EARLIER_CUT),
+            newest > 1,
+            "only earlier sessions are said to be left out"
+        );
+    }
 }

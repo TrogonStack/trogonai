@@ -127,18 +127,26 @@ fn read_two_earlier_sessions(handles: &PromptHandles<trogonai_harness_host::memo
     let transcript = |id: &str| trogonai_harness_session::project_transcripts::ProjectTranscript {
         id: trogonai_harness_types::SessionId::new(id).expect("a session name"),
         created_at: trogonai_harness_types::UnixMillis::new(1),
+        updated_at: trogonai_harness_types::UnixMillis::new(1),
         turns: Vec::new(),
     };
-    *handles.session.earlier_sessions.borrow_mut() = Some(vec![transcript("a"), transcript("b")].into());
+    *handles.session.earlier_sessions.borrow_mut() = Some(crate::prompt::session_history::EarlierSessions::new(vec![
+        transcript("a"),
+        transcript("b"),
+    ]));
 }
 
 #[test]
-fn a_session_that_searches_earlier_ones_tells_each_turn_how_many_there_are() {
+fn a_session_that_searches_earlier_ones_shows_each_turn_what_was_asked_in_them() {
     let handles = handles();
     read_two_earlier_sessions(&handles);
     handles.connection.borrow_mut().session_history = true;
 
-    assert_eq!(Some(2), build_agent_config(&handles, sections(), None).session_history);
+    let note = build_agent_config(&handles, sections(), None)
+        .session_history_note
+        .expect("a note");
+    assert!(note.starts_with("You don't remember this project's 2 earlier sessions"));
+    assert!(note.contains("\n\n2 earlier sessions in this project"), "{note}");
 }
 
 #[test]
@@ -146,11 +154,17 @@ fn no_turn_is_sent_to_earlier_sessions_the_setting_or_the_clients_tools_leave_ou
     let handles = handles();
     read_two_earlier_sessions(&handles);
 
-    assert_eq!(None, build_agent_config(&handles, sections(), None).session_history);
+    assert_eq!(
+        None,
+        build_agent_config(&handles, sections(), None).session_history_note
+    );
 
     handles.connection.borrow_mut().session_history = true;
     handles.connection.borrow_mut().host_tools_manifest = Some(serde_json::json!({"tools": []}));
-    assert_eq!(None, build_agent_config(&handles, sections(), None).session_history);
+    assert_eq!(
+        None,
+        build_agent_config(&handles, sections(), None).session_history_note
+    );
 }
 
 #[test]
