@@ -33,8 +33,8 @@ use trogonai_harness_gateway::trace::CallOrigin;
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_host::trace_log;
+use trogonai_harness_images::calculate_next_image_id;
 use trogonai_harness_images::store::SnapshotFailureError;
-use trogonai_harness_images::{ProviderImageLimits, calculate_next_image_id, family_for_model};
 use trogonai_harness_mcp::runtime::DynamicToolCaller;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
@@ -1104,7 +1104,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         // Admitted before the job is built from the prompt's text, since an
         // image that cannot be fit is replaced by a note in that text.
-        let image_limits = ProviderImageLimits::for_family(family_for_model(model.as_str()));
+        let image_limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
         let earlier_snapshots = if history
             .iter()
             .filter_map(trogonai_harness_types::HistoryTurn::user)

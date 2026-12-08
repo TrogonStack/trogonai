@@ -11,11 +11,10 @@
 
 use trogonai_harness_contracts::provider::{VerifiedAttachments, VerifiedImages};
 use trogonai_harness_images::{
-    CaptureBudget, MediaAdmission, ProviderImageLimits, SnapshotDirectory, SnapshotFailureError, VerifiedSnapshot,
-    admit_for_provider,
+    CaptureBudget, MediaAdmission, SnapshotDirectory, SnapshotFailureError, VerifiedSnapshot, admit_for_provider,
 };
-use trogonai_harness_types::ImageAttachment;
 use trogonai_harness_types::chat::Message;
+use trogonai_harness_types::{ImageAttachment, ProviderImageLimits};
 
 /// Reads and verifies the images every message in `messages` carries, then
 /// fits each one to `limits`.

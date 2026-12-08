@@ -191,7 +191,7 @@ fn downscaling_a_photo_like_image_is_fast_enough_to_not_block_a_turn() {
 #[test]
 fn a_photo_past_anthropic_pixel_and_byte_limits_fits_in_one_attempt() {
     let bytes = noisy_jpeg(9_000, 9_000);
-    let limits = ProviderImageLimits::for_family(crate::provider_limits::ImageProviderFamily::Anthropic);
+    let limits = ProviderImageLimits::for_family(trogonai_harness_types::ModelFamily::Anthropic);
     assert!(
         bytes.len() > limits.max_encoded_bytes,
         "the fixture must be over the byte ceiling"

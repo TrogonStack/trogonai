@@ -102,16 +102,18 @@ fn a_turn_that_needs_the_vision_tool_and_has_none_is_refused_rather_than_sent_bl
 
 #[test]
 fn the_one_model_that_reads_it_is_told_which_program_is_asking() {
-    let body = parsed(&turn(IDENTIFIED_MODEL), None);
+    let body = parsed(&turn("zai/glm-5.2"), None);
 
     assert_eq!(body["headers"]["user-agent"], json!(USER_AGENT));
 }
 
 #[test]
 fn every_other_model_is_sent_no_headers_at_all() {
-    let body = parsed(&turn("poolside/laguna-s-2.1-free"), None);
+    for model in ["poolside/laguna-s-2.1-free", "zai/glm-5.1", "zai/glm-5.2-fast"] {
+        let body = parsed(&turn(model), None);
 
-    assert_eq!(body.get("headers"), None);
+        assert_eq!(body.get("headers"), None, "{model}");
+    }
 }
 
 #[test]
