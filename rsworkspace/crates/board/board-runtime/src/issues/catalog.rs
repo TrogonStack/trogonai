@@ -6,62 +6,14 @@ use crate::{
 use anyhow::{Result, ensure};
 use board_domain::{
     board::Permission,
-    issue::{Issue, IssueError},
-    issue_catalog::{CatalogEntry, CatalogKind, migrate},
+    issue::IssueError,
+    issue_catalog::{CatalogEntry, CatalogKind},
 };
-use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{ConflictRetryLimit, Headers};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CatalogEvent {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor: Option<String>,
-    pub id: String,
-    pub revision: u64,
-    pub entry: Option<CatalogEntry>,
-    pub at_ms: u64,
-}
-
-impl CatalogEvent {
-    fn migrate_issue(&self, issue: &mut Issue, old: Option<&CatalogEntry>) -> Result<(), IssueError> {
-        if let Some(old) = old
-            && migrate(&mut issue.data, old, self.entry.as_ref())?
-        {
-            issue.revision = issue
-                .revision
-                .checked_add(1)
-                .ok_or(IssueError::Invalid("issue revision overflow"))?;
-            issue.updated_at_ms = issue.updated_at_ms.max(self.at_ms);
-        }
-        Ok(())
-    }
-    fn apply_def(&self, catalog: &mut board_domain::issue_catalog::Catalog) {
-        catalog.revisions.insert(self.id.clone(), self.revision);
-        match &self.entry {
-            Some(entry) => {
-                catalog.managed.insert(entry.definition.kind());
-                catalog.entries.insert(self.id.clone(), entry.clone());
-            }
-            None => {
-                catalog.entries.remove(&self.id);
-            }
-        }
-    }
-    pub(super) fn apply(&self, book: &mut Book) -> Result<(), IssueError> {
-        let old = book.catalog.entries.get(&self.id);
-        for issue in book.issues.values_mut() {
-            self.migrate_issue(issue, old)?;
-        }
-        self.apply_def(&mut book.catalog);
-        if let Some(actor) = &self.actor {
-            book.suggestions
-                .on_catalog(&book.catalog, &book.issues, actor, self.at_ms);
-        }
-        Ok(())
-    }
-}
+pub use super::CatalogEvent;
 
 struct Edit {
     actor: String,
@@ -120,7 +72,7 @@ impl Decider for Edit {
             event.migrate_issue(&mut next, current)?;
             catalog.validate_issue(&next.data, Some(&existing.data))?;
         }
-        Ok(Decision::event(LedgerEvent::Catalog(event)))
+        Ok(Decision::event(event.ledger_event()))
     }
 }
 
@@ -211,9 +163,9 @@ impl Store {
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
             .execute()
             .await?;
-        let LedgerEvent::Catalog(event) = out.events.first() else {
+        let Some(event) = super::proto::decode_catalog(out.events.first())? else {
             unreachable!("catalog command emitted issue event")
         };
-        Ok(event.clone())
+        Ok(event)
     }
 }

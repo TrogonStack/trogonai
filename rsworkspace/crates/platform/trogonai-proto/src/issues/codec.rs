@@ -1,0 +1,162 @@
+use buffa::Message;
+use trogon_decider_runtime::{
+    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
+    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
+    SnapshotTypeName, StateSnapshot,
+};
+
+use super::{IssueBookEventCase, constants::ISSUE_BOOK_SNAPSHOT_TYPE, state_v1, v1};
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct IssueBookStateSnapshotPayloadError(#[source] buffa::DecodeError);
+
+pub type IssueBookEventPayloadError = EventPayloadError<buffa::DecodeError>;
+
+pub const fn ledger_event_type(event: &IssueBookEventCase) -> &'static str {
+    match event {
+        IssueBookEventCase::Created(_) => "issue.created",
+        IssueBookEventCase::Updated(_) => "issue.updated",
+        IssueBookEventCase::Closed(_) => "issue.closed",
+        IssueBookEventCase::Reopened(_) => "issue.reopened",
+        IssueBookEventCase::StatusChanged(_) => "issue.status_changed",
+        IssueBookEventCase::Deleted(_) => "issue.deleted",
+        IssueBookEventCase::SuggestionChanged(_) => "issue.suggestion_changed",
+        IssueBookEventCase::SuggestionTransferred(_) => "issue.suggestion_transferred",
+        IssueBookEventCase::TransferredOut(_) => "issue.transferred_out",
+        IssueBookEventCase::TransferredIn(_) => "issue.transferred_in",
+        IssueBookEventCase::MetadataChanged(_) => "issue.metadata_changed",
+    }
+}
+
+pub const fn ledger_event_kind(event: &IssueBookEventCase) -> &'static str {
+    ledger_event_type(event)
+}
+
+impl v1::IssueBookEvent {
+    /// Stable public kind string used by feeds and API projections.
+    pub fn kind(&self) -> &'static str {
+        self.event.as_ref().map_or("", ledger_event_kind)
+    }
+}
+
+impl EventEncode for v1::IssueBookEvent {
+    type Error = IssueBookEventPayloadError;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        self.event
+            .as_ref()
+            .map(encode_ledger_event_case)
+            .ok_or(IssueBookEventPayloadError::MissingEvent)
+    }
+}
+
+impl EventDecode for v1::IssueBookEvent {
+    type Error = IssueBookEventPayloadError;
+
+    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        let event = match event.event_type {
+            "issue.created" => decode_case::<v1::IssueCreated>(event.payload).map(IssueBookEventCase::from),
+            "issue.updated" => decode_case::<v1::IssueUpdated>(event.payload).map(IssueBookEventCase::from),
+            "issue.closed" => decode_case::<v1::IssueClosed>(event.payload).map(IssueBookEventCase::from),
+            "issue.reopened" => decode_case::<v1::IssueReopened>(event.payload).map(IssueBookEventCase::from),
+            "issue.status_changed" => {
+                decode_case::<v1::IssueStatusChanged>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.deleted" => decode_case::<v1::IssueDeleted>(event.payload).map(IssueBookEventCase::from),
+            "issue.suggestion_changed" => {
+                decode_case::<v1::SuggestionChanged>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.suggestion_transferred" => {
+                decode_case::<v1::SuggestionTransferred>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.transferred_out" => {
+                decode_case::<v1::IssueTransferredOut>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.transferred_in" => {
+                decode_case::<v1::IssueTransferredIn>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.metadata_changed" => {
+                decode_case::<v1::IssueMetadataChanged>(event.payload).map(IssueBookEventCase::from)
+            }
+            _ => return Ok(EventDecodeOutcome::Skipped),
+        };
+        match event {
+            Ok(event) => Ok(EventDecodeOutcome::Decoded(v1::IssueBookEvent { event: Some(event) })),
+            Err(error) => Err(IssueBookEventPayloadError::Decode(error)),
+        }
+    }
+}
+
+impl EventType for v1::IssueBookEvent {
+    type Error = IssueBookEventPayloadError;
+
+    fn event_type(&self) -> Result<&'static str, Self::Error> {
+        self.event
+            .as_ref()
+            .map(ledger_event_type)
+            .ok_or(IssueBookEventPayloadError::MissingEvent)
+    }
+}
+
+impl EventIdentity for v1::IssueBookEvent {}
+
+impl StateSnapshot for state_v1::IssueBookState {
+    type Payload = Self;
+}
+
+impl AsRef<Self> for state_v1::IssueBookState {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+impl SnapshotType for state_v1::IssueBookState {
+    type Error = InvalidSnapshotTypeNameError;
+
+    fn snapshot_type() -> Result<SnapshotTypeName, Self::Error> {
+        SnapshotTypeName::new(ISSUE_BOOK_SNAPSHOT_TYPE)
+    }
+}
+
+impl SnapshotPayloadEncode for state_v1::IssueBookState {
+    type Error = std::convert::Infallible;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        Ok(self.encode_to_vec())
+    }
+}
+
+impl SnapshotPayloadDecode for state_v1::IssueBookState {
+    type Error = IssueBookStateSnapshotPayloadError;
+
+    fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        Self::decode_from_slice(payload.payload).map_err(IssueBookStateSnapshotPayloadError)
+    }
+}
+
+fn decode_case<Payload>(payload: &[u8]) -> Result<Payload, buffa::DecodeError>
+where
+    Payload: Message + Default,
+{
+    Payload::decode_from_slice(payload)
+}
+
+fn encode_ledger_event_case(event: &IssueBookEventCase) -> Vec<u8> {
+    match event {
+        IssueBookEventCase::Created(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::Updated(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::Closed(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::Reopened(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::StatusChanged(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::Deleted(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::SuggestionChanged(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::SuggestionTransferred(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::TransferredOut(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::TransferredIn(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::MetadataChanged(inner) => inner.encode_to_vec(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

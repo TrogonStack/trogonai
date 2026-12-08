@@ -4,46 +4,7 @@ use board_domain::{
     task::{Task, TaskCommand, TaskStatusCase, WorkDisposition},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkKind {
-    Execution,
-    Review,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkState {
-    Active,
-    Completed,
-    Accepted,
-    Closed,
-    Failed,
-    Canceled,
-    Superseded,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LinkedWork {
-    pub issue_id: String,
-    pub task_id: String,
-    pub kind: WorkKind,
-    pub closes_issue: bool,
-    pub assignee: Principal,
-    pub assignee_actor: String,
-    pub state: WorkState,
-    pub requested_by: String,
-    pub issue_revision: u64,
-    pub completed_epoch: Option<u64>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct LinkRequest<'a> {
-    pub issue_id: &'a str,
-    pub task_id: &'a str,
-    pub kind: WorkKind,
-    pub closes_issue: bool,
-    pub if_revision: u64,
-}
+pub use super::{LinkRequest, LinkedWork, WorkKind, WorkState};
 
 fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link: LinkedWork) -> Result<IssueEvent> {
     let now: u64 = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?;
@@ -195,13 +156,14 @@ impl Store {
             };
             let status = (request.kind == WorkKind::Review).then_some(IssueStatus::InReview);
             let event = write_event(issue, status, &caller.actor(), link)?;
+            let ledger = event.ledger_event().map_err(IssueError::from)?;
             if self
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    event.kind(),
+                    ledger.event_type()?,
                     &event.actor,
-                    event.encode()?,
+                    ledger.encode()?,
                 )
                 .await?
             {
@@ -325,13 +287,14 @@ impl Store {
                 None
             };
             let event = write_event(issue, status, &resolver, link)?;
+            let ledger = event.ledger_event().map_err(IssueError::from)?;
             if self
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    event.kind(),
+                    ledger.event_type()?,
                     &event.actor,
-                    event.encode()?,
+                    ledger.encode()?,
                 )
                 .await?
             {

@@ -11,6 +11,7 @@
 #[cfg(any(
     feature = "gateway",
     feature = "board",
+    feature = "board-issues",
     feature = "schedules",
     feature = "decider",
     feature = "peers",
@@ -50,6 +51,9 @@ pub mod gateway;
 
 #[cfg(feature = "board")]
 pub mod board;
+
+#[cfg(feature = "board-issues")]
+pub mod issues;
 
 #[cfg(feature = "schedules")]
 pub mod scheduler;

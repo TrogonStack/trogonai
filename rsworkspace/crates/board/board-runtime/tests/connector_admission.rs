@@ -16,12 +16,39 @@ use board_runtime::{
     issues::deletion::DeletedIssue,
     test_support::Server,
 };
+use buffa::Message;
+use trogonai_proto::{board::v1 as board_v1, issues::v1};
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
 const CHANNEL: &str = "support/slack";
 const KEY: &str = "support";
 const EXTERNAL_CHANNEL: &str = "support:C0123ABC";
 const EXTERNAL_THREAD: &str = "support:C0123ABC:1730000000.000001";
+
+fn proto_tombstone(tombstone: &DeletedIssue) -> v1::DeletedIssue {
+    let kind = match &tombstone.principal {
+        Principal::Person(id) => board_v1::__buffa::oneof::principal::Kind::Person(Box::new(board_v1::PrincipalId {
+            value: id.as_str().into(),
+        })),
+        Principal::Workload(id) => {
+            board_v1::__buffa::oneof::principal::Kind::Workload(Box::new(board_v1::PrincipalId {
+                value: id.as_str().into(),
+            }))
+        }
+    };
+    v1::DeletedIssue {
+        id: tombstone.id.clone(),
+        number: tombstone.number,
+        revision: tombstone.revision,
+        channel: board_v1::ChannelPath {
+            value: tombstone.channel.as_str().into(),
+        }
+        .into(),
+        actor: tombstone.actor.clone(),
+        principal: board_v1::Principal { kind: Some(kind) }.into(),
+        deleted_at_ms: tombstone.deleted_at_ms,
+    }
+}
 
 struct Fixture {
     broker: Server,
@@ -69,6 +96,14 @@ impl Fixture {
             principal: self.manager.access.principal.clone(),
             deleted_at_ms: 1,
         }
+    }
+
+    fn publish_tombstone(&self, thread: &str) -> Vec<u8> {
+        let tombstone = self.tombstone(thread);
+        v1::IssueDeleted {
+            deleted: proto_tombstone(&tombstone).into(),
+        }
+        .encode_to_vec()
     }
 
     fn import_request<'a>(&'a self, id: &'a str) -> SlackRootImport<'a> {
@@ -177,24 +212,53 @@ async fn retained_deletion_and_transfer_locations_are_denied_without_source_fall
         if transferred {
             js.publish(
                 format!("trogonai.board.v1.events.{BOARD}.issue_home.{thread}"),
-                serde_json::to_vec(BOARD)?.into(),
+                v1::IssueLocation {
+                    board: BOARD.into(),
+                    id: thread.clone(),
+                    number: 1,
+                }
+                .encode_to_vec()
+                .into(),
             )
             .await?
             .await?;
-            let transfer = serde_json::json!({
-                "receipt": {"source": {"board": BOARD, "id": thread, "number": 1}, "destination": {"board": "brd-01jd0000000000000000000001", "id": thread, "number": 1}, "revision": 2},
-                "home": BOARD, "home_number": 1, "channel": fixture.channel, "actor": "manager", "key": "retained-transfer", "expected": null,
-            });
+            let transfer = v1::Transfer {
+                receipt: v1::TransferReceipt {
+                    source: v1::IssueLocation {
+                        board: BOARD.into(),
+                        id: thread.clone(),
+                        number: 1,
+                    }
+                    .into(),
+                    destination: v1::IssueLocation {
+                        board: "brd-01jd0000000000000000000001".into(),
+                        id: thread.clone(),
+                        number: 1,
+                    }
+                    .into(),
+                    revision: 2,
+                }
+                .into(),
+                home: BOARD.into(),
+                home_number: 1,
+                channel: board_v1::ChannelPath {
+                    value: fixture.channel.as_str().into(),
+                }
+                .into(),
+                actor: "manager".into(),
+                key: "retained-transfer".into(),
+                expected: None,
+            };
             js.publish(
                 format!("trogonai.board.v1.events.{BOARD}.issue_owner.{thread}"),
-                serde_json::to_vec(&transfer)?.into(),
+                transfer.encode_to_vec().into(),
             )
             .await?
             .await?;
         } else {
             js.publish(
                 format!("trogonai.board.v1.events.{BOARD}.issue_deleted.{thread}"),
-                serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
+                proto_tombstone(&fixture.tombstone(&thread)).encode_to_vec().into(),
             )
             .await?
             .await?;
@@ -230,7 +294,7 @@ async fn an_issue_ledger_reservation_is_not_physical_absence() -> anyhow::Result
         .publish_with_headers(
             format!("trogonai.board.v1.events.{BOARD}.issue.issues"),
             headers,
-            serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
+            fixture.publish_tombstone(&thread).into(),
         )
         .await?
         .await?;

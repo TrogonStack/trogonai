@@ -1,24 +1,8 @@
 use super::*;
-use board_domain::issue::FieldValue;
-use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Action {
-    SetType(String),
-    AddLabel(String),
-    AddField { name: String, value: FieldValue },
-    AddAssignee(String),
-    CloseIssue(CloseReason),
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CloseReason {
-    Completed,
-    NotPlanned,
-    Duplicate(String),
-}
+pub(crate) use super::SuggestionEvent;
+pub(crate) use super::Suggestions;
+pub use super::{Action, CloseReason, Command, Confidence, Proposal, State, Suggestion};
 
 impl Action {
     pub fn kind(&self) -> &'static str {
@@ -31,7 +15,7 @@ impl Action {
         }
     }
 
-    fn satisfied(&self, issue: &Issue) -> bool {
+    pub(super) fn satisfied(&self, issue: &Issue) -> bool {
         match self {
             Self::SetType(name) => issue.data.issue_type.as_ref() == Some(name),
             Self::AddLabel(label) => issue.data.labels.contains(label),
@@ -47,7 +31,7 @@ impl Action {
         }
     }
 
-    fn competes(&self, other: &Self) -> bool {
+    pub(super) fn competes(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::SetType(_), Self::SetType(_)) | (Self::CloseIssue(_), Self::CloseIssue(_)) => true,
             (Self::AddField { name: a, .. }, Self::AddField { name: b, .. }) => a == b,
@@ -81,7 +65,11 @@ impl Action {
         }
     }
 
-    fn validate(&self, issue: &Issue, catalog: &board_domain::issue_catalog::Catalog) -> Result<(), IssueError> {
+    pub(super) fn validate(
+        &self,
+        issue: &Issue,
+        catalog: &board_domain::issue_catalog::Catalog,
+    ) -> Result<(), IssueError> {
         if self.satisfied(issue) || matches!(self, Self::CloseIssue(_)) && !issue.is_open() {
             return Err(IssueError::Invalid("proposal already satisfied or issue closed"));
         }
@@ -90,225 +78,13 @@ impl Action {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Pending,
-    Approved,
-    Applied,
-    Dismissed,
-    Replaced,
-    Invalidated,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum Confidence {
-    Low,
-    Medium,
-    High,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Proposal {
-    pub action: Action,
-    pub confidence: Option<Confidence>,
-    pub rationale: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Suggestion {
-    pub id: String,
-    pub issue_id: String,
-    pub actor_id: String,
-    pub proposal: Proposal,
-    pub created_at_ms: u64,
-    pub state: State,
-    pub resolved_by: Option<String>,
-    pub resolved_at_ms: Option<u64>,
-    pub issue_event_revision: Option<u64>,
-}
-
 impl Suggestion {
-    fn resolve(&mut self, state: State, actor: &str, at: u64, revision: Option<u64>) {
+    pub(super) fn resolve(&mut self, state: State, actor: &str, at: u64, revision: Option<u64>) {
         self.state = state;
         self.resolved_by = Some(actor.to_owned());
         self.resolved_at_ms = Some(at.max(self.created_at_ms));
         self.issue_event_revision = revision;
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct SuggestionEvent {
-    suggestion: Suggestion,
-    receipt: Option<Receipt>,
-}
-
-type ActorReceipts = BTreeMap<String, BTreeMap<String, (Receipt, Suggestion)>>;
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub(super) struct Suggestions {
-    by_issue: BTreeMap<String, BTreeMap<String, Suggestion>>,
-    receipts: BTreeMap<String, ActorReceipts>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct TransferredSuggestion {
-    item: Suggestion,
-    retry: Option<(String, Receipt)>,
-}
-
-impl TransferredSuggestion {
-    pub(super) fn apply(&self, suggestions: &mut Suggestions) {
-        let item = &self.item;
-        if let Some((actor, receipt)) = &self.retry {
-            suggestions
-                .receipts
-                .entry(item.issue_id.clone())
-                .or_default()
-                .entry(actor.clone())
-                .or_default()
-                .insert(receipt.key.clone(), (receipt.clone(), item.clone()));
-        } else {
-            suggestions
-                .by_issue
-                .entry(item.issue_id.clone())
-                .or_default()
-                .insert(item.id.clone(), item.clone());
-        }
-    }
-}
-
-impl Suggestions {
-    pub(super) fn remove(&mut self, issue: &str) {
-        self.by_issue.remove(issue);
-        self.receipts.remove(issue);
-    }
-
-    pub(super) fn transfer(
-        &self,
-        from: &str,
-        to: &str,
-        issue: &Issue,
-        catalog: &board_domain::issue_catalog::Catalog,
-        actor: &str,
-    ) -> Result<Vec<TransferredSuggestion>> {
-        let current = self
-            .by_issue
-            .get(&issue.id)
-            .into_iter()
-            .flat_map(|m| m.values())
-            .map(|item| (item, None));
-        let retries = self
-            .receipts
-            .get(&issue.id)
-            .into_iter()
-            .flat_map(|m| m.iter())
-            .flat_map(|(actor, receipts)| {
-                receipts
-                    .values()
-                    .map(move |(receipt, item)| (item, Some((actor.clone(), receipt.clone()))))
-            });
-        current
-            .chain(retries)
-            .map(|(item, retry)| {
-                let mut item = item.clone();
-                if let Action::CloseIssue(CloseReason::Duplicate(id)) = &mut item.proposal.action {
-                    *id = crate::issue_relationships::IssueRef::parse(from, id)?.relative(to);
-                }
-                if retry.is_none()
-                    && item.state == State::Pending
-                    && item.proposal.action.validate(issue, catalog).is_err()
-                {
-                    item.resolve(State::Invalidated, actor, issue.updated_at_ms, Some(issue.revision));
-                }
-                Ok(TransferredSuggestion { item, retry })
-            })
-            .collect()
-    }
-    pub(super) fn apply(&mut self, event: &SuggestionEvent) {
-        let item = &event.suggestion;
-        let records = self.by_issue.entry(item.issue_id.clone()).or_default();
-        let actor = item.resolved_by.as_ref().unwrap_or(&item.actor_id);
-        if let Some(receipt) = &event.receipt {
-            self.receipts
-                .entry(item.issue_id.clone())
-                .or_default()
-                .entry(actor.clone())
-                .or_default()
-                .insert(receipt.key.clone(), (receipt.clone(), item.clone()));
-        }
-        for other in records.values_mut().filter(|other| {
-            other.id != item.id
-                && other.state == State::Pending
-                && other.proposal.action.competes(&item.proposal.action)
-        }) {
-            match item.state {
-                State::Pending if other.actor_id == item.actor_id => {
-                    other.resolve(State::Replaced, actor, item.created_at_ms, None)
-                }
-                State::Approved => other.resolve(
-                    State::Dismissed,
-                    actor,
-                    item.resolved_at_ms.unwrap_or(item.created_at_ms),
-                    None,
-                ),
-                _ => {}
-            }
-        }
-        records.insert(item.id.clone(), item.clone());
-    }
-
-    pub(super) fn on_issue(&mut self, before: Option<&Issue>, event: &IssueEvent) {
-        if let Some(approval) = &event.approval {
-            self.apply(approval);
-        }
-        if let Some(records) = self.by_issue.get_mut(&event.issue.id) {
-            for item in records.values_mut().filter(|s| s.state == State::Pending) {
-                let action = &item.proposal.action;
-                if action.satisfied(&event.issue) && before.is_some_and(|i| !action.satisfied(i)) {
-                    item.resolve(
-                        State::Applied,
-                        &event.actor,
-                        event.issue.updated_at_ms,
-                        Some(event.issue.revision),
-                    );
-                } else if matches!(action, Action::CloseIssue(_)) && !event.issue.is_open() {
-                    item.resolve(
-                        State::Invalidated,
-                        &event.actor,
-                        event.issue.updated_at_ms,
-                        Some(event.issue.revision),
-                    );
-                }
-            }
-        }
-    }
-
-    pub(super) fn on_catalog(
-        &mut self,
-        catalog: &board_domain::issue_catalog::Catalog,
-        issues: &BTreeMap<String, Issue>,
-        actor: &str,
-        at_ms: u64,
-    ) {
-        for (issue_id, records) in &mut self.by_issue {
-            if let Some(issue) = issues.get(issue_id) {
-                for item in records.values_mut().filter(|s| s.state == State::Pending) {
-                    if item.proposal.action.validate(issue, catalog).is_err() {
-                        item.resolve(State::Invalidated, actor, at_ms, None);
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub enum Command {
-    Propose(Proposal),
-    Approve(String),
-    Dismiss(String),
 }
 
 fn triage(board: &Board, caller: &Caller, issue: &Issue) -> Result<()> {
@@ -519,15 +295,16 @@ impl Store {
             };
             let event = if let Some(mut event) = update {
                 event.approval = Some(Box::new(transition));
-                LedgerEvent::Issue(event)
+                event.ledger_event().map_err(IssueError::from)?
             } else {
-                LedgerEvent::Suggestion(Box::new(transition))
+                transition.ledger_event()
             };
+            let kind = event.event_type()?;
             if self
                 .append_board_event_at(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    event.event_type()?,
+                    kind,
                     &actor,
                     event.encode()?,
                 )
