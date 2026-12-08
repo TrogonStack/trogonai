@@ -16,6 +16,7 @@ pub mod pull_watcher;
 pub mod reservation;
 pub mod schedule;
 pub mod schema_registry;
+pub mod slack_inbound;
 pub mod task;
 pub mod task_completion;
 pub mod tenant_definitions;
