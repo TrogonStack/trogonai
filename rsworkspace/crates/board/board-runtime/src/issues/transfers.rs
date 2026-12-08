@@ -1,5 +1,4 @@
 use super::*;
-use crate::batch::SubjectEvent;
 use crate::clock::clock_ms;
 use crate::issue_relationships::BoardCallers;
 use anyhow::{Context, Result, ensure};
@@ -9,13 +8,13 @@ use board_domain::issue_book::{
     TransferSagaError, TransferSagaEvent,
 };
 use buffa::Message;
-use trogon_decider::EventEncode;
 use trogonai_proto::issues::v1;
 
 pub(crate) use super::{Transfer, TransferEvent, Transfers};
 pub use board_domain::issue_book::{IssueLocation, TransferId, TransferReceipt, TransferRetry};
 
 mod arrival;
+mod claims;
 pub(crate) mod constants;
 pub mod content;
 pub(crate) mod errors;

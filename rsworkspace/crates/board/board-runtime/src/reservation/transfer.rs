@@ -10,16 +10,18 @@ use super::{Reserved, message_identity, reservation_id, thread_identity};
 use crate::{Family, Store};
 
 impl Store {
-    pub(crate) async fn reserve_native_root(&self, board: &str, thread: &str) -> Result<()> {
+    pub(crate) async fn reserve_native_root(&self, board: &str, thread: &str, fingerprint: [u8; 32]) -> Result<()> {
         self.backfill_batch_root(board, thread).await?;
         let identity = thread_identity(thread)?;
         let home = self.issue_storage_home(board, thread).await?;
         let owner = format!("{home}/{thread}");
         anyhow::ensure!(
-            self.reserve(board, &identity, &owner, || async { Ok(None) }).await? == Reserved::Held,
+            self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint), || async { Ok(None) })
+                .await?
+                == Reserved::Held,
             board_domain::thread::ThreadError::ThreadExists
         );
-        self.reserve_message_id(board, thread, thread).await
+        self.reserve_message_id(board, thread, thread, Some(fingerprint)).await
     }
 
     pub(crate) async fn backfill_batch_root(&self, board: &str, thread: &str) -> Result<()> {

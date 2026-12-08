@@ -10,6 +10,13 @@ pub struct ReservationStateSnapshot {
     /// Field 1: `owner`
     #[serde(rename = "owner", skip_serializing_if = "::core::option::Option::is_none")]
     pub owner: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 4: `fingerprint`
+    #[serde(
+        rename = "fingerprint",
+        with = "::buffa::json_helpers::opt_bytes",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub fingerprint: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
     /// Field 2: `provisional`
     #[serde(
         rename = "provisional",
@@ -31,6 +38,7 @@ impl ::core::fmt::Debug for ReservationStateSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ReservationStateSnapshot")
             .field("owner", &self.owner)
+            .field("fingerprint", &self.fingerprint)
             .field("provisional", &self.provisional)
             .field("settled", &self.settled)
             .finish()
@@ -52,6 +60,16 @@ impl ReservationStateSnapshot {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.owner = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::fingerprint`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_fingerprint(
+        mut self,
+        value: impl Into<::buffa::alloc::vec::Vec<u8>>,
+    ) -> Self {
+        self.fingerprint = Some(value.into());
         self
     }
 }
@@ -94,6 +112,9 @@ impl ::buffa::Message for ReservationStateSnapshot {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.fingerprint {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -121,6 +142,9 @@ impl ::buffa::Message for ReservationStateSnapshot {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.fingerprint {
+            ::buffa::types::put_shared_bytes_field(4u32, v, buf);
         }
     }
     fn merge_field(
@@ -167,6 +191,16 @@ impl ::buffa::Message for ReservationStateSnapshot {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.settled.push(elem);
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(
+                    self.fingerprint.get_or_insert_with(::buffa::alloc::vec::Vec::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -177,6 +211,7 @@ impl ::buffa::Message for ReservationStateSnapshot {
         self.owner = ::core::option::Option::None;
         self.provisional = ::buffa::MessageField::none();
         self.settled.clear();
+        self.fingerprint = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ReservationStateSnapshot {

@@ -96,7 +96,8 @@ impl Store {
         owner: &TransferId,
         action: FenceAction,
     ) -> Result<()> {
-        let aggregate = self.aggregate(board, Family::TransferThread)?;
+        let historical_home = super::legacy_storage_home(self.stream(), board, thread).await?;
+        let aggregate = self.aggregate(historical_home.as_deref().unwrap_or(board), Family::TransferThread)?;
         let command = Fence { action, thread, owner };
         match CommandExecution::new(&aggregate, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?)

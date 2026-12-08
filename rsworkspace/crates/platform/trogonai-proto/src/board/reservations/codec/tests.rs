@@ -10,6 +10,7 @@ fn reserved() -> v1::ReservationEvent {
         event: Some(
             v1::Reserved {
                 owner: "thr-1".to_owned(),
+                fingerprint: None,
             }
             .into(),
         ),
@@ -74,6 +75,7 @@ fn state_snapshot_round_trips_with_its_generated_type_name() {
         provisional: Default::default(),
         settled: Vec::new(),
         owner: Some("thr-1".to_owned()),
+        fingerprint: None,
     };
 
     assert_eq!(

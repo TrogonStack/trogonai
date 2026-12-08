@@ -1,10 +1,13 @@
 use std::collections::BTreeSet;
 
+use buffa::Message;
+use sha2::{Digest, Sha256};
+
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogonai_proto::issues::v1::{
     __buffa::oneof::{transfer_decision::Decision as Outcome, transfer_process_event::Event},
     TransferDecision, TransferEffectConfirmed, TransferLock, TransferProcessDecision, TransferProcessEvent,
-    TransferStep,
+    TransferRejection, TransferReservationManifest, TransferStep,
 };
 
 use crate::issue_book::TransferId;
@@ -26,6 +29,8 @@ pub struct TransferProcess {
     confirmed: usize,
     admission: Option<TransferEffectConfirmed>,
     fence: Option<TransferEffectConfirmed>,
+    manifest: Option<TransferReservationManifest>,
+    reservation_rejection: Option<TransferRejection>,
     completed: bool,
 }
 
@@ -85,7 +90,17 @@ fn validate_plan(plan: &TransferProcessDecision, lock: &TransferLock) -> Result<
     Ok(())
 }
 
+pub fn reservation_digest(manifest: &TransferReservationManifest) -> Vec<u8> {
+    let mut input = manifest.clone();
+    input.input_digest.clear();
+    Sha256::digest(input.encode_to_vec()).to_vec()
+}
+
 impl TransferProcess {
+    pub fn reservation_manifest(&self) -> Option<&TransferReservationManifest> {
+        self.manifest.as_ref()
+    }
+
     fn validate(&self, event: &Event) -> Result<(), ProcessError> {
         match event {
             Event::Started(lock) => {
@@ -122,7 +137,7 @@ impl TransferProcess {
             Event::ThreadFenced(effect) => {
                 let lock = self.lock.as_ref().ok_or(ProcessError::OutOfOrder)?;
                 if effect.step != TransferStep::ThreadFenced
-                    || effect.board != lock.identity.source.board
+                    || (effect.board != lock.identity.source.board && effect.board != lock.home)
                     || effect.subject
                         != format!(
                             "trogonai.board.v1.events.{}.thread.{}",
@@ -141,6 +156,48 @@ impl TransferProcess {
                 }
                 if self.admission.is_none() || self.plan.is_some() {
                     return Err(ProcessError::OutOfOrder);
+                }
+            }
+            Event::ReservationsPlanned(manifest) => {
+                let lock = self.lock.as_ref().ok_or(ProcessError::OutOfOrder)?;
+                if self.reservation_rejection.is_some() {
+                    return Err(ProcessError::OutOfOrder);
+                }
+                if self.fence.is_none()
+                    || manifest.destination_board != lock.identity.destination_board
+                    || manifest.root_id != lock.identity.source.id
+                    || manifest.home_board != lock.home
+                    || manifest.input_digest != reservation_digest(manifest)
+                    || manifest.message_ids.binary_search(&manifest.root_id).is_err()
+                    || manifest.message_ids.windows(2).any(|pair| pair[0] >= pair[1])
+                {
+                    return Err(ProcessError::Conflict);
+                }
+                if let Some(prior) = &self.manifest {
+                    return Err(if prior == manifest.as_ref() {
+                        ProcessError::AlreadyRecorded
+                    } else {
+                        ProcessError::Conflict
+                    });
+                }
+            }
+            Event::ReservationsCancelled(cancellation) => {
+                let lock = self.lock.as_ref().ok_or(ProcessError::OutOfOrder)?;
+                let rejection = cancellation.decision.as_option().ok_or(ProcessError::Conflict)?;
+                if rejection.transfer_id != lock.transfer_id || rejection.identity != lock.identity {
+                    return Err(ProcessError::Conflict);
+                }
+                if let Some(prior) = &self.reservation_rejection {
+                    return Err(if prior == rejection {
+                        ProcessError::AlreadyRecorded
+                    } else {
+                        ProcessError::Conflict
+                    });
+                }
+                if let Some(plan) = &self.plan
+                    && matches!(plan.decision.decision.as_ref(), Some(Outcome::Accepted(_)))
+                {
+                    return Err(ProcessError::Conflict);
                 }
             }
             Event::Decided(plan) => {
@@ -226,6 +283,10 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
             Event::Decided(plan) => self.plan = Some(*plan.clone()),
             Event::Confirmed(_) => self.confirmed += 1,
             Event::AdmissionRecorded(receipt) => self.admission = receipt.effect.clone().into_option(),
+            Event::ReservationsPlanned(manifest) => self.manifest = Some(*manifest.clone()),
+            Event::ReservationsCancelled(cancellation) => {
+                self.reservation_rejection = cancellation.decision.clone().into_option()
+            }
             Event::ThreadFenced(effect) => self.fence = Some(*effect.clone()),
             Event::Completed(_) => self.completed = true,
         }

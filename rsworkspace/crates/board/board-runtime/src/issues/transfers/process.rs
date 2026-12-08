@@ -87,13 +87,15 @@ impl Store {
 
     pub(super) async fn record_thread_fenced(&self, lock: &TransferLock, manager: bool) -> Result<()> {
         let board = &lock.identity.source.board;
+        let physical = super::legacy_storage_home(self.stream(), board, &lock.issue.id).await?;
+        let physical = physical.as_deref().unwrap_or(board);
         let mut digest = Sha256::new();
         digest.update(transfer_lock_to_proto(lock).encode_to_vec());
         digest.update([u8::from(manager)]);
         let effect = TransferEffectConfirmed {
             step: TransferStep::ThreadFenced,
-            board: board.clone(),
-            subject: format!("trogonai.board.v1.events.{board}.thread.{}", lock.issue.id),
+            board: physical.to_owned(),
+            subject: format!("trogonai.board.v1.events.{physical}.thread.{}", lock.issue.id),
             input_digest: digest.finalize().to_vec(),
         };
         self.record_transfer_progress(

@@ -15,6 +15,7 @@ message ReservationEvent {
 
 // Reserved records the thread that owns the reservation key.
 message Reserved {
+  bytes fingerprint = 2;
   string owner = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 

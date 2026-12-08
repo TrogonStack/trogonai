@@ -8,6 +8,7 @@ import "trogonai/board/reservations/v1/events.proto";
 // empty owner is the initial state before a Reserved event.
 message ReservationStateSnapshot {
   string owner = 1;
+  bytes fingerprint = 4;
   trogonai.board.reservations.v1.TransferClaim provisional = 2;
   repeated trogonai.board.reservations.v1.TransferClaimSettled settled = 3;
 }

@@ -2,11 +2,6 @@ use super::arrival::{AcceptArrival, ArrivalError};
 use super::thread_fence::FenceAction;
 use super::*;
 use board_domain::board::source_admission::Outcome;
-use board_domain::thread::ThreadEvent;
-use futures_util::StreamExt;
-use trogon_decider::{EventData, EventDecode, EventType};
-use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogon_decider_runtime::EventDecodeOutcome;
 
 use super::constants::TRANSFER_LOCK_TIMEOUT_MS;
 
@@ -173,27 +168,6 @@ async fn append_rejection_for_lock(
     }
 }
 
-async fn append_arrival(
-    destination: &Store,
-    board: &str,
-    actor: &str,
-    command: &AcceptArrival<'_>,
-    book: &Book,
-    head: u64,
-) -> Result<bool> {
-    let subject = format!("trogonai.board.v1.events.{board}.issue.issues");
-    let events = match command.events(book) {
-        Ok(events) => events,
-        Err(ArrivalError::AlreadyDecided) => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    let mut batch = Vec::with_capacity(events.len());
-    for event in events {
-        batch.push(SubjectEvent::encoded(event.event_type()?, EventEncode::encode(&event)?));
-    }
-    destination.append_subject_batch_at(head, &subject, actor, &batch).await
-}
-
 async fn ensure_destination_channel(target: &Store, board: &str, channel: &ChannelPath, actor: &str) -> Result<()> {
     target.record_channel(board, channel.clone(), actor).await
 }
@@ -245,41 +219,6 @@ where
         }
     }
     Err(last.unwrap_or_else(|| super::content::ContentError::Busy.into()))
-}
-
-async fn destination_has_message(target: &Store, board: &str, issue_id: &str, id: &str) -> Result<bool> {
-    let filter = format!("trogonai.board.v1.events.{board}.thread.>");
-    let transferred_thread = format!("trogonai.board.v1.events.{board}.thread.{issue_id}");
-    let mut subjects = target.stream.info_with_subjects(filter).await?;
-    while let Some(entry) = subjects.next().await {
-        let (subject, _) = entry?;
-        if subject == transferred_thread {
-            continue;
-        }
-        let mut sequence = 1;
-        loop {
-            let message = match target.stream.get_first_raw_message_by_subject(&subject, sequence).await {
-                Ok(message) => message,
-                Err(error) if error.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => {
-                    break;
-                }
-                Err(error) => return Err(error.into()),
-            };
-            let kind = message
-                .headers
-                .get(TROGON_EVENT_TYPE)
-                .map(|value| value.as_str())
-                .unwrap_or_default();
-            if let EventDecodeOutcome::Decoded(event) =
-                <ThreadEvent as EventDecode>::decode(EventData::new(kind, &message.payload))?
-                && event.message().is_some_and(|message| message.id == id)
-            {
-                return Ok(true);
-            }
-            sequence = message.sequence + 1;
-        }
-    }
-    Ok(false)
 }
 
 enum DestinationPlan {
@@ -662,7 +601,6 @@ impl Store {
         let board = lock.identity.source.board.as_str();
         let destination = &lock.identity.destination_board;
         for _ in 0..10 {
-            let head = target.stream.get_info().await?.state.last_sequence;
             let (target_book, ledger_position) = target.issue_book_at(destination).await?;
             if let Some(decision) = target_book.transfers.saga.decision(&lock.id) {
                 ensure!(
@@ -731,14 +669,26 @@ impl Store {
                 prepared.attachment_blobs,
             );
             let source_book = source.issue_book(board).await?;
-            ensure!(
-                source_book.transfers.saga.lock(&lock.id).is_some(),
-                IssueError::RevisionConflict
-            );
-            match self
-                .plan_destination(source, target, callers, &target_book, lock)
-                .await?
-            {
+            if source_book.transfers.saga.lock(&lock.id).is_none() {
+                continue;
+            }
+            let plan = match self.plan_destination(source, target, callers, &target_book, lock).await {
+                Ok(plan) => plan,
+                Err(error) => {
+                    if target
+                        .issue_book(destination)
+                        .await?
+                        .transfers
+                        .saga
+                        .decision(&lock.id)
+                        .is_some()
+                    {
+                        continue;
+                    }
+                    return Err(error);
+                }
+            };
+            match plan {
                 DestinationPlan::Accept => {
                     ensure_destination_channel(target, destination, &lock.issue.data.channel, &lock.identity.actor)
                         .await?;
@@ -747,15 +697,29 @@ impl Store {
                         source: &source_book,
                         at: clock_ms()?,
                     };
-                    if append_arrival(target, destination, &lock.identity.actor, &command, &target_book, head).await? {
-                        let book = target.issue_book(destination).await?;
-                        return book
-                            .transfers
-                            .saga
-                            .decision(&lock.id)
-                            .cloned()
-                            .context("arrival decision missing after append");
+                    match target
+                        .commit_at(destination, &command, &lock.identity.actor, ledger_position)
+                        .await
+                    {
+                        Ok(false) => continue,
+                        Err(error)
+                            if error.chain().any(|cause| {
+                                matches!(cause.downcast_ref::<ArrivalError>(), Some(ArrivalError::AlreadyDecided))
+                            }) => {}
+                        Err(error) => return Err(error),
+                        Ok(true) => {}
                     }
+                    let book = target.issue_book(destination).await?;
+                    let decision = book
+                        .transfers
+                        .saga
+                        .decision(&lock.id)
+                        .context("arrival decision missing after append")?;
+                    ensure!(
+                        decision_matches(decision, lock),
+                        IssueError::Invalid("transfer decision")
+                    );
+                    return Ok(decision.clone());
                 }
                 DestinationPlan::Reject(reason) => {
                     let rejection =
@@ -779,7 +743,6 @@ impl Store {
         target_book: &Book,
         lock: &TransferLock,
     ) -> Result<DestinationPlan> {
-        let board = lock.identity.source.board.as_str();
         let destination = &lock.identity.destination_board;
         let caller = callers.caller(destination).await?.ok_or(AccessError::Denied)?;
         ensure!(caller.actor() == lock.identity.actor, AccessError::Denied);
@@ -814,18 +777,8 @@ impl Store {
         {
             return Ok(DestinationPlan::Reject(Rejection::ThreadCollision));
         }
-        let discussion = source.thread_state(board, &lock.issue.id).await?;
-        if discussion.messages.len() > 1 {
-            for id in discussion
-                .messages
-                .iter()
-                .map(|entry| &entry.id)
-                .filter(|id| *id != &lock.issue.id)
-            {
-                if destination_has_message(target, destination, &lock.issue.id, id).await? {
-                    return Ok(DestinationPlan::Reject(Rejection::MessageConflict));
-                }
-            }
+        if let Some(reason) = source.acquire_transfer_claims(target, lock).await? {
+            return Ok(DestinationPlan::Reject(reason));
         }
         Ok(DestinationPlan::Accept)
     }
@@ -848,6 +801,7 @@ impl Store {
             transfer.receipt.revision == revision && arrival.issue.revision == revision,
             IssueError::Invalid("transfer decision")
         );
+        source.finalize_transfer_claims(target, lock).await?;
         let activate = retry_content(|| {
             self.activate_transfer_content(
                 &transfer.receipt.destination.board,
@@ -911,6 +865,8 @@ impl Store {
 
     pub(super) async fn finish_rejected(&self, source: &Store, rejection: &TransferRejection) -> Result<()> {
         let board = rejection.identity.source.board.as_str();
+        let destination = self.for_board(&rejection.identity.destination_board).await?;
+        source.cancel_transfer_claims(destination, rejection).await?;
         append_source_command(
             source,
             board,

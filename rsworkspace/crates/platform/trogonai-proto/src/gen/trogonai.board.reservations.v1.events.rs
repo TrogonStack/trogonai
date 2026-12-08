@@ -335,13 +335,23 @@ pub mod reservation_event {
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct Reserved {
+    /// Field 2: `fingerprint`
+    #[serde(
+        rename = "fingerprint",
+        with = "::buffa::json_helpers::opt_bytes",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub fingerprint: ::core::option::Option<::buffa::alloc::vec::Vec<u8>>,
     /// Field 1: `owner`
     #[serde(rename = "owner", with = "::buffa::json_helpers::proto_string")]
     pub owner: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for Reserved {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Reserved").field("owner", &self.owner).finish()
+        f.debug_struct("Reserved")
+            .field("fingerprint", &self.fingerprint)
+            .field("owner", &self.owner)
+            .finish()
     }
 }
 impl Reserved {
@@ -350,6 +360,18 @@ impl Reserved {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.reservations.v1.Reserved";
+}
+impl Reserved {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::fingerprint`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_fingerprint(
+        mut self,
+        value: impl Into<::buffa::alloc::vec::Vec<u8>>,
+    ) -> Self {
+        self.fingerprint = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(Reserved);
 impl ::buffa::MessageName for Reserved {
@@ -372,6 +394,9 @@ impl ::buffa::Message for Reserved {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.owner) as u64;
+        if let Some(ref v) = self.fingerprint {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -382,6 +407,9 @@ impl ::buffa::Message for Reserved {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.owner, buf);
+        if let Some(ref v) = self.fingerprint {
+            ::buffa::types::put_shared_bytes_field(2u32, v, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -401,6 +429,16 @@ impl ::buffa::Message for Reserved {
                 )?;
                 ::buffa::types::merge_string(&mut self.owner, buf)?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(
+                    self.fingerprint.get_or_insert_with(::buffa::alloc::vec::Vec::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -409,6 +447,7 @@ impl ::buffa::Message for Reserved {
     }
     fn clear(&mut self) {
         self.owner.clear();
+        self.fingerprint = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for Reserved {

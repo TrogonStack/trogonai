@@ -73,12 +73,20 @@ impl Store {
 
     /// Reserves an explicit message id for `thread`, failing with `MessageExists` when another thread
     /// holds it. History that predates reservations is read from the message index once.
-    pub(crate) async fn reserve_message_id(&self, board: &str, thread: &str, id: &str) -> Result<()> {
+    pub(crate) async fn reserve_message_id(
+        &self,
+        board: &str,
+        thread: &str,
+        id: &str,
+        fingerprint: Option<[u8; 32]>,
+    ) -> Result<()> {
         self.backfill_batch_root(board, id).await?;
         let identity = message_identity(id)?;
         let legacy = || self.legacy_message_owner(board, id);
         ensure!(
-            self.reserve(board, &identity, thread, legacy).await? == Reserved::Held,
+            self.reserve_fingerprinted(board, &identity, thread, fingerprint, legacy)
+                .await?
+                == Reserved::Held,
             ThreadError::MessageExists
         );
         Ok(())
@@ -117,6 +125,21 @@ impl Store {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Option<String>>>,
     {
+        self.reserve_fingerprinted(board, identity, owner, None, legacy).await
+    }
+
+    pub(super) async fn reserve_fingerprinted<F, Fut>(
+        &self,
+        board: &str,
+        identity: &str,
+        owner: &str,
+        fingerprint: Option<[u8; 32]>,
+        legacy: F,
+    ) -> Result<Reserved>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Option<String>>>,
+    {
         let key = reservation_id(identity);
         let adapter = self.aggregate(board, Family::Reservation)?;
         let mut legacy = Some(legacy);
@@ -130,10 +153,10 @@ impl Store {
                 {
                     // Preserve what the index already decided: its recorded owner holds the key. A
                     // concurrent backfill of the same owner is idempotent, so the outcome is not needed.
-                    self.reserve_once(board, &adapter, &key, &found).await?;
+                    self.reserve_once(board, &adapter, &key, &found, None).await?;
                 }
             }
-            if let Some(outcome) = self.reserve_once(board, &adapter, &key, owner).await? {
+            if let Some(outcome) = self.reserve_once(board, &adapter, &key, owner, fingerprint).await? {
                 return Ok(outcome);
             }
         }
@@ -147,10 +170,12 @@ impl Store {
         adapter: &crate::aggregate::Aggregate,
         key: &str,
         owner: &str,
+        fingerprint: Option<[u8; 32]>,
     ) -> Result<Option<Reserved>> {
         let command = ReservationCommand {
             key: key.to_owned(),
             owner: owner.to_owned(),
+            fingerprint,
         };
         match CommandExecution::new(adapter, &command)
             .with_headers(Headers::from_entries([("board", board)])?)

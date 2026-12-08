@@ -44,5 +44,19 @@ pub mod transfer_process_event {
                 >,
             >,
         ),
+        ReservationsPlanned(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferReservationManifestView<
+                    'a,
+                >,
+            >,
+        ),
+        ReservationsCancelled(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferReservationsCancelledView<
+                    'a,
+                >,
+            >,
+        ),
     }
 }

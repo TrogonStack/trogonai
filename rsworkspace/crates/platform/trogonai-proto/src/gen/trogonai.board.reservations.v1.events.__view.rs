@@ -452,6 +452,8 @@ impl ::serde::Serialize for ReservationEventOwnedView {
 /// Reserved records the thread that owns the reservation key.
 #[derive(Clone, Debug, Default)]
 pub struct ReservedView<'a> {
+    /// Field 2: `fingerprint`
+    pub fingerprint: ::core::option::Option<&'a [u8]>,
     /// Field 1: `owner`
     pub owner: &'a str,
     #[doc(hidden)]
@@ -497,6 +499,13 @@ impl<'a> ::buffa::MessageView<'a> for ReservedView<'a> {
         let view = self;
         let mut cur = cur;
         match tag.field_number() {
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.fingerprint = Some(::buffa::types::borrow_bytes(&mut cur)?);
+            }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -525,6 +534,7 @@ impl<'a> ::buffa::MessageView<'a> for ReservedView<'a> {
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::Reserved {
+            fingerprint: self.fingerprint.map(|b| (b).to_vec()),
             owner: self.owner.to_string(),
             ..::core::default::Default::default()
         })
@@ -537,6 +547,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ReservedView<'a> {
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.owner) as u64;
+        if let Some(ref v) = self.fingerprint {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -548,6 +561,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ReservedView<'a> {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.owner, buf);
+        if let Some(ref v) = self.fingerprint {
+            ::buffa::types::put_shared_bytes_field(2u32, v, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -568,6 +584,10 @@ impl<'__a> ::serde::Serialize for ReservedView<'__a> {
     ) -> ::core::result::Result<__S::Ok, __S::Error> {
         use ::serde::ser::SerializeMap as _;
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if let ::core::option::Option::Some(__v) = self.fingerprint {
+            __map
+                .serialize_entry("fingerprint", &::buffa::json_helpers::BytesJson(__v))?;
+        }
         {
             __map.serialize_entry("owner", self.owner)?;
         }
@@ -659,6 +679,11 @@ impl ReservedOwnedView {
     #[must_use]
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
+    }
+    /// Field 2: `fingerprint`
+    #[must_use]
+    pub fn fingerprint(&self) -> ::core::option::Option<&'_ [u8]> {
+        self.0.reborrow().fingerprint
     }
     /// Field 1: `owner`
     #[must_use]

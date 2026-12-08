@@ -721,6 +721,317 @@ pub const __TRANSFER_SOURCE_ADMISSION_JSON_ANY: ::buffa::type_registry::JsonAnyE
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TransferReservationManifest {
+    /// Field 1: `destination_board`
+    #[serde(
+        rename = "destinationBoard",
+        alias = "destination_board",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub destination_board: ::buffa::alloc::string::String,
+    /// Field 2: `root_id`
+    #[serde(
+        rename = "rootId",
+        alias = "root_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub root_id: ::buffa::alloc::string::String,
+    /// Field 3: `home_board`
+    #[serde(
+        rename = "homeBoard",
+        alias = "home_board",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub home_board: ::buffa::alloc::string::String,
+    /// Field 4: `message_ids`
+    #[serde(
+        rename = "messageIds",
+        alias = "message_ids",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub message_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 5: `input_digest`
+    #[serde(
+        rename = "inputDigest",
+        alias = "input_digest",
+        with = "::buffa::json_helpers::bytes"
+    )]
+    pub input_digest: ::buffa::alloc::vec::Vec<u8>,
+}
+impl ::core::fmt::Debug for TransferReservationManifest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TransferReservationManifest")
+            .field("destination_board", &self.destination_board)
+            .field("root_id", &self.root_id)
+            .field("home_board", &self.home_board)
+            .field("message_ids", &self.message_ids)
+            .field("input_digest", &self.input_digest)
+            .finish()
+    }
+}
+impl TransferReservationManifest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferReservationManifest";
+}
+::buffa::impl_default_instance!(TransferReservationManifest);
+impl ::buffa::MessageName for TransferReservationManifest {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "TransferReservationManifest";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.TransferReservationManifest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferReservationManifest";
+}
+impl ::buffa::Message for TransferReservationManifest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size
+            += 1u64 + ::buffa::types::string_encoded_len(&self.destination_board) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.root_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.home_board) as u64;
+        for v in &self.message_ids {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        size += 1u64 + ::buffa::types::bytes_encoded_len(&self.input_digest) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.destination_board, buf);
+        ::buffa::types::put_string_field(2u32, &self.root_id, buf);
+        ::buffa::types::put_string_field(3u32, &self.home_board, buf);
+        for v in &self.message_ids {
+            ::buffa::types::put_string_field(4u32, v, buf);
+        }
+        ::buffa::types::put_shared_bytes_field(5u32, &self.input_digest, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.destination_board, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.root_id, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.home_board, buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.message_ids.push(__elem);
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(&mut self.input_digest, buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.destination_board.clear();
+        self.root_id.clear();
+        self.home_board.clear();
+        self.message_ids.clear();
+        self.input_digest.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TransferReservationManifest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRANSFER_RESERVATION_MANIFEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.v1.TransferReservationManifest",
+    to_json: ::buffa::type_registry::any_to_json::<TransferReservationManifest>,
+    from_json: ::buffa::type_registry::any_from_json::<TransferReservationManifest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TransferReservationsCancelled {
+    /// Field 1: `decision`
+    #[serde(rename = "decision")]
+    pub decision: ::buffa::MessageField<
+        TransferRejection,
+        ::buffa::Inline<TransferRejection>,
+    >,
+}
+impl ::core::fmt::Debug for TransferReservationsCancelled {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TransferReservationsCancelled")
+            .field("decision", &self.decision)
+            .finish()
+    }
+}
+impl TransferReservationsCancelled {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferReservationsCancelled";
+}
+::buffa::impl_default_instance!(TransferReservationsCancelled);
+impl ::buffa::MessageName for TransferReservationsCancelled {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "TransferReservationsCancelled";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.TransferReservationsCancelled";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferReservationsCancelled";
+}
+impl ::buffa::Message for TransferReservationsCancelled {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.decision.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.decision.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.decision.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.decision.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.decision.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.decision = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TransferReservationsCancelled {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRANSFER_RESERVATIONS_CANCELLED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.v1.TransferReservationsCancelled",
+    to_json: ::buffa::type_registry::any_to_json::<TransferReservationsCancelled>,
+    from_json: ::buffa::type_registry::any_from_json::<TransferReservationsCancelled>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
 #[serde(default)]
 pub struct TransferProcessEvent {
@@ -809,6 +1120,26 @@ impl ::buffa::Message for TransferProcessEvent {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::transfer_process_event::Event::ReservationsPlanned(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::transfer_process_event::Event::ReservationsCancelled(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -865,6 +1196,26 @@ impl ::buffa::Message for TransferProcessEvent {
                 __buffa::oneof::transfer_process_event::Event::ThreadFenced(x) => {
                     ::buffa::types::put_len_delimited_header(
                         6u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::transfer_process_event::Event::ReservationsPlanned(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        7u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::transfer_process_event::Event::ReservationsCancelled(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        8u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -1011,6 +1362,50 @@ impl ::buffa::Message for TransferProcessEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::transfer_process_event::Event::ThreadFenced(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::transfer_process_event::Event::ReservationsPlanned(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::transfer_process_event::Event::ReservationsPlanned(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::transfer_process_event::Event::ReservationsCancelled(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::transfer_process_event::Event::ReservationsCancelled(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -1188,6 +1583,56 @@ impl<'de> ::serde::Deserialize<'de> for TransferProcessEvent {
                                 }
                                 __oneof_event = Some(
                                     __buffa::oneof::transfer_process_event::Event::ThreadFenced(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "reservationsPlanned" | "reservations_planned" => {
+                            let v: ::core::option::Option<TransferReservationManifest> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            TransferReservationManifest,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::transfer_process_event::Event::ReservationsPlanned(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "reservationsCancelled" | "reservations_cancelled" => {
+                            let v: ::core::option::Option<
+                                TransferReservationsCancelled,
+                            > = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            TransferReservationsCancelled,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::transfer_process_event::Event::ReservationsCancelled(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );

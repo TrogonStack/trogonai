@@ -339,6 +339,10 @@ impl Store {
         let command = self
             .bind_request_for_owner(board, command, &current, Some(&owner))
             .await?;
+        #[cfg(feature = "test-support")]
+        if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
+            crate::issues::transfers::test_hook::connector_bound(id).await?;
+        }
         self.authorize_connector(board, caller, input.channel, key.as_str())
             .await?;
         let result = if reply.is_some() {

@@ -546,7 +546,7 @@ fn transfer_arrival_from_proto(value: &v1::TransferArrival) -> Result<TransferAr
     .map_err(|_| IssueCodecError::Invalid("transfer arrival"))
 }
 
-fn transfer_rejection_to_proto(value: &TransferRejection) -> v1::TransferRejection {
+pub(super) fn transfer_rejection_to_proto(value: &TransferRejection) -> v1::TransferRejection {
     v1::TransferRejection {
         transfer_id: value.id.to_string(),
         identity: transfer_identity_to_proto(&value.identity).into(),

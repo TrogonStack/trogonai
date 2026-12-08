@@ -40,6 +40,18 @@ message TransferSourceAdmission {
   TransferEffectConfirmed effect = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
+message TransferReservationManifest {
+  string destination_board = 1 [features.field_presence = LEGACY_REQUIRED];
+  string root_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string home_board = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated string message_ids = 4;
+  bytes input_digest = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferReservationsCancelled {
+  TransferRejection decision = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message TransferProcessEvent {
   oneof event {
     TransferLock started = 1;
@@ -48,5 +60,7 @@ message TransferProcessEvent {
     TransferDecision completed = 4;
     TransferSourceAdmission admission_recorded = 5;
     TransferEffectConfirmed thread_fenced = 6;
+    TransferReservationManifest reservations_planned = 7;
+    TransferReservationsCancelled reservations_cancelled = 8;
   }
 }

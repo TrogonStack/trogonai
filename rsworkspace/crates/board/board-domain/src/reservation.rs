@@ -17,6 +17,7 @@ pub use provisional::{ClaimAction, TransferClaim};
 pub struct ReservationCommand {
     pub key: String,
     pub owner: String,
+    pub fingerprint: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -70,6 +71,7 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
                     return Err(ReservationError::Invalid);
                 }
                 self.0.owner = Some(reserved.owner.clone());
+                self.0.fingerprint.clone_from(&reserved.fingerprint);
                 Ok(self)
             }
             Some(ReservationEventCase::TransferClaimAcquired(event)) => {
@@ -136,11 +138,19 @@ impl Decider for ReservationCommand {
                 event: Some(
                     v1::Reserved {
                         owner: command.owner.clone(),
+                        fingerprint: command.fingerprint.map(|bytes| bytes.to_vec()),
                     }
                     .into(),
                 ),
             })),
-            Some(owner) if owner == command.owner => Err(ReservationError::AlreadyHeld),
+            Some(owner)
+                if owner == command.owner
+                    && state.0.fingerprint.as_deref().is_none_or(|prior| {
+                        Some(prior) == command.fingerprint.as_ref().map(|bytes| bytes.as_slice())
+                    }) =>
+            {
+                Err(ReservationError::AlreadyHeld)
+            }
             Some(owner) => Err(ReservationError::AlreadyReserved {
                 owner: owner.to_owned(),
             }),

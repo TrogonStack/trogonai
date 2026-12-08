@@ -7,6 +7,8 @@
 pub struct ReservationStateSnapshotView<'a> {
     /// Field 1: `owner`
     pub owner: ::core::option::Option<&'a str>,
+    /// Field 4: `fingerprint`
+    pub fingerprint: ::core::option::Option<&'a [u8]>,
     /// Field 2: `provisional`
     pub provisional: ::buffa::MessageFieldView<
         super::super::super::super::v1::__buffa::view::TransferClaimView<'a>,
@@ -53,6 +55,13 @@ impl<'a> ::buffa::MessageView<'a> for ReservationStateSnapshotView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.owner = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.fingerprint = Some(::buffa::types::borrow_bytes(&mut cur)?);
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -122,6 +131,7 @@ impl<'a> ::buffa::MessageView<'a> for ReservationStateSnapshotView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::ReservationStateSnapshot {
             owner: self.owner.map(|s| s.to_string()),
+            fingerprint: self.fingerprint.map(|b| (b).to_vec()),
             provisional: match self.provisional.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
@@ -165,6 +175,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ReservationStateSnapshotView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.fingerprint {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -194,6 +207,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ReservationStateSnapshotView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if let Some(ref v) = self.fingerprint {
+            ::buffa::types::put_shared_bytes_field(4u32, v, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -216,6 +232,10 @@ impl<'__a> ::serde::Serialize for ReservationStateSnapshotView<'__a> {
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
         if let ::core::option::Option::Some(__v) = self.owner {
             __map.serialize_entry("owner", __v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.fingerprint {
+            __map
+                .serialize_entry("fingerprint", &::buffa::json_helpers::BytesJson(__v))?;
         }
         {
             if let ::core::option::Option::Some(__v) = self.provisional.as_option() {
@@ -324,6 +344,11 @@ impl ReservationStateSnapshotOwnedView {
     #[must_use]
     pub fn owner(&self) -> ::core::option::Option<&'_ str> {
         self.0.reborrow().owner
+    }
+    /// Field 4: `fingerprint`
+    #[must_use]
+    pub fn fingerprint(&self) -> ::core::option::Option<&'_ [u8]> {
+        self.0.reborrow().fingerprint
     }
     /// Field 2: `provisional`
     #[must_use]

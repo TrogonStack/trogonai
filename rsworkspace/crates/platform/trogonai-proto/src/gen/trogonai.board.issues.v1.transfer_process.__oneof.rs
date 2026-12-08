@@ -20,6 +20,14 @@ pub mod transfer_process_event {
         ThreadFenced(
             ::buffa::alloc::boxed::Box<super::super::super::TransferEffectConfirmed>,
         ),
+        ReservationsPlanned(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferReservationManifest>,
+        ),
+        ReservationsCancelled(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::TransferReservationsCancelled,
+            >,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::TransferLock> for Event {
@@ -64,6 +72,28 @@ pub mod transfer_process_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::TransferReservationManifest> for Event {
+        fn from(v: super::super::super::TransferReservationManifest) -> Self {
+            Self::ReservationsPlanned(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferReservationManifest>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferReservationManifest) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TransferReservationsCancelled> for Event {
+        fn from(v: super::super::super::TransferReservationsCancelled) -> Self {
+            Self::ReservationsCancelled(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferReservationsCancelled>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferReservationsCancelled) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -89,6 +119,12 @@ pub mod transfer_process_event {
                 }
                 Self::ThreadFenced(v) => {
                     map.serialize_entry("threadFenced", &**v)?;
+                }
+                Self::ReservationsPlanned(v) => {
+                    map.serialize_entry("reservationsPlanned", &**v)?;
+                }
+                Self::ReservationsCancelled(v) => {
+                    map.serialize_entry("reservationsCancelled", &**v)?;
                 }
             }
             map.end()

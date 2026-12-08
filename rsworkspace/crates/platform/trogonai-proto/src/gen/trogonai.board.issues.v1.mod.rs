@@ -120,6 +120,8 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_EFFECT_CONFIRMED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_PROCESS_DECISION_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_SOURCE_ADMISSION_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_RESERVATION_MANIFEST_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_RESERVATIONS_CANCELLED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_PROCESS_EVENT_JSON_ANY);
     }
 }
@@ -411,6 +413,14 @@ pub use self::__buffa::view::TransferProcessDecisionOwnedView;
 pub use self::__buffa::view::TransferSourceAdmissionView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferSourceAdmissionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferReservationManifestView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferReservationManifestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferReservationsCancelledView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferReservationsCancelledOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferProcessEventView;
 #[doc(inline)]

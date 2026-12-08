@@ -410,7 +410,7 @@ impl Store {
         ) {
             let state = self.thread_state(board, &cmd.thread_id).await?;
             if state.decide(cmd).is_ok() {
-                Box::pin(self.reserve_native_root(board, &cmd.thread_id)).await?;
+                Box::pin(self.reserve_native_root(board, &cmd.thread_id, cmd.fingerprint()?)).await?;
             }
         }
         let adapter = self.aggregate(board, Family::Thread)?;
