@@ -1,4 +1,4 @@
-use super::{GraphIntent, TaskQueue, load};
+use super::{GraphIntent, TaskQueue};
 use anyhow::{Context, Result};
 use async_nats::jetstream::{kv, stream::RawMessageErrorKind};
 use board_domain::thread::{ThreadEvent, ThreadState};
@@ -6,19 +6,45 @@ use trogon_decider::{EventData, EventDecode, Events, Evolve};
 use trogon_decider_nats::{TROGON_EVENT_TYPE, subject_current_position};
 use trogon_decider_runtime::{ExecutionResult, StreamPosition};
 
+#[derive(Debug, thiserror::Error)]
+#[error("cannot decode legacy graph intent {key} at KV revision {revision}")]
+pub struct LegacyGraphIntentDecodeError {
+    pub key: String,
+    pub revision: u64,
+    #[source]
+    source: serde_json::Error,
+}
+
 impl TaskQueue<'_> {
     pub(super) async fn drain_legacy_graph(&self, board: &str) -> Result<()> {
         let key = format!("graph.{board}");
         loop {
-            let (revision, slot) = load::<Option<GraphIntent>>(&self.needs, &key).await?;
-            let Some(intent) = slot else {
+            let Some(entry) = self
+                .needs
+                .entry(&key)
+                .await?
+                .filter(|e| e.operation == kv::Operation::Put)
+            else {
                 return Ok(());
             };
+            let revision = entry.revision;
+            let intent: Option<GraphIntent> =
+                serde_json::from_slice(&entry.value).map_err(|source| LegacyGraphIntentDecodeError {
+                    key: key.clone(),
+                    revision,
+                    source,
+                })?;
             if let Some(intent) = intent
                 && let Err(error) = self.store.append_thread(board, &intent.command, intent.expected).await
-                && self.recovered_graph_result(board, &intent).await?.is_none()
             {
-                return Err(error);
+                let subject = self.subject(board, &intent.command.thread_id).await?;
+                let position = subject_current_position(self.store.stream(), &subject).await?;
+                if position <= intent.expected {
+                    return Err(error);
+                }
+                // Once the head has moved the frozen append cannot land. Check its receipt
+                // before retiring either an acknowledged effect or an obsolete intent.
+                self.recovered_graph_result(board, &intent).await?;
             }
             match self.needs.delete_expect_revision(&key, Some(revision)).await {
                 Ok(()) => return Ok(()),

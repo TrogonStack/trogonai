@@ -68,3 +68,78 @@ async fn receiver_fence_races_delayed_grant_at_the_same_thread_position() {
         expected.fingerprint().unwrap()
     );
 }
+
+#[tokio::test]
+async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_grant() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    let board = "brd-01jd0000000000000000000000";
+    let thread = "thr-01jd0000000000000000000001";
+    store
+        .board(&BoardCommand {
+            board_id: board.into(),
+            action: BoardAction::Create { name: "race".into() },
+        })
+        .await
+        .unwrap();
+    let create = ThreadCommand {
+        actor: "worker".into(),
+        thread_id: thread.into(),
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: true,
+        idempotency_key: None,
+        action: ThreadAction::CreateTask {
+            channel: "dev".into(),
+            content: Content::default(),
+            labels: Labels::new(),
+            needs: Default::default(),
+            assignee: None,
+        },
+    };
+    store.thread(board, &create).await.unwrap();
+    let lock = ThreadCommand {
+        action: ThreadAction::Collaborate(trogonai_proto::board::threads::v1::ConversationAction {
+            action: Some(trogonai_proto::board::threads::v1::ConversationLock { reason: None }.into()),
+        }),
+        ..create
+    };
+    let locked = store.thread(board, &lock).await.unwrap();
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let req = ClaimNext {
+        actor: "worker".into(),
+        channel: "dev".into(),
+        labels: Default::default(),
+        lease_ms: 1000,
+        wait_ms: 0,
+        idempotency_key: "race".into(),
+    };
+    let id = claim_id(&req).unwrap();
+    queue.open_claim(board, &id, "unused", &req).await.unwrap();
+    let pin = v1::ClaimPinned {
+        attempt: 1,
+        thread: thread.into(),
+        root_revision: locked.state.root().unwrap().revision,
+        now_ms: 1,
+    };
+    queue.advance_claim(board, &id, pin.clone()).await.unwrap();
+    let (_, seq) = queue.claim_state(board, &id).await.unwrap();
+    let barrier = tokio::sync::Barrier::new(2);
+    let run = async |manage| {
+        barrier.wait().await;
+        queue.finish_pin(board, &id, &req, (&pin, seq), manage, false).await
+    };
+    let (grant, close) = tokio::join!(run(true), run(false));
+    grant.unwrap();
+    close.unwrap();
+    queue
+        .finish_pin(board, &id, &req, (&pin, seq), true, false)
+        .await
+        .unwrap();
+    let after = store.thread_state(board, thread).await.unwrap();
+    let (state, _) = queue.claim_state(board, &id).await.unwrap();
+    assert!(matches!(
+        (state, after.task().unwrap().attempts()),
+        (TaskClaimState::Won { .. }, 1) | (TaskClaimState::Idle { last_attempt: 1, .. }, 0)
+    ));
+}

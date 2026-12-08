@@ -44,12 +44,16 @@ impl TaskQueue<'_> {
     }
 
     pub(super) async fn recover_graph(&self, board: &str) -> Result<()> {
-        self.drain_legacy_graph(board).await?;
+        if let Err(error) = self.drain_legacy_graph(board).await
+            && !error.is::<super::LegacyGraphIntentDecodeError>()
+        {
+            return Err(error);
+        }
         let state = self
             .store
             .state::<TaskGraph, v1::TaskGraphEvent>(board, Family::TaskGraph, "graph")
             .await?;
-        for p in &state.0.pending {
+        for p in &state.as_ref().pending {
             self.finish_proposal(board, p).await?;
         }
         Ok(())

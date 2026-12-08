@@ -27,6 +27,7 @@ pub use claims::LegacyClaimCorruptError as LegacyClaimCorrupt;
 mod graph;
 mod index;
 mod legacy_graph;
+pub use legacy_graph::LegacyGraphIntentDecodeError;
 mod plan;
 mod projection;
 mod reactor;
@@ -73,6 +74,7 @@ pub enum TaskInterruption {
     AfterProposal,
     AfterGraphThreadAppend,
     BeforeReactionSettle,
+    AfterExpiryPlan,
 }
 
 pub struct TaskQueue<'a> {
@@ -279,7 +281,8 @@ impl<'a> TaskQueue<'a> {
                     continue;
                 }
             }
-            match self.claim_state(board, &id).await? {
+            let (state, pin_sequence) = self.claim_state(board, &id).await?;
+            match state {
                 TaskClaimState::Empty => continue,
                 TaskClaimState::Won { pin, .. } => {
                     let state = self.claimed_state(board, &pin.thread, req).await?;
@@ -296,8 +299,15 @@ impl<'a> TaskQueue<'a> {
                     return Ok(Some((pin.thread.clone(), state)));
                 }
                 TaskClaimState::Pinned { pin, .. } => {
-                    self.finish_pin(board, &id, req, &pin, can_write_locked, actor_is_workload)
-                        .await?;
+                    self.finish_pin(
+                        board,
+                        &id,
+                        req,
+                        (&pin, pin_sequence),
+                        can_write_locked,
+                        actor_is_workload,
+                    )
+                    .await?;
                     continue;
                 }
                 TaskClaimState::Idle { last_attempt, .. } => {

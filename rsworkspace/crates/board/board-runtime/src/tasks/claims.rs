@@ -54,7 +54,7 @@ fn grant(req: &ClaimNext, pin: &v1::ClaimPinned, can_write_locked: bool, actor_i
 }
 
 impl TaskQueue<'_> {
-    pub(super) async fn claim_state(&self, board: &str, id: &str) -> Result<TaskClaimState> {
+    pub(super) async fn claim_state(&self, board: &str, id: &str) -> Result<(TaskClaimState, u64)> {
         let subject = format!("trogonai.board.v1.events.{board}.task_claim.{id}");
         let mut next = 1;
         let mut state = TaskClaimState::Empty;
@@ -69,7 +69,7 @@ impl TaskQueue<'_> {
                 .await
             {
                 Ok(raw) => raw,
-                Err(e) if e.kind() == RawMessageErrorKind::NoMessageFound => return Ok(state),
+                Err(e) if e.kind() == RawMessageErrorKind::NoMessageFound => return Ok((state, next - 1)),
                 Err(e) => return Err(e.into()),
             };
             let kind = raw
@@ -166,16 +166,30 @@ impl TaskQueue<'_> {
         Ok(())
     }
 
+    async fn first_thread_sequence(&self, board: &str, thread: &str) -> Result<u64> {
+        let subject = self.subject(board, thread).await?;
+        Ok(self
+            .store
+            .stream()
+            .raw_message_builder()
+            .sequence(1)
+            .next_by_subject(subject.as_str())
+            .send()
+            .await?
+            .sequence)
+    }
+
     pub(super) async fn finish_pin(
         &self,
         board: &str,
         id: &str,
         req: &ClaimNext,
-        pin: &v1::ClaimPinned,
+        attempt: (&v1::ClaimPinned, u64),
         manage: bool,
         workload: bool,
     ) -> Result<()> {
-        let command = grant(req, pin, manage, workload);
+        let (pin, pin_sequence) = attempt;
+        let mut command = grant(req, pin, manage, workload);
         let seen = self.store.observe_thread(board, &pin.thread).await?;
         let key = command.idempotency_key.as_deref().context("missing claim key")?;
         let expected = command.fingerprint()?;
@@ -207,6 +221,18 @@ impl TaskQueue<'_> {
                     .into(),
                 )
             }
+        } else if seen.position.is_none()
+            || seen.state.root().is_none()
+            || (seen.position.is_some_and(|p| p.as_u64() > pin_sequence)
+                && self.first_thread_sequence(board, &pin.thread).await? > pin_sequence)
+        {
+            Some(
+                v1::ClaimMissed {
+                    attempt: pin.attempt,
+                    reason: "no_thread".into(),
+                }
+                .into(),
+            )
         } else if seen.state.root().is_some_and(|root| root.revision > pin.root_revision) {
             Some(
                 v1::ClaimMissed {
@@ -221,6 +247,9 @@ impl TaskQueue<'_> {
                 .linked_task_claims(board, std::slice::from_ref(&pin.thread), &req.actor, workload)
                 .await?
                 .is_empty();
+            if let ThreadAction::ClaimReady { now_ms, .. } = &mut command.action {
+                *now_ms = clock_ms()?;
+            }
             let target = if denied
                 || matches!(
                     seen.state.decide(&command),
