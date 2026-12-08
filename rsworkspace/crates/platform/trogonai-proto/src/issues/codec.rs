@@ -62,6 +62,7 @@ macro_rules! impl_transfer_content_codec {
     };
 }
 
+impl_transfer_content_codec!(v1::TransferProcessEvent, "issue.transfer_process");
 impl_transfer_content_codec!(v1::TransferContentState, "issue.transfer_content");
 impl_transfer_content_codec!(v1::TransferContentFence, "issue.transfer_fence");
 impl_transfer_content_codec!(v1::TransferContentUploads, "issue.attachment_content");

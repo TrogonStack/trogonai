@@ -20,6 +20,7 @@ pub mod content;
 pub(crate) mod errors;
 pub(crate) mod feed;
 mod incoming;
+mod process;
 mod reconcile;
 mod relationships;
 mod saga;

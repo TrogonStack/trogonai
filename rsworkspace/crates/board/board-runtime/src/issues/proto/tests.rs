@@ -4,6 +4,10 @@ use crate::test_support::Server;
 #[cfg(feature = "test-support")]
 use board_domain::board::{AccessContext, BoardAction, Permission, Principal};
 use board_domain::issue::{IssueStatus, NewIssue};
+#[cfg(feature = "test-support")]
+use board_domain::transfer_process::RecordTransferProgress;
+#[cfg(feature = "test-support")]
+use tokio::sync::Barrier;
 use trogon_decider::{EventData, EventDecode, EventType};
 #[cfg(feature = "test-support")]
 use trogon_decider_runtime::{StreamPosition, snapshot::EncodedSnapshot};
@@ -504,4 +508,34 @@ fn protobuf_transfer_records_cannot_claim_atomic_journal_provenance() {
         let bytes = EventEncode::encode(&record).unwrap();
         assert!(<LedgerEvent as EventDecode>::decode(EventData::new(tag, &bytes)).is_err());
     }
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn concurrent_starts_append_one_lock_receipt() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    let board = "brd-01jd0000000000000000000000";
+    let lock = lock();
+    let command = RecordTransferProgress {
+        event: v1::TransferProcessEvent {
+            event: Some(transfer_lock_to_proto(&lock).into()),
+        },
+        id: lock.id,
+    };
+    let barrier = Barrier::new(2);
+    let run = || async {
+        barrier.wait().await;
+        store.record_transfer_progress(board, &command).await.unwrap()
+    };
+    let (first, second) = tokio::join!(run(), run());
+    assert_ne!(first, second);
+    let subject = format!("trogonai.board.v1.events.{board}.issue_transfer.{}", command.id);
+    let first = store
+        .stream()
+        .get_first_raw_message_by_subject(&subject, 1)
+        .await
+        .unwrap();
+    let last = store.stream().get_last_raw_message_by_subject(&subject).await.unwrap();
+    assert_eq!(first.sequence, last.sequence);
 }

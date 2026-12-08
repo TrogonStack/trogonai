@@ -504,7 +504,7 @@ fn transfer_identity_from_proto(value: &v1::TransferIdentity) -> Result<Transfer
     .map_err(|_| IssueCodecError::Invalid("transfer identity"))
 }
 
-fn transfer_lock_to_proto(value: &TransferLock) -> v1::TransferLock {
+pub(super) fn transfer_lock_to_proto(value: &TransferLock) -> v1::TransferLock {
     v1::TransferLock {
         transfer_id: value.id.to_string(),
         identity: transfer_identity_to_proto(&value.identity).into(),

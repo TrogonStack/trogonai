@@ -51,4 +51,5 @@ mod principal;
 mod principal_id;
 mod principal_proto;
 mod thread_error;
+pub mod transfer_process;
 mod watcher_error;

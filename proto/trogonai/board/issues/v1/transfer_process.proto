@@ -1,0 +1,44 @@
+edition = "2024";
+
+package trogonai.board.issues.v1;
+
+import "trogonai/board/issues/v1/values.proto";
+
+enum TransferStep {
+  option features.enum_type = CLOSED;
+
+  TRANSFER_STEP_UNSPECIFIED = 0;
+  TRANSFER_STEP_SOURCE_LOCKED = 1;
+  TRANSFER_STEP_DESTINATION_DECIDED = 2;
+  TRANSFER_STEP_CONTENT_ACTIVATED = 3;
+  TRANSFER_STEP_OWNER_RECORDED = 4;
+  TRANSFER_STEP_HOME_RECORDED = 5;
+  TRANSFER_STEP_RELATIONSHIPS_RELOCATED = 6;
+  TRANSFER_STEP_SOURCE_DEPARTED = 7;
+  TRANSFER_STEP_SOURCE_RETIRED = 8;
+  TRANSFER_STEP_SOURCE_REJECTED = 9;
+  TRANSFER_STEP_SOURCE_UNLOCKED = 10;
+  TRANSFER_STEP_CONTENT_DISCARDED = 11;
+  TRANSFER_STEP_RESERVATION_RELEASED = 12;
+}
+
+message TransferEffectConfirmed {
+  TransferStep step = 1 [features.field_presence = LEGACY_REQUIRED];
+  string board = 2 [features.field_presence = LEGACY_REQUIRED];
+  string subject = 3 [features.field_presence = LEGACY_REQUIRED];
+  bytes input_digest = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferProcessDecision {
+  TransferDecision decision = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated TransferEffectConfirmed required_effects = 2;
+}
+
+message TransferProcessEvent {
+  oneof event {
+    TransferLock started = 1;
+    TransferProcessDecision decided = 2;
+    TransferEffectConfirmed confirmed = 3;
+    TransferDecision completed = 4;
+  }
+}

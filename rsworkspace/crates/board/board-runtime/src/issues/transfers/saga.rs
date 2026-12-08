@@ -648,6 +648,7 @@ impl Store {
                 _ => Err(IssueError::RevisionConflict.into()),
             };
         };
+        source.start_transfer_process(current).await?;
         if let Some(TransferDecision::Rejected(rejection)) = source_book.transfers.saga.decision(&current.id) {
             let rejection = rejection.clone();
             self.finish_rejected(source, &rejection).await?;

@@ -1012,7 +1012,7 @@ impl Visibility {
             .and_then(|rest| rest.split_once('.'))
             .context("invalid Board event subject")?;
         let (family, id) = suffix.split_once('.').context("invalid Board event family")?;
-        if message_filter.is_some() && family != "thread" {
+        if family == "issue_transfer" || (message_filter.is_some() && family != "thread") {
             return Ok(None);
         }
         let event_type = message

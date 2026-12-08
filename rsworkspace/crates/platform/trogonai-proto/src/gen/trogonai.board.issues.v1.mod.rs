@@ -3,6 +3,7 @@
 include!("trogonai.board.issues.v1.values.rs");
 include!("trogonai.board.issues.v1.events.rs");
 include!("trogonai.board.issues.v1.transfer_content.rs");
+include!("trogonai.board.issues.v1.transfer_process.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -23,11 +24,13 @@ pub mod __buffa {
         include!("trogonai.board.issues.v1.values.__view.rs");
         include!("trogonai.board.issues.v1.events.__view.rs");
         include!("trogonai.board.issues.v1.transfer_content.__view.rs");
+        include!("trogonai.board.issues.v1.transfer_process.__view.rs");
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
             include!("trogonai.board.issues.v1.values.__view_oneof.rs");
             include!("trogonai.board.issues.v1.events.__view_oneof.rs");
+            include!("trogonai.board.issues.v1.transfer_process.__view_oneof.rs");
         }
     }
     pub mod oneof {
@@ -35,6 +38,7 @@ pub mod __buffa {
         use super::*;
         include!("trogonai.board.issues.v1.values.__oneof.rs");
         include!("trogonai.board.issues.v1.events.__oneof.rs");
+        include!("trogonai.board.issues.v1.transfer_process.__oneof.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
@@ -112,6 +116,9 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_CONTENT_STATE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_FENCE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_UPLOADS_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_EFFECT_CONFIRMED_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_PROCESS_DECISION_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_PROCESS_EVENT_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -386,5 +393,17 @@ pub use self::__buffa::view::TransferContentFenceOwnedView;
 pub use self::__buffa::view::TransferContentUploadsView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferContentUploadsOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferEffectConfirmedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferEffectConfirmedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferProcessDecisionView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferProcessDecisionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferProcessEventView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferProcessEventOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

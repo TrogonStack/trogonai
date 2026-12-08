@@ -109,6 +109,7 @@ enum Family {
     Issues,
     Reservation,
     IssueForm,
+    IssueTransfer,
 }
 
 #[derive(Clone)]
@@ -150,6 +151,7 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
             Family::Reservation => valid_id(id, "res-"),
+            Family::IssueTransfer => board_domain::issue_book::TransferId::parse(id).is_ok(),
             Family::IssueForm => board_domain::issue_form::valid_id(id),
         };
         if !valid {
@@ -318,6 +320,7 @@ impl Store {
             Family::Issues => "issue",
             Family::Reservation => "reservation",
             Family::IssueForm => "issue_form",
+            Family::IssueTransfer => "issue_transfer",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
             SubjectScope::new("trogonai.board.v1.events")?
