@@ -35,6 +35,10 @@ lint:
       - trogonai/board/v1/board.proto
     RPC_REQUEST_RESPONSE_UNIQUE:
       - trogonai/board/v1/board.proto
+    # Stored artifact events already encode ARTIFACT_KIND_GENERIC as 0, so
+    # renaming or renumbering the zero value would change what they decode to.
+    ENUM_ZERO_VALUE_SUFFIX:
+      - trogonai/board/artifacts/v1/values.proto
     IMPORT_USED:
       - trogonai/decider/v1/decider_service.proto
       # The audit import root retains the existing Rust policy-feature types.
