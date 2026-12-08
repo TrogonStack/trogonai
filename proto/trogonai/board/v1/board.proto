@@ -495,6 +495,9 @@ message MutateBoardRequest {
     SetConnectorSource set_connector_source = 9;
   }
 }
+message PendingAuthorizationChange {
+  uint64 change_id = 1;
+}
 message MutateBoardResponse {
   string cursor = 1;
 }
@@ -1155,6 +1158,14 @@ message IssueTransfer {
   IssueLocation source = 1;
   IssueLocation destination = 2;
   uint64 revision = 3;
+  repeated QuarantinedIssueTransferEdge quarantined_edges = 4;
+}
+message QuarantinedIssueTransferEdge {
+  string edge_kind = 1;
+  string from_id = 2;
+  string to_id = 3;
+  string reason = 4;
+  repeated string conflicting_path = 5;
 }
 message CloseIssueRequest {
   string board_id = 1;

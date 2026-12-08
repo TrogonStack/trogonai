@@ -447,3 +447,112 @@ fn redundant_observation_on_completed_dependent_preserves_revision_and_completio
     assert!(matches!(result, Err(ThreadError::NoChange)) || result.unwrap().is_empty());
     assert_eq!(before, state);
 }
+
+fn quarantined_lease() -> ThreadState {
+    let mut state = ThreadState::default();
+    execute(
+        &mut state,
+        &command(ThreadAction::CreateTask {
+            assignee: None,
+            channel: "dev".into(),
+            content: content("review"),
+            labels: Labels::new(),
+            needs: BTreeSet::new(),
+        }),
+    )
+    .unwrap();
+    execute(
+        &mut state,
+        &command(ThreadAction::Task {
+            command: TaskCommand::Claim { lease_ms: 100 },
+            now_ms: 25,
+        }),
+    )
+    .unwrap();
+    let event = ThreadEvent {
+        change: ThreadChange {
+            change: Some(
+                trogonai_proto::board::threads::v1::TaskQuarantined {
+                    prerequisite: "work".into(),
+                    batch: "batch".into(),
+                    item_index: 1,
+                }
+                .into(),
+            ),
+        }
+        .into(),
+        ..Default::default()
+    };
+    let bytes = EventEncode::encode(&event).unwrap();
+    let replay = ThreadEvent::decode(EventData::new(event.event_type().unwrap(), &bytes))
+        .unwrap()
+        .into_decoded()
+        .unwrap();
+    state.evolve(&replay).unwrap()
+}
+
+#[test]
+fn historical_quarantine_preserves_completion_and_failure_on_the_current_lease() {
+    let initial = quarantined_lease();
+    let expected = ThreadError::HistoricalRootConflict {
+        prerequisite: "work".into(),
+    };
+    for finish in [
+        TaskCommand::Complete { epoch: 1 },
+        TaskCommand::Fail {
+            epoch: 1,
+            reason: "failed".into(),
+        },
+    ] {
+        let mut state = initial.clone();
+        let renewal = command(ThreadAction::Task {
+            command: TaskCommand::Renew {
+                epoch: 1,
+                lease_ms: 100,
+            },
+            now_ms: 26,
+        });
+        assert_eq!(state.decide(&renewal).unwrap_err(), expected);
+        execute(
+            &mut state,
+            &command(ThreadAction::Task {
+                command: finish,
+                now_ms: 27,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            state
+                .decide(&command(ThreadAction::Task {
+                    command: TaskCommand::Claim { lease_ms: 100 },
+                    now_ms: 28
+                }))
+                .unwrap_err(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn expired_quarantined_task_cannot_be_claimed_again() {
+    let mut state = quarantined_lease();
+    execute(
+        &mut state,
+        &command(ThreadAction::Task {
+            command: TaskCommand::Expire { epoch: 1 },
+            now_ms: 126,
+        }),
+    )
+    .unwrap();
+    let claim = command(ThreadAction::ClaimReady {
+        if_revision: state.root().unwrap().revision,
+        lease_ms: 10,
+        now_ms: 127,
+    });
+    assert_eq!(
+        state.decide(&claim).unwrap_err(),
+        ThreadError::HistoricalRootConflict {
+            prerequisite: "work".into()
+        }
+    );
+}

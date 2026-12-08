@@ -2,14 +2,23 @@ use std::collections::BTreeSet;
 
 use anyhow::Result;
 use async_nats::jetstream::stream::RawMessageErrorKind;
-use board_domain::issue::IssueError;
+use board_domain::issue_book::TransferId;
+use board_domain::issue_relationships::{GRAPH_ID, TransferGraphCommand, TransferGraphError};
 use board_domain::issue_relationships::{IssueGraph, RelationshipEvent, RelationshipEventCase, v1 as relationship_v1};
-use trogon_decider::{EventData, EventDecode, EventEncode, EventType, Evolve};
+use board_domain::transfer_process::RecordTransferProgress;
+use buffa::Message;
+use sha2::{Digest, Sha256};
+use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, Headers};
+use trogonai_proto::issues::v1::{
+    TransferProcessEvent, TransferRelationshipIntent, transfer_relationship_intent as intent,
+};
 
 use super::Transfer;
 use crate::Store;
-use crate::relationship_scope::{IssueRef, map_references};
+use crate::relationship_scope::IssueRef;
 
 #[derive(Default)]
 struct TransferEdges {
@@ -112,6 +121,7 @@ fn related_removed(issue: String, other: String) -> RelationshipEvent {
     )))
 }
 
+#[cfg(test)]
 fn next_reconcile_edge(
     graph: &IssueGraph,
     issue: &str,
@@ -300,25 +310,6 @@ fn next_child_placement(
     Ok(Some(event))
 }
 
-async fn append_relationship(store: &Store, board: &str, actor: &str, event: &RelationshipEvent) -> Result<()> {
-    for _ in 0..10 {
-        let head = store.stream().get_info().await?.state.last_sequence;
-        if store
-            .append_board_event_at(
-                head,
-                format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
-                event.event_type()?,
-                actor,
-                EventEncode::encode(event)?,
-            )
-            .await?
-        {
-            return Ok(());
-        }
-    }
-    Err(IssueError::RevisionConflict.into())
-}
-
 async fn previous_copy(destination: &Store, board: &str, id: &str) -> Result<Option<(String, TransferEdges)>> {
     let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
     let mut sequence = 1;
@@ -339,16 +330,29 @@ async fn previous_copy(destination: &Store, board: &str, id: &str) -> Result<Opt
             .get(TROGON_EVENT_TYPE)
             .map(|value| value.as_str())
             .unwrap_or_default();
-        let Some(event) = RelationshipEvent::decode(EventData::new(kind, &message.payload))?.into_decoded() else {
+        let Some(event) =
+            <RelationshipEvent as EventDecode>::decode(EventData::new(kind, &message.payload))?.into_decoded()
+        else {
             continue;
         };
-        let Some(RelationshipEventCase::Relocated(relocated)) = event.event else {
-            continue;
+        let moves = match &event.event {
+            Some(RelationshipEventCase::Relocated(moved)) => vec![moved.as_ref()],
+            Some(RelationshipEventCase::TransferDecided(receipt)) => receipt
+                .applied
+                .iter()
+                .filter_map(|e| match &e.event {
+                    Some(RelationshipEventCase::Relocated(moved)) => Some(moved.as_ref()),
+                    _ => None,
+                })
+                .collect(),
+            _ => continue,
         };
-        let previous = IssueRef::parse(board, &relocated.previous)?;
-        let current = IssueRef::parse(board, &relocated.current)?;
-        if previous.board == board && current.board != board && previous.id == id && current.id == id {
-            departure = Some((message.sequence, relocated.current));
+        for relocated in moves {
+            let previous = IssueRef::parse(board, &relocated.previous)?;
+            let current = IssueRef::parse(board, &relocated.current)?;
+            if previous.board == board && current.board != board && previous.id == id && current.id == id {
+                departure = Some((message.sequence, current.qualified()));
+            }
         }
     }
     let Some((sequence, coordinate)) = departure else {
@@ -359,80 +363,360 @@ async fn previous_copy(destination: &Store, board: &str, id: &str) -> Result<Opt
     Ok(Some((coordinate, edges)))
 }
 
-async fn copy_transfer_edges(
-    target: &Store,
-    destination: &str,
-    actor: &str,
+fn copy_candidates(
+    graph: &IssueGraph,
     issue: &str,
     source: &TransferEdges,
     baseline: Option<&TransferEdges>,
-) -> Result<()> {
-    for _ in 0..256 {
-        let head = target.stream().get_info().await?.state.last_sequence;
-        let graph = target.tenant_graph(head).await?;
-        let Some(mut event) = next_reconcile_edge(&graph, issue, source, baseline)? else {
-            return Ok(());
-        };
-        map_references(&mut event, |id| {
-            Ok(IssueRef::parse(destination, id)?.relative(destination))
-        })?;
-        if target
-            .append_board_event_at(
-                head,
-                format!("trogonai.board.v1.events.{destination}.issue_relationships.relationships"),
-                event.event_type()?,
-                actor,
-                EventEncode::encode(&event)?,
-            )
-            .await?
-        {
-            continue;
+) -> Vec<RelationshipEvent> {
+    let empty = TransferEdges::default();
+    let previous = baseline.unwrap_or(&empty);
+    let current = graph.relationships(issue);
+    let mut events = Vec::new();
+    if source.parent != previous.parent && source.parent != current.parent {
+        match &source.parent {
+            Some(parent) => {
+                let siblings = graph.relationships(parent).children;
+                let anchor = source
+                    .parent_after
+                    .iter()
+                    .find(|child| siblings.contains(child))
+                    .cloned();
+                events.push(child_placed(
+                    issue.into(),
+                    parent.clone(),
+                    anchor,
+                    current.parent.clone(),
+                ));
+            }
+            None => {
+                if let Some(parent) = current.parent {
+                    events.push(child_removed(issue.into(), parent));
+                }
+            }
         }
     }
-    Err(IssueError::RevisionConflict.into())
+    for child in &current.children {
+        if previous.children.contains(child) && !source.children.contains(child) {
+            events.push(child_removed(child.clone(), issue.into()));
+        }
+    }
+    for (index, child) in source.children.iter().enumerate() {
+        if !previous.children.contains(child) && !current.children.contains(child) {
+            let before = source.children[index + 1..]
+                .iter()
+                .find(|sibling| current.children.contains(sibling))
+                .cloned();
+            events.push(child_placed(
+                child.clone(),
+                issue.into(),
+                before,
+                graph.parent(child).map(str::to_owned),
+            ));
+        }
+    }
+    for (old, new, present, reverse) in [
+        (&previous.blocked_by, &source.blocked_by, &current.blocked_by, false),
+        (&previous.blocks, &source.blocks, &current.blocks, true),
+    ] {
+        for other in old.difference(new).filter(|id| present.contains(id)) {
+            let (blocked, blocker) = if reverse {
+                (other.as_str(), issue)
+            } else {
+                (issue, other.as_str())
+            };
+            events.push(dependency_removed(blocked.into(), blocker.into()));
+        }
+        for other in new.difference(old).filter(|id| !present.contains(id)) {
+            let (blocked, blocker) = if reverse {
+                (other.as_str(), issue)
+            } else {
+                (issue, other.as_str())
+            };
+            events.push(relationship_event(RelationshipEventCase::DependencyAdded(Box::new(
+                relationship_v1::DependencyAdded {
+                    blocked: blocked.into(),
+                    blocker: blocker.into(),
+                },
+            ))));
+        }
+    }
+    for other in previous
+        .related
+        .difference(&source.related)
+        .filter(|id| current.related.contains(id))
+    {
+        events.push(related_removed(issue.into(), other.clone()));
+    }
+    for other in source
+        .related
+        .difference(&previous.related)
+        .filter(|id| !current.related.contains(id))
+    {
+        events.push(relationship_event(RelationshipEventCase::RelatedAdded(Box::new(
+            relationship_v1::RelatedAdded {
+                issue: issue.into(),
+                other: other.clone(),
+            },
+        ))));
+    }
+    events
+}
+
+async fn execute_graph_step(
+    store: &Store,
+    board: &str,
+    actor: &str,
+    command: &TransferGraphCommand,
+) -> Result<relationship_v1::TransferRelationshipDecision> {
+    let feed = store.relationship_feed(board);
+    match feed
+        .command(command)
+        .with_headers(Headers::from_entries([("actor", actor)])?)
+        .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
+        .execute()
+        .await
+    {
+        Ok(result) => match result.events.first().event.as_ref() {
+            Some(RelationshipEventCase::TransferDecided(receipt)) => Ok((**receipt).clone()),
+            _ => anyhow::bail!("missing transfer graph decision"),
+        },
+        Err(CommandError::Decide(TransferGraphError::Recorded(receipt))) => Ok(receipt),
+        Err(error) => Err(error.into()),
+    }
+}
+
+impl TransferEdges {
+    fn to_proto(&self) -> intent::Edges {
+        intent::Edges {
+            parent: self.parent.clone(),
+            parent_after: self.parent_after.clone(),
+            children: self.children.clone(),
+            blocked_by: self.blocked_by.iter().cloned().collect(),
+            blocks: self.blocks.iter().cloned().collect(),
+            related: self.related.iter().cloned().collect(),
+        }
+    }
+    fn from_proto(value: &intent::Edges) -> Self {
+        Self {
+            parent: value.parent.clone(),
+            parent_after: value.parent_after.clone(),
+            children: value.children.clone(),
+            blocked_by: value.blocked_by.iter().cloned().collect(),
+            blocks: value.blocks.iter().cloned().collect(),
+            related: value.related.iter().cloned().collect(),
+        }
+    }
+}
+
+pub(super) async fn capture(source: &Store, target: &Store, transfer: &Transfer) -> Result<TransferRelationshipIntent> {
+    let board = &transfer.receipt.source.board;
+    if let Some(intent) = source
+        .transfer_process_state(board, &transfer.id())
+        .await?
+        .relationship_intent()
+    {
+        return Ok(intent.clone());
+    }
+    let id = &transfer.receipt.source.id;
+    let destination = &transfer.receipt.destination.board;
+    let graph = source
+        .tenant_graph(source.stream().get_info().await?.state.last_sequence)
+        .await?;
+    let edges = TransferEdges::from_graph(&graph, &format!("{board}/{id}"), &format!("{destination}/{id}"));
+    let baseline = previous_copy(target, destination, id).await?;
+    let mut input = TransferRelationshipIntent {
+        source: edges.to_proto().into(),
+        baseline: baseline.as_ref().map(|(_, edges)| edges.to_proto()).into(),
+        previous_coordinate: baseline.map(|(id, _)| id),
+        input_digest: Vec::new(),
+    };
+    input.input_digest = Sha256::digest(input.encode_to_vec()).to_vec();
+    source
+        .record_transfer_progress(
+            board,
+            &RecordTransferProgress {
+                id: transfer.id(),
+                event: TransferProcessEvent {
+                    event: Some(input.clone().into()),
+                },
+            },
+        )
+        .await?;
+    Ok(input)
 }
 
 pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer) -> Result<()> {
     let board = transfer.receipt.source.board.as_str();
+    let destination = transfer.receipt.destination.board.as_str();
     let id = &transfer.receipt.source.id;
-    let destination = &transfer.receipt.destination.board;
-    let source_issue = format!("{board}/{id}");
-    let destination_issue = format!("{destination}/{id}");
-    let head = source.stream().get_info().await?.state.last_sequence;
-    let graph = source.tenant_graph(head).await?;
-    let edges = TransferEdges::from_graph(&graph, &source_issue, &destination_issue);
-    let baseline = Box::pin(previous_copy(target, destination, id)).await?;
-    append_relationship(source, board, &transfer.actor, &relocated(id, &destination_issue)).await?;
-    append_relationship(
-        target,
-        destination,
+    let prior = format!("{board}/{id}");
+    let current = format!("{destination}/{id}");
+    let intent = capture(source, target, transfer).await?;
+    let command = |step: &str, changes: Vec<RelationshipEvent>| TransferGraphCommand {
+        transfer_id: transfer.id().as_str().into(),
+        step: step.into(),
+        input_digest: intent.input_digest.clone(),
+        changes,
+    };
+    execute_graph_step(
+        source,
+        board,
         &transfer.actor,
-        &relocated(&source_issue, &destination_issue),
+        &command("depart", vec![relocated(&prior, &current)]),
     )
     .await?;
-    if let Some((coordinate, _)) = &baseline
-        && coordinate != &source_issue
-        && coordinate != &destination_issue
+    let mut relocations = vec![relocated(&prior, &current)];
+    if let Some(earlier) = intent.previous_coordinate.as_deref()
+        && earlier != prior
+        && earlier != current
     {
-        append_relationship(
-            target,
-            destination,
-            &transfer.actor,
-            &relocated(coordinate, &destination_issue),
-        )
-        .await?;
+        relocations.push(relocated(earlier, &current));
     }
-    Box::pin(copy_transfer_edges(
-        target,
-        destination,
-        &transfer.actor,
-        &destination_issue,
-        &edges,
-        baseline.as_ref().map(|(_, edges)| edges),
-    ))
-    .await?;
+    execute_graph_step(target, destination, &transfer.actor, &command("arrive", relocations)).await?;
+    let cmd = CopyTransferEdges {
+        issue: &current,
+        id: transfer.id(),
+        intent: &intent,
+    };
+    let feed = target.relationship_feed(destination);
+    let result = match feed
+        .command(&cmd)
+        .with_headers(Headers::from_entries([("actor", transfer.actor.as_str())])?)
+        .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
+        .execute()
+        .await
+    {
+        Ok(result) => match result.events.first().event.as_ref() {
+            Some(RelationshipEventCase::TransferDecided(receipt)) => (**receipt).clone(),
+            _ => anyhow::bail!("missing relationship copy receipt"),
+        },
+        Err(CommandError::Decide(TransferGraphError::Recorded(receipt))) => receipt,
+        Err(error) => return Err(error.into()),
+    };
+    #[cfg(feature = "test-support")]
+    super::test_hook::checkpoint(super::test_hook::CrashAfter::GraphCopy)?;
+    for edge in result.quarantined {
+        source
+            .record_transfer_progress(
+                board,
+                &RecordTransferProgress {
+                    id: transfer.id(),
+                    event: TransferProcessEvent {
+                        event: Some(edge.into()),
+                    },
+                },
+            )
+            .await?;
+    }
     Ok(())
 }
 
+struct CopyTransferEdges<'a> {
+    issue: &'a str,
+    id: TransferId,
+    intent: &'a TransferRelationshipIntent,
+}
+
+impl Decider for CopyTransferEdges<'_> {
+    type StreamId = str;
+    type State = IssueGraph;
+    type Event = RelationshipEvent;
+    type DecideError = TransferGraphError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+    fn stream_id(&self) -> &str {
+        GRAPH_ID
+    }
+    fn decide(graph: &IssueGraph, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+        let source = TransferEdges::from_proto(&cmd.intent.source);
+        let baseline = cmd.intent.baseline.as_option().map(TransferEdges::from_proto);
+        let changes = copy_candidates(graph, cmd.issue, &source, baseline.as_ref());
+        let step = TransferGraphCommand {
+            transfer_id: cmd.id.as_str().into(),
+            step: "copy".into(),
+            input_digest: cmd.intent.input_digest.clone(),
+            changes,
+        };
+        let mut receipt = step.receipt(graph)?;
+        let mut staged = graph.clone();
+        for event in &receipt.applied {
+            staged = staged.evolve(event)?;
+        }
+        let mut desired = source;
+        desired.children.retain(|id| staged.parent(id) == Some(cmd.issue));
+        let empty = TransferEdges::default();
+        let should_reorder = baseline.as_ref().is_none_or(|prior| {
+            let left: Vec<_> = prior
+                .children
+                .iter()
+                .filter(|id| desired.children.contains(id))
+                .collect();
+            let right: Vec<_> = desired
+                .children
+                .iter()
+                .filter(|id| prior.children.contains(id))
+                .collect();
+            left != right
+        });
+        if should_reorder {
+            while let Some(event) = next_child_reconciliation(
+                &staged,
+                cmd.issue,
+                &desired,
+                &empty,
+                false,
+                &staged.relationships(cmd.issue).children,
+            )
+            .map_err(|_| TransferGraphError::Conflict)?
+            {
+                staged = staged.evolve(&event)?;
+                receipt.applied.push(event);
+            }
+        }
+        Ok(Decision::event(RelationshipEvent {
+            event: Some(receipt.into()),
+        }))
+    }
+}
+
+impl Store {
+    pub async fn readable_transfer_quarantines(
+        &self,
+        callers: &impl crate::relationship_scope::BoardCallers,
+        receipt: &super::TransferReceipt,
+    ) -> Result<Vec<relationship_v1::TransferEdgeQuarantined>> {
+        let source = &receipt.source.board;
+        let state = self
+            .for_board(source)
+            .await?
+            .transfer_process_state(source, &receipt.transfer_id)
+            .await?;
+        let mut visible = Vec::new();
+        for edge in state.quarantined_edges() {
+            let mut readable = true;
+            for coordinate in [&edge.from_id, &edge.to_id].into_iter().chain(&edge.conflicting_path) {
+                let reference = IssueRef::parse(&receipt.destination.board, coordinate)?;
+                let Some(caller) = callers.caller(reference.board).await? else {
+                    readable = false;
+                    break;
+                };
+                if self
+                    .for_board(reference.board)
+                    .await?
+                    .readable_issue_id(reference.board, &caller, reference.id)
+                    .await
+                    .is_err()
+                {
+                    readable = false;
+                    break;
+                }
+            }
+            if readable {
+                visible.push(edge.clone());
+            }
+        }
+        Ok(visible)
+    }
+}
 #[cfg(test)]
 mod tests;

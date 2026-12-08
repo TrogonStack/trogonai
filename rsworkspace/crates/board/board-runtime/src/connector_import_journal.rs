@@ -75,7 +75,8 @@ impl Store {
             }
             Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
             if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
-                self.reserve_message_id(board, &command.thread_id, id).await?;
+                self.reserve_message_id(board, &command.thread_id, id, Some(command.fingerprint()?))
+                    .await?;
             }
             match Box::pin(self.commit_thread(board, command, &seen)).await {
                 Err(error) if is_revision_conflict(&error) => {}

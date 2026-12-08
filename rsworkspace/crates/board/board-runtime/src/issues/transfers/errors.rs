@@ -11,3 +11,30 @@ pub(crate) enum ContentError {
     #[error("invalid transfer content state")]
     InvalidState,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Rejection {
+    MessageConflict,
+    Enrolled,
+    IssueCollision,
+    ThreadCollision,
+    AccessDenied,
+    Unreadable,
+    Abandoned,
+    KeyConflict,
+}
+
+impl Rejection {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Enrolled => "enrolled",
+            Self::MessageConflict => "message_conflict",
+            Self::IssueCollision => "issue_collision",
+            Self::ThreadCollision => "thread_collision",
+            Self::Unreadable => "unreadable",
+            Self::AccessDenied => "access_denied",
+            Self::Abandoned => "abandoned",
+            Self::KeyConflict => "key_conflict",
+        }
+    }
+}

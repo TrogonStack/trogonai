@@ -7,6 +7,7 @@ fn command(owner: &str) -> ReservationCommand {
     ReservationCommand {
         key: "location".to_owned(),
         owner: owner.to_owned(),
+        fingerprint: None,
     }
 }
 
@@ -15,6 +16,7 @@ fn reserved(owner: &str) -> v1::ReservationEvent {
         event: Some(
             v1::Reserved {
                 owner: owner.to_owned(),
+                fingerprint: None,
             }
             .into(),
         ),

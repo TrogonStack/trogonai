@@ -29,7 +29,7 @@ impl v1::RelationshipEvent {
             Some(RelationshipEventCase::ChildRemoved(event)) => (&event.child, &event.parent),
             Some(RelationshipEventCase::DependencyAdded(event)) => (&event.blocked, &event.blocker),
             Some(RelationshipEventCase::DependencyRemoved(event)) => (&event.blocked, &event.blocker),
-            None => ("", ""),
+            Some(RelationshipEventCase::TransferDecided(_)) | None => ("", ""),
         }
     }
 
@@ -37,6 +37,9 @@ impl v1::RelationshipEvent {
         let Some(event) = self.event.as_ref() else {
             return Vec::new();
         };
+        if let RelationshipEventCase::TransferDecided(receipt) = event {
+            return receipt.applied.iter().flat_map(Self::affected).collect();
+        }
         let (issue, related) = self.endpoints();
         let mut ids = vec![issue, related];
         if let RelationshipEventCase::ChildPlaced(event) = event {
@@ -56,6 +59,7 @@ pub const fn relationship_event_kind(event: &RelationshipEventCase) -> &'static 
         RelationshipEventCase::ChildRemoved(_) => "issue.child_removed",
         RelationshipEventCase::DependencyAdded(_) => "issue.dependency_added",
         RelationshipEventCase::DependencyRemoved(_) => "issue.dependency_removed",
+        RelationshipEventCase::TransferDecided(_) => "issue.transfer_relationship_decided",
     }
 }
 
@@ -139,6 +143,7 @@ fn encode_relationship_event_case(event: &RelationshipEventCase) -> Vec<u8> {
         RelationshipEventCase::ChildRemoved(inner) => inner.encode_to_vec(),
         RelationshipEventCase::DependencyAdded(inner) => inner.encode_to_vec(),
         RelationshipEventCase::DependencyRemoved(inner) => inner.encode_to_vec(),
+        RelationshipEventCase::TransferDecided(inner) => inner.encode_to_vec(),
     }
 }
 
@@ -152,6 +157,7 @@ fn decode_relationship_event_case(
         .or_else(|| decode_event_case::<v1::ChildRemoved, RelationshipEventCase>(&event))
         .or_else(|| decode_event_case::<v1::DependencyAdded, RelationshipEventCase>(&event))
         .or_else(|| decode_event_case::<v1::DependencyRemoved, RelationshipEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::TransferRelationshipDecision, RelationshipEventCase>(&event))
     else {
         return Ok(None);
     };
@@ -168,6 +174,7 @@ fn relationship_event_case_type(event: &RelationshipEventCase) -> &'static str {
         RelationshipEventCase::ChildRemoved(_) => event_type::<v1::ChildRemoved>(),
         RelationshipEventCase::DependencyAdded(_) => event_type::<v1::DependencyAdded>(),
         RelationshipEventCase::DependencyRemoved(_) => event_type::<v1::DependencyRemoved>(),
+        RelationshipEventCase::TransferDecided(_) => event_type::<v1::TransferRelationshipDecision>(),
     }
 }
 

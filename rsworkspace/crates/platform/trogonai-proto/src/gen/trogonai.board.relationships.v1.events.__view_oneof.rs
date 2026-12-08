@@ -41,5 +41,12 @@ pub mod relationship_event {
                 super::super::super::super::__buffa::view::DependencyRemovedView<'a>,
             >,
         ),
+        TransferDecided(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferRelationshipDecisionView<
+                    'a,
+                >,
+            >,
+        ),
     }
 }

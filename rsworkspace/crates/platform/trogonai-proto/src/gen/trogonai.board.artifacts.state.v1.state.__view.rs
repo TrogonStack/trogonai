@@ -25,6 +25,10 @@ pub struct ArtifactsStateSnapshotView<'a> {
         'a,
         super::super::super::super::v1::__buffa::view::TaskOutputReceiptView<'a>,
     >,
+    /// Field 6: `transfer_fence`
+    pub transfer_fence: ::core::option::Option<&'a str>,
+    /// Field 7: `released_transfers`
+    pub released_transfers: ::buffa::RepeatedView<'a, &'a str>,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -97,6 +101,13 @@ impl<'a> ::buffa::MessageView<'a> for ArtifactsStateSnapshotView<'a> {
                     }
                 }
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.transfer_fence = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -157,6 +168,17 @@ impl<'a> ::buffa::MessageView<'a> for ArtifactsStateSnapshotView<'a> {
                         )?,
                     );
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.released_transfers.push(__elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -208,6 +230,12 @@ impl<'a> ::buffa::MessageView<'a> for ArtifactsStateSnapshotView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            transfer_fence: self.transfer_fence.map(|s| s.to_string()),
+            released_transfers: self
+                .released_transfers
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             ..::core::default::Default::default()
         })
     }
@@ -250,6 +278,12 @@ impl<'a> ::buffa::ViewEncode<'a> for ArtifactsStateSnapshotView<'a> {
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        if let Some(ref v) = self.transfer_fence {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.released_transfers {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         ::buffa::saturate_size(size)
     }
@@ -294,6 +328,12 @@ impl<'a> ::buffa::ViewEncode<'a> for ArtifactsStateSnapshotView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if let Some(ref v) = self.transfer_fence {
+            ::buffa::types::put_string_field(6u32, v, buf);
+        }
+        for v in &self.released_transfers {
+            ::buffa::types::put_string_field(7u32, v, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -334,6 +374,12 @@ impl<'__a> ::serde::Serialize for ArtifactsStateSnapshotView<'__a> {
         }
         if !self.task_outputs.is_empty() {
             __map.serialize_entry("taskOutputs", &*self.task_outputs)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.transfer_fence {
+            __map.serialize_entry("transferFence", __v)?;
+        }
+        if !self.released_transfers.is_empty() {
+            __map.serialize_entry("releasedTransfers", &*self.released_transfers)?;
         }
         __map.end()
     }
@@ -468,6 +514,16 @@ impl ArtifactsStateSnapshotOwnedView {
         super::super::super::super::v1::__buffa::view::TaskOutputReceiptView<'_>,
     > {
         &self.0.reborrow().task_outputs
+    }
+    /// Field 6: `transfer_fence`
+    #[must_use]
+    pub fn transfer_fence(&self) -> ::core::option::Option<&'_ str> {
+        self.0.reborrow().transfer_fence
+    }
+    /// Field 7: `released_transfers`
+    #[must_use]
+    pub fn released_transfers(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().released_transfers
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ArtifactsStateSnapshotView<'static>>>

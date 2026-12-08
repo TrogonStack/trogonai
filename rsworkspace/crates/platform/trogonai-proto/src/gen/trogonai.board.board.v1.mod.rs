@@ -67,6 +67,8 @@ pub mod __buffa {
         reg.register_json_any(super::__OWNER_JSON_ANY);
         reg.register_json_any(super::__TARGET_JSON_ANY);
         reg.register_json_any(super::__WATCHER_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_PERMIT_JSON_ANY);
+        reg.register_json_any(super::__PERMIT_CALLER_JSON_ANY);
         reg.register_json_any(super::__BOARD_EVENT_JSON_ANY);
         reg.register_json_any(super::__CREATED_JSON_ANY);
         reg.register_json_any(super::__CHANNEL_CREATED_JSON_ANY);
@@ -78,6 +80,11 @@ pub mod __buffa {
         reg.register_json_any(super::__REVOKED_JSON_ANY);
         reg.register_json_any(super::__WATCHER_REGISTERED_JSON_ANY);
         reg.register_json_any(super::__WATCHER_REVOKED_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_PERMIT_ACQUIRED_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_PERMIT_RELEASED_JSON_ANY);
+        reg.register_json_any(super::__AUTHORIZATION_CHANGE_PENDING_JSON_ANY);
+        reg.register_json_any(super::__AUTHORIZATION_CHANGE_COMPLETED_JSON_ANY);
+        reg.register_json_any(super::__SOURCE_TRANSFER_ADMISSION_RECORDED_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -165,6 +172,14 @@ pub use self::__buffa::view::WatcherView;
 #[doc(inline)]
 pub use self::__buffa::view::WatcherOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::TransferPermitView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferPermitOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::PermitCallerView;
+#[doc(inline)]
+pub use self::__buffa::view::PermitCallerOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::BoardEventView;
 #[doc(inline)]
 pub use self::__buffa::view::BoardEventOwnedView;
@@ -208,5 +223,25 @@ pub use self::__buffa::view::WatcherRegisteredOwnedView;
 pub use self::__buffa::view::WatcherRevokedView;
 #[doc(inline)]
 pub use self::__buffa::view::WatcherRevokedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferPermitAcquiredView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferPermitAcquiredOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferPermitReleasedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferPermitReleasedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AuthorizationChangePendingView;
+#[doc(inline)]
+pub use self::__buffa::view::AuthorizationChangePendingOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AuthorizationChangeCompletedView;
+#[doc(inline)]
+pub use self::__buffa::view::AuthorizationChangeCompletedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SourceTransferAdmissionRecordedView;
+#[doc(inline)]
+pub use self::__buffa::view::SourceTransferAdmissionRecordedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -253,7 +253,10 @@ impl TaskQueue<'_> {
             let target = if denied
                 || matches!(
                     seen.state.decide(&command),
-                    Err(ThreadError::Locked | ThreadError::WorkloadRequired | ThreadError::Task(_))
+                    Err(ThreadError::Locked
+                        | ThreadError::HistoricalRootConflict { .. }
+                        | ThreadError::WorkloadRequired
+                        | ThreadError::Task(_))
                 ) {
                 &close
             } else {
@@ -268,6 +271,7 @@ impl TaskQueue<'_> {
                             ThreadError::AlreadyApplied { .. }
                                 | ThreadError::KeyConflict
                                 | ThreadError::Locked
+                                | ThreadError::HistoricalRootConflict { .. }
                                 | ThreadError::WorkloadRequired
                         )
                     )

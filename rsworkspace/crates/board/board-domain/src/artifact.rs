@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::ops::Deref;
 
+pub mod fence;
 pub mod legacy_json;
 pub mod media;
 pub mod task_outputs;
@@ -33,6 +34,11 @@ pub struct ArtifactReceipt {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ArtifactError {
+    #[error("artifact transfer fence belongs to a different or closed transfer")]
+    TransferFenceConflict,
+    #[error("artifact fence transition already recorded")]
+    AlreadyFenced,
+
     #[error("invalid artifact {0}")]
     Invalid(&'static str),
     #[error("issue artifact not found")]
@@ -84,6 +90,13 @@ pub enum ArtifactRequest {
 pub struct Artifacts(state_v1::ArtifactsStateSnapshot);
 
 impl Artifacts {
+    fn require_writable(&self) -> Result<(), ArtifactError> {
+        if self.transfer_fence.is_some() {
+            return Err(ArtifactError::TransferFenceConflict);
+        }
+        Ok(())
+    }
+
     pub fn order(&self) -> Vec<u64> {
         self.0.order.as_option().map_or_else(
             || {
@@ -329,6 +342,7 @@ impl Decider for ArtifactCommand {
                 revision: previous.revision,
             });
         }
+        state.require_writable()?;
         let (request, media) = match &cmd.request {
             ArtifactRequest::WithMedia { request, change } => (request.as_ref(), Some(change)),
             other => (other, None),
@@ -422,6 +436,29 @@ impl Evolve<ArtifactEvent> for Artifacts {
     fn evolve(mut self, event: &ArtifactEvent) -> Result<Self, Self::Error> {
         let outcome = event.outcome.as_option().ok_or(ArtifactError::Invalid("outcome"))?;
         let case = outcome.outcome.as_ref().ok_or(ArtifactError::Invalid("outcome"))?;
+        match case {
+            ArtifactOutcomeCase::TransferFenced(fence) => {
+                if self.transfer_fence.is_some() || self.released_transfers.contains(&fence.transfer_id) {
+                    return Err(ArtifactError::TransferFenceConflict);
+                }
+                self.0.transfer_fence = Some(fence.transfer_id.clone());
+                return Ok(self);
+            }
+            ArtifactOutcomeCase::TransferReleased(release) => {
+                if self
+                    .transfer_fence
+                    .as_ref()
+                    .is_some_and(|id| id != &release.transfer_id)
+                    || self.released_transfers.contains(&release.transfer_id)
+                {
+                    return Err(ArtifactError::TransferFenceConflict);
+                }
+                self.0.transfer_fence = None;
+                self.0.released_transfers.push(release.transfer_id.clone());
+                return Ok(self);
+            }
+            _ => self.require_writable()?,
+        }
         let (number, revision) = outcome.version().map_err(|_| ArtifactError::Invalid("outcome"))?;
         match case {
             ArtifactOutcomeCase::Saved(artifact) => {
@@ -439,6 +476,7 @@ impl Evolve<ArtifactEvent> for Artifacts {
                     order.retain(|n| *n != number);
                 }
             }
+            ArtifactOutcomeCase::TransferFenced(_) | ArtifactOutcomeCase::TransferReleased(_) => unreachable!(),
             ArtifactOutcomeCase::Moved(moved) => {
                 self.set_order(self.moved_order(number, moved.before)?);
             }

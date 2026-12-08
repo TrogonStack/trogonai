@@ -231,6 +231,18 @@ async fn landed_reply(
             .into_decoded()
             .context("unknown thread event")?;
         if record.stream_position > expected && event.message.id == id && posted(&event) {
+            let fingerprint = cmd.fingerprint()?;
+            if let Some(key) = &cmd.idempotency_key {
+                ensure!(
+                    event.actor == cmd.actor
+                        && event.receipt().is_some_and(|receipt| receipt.key == *key
+                            && receipt.fingerprint.as_slice() == fingerprint
+                            && receipt
+                                .actor_is_workload
+                                .is_none_or(|kind| kind == cmd.actor_is_workload)),
+                    ThreadError::MessageExists
+                );
+            }
             return Ok(Some(Outcome {
                 stream_position: record.stream_position,
                 events: Events::one(event),
@@ -269,7 +281,9 @@ async fn execute(
         // own validation never holds the id.
         let seen = store.observe_thread(board, &cmd.thread_id).await?;
         if seen.state.decide(cmd).is_ok() {
-            store.reserve_message_id(board, &cmd.thread_id, id).await?;
+            store
+                .reserve_message_id(board, &cmd.thread_id, id, Some(cmd.fingerprint()?))
+                .await?;
         }
         match Box::pin(store.append_thread(board, cmd, expected)).await {
             // An unpinned write lost a race: the decider decides again against the newer revision.

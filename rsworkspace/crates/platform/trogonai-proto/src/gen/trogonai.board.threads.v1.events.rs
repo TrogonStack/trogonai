@@ -1623,6 +1623,633 @@ pub const __GRAPH_EFFECT_CLOSED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry =
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TransferFenceAcquired {
+    /// Field 1: `transfer_id`
+    #[serde(
+        rename = "transferId",
+        alias = "transfer_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub transfer_id: ::buffa::alloc::string::String,
+}
+impl ::core::fmt::Debug for TransferFenceAcquired {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TransferFenceAcquired")
+            .field("transfer_id", &self.transfer_id)
+            .finish()
+    }
+}
+impl TransferFenceAcquired {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TransferFenceAcquired";
+}
+::buffa::impl_default_instance!(TransferFenceAcquired);
+impl ::buffa::MessageName for TransferFenceAcquired {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TransferFenceAcquired";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TransferFenceAcquired";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TransferFenceAcquired";
+}
+impl ::buffa::Message for TransferFenceAcquired {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.transfer_id) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.transfer_id, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.transfer_id, buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.transfer_id.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TransferFenceAcquired {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRANSFER_FENCE_ACQUIRED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.TransferFenceAcquired",
+    to_json: ::buffa::type_registry::any_to_json::<TransferFenceAcquired>,
+    from_json: ::buffa::type_registry::any_from_json::<TransferFenceAcquired>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TransferFenceReleased {
+    /// Field 1: `transfer_id`
+    #[serde(
+        rename = "transferId",
+        alias = "transfer_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub transfer_id: ::buffa::alloc::string::String,
+}
+impl ::core::fmt::Debug for TransferFenceReleased {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TransferFenceReleased")
+            .field("transfer_id", &self.transfer_id)
+            .finish()
+    }
+}
+impl TransferFenceReleased {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TransferFenceReleased";
+}
+::buffa::impl_default_instance!(TransferFenceReleased);
+impl ::buffa::MessageName for TransferFenceReleased {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TransferFenceReleased";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TransferFenceReleased";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TransferFenceReleased";
+}
+impl ::buffa::Message for TransferFenceReleased {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.transfer_id) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.transfer_id, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.transfer_id, buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.transfer_id.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TransferFenceReleased {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRANSFER_FENCE_RELEASED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.TransferFenceReleased",
+    to_json: ::buffa::type_registry::any_to_json::<TransferFenceReleased>,
+    from_json: ::buffa::type_registry::any_from_json::<TransferFenceReleased>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TransferFenceDeclined {
+    /// Field 1: `transfer_id`
+    #[serde(
+        rename = "transferId",
+        alias = "transfer_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub transfer_id: ::buffa::alloc::string::String,
+    /// Field 2: `reason`
+    #[serde(rename = "reason", with = "::buffa::json_helpers::closed_enum")]
+    pub reason: transfer_fence_declined::Reason,
+}
+impl ::core::fmt::Debug for TransferFenceDeclined {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TransferFenceDeclined")
+            .field("transfer_id", &self.transfer_id)
+            .field("reason", &self.reason)
+            .finish()
+    }
+}
+impl TransferFenceDeclined {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TransferFenceDeclined";
+}
+::buffa::impl_default_instance!(TransferFenceDeclined);
+impl ::buffa::MessageName for TransferFenceDeclined {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TransferFenceDeclined";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TransferFenceDeclined";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TransferFenceDeclined";
+}
+impl ::buffa::Message for TransferFenceDeclined {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.transfer_id) as u64;
+        {
+            let val = self.reason.to_i32();
+            size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.transfer_id, buf);
+        ::buffa::types::put_int32_field(2u32, self.reason.to_i32(), buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.transfer_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                let __raw = ::buffa::types::decode_int32(buf)?;
+                if let ::core::option::Option::Some(__v) = ::buffa::Enumeration::from_i32(
+                    __raw,
+                ) {
+                    self.reason = __v;
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.transfer_id.clear();
+        self.reason = ::core::default::Default::default();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TransferFenceDeclined {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRANSFER_FENCE_DECLINED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.TransferFenceDeclined",
+    to_json: ::buffa::type_registry::any_to_json::<TransferFenceDeclined>,
+    from_json: ::buffa::type_registry::any_from_json::<TransferFenceDeclined>,
+    is_wkt: false,
+};
+pub mod transfer_fence_declined {
+    #[allow(unused_imports)]
+    use super::*;
+    #[allow(non_camel_case_types)]
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    #[repr(i32)]
+    pub enum Reason {
+        REASON_UNSPECIFIED = 0i32,
+        REASON_ENROLLED = 1i32,
+        REASON_CONVERSATION_LOCKED = 2i32,
+    }
+    impl Reason {
+        ///Idiomatic alias for [`Self::REASON_UNSPECIFIED`]; `Debug` prints the variant name.
+        #[allow(non_upper_case_globals)]
+        pub const Unspecified: Self = Self::REASON_UNSPECIFIED;
+        ///Idiomatic alias for [`Self::REASON_ENROLLED`]; `Debug` prints the variant name.
+        #[allow(non_upper_case_globals)]
+        pub const Enrolled: Self = Self::REASON_ENROLLED;
+        ///Idiomatic alias for [`Self::REASON_CONVERSATION_LOCKED`]; `Debug` prints the variant name.
+        #[allow(non_upper_case_globals)]
+        pub const ConversationLocked: Self = Self::REASON_CONVERSATION_LOCKED;
+    }
+    impl ::core::default::Default for Reason {
+        fn default() -> Self {
+            Self::REASON_UNSPECIFIED
+        }
+    }
+    impl ::serde::Serialize for Reason {
+        fn serialize<S: ::serde::Serializer>(
+            &self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            s.serialize_str(::buffa::Enumeration::proto_name(self))
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for Reason {
+        fn deserialize<D: ::serde::Deserializer<'de>>(
+            d: D,
+        ) -> ::core::result::Result<Self, D::Error> {
+            struct _V;
+            impl ::serde::de::Visitor<'_> for _V {
+                type Value = Reason;
+                fn expecting(
+                    &self,
+                    f: &mut ::core::fmt::Formatter<'_>,
+                ) -> ::core::fmt::Result {
+                    f.write_str(
+                        concat!("a string, integer, or null for ", stringify!(Reason)),
+                    )
+                }
+                fn visit_str<E: ::serde::de::Error>(
+                    self,
+                    v: &str,
+                ) -> ::core::result::Result<Reason, E> {
+                    <Reason as ::buffa::Enumeration>::from_proto_name(v)
+                        .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+                }
+                fn visit_i64<E: ::serde::de::Error>(
+                    self,
+                    v: i64,
+                ) -> ::core::result::Result<Reason, E> {
+                    let v32 = i32::try_from(v)
+                        .map_err(|_| {
+                            ::serde::de::Error::custom(
+                                ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                            )
+                        })?;
+                    <Reason as ::buffa::Enumeration>::from_i32(v32)
+                        .ok_or_else(|| {
+                            ::serde::de::Error::custom(
+                                ::buffa::alloc::format!("unknown enum value {v32}"),
+                            )
+                        })
+                }
+                fn visit_u64<E: ::serde::de::Error>(
+                    self,
+                    v: u64,
+                ) -> ::core::result::Result<Reason, E> {
+                    let v32 = i32::try_from(v)
+                        .map_err(|_| {
+                            ::serde::de::Error::custom(
+                                ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                            )
+                        })?;
+                    <Reason as ::buffa::Enumeration>::from_i32(v32)
+                        .ok_or_else(|| {
+                            ::serde::de::Error::custom(
+                                ::buffa::alloc::format!("unknown enum value {v32}"),
+                            )
+                        })
+                }
+                fn visit_unit<E: ::serde::de::Error>(
+                    self,
+                ) -> ::core::result::Result<Reason, E> {
+                    ::core::result::Result::Ok(::core::default::Default::default())
+                }
+            }
+            d.deserialize_any(_V)
+        }
+    }
+    impl ::buffa::json_helpers::ProtoElemJson for Reason {
+        fn serialize_proto_json<S: ::serde::Serializer>(
+            v: &Self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            ::serde::Serialize::serialize(v, s)
+        }
+        fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+            d: D,
+        ) -> ::core::result::Result<Self, D::Error> {
+            <Self as ::serde::Deserialize>::deserialize(d)
+        }
+    }
+    impl ::buffa::Enumeration for Reason {
+        fn from_i32(value: i32) -> ::core::option::Option<Self> {
+            match value {
+                0i32 => ::core::option::Option::Some(Self::REASON_UNSPECIFIED),
+                1i32 => ::core::option::Option::Some(Self::REASON_ENROLLED),
+                2i32 => ::core::option::Option::Some(Self::REASON_CONVERSATION_LOCKED),
+                _ => ::core::option::Option::None,
+            }
+        }
+        fn to_i32(&self) -> i32 {
+            *self as i32
+        }
+        fn proto_name(&self) -> &'static str {
+            match self {
+                Self::REASON_UNSPECIFIED => "REASON_UNSPECIFIED",
+                Self::REASON_ENROLLED => "REASON_ENROLLED",
+                Self::REASON_CONVERSATION_LOCKED => "REASON_CONVERSATION_LOCKED",
+            }
+        }
+        fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+            match name {
+                "REASON_UNSPECIFIED" => {
+                    ::core::option::Option::Some(Self::REASON_UNSPECIFIED)
+                }
+                "REASON_ENROLLED" => ::core::option::Option::Some(Self::REASON_ENROLLED),
+                "REASON_CONVERSATION_LOCKED" => {
+                    ::core::option::Option::Some(Self::REASON_CONVERSATION_LOCKED)
+                }
+                _ => ::core::option::Option::None,
+            }
+        }
+        fn values() -> &'static [Self] {
+            &[
+                Self::REASON_UNSPECIFIED,
+                Self::REASON_ENROLLED,
+                Self::REASON_CONVERSATION_LOCKED,
+            ]
+        }
+    }
+}
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TaskQuarantined {
+    /// Field 1: `prerequisite`
+    #[serde(rename = "prerequisite", with = "::buffa::json_helpers::proto_string")]
+    pub prerequisite: ::buffa::alloc::string::String,
+    /// Field 2: `batch`
+    #[serde(rename = "batch", with = "::buffa::json_helpers::proto_string")]
+    pub batch: ::buffa::alloc::string::String,
+    /// Field 3: `item_index`
+    #[serde(
+        rename = "itemIndex",
+        alias = "item_index",
+        with = "::buffa::json_helpers::uint32"
+    )]
+    pub item_index: u32,
+}
+impl ::core::fmt::Debug for TaskQuarantined {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TaskQuarantined")
+            .field("prerequisite", &self.prerequisite)
+            .field("batch", &self.batch)
+            .field("item_index", &self.item_index)
+            .finish()
+    }
+}
+impl TaskQuarantined {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskQuarantined";
+}
+::buffa::impl_default_instance!(TaskQuarantined);
+impl ::buffa::MessageName for TaskQuarantined {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TaskQuarantined";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TaskQuarantined";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskQuarantined";
+}
+impl ::buffa::Message for TaskQuarantined {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.prerequisite) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.batch) as u64;
+        size += 1u64 + ::buffa::types::uint32_encoded_len(self.item_index) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.prerequisite, buf);
+        ::buffa::types::put_string_field(2u32, &self.batch, buf);
+        ::buffa::types::put_uint32_field(3u32, self.item_index, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.prerequisite, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.batch, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.item_index = ::buffa::types::decode_uint32(buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.prerequisite.clear();
+        self.batch.clear();
+        self.item_index = 0u32;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TaskQuarantined {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TASK_QUARANTINED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.TaskQuarantined",
+    to_json: ::buffa::type_registry::any_to_json::<TaskQuarantined>,
+    from_json: ::buffa::type_registry::any_from_json::<TaskQuarantined>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
 #[serde(default)]
 pub struct ThreadChange {
@@ -1759,6 +2386,38 @@ impl ::buffa::Message for ThreadChange {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::thread_change::Change::TransferFenceAcquired(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::thread_change::Change::TransferFenceReleased(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::thread_change::Change::TransferFenceDeclined(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::thread_change::Change::TaskQuarantined(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -1863,6 +2522,38 @@ impl ::buffa::Message for ThreadChange {
                 __buffa::oneof::thread_change::Change::GraphEffectClosed(x) => {
                     ::buffa::types::put_len_delimited_header(
                         12u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::thread_change::Change::TransferFenceAcquired(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        13u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::thread_change::Change::TransferFenceReleased(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        14u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::thread_change::Change::TransferFenceDeclined(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        15u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::thread_change::Change::TaskQuarantined(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        16u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -2127,6 +2818,94 @@ impl ::buffa::Message for ThreadChange {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.change = ::core::option::Option::Some(
                         __buffa::oneof::thread_change::Change::GraphEffectClosed(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::thread_change::Change::TransferFenceAcquired(
+                        ref mut existing,
+                    ),
+                ) = self.change
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.change = ::core::option::Option::Some(
+                        __buffa::oneof::thread_change::Change::TransferFenceAcquired(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::thread_change::Change::TransferFenceReleased(
+                        ref mut existing,
+                    ),
+                ) = self.change
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.change = ::core::option::Option::Some(
+                        __buffa::oneof::thread_change::Change::TransferFenceReleased(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::thread_change::Change::TransferFenceDeclined(
+                        ref mut existing,
+                    ),
+                ) = self.change
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.change = ::core::option::Option::Some(
+                        __buffa::oneof::thread_change::Change::TransferFenceDeclined(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::thread_change::Change::TaskQuarantined(
+                        ref mut existing,
+                    ),
+                ) = self.change
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.change = ::core::option::Option::Some(
+                        __buffa::oneof::thread_change::Change::TaskQuarantined(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -2448,6 +3227,102 @@ impl<'de> ::serde::Deserialize<'de> for ThreadChange {
                                 }
                                 __oneof_change = Some(
                                     __buffa::oneof::thread_change::Change::GraphEffectClosed(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "transferFenceAcquired" | "transfer_fence_acquired" => {
+                            let v: ::core::option::Option<TransferFenceAcquired> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            TransferFenceAcquired,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_change.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'change'",
+                                        ),
+                                    );
+                                }
+                                __oneof_change = Some(
+                                    __buffa::oneof::thread_change::Change::TransferFenceAcquired(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "transferFenceReleased" | "transfer_fence_released" => {
+                            let v: ::core::option::Option<TransferFenceReleased> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            TransferFenceReleased,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_change.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'change'",
+                                        ),
+                                    );
+                                }
+                                __oneof_change = Some(
+                                    __buffa::oneof::thread_change::Change::TransferFenceReleased(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "transferFenceDeclined" | "transfer_fence_declined" => {
+                            let v: ::core::option::Option<TransferFenceDeclined> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            TransferFenceDeclined,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_change.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'change'",
+                                        ),
+                                    );
+                                }
+                                __oneof_change = Some(
+                                    __buffa::oneof::thread_change::Change::TransferFenceDeclined(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "taskQuarantined" | "task_quarantined" => {
+                            let v: ::core::option::Option<TaskQuarantined> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            TaskQuarantined,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_change.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'change'",
+                                        ),
+                                    );
+                                }
+                                __oneof_change = Some(
+                                    __buffa::oneof::thread_change::Change::TaskQuarantined(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
@@ -5172,6 +6047,165 @@ pub mod task_event {
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
+pub struct TaskBatchReservationAttempt {
+    /// Field 1: `attempt_id`
+    #[serde(
+        rename = "attemptId",
+        alias = "attempt_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub attempt_id: ::buffa::alloc::string::String,
+    /// Field 2: `deadline_ms`
+    #[serde(
+        rename = "deadlineMs",
+        alias = "deadline_ms",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub deadline_ms: u64,
+    /// Field 3: `manifest`
+    #[serde(rename = "manifest")]
+    pub manifest: ::buffa::MessageField<
+        TaskBatchManifest,
+        ::buffa::Inline<TaskBatchManifest>,
+    >,
+}
+impl ::core::fmt::Debug for TaskBatchReservationAttempt {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TaskBatchReservationAttempt")
+            .field("attempt_id", &self.attempt_id)
+            .field("deadline_ms", &self.deadline_ms)
+            .field("manifest", &self.manifest)
+            .finish()
+    }
+}
+impl TaskBatchReservationAttempt {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchReservationAttempt";
+}
+::buffa::impl_default_instance!(TaskBatchReservationAttempt);
+impl ::buffa::MessageName for TaskBatchReservationAttempt {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TaskBatchReservationAttempt";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TaskBatchReservationAttempt";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchReservationAttempt";
+}
+impl ::buffa::Message for TaskBatchReservationAttempt {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt_id) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.deadline_ms) as u64;
+        if self.manifest.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.manifest.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.attempt_id, buf);
+        ::buffa::types::put_uint64_field(2u32, self.deadline_ms, buf);
+        if self.manifest.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.manifest.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.attempt_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.deadline_ms = ::buffa::types::decode_uint64(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.manifest.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.attempt_id.clear();
+        self.deadline_ms = 0u64;
+        self.manifest = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TaskBatchReservationAttempt {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TASK_BATCH_RESERVATION_ATTEMPT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.TaskBatchReservationAttempt",
+    to_json: ::buffa::type_registry::any_to_json::<TaskBatchReservationAttempt>,
+    from_json: ::buffa::type_registry::any_from_json::<TaskBatchReservationAttempt>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
 pub struct TaskBatchManifest {
     /// Field 1: `channel`
     #[serde(rename = "channel", with = "::buffa::json_helpers::proto_string")]
@@ -5187,6 +6221,21 @@ pub struct TaskBatchManifest {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub thread_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 5: `reservation_attempt_id`
+    #[serde(
+        rename = "reservationAttemptId",
+        alias = "reservation_attempt_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reservation_attempt_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 6: `quarantined_item_indexes`
+    #[serde(
+        rename = "quarantinedItemIndexes",
+        alias = "quarantined_item_indexes",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub quarantined_item_indexes: ::buffa::alloc::vec::Vec<u32>,
 }
 impl ::core::fmt::Debug for TaskBatchManifest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -5194,6 +6243,8 @@ impl ::core::fmt::Debug for TaskBatchManifest {
             .field("channel", &self.channel)
             .field("request", &self.request)
             .field("thread_ids", &self.thread_ids)
+            .field("reservation_attempt_id", &self.reservation_attempt_id)
+            .field("quarantined_item_indexes", &self.quarantined_item_indexes)
             .finish()
     }
 }
@@ -5203,6 +6254,18 @@ impl TaskBatchManifest {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchManifest";
+}
+impl TaskBatchManifest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reservation_attempt_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reservation_attempt_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.reservation_attempt_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(TaskBatchManifest);
 impl ::buffa::MessageName for TaskBatchManifest {
@@ -5229,6 +6292,17 @@ impl ::buffa::Message for TaskBatchManifest {
         for v in &self.thread_ids {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.reservation_attempt_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if !self.quarantined_item_indexes.is_empty() {
+            let payload: u64 = self
+                .quarantined_item_indexes
+                .iter()
+                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -5242,6 +6316,20 @@ impl ::buffa::Message for TaskBatchManifest {
         ::buffa::types::put_string_field(2u32, &self.request, buf);
         for v in &self.thread_ids {
             ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        if let Some(ref v) = self.reservation_attempt_id {
+            ::buffa::types::put_string_field(5u32, v, buf);
+        }
+        if !self.quarantined_item_indexes.is_empty() {
+            let payload: u64 = self
+                .quarantined_item_indexes
+                .iter()
+                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(6u32, payload, buf);
+            for &v in &self.quarantined_item_indexes {
+                ::buffa::types::encode_uint32(v, buf);
+            }
         }
     }
     fn merge_field(
@@ -5280,6 +6368,59 @@ impl ::buffa::Message for TaskBatchManifest {
                 )?;
                 self.thread_ids.push(__elem);
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .reservation_attempt_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            6u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let len = ::buffa::encoding::decode_varint(buf)?;
+                    let len = usize::try_from(len)
+                        .map_err(|_| ::buffa::DecodeError::MessageTooLarge)?;
+                    if buf.remaining() < len {
+                        return ::core::result::Result::Err(
+                            ::buffa::DecodeError::UnexpectedEof,
+                        );
+                    }
+                    if buf.chunk().len() >= len {
+                        ::buffa::types::extend_packed_uint32(
+                            &buf.chunk()[..len],
+                            &mut self.quarantined_item_indexes,
+                            len,
+                        )?;
+                        buf.advance(len);
+                    } else {
+                        self.quarantined_item_indexes.reserve(len);
+                        let mut limited = buf.take(len);
+                        while limited.has_remaining() {
+                            self.quarantined_item_indexes
+                                .push(::buffa::types::decode_uint32_packed(&mut limited)?);
+                        }
+                        let leftover = limited.remaining();
+                        if leftover > 0 {
+                            limited.advance(leftover);
+                        }
+                    }
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    self.quarantined_item_indexes
+                        .push(::buffa::types::decode_uint32(buf)?);
+                } else {
+                    return ::core::result::Result::Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -5290,6 +6431,8 @@ impl ::buffa::Message for TaskBatchManifest {
         self.channel.clear();
         self.request.clear();
         self.thread_ids.clear();
+        self.reservation_attempt_id = ::core::option::Option::None;
+        self.quarantined_item_indexes.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskBatchManifest {

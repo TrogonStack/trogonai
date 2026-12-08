@@ -9,11 +9,15 @@
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogonai_proto::board::reservations::{ReservationEventCase, state_v1, v1};
 
+mod provisional;
+pub use provisional::{ClaimAction, TransferClaim};
+
 /// Reserves `key` for `owner`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReservationCommand {
     pub key: String,
     pub owner: String,
+    pub fingerprint: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -25,6 +29,8 @@ pub enum ReservationError {
     AlreadyHeld,
     #[error("reservation is held by {owner}")]
     AlreadyReserved { owner: String },
+    #[error("reservation attempt cancelled")]
+    Cancelled,
     #[error("invalid reservation event")]
     Invalid,
 }
@@ -61,10 +67,48 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
     fn evolve(mut self, event: &v1::ReservationEvent) -> Result<Self, ReservationError> {
         match &event.event {
             Some(ReservationEventCase::Reserved(reserved)) => {
-                if self.0.owner.is_some() {
+                if self.0.owner.is_some() || self.0.provisional.is_set() {
                     return Err(ReservationError::Invalid);
                 }
                 self.0.owner = Some(reserved.owner.clone());
+                self.0.fingerprint.clone_from(&reserved.fingerprint);
+                Ok(self)
+            }
+            Some(ReservationEventCase::TransferClaimAcquired(event)) => {
+                let claim = event.claim.as_option().ok_or(ReservationError::Invalid)?;
+                if self.0.provisional.is_set()
+                    || self.owner().is_some_and(|owner| owner != claim.owner)
+                    || self
+                        .0
+                        .settled
+                        .iter()
+                        .any(|prior| prior.claim.transfer_id == claim.transfer_id)
+                {
+                    return Err(ReservationError::Invalid);
+                }
+                self.0.provisional = Some(claim.clone()).into();
+                Ok(self)
+            }
+            Some(ReservationEventCase::TransferClaimSettled(event)) => {
+                let claim = event.claim.as_option().ok_or(ReservationError::Invalid)?;
+                if self
+                    .0
+                    .settled
+                    .iter()
+                    .any(|prior| prior.claim.transfer_id == claim.transfer_id)
+                {
+                    return Err(ReservationError::Invalid);
+                }
+                if event.accepted {
+                    if self.0.provisional.as_option() != Some(claim) {
+                        return Err(ReservationError::Invalid);
+                    }
+                    self.0.owner = Some(claim.owner.clone());
+                }
+                if self.0.provisional.as_option() == Some(claim) {
+                    self.0.provisional = Default::default();
+                }
+                self.0.settled.push(*event.clone());
                 Ok(self)
             }
             None => Err(ReservationError::Invalid),
@@ -84,16 +128,29 @@ impl Decider for ReservationCommand {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ReservationError> {
+        if let Some(provisional) = state.0.provisional.as_option() {
+            return Err(ReservationError::AlreadyReserved {
+                owner: provisional.transfer_id.clone(),
+            });
+        }
         match state.owner() {
             None => Ok(Decision::event(v1::ReservationEvent {
                 event: Some(
                     v1::Reserved {
                         owner: command.owner.clone(),
+                        fingerprint: command.fingerprint.map(|bytes| bytes.to_vec()),
                     }
                     .into(),
                 ),
             })),
-            Some(owner) if owner == command.owner => Err(ReservationError::AlreadyHeld),
+            Some(owner)
+                if owner == command.owner
+                    && state.0.fingerprint.as_deref().is_none_or(|prior| {
+                        Some(prior) == command.fingerprint.as_ref().map(|bytes| bytes.as_slice())
+                    }) =>
+            {
+                Err(ReservationError::AlreadyHeld)
+            }
             Some(owner) => Err(ReservationError::AlreadyReserved {
                 owner: owner.to_owned(),
             }),

@@ -61,11 +61,21 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             let code = match e {
                 ArtifactError::Invalid(_) => ErrorCode::InvalidArgument,
                 ArtifactError::Missing => ErrorCode::NotFound,
+                ArtifactError::TransferFenceConflict => ErrorCode::FailedPrecondition,
+                ArtifactError::AlreadyFenced => ErrorCode::AlreadyExists,
                 ArtifactError::RevisionConflict => ErrorCode::Aborted,
                 ArtifactError::KeyConflict => ErrorCode::AlreadyExists,
                 ArtifactError::Applied { .. } => ErrorCode::Internal,
             };
             return ConnectError::new(code, e.to_string());
+        }
+        if let Some(error) = cause.downcast_ref::<board_runtime::issues::HistoricalRootConflictError>() {
+            return ConnectError::new(ErrorCode::FailedPrecondition, error.to_string());
+        }
+        if let Some(error @ board_runtime::issues::RootError::Taken) =
+            cause.downcast_ref::<board_runtime::issues::RootError>()
+        {
+            return ConnectError::new(ErrorCode::AlreadyExists, error.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::issue::IssueError>() {
             let code = match e {
@@ -75,7 +85,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 IssueError::TransferLocked { .. } => {
                     return ConnectError::new(ErrorCode::NotFound, IssueError::Missing.to_string());
                 }
-                IssueError::RevisionConflict => ErrorCode::Aborted,
+                IssueError::RevisionConflict | IssueError::AdmissionCancelled => ErrorCode::Aborted,
                 IssueError::KeyConflict => ErrorCode::AlreadyExists,
                 IssueError::DuplicateCycle => ErrorCode::FailedPrecondition,
             };
@@ -118,6 +128,8 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<th::ThreadError>() {
             let code = match e {
+                th::ThreadError::HistoricalRootConflict { .. } => ErrorCode::FailedPrecondition,
+                th::ThreadError::TransferFenced | th::ThreadError::Enrolled => ErrorCode::FailedPrecondition,
                 th::ThreadError::Locked | th::ThreadError::WorkloadRequired => ErrorCode::PermissionDenied,
                 th::ThreadError::NoMessage | th::ThreadError::NoTask | th::ThreadError::NoThread => ErrorCode::NotFound,
                 th::ThreadError::ThreadExists | th::ThreadError::MessageExists | th::ThreadError::KeyConflict => {
@@ -143,6 +155,18 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 )) => Some(error),
                 _ => None,
             });
+        if let Some(b::BoardError::AuthorizationChangePending(change_id)) = board_error {
+            let detail = api::PendingAuthorizationChange {
+                change_id: *change_id,
+                ..Default::default()
+            };
+            return ConnectError::new(ErrorCode::FailedPrecondition, "authorization change pending").with_detail(
+                connectrpc::ErrorDetail::from_message(
+                    <api::PendingAuthorizationChange as buffa::MessageName>::FULL_NAME,
+                    &detail,
+                ),
+            );
+        }
         if let Some(e) = board_error {
             let code = match e {
                 b::BoardError::BoardMissing

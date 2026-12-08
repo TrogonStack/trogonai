@@ -407,7 +407,10 @@ pub(super) fn decode(tag: &str, bytes: &[u8]) -> Result<Option<v1::IssueBookEven
             let record: IssueEvent = serde_json::from_slice(bytes)?;
             let event = issue_mutation_to_proto(&record).into();
             match record.kind {
-                Kind::Created => IssueBookEventCase::Created(Box::new(v1::IssueCreated { event })),
+                Kind::Created => IssueBookEventCase::Created(Box::new(v1::IssueCreated {
+                    event,
+                    root_attempt_id: None,
+                })),
                 Kind::Updated => IssueBookEventCase::Updated(Box::new(v1::IssueUpdated { event })),
                 Kind::Closed => IssueBookEventCase::Closed(Box::new(v1::IssueClosed { event })),
                 Kind::Reopened => IssueBookEventCase::Reopened(Box::new(v1::IssueReopened { event })),

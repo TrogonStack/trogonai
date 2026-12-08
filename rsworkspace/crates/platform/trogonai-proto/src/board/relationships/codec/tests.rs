@@ -15,6 +15,9 @@ fn decode(event_type: &str, payload: &[u8]) -> v1::RelationshipEvent {
 
 fn event_type_of(case: &RelationshipEventCase) -> &'static str {
     match case {
+        RelationshipEventCase::TransferDecided(_) => {
+            <v1::TransferRelationshipDecision as buffa::MessageName>::FULL_NAME
+        }
         RelationshipEventCase::Relocated(_) => <v1::Relocated as buffa::MessageName>::FULL_NAME,
         RelationshipEventCase::RelatedAdded(_) => <v1::RelatedAdded as buffa::MessageName>::FULL_NAME,
         RelationshipEventCase::RelatedRemoved(_) => <v1::RelatedRemoved as buffa::MessageName>::FULL_NAME,
@@ -41,6 +44,10 @@ fn assert_case(case: RelationshipEventCase, public_kind: &str) {
 
 #[test]
 fn every_relationship_event_case_round_trips_with_its_public_kind() {
+    assert_case(
+        v1::TransferRelationshipDecision::default().into(),
+        "issue.transfer_relationship_decided",
+    );
     assert_case(
         v1::Relocated {
             previous: "board/issue-1".into(),
@@ -171,6 +178,7 @@ fn child_placement_exposes_all_affected_endpoints() {
 
 fn full_state() -> state_v1::IssueGraphSnapshot {
     state_v1::IssueGraphSnapshot {
+        transfers: Vec::new(),
         parents: vec![state_v1::ParentEntry {
             child: "board/child".into(),
             parent: "board/parent".into(),
