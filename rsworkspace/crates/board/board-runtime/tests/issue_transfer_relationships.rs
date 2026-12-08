@@ -81,7 +81,9 @@ fn qualify_event(board: &str, event: &mut RelationshipEvent) {
     };
     match event {
         RelationshipEventCase::TransferDecided(receipt) => {
-            for applied in &mut receipt.applied { qualify_event(board, applied); }
+            for applied in &mut receipt.applied {
+                qualify_event(board, applied);
+            }
         }
         RelationshipEventCase::Relocated(event) => {
             qualify(board, &mut event.previous);
@@ -576,46 +578,79 @@ async fn returning_through_a_third_board_does_not_leave_a_stale_child_coordinate
 #[cfg(feature = "test-support")]
 #[tokio::test]
 async fn relocation_finishes_after_a_cycle_and_a_crash_before_quarantine() -> Result<()> {
-    let (left,right)=tokio::join!(common::Server::start(),common::Server::start());
-    let source_js=left.jetstream().await;
-    let target_js=right.jetstream().await;
-    let store=Store::open(source_js.clone()).await?.with_board_routes([(B.to_owned(),target_js.clone())])?;
-    let who=owner();
-    let all=Credentials(who.clone(),None);
-    boards(&store,&who).await?;
-    let x=store.create_issue(A,&who,data("X"),None).await?;
-    let a=store.create_issue(A,&who,data("A"),None).await?;
-    let b=store.create_issue(A,&who,data("B"),None).await?;
-    for (blocked,blocker) in [(&x.id,&a.id),(&b.id,&x.id)] {
-        store.change_scoped_relationship(A,&all,blocked,RelationshipAction::AddBlockedBy {blocker:blocker.clone()}).await?;
+    let (left, right) = tokio::join!(common::Server::start(), common::Server::start());
+    let source_js = left.jetstream().await;
+    let target_js = right.jetstream().await;
+    let store = Store::open(source_js.clone())
+        .await?
+        .with_board_routes([(B.to_owned(), target_js.clone())])?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&store, &who).await?;
+    let x = store.create_issue(A, &who, data("X"), None).await?;
+    let a = store.create_issue(A, &who, data("A"), None).await?;
+    let b = store.create_issue(A, &who, data("B"), None).await?;
+    for (blocked, blocker) in [(&x.id, &a.id), (&b.id, &x.id)] {
+        store
+            .change_scoped_relationship(
+                A,
+                &all,
+                blocked,
+                RelationshipAction::AddBlockedBy {
+                    blocker: blocker.clone(),
+                },
+            )
+            .await?;
     }
-    let a_ref=format!("{A}/{}",a.id);
-    let b_ref=format!("{A}/{}",b.id);
-    let x_ref=format!("{B}/{}",x.id);
-    let existing=RelationshipEvent {event:Some(board_domain::issue_relationships::v1::DependencyAdded {
-        blocked:a_ref.clone(),blocker:b_ref.clone(),
-    }.into())};
-    let mut headers=async_nats::HeaderMap::new();
-    headers.insert("Nats-Msg-Id","019d0000-0000-7000-8000-000000000001");
-    headers.insert(trogon_decider_nats::TROGON_EVENT_TYPE,existing.event_type()?);
-    target_js.publish_with_headers(format!("trogonai.board.v1.events.{B}.issue_relationships.relationships"),
-        headers,existing.encode()?.into()).await?.await?;
-    let interrupted=INTERRUPT.scope(CrashAfter::GraphCopy,store.transfer_issue(A,&all,&x.id,B,None,"cycle")).await;
-    let error=interrupted.unwrap_err();
-    assert!(format!("{error:#}").contains("GraphCopy"),"{error:#}");
+    let a_ref = format!("{A}/{}", a.id);
+    let b_ref = format!("{A}/{}", b.id);
+    let x_ref = format!("{B}/{}", x.id);
+    let existing = RelationshipEvent {
+        event: Some(
+            board_domain::issue_relationships::v1::DependencyAdded {
+                blocked: a_ref.clone(),
+                blocker: b_ref.clone(),
+            }
+            .into(),
+        ),
+    };
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("Nats-Msg-Id", "019d0000-0000-7000-8000-000000000001");
+    headers.insert(trogon_decider_nats::TROGON_EVENT_TYPE, existing.event_type()?);
+    target_js
+        .publish_with_headers(
+            format!("trogonai.board.v1.events.{B}.issue_relationships.relationships"),
+            headers,
+            existing.encode()?.into(),
+        )
+        .await?
+        .await?;
+    let interrupted = INTERRUPT
+        .scope(
+            CrashAfter::GraphCopy,
+            store.transfer_issue(A, &all, &x.id, B, None, "cycle"),
+        )
+        .await;
+    let error = interrupted.unwrap_err();
+    assert!(format!("{error:#}").contains("GraphCopy"), "{error:#}");
     drop(store);
-    let recovered=Store::open(source_js).await?.with_board_routes([(B.to_owned(),target_js.clone())])?;
+    let recovered = Store::open(source_js)
+        .await?
+        .with_board_routes([(B.to_owned(), target_js.clone())])?;
     recovered.reconcile_issue_transfers().await?;
-    let receipt=recovered.transfer_issue(A,&all,&x.id,B,None,"cycle").await?;
-    let refused=recovered.readable_transfer_quarantines(&all,&receipt).await?;
-    assert_eq!(refused.len(),1);
-    assert_eq!((&refused[0].from_id,&refused[0].to_id),(&x_ref,&a_ref));
-    assert_eq!(refused[0].conflicting_path,[a_ref.clone(),b_ref.clone(),x_ref.clone()]);
-    let graph=relationship_graph(&target_js,B).await?;
-    assert_eq!(graph.relationships(&a_ref).blocked_by,[b_ref.clone()]);
-    assert_eq!(graph.relationships(&b_ref).blocked_by,[x_ref.clone()]);
+    let receipt = recovered.transfer_issue(A, &all, &x.id, B, None, "cycle").await?;
+    let refused = recovered.readable_transfer_quarantines(&all, &receipt).await?;
+    assert_eq!(refused.len(), 1);
+    assert_eq!((&refused[0].from_id, &refused[0].to_id), (&x_ref, &a_ref));
+    assert_eq!(
+        refused[0].conflicting_path,
+        [a_ref.clone(), b_ref.clone(), x_ref.clone()]
+    );
+    let graph = relationship_graph(&target_js, B).await?;
+    assert_eq!(graph.relationships(&a_ref).blocked_by, [b_ref.clone()]);
+    assert_eq!(graph.relationships(&b_ref).blocked_by, [x_ref.clone()]);
     assert!(graph.relationships(&x_ref).blocked_by.is_empty());
     recovered.reconcile_issue_transfers().await?;
-    assert_eq!(recovered.readable_transfer_quarantines(&all,&receipt).await?,refused);
+    assert_eq!(recovered.readable_transfer_quarantines(&all, &receipt).await?, refused);
     Ok(())
 }

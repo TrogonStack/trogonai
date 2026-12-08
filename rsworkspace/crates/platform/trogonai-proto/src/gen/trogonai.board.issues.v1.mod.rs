@@ -131,6 +131,8 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_PROCESS_EVENT_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_RELATIONSHIP_INTENT_JSON_ANY);
         reg.register_json_any(super::transfer_relationship_intent::__EDGES_JSON_ANY);
+        reg.register_json_any(super::__HISTORICAL_TRANSFER_RECORD_JSON_ANY);
+        reg.register_json_any(super::__HISTORICAL_TRANSFER_ADOPTED_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -461,5 +463,13 @@ pub use self::__buffa::view::TransferProcessEventOwnedView;
 pub use self::__buffa::view::TransferRelationshipIntentView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferRelationshipIntentOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::HistoricalTransferRecordView;
+#[doc(inline)]
+pub use self::__buffa::view::HistoricalTransferRecordOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::HistoricalTransferAdoptedView;
+#[doc(inline)]
+pub use self::__buffa::view::HistoricalTransferAdoptedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

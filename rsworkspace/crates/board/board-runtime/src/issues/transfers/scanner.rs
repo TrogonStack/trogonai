@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogonai_proto::issues::LedgerEvent;
+use trogonai_proto::issues::{IssueBookEventCase, LedgerEvent};
 
 use crate::{
     Store,
@@ -40,10 +40,19 @@ impl Store {
                 .headers
                 .get(TROGON_EVENT_TYPE)
                 .context("missing ledger event type")?;
-            if let Some(event) = LedgerEvent::decode(EventData::new(kind.as_str(), &record.payload))?.into_decoded()
-                && let Some(TransferEvent::Locked(lock)) = proto::decode_transfer(&event)?
-            {
-                self.start_transfer_process(&lock).await?;
+            if let Some(event) = LedgerEvent::decode(EventData::new(kind.as_str(), &record.payload))?.into_decoded() {
+                match event.event.as_ref() {
+                    Some(IssueBookEventCase::TransferredOut(out)) if out.legacy_atomic => {
+                        let transfer = proto::transfer_from_proto(&out.transfer)?;
+                        self.adopt_historical_transfer(&transfer).await?;
+                    }
+                    Some(IssueBookEventCase::TransferLocked(_)) => {
+                        if let Some(TransferEvent::Locked(lock)) = proto::decode_transfer(&event)? {
+                            self.start_transfer_process(&lock).await?;
+                        }
+                    }
+                    _ => {}
+                }
             }
             cursor = record.sequence;
         }

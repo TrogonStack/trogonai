@@ -12,9 +12,9 @@ mod constants;
 mod cursor;
 mod dependency_action;
 mod family_guard;
-mod legacy_journal;
 #[cfg(test)]
-mod projection;
+mod fixture_events;
+mod legacy_journal;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;

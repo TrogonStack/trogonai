@@ -33,6 +33,7 @@ pub struct TransferProcess {
     manifest: Option<TransferReservationManifest>,
     reservation_rejection: Option<TransferRejection>,
     completed: bool,
+    historical_adoption: Option<trogonai_proto::issues::v1::HistoricalTransferAdopted>,
     quarantined_edges: Vec<trogonai_proto::board::relationships::v1::TransferEdgeQuarantined>,
 }
 
@@ -123,6 +124,12 @@ impl TransferProcess {
     }
 
     fn validate(&self, event: &Event) -> Result<(), ProcessError> {
+        if let Some(adopted) = &self.historical_adoption {
+            return Err(match event {
+                Event::HistoricalAdoption(next) if adopted == next.as_ref() => ProcessError::AlreadyRecorded,
+                _ => ProcessError::Conflict,
+            });
+        }
         match event {
             Event::RelationshipsPlanned(intent) => {
                 if let Some(prior) = &self.relationships {
@@ -166,6 +173,32 @@ impl TransferProcess {
                     || edge.edge_kind.is_empty()
                     || edge.reason
                         == trogonai_proto::board::relationships::v1::transfer_edge_quarantined::Reason::Unspecified
+                {
+                    return Err(ProcessError::Conflict);
+                }
+            }
+            Event::HistoricalAdoption(history) => {
+                let transfer = history.transfer.as_option().ok_or(ProcessError::Conflict)?;
+                let out = history.departure.as_option().ok_or(ProcessError::Conflict)?;
+                let arrived = history.arrival.as_option().ok_or(ProcessError::Conflict)?;
+                let receipt = transfer.receipt.as_option().ok_or(ProcessError::Conflict)?;
+                if self.lock.is_some()
+                    || out.sequence == 0
+                    || arrived.sequence <= out.sequence
+                    || out.subject != format!("trogonai.board.v1.events.{}.issue.issues", receipt.source.board)
+                    || arrived.subject != format!("trogonai.board.v1.events.{}.issue.issues", receipt.destination.board)
+                    || out.subject == arrived.subject
+                    || receipt.source.id != receipt.destination.id
+                    || receipt.transfer_id
+                        != trogonai_proto::issues::transfer_identity_digest(
+                            &receipt.source.board,
+                            &receipt.source.id,
+                            receipt.source.number,
+                            &receipt.destination.board,
+                            &transfer.actor,
+                            &transfer.key,
+                            transfer.expected,
+                        )
                 {
                     return Err(ProcessError::Conflict);
                 }
@@ -327,11 +360,12 @@ impl Decider for RecordTransferProgress {
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ProcessError> {
         let event = command.event.event.as_ref().ok_or(ProcessError::Conflict)?;
-        let lock = match event {
-            Event::Started(lock) => lock.as_ref(),
-            _ => state.lock.as_ref().ok_or(ProcessError::OutOfOrder)?,
+        let identity = match event {
+            Event::HistoricalAdoption(history) => &history.transfer.receipt.transfer_id,
+            Event::Started(lock) => &lock.transfer_id,
+            _ => &state.lock.as_ref().ok_or(ProcessError::OutOfOrder)?.transfer_id,
         };
-        if lock.transfer_id != command.id.as_str() {
+        if identity != command.id.as_str() {
             return Err(ProcessError::Conflict);
         }
         state.validate(event)?;
@@ -357,6 +391,10 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
             Event::ThreadFenced(effect) => self.fence = Some(*effect.clone()),
             Event::RelationshipsPlanned(intent) => self.relationships = Some((**intent).clone()),
             Event::EdgeQuarantined(edge) => self.quarantined_edges.push((**edge).clone()),
+            Event::HistoricalAdoption(history) => {
+                self.historical_adoption = Some(*history.clone());
+                self.completed = true;
+            }
             Event::Completed(_) => self.completed = true,
         }
         Ok(self)

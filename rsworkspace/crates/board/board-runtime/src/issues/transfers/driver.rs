@@ -176,7 +176,9 @@ impl Effects {
         self.write(
             store,
             TransferProcessEvent {
-                event: Some(trogonai_proto::issues::v1::transfer_process_event::Event::Confirmed(Box::new(effect.clone()))),
+                event: Some(trogonai_proto::issues::v1::transfer_process_event::Event::Confirmed(
+                    Box::new(effect.clone()),
+                )),
             },
         )
         .await

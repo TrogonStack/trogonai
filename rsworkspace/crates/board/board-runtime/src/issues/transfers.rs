@@ -12,6 +12,7 @@ use trogonai_proto::issues::v1;
 pub(crate) use super::{Transfer, TransferEvent, Transfers};
 pub use board_domain::issue_book::{IssueLocation, TransferId, TransferReceipt, TransferRetry};
 
+mod adoption;
 mod arrival;
 mod bindings;
 mod claims;

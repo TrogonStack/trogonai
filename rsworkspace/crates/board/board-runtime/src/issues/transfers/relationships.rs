@@ -330,7 +330,9 @@ async fn previous_copy(destination: &Store, board: &str, id: &str) -> Result<Opt
             .get(TROGON_EVENT_TYPE)
             .map(|value| value.as_str())
             .unwrap_or_default();
-        let Some(event) = <RelationshipEvent as EventDecode>::decode(EventData::new(kind, &message.payload))?.into_decoded() else {
+        let Some(event) =
+            <RelationshipEvent as EventDecode>::decode(EventData::new(kind, &message.payload))?.into_decoded()
+        else {
             continue;
         };
         let moves = match &event.event {

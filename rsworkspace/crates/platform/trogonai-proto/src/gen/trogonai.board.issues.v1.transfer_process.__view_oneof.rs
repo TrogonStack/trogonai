@@ -58,6 +58,13 @@ pub mod transfer_process_event {
                 >,
             >,
         ),
+        HistoricalAdoption(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::HistoricalTransferAdoptedView<
+                    'a,
+                >,
+            >,
+        ),
         EdgeQuarantined(
             ::buffa::alloc::boxed::Box<
                 super::super::super::super::super::super::relationships::v1::__buffa::view::TransferEdgeQuarantinedView<
