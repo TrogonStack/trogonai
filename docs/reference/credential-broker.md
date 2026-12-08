@@ -1,17 +1,23 @@
 # Credential Broker contract
 
-TrogonAI's Credential Broker acquires provider access for an authorized call.
-It is a proposed module of the secrets service. The first clients are the
-trusted Connector HTTP relay and the trusted MCP executor. Other workload
-types can reuse it after they define a verified authority binding for their
-own execution model.
+The Credential Broker is a module of the secrets service that acquires
+provider access for an authorized call. Its contract defines two callers,
+the trusted Connector HTTP relay and the trusted MCP executor. Each must
+present evidence that its invocation was admitted. Other workload types
+need an equivalent binding for their own execution model.
+
+The standalone service disables the broker by default. When enabled, its
+native assembly refuses acquisition where authoritative inputs are
+unavailable. An integration test exercises OAuth refresh and retry with
+controlled inputs. Live provider access and recovery still require
+deployment evidence. [Follow a Linear request](../product/credential-broker.md) ·
+[Read an acquisition](../get-started/credential-broker/read-an-acquisition.md)
 
 The protobuf service is
 `trogonai.secrets.broker.v1alpha1.CredentialBrokerService` in
 `proto/trogonai/secrets/broker/v1alpha1/service.proto`. Acquisition events and
 folded state share that package family. The Rust bindings are available
-through the `trogonai-proto` `credential-broker` feature. Deployment acceptance
-requires a provider call and recovery evidence from the deployed runtime.
+through the `trogonai-proto` `credential-broker` feature.
 [AWS research](../research/credential-platform/aws-iam-credential-broker.md) ·
 [Adoption proposal](../research/credential-platform/aws-iam-credential-broker-gaps.md)
 

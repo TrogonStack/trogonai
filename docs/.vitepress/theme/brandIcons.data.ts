@@ -1,7 +1,7 @@
-import { siGooglecloud, siOpenbao } from "simple-icons";
+import { siGooglecloud, siLinear, siOpenbao } from "simple-icons";
 
 // Resolved at build time so simple-icons never reaches the client bundle.
-const ICONS = { googlecloud: siGooglecloud, openbao: siOpenbao };
+const ICONS = { googlecloud: siGooglecloud, linear: siLinear, openbao: siOpenbao };
 
 export type BrandIcon = { hex: string; path: string };
 

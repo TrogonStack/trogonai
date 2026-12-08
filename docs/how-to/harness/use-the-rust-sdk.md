@@ -1,0 +1,92 @@
+# Run a Harness session from Rust
+
+Use the experimental Rust SDK when your application owns the model provider and
+needs to run a turn in-process. This example lets the model read a file called
+`proof.txt` from a workspace you choose.
+
+## Build the file tools
+
+From the TrogonAI checkout, build the WebAssembly components that the native
+adapter embeds when Cargo compiles your application.
+
+```sh
+mise run harness:component-workspace-read-tool
+mise run harness:component-search-tool
+```
+
+The first task builds `read_file` and `list_files`. The second builds
+`glob_files` and `grep_files`. If any of the components are missing at compile
+time, the adapter can compile but the read-only session will refuse to open.
+
+## Open a read-only session
+
+For an application next to a checkout named `trogonai`, add the local crates
+to your application's `Cargo.toml`.
+
+```toml
+[dependencies]
+trogonai = { package = "trogonai-harness-sdk", path = "../trogonai/rsworkspace/crates/harness/trogonai-harness-sdk" }
+trogonai-native = { package = "trogonai-harness-sdk-native", path = "../trogonai/rsworkspace/crates/harness/trogonai-harness-sdk-native" }
+```
+
+Pass the absolute path of an existing workspace containing `proof.txt`, the
+model ID served by your provider, and your implementation of `StreamProvider`.
+
+```rust
+use std::path::Path;
+use std::sync::Arc;
+use trogonai::provider::StreamProvider;
+use trogonai::{Error, ModelId, Prompt, RequestId, System, TurnOutcome};
+use trogonai_native::LocalHost;
+
+async fn read_proof(
+    workspace: &Path,
+    model: ModelId,
+    provider: Arc<dyn StreamProvider>,
+) -> Result<TurnOutcome, Error> {
+    let system = System::builder()
+        .host(LocalHost::read_only(workspace)?.profile()?)
+        .model(model)
+        .provider(provider)
+        .build()?;
+    let session = system.open().await?;
+    let prompt = Prompt::identified(
+        RequestId::new("read-proof")?,
+        "Read proof.txt and report its exact contents.",
+    );
+    session.start(prompt).await?.finish().await
+}
+```
+
+Drive this future on a local executor. When the provider requests
+`read_file("proof.txt")`, the host supplies the file contents to the Wasm tool
+and returns its result to the provider. The file tools can read and search the
+selected workspace. Their host supplies no write, process, network, or secret
+access. Your provider runs with the authority your application gives it and
+receives tool results, so choose the workspace with that provider in mind.
+
+## Check how the turn ended
+
+`finish()` returns a `TurnOutcome`. Inspect `receipt.disposition` to see
+whether the runtime accepted the command. Inspect `outcome` and `stop_reason`
+before displaying `text` as the answer. For example, a handled provider
+refusal can produce an accepted command, a failed turn, `StopReason::Refused`,
+and empty text.
+
+To exercise the same path with an offline provider, run the standalone consumer
+test from the repository root after building the file tools.
+
+```sh
+mise exec -- cargo test --locked \
+  --manifest-path rsworkspace/crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/Cargo.toml \
+  --test native_session
+```
+
+The tests create their own workspaces and check both sides of the boundary.
+A successful read delivers the contents of `proof.txt` to the provider.
+Requests to read a file outside the workspace through a parent path or a
+symlink are refused, as are requests to write a file or launch a shell.
+See the [offline provider and consumer tests](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-sdk/tests/fixtures/consumer/tests/native_session.rs).
+
+For an application that hosts the entire session as a Wasm component, follow
+[Verify an embedded session](./embed-session.md).
