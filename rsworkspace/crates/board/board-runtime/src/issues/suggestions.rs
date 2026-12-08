@@ -185,10 +185,11 @@ impl Store {
         });
         let new_id = ulid::Ulid::new().to_string().to_ascii_lowercase();
         for _ in 0..10 {
+            let family = self.issue_ledgers_last().await?;
             let head = self.stream.get_info().await?.state.last_sequence;
             let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
             let grants = self.board_state(board).await?;
-            let book = self.issue_book(board).await?;
+            let (book, at) = self.issue_book_at(board).await?;
             let issue = book.get(issue_id)?;
             triage(&grants, &caller, issue)?;
             let actor = caller.actor();
@@ -212,6 +213,7 @@ impl Store {
             }
             let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?;
             let mut update = None;
+            let mut links_duplicate = false;
             let item = match &command {
                 Command::Propose(proposal) => {
                     let mut proposal = proposal.clone();
@@ -280,6 +282,7 @@ impl Store {
                             now,
                             receipt: None,
                         };
+                        links_duplicate = mutation.validated_canonical.is_some();
                         let event = Mutation::issue_event(&book, &mutation)?;
                         item.resolve(State::Approved, &actor, now, Some(event.issue.revision));
                         update = Some(event);
@@ -299,17 +302,13 @@ impl Store {
             } else {
                 transition.ledger_event()
             };
-            let kind = event.event_type()?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    kind,
-                    &actor,
-                    event.encode()?,
-                )
-                .await?
-            {
+            let prepared = Prepared { event };
+            let committed = if links_duplicate {
+                self.commit_in_family(board, &prepared, &actor, family).await?
+            } else {
+                self.commit_at(board, &prepared, &actor, at).await?
+            };
+            if committed {
                 return Ok(item);
             }
         }

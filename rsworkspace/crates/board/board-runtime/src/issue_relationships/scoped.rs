@@ -5,13 +5,13 @@ use anyhow::{Result, ensure};
 use board_domain::{
     issue::{Issue, IssueChange, IssueStatus},
     issue_relationships::{
-        IssueGraph, IssueRelationships, Progress, RelationshipAction, RelationshipError, RelationshipEvent,
-        RelationshipEventCase as E, v1,
+        IssueGraph, IssueRelationships, Progress, RelationshipAction, RelationshipCommand, RelationshipError,
+        RelationshipEvent, RelationshipEventCase as E, v1,
     },
 };
-use trogon_decider::{EventEncode, EventType, Evolve};
+use trogon_decider::Evolve;
 
-use crate::relationship_scope::map_references;
+use crate::relationship_graph::Guarded;
 use crate::{InvalidRequest, Store, access::AccessError};
 
 use crate::relationship_scope::{BoardCallers, IssueRef};
@@ -80,6 +80,21 @@ impl Store {
         .qualified())
     }
 
+    async fn require_removable_parent(&self, local: &str, callers: &impl BoardCallers, parent: &str) -> Result<()> {
+        let at = IssueRef::parse(local, parent)?;
+        if self
+            .for_board(at.board)
+            .await?
+            .deletions
+            .deleted(at.board, at.id)
+            .await?
+        {
+            return Ok(());
+        }
+        self.relationship_issue(local, callers, parent, true).await?;
+        Ok(())
+    }
+
     async fn scoped_change_event(
         &self,
         local: &str,
@@ -100,7 +115,7 @@ impl Store {
                 if let Some(previous) = &previous_parent
                     && previous != &parent
                 {
-                    self.relationship_issue(local, callers, previous, true).await?;
+                    self.require_removable_parent(local, callers, previous).await?;
                 }
                 child_placed(source.into(), parent, anchor(before).await?, previous_parent)
             }
@@ -112,7 +127,8 @@ impl Store {
             ),
             A::RemoveParent => {
                 let parent = graph.parent(source).ok_or(RelationshipError::Missing)?;
-                child_removed(source.into(), edit(parent).await?)
+                self.require_removable_parent(local, callers, parent).await?;
+                child_removed(source.into(), parent.into())
             }
             A::AddBlockedBy { blocker } => dependency_added(source.into(), edit(&blocker).await?),
             A::RemoveBlockedBy { blocker } => dependency_removed(source.into(), edit(&blocker).await?),
@@ -174,23 +190,18 @@ impl Store {
             let head = self.stream.get_info().await?.state.last_sequence;
             let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
             let source = self.editable_issue(board, &caller, id).await?;
-            let graph = self.tenant_graph(head).await?;
+            let (cursor, graph) = self.tenant_graph_at(head).await?;
             let source_key = IssueRef { board, id: &source.id }.qualified();
-            let mut event =
-                Box::pin(self.scoped_change_event(board, callers, &source_key, &graph, action.clone())).await?;
+            let event = Box::pin(self.scoped_change_event(board, callers, &source_key, &graph, action.clone())).await?;
             graph.evolve(&event)?;
-            map_references(&mut event, |id| Ok(IssueRef::parse(board, id)?.relative(board)))?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
-                    event.event_type()?,
-                    &caller.actor(),
-                    event.encode()?,
-                )
+            let command = RelationshipCommand { event };
+            match self
+                .commit_relationship_at(board, &caller.actor(), &command, cursor)
                 .await?
             {
-                return self.scoped_relationships(board, callers, id).await;
+                Guarded::Committed => return self.scoped_relationships(board, callers, id).await,
+                Guarded::Moved | Guarded::Rejected(RelationshipError::ParentChanged) => {}
+                Guarded::Rejected(error) => return Err(error.into()),
             }
         }
         Err(RelationshipError::ParentChanged.into())

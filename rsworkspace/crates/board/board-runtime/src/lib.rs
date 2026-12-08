@@ -11,6 +11,8 @@ mod clock;
 mod constants;
 mod cursor;
 mod dependency_action;
+mod family_guard;
+mod on_empty;
 mod projection;
 mod relationship_graph;
 mod relationship_scope;
@@ -200,6 +202,8 @@ impl StreamSubjectResolver<str> for Resolver {
 
 #[derive(Clone)]
 pub struct Store {
+    #[cfg(feature = "test-support")]
+    skip_link_reconcile: bool,
     deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
@@ -249,6 +253,8 @@ impl Store {
                 stream.clone(),
                 snapshots.clone(),
             )),
+            #[cfg(feature = "test-support")]
+            skip_link_reconcile: false,
             board_stores: None,
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
@@ -445,6 +451,20 @@ impl Store {
         <S as Evolve<E>>::Error: std::error::Error + Send + Sync + 'static,
         E::Error: std::error::Error + Send + Sync + 'static,
     {
+        Ok(self.state_at::<S, E>(board, family, id).await?.0)
+    }
+
+    async fn state_at<S, E>(&self, board: &str, family: Family, id: &str) -> Result<(S, u64)>
+    where
+        S: Default + Evolve<E> + StateSnapshot,
+        S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
+        E: EventDecode,
+        <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotPayloadEncode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+        <S as Evolve<E>>::Error: std::error::Error + Send + Sync + 'static,
+        E::Error: std::error::Error + Send + Sync + 'static,
+    {
         let adapter = self.aggregate(board, family)?;
         let snapshots = self.snapshot(board);
         let cached = snapshots.load::<S>(id).await;
@@ -502,6 +522,6 @@ impl Store {
         if processed >= snapshot::PAGE.get() || (rebuild_snapshot && processed > 0) {
             let _ = snapshots.save(id, position, &state).await;
         }
-        Ok(state)
+        Ok((state, position))
     }
 }

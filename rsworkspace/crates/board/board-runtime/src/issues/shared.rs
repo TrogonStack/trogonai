@@ -60,7 +60,7 @@ impl Store {
             let head = self.stream.get_info().await?.state.last_sequence;
             cmd.caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
             cmd.board = self.board_state(board).await?;
-            let book = self.issue_book(board).await?;
+            let (book, at) = self.issue_book_at(board).await?;
             let clone_source = if let Request::Clone { source, data, .. } = &cmd.request {
                 let issue = self
                     .authorized_clone_source(&source.board, &source.id, callers, &cmd.caller)
@@ -88,17 +88,7 @@ impl Store {
                 ensure!(source.is_open(), ClosedSource);
             }
             self.validate_tenant_assignment(head, &cmd.request, &book).await?;
-            let ledger = event.ledger_event().map_err(IssueError::from)?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    ledger.event_type()?,
-                    &event.actor,
-                    ledger.encode()?,
-                )
-                .await?
-            {
+            if self.commit_at(board, &cmd, &event.actor, at).await? {
                 return Ok(event.issue.clone());
             }
         }

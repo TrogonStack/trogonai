@@ -2,6 +2,8 @@ use crate::lookup_index::{Lookups, component, posted, sequence};
 pub mod artifacts;
 pub mod catalog;
 pub mod cloning;
+#[cfg(all(test, feature = "test-support"))]
+mod commit_tests;
 pub mod deletion;
 mod duplicates;
 pub mod forms;
@@ -13,10 +15,12 @@ pub mod suggestions;
 pub mod transfers;
 pub mod work;
 mod work_artifacts;
+mod work_link_reactor;
 use crate::{
     Family, Store,
     access::{AccessError, Caller},
     issue_relationships::{BoardCallers, IssueRef, OneBoard},
+    on_empty::OnEmpty,
 };
 use anyhow::{Context, Result, ensure};
 pub use board_domain::issue_book::{
@@ -515,10 +519,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
     time::{SystemTime, UNIX_EPOCH},
 };
 use trogon_decider::{Decider, Decision, EventDecode, EventEncode, EventType, WritePrecondition};
-use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{
+    AppendFailure, CommandError, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
+    StreamPosition, StreamRead,
+};
 
 mod constants;
 use constants::STREAM;
@@ -733,6 +741,49 @@ impl Decider for Mutation {
     }
 }
 
+/// An issue-ledger event prepared from facts gathered at a pinned ledger position.
+struct Prepared {
+    event: LedgerEvent,
+}
+
+impl Decider for Prepared {
+    type StreamId = str;
+    type State = Book;
+    type Event = LedgerEvent;
+    type DecideError = std::convert::Infallible;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+    fn stream_id(&self) -> &str {
+        STREAM
+    }
+    fn decide(_: &Book, cmd: &Self) -> Result<Decision<Self>, std::convert::Infallible> {
+        Ok(Decision::event(cmd.event.clone()))
+    }
+}
+
+type LedgerAppendError = <crate::aggregate::Aggregate as StreamAppend<str>>::Error;
+type LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE> =
+    Result<T, CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>>;
+
+/// Reads a guarded ledger write's outcome: `false` when the ledger moved, so the caller gathers again.
+fn ledger_written<T, D, EV, RS, RD, ET, EE, DE>(
+    adapter: &crate::aggregate::Aggregate,
+    outcome: LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE>,
+) -> Result<bool>
+where
+    CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>: std::error::Error + Send + Sync + 'static,
+{
+    match outcome {
+        Ok(_) => Ok(true),
+        Err(CommandError::Append(error))
+            if StreamAppend::<str>::classify_append_failure(adapter, &error) == AppendFailure::WriteConflict =>
+        {
+            Ok(false)
+        }
+        Err(CommandError::PreconditionConflict(_)) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 impl Mutation {
     fn issue_event(book: &Book, cmd: &Self) -> Result<Box<IssueEvent>, MutationError> {
         let actor = cmd.caller.actor();
@@ -911,6 +962,84 @@ impl Store {
     async fn issue_book(&self, board: &str) -> Result<Book> {
         Box::pin(self.state::<Book, LedgerEvent>(board, Family::Issues, STREAM)).await
     }
+
+    async fn issue_book_at(&self, board: &str) -> Result<(Book, u64)> {
+        Box::pin(self.state_at::<Book, LedgerEvent>(board, Family::Issues, STREAM)).await
+    }
+
+    /// Last sequence of any board's issue ledger, the guard for writes that extend tenant-wide duplicate links.
+    async fn issue_ledgers_last(&self) -> Result<u64> {
+        match self
+            .stream
+            .get_last_raw_message_by_subject(crate::family_guard::ISSUE_LEDGERS)
+            .await
+        {
+            Ok(message) => Ok(message.sequence),
+            Err(error) if error.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(0),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Runs a command on the issue ledger, guarded by the ledger position its inputs were gathered at.
+    ///
+    /// Returns `false` when the ledger subject moved since `at`, so the caller gathers again.
+    /// Writes to other subjects of the events stream never move this guard.
+    /// An `at` of 0 means the inputs were gathered from an empty ledger, so the write runs under
+    /// [`OnEmpty`] and conflicts with any event on the subject.
+    async fn commit_at<C>(&self, board: &str, command: &C, actor: &str, at: u64) -> Result<bool>
+    where
+        C: Decider<StreamId = str, State = Book, Event = LedgerEvent> + Sync,
+        C::DecideError: std::error::Error + Send + Sync + 'static,
+    {
+        let adapter = self.aggregate(board, Family::Issues)?;
+        let snapshots = self.snapshot(board);
+        let headers = Headers::from_entries([("actor", actor)])?;
+        match NonZeroU64::new(at) {
+            Some(at) => ledger_written(
+                &adapter,
+                snapshots
+                    .command(&adapter, command)
+                    .with_headers(headers)
+                    .with_expected_revision(StreamPosition::new(at))
+                    .execute()
+                    .await,
+            ),
+            None => ledger_written(
+                &adapter,
+                snapshots
+                    .command(&adapter, &OnEmpty(command))
+                    .with_headers(headers)
+                    .execute()
+                    .await,
+            ),
+        }
+    }
+
+    /// Like [`Self::commit_at`], but guarded by the last sequence of every board's issue ledger.
+    async fn commit_in_family<C>(&self, board: &str, command: &C, actor: &str, expected: u64) -> Result<bool>
+    where
+        C: Decider<StreamId = str, State = Book, Event = LedgerEvent> + Sync,
+        C::DecideError: std::error::Error + Send + Sync + 'static,
+    {
+        let adapter = crate::family_guard::FamilyGuarded {
+            ledger: self.aggregate(board, Family::Issues)?,
+            js: self.js.clone(),
+            board: board.to_owned(),
+            expected,
+        };
+        let snapshots = self.snapshot(board);
+        match snapshots
+            .command(&adapter, command)
+            .with_headers(Headers::from_entries([("actor", actor)])?)
+            .execute()
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(CommandError::Append(crate::relationship_graph::FeedError::Conflict)) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub(crate) async fn visible_issue_endpoints(
         &self,
         board: &str,

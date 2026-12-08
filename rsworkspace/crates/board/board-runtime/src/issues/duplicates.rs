@@ -221,10 +221,11 @@ impl Store {
             _ => None,
         });
         for _ in 0..10 {
+            let family = self.issue_ledgers_last().await?;
             let head = self.stream.get_info().await?.state.last_sequence;
             cmd.caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
             cmd.board = self.board_state(board).await?;
-            let book = self.issue_book(board).await?;
+            let (book, at) = self.issue_book_at(board).await?;
             let source = book.get(id)?;
             ensure!(
                 can_read(&cmd.board, &cmd.caller.access, &source.data.channel),
@@ -254,17 +255,12 @@ impl Store {
                 self.validate_duplicate_cycle(head, board, &source.id, canonical)
                     .await?;
             }
-            let ledger = event.ledger_event().map_err(IssueError::from)?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("trogonai.board.v1.events.{board}.issue.issues"),
-                    ledger.event_type()?,
-                    &cmd.caller.actor(),
-                    ledger.encode()?,
-                )
-                .await?
-            {
+            let committed = if cmd.validated_canonical.is_some() {
+                self.commit_in_family(board, &cmd, &cmd.caller.actor(), family).await?
+            } else {
+                self.commit_at(board, &cmd, &cmd.caller.actor(), at).await?
+            };
+            if committed {
                 return Ok(event.issue.clone());
             }
         }
