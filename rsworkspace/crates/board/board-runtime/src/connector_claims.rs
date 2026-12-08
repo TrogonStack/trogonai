@@ -4,7 +4,7 @@ mod legacy;
 use anyhow::{Context, Result, ensure};
 use board_domain::{
     board::ConnectorKey,
-    thread::{ConnectorTarget, ThreadEvent},
+    thread::{ConnectorTarget, ThreadError, ThreadEvent},
 };
 use trogon_decider_nats::StreamSubjectResolver;
 
@@ -32,8 +32,6 @@ fn location_owner(location: Location<'_>, root: &str, message: &str) -> String {
 /// The whole chain is searched, since the decider runtime wraps a refusal it decides at append time.
 /// `AlreadyApplied` never qualifies: it reports that this same write already landed.
 pub(crate) fn refused_before_write(error: &anyhow::Error) -> bool {
-    use board_domain::thread::ThreadError;
-
     is_revision_conflict(error)
         || error.chain().any(|cause| {
             matches!(
