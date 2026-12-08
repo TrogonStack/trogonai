@@ -48,6 +48,7 @@ mod legacy_projection;
 pub mod lookup;
 mod lookup_index;
 pub mod pull_watchers;
+mod reactors;
 mod requests;
 pub mod schedules;
 pub mod schema;
@@ -252,7 +253,6 @@ pub struct Store {
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
     attachment_blobs: std::sync::Arc<tokio::sync::OnceCell<jetstream::object_store::ObjectStore>>,
     attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
-    attachment_uploads: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pull_watchers: std::sync::Arc<tokio::sync::OnceCell<pull_watchers::PullWatchers>>,
     slack_copies: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     slack_inbound: std::sync::Arc<tokio::sync::OnceCell<Option<kv::Store>>>,
@@ -263,6 +263,7 @@ pub struct Store {
     access_cache: kv::Store,
     requests: keyed_streams::KeyedStreams,
     views: keyed_streams::KeyedStreams,
+    uploads: keyed_streams::KeyedStreams,
     subscriptions: keyed_streams::KeyedStreams,
     pub schemas: schema::Schemas,
     pub board_schemas: board_schemas::BoardSchemas,
@@ -302,7 +303,6 @@ impl Store {
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),
-            attachment_uploads: Default::default(),
             pull_watchers: Default::default(),
             slack_copies: Default::default(),
             slack_inbound: Default::default(),
@@ -333,6 +333,12 @@ impl Store {
                 stream.clone(),
                 snapshots.clone(),
                 constants::VIEWS_SCOPE,
+            ),
+            uploads: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::UPLOADS_SCOPE,
             ),
             handles: handles::Handles::new(js.clone(), stream.clone(), snapshots.clone()),
             schemas,
@@ -394,7 +400,9 @@ impl Store {
 
     pub async fn board(&self, cmd: &BoardCommand) -> Result<ExecutionResult<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board_id, Family::Board)?;
-        Ok(self.snapshot(&cmd.board_id).command(&adapter, cmd).execute().await?)
+        let snapshots = self.snapshot(&cmd.board_id);
+        let execution = snapshots.command(&adapter, cmd);
+        Ok(Box::pin(execution.execute()).await?)
     }
 
     pub async fn thread(&self, board: &str, cmd: &ThreadCommand) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {

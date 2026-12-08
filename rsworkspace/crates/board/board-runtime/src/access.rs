@@ -176,13 +176,12 @@ impl Store {
             allow_lockout,
             at: chrono::Utc::now().timestamp_millis(),
         };
-        let result = self
-            .snapshot(board)
+        let snapshots = self.snapshot(board);
+        let execution = snapshots
             .command(&adapter, &command)
             .with_headers(headers)
-            .with_conflict_retry(ConflictRetryLimit::try_new(3)?)
-            .execute()
-            .await;
+            .with_conflict_retry(ConflictRetryLimit::try_new(3)?);
+        let result = Box::pin(execution.execute()).await;
         match result {
             Ok(committed) => {
                 ensure_change_completed(&committed)?;
@@ -339,13 +338,12 @@ impl Store {
     async fn execute_board_mutation(&self, cmd: BoardMutation) -> Result<ExecutionResult<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board, Family::Board)?;
         let headers = cmd.caller.actor_headers()?;
-        let result = self
-            .snapshot(&cmd.board)
+        let snapshots = self.snapshot(&cmd.board);
+        let execution = snapshots
             .command(&adapter, &cmd)
             .with_headers(headers)
-            .with_conflict_retry(ConflictRetryLimit::try_new(3)?)
-            .execute()
-            .await?;
+            .with_conflict_retry(ConflictRetryLimit::try_new(3)?);
+        let result = Box::pin(execution.execute()).await?;
         ensure_change_completed(&result)?;
         Ok(result)
     }

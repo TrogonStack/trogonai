@@ -1,6 +1,6 @@
 mod direct;
 
-pub use direct::{DIRECT_ATTACHMENT_LIMIT, DirectUpload, DirectUploadError};
+pub use direct::{DIRECT_ATTACHMENT_LIMIT, DirectUpload, DirectUploadError, UploadAdmission};
 
 use std::{collections::BTreeSet, io::Cursor, sync::LazyLock};
 

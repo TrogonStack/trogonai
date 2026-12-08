@@ -1,7 +1,7 @@
 //! Rebuildable lookup keys. Rows contain coordinates into the log, never message content.
 
 pub mod comments;
-mod reply;
+pub(crate) mod reply;
 
 use anyhow::{Context, Result, ensure};
 use board_domain::{

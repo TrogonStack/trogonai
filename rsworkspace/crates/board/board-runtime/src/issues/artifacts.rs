@@ -236,13 +236,12 @@ impl Store {
             request,
             receipt,
         };
-        let result = self
-            .snapshot(board)
+        let snapshots = self.snapshot(board);
+        let execution = snapshots
             .command(&adapter, &command)
             .with_headers(Headers::from_entries([("actor", command.actor.as_str())])?)
-            .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
-            .await;
+            .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
+        let result = Box::pin(execution.execute()).await;
         let (number, revision) = match result {
             Ok(result) => {
                 return result

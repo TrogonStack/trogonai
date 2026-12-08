@@ -2,6 +2,7 @@
 //! Aggregates for the agent coordination board.
 
 pub mod artifact;
+pub mod attachment_upload;
 pub mod board;
 pub mod conversation;
 pub mod emoji;
@@ -14,6 +15,7 @@ pub mod issue_form;
 pub mod issue_relationships;
 pub mod issue_status;
 pub mod pull_watcher;
+pub mod reactor;
 pub mod request_binding;
 pub mod reservation;
 pub mod schedule;
