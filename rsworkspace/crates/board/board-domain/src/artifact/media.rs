@@ -1,17 +1,8 @@
-use super::{Artifact, ArtifactError, ArtifactKind};
+use super::{Artifact, ArtifactError, ArtifactKind, ArtifactMedia};
 use crate::issue_form::{MAX_FILE_BYTES, MAX_FILES, MAX_UPLOAD_BYTES, Upload};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArtifactMedia {
-    pub id: String,
-    pub name: String,
-    pub content_type: String,
-    pub size: u32,
-    pub uploaded_revision: u64,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum MediaChange {
@@ -81,12 +72,13 @@ impl MediaChange {
                     .chain_update(&file.content)
                     .finalize(),
             );
+            let content = artifact.content.get_or_insert_default();
             if append_links {
                 let name = file.name.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
-                if !artifact.content.body.is_empty() {
-                    artifact.content.body.push_str("\n\n");
+                if !content.body.is_empty() {
+                    content.body.push_str("\n\n");
                 }
-                artifact.content.body.push_str(&format!("![{name}](board-media:{id})"));
+                content.body.push_str(&format!("![{name}](board-media:{id})"));
             }
             artifact.media.retain(|m| m.name != file.name);
             artifact.media.push(ArtifactMedia {

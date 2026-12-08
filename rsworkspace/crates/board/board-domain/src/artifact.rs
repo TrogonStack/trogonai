@@ -1,31 +1,22 @@
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::ops::Deref;
+
+pub mod legacy_json;
 pub mod media;
+
 use crate::issue_form::Upload;
-use media::{ArtifactMedia, MediaChange};
+use media::MediaChange;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+
+pub use trogonai_proto::board::artifacts::state_v1;
+pub use trogonai_proto::board::artifacts::v1;
+pub use v1::__buffa::oneof::artifact_outcome::Outcome as ArtifactOutcomeCase;
+pub use v1::{
+    Artifact, ArtifactEvent, ArtifactKind, ArtifactMedia, ArtifactOutcome, DeletedArtifact, MovedArtifact, NewArtifact,
 };
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ArtifactKind {
-    #[default]
-    Generic,
-    Link,
-    Plan,
-    EmbeddedHtml,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewArtifact {
-    pub kind: ArtifactKind,
-    pub name: String,
-    pub body: String,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactPatch {
@@ -34,19 +25,9 @@ pub struct ArtifactPatch {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Artifact {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub media: Vec<ArtifactMedia>,
-    pub id: String,
-    pub number: u64,
-    pub issue_id: String,
-    pub revision: u64,
-    pub creator: String,
-    pub updated_by: String,
-    pub created_at_ms: u64,
-    pub updated_at_ms: u64,
-    #[serde(flatten)]
-    pub content: NewArtifact,
+pub struct ArtifactReceipt {
+    pub key: String,
+    pub fingerprint: [u8; 32],
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -63,16 +44,14 @@ pub enum ArtifactError {
     Applied { number: u64, revision: u64 },
 }
 
-impl NewArtifact {
-    fn validate(&self) -> Result<(), ArtifactError> {
-        if self.name.trim().is_empty() || self.name.len() > 1024 {
-            return Err(ArtifactError::Invalid("name"));
-        }
-        if self.body.trim().is_empty() || self.body.len() > 256 * 1024 {
-            return Err(ArtifactError::Invalid("body"));
-        }
-        Ok(())
+fn validate_content(content: &NewArtifact) -> Result<(), ArtifactError> {
+    if content.name.trim().is_empty() || content.name.len() > 1024 {
+        return Err(ArtifactError::Invalid("name"));
     }
+    if content.body.trim().is_empty() || content.body.len() > 256 * 1024 {
+        return Err(ArtifactError::Invalid("body"));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -98,79 +77,23 @@ pub enum ArtifactRequest {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ArtifactOutcome {
-    Saved(Box<Artifact>),
-    Deleted {
-        number: u64,
-        revision: u64,
-    },
-    Moved {
-        number: u64,
-        revision: u64,
-        before: Option<u64>,
-        order_token: String,
-    },
-}
-
-impl ArtifactOutcome {
-    pub fn version(&self) -> (u64, u64) {
-        match self {
-            Self::Saved(a) => (a.number, a.revision),
-            Self::Deleted { number, revision } | Self::Moved { number, revision, .. } => (*number, *revision),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ArtifactReceipt {
-    pub key: String,
-    pub fingerprint: [u8; 32],
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ArtifactEvent {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub uploads: Vec<Upload>,
-    pub issue_id: String,
-    pub actor: String,
-    pub receipt: Option<ArtifactReceipt>,
-    pub outcome: ArtifactOutcome,
-}
-
-impl ArtifactEvent {
-    pub fn kind(&self) -> &'static str {
-        match &self.outcome {
-            ArtifactOutcome::Saved(a) if a.revision == 1 => "issue.artifact_created",
-            ArtifactOutcome::Saved(_) => "issue.artifact_updated",
-            ArtifactOutcome::Deleted { .. } => "issue.artifact_deleted",
-            ArtifactOutcome::Moved { .. } => "issue.artifact_moved",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Applied {
-    fingerprint: [u8; 32],
-    number: u64,
-    revision: u64,
-}
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub struct Artifacts {
-    last_number: u64,
-    #[serde(default)]
-    order: Option<Vec<u64>>,
-    active: BTreeMap<u64, Artifact>,
-    applied: BTreeMap<String, BTreeMap<String, Applied>>,
-}
+#[repr(transparent)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Artifacts(state_v1::ArtifactsStateSnapshot);
 
 impl Artifacts {
     pub fn order(&self) -> Vec<u64> {
-        self.order
-            .clone()
-            .unwrap_or_else(|| self.active.keys().copied().collect())
+        self.0.order.as_option().map_or_else(
+            || {
+                let mut numbers: Vec<_> = self.0.active.iter().map(|artifact| artifact.number).collect();
+                numbers.sort_unstable();
+                numbers
+            },
+            |order| order.numbers.clone(),
+        )
     }
+
     pub fn order_token(issue: &str, numbers: &[u64]) -> String {
         let mut digest = Sha256::new();
         digest.update(issue.as_bytes());
@@ -179,6 +102,15 @@ impl Artifacts {
         }
         hex::encode(digest.finalize())
     }
+
+    fn order_numbers_mut(&mut self) -> Option<&mut Vec<u64>> {
+        self.0.order.as_option_mut().map(|order| &mut order.numbers)
+    }
+
+    fn set_order(&mut self, numbers: Vec<u64>) {
+        self.0.order = state_v1::ArtifactOrder { numbers }.into();
+    }
+
     fn moved_order(&self, number: u64, before: Option<u64>) -> Result<Vec<u64>, ArtifactError> {
         self.get(number)?;
         let mut order = self.order();
@@ -193,14 +125,121 @@ impl Artifacts {
         order.insert(index, number);
         Ok(order)
     }
-    pub fn get(&self, number: u64) -> Result<&Artifact, ArtifactError> {
-        self.active.get(&number).ok_or(ArtifactError::Missing)
+
+    fn upsert_active(&mut self, artifact: Artifact) {
+        if let Some(current) = self
+            .0
+            .active
+            .iter_mut()
+            .find(|current| current.number == artifact.number)
+        {
+            *current = artifact;
+        } else {
+            self.0.active.push(artifact);
+            self.0.active.sort_by_key(|artifact| artifact.number);
+        }
     }
-    pub fn list(self) -> Vec<Artifact> {
-        self.active.into_values().collect()
+
+    fn applied(&self, actor: &str, key: &str) -> Option<&state_v1::AppliedReceipt> {
+        self.0
+            .applied
+            .iter()
+            .find(|applied| applied.actor == actor)?
+            .receipts
+            .iter()
+            .find(|receipt| receipt.key == key)
+    }
+
+    fn record_applied(&mut self, actor: String, receipt: &v1::ArtifactReceipt, number: u64, revision: u64) {
+        let actor_index = match self.0.applied.iter().position(|applied| applied.actor == actor) {
+            Some(index) => index,
+            None => {
+                self.0.applied.push(state_v1::AppliedActor {
+                    actor: actor.clone(),
+                    receipts: Vec::new(),
+                });
+                self.0.applied.sort_by(|left, right| left.actor.cmp(&right.actor));
+                self.0
+                    .applied
+                    .iter()
+                    .position(|applied| applied.actor == actor)
+                    .unwrap_or_default()
+            }
+        };
+        let applied = state_v1::AppliedReceipt {
+            key: receipt.key.clone(),
+            fingerprint: receipt.fingerprint.clone(),
+            number,
+            revision,
+        };
+        let receipts = &mut self.0.applied[actor_index].receipts;
+        if let Some(current) = receipts.iter_mut().find(|current| current.key == receipt.key) {
+            *current = applied;
+        } else {
+            receipts.push(applied);
+            receipts.sort_by(|left, right| left.key.cmp(&right.key));
+        }
+    }
+
+    pub fn get(&self, number: u64) -> Result<&Artifact, ArtifactError> {
+        self.0
+            .active
+            .iter()
+            .find(|artifact| artifact.number == number)
+            .ok_or(ArtifactError::Missing)
+    }
+
+    pub fn list(mut self) -> Vec<Artifact> {
+        self.0.active.sort_by_key(|artifact| artifact.number);
+        self.0.active
     }
 }
 
+impl Deref for Artifacts {
+    type Target = state_v1::ArtifactsStateSnapshot;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<state_v1::ArtifactsStateSnapshot> for Artifacts {
+    fn from(value: state_v1::ArtifactsStateSnapshot) -> Self {
+        Self(value)
+    }
+}
+
+impl From<Artifacts> for state_v1::ArtifactsStateSnapshot {
+    fn from(value: Artifacts) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<state_v1::ArtifactsStateSnapshot> for Artifacts {
+    fn as_ref(&self) -> &state_v1::ArtifactsStateSnapshot {
+        &self.0
+    }
+}
+
+impl AsRef<Self> for Artifacts {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+impl trogon_decider::StateSnapshot for Artifacts {
+    type Payload = state_v1::ArtifactsStateSnapshot;
+}
+
+impl trogon_decider_runtime::SnapshotType for Artifacts {
+    type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
+
+    fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
+        <state_v1::ArtifactsStateSnapshot as trogon_decider_runtime::SnapshotType>::snapshot_type()
+    }
+}
+
+#[derive(Clone)]
 pub struct ArtifactCommand {
     pub stream_id: String,
     pub issue_id: String,
@@ -211,20 +250,51 @@ pub struct ArtifactCommand {
     pub receipt: Option<ArtifactReceipt>,
 }
 
+impl ArtifactCommand {
+    fn outcome(outcome: ArtifactOutcomeCase) -> ArtifactOutcome {
+        ArtifactOutcome { outcome: Some(outcome) }
+    }
+
+    fn event(&self, uploads: Vec<Upload>, outcome: ArtifactOutcomeCase) -> ArtifactEvent {
+        ArtifactEvent {
+            uploads: uploads
+                .into_iter()
+                .map(|upload| v1::Upload {
+                    name: upload.name,
+                    content: upload.content,
+                })
+                .collect(),
+            issue_id: self.issue_id.clone(),
+            actor: self.actor.clone(),
+            receipt: self
+                .receipt
+                .as_ref()
+                .map(|receipt| v1::ArtifactReceipt {
+                    key: receipt.key.clone(),
+                    fingerprint: receipt.fingerprint.to_vec(),
+                })
+                .into(),
+            outcome: Self::outcome(outcome).into(),
+        }
+    }
+}
+
 impl Decider for ArtifactCommand {
     type StreamId = str;
     type State = Artifacts;
     type Event = ArtifactEvent;
     type DecideError = ArtifactError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
     fn stream_id(&self) -> &str {
         &self.stream_id
     }
+
     fn decide(state: &Artifacts, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
         if let Some(receipt) = &cmd.receipt
-            && let Some(previous) = state.applied.get(&cmd.actor).and_then(|r| r.get(&receipt.key))
+            && let Some(previous) = state.applied(&cmd.actor, &receipt.key)
         {
-            if previous.fingerprint != receipt.fingerprint {
+            if previous.fingerprint != receipt.fingerprint.to_vec() {
                 return Err(ArtifactError::KeyConflict);
             }
             return Err(ArtifactError::Applied {
@@ -250,19 +320,19 @@ impl Decider for ArtifactCommand {
                     return Err(ArtifactError::RevisionConflict);
                 }
                 let next = state.moved_order(*number, *before)?;
-                ArtifactOutcome::Moved {
+                ArtifactOutcomeCase::Moved(Box::new(MovedArtifact {
                     number: *number,
                     revision: current.revision,
                     before: *before,
                     order_token: Self::State::order_token(&cmd.issue_id, &next),
-                }
+                }))
             }
             ArtifactRequest::Create(content) => {
                 let number = state
                     .last_number
                     .checked_add(1)
                     .ok_or(ArtifactError::Invalid("number overflow"))?;
-                ArtifactOutcome::Saved(Box::new(Artifact {
+                ArtifactOutcomeCase::Saved(Box::new(Artifact {
                     media: Vec::new(),
                     id: cmd.new_id.clone(),
                     number,
@@ -272,7 +342,7 @@ impl Decider for ArtifactCommand {
                     updated_by: cmd.actor.clone(),
                     created_at_ms: cmd.now_ms,
                     updated_at_ms: cmd.now_ms,
-                    content: content.clone(),
+                    content: content.clone().into(),
                 }))
             }
             ArtifactRequest::Update { number, expected, .. } | ArtifactRequest::Delete { number, expected } => {
@@ -289,26 +359,27 @@ impl Decider for ArtifactCommand {
                         return Err(ArtifactError::Invalid("empty patch"));
                     }
                     let mut next = current.clone();
+                    let content = next.content.get_or_insert_default();
                     if let Some(name) = &patch.name {
-                        next.content.name.clone_from(name)
+                        content.name.clone_from(name);
                     }
                     if let Some(body) = &patch.body {
-                        next.content.body.clone_from(body)
+                        content.body.clone_from(body);
                     }
                     next.revision = revision;
                     next.updated_by.clone_from(&cmd.actor);
                     next.updated_at_ms = cmd.now_ms.max(current.updated_at_ms);
-                    ArtifactOutcome::Saved(Box::new(next))
+                    ArtifactOutcomeCase::Saved(Box::new(next))
                 } else {
-                    ArtifactOutcome::Deleted {
+                    ArtifactOutcomeCase::Deleted(Box::new(DeletedArtifact {
                         number: *number,
                         revision,
-                    }
+                    }))
                 }
             }
         };
         let mut uploads = Vec::new();
-        if let ArtifactOutcome::Saved(artifact) = &mut outcome {
+        if let ArtifactOutcomeCase::Saved(artifact) = &mut outcome {
             if let Some(change) = media {
                 let append_links = artifact.content.body.trim().is_empty()
                     || matches!(
@@ -320,113 +391,56 @@ impl Decider for ArtifactCommand {
                     );
                 uploads = change.apply(artifact, append_links)?;
             }
-            artifact.content.validate()?;
+            validate_content(&artifact.content)?;
         } else if media.is_some() {
             return Err(ArtifactError::Invalid("media requires an artifact edit"));
         }
-        Ok(Decision::event(ArtifactEvent {
-            uploads,
-            issue_id: cmd.issue_id.clone(),
-            actor: cmd.actor.clone(),
-            receipt: cmd.receipt.clone(),
-            outcome,
-        }))
+        Ok(Decision::event(cmd.event(uploads, outcome)))
     }
 }
 
 impl Evolve<ArtifactEvent> for Artifacts {
     type Error = ArtifactError;
+
     fn evolve(mut self, event: &ArtifactEvent) -> Result<Self, Self::Error> {
-        let (number, revision) = event.outcome.version();
-        match &event.outcome {
-            ArtifactOutcome::Saved(artifact) => {
-                self.last_number = self.last_number.max(number);
+        let outcome = event.outcome.as_option().ok_or(ArtifactError::Invalid("outcome"))?;
+        let case = outcome.outcome.as_ref().ok_or(ArtifactError::Invalid("outcome"))?;
+        let (number, revision) = outcome.version().map_err(|_| ArtifactError::Invalid("outcome"))?;
+        match case {
+            ArtifactOutcomeCase::Saved(artifact) => {
+                self.0.last_number = self.0.last_number.max(number);
                 if artifact.revision == 1
-                    && let Some(order) = &mut self.order
+                    && let Some(order) = self.order_numbers_mut()
                 {
                     order.push(number);
                 }
-                self.active.insert(number, (**artifact).clone());
+                self.upsert_active((**artifact).clone());
             }
-            ArtifactOutcome::Deleted { .. } => {
-                self.active.remove(&number);
-                if let Some(order) = &mut self.order {
+            ArtifactOutcomeCase::Deleted(_) => {
+                self.0.active.retain(|artifact| artifact.number != number);
+                if let Some(order) = self.order_numbers_mut() {
                     order.retain(|n| *n != number);
                 }
             }
-            ArtifactOutcome::Moved { before, .. } => {
-                self.order = Some(self.moved_order(number, *before)?);
+            ArtifactOutcomeCase::Moved(moved) => {
+                self.set_order(self.moved_order(number, moved.before)?);
             }
         }
-        if let Some(receipt) = &event.receipt {
-            self.applied.entry(event.actor.clone()).or_default().insert(
-                receipt.key.clone(),
-                Applied {
-                    fingerprint: receipt.fingerprint,
-                    number,
-                    revision,
-                },
-            );
+        if let Some(receipt) = event.receipt.as_option() {
+            self.record_applied(event.actor.clone(), receipt, number, revision);
         }
         Ok(self)
     }
 }
-impl trogon_decider::StateSnapshot for Artifacts {
-    type Payload = Self;
-}
-impl AsRef<Self> for Artifacts {
-    fn as_ref(&self) -> &Self {
-        self
-    }
-}
-impl trogon_decider_runtime::SnapshotType for Artifacts {
-    type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
-    fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
-        trogon_decider_runtime::SnapshotTypeName::new("board.issue_artifacts.v1")
-    }
-}
 
-impl trogon_decider_runtime::SnapshotPayloadEncode for Artifacts {
-    type Error = serde_json::Error;
-
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadDecode for Artifacts {
-    type Error = serde_json::Error;
-
-    fn decode(payload: trogon_decider_runtime::SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        serde_json::from_slice(payload.payload)
-    }
-}
-impl trogon_decider_runtime::EventIdentity for ArtifactEvent {}
-impl EventType for ArtifactEvent {
-    type Error = std::convert::Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        Ok(self.kind())
-    }
-}
-impl EventEncode for ArtifactEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-impl EventDecode for ArtifactEvent {
-    type Error = serde_json::Error;
-    fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if !matches!(
-            stored.event_type,
-            "issue.artifact_created" | "issue.artifact_updated" | "issue.artifact_deleted" | "issue.artifact_moved"
-        ) {
-            return Ok(EventDecodeOutcome::Skipped);
+impl From<v1::Upload> for Upload {
+    fn from(value: v1::Upload) -> Self {
+        Self {
+            name: value.name,
+            content: value.content,
         }
-        let event: Self = serde_json::from_slice(stored.payload)?;
-        if event.kind() != stored.event_type {
-            return Err(serde::de::Error::custom("artifact event type mismatch"));
-        }
-        Ok(EventDecodeOutcome::Decoded(event))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -276,7 +276,7 @@ async fn submitted_artifact_references_require_live_same_channel_evidence() {
             )
             .await
             .unwrap();
-        assert_eq!(created.version().0, 1);
+        assert_eq!(created.version().unwrap().0, 1);
     }
     assert!(
         store

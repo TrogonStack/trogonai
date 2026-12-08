@@ -15,6 +15,8 @@ pub use trogonai_proto::board::relationships::{RelationshipEventCase, state_v1, 
 
 pub type RelationshipEvent = v1::RelationshipEvent;
 
+pub mod legacy_json;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RelationshipAction {

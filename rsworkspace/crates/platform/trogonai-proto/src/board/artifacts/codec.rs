@@ -5,10 +5,20 @@ use trogon_decider_runtime::{
     SnapshotTypeName, StateSnapshot,
 };
 
+use super::legacy_json::LegacyArtifactEventError;
 use super::{ArtifactOutcomeCase, state_v1, v1};
 use crate::codec::{event_type, snapshot_type as proto_snapshot_type};
 
-pub type ArtifactEventPayloadError = EventPayloadError<buffa::DecodeError>;
+pub type ArtifactEventPayloadError = EventPayloadError<ArtifactEventDecodeError>;
+
+/// A stored artifact event payload could not be read in either supported encoding.
+#[derive(Debug, thiserror::Error)]
+pub enum ArtifactEventDecodeError {
+    #[error("{0}")]
+    Protobuf(#[source] buffa::DecodeError),
+    #[error("{0}")]
+    LegacyJson(#[source] LegacyArtifactEventError),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArtifactsStateSnapshotPayloadError {
@@ -18,8 +28,11 @@ pub enum ArtifactsStateSnapshotPayloadError {
 
 impl v1::ArtifactEvent {
     /// Stable public kind string used by feeds and API projections.
-    pub fn kind(&self) -> &'static str {
-        self.outcome.as_option().map_or("", v1::ArtifactOutcome::kind)
+    pub fn kind(&self) -> Result<&'static str, ArtifactEventPayloadError> {
+        self.outcome
+            .as_option()
+            .ok_or(ArtifactEventPayloadError::MissingEvent)?
+            .kind()
     }
 
     /// An outcome wrapper without a concrete transition is as empty as no wrapper at all.
@@ -32,17 +45,20 @@ impl v1::ArtifactEvent {
 
 impl v1::ArtifactOutcome {
     /// Stable public kind string for the concrete artifact transition.
-    pub fn kind(&self) -> &'static str {
-        self.outcome.as_ref().map_or("", artifact_event_kind)
+    pub fn kind(&self) -> Result<&'static str, ArtifactEventPayloadError> {
+        self.outcome
+            .as_ref()
+            .map(artifact_event_kind)
+            .ok_or(ArtifactEventPayloadError::MissingEvent)
     }
 
     /// Artifact number and revision accepted by this transition.
-    pub fn version(&self) -> (u64, u64) {
+    pub fn version(&self) -> Result<(u64, u64), ArtifactEventPayloadError> {
         match self.outcome.as_ref() {
-            Some(ArtifactOutcomeCase::Saved(artifact)) => (artifact.number, artifact.revision),
-            Some(ArtifactOutcomeCase::Deleted(deleted)) => (deleted.number, deleted.revision),
-            Some(ArtifactOutcomeCase::Moved(moved)) => (moved.number, moved.revision),
-            None => (0, 0),
+            Some(ArtifactOutcomeCase::Saved(artifact)) => Ok((artifact.number, artifact.revision)),
+            Some(ArtifactOutcomeCase::Deleted(deleted)) => Ok((deleted.number, deleted.revision)),
+            Some(ArtifactOutcomeCase::Moved(moved)) => Ok((moved.number, moved.revision)),
+            None => Err(ArtifactEventPayloadError::MissingEvent),
         }
     }
 }
@@ -62,10 +78,16 @@ impl EventDecode for v1::ArtifactEvent {
     type Error = ArtifactEventPayloadError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        if let Some(legacy) = super::legacy_json::decode_event(event.event_type, event.payload) {
+            return legacy
+                .map(EventDecodeOutcome::Decoded)
+                .map_err(|error| ArtifactEventPayloadError::Decode(ArtifactEventDecodeError::LegacyJson(error)));
+        }
         if event.event_type != event_type::<Self>() {
             return Ok(EventDecodeOutcome::Skipped);
         }
-        let decoded = Self::decode_from_slice(event.payload).map_err(ArtifactEventPayloadError::Decode)?;
+        let decoded = Self::decode_from_slice(event.payload)
+            .map_err(|error| ArtifactEventPayloadError::Decode(ArtifactEventDecodeError::Protobuf(error)))?;
         if !decoded.has_transition() {
             return Err(ArtifactEventPayloadError::MissingEvent);
         }

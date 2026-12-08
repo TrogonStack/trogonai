@@ -1,9 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use board_domain::artifact::{
-    Artifact, ArtifactCommand, ArtifactError, ArtifactEvent, ArtifactOutcome, ArtifactReceipt, ArtifactRequest,
-    Artifacts,
+    Artifact, ArtifactCommand, ArtifactError, ArtifactEvent, ArtifactOutcome, ArtifactOutcomeCase, ArtifactReceipt,
+    ArtifactRequest, Artifacts,
 };
-use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead};
 
 use crate::{Family, Store, access::Caller};
@@ -17,7 +16,7 @@ impl Store {
         number: u64,
         revision: u64,
         id: &str,
-    ) -> Result<board_domain::issue_form::Upload> {
+    ) -> Result<board_domain::artifact::v1::Upload> {
         let version = Box::pin(self.artifact_version(board, caller, issue, number, revision)).await?;
         let media = version
             .media
@@ -40,7 +39,7 @@ impl Store {
             let last = page.events.last().map(|record| record.stream_position);
             for record in page.events {
                 if let Some(event) = record.decode::<ArtifactEvent>()?.into_decoded()
-                    && event.outcome.version() == (number, media.uploaded_revision)
+                    && event.outcome.version()? == (number, media.uploaded_revision)
                     && let Some(file) = event.uploads.into_iter().find(|file| file.name == media.name)
                 {
                     Box::pin(self.get_issue_artifact(board, caller, &version.issue_id, number)).await?;
@@ -156,12 +155,14 @@ impl Store {
                 let Some(event) = record.decode::<ArtifactEvent>()?.into_decoded() else {
                     continue;
                 };
-                if let ArtifactOutcome::Saved(a) = event.outcome
-                    && a.number == number
-                    && a.revision > after
-                    && a.revision <= current.revision
-                {
-                    versions.push(*a);
+                let Some(outcome) = event.outcome.into_option() else {
+                    continue;
+                };
+                let Some(ArtifactOutcomeCase::Saved(artifact)) = outcome.outcome else {
+                    continue;
+                };
+                if artifact.number == number && artifact.revision > after && artifact.revision <= current.revision {
+                    versions.push(*artifact);
                     if versions.len() == limit {
                         break;
                     }
@@ -218,7 +219,7 @@ impl Store {
                 );
                 Some(ArtifactReceipt {
                     key: key.into(),
-                    fingerprint: Sha256::digest(serde_json::to_vec(&request)?).into(),
+                    fingerprint: request_fingerprint(&request)?,
                 })
             }
             None => None,
@@ -243,7 +244,15 @@ impl Store {
             .execute()
             .await;
         let (number, revision) = match result {
-            Ok(result) => return Ok(result.events.first().outcome.clone()),
+            Ok(result) => {
+                return result
+                    .events
+                    .first()
+                    .outcome
+                    .as_option()
+                    .cloned()
+                    .context("artifact event is missing its outcome");
+            }
             Err(error) => {
                 let error = anyhow::Error::new(error);
                 match error.chain().find_map(|cause| cause.downcast_ref::<ArtifactError>()) {
@@ -277,11 +286,14 @@ impl Store {
                     .decode::<ArtifactEvent>()?
                     .into_decoded()
                     .context("unexpected artifact event")?;
-                if event.outcome.version() == (number, revision)
+                if event.outcome.version()? == (number, revision)
                     && event.actor == command.actor
-                    && event.receipt.as_ref().is_some_and(|r| Some(r.key.as_str()) == key)
+                    && event.receipt.as_option().is_some_and(|r| Some(r.key.as_str()) == key)
                 {
-                    return Ok(event.outcome);
+                    return event
+                        .outcome
+                        .into_option()
+                        .context("artifact event is missing its outcome");
                 }
             }
             ensure!(Some(last) != page.current_position, "artifact receipt event is missing");
@@ -289,3 +301,11 @@ impl Store {
         }
     }
 }
+
+/// Fingerprint stored in an artifact receipt so a retried request can be recognized.
+fn request_fingerprint(request: &ArtifactRequest) -> Result<[u8; 32]> {
+    Ok(board_domain::artifact::legacy_json::request_fingerprint(request)?)
+}
+
+#[cfg(test)]
+mod tests;

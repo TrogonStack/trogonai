@@ -27,5 +27,6 @@ subtle = { workspace = true }
 url = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+trogon-decider = { workspace = true, features = ["test-support"] }
 trogon-decider-nats = { workspace = true }
 trogon-scheduler = { workspace = true }
