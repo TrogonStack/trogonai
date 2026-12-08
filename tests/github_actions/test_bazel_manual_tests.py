@@ -27,6 +27,8 @@ if '--test' in sys.argv:
         print('test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out')
     else:
         print('test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out')
+else:
+    print('test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out')
 '''
 
 
@@ -88,6 +90,53 @@ workspace_crate(
             self.assertEqual(
                 [call[call.index('--test') + 1] for call in calls],
                 ['plain', 'nested', 'nested_live_stack'],
+            )
+
+    def test_pty_thread_limit_follows_the_existing_cargo_separator(self):
+        with tempfile.TemporaryDirectory(prefix='bazel-manual-tests-') as temporary:
+            root = Path(temporary)
+            package = root / 'rsworkspace/crates/example'
+            package.mkdir(parents=True)
+            (package / 'Cargo.toml').write_text('[package]\nname = "example"\nversion = "0.0.1"\n', encoding='utf-8')
+            (package / 'BUILD.bazel').write_text(
+                '''load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    unit_test_args = ["--skip", "terminal_session_pty_tests"],
+)
+''',
+                encoding='utf-8',
+            )
+            subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+            subprocess.run(['git', 'add', 'rsworkspace'], cwd=root, check=True)
+
+            binary = root / 'bin'
+            binary.mkdir()
+            cargo = binary / 'cargo'
+            cargo.write_text(f'#!{sys.executable}\n{FAKE_CARGO}', encoding='utf-8')
+            cargo.chmod(0o700)
+            log = root / 'cargo.jsonl'
+            environment = {
+                **os.environ,
+                'PATH': str(binary) + os.pathsep + os.defpath,
+                'CARGO_LOG': str(log),
+            }
+
+            completed = subprocess.run(
+                [sys.executable, str(TASK)],
+                cwd=root,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            calls = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+            self.assertEqual(
+                calls,
+                [['test', '-p', 'example', '--all-features', '--lib', '--', '--test-threads=1', 'terminal_session_pty_tests']],
             )
 
 

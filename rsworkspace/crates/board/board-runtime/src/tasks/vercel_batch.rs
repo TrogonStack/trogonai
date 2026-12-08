@@ -48,7 +48,10 @@ fn receipt_subject(board: &str, actor: &str, id: Option<&str>) -> Result<String>
     board_id(board)?;
     let nonce = id.is_none().then(|| Ulid::new().to_string());
     let key = Sha256::digest(serde_json::to_vec(&(actor, id, nonce))?);
-    Ok(format!("board.v1.events.{board}.task_batch.{}", hex::encode(key)))
+    Ok(format!(
+        "trogonai.board.v1.events.{board}.task_batch.{}",
+        hex::encode(key)
+    ))
 }
 
 impl Store {
@@ -146,7 +149,7 @@ impl Store {
                     path: input.channel.clone(),
                 };
                 batch.push(Append::new(
-                    format!("board.v1.events.{board}.board.{board}"),
+                    format!("trogonai.board.v1.events.{board}.board.{board}"),
                     event.kind(),
                     &event,
                 )?);
@@ -198,7 +201,7 @@ impl Store {
                 };
                 for event in ThreadState::default().decide(&command)? {
                     batch.push(Append::new(
-                        format!("board.v1.events.{board}.thread.{thread}"),
+                        format!("trogonai.board.v1.events.{board}.thread.{thread}"),
                         event.change.kind(),
                         &event,
                     )?);

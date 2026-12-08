@@ -1,0 +1,255 @@
+use std::time::{Duration, SystemTime};
+
+use trogon_decider_runtime::Evolve;
+
+use super::event::{AcceptanceRecorded, Claimed, RelayInvocationEvent, Terminal};
+use super::key::{RelayAuditEvent, RelayInvocationKey};
+use super::retention::{NONCE_RETENTION_SAFETY_MARGIN, NoncePruneRefusal, NonceRetention};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RelayPhase {
+    #[default]
+    Missing,
+    Claimed,
+    Audited,
+    SendIntent,
+    Completed,
+    NotSent,
+    OutcomeUnknown,
+}
+
+impl RelayPhase {
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::NotSent | Self::OutcomeUnknown)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TerminalOutcome {
+    Completed { result: String, response_bytes: u64 },
+    NotSent { reason: String },
+    OutcomeUnknown { reason: String },
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RelayInvocationState {
+    phase: RelayPhase,
+    key: Option<RelayInvocationKey>,
+    binding_id: Option<String>,
+    owner_fence: u64,
+    restore_epoch: u64,
+    max_acknowledged_expiry: Option<i64>,
+    acceptance: Option<AcceptanceRecorded>,
+    terminal_event_id: Option<String>,
+    terminal: Option<TerminalOutcome>,
+}
+
+impl RelayInvocationState {
+    pub const fn phase(&self) -> RelayPhase {
+        self.phase
+    }
+
+    pub const fn key(&self) -> Option<&RelayInvocationKey> {
+        self.key.as_ref()
+    }
+
+    pub fn binding_id(&self) -> Option<&str> {
+        self.binding_id.as_deref()
+    }
+
+    pub const fn owner_fence(&self) -> u64 {
+        self.owner_fence
+    }
+
+    pub const fn restore_epoch(&self) -> u64 {
+        self.restore_epoch
+    }
+
+    pub const fn max_acknowledged_expiry(&self) -> Option<i64> {
+        self.max_acknowledged_expiry
+    }
+
+    pub const fn acceptance(&self) -> Option<&AcceptanceRecorded> {
+        self.acceptance.as_ref()
+    }
+
+    pub fn acceptance_event_id(&self) -> Option<&str> {
+        self.acceptance.as_ref().map(|acceptance| acceptance.event_id.as_str())
+    }
+
+    pub fn terminal_event_id(&self) -> Option<&str> {
+        self.terminal_event_id.as_deref()
+    }
+
+    pub fn completion_event_id(&self) -> Option<&str> {
+        self.terminal_event_id()
+    }
+
+    pub const fn terminal(&self) -> Option<&TerminalOutcome> {
+        self.terminal.as_ref()
+    }
+
+    /// The instant through which the consumed nonce must stay retained.
+    pub fn retain_until(&self) -> Option<SystemTime> {
+        let expiry = u64::try_from(self.max_acknowledged_expiry?).ok()?;
+        SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_secs(expiry))?
+            .checked_add(NONCE_RETENTION_SAFETY_MARGIN)
+    }
+
+    /// Whether this receipt's consumed nonce may be pruned.
+    ///
+    /// A non-terminal receipt always has an owner in flight, so it can never
+    /// authorize pruning even if the caller's retention view is stale.
+    pub fn may_prune_nonce(&self, retention: &NonceRetention, now: SystemTime) -> Result<(), NoncePruneRefusal> {
+        if !self.phase.is_terminal() {
+            return Err(NoncePruneRefusal::OwnerInFlight);
+        }
+        retention.may_prune(now)
+    }
+
+    fn claimed(claimed: &Claimed) -> Result<Self, RelayEvolveError> {
+        Ok(Self {
+            phase: RelayPhase::Claimed,
+            key: Some(
+                RelayInvocationKey::new(
+                    claimed.tenant.clone(),
+                    claimed.grant_project.clone(),
+                    claimed.grant.clone(),
+                    claimed.invocation.clone(),
+                )
+                .map_err(|_| RelayEvolveError::InvalidClaim)?,
+            ),
+            binding_id: Some(claimed.binding_id.clone()),
+            owner_fence: claimed.owner_fence,
+            restore_epoch: claimed.restore_epoch,
+            max_acknowledged_expiry: claimed.max_acknowledged_expiry,
+            acceptance: None,
+            terminal_event_id: None,
+            terminal: None,
+        })
+    }
+
+    fn require_current_owner(&self, owner_fence: u64, restore_epoch: u64) -> Result<(), RelayEvolveError> {
+        if self.restore_epoch != restore_epoch {
+            return Err(RelayEvolveError::RestoreEpochMismatch);
+        }
+        if self.owner_fence != owner_fence {
+            return Err(RelayEvolveError::OwnerFenceMismatch);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum RelayEvolveError {
+    #[error("stored claim is invalid")]
+    InvalidClaim,
+    #[error("journal has no claim")]
+    MissingClaim,
+    #[error("journal already has a claim")]
+    AlreadyClaimed,
+    #[error("event is not valid in the current phase")]
+    InvalidTransition,
+    #[error("event names a different invocation")]
+    ScopeMismatch,
+    #[error("event has an unstable audit identity")]
+    InvalidEventIdentity,
+    #[error("owner fence does not match")]
+    OwnerFenceMismatch,
+    #[error("restore epoch does not match")]
+    RestoreEpochMismatch,
+}
+
+impl Evolve<RelayInvocationEvent> for RelayInvocationState {
+    type Error = RelayEvolveError;
+
+    fn evolve(self, event: &RelayInvocationEvent) -> Result<Self, Self::Error> {
+        match event {
+            RelayInvocationEvent::Claimed(claimed) => {
+                if self.phase != RelayPhase::Missing {
+                    return Err(RelayEvolveError::AlreadyClaimed);
+                }
+                Self::claimed(claimed)
+            }
+            RelayInvocationEvent::AcceptanceRecorded(acceptance) => {
+                if self.phase != RelayPhase::Claimed {
+                    return Err(RelayEvolveError::InvalidTransition);
+                }
+                self.require_current_owner(acceptance.owner_fence, acceptance.restore_epoch)?;
+                let key = self.key.as_ref().ok_or(RelayEvolveError::MissingClaim)?;
+                if key.invocation() != acceptance.invocation_id {
+                    return Err(RelayEvolveError::ScopeMismatch);
+                }
+                if acceptance.event_id != key.audit_event_id(RelayAuditEvent::Acceptance) {
+                    return Err(RelayEvolveError::InvalidEventIdentity);
+                }
+                Ok(Self {
+                    phase: RelayPhase::Audited,
+                    acceptance: Some(acceptance.clone()),
+                    ..self
+                })
+            }
+            RelayInvocationEvent::SendIntent(intent) => {
+                if self.phase != RelayPhase::Audited {
+                    return Err(RelayEvolveError::InvalidTransition);
+                }
+                self.require_current_owner(intent.owner_fence, intent.restore_epoch)?;
+                Ok(Self {
+                    phase: RelayPhase::SendIntent,
+                    ..self
+                })
+            }
+            RelayInvocationEvent::OwnerFenced(fenced) => {
+                if !matches!(
+                    self.phase,
+                    RelayPhase::Claimed | RelayPhase::Audited | RelayPhase::SendIntent
+                ) {
+                    return Err(RelayEvolveError::InvalidTransition);
+                }
+                if self.restore_epoch != fenced.restore_epoch {
+                    return Err(RelayEvolveError::RestoreEpochMismatch);
+                }
+                if fenced.owner_fence <= self.owner_fence {
+                    return Err(RelayEvolveError::OwnerFenceMismatch);
+                }
+                Ok(Self {
+                    owner_fence: fenced.owner_fence,
+                    ..self
+                })
+            }
+            RelayInvocationEvent::Terminal(terminal) => {
+                self.require_current_owner(terminal.owner_fence(), terminal.restore_epoch())?;
+                let key = self.key.as_ref().ok_or(RelayEvolveError::MissingClaim)?;
+                if terminal.event_id() != key.audit_event_id(RelayAuditEvent::Completion) {
+                    return Err(RelayEvolveError::InvalidEventIdentity);
+                }
+                let phase = match (&self.phase, terminal) {
+                    (RelayPhase::Claimed | RelayPhase::Audited, Terminal::NotSent { .. }) => RelayPhase::NotSent,
+                    (RelayPhase::SendIntent, Terminal::Completed { .. }) => RelayPhase::Completed,
+                    (RelayPhase::SendIntent, Terminal::OutcomeUnknown { .. }) => RelayPhase::OutcomeUnknown,
+                    _ => return Err(RelayEvolveError::InvalidTransition),
+                };
+                let terminal_event_id = terminal.event_id().to_owned();
+                let terminal = match terminal {
+                    Terminal::Completed {
+                        result, response_bytes, ..
+                    } => TerminalOutcome::Completed {
+                        result: result.clone(),
+                        response_bytes: *response_bytes,
+                    },
+                    Terminal::NotSent { reason, .. } => TerminalOutcome::NotSent { reason: reason.clone() },
+                    Terminal::OutcomeUnknown { reason, .. } => {
+                        TerminalOutcome::OutcomeUnknown { reason: reason.clone() }
+                    }
+                };
+                Ok(Self {
+                    phase,
+                    terminal_event_id: Some(terminal_event_id),
+                    terminal: Some(terminal),
+                    ..self
+                })
+            }
+        }
+    }
+}

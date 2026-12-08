@@ -44,7 +44,27 @@ model differences in scattered places: name-keyed tables, a hard-coded model
 id that gets a `user_agent`, per-server wire settings, an image-limit table
 matched on substrings, and an unused `ModelPromptOverlay` slot.
 
+Separately, the host now serves the guest its agent definition through
+`definitions.wit`: the system prompt sections and `turn-guidance`, one named
+part at a time, read once at startup. A definition is per agent and the same
+for every model; the guest never sees which model it runs on.
+
+The platform already tunes per agent. Under
+[ADR#0062](./0062-runtime-owned-settings-and-platform-declarations.md) and
+[ADR#0025](./0025-agent-definition-data-ownership.md), an Agent revision pins
+its model selection and its runtime settings, instructions included, so a
+platform agent's prompt is already specific to one model. Under
+[ADR#0072](./0072-agents-improve-through-recorded-candidates.md), changes to
+its learned-layer settings arrive as recorded candidates, scored blind and
+promoted only through a proposal. What neither covers is the layer under
+every agent: the harness's shipped definition and the wire, tool and limit
+behaviour it applies per model, which also serve standalone use with no
+Agent revision.
+
 ## Decision
+
+This decision covers the harness's shipped defaults. Tuning a particular
+Agent stays with [ADR#0072](./0072-agents-improve-through-recorded-candidates.md).
 
 1. **Guidance is model-neutral by default.** A change to what the model sees
    (system prompt, per-turn notes, tool descriptions, send-backs) goes into
@@ -62,18 +82,28 @@ matched on substrings, and an unused `ModelPromptOverlay` slot.
    message shape, tool choice, reasoning field, extra body fields), limits
    (context, compaction, images, output truncation), reasoning and sampling
    settings, tool provisioning (for example the edit-tool format a model was
-   trained on), and measured prompt additions with their placement.
-   Profiles inherit (model, family, default) and are layered: built-in
-   defaults, live catalog metadata, built-in family profiles, user settings,
-   per-route overrides. Unknown models get the default profile.
-4. **Code stays in fixed places.** Wire quirks live in the protocol adapter
+   trained on). Profiles inherit (model, family, default) and are layered:
+   built-in defaults, live catalog metadata, built-in family profiles, user
+   settings, per-route overrides. Unknown models get the default profile.
+4. **Prompt differences are agent definition parts, resolved per model by
+   the host.** The agent definition (`definitions.wit`) already carries every
+   prompt part the guest runs under, by name, including `turn-guidance`. A
+   measured per-model prompt difference is an override of named parts for a
+   model family, resolved by the host when it serves the definition (for
+   example `models/<family>/<part>.md` over `<part>.md`). Moving guidance
+   between the system prompt and the turn is an override of which part holds
+   the text. The guest stays unaware of models, and the host serves the
+   definition again when the session's model changes. The unused
+   `ModelPromptOverlay` slot is removed rather than built.
+5. **Code stays in fixed places.** Wire quirks live in the protocol adapter
    for each wire API, switched on by profile flags; no code outside them
    matches on a model name. Tool-call repair is model-neutral. The existing
    WIT `stream-provider` world remains the plugin point for wire-level
    differences; per-model behaviour is not delivered as plugin code.
-5. **The resolved profile is observable.** The profile id and version a turn
-   ran under are recorded with the turn's telemetry, so a behaviour
-   difference can be traced to its profile.
+6. **The resolved profile is observable.** The profile id and version a turn
+   ran under are recorded with the turn's telemetry, next to the agent
+   definition digest, so a behaviour difference can be traced to its profile
+   or its definition.
 
 ## Consequences
 
@@ -87,12 +117,25 @@ matched on substrings, and an unused `ModelPromptOverlay` slot.
   needs adapter code.
 - Profiles add a configuration surface that needs snapshot tests of the
   resolved prompt and tool set per built-in profile.
+- Per-agent tuning on the platform needs nothing new: a candidate over the
+  agent's learned-layer settings is already measured blind before promotion.
+  Profile settings a platform operator should tune per agent are exposed as
+  runtime settings paths, so [ADR#0072](./0072-agents-improve-through-recorded-candidates.md) candidates can reach them; model
+  selection itself stays outside candidates.
+- Agent definitions stay one per agent, with per-model overrides as an
+  optional layer, so an operator who replaces the definition keeps control
+  of every model's prompt. Serving the definition again on a model switch
+  changes the stable prompt prefix and loses that session's prompt cache.
 
 ## References
 
 - [Model profiles research corpus](../research/model-profiles/index.md)
 - [Test-integrity results on a stronger model](../../experiments/harness-benchmarks/test-integrity/README.md#results-on-a-stronger-model)
 - [Skill-triggering results on a stronger model](../../experiments/harness-benchmarks/skill-triggering/README.md#a-stronger-hosted-model)
+- [Agent definitions (`definitions.wit`)](../../rsworkspace/wit/README.md#how-you-change-the-agent-definition)
 - [ADR#0032: Model Route and Credential Binding](./0032-model-route-and-credential-binding.md)
+- [ADR#0025: Agent Definition Data Ownership](./0025-agent-definition-data-ownership.md)
+- [ADR#0062: Runtime-Owned Settings and Platform Declarations](./0062-runtime-owned-settings-and-platform-declarations.md)
+- [ADR#0072: Agents Improve by Running Recorded Candidates, Scored Blind, and Promoted Only Through Proposals](./0072-agents-improve-through-recorded-candidates.md)
 - [ADR#0043: Agent Instructions Ownership and Shape](./0043-agent-instructions-ownership-and-shape.md)
 - [ADR#0065: Generation Settings, Usage, and Citations Grow to the Provider-Neutral Superset of Anthropic, OpenAI, and Gemini](./0065-generation-settings-usage-and-citations-provider-superset.md)

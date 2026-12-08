@@ -167,7 +167,7 @@ impl Store {
             if self
                 .append_board_event_at(
                     head,
-                    format!("board.v1.events.{board}.issue_relationships.relationships"),
+                    format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
                     event.kind(),
                     &caller.actor(),
                     serde_json::to_vec(&event)?,

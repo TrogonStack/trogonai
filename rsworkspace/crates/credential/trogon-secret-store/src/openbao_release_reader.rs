@@ -49,7 +49,7 @@ impl OpenBaoReleaseReader {
         child_tokens: OpenBaoChildTokens,
         clock: OpenBaoClock,
     ) -> Result<Self, OpenBaoLoginError> {
-        let store = OpenBaoSecretStore::login(address, transport, mount, approle, clock).await?;
+        let store = OpenBaoSecretStore::login_with_clock(address, transport, mount, approle, clock).await?;
         Ok(Self { store, child_tokens })
     }
 

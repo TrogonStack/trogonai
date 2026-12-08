@@ -22,6 +22,8 @@ pub const DEFAULT_JWT_SVID_LEEWAY: Duration = Duration::from_secs(30);
 pub const MAX_JWT_SVID_LEEWAY: Duration = Duration::from_secs(60);
 pub const MAX_JWT_SVID_BYTES: usize = 16 * 1024;
 pub const MAX_JWT_AUDIENCE_BYTES: usize = 2048;
+/// The schemes the WHATWG URL standard parses with its own host rules.
+pub const SPECIAL_URL_SCHEMES: [&str; 5] = ["http", "https", "ws", "wss", "ftp"];
 pub const JWT_SVID_USE: &str = "jwt-svid";
 pub const MAX_JWKS_BYTES: usize = 256 * 1024;
 pub const MAX_JWT_AUTHORITIES: usize = 16;

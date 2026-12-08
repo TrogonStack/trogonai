@@ -622,6 +622,17 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
     // Before opening: opening can already close an interrupted turn, and that
     // close fires `PostTurnEnd`, which must have a start to pair with.
     crate::lifecycle::dispatch_turn_start_checkpoint(&seams.lifecycle, turn.job.turn_id).await;
+    let prepared = crate::lifecycle::dispatch_prepare_request_checkpoint(
+        &seams.lifecycle,
+        turn.job.turn_id,
+        turn.job.route.model.as_str(),
+        turn.config,
+    )
+    .await;
+    let turn = match &prepared {
+        Some(config) => TurnRun { config, ..turn },
+        None => turn,
+    };
     let telemetry = seams.accounting.telemetry;
     if let Some(telemetry) = telemetry {
         telemetry.started(turn.config.preamble.definition);

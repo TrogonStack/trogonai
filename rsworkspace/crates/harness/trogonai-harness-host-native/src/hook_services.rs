@@ -17,7 +17,8 @@
 //! session start and session end. None of them can change what the agent
 //! does, so a component that fails, is slow, or never compiled costs at most
 //! its deadline and is never the turn's problem. Tool guards and stop
-//! handlers are not hosted here.
+//! handlers, and request preparers, which change what a turn does, are not
+//! hosted here.
 
 #![allow(
     refining_impl_trait_reachable,

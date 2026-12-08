@@ -50,7 +50,7 @@ impl Store {
         }
         let actor = caller.actor();
         let digest: [u8; 32] = Sha256::digest(serde_json::to_vec(&outputs)?).into();
-        let subject = format!("board.v1.events.{board}.task_outputs.{task_id}-{epoch}");
+        let subject = format!("trogonai.board.v1.events.{board}.task_outputs.{task_id}-{epoch}");
         for _ in 0..10 {
             let head = self.stream.get_info().await?.state.last_sequence;
             let book = self.issue_book(board).await?;
@@ -114,8 +114,8 @@ impl Store {
                 .await?;
             let issue_home = self.issue_storage_home(board, &issue.id).await?;
             let task_home = self.issue_storage_home(board, task_id).await?;
-            let artifact_subject = format!("board.v1.events.{issue_home}.artifacts.{stream_id}");
-            let thread_subject = format!("board.v1.events.{task_home}.thread.{task_id}");
+            let artifact_subject = format!("trogonai.board.v1.events.{issue_home}.artifacts.{stream_id}");
+            let thread_subject = format!("trogonai.board.v1.events.{task_home}.thread.{task_id}");
             let mut batch = Vec::new();
             let mut numbers = Vec::new();
             for output in &outputs {

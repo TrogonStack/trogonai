@@ -21,6 +21,10 @@ trogon-sandbox-daytona-worker:
   serviceImage:
     tag: ci
     digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+trogon-sandbox-docker-sandboxes-worker:
+  serviceImage:
+    tag: ci
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 trogon-sandbox-docker-worker:
   serviceImage:
     tag: ci

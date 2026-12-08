@@ -115,6 +115,8 @@ separately; an absent provider lifetime is never replaced with a made-up expiry.
 - [Secret management](./secret-management.md)
 - [Provider credential custody](./provider-credential-custody.md)
 - [Workload identity](../reference/workload-identity.md)
+- [AWS IAM Credential Broker adoption research](../research/credential-platform/aws-iam-credential-broker-gaps.md)
+- [TrogonAI Credential Broker contract](../reference/credential-broker.md)
 
 
 ## Security and integration references

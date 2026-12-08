@@ -49,7 +49,7 @@ pub(crate) async fn thread_candidates(store: &Store, board: &str, attachment: &s
         replay_all: false,
     };
     Projector::new(store.stream().clone(), "board-attachment-refs", checkpoint)
-        .with_filter_subject(format!("board.v1.events.{board}.thread.*"))
+        .with_filter_subject(format!("trogonai.board.v1.events.{board}.thread.*"))
         .catch_up(Apply { bucket: refs, board })
         .await?;
     Ok(rows(refs, &format!("{board}.{attachment}"), usize::MAX)

@@ -8042,9 +8042,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"
@@ -9768,9 +9768,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap 2.14.0",
@@ -11868,6 +11868,100 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-connection-audit"
+version = "0.1.0"
+dependencies = [
+ "async-nats",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "hex",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-decider-nats",
+ "trogon-decider-runtime",
+ "trogon-nats",
+ "trogonai-proto",
+]
+
+[[package]]
+name = "trogon-connector-control"
+version = "0.1.0"
+dependencies = [
+ "async-nats",
+ "async-trait",
+ "base64 0.23.1",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "ed25519-dalek 2.2.0",
+ "futures",
+ "getrandom 0.4.3",
+ "grpc-nats-micro",
+ "hex",
+ "hmac 0.13.0",
+ "nkeys",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-runtime",
+ "trogon-identity-types",
+ "trogon-nats",
+ "trogon-proto-preflight",
+ "trogonai-proto",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "trogon-connector-relay"
+version = "0.1.0"
+dependencies = [
+ "async-nats",
+ "axum",
+ "base64 0.23.1",
+ "buffa",
+ "buffa-types",
+ "ed25519-dalek 2.2.0",
+ "futures",
+ "grpc-nats-micro",
+ "hex",
+ "nkeys",
+ "rcgen",
+ "reqwest 0.12.28",
+ "rustls",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "trogon-aauth-verify",
+ "trogon-connection-audit",
+ "trogon-connector-control",
+ "trogon-credential-domain",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-runtime",
+ "trogon-nats",
+ "trogon-proto-preflight",
+ "trogon-secrets-service",
+ "trogon-std",
+ "trogonai-proto",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "trogon-credential-aggregate"
 version = "0.1.0"
 dependencies = [
@@ -12212,6 +12306,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-identity-probe-executor"
+version = "0.1.0"
+dependencies = [
+ "async-nats",
+ "base64 0.23.1",
+ "buffa",
+ "buffa-types",
+ "futures",
+ "grpc-nats-micro",
+ "nkeys",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-connector-control",
+ "trogon-nats",
+ "trogon-std",
+ "trogonai-proto",
+ "zeroize",
+]
+
+[[package]]
 name = "trogon-identity-types"
 version = "0.1.0"
 dependencies = [
@@ -12242,12 +12360,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-key-custody"
+version = "0.1.0"
+dependencies = [
+ "async-nats",
+ "base64 0.23.1",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "getrandom 0.4.3",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-decider",
+ "trogon-decider-nats",
+ "trogon-decider-runtime",
+ "trogon-key-management",
+ "trogon-key-management-openbao",
+ "trogon-nats",
+ "trogonai-proto",
+ "wiremock",
+ "zeroize",
+]
+
+[[package]]
 name = "trogon-key-management"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "trogon-key-management-openbao"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-key-management",
+ "wiremock",
  "zeroize",
 ]
 
@@ -12655,6 +12817,7 @@ dependencies = [
  "trogon-sandbox-celesto-worker",
  "trogon-sandbox-contract",
  "trogon-sandbox-daytona-worker",
+ "trogon-sandbox-docker-sandboxes-worker",
  "trogon-sandbox-docker-worker",
  "trogon-sandbox-e2b-worker",
  "trogon-sandbox-firecracker-worker",
@@ -12989,6 +13152,35 @@ dependencies = [
  "trogon-sandbox-client",
  "trogon-sandbox-contract",
  "trogon-sandbox-protocol",
+]
+
+[[package]]
+name = "trogon-sandbox-docker-sandboxes-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "base64 0.23.1",
+ "bytes",
+ "clap",
+ "futures",
+ "hex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "trogon-nats",
+ "trogon-sandbox-contract",
+ "trogon-sandbox-observability",
+ "trogon-sandbox-protocol",
+ "trogon-std",
+ "wiremock",
+ "zeroize",
 ]
 
 [[package]]
@@ -14236,7 +14428,10 @@ name = "trogon-secrets-service"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "async-trait",
+ "aws-lc-rs",
  "axum",
+ "base64 0.23.1",
  "buffa",
  "buffa-types",
  "bytes",
@@ -14244,8 +14439,12 @@ dependencies = [
  "futures",
  "grpc-nats-micro",
  "nkeys",
+ "prost",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "testcontainers-modules",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -14254,18 +14453,26 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trogon-audit",
+ "trogon-connection-audit",
+ "trogon-connector-control",
  "trogon-credential-aggregate",
  "trogon-credential-domain",
+ "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
  "trogon-identity-types",
+ "trogon-key-custody",
+ "trogon-key-management",
+ "trogon-key-management-openbao",
  "trogon-nats",
+ "trogon-proto-preflight",
  "trogon-secret-store",
  "trogon-service-config",
  "trogon-std",
  "trogonai-proto",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -14457,6 +14664,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trogon-std",
+ "url",
  "x509-parser",
  "zeroize",
 ]

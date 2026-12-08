@@ -201,7 +201,7 @@ impl Store {
             if self
                 .append_board_event_at(
                     head,
-                    format!("board.v1.events.{board}.issue.issues"),
+                    format!("trogonai.board.v1.events.{board}.issue.issues"),
                     event.kind(),
                     &event.actor,
                     event.encode()?,
@@ -331,7 +331,7 @@ impl Store {
             if self
                 .append_board_event_at(
                     head,
-                    format!("board.v1.events.{board}.issue.issues"),
+                    format!("trogonai.board.v1.events.{board}.issue.issues"),
                     event.kind(),
                     &event.actor,
                     event.encode()?,

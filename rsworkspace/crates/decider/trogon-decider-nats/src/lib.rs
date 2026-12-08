@@ -8,6 +8,7 @@
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+mod protected_history;
 mod store;
 
 /// Crate-wide constants.
@@ -27,6 +28,7 @@ pub use constants::{TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE};
 pub use projector::{
     CatchUpError, CatchUpOutcome, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
 };
+pub use protected_history::{ProtectedHistoryError, require_protected_history};
 pub use provision::{
     DuplicateWindow, DuplicateWindowExceedsMaxAgeError, EnsureBucketError, EnsureStreamError,
     InvalidDuplicateWindowError, KvConfigMismatchError, StreamConfigMismatchError, apply_duplicate_window,

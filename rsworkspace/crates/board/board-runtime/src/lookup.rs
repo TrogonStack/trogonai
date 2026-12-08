@@ -86,7 +86,7 @@ impl Lookups {
         for (encoded, seq) in rows(&self.buckets.channels, &format!("v2.{board}"), candidates).await? {
             let record = self.store.stream().get_raw_message(seq).await?;
             ensure!(
-                record.subject.as_str() == format!("board.v1.events.{board}.board.{board}"),
+                record.subject.as_str() == format!("trogonai.board.v1.events.{board}.board.{board}"),
                 "channel index points outside this board"
             );
             let kind = record

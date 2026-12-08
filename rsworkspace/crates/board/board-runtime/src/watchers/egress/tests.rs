@@ -4,7 +4,7 @@ fn outbound_subjects_stay_in_the_configured_application_namespace() {
     let policy = Egress::new(["board", "app.notifications"], []).unwrap();
     assert!(policy.permits_subject("app.notifications.ready"));
     assert!(!policy.permits_subject("app.notifications2"));
-    assert!(!policy.permits_subject("board.v1.events.other.thread.id"));
+    assert!(!policy.permits_subject("trogonai.board.v1.events.other.thread.id"));
     assert!(!policy.permits_subject("$SYS.REQ"));
 }
 #[test]

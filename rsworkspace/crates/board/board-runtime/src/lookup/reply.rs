@@ -173,7 +173,8 @@ impl Lookups {
                         .await?;
                         continue;
                     }
-                    let subject = StreamSubject::new(format!("board.v1.events.{home}.thread.{}", cmd.thread_id))?;
+                    let subject =
+                        StreamSubject::new(format!("trogonai.board.v1.events.{home}.thread.{}", cmd.thread_id))?;
                     let expected = subject_current_position(store.stream(), &subject)
                         .await?
                         .context("thread does not exist")?;
@@ -226,7 +227,7 @@ async fn finish(
         Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::MessageExists)) => Err(error),
         Err(error) => {
             let (home, _) = key.split_once('.').context("invalid message claim key")?;
-            let subject = StreamSubject::new(format!("board.v1.events.{home}.thread.{}", cmd.thread_id))?;
+            let subject = StreamSubject::new(format!("trogonai.board.v1.events.{home}.thread.{}", cmd.thread_id))?;
             let actual = subject_current_position(store.stream(), &subject).await?;
             if actual == Some(expected) {
                 return Err(error);
@@ -306,7 +307,7 @@ async fn append_reply(
     for _ in 0..10 {
         let head = store.stream().get_info().await?.state.last_sequence;
         let home = store.issue_storage_home(board, &cmd.thread_id).await?;
-        let subject = StreamSubject::new(format!("board.v1.events.{home}.thread.{}", cmd.thread_id))?;
+        let subject = StreamSubject::new(format!("trogonai.board.v1.events.{home}.thread.{}", cmd.thread_id))?;
         ensure!(
             subject_current_position(store.stream(), &subject).await? == Some(expected),
             ThreadError::ReplyConflict
@@ -340,7 +341,7 @@ async fn append_reply(
         if let Some(seq) = store
             .publish_event_at(
                 head,
-                format!("board.v1.events.{home}.thread.{}", cmd.thread_id),
+                format!("trogonai.board.v1.events.{home}.thread.{}", cmd.thread_id),
                 message,
             )
             .await?

@@ -132,7 +132,7 @@ async fn legacy_journal_reconstructs_the_previous_revision_after_restart() -> an
             trogon_std::NowV7::now_v7(&trogon_std::UuidV7Generator).to_string(),
         );
         js.publish_with_headers(
-            format!("board.v1.events.{BOARD}.issue.issues"),
+            format!("trogonai.board.v1.events.{BOARD}.issue.issues"),
             headers,
             serde_json::to_vec(&old)?.into(),
         )

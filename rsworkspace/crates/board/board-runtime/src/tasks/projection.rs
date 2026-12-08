@@ -184,7 +184,7 @@ impl TaskQueue<'_> {
     async fn consume(&self, board: &str, high: u64, react: bool) -> Result<()> {
         let group = if react { "reactor" } else { "projector" };
         let checkpoint = format!("v2.{group}.{board}");
-        let subject = "board.v1.events.*.thread.*";
+        let subject = "trogonai.board.v1.events.*.thread.*";
         loop {
             let (rev, old) = load::<u64>(&self.needs, &checkpoint).await?;
             let at = old.unwrap_or(0);
@@ -204,7 +204,7 @@ impl TaskQueue<'_> {
                     let (home, id) = raw
                         .subject
                         .as_str()
-                        .strip_prefix("board.v1.events.")
+                        .strip_prefix("trogonai.board.v1.events.")
                         .and_then(|s| s.split_once(".thread."))
                         .context("wrong task subject")?;
                     thread_id(id)?;

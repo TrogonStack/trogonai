@@ -39,7 +39,7 @@ genrule(
 genrule(
     name = "board_descriptor_set",
     srcs = [
-        "board/v1/board.proto",
+        "trogonai/board/v1/board.proto",
         ":buf.lock",
         ":buf.yaml",
         ":buf_cache",
@@ -48,7 +48,7 @@ genrule(
     cmd = "work=$$(mktemp -d) && trap 'rm -rf \"$$work\"' EXIT && " +
           "TEST_TMPDIR=$$work $(execpath buf_test.sh) $(execpath //.config/bazel:buf) " +
           "$(execpath :buf_cache) board-descriptor $$PWD/$@ -- " +
-          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpath board/v1/board.proto)",
+          "$(execpath :buf.lock) $(execpath :buf.yaml) $(execpath trogonai/board/v1/board.proto)",
     tools = [
         "buf_test.sh",
         "//.config/bazel:buf",

@@ -49,7 +49,7 @@ impl<'a> Reference<'a> {
         Ok(Self { name, version })
     }
     fn subject(&self) -> Result<StreamSubject> {
-        Ok(StreamSubject::new(format!("board.v1.schemas.{}", self.name))?)
+        Ok(StreamSubject::new(format!("trogonai.board.v1.schemas.{}", self.name))?)
     }
 }
 
@@ -65,7 +65,7 @@ impl Schemas {
             &js,
             jetstream::stream::Config {
                 name: "BOARD_SCHEMAS".into(),
-                subjects: vec!["board.v1.schemas.*".into()],
+                subjects: vec!["trogonai.board.v1.schemas.*".into()],
                 ..Default::default()
             },
         )

@@ -11,7 +11,7 @@ use trogonai_harness_text::{serialized_equal, values_equal};
 use trogonai_harness_types::ModelFailureDiagnostic;
 use trogonai_harness_types::completion::ProviderFailureCause;
 
-use crate::responses_stream::{StreamFailureKind, named_failure_kind};
+use crate::stream_failure::{StreamFailureKind, named_failure_kind};
 use trogonai_harness_types::{
     FinishReason, GenerationId, ProviderCompletion, ProviderReplay, ProviderUsage, ToolCall, ToolCallId, ToolName,
 };

@@ -22,7 +22,7 @@ impl Store {
         channel: &ChannelPath,
     ) -> Result<board_domain::board::AccessDecision> {
         crate::board_id(board)?;
-        let subject = StreamSubject::new(format!("board.v1.events.{board}.board.{board}"))?;
+        let subject = StreamSubject::new(format!("trogonai.board.v1.events.{board}.board.{board}"))?;
         let position = subject_current_position(self.stream(), &subject)
             .await?
             .map(|p| p.as_u64())

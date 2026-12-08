@@ -1,5 +1,5 @@
 use anyhow::Result;
-use board_client::{BoardClient, board::v1::*};
+use board_client::{BoardClient, trogonai::board::v1::*};
 use clap::Subcommand;
 use serde_json::Value;
 

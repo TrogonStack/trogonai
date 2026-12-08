@@ -3,7 +3,9 @@
 
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeSet;
 use std::error::Error;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,6 +14,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use trogon_sandbox_contract::{GetSandboxDomainResponse, LeaseError, LeaseId, LeaseRequest};
 use trogon_sandbox_protocol::Provider;
+use trogon_sandbox_subprocess_worker::bridge_io::Connector;
+use trogon_sandbox_subprocess_worker::namespace_bridge::NamespaceConnector;
 use trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry;
 use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
 
@@ -23,24 +27,54 @@ const LEASE_PORT: u16 = 18080;
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Answers `pong:<request>` to whatever a client sends before it half-closes.
+///
+/// The worker's probes are abandoned and reset freely on a loaded host, so a connection that dies must cost the
+/// server only that connection: one connection per thread, and no socket error ends the process, because the
+/// server is the lease's only process and its exit takes the lease's network namespace with it.
+///
+/// Everything the server learns about its own start goes to `/workspace/server.log`, which the test prints when
+/// the server never answers: a forward that resets for the whole wait only says nothing listens behind it, and
+/// this says whether the server ran, where, and how it ended.
 const SERVER: &str = r#"#!/bin/sh
+echo "sourced: pid=$$ path=$PATH python=$(command -v python3) netns=$(readlink /proc/self/ns/net)" >> /workspace/server.log 2>&1
 exec python3 -c '
 import socket
+import sys
+import threading
+
+log = open("/workspace/server.log", "a", buffering=1)
+sys.stderr = log
+
+def serve(c):
+    try:
+        data = b""
+        while True:
+            chunk = c.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        c.sendall(b"pong:" + data)
+    except OSError:
+        pass
+    finally:
+        c.close()
+
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 18080))
 s.listen(8)
-while True:
-    c, _ = s.accept()
-    data = b""
+log.write("listening on 127.0.0.1:18080\n")
+try:
     while True:
-        chunk = c.recv(4096)
-        if not chunk:
-            break
-        data += chunk
-    c.sendall(b"pong:" + data)
-    c.close()
-'
+        try:
+            c, _ = s.accept()
+        except OSError as e:
+            log.write("accept failed: %r\n" % (e,))
+            continue
+        threading.Thread(target=serve, args=(c,), daemon=True).start()
+finally:
+    log.write("server loop ended\n")
+' >> /workspace/server.log 2>&1
 "#;
 
 fn tools_available() -> Result<bool, Box<dyn Error>> {
@@ -100,6 +134,11 @@ fn lease_request(agent: &Path, workspace: &Path) -> Result<LeaseRequest, serde_j
     }))
 }
 
+fn helper_binary() -> PathBuf {
+    std::fs::canonicalize(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")))
+}
+
 /// Bazel names the worker binary relative to its runfiles root, and the port
 /// bridge starts it from inside the lease's namespaces, so the path is made
 /// absolute here.
@@ -120,9 +159,7 @@ fn worker(root: &Path, agent: PathBuf, forwards: &PortForwardRegistry) -> Result
         },
     })?
     .with_port_forwards(forwards.clone())
-    .with_port_bridge_binary(std::fs::canonicalize(env!(
-        "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
-    ))?))
+    .with_port_bridge_binary(helper_binary()))
 }
 
 /// Writes the server script into a workspace directory and returns it.
@@ -133,7 +170,95 @@ fn workspace_with_server(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
     Ok(workspace)
 }
 
+fn netns_of(pid: &str) -> String {
+    std::fs::read_link(format!("/proc/{pid}/ns/net"))
+        .map_or_else(|e| format!("unreadable ({e})"), |l| l.display().to_string())
+}
+
+/// The processes under `pid` with their network namespaces, to compare with the one the server logged.
+fn process_tree(pid: u32, depth: usize, out: &mut String) {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    let _ = writeln!(
+        out,
+        "{}{pid} {} {}",
+        "  ".repeat(depth),
+        comm.trim(),
+        netns_of(&pid.to_string())
+    );
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return;
+    };
+    let children: BTreeSet<u32> = tasks
+        .flatten()
+        .flat_map(|task| {
+            let list = std::fs::read_to_string(task.path().join("children")).unwrap_or_default();
+            list.split_whitespace()
+                .filter_map(|c| c.parse::<u32>().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if depth < 8 {
+        for child in children {
+            process_tree(child, depth + 1, out);
+        }
+    }
+}
+
+/// A fresh discovery and dial of the lease's port, outside the forward: it separates a forward that holds stale
+/// state (this succeeds while the forward fails) from a bridge that cannot reach the server at all.
+async fn direct_dial(pid: u32, helper: &Path) -> String {
+    let connector = match NamespaceConnector::open_with_helper(pid, helper.to_path_buf()) {
+        Ok(connector) => connector,
+        Err(e) => return format!("namespace discovery failed: {e}"),
+    };
+    let mut stream = match connector.connect(LEASE_PORT).await {
+        Ok(stream) => stream,
+        Err(e) => return format!("bridge connect failed: {:?}: {e}", e.kind()),
+    };
+    let mut reply = Vec::new();
+    let io = async {
+        stream.write_all(b"ready").await?;
+        stream.shutdown().await?;
+        stream.read_to_end(&mut reply).await
+    };
+    match tokio::time::timeout(Duration::from_secs(10), io).await {
+        Ok(Ok(_)) => format!("bridge answered {} bytes", reply.len()),
+        Ok(Err(e)) => format!("bridge io failed: {e}"),
+        Err(_) => "bridge never answered".to_string(),
+    }
+}
+
+/// What the lease's server and its process say about themselves, for a failure that otherwise reads only
+/// "connection reset".
+async fn server_diagnostics(worker: &SubprocessWorker, lease: &LeaseId, workspace: &Path) -> String {
+    let log = std::fs::read_to_string(workspace.join("server.log"))
+        .unwrap_or_else(|e| format!("server.log could not be read ({e})"));
+    let process = match worker.lease_pid(lease).await {
+        Some(pid) => {
+            let status = std::fs::read_to_string(format!("/proc/{pid}/status"))
+                .map(|text| {
+                    text.lines()
+                        .filter(|l| l.starts_with("State:"))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .unwrap_or_else(|e| format!("/proc/{pid}/status unreadable: {e}"));
+            let mut tree = String::new();
+            process_tree(pid, 0, &mut tree);
+            let dial = direct_dial(pid, &helper_binary()).await;
+            format!(
+                "lease pid {pid}, {status}; worker netns {}; process tree:\n{tree}direct dial: {dial}",
+                netns_of("self")
+            )
+        }
+        None => "the lease is no longer held by the worker".to_string(),
+    };
+    format!("{process}; server.log:\n{log}")
+}
+
 async fn resolve_when_listening(
+    worker: &SubprocessWorker,
+    workspace: &Path,
     forwards: &PortForwardRegistry,
     lease: &LeaseId,
 ) -> Result<GetSandboxDomainResponse, Box<dyn Error>> {
@@ -144,28 +269,36 @@ async fn resolve_when_listening(
     // The server needs a moment to bind, longer on a loaded CI host, and a
     // forward to a closed port resets. Probe errors only mean "not yet".
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+    let mut last = "no probe finished".to_string();
     while tokio::time::Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if matches!(
-            tokio::time::timeout(remaining, probe_answers(&endpoint)).await,
-            Ok(true)
-        ) {
-            return Ok(forwards.resolve(lease, LEASE_PORT).await);
+        match tokio::time::timeout(remaining, probe_answers(&endpoint)).await {
+            Ok(Ok(())) => return Ok(forwards.resolve(lease, LEASE_PORT).await),
+            Ok(Err(failure)) => last = failure,
+            Err(_) => last = "the last probe was still running at the deadline".to_string(),
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Err(format!("the lease's server never answered through the forward within {READY_TIMEOUT:?}").into())
+    let diagnostics = server_diagnostics(worker, lease, workspace).await;
+    Err(format!(
+        "the lease's server never answered through the forward within {READY_TIMEOUT:?}: {last}; {diagnostics}"
+    )
+    .into())
 }
 
-async fn probe_answers(endpoint: &str) -> bool {
-    let Ok(mut probe) = TcpStream::connect(endpoint).await else {
-        return false;
-    };
-    if probe.write_all(b"ready").await.is_err() || probe.shutdown().await.is_err() {
-        return false;
-    }
+async fn probe_answers(endpoint: &str) -> Result<(), String> {
+    let mut probe = TcpStream::connect(endpoint)
+        .await
+        .map_err(|e| format!("connect: {e}"))?;
+    probe.write_all(b"ready").await.map_err(|e| format!("write: {e}"))?;
+    probe.shutdown().await.map_err(|e| format!("shutdown: {e}"))?;
     let mut reply = Vec::new();
-    probe.read_to_end(&mut reply).await.is_ok() && reply == b"pong:ready"
+    probe.read_to_end(&mut reply).await.map_err(|e| format!("read: {e}"))?;
+    if reply == b"pong:ready" {
+        Ok(())
+    } else {
+        Err(format!("unexpected reply of {} bytes", reply.len()))
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -187,7 +320,9 @@ async fn a_server_in_a_bubblewrap_lease_is_reached_through_the_forward() -> Test
         "the lease's port is on the host loopback"
     );
 
-    let GetSandboxDomainResponse::Available { endpoint, .. } = resolve_when_listening(&forwards, &lease).await? else {
+    let GetSandboxDomainResponse::Available { endpoint, .. } =
+        resolve_when_listening(&worker, &workspace, &forwards, &lease).await?
+    else {
         return Err("expected an endpoint for the lease's port".into());
     };
     let mut client = TcpStream::connect(&endpoint).await?;

@@ -6,7 +6,7 @@ use axum::{
     extract::{OriginalUri, State},
     response::{IntoResponse, Response},
 };
-use board_client::board::v1::{self as api, BoardService};
+use board_client::trogonai::board::v1::{self as api, BoardService};
 use buffa::{Message, view::HasMessageView};
 use bytes::Bytes;
 use connectrpc::{ConnectError, ErrorCode, RequestContext, ServiceRequest, ServiceStream};
@@ -333,7 +333,7 @@ impl Gateway {
             .start("BoardService", env!("CARGO_PKG_VERSION"))
             .await
             .map_err(anyhow::Error::from_boxed)?;
-        let group = service.group("board.v1");
+        let group = service.group("trogonai.board.v1");
         let mut endpoints = Vec::new();
         let methods: std::collections::BTreeSet<_> = ROUTES.iter().map(|route| route.method).collect();
         for method in methods {

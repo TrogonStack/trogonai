@@ -64,6 +64,10 @@ impl Guest for Component {
         Ok(StopAction::Allow)
     }
 
+    async fn prepare_request(_input: PrepareRequestInput) -> Result<PrepareRequestAction, HandlerError> {
+        Ok(PrepareRequestAction::Unchanged)
+    }
+
     async fn session_start(input: SessionStartInput) -> Result<(), HandlerError> {
         let session = input.invocation.scope.session.clone();
         tell(

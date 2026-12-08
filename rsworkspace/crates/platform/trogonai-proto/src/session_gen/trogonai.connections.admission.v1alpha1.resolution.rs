@@ -528,6 +528,19 @@ pub struct ResolvedConnectionUse {
         super::super::types::v1alpha1::ProxyBinding,
         ::buffa::Inline<super::super::types::v1alpha1::ProxyBinding>,
     >,
+    /// Server-derived immutable execution contract. Historical mode-4 plans that
+    /// lack it cannot execute or activate; admission must create a new plan.
+    ///
+    /// Field 9: `mcp_binding`
+    #[serde(
+        rename = "mcpBinding",
+        alias = "mcp_binding",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub mcp_binding: ::buffa::MessageField<
+        super::super::types::v1alpha1::McpExecutionBinding,
+        ::buffa::Inline<super::super::types::v1alpha1::McpExecutionBinding>,
+    >,
 }
 impl ::core::fmt::Debug for ResolvedConnectionUse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -539,6 +552,7 @@ impl ::core::fmt::Debug for ResolvedConnectionUse {
             .field("mode", &self.mode)
             .field("admitting_permit_ref", &self.admitting_permit_ref)
             .field("proxy_binding", &self.proxy_binding)
+            .field("mcp_binding", &self.mcp_binding)
             .finish()
     }
 }
@@ -610,6 +624,14 @@ impl ::buffa::Message for ResolvedConnectionUse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.mcp_binding.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.mcp_binding.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -653,6 +675,14 @@ impl ::buffa::Message for ResolvedConnectionUse {
                 buf,
             );
             self.proxy_binding.write_to(__cache, buf);
+        }
+        if self.mcp_binding.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.mcp_binding.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -731,6 +761,17 @@ impl ::buffa::Message for ResolvedConnectionUse {
                     ctx,
                 )?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.mcp_binding.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -745,6 +786,7 @@ impl ::buffa::Message for ResolvedConnectionUse {
         self.mode = ::buffa::EnumValue::from(0);
         self.admitting_permit_ref = ::buffa::MessageField::none();
         self.proxy_binding = ::buffa::MessageField::none();
+        self.mcp_binding = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ResolvedConnectionUse {

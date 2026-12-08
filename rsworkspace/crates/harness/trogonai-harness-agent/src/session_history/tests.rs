@@ -1,0 +1,21 @@
+use super::*;
+
+#[test]
+fn a_project_with_no_earlier_sessions_gets_no_note() {
+    assert_eq!(opening_note(0), None);
+}
+
+#[test]
+fn the_note_counts_the_earlier_sessions_and_sends_the_agent_to_the_tool() {
+    let note = opening_note(3).expect("a note");
+
+    assert!(note.starts_with("You don't remember this project's 3 earlier sessions, but their full transcripts"));
+    assert!(note.contains("call search_session_history"));
+    assert!(note.contains("the later one wins"));
+    assert!(note.ends_with("check your work against what the user said there."));
+    assert!(
+        opening_note(1)
+            .expect("a note")
+            .starts_with("You don't remember this project's earlier session, but its full transcript is kept")
+    );
+}

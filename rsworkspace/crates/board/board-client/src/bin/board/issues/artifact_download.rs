@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use board_client::{BoardClient, board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1 as api};
 use clap::Args;
 use serde::Serialize;
 use serde_json::Value;

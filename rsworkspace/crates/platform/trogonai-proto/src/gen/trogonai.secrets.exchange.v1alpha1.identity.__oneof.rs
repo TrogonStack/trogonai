@@ -53,6 +53,65 @@ pub mod fingerprint_account_identity_response {
         }
     }
 }
+pub mod get_account_identity_receipt_response {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, PartialEq, Debug)]
+    pub enum Result {
+        Receipt(::buffa::alloc::boxed::Box<super::super::super::AccountIdentityReceipt>),
+        Absent(::buffa::alloc::boxed::Box<::buffa_types::google::protobuf::Empty>),
+        Failure(::buffa::alloc::boxed::Box<super::super::super::AccountIdentityFailure>),
+    }
+    impl ::buffa::Oneof for Result {}
+    impl From<super::super::super::AccountIdentityReceipt> for Result {
+        fn from(v: super::super::super::AccountIdentityReceipt) -> Self {
+            Self::Receipt(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AccountIdentityReceipt>
+    for ::core::option::Option<Result> {
+        fn from(v: super::super::super::AccountIdentityReceipt) -> Self {
+            Self::Some(Result::from(v))
+        }
+    }
+    impl From<::buffa_types::google::protobuf::Empty> for Result {
+        fn from(v: ::buffa_types::google::protobuf::Empty) -> Self {
+            Self::Absent(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AccountIdentityFailure> for Result {
+        fn from(v: super::super::super::AccountIdentityFailure) -> Self {
+            Self::Failure(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::AccountIdentityFailure>
+    for ::core::option::Option<Result> {
+        fn from(v: super::super::super::AccountIdentityFailure) -> Self {
+            Self::Some(Result::from(v))
+        }
+    }
+    impl ::serde::Serialize for Result {
+        fn serialize<S: ::serde::Serializer>(
+            &self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            use ::serde::ser::SerializeMap;
+            let mut map = s.serialize_map(Some(1))?;
+            match self {
+                Self::Receipt(v) => {
+                    map.serialize_entry("receipt", &**v)?;
+                }
+                Self::Absent(v) => {
+                    map.serialize_entry("absent", &**v)?;
+                }
+                Self::Failure(v) => {
+                    map.serialize_entry("failure", &**v)?;
+                }
+            }
+            map.end()
+        }
+    }
+}
 pub mod reindex_account_identity_response {
     #[allow(unused_imports)]
     use super::*;

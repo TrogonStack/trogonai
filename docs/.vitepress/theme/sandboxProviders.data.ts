@@ -54,6 +54,13 @@ const providers: Provider[] = [
     },
   },
   {
+    kind: "docker_sandboxes",
+    name: "Docker Sandboxes",
+    environment: "Provider APIs",
+    summary: "Boot a Docker Cloud microVM from an OCI image.",
+    icon: "cpu",
+  },
+  {
     kind: "e2b",
     name: "E2B",
     environment: "Provider APIs",

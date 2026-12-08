@@ -185,6 +185,7 @@ never ships a broken card. To build a connector rather than list one, see
 **Understand the design**
 
 - [Third-Party Connections](/architecture/third-party-connections)
+- [How the Credential Broker authorizes outbound account access](../credential-broker.md)
 - [Multi-Channel Agent Routing](/architecture/multi-channel-agent-routing)
 - [Keys & Secrets](/product/keys-and-secrets)
 

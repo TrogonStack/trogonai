@@ -29,7 +29,7 @@ use trogon_std::env::SystemEnv;
 
 use crate::auth::{NatsAuth, NatsConfig};
 use crate::connect::build_options;
-use crate::telemetry::fixture_diagnostics::FixtureDiagnostics;
+use crate::telemetry::fixture_diagnostics::{FixtureDiagnostics, is_transient_docker_failure};
 use crate::tls::NatsTls;
 
 const NATS_IMAGE_TAG: &str = "2.14.2-alpine";
@@ -37,6 +37,8 @@ const ATOMIC_BATCH_NATS_IMAGE_TAG: &str = "2.14.2";
 const NATS_CLIENT_PORT: u16 = 4222;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+const START_ATTEMPTS: u32 = 3;
+const START_RETRY_PAUSE: Duration = Duration::from_secs(2);
 const READY_POLL: Duration = Duration::from_millis(50);
 const GREETING: &[u8; 5] = b"INFO ";
 const SERVER_NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
@@ -64,16 +66,53 @@ struct TestServer {
 
 impl TestServer {
     async fn start(request: ContainerRequest<Nats>) -> Self {
-        let diagnostics = FixtureDiagnostics::for_request(&request);
-        let container = match &diagnostics {
-            Some(diagnostics) => diagnostics.start(request).await,
-            None => request.start().await.expect("start NATS testcontainer"),
-        };
+        let request = std::sync::Mutex::new(Some(request));
+        Self::start_attempting(1, || {
+            request
+                .lock()
+                .expect("the single attempt's request lock is not poisoned")
+                .take()
+                .expect("a single attempt builds one request")
+        })
+        .await
+    }
+
+    /// Starts the server from the request `build` makes, building another and trying again, a bounded number of
+    /// times, when Docker answers the create or start with a server error. The daemon of a loaded CI host does
+    /// that now and then, and a request that names no container can simply be sent again.
+    async fn start_retrying(build: impl Fn() -> ContainerRequest<Nats>) -> Self {
+        Self::start_attempting(START_ATTEMPTS, build).await
+    }
+
+    async fn start_attempting(attempts: u32, build: impl Fn() -> ContainerRequest<Nats>) -> Self {
+        let mut attempt = 1;
+        loop {
+            let request = build();
+            let diagnostics = FixtureDiagnostics::for_request(&request);
+            let started = match &diagnostics {
+                Some(diagnostics) => first_start_gate(diagnostics.try_start(request)).await,
+                None => first_start_gate(request.start()).await,
+            };
+            match started {
+                Ok(container) => return Self::reachable(container, diagnostics).await,
+                Err(error) if attempt < attempts && is_transient_docker_failure(&error) => {
+                    eprintln!(
+                        "start NATS testcontainer attempt {attempt} of {attempts} met a Docker server error; retrying"
+                    );
+                    tokio::time::sleep(START_RETRY_PAUSE * attempt).await;
+                    attempt += 1;
+                }
+                Err(error) => match diagnostics {
+                    Some(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
+                    None => panic!("start NATS testcontainer: {error}"),
+                },
+            }
+        }
+    }
+
+    async fn reachable(container: ContainerAsync<Nats>, diagnostics: Option<FixtureDiagnostics>) -> Self {
         let host = container.get_host().await.expect("get NATS testcontainer host");
-        let port = container
-            .get_host_port_ipv4(NATS_CLIENT_PORT)
-            .await
-            .expect("get NATS testcontainer port");
+        let port = published_port(&container).await;
         let address = format!("{host}:{port}");
         wait_until_greeted(&address).await;
 
@@ -95,6 +134,42 @@ impl TestServer {
             .connect(&self.address)
             .await
             .expect("connect to NATS testcontainer")
+    }
+}
+
+/// testcontainers registers every started container with a process-wide `conquer_once::Lazy` watchdog.
+/// `conquer-once` 0.4.0 `Lazy::deref` has a check-then-act race: a thread that sees the cell uninitialized
+/// while another thread finishes initializing it hits `unreachable!()`. Tests in one binary start their
+/// first containers concurrently, so the first start runs alone and later starts run freely once the
+/// watchdog exists. A failed start may not have registered the watchdog, so the gate stays closed until one
+/// succeeds.
+pub(crate) async fn first_start_gate<T, E>(start: impl std::future::Future<Output = Result<T, E>>) -> Result<T, E> {
+    static WATCHDOG_READY: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
+    let mut ready = WATCHDOG_READY.lock().await;
+    if *ready {
+        drop(ready);
+        return start.await;
+    }
+    let started = start.await;
+    if started.is_ok() {
+        *ready = true;
+    }
+    started
+}
+
+/// Docker reports the published port from its inspect data, which a loaded daemon can still be filling in
+/// when `start` returns, so a lookup right after start can fail with `PortNotExposed`. Retry within the
+/// readiness budget and report the last error.
+async fn published_port(container: &ContainerAsync<Nats>) -> u16 {
+    let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
+    loop {
+        match container.get_host_port_ipv4(NATS_CLIENT_PORT).await {
+            Ok(port) => return port,
+            Err(error) if tokio::time::Instant::now() >= deadline => {
+                panic!("get NATS testcontainer port: {error}")
+            }
+            Err(_) => tokio::time::sleep(READY_POLL).await,
+        }
     }
 }
 
@@ -156,20 +231,27 @@ impl JetStreamTestServer {
 
     /// Starts the pinned NATS image and waits until it accepts client connections.
     pub async fn start() -> Self {
-        Self(TestServer::start(image(&NatsServerCmd::default().with_jetstream())).await)
+        Self(TestServer::start_retrying(|| image(&NatsServerCmd::default().with_jetstream())).await)
     }
 
     /// Starts an isolated server that supports guarded atomic event batches.
     pub async fn start_with_atomic_batches() -> Self {
-        let request = Nats::default()
-            .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
-            .with_cmd(&NatsServerCmd::default().with_jetstream());
-        Self(TestServer::start(request).await)
+        Self(
+            TestServer::start_retrying(|| {
+                Nats::default()
+                    .with_tag(ATOMIC_BATCH_NATS_IMAGE_TAG)
+                    .with_cmd(&NatsServerCmd::default().with_jetstream())
+            })
+            .await,
+        )
     }
 
     /// Starts the isolated server on an existing Docker network.
     pub async fn start_on_network(network: &str) -> Self {
-        Self(TestServer::start(image(&NatsServerCmd::default().with_jetstream()).with_network(network)).await)
+        Self(
+            TestServer::start_retrying(|| image(&NatsServerCmd::default().with_jetstream()).with_network(network))
+                .await,
+        )
     }
 
     /// Connects to the isolated server and returns its JetStream context.
@@ -207,16 +289,16 @@ pub struct CoreTestServer(TestServer);
 impl CoreTestServer {
     /// Starts the pinned NATS image and waits until it accepts client connections.
     pub async fn start() -> Self {
-        Self(TestServer::start(image(&NatsServerCmd::default())).await)
+        Self(TestServer::start_retrying(|| image(&NatsServerCmd::default())).await)
     }
 
     /// Starts an isolated server with account and permission boundaries supplied by the test.
     pub async fn start_with_config(config: &str) -> Self {
         Self(
-            TestServer::start(
+            TestServer::start_retrying(|| {
                 image(["--config", "/etc/nats/test.conf"])
-                    .with_copy_to("/etc/nats/test.conf", config.as_bytes().to_vec()),
-            )
+                    .with_copy_to("/etc/nats/test.conf", config.as_bytes().to_vec())
+            })
             .await,
         )
     }
@@ -224,7 +306,7 @@ impl CoreTestServer {
     /// Starts the pinned NATS image so it turns away every client that does not
     /// present `token`.
     pub async fn start_requiring_token(token: &str) -> Self {
-        Self(TestServer::start(image(["--auth", token])).await)
+        Self(TestServer::start_retrying(|| image(["--auth", token])).await)
     }
 
     /// The `host:port` this server is reachable on, for tests that connect
@@ -261,7 +343,7 @@ impl RestartableTestServer {
             .and_then(|listener| listener.local_addr())
             .expect("pick a free host port")
             .port();
-        Self(TestServer::start(image(&command).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await)
+        Self(TestServer::start_retrying(|| image(&command).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await)
     }
 
     /// The `host:port` this server is reachable on, across restarts.

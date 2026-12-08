@@ -51,3 +51,36 @@ Migration:
   `user_defined` policy can set `opaque_tunnels: 'allow'`.
 - The `trogon-sandbox-policy-exec` settings key `refuseOpaqueTunnels` keeps its
   own default (`false`), which it writes into the policy explicitly.
+
+## Board contracts use the TrogonAI namespace
+
+**Breaking, API.** `board_client` now re-exports `trogonai` instead of `board`.
+The Board protobuf moved from `proto/board/v1/board.proto` to
+`proto/trogonai/board/v1/board.proto`, and its package is
+`trogonai.board.v1`.
+
+What changes:
+
+- Replace `board_client::board::v1::*` imports with
+  `board_client::trogonai::board::v1::*`.
+- The ConnectRPC/gRPC service identity, NATS RPC subject, and generated
+  OpenAPI schema names now use `trogonai.board.v1`.
+- Board event, schema, snapshot, and watcher subjects also use
+  `trogonai.board.v1`.
+
+Migration:
+
+- This is a greenfield change. Rebuild Board clients and the server together,
+  and recreate any pre-release caller or gateway credentials with the new
+  `trogonai.board.v1.*` permissions.
+- Start from fresh Board JetStream state. Stop Board, then delete the
+  `BOARD_EVENTS`, `BOARD_SCHEMAS`, `BOARD_WATCHER_DLQ`,
+  `BOARD_PULL_WATCHERS`, and `BOARD_SCOPED_SCHEMAS` streams and every
+  Board-owned KV bucket or object store in the tenant account, including
+  `board-snapshots` and the lookup, attachment, and task projection stores.
+  Restart Board to reprovision them.
+- Do not recreate only `BOARD_EVENTS`: an existing stream with the old
+  subjects makes `Store::open` fail, and retaining checkpoint buckets across
+  a replacement stream can skip new events. No old `board.v1` subjects or
+  grants are retained, and no migration is provided for data written under
+  them.

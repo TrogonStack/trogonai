@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1 as api;
 use board_runtime::feed::{FeedEvent, FeedPayload};
 use connectrpc::Protocol;
 use futures_util::StreamExt;

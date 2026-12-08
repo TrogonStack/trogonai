@@ -361,6 +361,7 @@ impl BrokerCore {
                 | trogon_sandbox_contract::ProviderKind::Agent37
                 | trogon_sandbox_contract::ProviderKind::Instabox
                 | trogon_sandbox_contract::ProviderKind::Celesto
+                | trogon_sandbox_contract::ProviderKind::DockerSandboxes
                 | trogon_sandbox_contract::ProviderKind::Wasmcloud
         ) && let WorkspaceSource::HostMount { .. } = &req.spec.workspace()
         {

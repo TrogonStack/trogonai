@@ -303,6 +303,9 @@ pub enum Reply {
     Error(&'static str),
     Refusal(&'static str),
     RateLimited(&'static str),
+    /// A rate limit whose `Retry-After` is a quota window, not congestion, so
+    /// the turn pauses instead of waiting it out.
+    RateLimitedForHours(&'static str),
     QuotaExhausted,
     QuotaRefusal(Value),
     TextWithUsage(&'static str),
@@ -397,7 +400,7 @@ impl Reply {
         if let Self::Error(message) = self {
             return format!("data: {}\n\n", json!({"error":{"message":message}}));
         }
-        if let Self::Refusal(message) | Self::RateLimited(message) = self {
+        if let Self::Refusal(message) | Self::RateLimited(message) | Self::RateLimitedForHours(message) = self {
             return json!({"error":{"message":message}}).to_string();
         }
         if let Self::PendingStream(text) | Self::HeldText(text) | Self::HeldTextWithDelayedCompletion { text, .. } =
@@ -414,7 +417,11 @@ impl Reply {
                 (json!({"content":text}), "stop")
             }
             Self::Error(_) => unreachable!("error streams have no completion frame"),
-            Self::Refusal(_) | Self::RateLimited(_) | Self::QuotaExhausted | Self::QuotaRefusal(_) => {
+            Self::Refusal(_)
+            | Self::RateLimited(_)
+            | Self::RateLimitedForHours(_)
+            | Self::QuotaExhausted
+            | Self::QuotaRefusal(_) => {
                 unreachable!("refusals have no stream")
             }
             Self::PendingStream(_) | Self::HeldText(_) | Self::HeldTextWithDelayedCompletion { .. } => {
@@ -722,6 +729,8 @@ impl Provider {
                     Reply::RateLimited(_) | Reply::QuotaExhausted | Reply::QuotaRefusal(_)
                 ) {
                     write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture rate limit");
+                } else if matches!(reply, Reply::RateLimitedForHours(_)) {
+                    write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 7200\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture quota-window rate limit");
                 } else if matches!(reply, Reply::Refusal(_)) {
                     write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture refusal");
                 } else {

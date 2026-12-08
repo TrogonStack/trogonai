@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+#MISE description="Validate Gateway Helm manifests and immutable image pins"
+set -euo pipefail
+
+cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+chart="$(pwd)/devops/helm/charts/trogonai-gateway"
+work="$(mktemp -d "${TMPDIR:-/tmp}/gateway-deployment.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+
+render() {
+  local case_name="$1"
+  local release_name="$2"
+  local values="${chart}/ci/${case_name}-values.yaml"
+  local manifest="${work}/${case_name}.yaml"
+  helm lint --strict "${chart}" -f "${values}"
+  helm template "${release_name}" "${chart}" -f "${values}" > "${manifest}"
+  kubeconform -strict -summary "${manifest}"
+
+  local tag digest
+  tag="$(yq '.serviceImage.tag' "${values}")"
+  digest="$(yq '.serviceImage.digest' "${values}")"
+  IMAGE="ghcr.io/trogonstack/images/trogonai/trogonai-gateway:${tag}@${digest}" yq --exit-status '
+    select(.kind == "Deployment") | .spec.template.spec |
+    (.enableServiceLinks == false and
+     .automountServiceAccountToken == false and
+     .securityContext.runAsNonRoot == true and
+     .containers[0].name == "trogonai-gateway" and
+     .containers[0].image == strenv(IMAGE) and
+     (.containers[0] | has("command") == false) and
+     (.containers[0].args | length) == 2 and
+     .containers[0].args[0] == "--config" and
+     .containers[0].args[1] == "/etc/trogonai-gateway/gateway.toml" and
+     .containers[0].livenessProbe.httpGet.path == "/-/liveness" and
+     .containers[0].readinessProbe.httpGet.path == "/-/readiness")
+  ' "${manifest}" >/dev/null
+  yq --exit-status '
+    select(.kind == "Service") | .spec |
+    (.type == "ClusterIP" and .ports[0].port == 8080 and .ports[0].targetPort == "http" and
+     .selector."app.kubernetes.io/name" == "trogonai-gateway")
+  ' "${manifest}" >/dev/null
+}
+
+render env-from true
+yq --exit-status '
+  select(.kind == "Deployment") | .spec |
+  (.replicas == 3 and
+   .template.spec.containers[0].envFrom[0].secretRef.name == "gateway-runtime" and
+   ([.template.spec.volumes[].configMap.name] | contains(["gateway-settings"])) and
+   ([.template.spec.volumes[] | select(has("secret"))] | length) == 0)
+' "${work}/env-from.yaml" >/dev/null
+
+render secret-mount ci
+yq --exit-status '
+  select(.kind == "Deployment") | (.metadata.name == "gateway-dev" and .spec.replicas == 2)
+' "${work}/secret-mount.yaml" >/dev/null
+yq --exit-status '
+  select(.kind == "Deployment") | .spec.template.spec |
+  (.serviceAccountName == "gateway-runtime" and
+   (.volumes | map(select(.name == "config")) | .[0].configMap.items[0].key == "settings.toml") and
+   (.volumes | map(select(.name == "nats-tls")) | .[0].secret.secretName == "gateway-nats-tls") and
+   (.containers[0].volumeMounts | map(select(.name == "nats-tls")) |
+     (.[0].mountPath == "/var/run/gateway-nats" and .[0].readOnly == true)) and
+   (.containers[0].env | map(select(.name == "NATS_TOKEN")) | .[0].valueFrom.secretKeyRef |
+     (.name == "gateway-runtime" and .key == "nats-token")))
+' "${work}/secret-mount.yaml" >/dev/null
+
+reject() {
+  local expected="$1"
+  shift
+  if helm template ci "${chart}" -f "${chart}/ci/env-from-values.yaml" "$@" > /dev/null 2> "${work}/invalid.log"; then
+    echo "Gateway unexpectedly accepted: $*" >&2
+    exit 1
+  fi
+  grep -Fq "${expected}" "${work}/invalid.log" || { cat "${work}/invalid.log" >&2; exit 1; }
+}
+
+reject serviceImage.tag --set-string serviceImage.tag=
+reject serviceImage.tag --set-string serviceImage.tag=canary
+reject serviceImage.tag --set-string serviceImage.tag=pr-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+reject serviceImage.digest --set-string serviceImage.digest=
+reject serviceImage.digest --set-string serviceImage.digest=sha256:invalid
+reject config.existingConfigMap --set-string config.existingConfigMap=
+echo "Gateway deployment checks passed"

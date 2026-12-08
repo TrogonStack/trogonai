@@ -14,7 +14,7 @@ artifact=target/components/trogonai-herdr-hook.wasm
   target/wasm32-unknown-unknown/release/trogonai_harness_herdr_hook.wasm -o "$artifact"
 # The Herdr hook reaches the multiplexer only through the pane-bound channel:
 # any other import is authority it must not have.
-unexpected_imports="$("$wasm_tools_bin" component wit "$artifact" | awk -v allowed='^[[:space:]]*import trogonstack:trogonai-hook/(types|multiplexer)@0[.]2[.]0;$' '/^[[:space:]]*import / && $0 !~ allowed')"
+unexpected_imports="$("$wasm_tools_bin" component wit "$artifact" | awk -v allowed='^[[:space:]]*import trogonstack:trogonai-hook/(types|multiplexer)@0[.]3[.]0;$' '/^[[:space:]]*import / && $0 !~ allowed')"
 if [ -n "$unexpected_imports" ]; then
   printf '%s\n' "$unexpected_imports" >&2
   echo "the Herdr hook imports authority beyond its multiplexer channel" >&2

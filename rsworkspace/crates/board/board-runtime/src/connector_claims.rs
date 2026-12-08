@@ -64,7 +64,7 @@ fn claim_subject(
     crate::board_id(board)?;
     let hash = Sha256::digest(serde_json::to_vec(&(owner, key, thread, message))?);
     Ok(format!(
-        "board.v1.events.{board}.connector_inverse.{}",
+        "trogonai.board.v1.events.{board}.connector_inverse.{}",
         hex::encode(hash)
     ))
 }
@@ -79,7 +79,7 @@ fn group_subject(
     crate::board_id(board)?;
     let hash = Sha256::digest(serde_json::to_vec(&("group_message", owner, key, thread, message))?);
     Ok(format!(
-        "board.v1.events.{board}.connector_inverse.{}",
+        "trogonai.board.v1.events.{board}.connector_inverse.{}",
         hex::encode(hash)
     ))
 }
