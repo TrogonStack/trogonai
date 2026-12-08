@@ -243,9 +243,9 @@ async fn a_stale_pending_claim_never_keeps_its_message_id() {
     .unwrap();
 
     // Draining the stale claim must leave the id free for a retry.
-    Box::pin(Lookups::reply(&store, BOARD, &reply(RIGHT, "fresh", id)))
-        .await
-        .unwrap();
+    if let Err(error) = Box::pin(Lookups::reply(&store, BOARD, &reply(RIGHT, "fresh", id))).await {
+        panic!("a stale claim kept the message id: {error:#}");
+    }
     assert!(claims.get(&key).await.unwrap().is_none(), "the claim is drained");
     let error = Box::pin(Lookups::reply(&store, BOARD, &reply(LEFT, "late", id)))
         .await
