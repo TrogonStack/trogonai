@@ -104,7 +104,7 @@ fn a_scan_says_whether_it_left_anything_out() {
 
     let mut many = repository();
     for index in 0..=MAX_ENTRIES {
-        many = many.with_file(&format!("/w/.git/hooks/hook-{index:02}"), "#!/bin/sh\n");
+        many = many.with_file(format!("/w/.git/hooks/hook-{index:02}"), "#!/bin/sh\n");
     }
     let many = scan(&many);
     assert_eq!(many.entries.last().map(String::as_str), Some("1 more not listed"));
