@@ -13,8 +13,10 @@ date: 2026-12-08
 call itself. `trogonai-harness-script-djs` runs it, and `script_run` in
 `trogonai-harness-agent` admits each call the program asks for through the
 turn's own dispatcher, so the same permission gate, output ceiling and read
-tracker apply. A call that would need a person's approval is refused back to
-the program. The program's result is all the model sees.
+tracker apply. A call that needs a person's approval goes to the turn's
+approver, one question at a time, as the model's own call would; only a turn
+with no approver refuses it back to the program. The program's result is all
+the model sees.
 
 Two limits shape what a program can do today:
 
@@ -95,12 +97,17 @@ are the subagent tree's own limits; this ADR adds none of its own and loosens
 none. `Promise.all` over `invoke` calls holds them open together, as it does
 for tool calls, within those limits.
 
-### 2. An `invoke` that would need a person is refused back to the program
+### 2. An `invoke` that needs a person is asked as a program's tool call is
 
-A child whose creation the gate would have to ask a person about is refused,
-as a tool call needing approval is today, because no prompt can be answered
-from inside a program. The program gets the refusal as a value it can act on,
-and the line of calls the model sees names it.
+A child whose creation needs a person's approval goes to the turn's approver,
+as a program's tool call does today (`script_run`): rules and grants first,
+then whoever the mode asks, one question at a time. A turn with no approver,
+such as a scheduled or workflow run, refuses it back to the program. Either
+way, a refusal is a value the program can act on, and the line of calls the
+model sees names it.
+
+Nothing here lets a program's `invoke` skip a question that the subagent tool
+would have to ask, or answer one itself.
 
 ### 3. The journal records an `invoke` answer, and a rerun does not ask again
 
@@ -120,9 +127,11 @@ A Session gains a value store that programs in that Session can read and
 write, by name. A value written by one program is there for the next program
 in the same Session. Nothing else reads it:
 
-- It never crosses into another Session, an Agent revision, or a library. A
-  fork carries the store as it stood at the fork point, as it carries the
-  context prefix, and the two then diverge.
+- It never crosses into another Session, an Agent revision, or a library,
+  and a fork is no exception. A fork is a new, independent Session, so it
+  starts with an empty store, as it would if the store did not exist. What a
+  program in the forked Session needs from before the fork, it reads from the
+  history it was shown (Decision 5), which the fork does carry.
 - It is written to the session stream as recorded content (`ClaimCheck
   content_ref`, pinned by digest), so what a program could read at a given
   point is answered by folding the stream, not by reading a mutable row.
@@ -210,9 +219,11 @@ programmable, not that the harness can go.
 - The session stream gains value-store events and a history view; both need
   fixtures and round-trip tests.
 - Each `invoke` is a child session, so a program that fans out produces many
-  children. The subagent tree limits and the host budget
+  children. The subagent tree's limits are what bound how many children a
+  program creates and how deep they go. The host budget
   ([ADR#0102](./0102-one-host-budget-admits-builds-and-agent-commands.md))
-  bound it.
+  bounds only the builds and tests those children run, not their creation or
+  their model calls.
 - If no workload meets the bar in Decision 0, this ADR is rejected and none of
   the above is built.
 
