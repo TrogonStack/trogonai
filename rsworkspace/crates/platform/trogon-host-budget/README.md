@@ -62,6 +62,17 @@ takes it and default memory to the host budget, where an explicit `--cpu` or
 pool, so an edit-and-check loop does not wait behind cold builds. The kind starts the
 lease's label, so the lease log shows how each was sized.
 
+## Running it as a service
+
+On Linux, [`systemd/trogon-host-budget.service`](systemd/trogon-host-budget.service)
+runs the daemon as a systemd user unit with the default lanes and a lease log in
+`~/.local/state/trogon-host-budget/leases.jsonl`; its header has the install steps.
+Clients find it on the default socket, `$TMPDIR/host-budget-$UID.sock` (`/tmp` when
+`TMPDIR` is unset, as it is in a user unit), so a client with a different `TMPDIR`
+needs `HOSTBUDGET_SOCKET`. With `cgroup` isolation each command runs in its own
+scope outside the unit's cgroup, so restarting the unit leaves running builds alive
+but forgets their leases, so the budget does not count them until they finish.
+
 ## Agent sessions: the shim
 
 Linked under a build tool's name, the binary stands in for it:
