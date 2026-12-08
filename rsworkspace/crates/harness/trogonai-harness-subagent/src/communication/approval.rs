@@ -849,6 +849,10 @@ fn identity_fingerprint(parts: IdentityParts<'_>) -> IdentityFingerprint {
         hasher.update(b"command-projection\0");
         hash_string(&mut hasher, command.as_str());
     }
+    if let Some(programs) = parts.subject.repository_git_programs() {
+        hasher.update(b"repository-git-programs\0");
+        hash_string(&mut hasher, programs.as_str());
+    }
     hash_normalized_grants(&mut hasher, parts.subject.grants());
     if let Some(file) = parts.subject.file() {
         hasher.update(b"file-projection\0");

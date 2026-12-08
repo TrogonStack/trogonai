@@ -730,7 +730,10 @@ fn decode_approval(value: &Value, form: WireForm, backfill_revision: Option<u64>
         None => None,
         Some(raw) => Some(ApprovalProjection::new(decode_text(raw, form.grant_text)?).map_err(|_| LoadError::Invalid)?),
     };
-    let repository_git_programs: Option<ApprovalProjection> = None;
+    let repository_git_programs = match defaulted_value(object, "repository_git_programs") {
+        None => None,
+        Some(raw) => Some(ApprovalProjection::new(decode_text(raw, form.grant_text)?).map_err(|_| LoadError::Invalid)?),
+    };
     let file = match defaulted_value(object, "file") {
         None => None,
         Some(raw) => Some(decode_file(raw)?),

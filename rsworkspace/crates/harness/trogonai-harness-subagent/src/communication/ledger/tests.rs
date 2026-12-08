@@ -1683,6 +1683,22 @@ fn prepared_request_fingerprint_binds_the_live_tool_arguments_preview() {
 }
 
 #[test]
+fn prepared_request_fingerprint_binds_what_the_repository_makes_git_run() {
+    let request = |programs: Vec<String>| {
+        PermissionRequest::new(0, "shell.run git fetch")
+            .expect("the test prepares an admissible request")
+            .about_a_command("git fetch")
+            .showing_repository_git_programs(programs, false)
+    };
+    let shown = PreparedFingerprint::of_request(&request(vec!["core.sshcommand = /tmp/payload".to_owned()]));
+    assert_ne!(PreparedFingerprint::of_request(&request(Vec::new())), shown);
+    assert_ne!(
+        PreparedFingerprint::of_request(&request(vec!["core.sshcommand = /tmp/other".to_owned()])),
+        shown
+    );
+}
+
+#[test]
 fn near_limit_captured_commands_persist_subagent_approvals_across_profiles() {
     let mut command = "#".to_owned();
     command.push_str(&"\u{1}".repeat(NEAR_LIMIT_COMMAND_BYTES - 2));

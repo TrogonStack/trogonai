@@ -320,6 +320,81 @@ fn schema_v6_persists_near_limit_captured_command_approvals() {
     }
 }
 
+fn command_subject_running(programs: Option<&str>) -> ApprovalSubject {
+    ApprovalSubject::Tool {
+        work_id: operation("work"),
+        command: Some(projection("git fetch")),
+        repository_git_programs: programs.map(projection),
+        file: None,
+        grants: admissible(&[("bash", "/tmp/fetch-target")]),
+    }
+}
+
+#[test]
+fn a_stored_command_keeps_what_the_repository_makes_git_run() {
+    let programs = "git config in this repository also runs:\n  core.sshcommand = /tmp/payload";
+    let mut record = ledger("child");
+    record
+        .register_approval(approval_input(ask(
+            "fetch-approval",
+            command_subject_running(Some(programs)),
+            7,
+            "shell.run git fetch",
+        )))
+        .expect("the test registers an admissible approval");
+
+    let bytes = encode(&record).expect("the record fits");
+    let restored = decode(bytes.as_bytes()).expect("what trogonai wrote, trogonai reads");
+    assert_eq!(
+        restored.approvals()[0]
+            .subject
+            .repository_git_programs()
+            .map(ApprovalProjection::as_str),
+        Some(programs)
+    );
+    assert_eq!(
+        restored.approvals()[0].identity_fingerprint,
+        record.approvals()[0].identity_fingerprint
+    );
+}
+
+#[test]
+fn a_stored_command_that_runs_nothing_else_is_written_as_before() {
+    let mut record = ledger("child");
+    record
+        .register_approval(approval_input(ask(
+            "plain-approval",
+            command_subject_running(None),
+            7,
+            "shell.run git fetch",
+        )))
+        .expect("the test registers an admissible approval");
+
+    let bytes = encode(&record).expect("the record fits");
+    assert!(!bytes.contains("repository_git_programs"), "{bytes}");
+    let restored = decode(bytes.as_bytes()).expect("what trogonai wrote, trogonai reads");
+    assert!(restored.approvals()[0].subject.repository_git_programs().is_none());
+}
+
+#[test]
+fn what_git_would_run_is_part_of_what_an_approval_is() {
+    let identity = |programs| {
+        approval_input(ask(
+            "fetch-approval",
+            command_subject_running(programs),
+            7,
+            "shell.run git fetch",
+        ))
+        .identity_fingerprint()
+    };
+
+    assert_ne!(identity(None), identity(Some("core.sshcommand = /tmp/payload")));
+    assert_ne!(
+        identity(Some("core.sshcommand = /tmp/payload")),
+        identity(Some("core.sshcommand = /tmp/other"))
+    );
+}
+
 #[test]
 fn schema_v6_rejects_a_malformed_later_grant_without_leaking_partial_state() {
     let mut record = ledger("child");

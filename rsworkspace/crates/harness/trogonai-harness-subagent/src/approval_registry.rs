@@ -466,7 +466,7 @@ impl<P: ApprovalPersistence> Registry<P> {
             subject: ApprovalSubject::Tool {
                 work_id: registration.work_id,
                 command: bounded(request.command().map(ApprovalProjection::new))?,
-                repository_git_programs: None,
+                repository_git_programs: bounded(request.repository_git_programs_text().map(ApprovalProjection::new))?,
                 file: request.file().cloned(),
                 grants: AdmissionGrants::new(registration.grants).map_err(|_| RegistryError::CommitFailed)?,
             },
