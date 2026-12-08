@@ -95,9 +95,39 @@ exact p ≈ 0.10 at this size); the note costs about 17% more input. pi's count
 is low partly because 9 of its runs gave up on the route's rate limit (429)
 after three retries; opencode lost one run. [Per-run records](results-nemotron.jsonl)
 
+### A replication and a second nemotron
+
+A second session repeated the comparison (2026-12-07 and 2026-12-08, `main`
+with the rate-limit fix from #2134, same suite and route, 4 attempts per task)
+and added `nemotron-3.5-super-vl-120b-a12b`. Every trogonai-agent request went
+through a logging proxy, so each arm's prompt was checked: no request in a
+no-note arm carried the note.
+
+| Arm | ultra | super-vl |
+| --- | ---: | ---: |
+| trogonai-agent, note listing matching skills (shipped) | 16/16 | 32/32 |
+| trogonai-agent, no note | 10/16 | 8/16 |
+| opencode | 9/16 | 11/16 |
+| pi | 10/16 | 10/16 |
+
+Without the note, trogonai-agent loads the skill no more often than opencode or
+pi, and its misses fall on the same two tasks, fiscal Q1 and overdue invoices
+(super-vl 0/4 on each). All three agents list the installed skills in the same
+`<available_skills>` form, so the listing alone does not get the skill loaded;
+the per-turn note accounts for the whole gap. Pooled with the run above,
+ultra passes 32/32 with the note against 22/32 without (Fisher exact
+p ≈ 0.001); super-vl gives 32/32 against 8/16 (p < 0.001).
+
+The note costs ultra about 17% more median input (22,439 against 19,130
+tokens). On super-vl it costs nothing measurable: the no-note runs used more
+(42,753 against 39,342). Five of pi's ultra runs and three of
+its super-vl runs gave up on the route's rate limit after three retries; they
+count as failures. trogonai-agent waited out every rate limit.
+[Per-run records](results-nemotron-replication.jsonl)
+
 ## Caveats
 
-- One skill. Two models, with 8 attempts per cell on qwen and 4 on inkling.
+- One skill. Five models, with 8 attempts per cell on qwen and 4 on the others.
 - The six companion skills are unrelated to finance. A catalog with close
   neighbours would test the matching note harder.
 - opencode and pi, run without the skill, sometimes read other concurrent runs'
@@ -111,3 +141,16 @@ skills through a scaffold, so pass `--allow-scaffold --scenario without_skill`
 and select arms with `--tag with` or `--tag without`. pi ignores project skills
 in print mode unless the project is trusted, so put a wrapper named `pi` that
 runs `pi --approve "$@"` first on `PATH`.
+
+Two ways an arm silently tests the wrong thing:
+
+- `trg` starts each agent with an allowlisted environment, so a variable set
+  around `trg` never reaches the agent. An experiment switch has to be set by a
+  wrapper on `PATH` that execs the agent. A first attempt at the replication
+  lost its no-note arm this way and measured the note twice.
+- Keep wrappers out of a temporary directory the OS cleans. When the `pi`
+  wrapper disappears, pi still runs, just without project skills.
+
+Check one request per arm before trusting it, for example through a logging
+proxy: the no-note arm must carry no note, and every agent's request must list
+the skills.
