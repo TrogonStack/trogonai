@@ -3,12 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Result, ensure};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
-    board::{BoardEvent, ChannelPath, Permission, Principal},
+    board::{BoardAction, ChannelPath, Permission, Principal},
     task::{TaskError, TaskStatus, VercelTaskStart},
     thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState, VercelTaskRoot},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use trogon_decider::{EventEncode, EventType};
 use ulid::Ulid;
 
 use super::{PlanNeed, plan::order};
@@ -145,14 +146,14 @@ impl Store {
 
             let mut batch = Vec::new();
             if !state.channels().contains(&input.channel) {
-                let event = BoardEvent::ChannelCreated {
+                let event = state.decide(&BoardAction::CreateChannel {
                     path: input.channel.clone(),
-                };
-                batch.push(Append::new(
+                })?;
+                batch.push(Append::encoded(
                     format!("trogonai.board.v1.events.{board}.board.{board}"),
-                    event.kind(),
-                    &event,
-                )?);
+                    event.event_type()?,
+                    event.encode()?,
+                ));
             }
             for (task, thread) in input.tasks.iter().zip(&receipt.threads) {
                 let needs: BTreeSet<_> = task

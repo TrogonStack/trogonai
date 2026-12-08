@@ -1,0 +1,63 @@
+edition = "2024";
+
+package trogonai.board.board.v1;
+
+import "trogonai/board/board/v1/values.proto";
+
+// BoardEvent is the Board aggregate's persisted event stream.
+message BoardEvent {
+  oneof event {
+    Created created = 1;
+    ChannelCreated channel_created = 2;
+    Granted granted = 3;
+    GrantBundleCreated grant_bundle_created = 4;
+    GrantBundleUpdated grant_bundle_updated = 5;
+    ConnectorSyncChanged connector_sync_changed = 6;
+    ConnectorSourceChanged connector_source_changed = 7;
+    Revoked revoked = 8;
+    WatcherRegistered watcher_registered = 9;
+    WatcherRevoked watcher_revoked = 10;
+  }
+}
+
+message Created {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ChannelCreated {
+  ChannelPath path = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Granted {
+  Grant grant = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GrantBundleCreated {
+  GrantBundle grant = 1 [features.field_presence = LEGACY_REQUIRED];
+  int64 at = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GrantBundleUpdated {
+  GrantBundle grant = 1 [features.field_presence = LEGACY_REQUIRED];
+  int64 at = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorSyncChanged {
+  ConnectorSyncGrant change = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ConnectorSourceChanged {
+  ConnectorSourceChange change = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Revoked {
+  string grant_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message WatcherRegistered {
+  Watcher watcher = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message WatcherRevoked {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+}

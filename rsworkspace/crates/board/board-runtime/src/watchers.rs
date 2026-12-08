@@ -11,7 +11,7 @@ use async_nats::{
     jetstream::{self, kv},
 };
 use board_domain::{
-    board::{AccessContext, BoardEvent},
+    board::{AccessContext, BoardEvent, BoardEventCase},
     watcher::{Owner, Target, Watcher},
 };
 pub use egress::Egress;
@@ -164,11 +164,17 @@ impl Watchers {
                 .info()
                 .map_err(|e| anyhow::anyhow!("invalid watcher delivery metadata: {e}"))?
                 .stream_sequence;
-            match BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?.into_decoded() {
-                Some(BoardEvent::WatcherRegistered(watcher)) => {
-                    cache.active.insert((board.into(), watcher.id.clone()), (*watcher, pos));
+            match BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?
+                .into_decoded()
+                .and_then(|event| event.event)
+            {
+                Some(BoardEventCase::WatcherRegistered(event)) => {
+                    let watcher =
+                        Watcher::try_from(event.watcher.as_option().context("watcher event missing watcher")?)?;
+                    cache.active.insert((board.into(), watcher.id.clone()), (watcher, pos));
                 }
-                Some(BoardEvent::WatcherRevoked { id }) => {
+                Some(BoardEventCase::WatcherRevoked(event)) => {
+                    let id = event.id;
                     cache.active.remove(&(board.into(), id));
                 }
                 _ => {}

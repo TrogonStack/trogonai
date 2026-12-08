@@ -10,6 +10,9 @@ use std::time::Duration;
 use board_domain::board::{AccessContext, BoardAction, Permission, Principal};
 use board_domain::thread::{Content, ThreadAction};
 use board_runtime::{Store, access::Caller};
+use trogon_decider_runtime::Snapshot;
+use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot, encode_snapshot};
+use trogonai_proto::board::{state_v1::BoardStateSnapshot, v1::ChannelPath};
 
 async fn snapshot_bytes(bucket: &async_nats::jetstream::kv::Store, key: &str) -> Vec<u8> {
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -231,7 +234,9 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
     for (index, board) in boards.iter().enumerate() {
         let key = format!("read.v1.{board}.{thread}");
         let data = snapshot_bytes(&bucket, &key).await;
-        let (position, state): (u64, ThreadState) = serde_json::from_slice(&data).unwrap();
+        let snapshot = decode_snapshot::<ThreadState>(EncodedSnapshot::from_bytes(&data).unwrap()).unwrap();
+        let position = snapshot.position.as_u64();
+        let state = snapshot.payload;
         assert_eq!(position, last[index]);
         assert!(position - first[index] > 63);
         assert_eq!(state.channel, Some(format!("team-{index}")));
@@ -254,7 +259,7 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
         board_id: board.into(),
         action,
     };
-    store
+    let created = store
         .board(&cmd(BoardAction::Create {
             name: "Large board".into(),
         }))
@@ -270,15 +275,29 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
     }
     let bucket = js.get_key_value("board-snapshots").await.unwrap();
     let key = format!("read.v1.{board}.{board}");
-    let (position, state): (u64, board_domain::board::Board) =
-        serde_json::from_slice(&snapshot_bytes(&bucket, &key).await).unwrap();
+    let snapshot = decode_snapshot::<trogonai_proto::board::state_v1::BoardStateSnapshot>(
+        EncodedSnapshot::from_bytes(&snapshot_bytes(&bucket, &key).await).unwrap(),
+    )
+    .unwrap();
+    let position = snapshot.position.as_u64();
+    let state = board_domain::board::Board::from(snapshot.payload);
     assert_eq!(position, state.channels().len() as u64 + 1);
     assert!(position >= 64);
     bucket.delete(&key).await.unwrap();
     assert_eq!(store.board_state(board).await.unwrap().channels().len(), 64);
-    let (position, state): (u64, board_domain::board::Board) =
-        serde_json::from_slice(&snapshot_bytes(&bucket, &key).await).unwrap();
+    let snapshot = decode_snapshot::<trogonai_proto::board::state_v1::BoardStateSnapshot>(
+        EncodedSnapshot::from_bytes(&snapshot_bytes(&bucket, &key).await).unwrap(),
+    )
+    .unwrap();
+    let position = snapshot.position.as_u64();
+    let state = board_domain::board::Board::from(snapshot.payload);
     assert_eq!((position, state.channels().len()), (65, 64));
+    js.get_stream("BOARD_EVENTS")
+        .await
+        .unwrap()
+        .delete_message(created.stream_position.as_u64())
+        .await
+        .unwrap();
     store
         .board(&cmd(BoardAction::CreateChannel {
             path: "next".parse().unwrap(),
@@ -286,6 +305,54 @@ async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages()
         .await
         .unwrap();
     let resumed = Store::open(js).await.unwrap().board_state(board).await.unwrap();
+    assert_eq!(resumed.name(), Some("Large board"));
     assert_eq!(resumed.channels().len(), 65);
     assert!(resumed.channels().contains(&"next".parse().unwrap()));
+}
+
+#[tokio::test]
+async fn invalid_board_snapshot_replays_history_for_reads_and_commands() {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await.unwrap();
+    let board = "brd-01jd0000000000000000000000";
+    let cmd = |action| BoardCommand {
+        board_id: board.into(),
+        action,
+    };
+    let created = store
+        .board(&cmd(BoardAction::Create {
+            name: "Operations".into(),
+        }))
+        .await
+        .unwrap();
+    let channel = ChannelPath {
+        value: "phantom".into(),
+    };
+    let corrupt = BoardStateSnapshot {
+        name: Some("Untrusted".into()),
+        channels: vec![channel.clone(), channel],
+        ..Default::default()
+    };
+    let snapshot = encode_snapshot(&Snapshot::new(created.stream_position, corrupt)).unwrap();
+    js.get_key_value("board-snapshots")
+        .await
+        .unwrap()
+        .put(
+            format!("read.v1.{board}.{board}"),
+            snapshot.into_bytes().unwrap().into(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(store.board_state(board).await.unwrap(), created.state);
+    let added = store
+        .board(&cmd(BoardAction::CreateChannel {
+            path: "ops".parse().unwrap(),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(added.state.name(), Some("Operations"));
+    assert_eq!(added.state.channels(), &BTreeSet::from(["ops".parse().unwrap()]));
+    assert_eq!(store.board_state(board).await.unwrap(), added.state);
 }

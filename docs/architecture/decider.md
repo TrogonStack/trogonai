@@ -127,6 +127,23 @@ in turn, folding that step's events via `C::evolve` before handing the resulting
 next step. This is why `Decision::Act` behaves identically on both paths: neither path
 reimplements the stepping logic.
 
+## Why each append targets one stream
+
+A command can produce several events. The runtime appends them in order, as one atomic batch,
+to the stream named by `Decider::stream_id`. The write precondition applies to that stream.
+In JetStream, the adapter routes the entire batch to one subject.
+
+Two aggregates can live in independent stores. If the first store commits and the second
+is unavailable, the first write is already durable. A JetStream batch across subjects that
+happen to share one physical stream could only work while both aggregates stay there.
+For this reason the decider contract excludes atomic appends across streams or subjects.
+
+For example, if an issue owns its board assignment, moving it can be one event in the
+issue stream. Both boards can update their lists from that event. If the destination
+must independently accept the transfer, give the transfer a durable ID and record each
+step in its owner's stream. The transfer stays pending until the destination accepts it,
+and a retry uses the same ID.
+
 ## The native path: `CommandExecution`
 
 `trogon-decider-runtime`'s

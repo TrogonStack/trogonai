@@ -23,7 +23,7 @@
 ))]
 mod r#gen;
 
-#[cfg(any(feature = "gateway", feature = "schedules", feature = "peers"))]
+#[cfg(any(feature = "gateway", feature = "board", feature = "schedules", feature = "peers"))]
 mod codec;
 
 pub mod constants;

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use board_domain::{
     board::{
-        AccessContext, BoardAction, BoardCommand, BoardEvent, ChannelPattern, GithubIdentity, Grant, Grantee,
-        Permission, Principal,
+        AccessContext, BoardAction, BoardCommand, BoardEvent, BoardEventCase, ChannelPattern, GithubIdentity, Grant,
+        Grantee, Permission, Principal,
     },
     thread::{Content, Labels, ThreadAction, ThreadCommand},
     watcher::{Owner, Target, Watcher},
@@ -130,11 +130,19 @@ async fn watcher_registration_omits_provider_facts_from_the_feed() {
         .await
         .unwrap();
     assert_eq!(registration.len(), 1);
-    let FeedPayload::Board(BoardEvent::WatcherRegistered(projected)) = &registration[0].event else {
+    let FeedPayload::Board(BoardEvent {
+        event: Some(BoardEventCase::WatcherRegistered(projected)),
+    }) = &registration[0].event
+    else {
         panic!("expected a watcher registration");
     };
-    assert_eq!(projected.id, watcher_id);
-    assert!(projected.owner.github.is_none());
+    assert!(projected.watcher.as_option().is_some_and(|watcher| {
+        watcher.id == watcher_id
+            && watcher
+                .owner
+                .as_option()
+                .is_some_and(|owner| owner.github.as_option().is_none())
+    }));
 }
 
 #[tokio::test]

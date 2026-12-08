@@ -13,6 +13,8 @@ test-support = ["dep:tempfile"]
 
 [dependencies]
 board-domain = { workspace = true }
+trogonai-proto = { workspace = true, features = ["board"] }
+buffa = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }

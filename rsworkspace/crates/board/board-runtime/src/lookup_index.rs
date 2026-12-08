@@ -7,7 +7,7 @@ use async_nats::jetstream::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
-    board::BoardEvent,
+    board::{BoardEvent, BoardEventCase, ChannelPath},
     thread::{ThreadChange, ThreadEvent},
 };
 use futures_util::StreamExt;
@@ -188,7 +188,12 @@ impl Lookups {
 
     async fn index(&self, board: &str, stored: &StreamEvent) -> Result<()> {
         let seq = stored.stream_position.as_u64();
-        if let Some(BoardEvent::ChannelCreated { path }) = stored.decode::<BoardEvent>()?.into_decoded() {
+        if let Some(BoardEventCase::ChannelCreated(event)) = stored
+            .decode::<BoardEvent>()?
+            .into_decoded()
+            .and_then(|event| event.event)
+        {
+            let path = ChannelPath::try_from(event.path.as_option().context("channel event missing path")?)?;
             observe(
                 &self.buckets.channels,
                 format!("v2.{board}.{}", dimension(path.as_str())),

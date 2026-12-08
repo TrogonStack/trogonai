@@ -1360,6 +1360,22 @@ impl trogon_decider_runtime::SnapshotType for ThreadState {
     }
 }
 
+impl trogon_decider_runtime::SnapshotPayloadEncode for ThreadState {
+    type Error = serde_json::Error;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        serde_json::to_vec(self)
+    }
+}
+
+impl trogon_decider_runtime::SnapshotPayloadDecode for ThreadState {
+    type Error = serde_json::Error;
+
+    fn decode(payload: trogon_decider_runtime::SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        serde_json::from_slice(payload.payload)
+    }
+}
+
 impl Evolve<ThreadEvent> for ThreadState {
     type Error = ThreadError;
 

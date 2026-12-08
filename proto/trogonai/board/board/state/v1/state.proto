@@ -1,0 +1,43 @@
+edition = "2024";
+
+package trogonai.board.board.state.v1;
+
+import "trogonai/board/board/v1/values.proto";
+
+// BoardStateSnapshot is the complete rebuildable Board aggregate state.
+message BoardStateSnapshot {
+  string name = 1;
+  repeated trogonai.board.board.v1.ChannelPath channels = 2;
+  repeated GrantEntry grants = 3;
+  repeated GrantBundleEntry grant_bundles = 4;
+  repeated WatcherEntry watchers = 5;
+  repeated ConnectorSyncEntry connector_sync = 6;
+  repeated ConnectorSourceEntry connector_sources = 7;
+}
+
+message GrantEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Grant grant = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GrantBundleEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.GrantBundle grant = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message WatcherEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Watcher watcher = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ConnectorSyncEntry preserves the channel-to-key map ordering.
+message ConnectorSyncEntry {
+  trogonai.board.board.v1.ChannelPath channel = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated trogonai.board.board.v1.ConnectorSyncBinding bindings = 2;
+}
+
+// ConnectorSourceEntry preserves the workload-to-external-channel map ordering.
+message ConnectorSourceEntry {
+  trogonai.board.board.v1.PrincipalId workload_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated trogonai.board.board.v1.ConnectorSourceBinding bindings = 2;
+}
