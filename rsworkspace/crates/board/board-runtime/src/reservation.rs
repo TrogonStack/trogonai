@@ -29,7 +29,7 @@ use trogonai_proto::board::reservations::v1::ReservationEvent;
 
 use crate::{Family, Store, lookup::Lookups, thread_revision::is_revision_conflict};
 
-const ATTEMPTS: usize = 16;
+mod constants;
 
 /// Outcome of a reservation claim.
 #[derive(Debug, PartialEq, Eq)]
@@ -108,7 +108,7 @@ impl Store {
         let key = reservation_id(identity);
         let adapter = self.aggregate(board, Family::Reservation)?;
         let mut legacy = Some(legacy);
-        for _ in 0..ATTEMPTS {
+        for _ in 0..constants::ATTEMPTS {
             if let Some(backfill) = legacy.take() {
                 let state =
                     Box::pin(self.state::<ReservationState, ReservationEvent>(board, Family::Reservation, &key))
