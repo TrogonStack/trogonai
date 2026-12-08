@@ -139,7 +139,7 @@ impl Journal {
 }
 
 fn subject(stream_id: &str) -> Result<StreamSubject, JournalError> {
-    StreamSubject::new(stream_id.to_owned()).map_err(|error| JournalError::Subject(error.to_string()))
+    StreamSubject::new(stream_id).map_err(|error| JournalError::Subject(error.to_string()))
 }
 
 /// Records written before the stream moved onto the decider runtime are JSON without a type header.

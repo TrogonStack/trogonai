@@ -9,14 +9,17 @@ use trogon_decider_runtime::{
     WriteSnapshotRequest, WriteSnapshotResponse,
 };
 
+/// A folded state and the stream revision it was folded through.
+type CachedState = (u64, Arc<PullWatcherState>);
+
 /// Folded journal states kept in memory, keyed by subject.
 #[derive(Clone, Default)]
 pub(super) struct StateCache {
-    states: Arc<Mutex<BTreeMap<String, (u64, Arc<PullWatcherState>)>>>,
+    states: Arc<Mutex<BTreeMap<String, CachedState>>>,
 }
 
 impl StateCache {
-    pub(super) fn get(&self, subject: &str) -> Option<(u64, Arc<PullWatcherState>)> {
+    pub(super) fn get(&self, subject: &str) -> Option<CachedState> {
         self.states
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
