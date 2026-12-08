@@ -1,8 +1,10 @@
 mod audit;
+mod constants;
 mod egress;
 use crate::{
     Store,
     feed::{Cursor, Feed, FeedEvent},
+    legacy_journal::{Journal, LegacyEvent, LegacyRecord, legacy_event},
 };
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
@@ -13,7 +15,9 @@ use async_nats::{
 use board_domain::{
     board::{AccessContext, BoardEvent, BoardEventCase},
     watcher::{Owner, Target, Watcher},
+    watcher_dead_letter::{DeadLetter, DeadLetterDecideError, DeadLetterDelivery, LegacyDeadLetter},
 };
+use constants::{DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM};
 pub use egress::Egress;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -22,13 +26,15 @@ use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::{ensure_bucket, ensure_stream};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 
-#[derive(Serialize)]
-struct DeadLetterPayload<'a> {
-    board: &'a str,
-    watcher: &'a str,
-    cursor: &'a Cursor,
-    attempts: u32,
+/// Dead letters recorded before the decider runtime are JSON [`LegacyDeadLetter`] records.
+fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
+    legacy_event(
+        &LegacyDeadLetter::decode(record.payload)
+            .map_err(|error| error.to_string())?
+            .into_event(record.message_id),
+    )
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -57,6 +63,7 @@ pub enum DeliveryOutcome {
 pub struct Watchers {
     store: Store,
     state: kv::Store,
+    dead_letters: Journal,
     egress: Egress,
     audit: Option<Arc<audit::WatcherAudit>>,
     registrations: Arc<Mutex<Registrations>>,
@@ -82,11 +89,11 @@ impl Watchers {
             },
         )
         .await?;
-        ensure_stream(
+        let dead_letters = ensure_stream(
             &store.js,
             jetstream::stream::Config {
-                name: "BOARD_WATCHER_DLQ".into(),
-                subjects: vec!["trogonai.board.v1.watchers.dlq.*".into()],
+                name: DEAD_LETTER_STREAM.into(),
+                subjects: vec![format!("{DEAD_LETTER_PREFIX}.*")],
                 ..Default::default()
             },
         )
@@ -94,6 +101,7 @@ impl Watchers {
         Ok(Self {
             store: store.clone(),
             state,
+            dead_letters: Journal::new(store.js.clone(), dead_letters, DEAD_LETTER_STREAM, legacy),
             egress,
             audit: None,
             registrations: Default::default(),
@@ -280,20 +288,17 @@ impl Watchers {
                         .map_or(0, |r| r.failures)
                         .saturating_add(1);
                     if failures > retry_limit {
-                        let dlq = format!("trogonai.board.v1.watchers.dlq.{id}");
-                        let body = DeadLetterPayload {
-                            board,
-                            watcher: id,
-                            cursor: &cursor,
-                            attempts: failures,
-                        };
-                        let mut headers = HeaderMap::new();
-                        headers.insert("Nats-Msg-Id", format!("{key}.{}", cursor.0).as_str());
-                        self.store
-                            .js
-                            .publish_with_headers(dlq, headers, serde_json::to_vec(&body)?.into())
-                            .await?
-                            .await?;
+                        self.dead_letter(DeadLetterDelivery {
+                            subject: format!("{DEAD_LETTER_PREFIX}.{id}"),
+                            dead_letter: DeadLetter {
+                                delivery_id: format!("{key}.{}", cursor.0),
+                                board: board.to_owned(),
+                                watcher: id.to_owned(),
+                                cursor: cursor.0.clone(),
+                                attempts: failures,
+                            },
+                        })
+                        .await?;
                         outcome = DeliveryOutcome::DeadLettered;
                     } else {
                         let base = u64::try_from(initial_backoff.as_millis()).unwrap_or(u64::MAX);
@@ -319,6 +324,16 @@ impl Watchers {
         {
             Ok(_) => Ok(outcome),
             Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(outcome),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Records a dead letter once per delivery id, however often a step retries it.
+    async fn dead_letter(&self, command: DeadLetterDelivery) -> Result<()> {
+        let execution = CommandExecution::new(&self.dead_letters, &command)
+            .with_conflict_retry(ConflictRetryLimit::try_new(DEAD_LETTER_RETRIES)?);
+        match Box::pin(execution.execute()).await {
+            Ok(_) | Err(CommandError::Decide(DeadLetterDecideError::AlreadyDeadLettered)) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
