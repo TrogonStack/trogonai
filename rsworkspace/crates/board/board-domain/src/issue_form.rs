@@ -87,7 +87,9 @@ pub struct Upload {
     pub content: Vec<u8>,
 }
 
+pub mod aggregate;
 mod binary;
+mod proto;
 
 impl Submission {
     pub fn validate_uploads(&self) -> Result<(), IssueError> {

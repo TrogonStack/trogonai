@@ -24,6 +24,7 @@ mod grant_types;
 mod grant_writes;
 pub mod legacy_json;
 mod snapshot_codec;
+pub(crate) use codec::owner_to_proto;
 use codec::*;
 pub use grant_types::{
     GrantBundle, GrantCan, GrantRules, GrantScope, GrantWriteError, is_project_id, project_workload,

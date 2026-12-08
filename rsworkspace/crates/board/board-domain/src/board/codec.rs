@@ -215,7 +215,7 @@ fn event_filter_to_proto(value: &EventFilter) -> v1::EventFilter {
     }
 }
 
-fn owner_to_proto(value: &Owner) -> v1::Owner {
+pub(crate) fn owner_to_proto(value: &Owner) -> v1::Owner {
     v1::Owner {
         principal: principal_to_proto(&value.principal).into(),
         github: value.github.as_deref().map(github_identity_to_proto).into(),
