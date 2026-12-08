@@ -24,6 +24,12 @@ pub mod thread_change {
             ::buffa::alloc::boxed::Box<super::super::super::TaskAttachedChange>,
         ),
         Task(::buffa::alloc::boxed::Box<super::super::super::TaskChange>),
+        ClaimAttemptClosed(
+            ::buffa::alloc::boxed::Box<super::super::super::ClaimAttemptClosed>,
+        ),
+        GraphEffectClosed(
+            ::buffa::alloc::boxed::Box<super::super::super::GraphEffectClosed>,
+        ),
         TransferFenceAcquired(
             ::buffa::alloc::boxed::Box<super::super::super::TransferFenceAcquired>,
         ),
@@ -143,6 +149,28 @@ pub mod thread_change {
             Self::Some(Change::from(v))
         }
     }
+    impl From<super::super::super::ClaimAttemptClosed> for Change {
+        fn from(v: super::super::super::ClaimAttemptClosed) -> Self {
+            Self::ClaimAttemptClosed(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ClaimAttemptClosed>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::ClaimAttemptClosed) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
+    impl From<super::super::super::GraphEffectClosed> for Change {
+        fn from(v: super::super::super::GraphEffectClosed) -> Self {
+            Self::GraphEffectClosed(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::GraphEffectClosed>
+    for ::core::option::Option<Change> {
+        fn from(v: super::super::super::GraphEffectClosed) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
     impl From<super::super::super::TransferFenceAcquired> for Change {
         fn from(v: super::super::super::TransferFenceAcquired) -> Self {
             Self::TransferFenceAcquired(::buffa::alloc::boxed::Box::new(v))
@@ -224,6 +252,12 @@ pub mod thread_change {
                 Self::Task(v) => {
                     map.serialize_entry("task", &**v)?;
                 }
+                Self::ClaimAttemptClosed(v) => {
+                    map.serialize_entry("claimAttemptClosed", &**v)?;
+                }
+                Self::GraphEffectClosed(v) => {
+                    map.serialize_entry("graphEffectClosed", &**v)?;
+                }
                 Self::TransferFenceAcquired(v) => {
                     map.serialize_entry("transferFenceAcquired", &**v)?;
                 }
@@ -261,6 +295,9 @@ pub mod task_event {
             ::buffa::alloc::boxed::Box<super::super::super::TaskNeedsChangedEvent>,
         ),
         Expired(::buffa::alloc::boxed::Box<super::super::super::TaskExpiredEvent>),
+        DependencyChanged(
+            ::buffa::alloc::boxed::Box<super::super::super::TaskDependencyChangedEvent>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::TaskReadyEvent> for Event {
@@ -396,6 +433,17 @@ pub mod task_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::TaskDependencyChangedEvent> for Event {
+        fn from(v: super::super::super::TaskDependencyChangedEvent) -> Self {
+            Self::DependencyChanged(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskDependencyChangedEvent>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TaskDependencyChangedEvent) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -442,6 +490,9 @@ pub mod task_event {
                 }
                 Self::Expired(v) => {
                     map.serialize_entry("expired", &**v)?;
+                }
+                Self::DependencyChanged(v) => {
+                    map.serialize_entry("dependencyChanged", &**v)?;
                 }
             }
             map.end()

@@ -199,6 +199,16 @@ pub enum ThreadAction {
     HandoffTask {
         assignee: String,
     },
+    #[serde(skip)]
+    CloseGraphEffect {
+        proposal: String,
+    },
+    #[serde(skip)]
+    CloseClaimAttempt {
+        request: String,
+        attempt: u64,
+        if_revision: u64,
+    },
     ClaimReady {
         if_revision: u64,
         lease_ms: u64,
@@ -250,6 +260,12 @@ impl ThreadAction {
             ThreadAction::ClaimReady {
                 if_revision, lease_ms, ..
             } => serde_json::to_vec(&("claim_ready", if_revision, lease_ms)),
+            ThreadAction::CloseClaimAttempt {
+                request,
+                attempt,
+                if_revision,
+            } => serde_json::to_vec(&("close_claim_attempt", request, attempt, if_revision)),
+            ThreadAction::CloseGraphEffect { proposal } => serde_json::to_vec(&("close_graph_effect", proposal)),
             action => serde_json::to_vec(action),
         }
         .map_err(|_| ThreadError::Invalid("command serialization"))?;
@@ -1458,7 +1474,13 @@ impl ThreadState {
         if self.transfer_fence.is_some() {
             return Err(ThreadError::TransferFenced);
         }
-        if !cmd.can_write_locked && self.conversation().locked {
+        if !cmd.can_write_locked
+            && self.conversation().locked
+            && !matches!(
+                cmd.action,
+                ThreadAction::CloseClaimAttempt { .. } | ThreadAction::CloseGraphEffect { .. }
+            )
+        {
             return Err(ThreadError::Locked);
         }
         if let ThreadAction::ImportConnectorChange {
@@ -1508,6 +1530,40 @@ impl ThreadState {
         let mut channel = self.channel.as_deref().unwrap_or("");
         let mut snapshots = Vec::new();
         match &cmd.action {
+            ThreadAction::CloseGraphEffect { proposal } => {
+                if proposal.is_empty()
+                    || cmd.idempotency_key.as_deref() != Some(format!("board.graph.close.{proposal}").as_str())
+                {
+                    return Err(ThreadError::Invalid("graph fence"));
+                }
+                let root = self.writable(&cmd.thread_id, None)?;
+                snapshots.push((
+                    thread_change(ThreadChangeCase::GraphEffectClosed(Box::new(v1::GraphEffectClosed {
+                        proposal: proposal.clone(),
+                    }))),
+                    root,
+                    None,
+                ));
+            }
+
+            ThreadAction::CloseClaimAttempt {
+                request,
+                attempt,
+                if_revision,
+            } => {
+                if cmd.idempotency_key.as_deref() != Some(request.as_str()) || *attempt == 0 {
+                    return Err(ThreadError::Invalid("claim fence"));
+                }
+                let root = self.writable(&cmd.thread_id, Some(*if_revision))?;
+                snapshots.push((
+                    thread_change(ThreadChangeCase::ClaimAttemptClosed(Box::new(v1::ClaimAttemptClosed {
+                        request: request.clone(),
+                        attempt: *attempt,
+                    }))),
+                    root,
+                    None,
+                ));
+            }
             ThreadAction::RecordConnectorDelivery { message, delivery } => {
                 if !cmd.actor_is_workload || cmd.actor != delivery.owner().value.replace('%', "%25").replace('+', "%2B")
                 {
@@ -2052,6 +2108,7 @@ impl ThreadState {
                     return Err(ThreadError::Task(crate::task::TaskError::StaleLease));
                 }
                 for event in events {
+                    let only_position = matches!(event.event.as_ref(),Some(TaskEventCase::DependencyChanged(change)) if task.completed_needs().contains(&change.dependency)==change.completed);
                     task.apply(&event);
                     if let Some(command) = vercel {
                         task.apply_vercel_metadata(command, &event);
@@ -2088,10 +2145,12 @@ impl ThreadState {
                             disposition: disposition.into(),
                         }
                         .into();
-                    } else {
+                    } else if !matches!(event.event.as_ref(), Some(TaskEventCase::DependencyChanged(_))) {
                         task.completion = Default::default();
                     }
-                    root.advance_revision()?;
+                    if !only_position {
+                        root.advance_revision()?;
+                    }
                     labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
                     snapshots.push((task_change(event), root.clone(), Some(task.clone())));
                 }
@@ -2280,6 +2339,10 @@ impl Evolve<ThreadEvent> for ThreadState {
                 if matches!(change, Some(ThreadChangeCase::ConnectorDelivery(_)))
                     && old == event_message
                     && !old.is_deleted() => {}
+            (false, Some(old))
+                if old == event_message
+                    && matches!(event.change().and_then(|c|c.task_event()).and_then(|e|e.case()),Some(TaskEventCase::DependencyChanged(change)) if self.task().is_some_and(|t|t.completed_needs().contains(&change.dependency)==change.completed)) =>
+                {}
             (true, None) if event_message.revision == 1 => {
                 self.message_order.push(event_message.id.clone());
             }

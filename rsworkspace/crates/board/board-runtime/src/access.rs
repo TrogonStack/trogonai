@@ -799,6 +799,7 @@ impl Store {
             return Err(ThreadError::Locked.into());
         }
         let allowed = match &action {
+            ThreadAction::CloseClaimAttempt { .. } | ThreadAction::CloseGraphEffect { .. } => false,
             ThreadAction::React { .. } => {
                 rights.contains(&Permission::Read)
                     && rights.contains(&Permission::React)

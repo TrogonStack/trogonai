@@ -158,6 +158,7 @@ fn dependency_reaction_reports_deleted_when_the_task_root_was_tombstoned() {
     .unwrap();
     let reactor = command(ThreadAction::Task {
         command: TaskCommand::DependencyChanged {
+            observed_position: 0,
             dependency: "required-task".into(),
             completed: true,
         },
@@ -502,4 +503,73 @@ fn fence_preserves_an_applied_receipt() {
         })
     );
     assert_eq!(state.decide(&reply("msg-2", "thr-1")), Err(ThreadError::TransferFenced));
+}
+
+#[test]
+fn closing_a_claim_attempt_preserves_a_receiver_receipt_that_rejects_a_delayed_grant() {
+    let mut state = ThreadState::default();
+    execute(
+        &mut state,
+        &command(ThreadAction::CreateTask {
+            assignee: None,
+            channel: "dev".into(),
+            content: content("build"),
+            labels: Labels::new(),
+            needs: BTreeSet::new(),
+        }),
+    )
+    .unwrap();
+    let revision = state.root().unwrap().revision;
+    let key = "board.claim-next.test";
+    let mut close = command(ThreadAction::CloseClaimAttempt {
+        request: key.into(),
+        attempt: 1,
+        if_revision: revision,
+    });
+    close.idempotency_key = Some(key.into());
+    execute(&mut state, &close).unwrap();
+    assert!(matches!(state.decide(&close), Err(ThreadError::AlreadyApplied { .. })));
+    let grant = ThreadCommand {
+        action: ThreadAction::ClaimReady {
+            if_revision: revision,
+            lease_ms: 200,
+            now_ms: 10,
+        },
+        ..close
+    };
+    assert_eq!(state.decide(&grant), Err(ThreadError::KeyConflict));
+}
+
+#[test]
+fn redundant_observation_on_completed_dependent_preserves_revision_and_completion() {
+    let mut state = ThreadState::default();
+    execute(
+        &mut state,
+        &command(ThreadAction::CreateTask {
+            channel: "dev".into(),
+            content: content("dependent"),
+            needs: BTreeSet::from(["need".into()]),
+            assignee: None,
+            labels: Labels::new(),
+        }),
+    )
+    .unwrap();
+    let observe = |pos| TaskCommand::DependencyChanged {
+        dependency: "need".into(),
+        completed: true,
+        observed_position: pos,
+    };
+    let action = |c| command(ThreadAction::Task { command: c, now_ms: 1 });
+    for c in [
+        observe(1),
+        TaskCommand::Claim { lease_ms: 100 },
+        TaskCommand::Complete { epoch: 1 },
+    ] {
+        execute(&mut state, &action(c)).unwrap();
+    }
+    let before = state.clone();
+    assert!(state.task().unwrap().completion.is_set());
+    let result = execute(&mut state, &action(observe(2)));
+    assert!(matches!(result, Err(ThreadError::NoChange)) || result.unwrap().is_empty());
+    assert_eq!(before, state);
 }

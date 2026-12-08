@@ -10252,6 +10252,17 @@ pub struct Task {
     /// Field 12: `completed_needs`
     #[serde(rename = "completedNeeds", alias = "completed_needs")]
     pub completed_needs: ::buffa::MessageField<StringSet, ::buffa::Inline<StringSet>>,
+    /// Field 13: `observed_positions`
+    #[serde(
+        rename = "observedPositions",
+        alias = "observed_positions",
+        with = "::buffa::json_helpers::proto_map",
+        skip_serializing_if = "::buffa::__private::HashMap::is_empty"
+    )]
+    pub observed_positions: ::buffa::__private::HashMap<
+        ::buffa::alloc::string::String,
+        u64,
+    >,
 }
 impl ::core::fmt::Debug for Task {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -10268,6 +10279,7 @@ impl ::core::fmt::Debug for Task {
             .field("assignee", &self.assignee)
             .field("needs", &self.needs)
             .field("completed_needs", &self.completed_needs)
+            .field("observed_positions", &self.observed_positions)
             .finish()
     }
 }
@@ -10409,6 +10421,12 @@ impl ::buffa::Message for Task {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        size
+            += ::buffa::map_codec::field_len::<
+                ::buffa::map_codec::Str,
+                ::buffa::map_codec::Uint64,
+                _,
+            >(&self.observed_positions, 1u64);
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -10470,6 +10488,11 @@ impl ::buffa::Message for Task {
             );
             self.completed_needs.write_to(__cache, buf);
         }
+        ::buffa::map_codec::write_field::<
+            ::buffa::map_codec::Str,
+            ::buffa::map_codec::Uint64,
+            _,
+        >(&self.observed_positions, 13u32, buf);
     }
     fn merge_field(
         &mut self,
@@ -10607,6 +10630,17 @@ impl ::buffa::Message for Task {
                     ctx,
                 )?;
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::map_codec::merge_entry::<
+                    ::buffa::map_codec::Str,
+                    ::buffa::map_codec::Uint64,
+                    _,
+                >(&mut self.observed_positions, buf, ctx)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -10626,6 +10660,7 @@ impl ::buffa::Message for Task {
         self.assignee = ::core::option::Option::None;
         self.needs = ::buffa::MessageField::none();
         self.completed_needs = ::buffa::MessageField::none();
+        self.observed_positions.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for Task {

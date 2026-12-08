@@ -47,6 +47,15 @@ message TaskChange {
   TaskEvent event = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
+message ClaimAttemptClosed {
+  string request = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 attempt = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message GraphEffectClosed {
+  string proposal = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message TransferFenceAcquired {
   string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
 }
@@ -85,6 +94,8 @@ message ThreadChange {
     TaskCreatedChange task_created = 8;
     TaskAttachedChange task_attached = 9;
     TaskChange task = 10;
+    ClaimAttemptClosed claim_attempt_closed = 11;
+    GraphEffectClosed graph_effect_closed = 12;
     TransferFenceAcquired transfer_fence_acquired = 13;
     TransferFenceReleased transfer_fence_released = 14;
     TransferFenceDeclined transfer_fence_declined = 15;
@@ -139,6 +150,13 @@ message TaskNeedsChangedEvent {
   StringSet completed = 2 [features.field_presence = LEGACY_REQUIRED];
 }
 
+message TaskDependencyChangedEvent {
+  string dependency = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool completed = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 observed_position = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool position_only = 4;
+}
+
 message TaskExpiredEvent {}
 
 message TaskEvent {
@@ -156,6 +174,7 @@ message TaskEvent {
     TaskAssignedEvent assigned = 11;
     TaskNeedsChangedEvent needs_changed = 12;
     TaskExpiredEvent expired = 13;
+    TaskDependencyChangedEvent dependency_changed = 14;
   }
 }
 

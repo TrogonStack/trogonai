@@ -326,7 +326,7 @@ async fn batch_admission_and_transfer_compete_for_the_same_root() -> Result<()> 
         }
     );
     match transfer? {
-        Reserved::Held => {
+        Reserved::Acquired | Reserved::Held => {
             assert!(matches!(
                 batch_result.unwrap_err().downcast_ref::<BatchAdmissionError>(),
                 Some(BatchAdmissionError::Taken)
