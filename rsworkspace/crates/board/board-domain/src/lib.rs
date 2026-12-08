@@ -15,13 +15,16 @@ pub mod issue_relationships;
 pub mod issue_status;
 pub mod pull_watcher;
 pub mod reservation;
+pub mod request_binding;
 pub mod schedule;
 pub mod schema_registry;
 pub mod slack_inbound;
+pub mod subscription;
 pub mod task;
 pub mod task_completion;
 pub mod tenant_definitions;
 pub mod thread;
+pub mod view_catalog;
 pub mod watcher;
 pub mod watcher_dead_letter;
 

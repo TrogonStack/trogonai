@@ -8,4 +8,6 @@ import "trogonai/board/handles/v1/events.proto";
 // absent owner means the handle is free.
 message HandleStateSnapshot {
   trogonai.board.handles.v1.HandleOwner owner = 1;
+  // True once any event was recorded, so a legacy record is never imported twice.
+  bool initialized = 2 [features.field_presence = LEGACY_REQUIRED];
 }

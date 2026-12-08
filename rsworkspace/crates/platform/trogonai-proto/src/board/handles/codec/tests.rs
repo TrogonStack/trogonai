@@ -93,6 +93,7 @@ fn event_decode_rejects_malformed_payload() {
 fn state() -> state_v1::HandleStateSnapshot {
     state_v1::HandleStateSnapshot {
         owner: MessageField::some(owner()),
+        initialized: true,
     }
 }
 

@@ -82,6 +82,16 @@ fn reserve_records_an_import() {
 }
 
 #[test]
+fn an_import_never_lands_on_existing_history() {
+    let mut command = reserve("alice");
+    command.imported = true;
+    TestCase::<ReserveHandle>::new()
+        .given([reserved("alice", true), released("alice")])
+        .when(command)
+        .then_error(HandleError::AlreadyImported);
+}
+
+#[test]
 fn reserve_succeeds_after_release() {
     TestCase::<ReserveHandle>::new()
         .given([reserved("alice", false), released("alice")])
