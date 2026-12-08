@@ -183,6 +183,13 @@ message TaskBatchReservationAttempt {
   string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
   uint64 deadline_ms = 2 [features.field_presence = LEGACY_REQUIRED];
   TaskBatchManifest manifest = 3 [features.field_presence = LEGACY_REQUIRED];
+  TaskBatchPlanInputs plan_inputs = 4;
+}
+
+message TaskBatchPlanInputs {
+  bytes request_digest = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated string completed = 2;
+  ActorProfile actor_profile = 3;
 }
 
 message TaskBatchItem {

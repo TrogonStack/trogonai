@@ -268,6 +268,7 @@ fn deployed_completed_batch_receipt_retains_its_thread_ids() -> Result<()> {
 
 fn reservation_attempt() -> TaskBatchReservationAttempt {
     TaskBatchReservationAttempt {
+        plan_inputs: Default::default(),
         attempt_id: "first".into(),
         deadline_ms: 10,
         manifest: TaskBatchManifest {
@@ -960,5 +961,84 @@ async fn ready_prefix_rejects_a_gap_before_materialization() -> Result<()> {
     .await?;
     let decision = store.batch_decision(&subject).await;
     assert!(matches!(decision, Err(ref error) if error.is::<super::InvalidBatchJournalError>()));
+    Ok(())
+}
+
+async fn prerequisite(store: &Store, caller: &Caller) -> Result<String> {
+    let issue = store
+        .create_issue(
+            BOARD,
+            caller,
+            NewIssue {
+                title: "prerequisite".into(),
+                channel: "dev/batch".parse()?,
+                tenant: Default::default(),
+                body: String::new(),
+                status: IssueStatus::Todo,
+                labels: Default::default(),
+                assignees: Default::default(),
+                fields: Default::default(),
+                issue_type: None,
+                milestone: None,
+            },
+            None,
+        )
+        .await?;
+    store
+        .write_message(
+            BOARD,
+            caller,
+            &issue.id,
+            None,
+            board_domain::thread::ThreadAction::AttachTask,
+        )
+        .await?;
+    Ok(issue.id)
+}
+
+async fn complete_prerequisite(store: &Store, caller: &Caller, thread: &str) -> Result<()> {
+    use board_domain::{task::TaskCommand, thread::ThreadAction};
+    for command in [
+        TaskCommand::Claim { lease_ms: 60_000 },
+        TaskCommand::Complete { epoch: 1 },
+    ] {
+        store
+            .write_message(
+                BOARD,
+                caller,
+                thread,
+                None,
+                ThreadAction::Task {
+                    command,
+                    now_ms: crate::clock::clock_ms()?,
+                },
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn chunk_retry_after_prerequisite_completion_preserves_attempt() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let need = prerequisite(&store, &caller).await?;
+    let input = || -> Result<VercelBatch> {
+        let mut input = batch(Some("resume"), "resume")?;
+        input.tasks[0].needs = vec![PlanNeed::ThreadId(need.clone())];
+        for item in &mut input.tasks {
+            item.content.markdown = "x".repeat(300 * 1024);
+        }
+        Ok(input)
+    };
+    let crash = super::super::test_hook::CRASH_AFTER_CHUNK
+        .scope(1, store.create_vercel_batch(BOARD, &caller, input()?))
+        .await;
+    assert!(crash.is_err_and(|e| e.to_string().contains("interrupted after batch plan chunk")));
+    complete_prerequisite(&store, &caller, &need).await?;
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("resume"))?;
+    let (prior, _) = store.batch_attempt(&subject).await?.context("held attempt")?;
+    let retry = store.create_vercel_batch(BOARD, &caller, input()?).await;
+    assert!(retry.is_ok(), "retry failed: {:?}", retry.as_ref().err());
+    assert_eq!(retry?.threads, prior.manifest.thread_ids);
     Ok(())
 }

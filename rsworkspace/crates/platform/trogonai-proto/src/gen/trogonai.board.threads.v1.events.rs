@@ -6068,6 +6068,16 @@ pub struct TaskBatchReservationAttempt {
         TaskBatchManifest,
         ::buffa::Inline<TaskBatchManifest>,
     >,
+    /// Field 4: `plan_inputs`
+    #[serde(
+        rename = "planInputs",
+        alias = "plan_inputs",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub plan_inputs: ::buffa::MessageField<
+        TaskBatchPlanInputs,
+        ::buffa::Inline<TaskBatchPlanInputs>,
+    >,
 }
 impl ::core::fmt::Debug for TaskBatchReservationAttempt {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -6075,6 +6085,7 @@ impl ::core::fmt::Debug for TaskBatchReservationAttempt {
             .field("attempt_id", &self.attempt_id)
             .field("deadline_ms", &self.deadline_ms)
             .field("manifest", &self.manifest)
+            .field("plan_inputs", &self.plan_inputs)
             .finish()
     }
 }
@@ -6115,6 +6126,14 @@ impl ::buffa::Message for TaskBatchReservationAttempt {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.plan_inputs.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.plan_inputs.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -6133,6 +6152,14 @@ impl ::buffa::Message for TaskBatchReservationAttempt {
                 buf,
             );
             self.manifest.write_to(__cache, buf);
+        }
+        if self.plan_inputs.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.plan_inputs.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -6171,6 +6198,17 @@ impl ::buffa::Message for TaskBatchReservationAttempt {
                     ctx,
                 )?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.plan_inputs.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -6181,6 +6219,7 @@ impl ::buffa::Message for TaskBatchReservationAttempt {
         self.attempt_id.clear();
         self.deadline_ms = 0u64;
         self.manifest = ::buffa::MessageField::none();
+        self.plan_inputs = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskBatchReservationAttempt {
@@ -6201,6 +6240,177 @@ pub const __TASK_BATCH_RESERVATION_ATTEMPT_JSON_ANY: ::buffa::type_registry::Jso
     type_url: "type.googleapis.com/trogonai.board.threads.v1.TaskBatchReservationAttempt",
     to_json: ::buffa::type_registry::any_to_json::<TaskBatchReservationAttempt>,
     from_json: ::buffa::type_registry::any_from_json::<TaskBatchReservationAttempt>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TaskBatchPlanInputs {
+    /// Field 1: `request_digest`
+    #[serde(
+        rename = "requestDigest",
+        alias = "request_digest",
+        with = "::buffa::json_helpers::bytes"
+    )]
+    pub request_digest: ::buffa::alloc::vec::Vec<u8>,
+    /// Field 2: `completed`
+    #[serde(
+        rename = "completed",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub completed: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 3: `actor_profile`
+    #[serde(
+        rename = "actorProfile",
+        alias = "actor_profile",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub actor_profile: ::buffa::MessageField<
+        ActorProfile,
+        ::buffa::Inline<ActorProfile>,
+    >,
+}
+impl ::core::fmt::Debug for TaskBatchPlanInputs {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TaskBatchPlanInputs")
+            .field("request_digest", &self.request_digest)
+            .field("completed", &self.completed)
+            .field("actor_profile", &self.actor_profile)
+            .finish()
+    }
+}
+impl TaskBatchPlanInputs {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchPlanInputs";
+}
+::buffa::impl_default_instance!(TaskBatchPlanInputs);
+impl ::buffa::MessageName for TaskBatchPlanInputs {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TaskBatchPlanInputs";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TaskBatchPlanInputs";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchPlanInputs";
+}
+impl ::buffa::Message for TaskBatchPlanInputs {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::bytes_encoded_len(&self.request_digest) as u64;
+        for v in &self.completed {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.actor_profile.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.actor_profile.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_shared_bytes_field(1u32, &self.request_digest, buf);
+        for v in &self.completed {
+            ::buffa::types::put_string_field(2u32, v, buf);
+        }
+        if self.actor_profile.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.actor_profile.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(&mut self.request_digest, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.completed.push(__elem);
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.actor_profile.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.request_digest.clear();
+        self.completed.clear();
+        self.actor_profile = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TaskBatchPlanInputs {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TASK_BATCH_PLAN_INPUTS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.TaskBatchPlanInputs",
+    to_json: ::buffa::type_registry::any_to_json::<TaskBatchPlanInputs>,
+    from_json: ::buffa::type_registry::any_from_json::<TaskBatchPlanInputs>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]

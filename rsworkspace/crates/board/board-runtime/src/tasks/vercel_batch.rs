@@ -34,6 +34,7 @@ mod test_hook;
 use admission::{BatchAdmissionError, Cancellation};
 use constants::ADMISSION_TIMEOUT_MS;
 
+#[derive(Serialize)]
 pub struct VercelBatchTask {
     pub key: Option<String>,
     pub content: Content,
@@ -135,7 +136,15 @@ impl Store {
                 })
                 .collect(),
         };
+        let request_digest = Sha256::digest(serde_json::to_vec(&(
+            &actor,
+            &input.channel,
+            &input.request,
+            &input.tasks,
+        ))?)
+        .to_vec();
         let mut attempt = TaskBatchReservationAttempt {
+            plan_inputs: Default::default(),
             attempt_id,
             deadline_ms: crate::clock::clock_ms()?.saturating_add(ADMISSION_TIMEOUT_MS),
             manifest: manifest.clone().into(),
@@ -185,6 +194,9 @@ impl Store {
                     if recorded && prior.attempt_id != attempt.attempt_id {
                         return Err(BatchAdmissionError::Cancelled.into());
                     }
+                    if let Some(inputs) = prior.plan_inputs.as_option() {
+                        ensure!(inputs.request_digest == request_digest, ThreadError::KeyConflict);
+                    }
                     manifest = (*prior.manifest).clone();
                     attempt = prior;
                     recorded = true;
@@ -208,7 +220,31 @@ impl Store {
                     return Err(error);
                 }
             };
-            let plan = BatchItemPlan { items };
+            let mut plan = BatchItemPlan { items };
+            if let Some(inputs) = attempt.plan_inputs.as_option() {
+                let completed: BTreeSet<_> = inputs.completed.iter().collect();
+                for item in &mut plan.items {
+                    item.completed = item
+                        .needs
+                        .iter()
+                        .filter(|need| completed.contains(need))
+                        .cloned()
+                        .collect();
+                    item.actor_profile = inputs.actor_profile.clone();
+                }
+            } else if !recorded {
+                let completed: BTreeSet<_> = plan
+                    .items
+                    .iter()
+                    .flat_map(|item| item.completed.iter().cloned())
+                    .collect();
+                attempt.plan_inputs = trogonai_proto::board::threads::v1::TaskBatchPlanInputs {
+                    request_digest: request_digest.clone(),
+                    completed: completed.into_iter().collect(),
+                    actor_profile: caller.actor_profile().into(),
+                }
+                .into();
+            }
             let digest = Sha256::digest(plan.encode_to_vec()).to_vec();
             if recorded {
                 ensure!(
