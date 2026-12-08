@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-use trogon_decider::{EventEncode, EventType};
-use trogon_decider_nats::StreamSubjectResolver;
 
 use anyhow::{Context, Result, ensure};
 use board_domain::{
@@ -14,6 +12,7 @@ use crate::{
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
     connector_import::rewrite_mentions,
+    thread_revision::is_revision_conflict,
 };
 
 pub enum ConnectorTargetInput<'a> {
@@ -250,13 +249,9 @@ impl Store {
             _ => None,
         };
         for _ in 0..8 {
-            let head = if let Some(intake) = intake {
-                let head = self.stream().get_info().await?.state.last_sequence;
+            if let Some(intake) = intake {
                 self.refresh_connector_intake(board, caller, intake).await?;
-                Some(head)
-            } else {
-                None
-            };
+            }
             let Some(located) = self.connector_change_target(board, caller, &input).await? else {
                 return Ok(None);
             };
@@ -407,8 +402,9 @@ impl Store {
             };
             self.authorize_connector(board, caller, &located.channel, key.as_str())
                 .await?;
-            let events = match located.state.decide(&command) {
-                Ok(events) => events,
+            let seen = self.observe_thread(board, &command.thread_id).await?;
+            match seen.state.decide(&command) {
+                Ok(_) => {}
                 Err(ThreadError::NoChange) => {
                     if let Some(intake) = intake {
                         self.verify_connector_intake_command(board, caller, intake, &command)
@@ -417,50 +413,19 @@ impl Store {
                     return Ok(Some(located.message));
                 }
                 Err(error) => return Err(error.into()),
-            };
-            let result = if let Some(intake) = intake {
+            }
+            if let Some(intake) = intake {
                 self.verify_connector_intake_command(board, caller, intake, &command)
                     .await?;
-                let aggregate = self.aggregate(board, crate::Family::Thread)?;
-                let subject = aggregate
-                    .0
-                    .subject_resolver()
-                    .resolve_subject_state(self.stream(), &command.thread_id)
-                    .await?;
-                let batch = events
-                    .iter()
-                    .map(|event| {
-                        Ok(crate::batch::SubjectEvent::encoded(
-                            event.event_type()?,
-                            event.encode()?,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                if !self
-                    .append_subject_batch_at(
-                        head.context("connector change head is missing")?,
-                        subject.subject.as_str(),
-                        &command.actor,
-                        &batch,
-                    )
-                    .await?
-                {
-                    continue;
-                }
-                Ok(())
-            } else {
-                self.append_thread(board, &command, None).await.map(|_| ())
-            };
-            match result {
+            }
+            match Box::pin(self.commit_thread(board, &command, &seen)).await {
                 Ok(_) => {
                     if reconcile {
                         Box::pin(self.reconcile_task_work(board, &located.thread, &command.actor)).await?;
                     }
                     return Ok(Some(located.message));
                 }
-                Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::RevisionConflict)) => {
-                    continue;
-                }
+                Err(error) if is_revision_conflict(&error) => {}
                 Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::NoChange)) => {
                     return Ok(Some(located.message));
                 }

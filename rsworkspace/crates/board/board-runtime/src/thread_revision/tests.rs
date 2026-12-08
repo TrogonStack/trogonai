@@ -1,0 +1,119 @@
+use board_domain::board::{BoardAction, BoardCommand};
+use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand};
+
+use super::is_revision_conflict;
+use crate::{Store, test_support::Server};
+
+const BOARD: &str = "brd-01jd0000000000000000000000";
+const LEFT: &str = "thr-01jd0000000000000000000001";
+const RIGHT: &str = "thr-01jd0000000000000000000002";
+
+fn command(thread: &str, key: &str, action: ThreadAction) -> ThreadCommand {
+    ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        thread_id: thread.into(),
+        actor: "ada".into(),
+        idempotency_key: Some(key.into()),
+        action,
+    }
+}
+
+fn post(thread: &str, key: &str) -> ThreadCommand {
+    command(
+        thread,
+        key,
+        ThreadAction::Post {
+            channel: "dev".into(),
+            content: Content::default(),
+            labels: Labels::new(),
+        },
+    )
+}
+
+fn reply(thread: &str, key: &str, id: &str) -> ThreadCommand {
+    command(
+        thread,
+        key,
+        ThreadAction::Reply {
+            no_sync: None,
+            reply_to: None,
+            id: id.into(),
+            after: None,
+            content: Content::default(),
+            labels: Labels::new(),
+        },
+    )
+}
+
+async fn started() -> (Server, Store) {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "OCC".into() },
+        })
+        .await
+        .unwrap();
+    for thread in [LEFT, RIGHT] {
+        store.thread(BOARD, &post(thread, "post")).await.unwrap();
+    }
+    (server, store)
+}
+
+#[tokio::test]
+async fn concurrent_writes_to_one_thread_subject_conflict() {
+    let (_server, store) = started().await;
+    let first = store.observe_thread(BOARD, LEFT).await.unwrap();
+    let second = store.observe_thread(BOARD, LEFT).await.unwrap();
+    store
+        .commit_thread(BOARD, &reply(LEFT, "one", "msg-01jd0000000000000000000001"), &first)
+        .await
+        .unwrap();
+    let error = store
+        .commit_thread(BOARD, &reply(LEFT, "two", "msg-01jd0000000000000000000002"), &second)
+        .await
+        .unwrap_err();
+    assert!(is_revision_conflict(&error), "{error:#}");
+}
+
+#[tokio::test]
+async fn writes_to_other_thread_subjects_do_not_conflict() {
+    let (_server, store) = started().await;
+    let seen = store.observe_thread(BOARD, LEFT).await.unwrap();
+    store
+        .commit_thread(
+            BOARD,
+            &reply(RIGHT, "other", "msg-01jd0000000000000000000003"),
+            &store.observe_thread(BOARD, RIGHT).await.unwrap(),
+        )
+        .await
+        .unwrap();
+    store
+        .commit_thread(BOARD, &reply(LEFT, "mine", "msg-01jd0000000000000000000004"), &seen)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_reply_retried_with_the_same_idempotency_key_appends_once() {
+    let (_server, store) = started().await;
+    let retry = reply(LEFT, "retry", "msg-01jd0000000000000000000005");
+    let landed = Box::pin(crate::lookup::Lookups::reply(&store, BOARD, &retry))
+        .await
+        .unwrap();
+    let again = Box::pin(crate::lookup::Lookups::reply(&store, BOARD, &retry)).await;
+    assert!(again.is_err(), "the retry must not append a second event");
+    let state = store.thread_state(BOARD, LEFT).await.unwrap();
+    assert!(state.message("msg-01jd0000000000000000000005").is_some());
+    assert_eq!(
+        state
+            .messages()
+            .filter(|message| message.id == "msg-01jd0000000000000000000005")
+            .count(),
+        1
+    );
+    assert_eq!(landed.events.as_slice().len(), 1);
+}

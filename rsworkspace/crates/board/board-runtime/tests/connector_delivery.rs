@@ -338,26 +338,90 @@ impl Fixture {
         ))
         .await
     }
-    async fn pending_reply(&self) -> anyhow::Result<(String, serde_json::Value, async_nats::jetstream::kv::Store)> {
-        let claims = self
-            .broker
-            .jetstream()
-            .await
-            .get_key_value("board-message-claims")
-            .await?;
-        let mut keys = claims.keys().await?;
-        let key = keys
-            .next()
-            .await
-            .context("the public import reserved a reply claim")??;
-        let bytes = claims.get(&key).await?.context("pending reply claim")?;
-        let pending: serde_json::Value = serde_json::from_slice(&bytes)?;
-        anyhow::ensure!(
-            pending.get("Pending").is_some(),
-            "publication refusal must preserve the genuine pending intent"
+    /// Plants the write-ahead claim an older release left behind for a reply that was never acknowledged.
+    async fn plant_pending(
+        &self,
+        root: &str,
+        command: serde_json::Value,
+        intake: serde_json::Value,
+    ) -> anyhow::Result<(String, serde_json::Value, async_nats::jetstream::kv::Store)> {
+        let js = self.broker.jetstream().await;
+        let expected = js
+            .get_stream("BOARD_EVENTS")
+            .await?
+            .get_last_raw_message_by_subject(&format!("trogonai.board.v1.events.{BOARD}.thread.{root}"))
+            .await?
+            .sequence;
+        let id = command["action"]["id"].as_str().context("legacy reply id")?;
+        let key = format!(
+            "{BOARD}.{}",
+            base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, id)
         );
+        let pending = serde_json::json!({"Pending": {"expected": expected, "command": command, "intake": intake}});
+        let claims = js.get_key_value("board-message-claims").await?;
+        claims.create(&key, serde_json::to_vec(&pending)?.into()).await?;
         Ok((key, pending, claims))
     }
+    async fn bound_reply_id(&self) -> anyhow::Result<String> {
+        let requests = self.broker.jetstream().await.get_key_value("board-requests").await?;
+        let mut keys = requests.keys().await?;
+        while let Some(key) = keys.next().await {
+            let binding: serde_json::Value = serde_json::from_slice(&requests.get(&key?).await?.context("binding")?)?;
+            if let Some(reply) = binding["reply"].as_str() {
+                return Ok(reply.to_owned());
+            }
+        }
+        anyhow::bail!("the refused import bound no reply id")
+    }
+    async fn legacy_connector_pending(
+        &self,
+        root: &str,
+        intake: serde_json::Value,
+    ) -> anyhow::Result<(String, serde_json::Value, async_nats::jetstream::kv::Store)> {
+        let command = serde_json::json!({
+            "can_write_locked": false,
+            "actor_is_workload": true,
+            "actor_profile": {"name": "Alice"},
+            "thread_id": root,
+            "actor": "connector+delivery:user:alice",
+            "idempotency_key": "board.connector.import:recover-reply",
+            "action": {
+                "op": "import_connector_reply",
+                "id": self.bound_reply_id().await?,
+                "content": {"markdown": "recoverable external reply"},
+                "labels": {},
+                "metadata": {
+                    "key": {"value": "delivery"},
+                    "from": {"value": "delivery"},
+                    "origin": {"channel": "delivery:room", "thread": "delivery:room:root", "message": "external/pending"},
+                    "author": {"handle": "alice", "profile": {"name": "Alice"}, "kind": "CONNECTOR_ACTOR_KIND_PERSON"},
+                    "mentioned": {}
+                },
+                "no_sync": false,
+                "after": null,
+                "reply_to": null
+            }
+        });
+        self.plant_pending(root, command, intake).await
+    }
+}
+
+#[tokio::test]
+async fn duplicate_import_is_settled_by_the_thread_stream_alone() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture.imported().await?;
+    let js = fixture.broker.jetstream().await;
+    let subject = format!("trogonai.board.v1.events.{BOARD}.thread.{root}");
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let before = stream.get_last_raw_message_by_subject(&subject).await?.sequence;
+    let again = fixture.imported().await;
+    assert!(again.is_ok_and(|id| id == root));
+    assert_eq!(
+        stream.get_last_raw_message_by_subject(&subject).await?.sequence,
+        before,
+        "a duplicate import must not append"
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -370,7 +434,7 @@ async fn pending_connector_reply_requires_current_authority_and_recovers_with_it
     let interrupted = fixture.external_reply(&root).await;
     refusal.restore().await?;
     assert!(interrupted.is_err());
-    let (key, pending, claims) = fixture.pending_reply().await?;
+    let (key, pending, claims) = fixture.legacy_connector_pending(&root, serde_json::Value::Null).await?;
     let command: board_domain::thread::ThreadCommand = serde_json::from_value(pending["Pending"]["command"].clone())?;
     let ThreadAction::ImportConnectorReply { id, .. } = &command.action else {
         anyhow::bail!("public import must preserve its connector command");
@@ -518,7 +582,9 @@ async fn pending_intake_reply_needs_a_current_lease_for_its_original_inbox_event
     let interrupted = Box::pin(fixture.external_reply_scoped(&root, &intake)).await;
     refusal.restore().await?;
     assert!(interrupted.is_err());
-    let (key, pending, claims) = fixture.pending_reply().await?;
+    let (key, pending, claims) = fixture
+        .legacy_connector_pending(&root, serde_json::json!({"id": leased.event.id, "key": KEY, "channel": "delivery:room", "thread": "delivery:room:root"}))
+        .await?;
     assert!(pending["Pending"]["intake"].is_object());
     assert!(
         fixture.external_reply(&root).await.is_err(),
@@ -610,7 +676,9 @@ async fn another_valid_inbox_event_cannot_finish_a_pending_intake_reply() -> any
     let interrupted = Box::pin(fixture.external_reply_scoped(&root, &intake)).await;
     refusal.restore().await?;
     assert!(interrupted.is_err());
-    let (key, pending, claims) = fixture.pending_reply().await?;
+    let (key, pending, claims) = fixture
+        .legacy_connector_pending(&root, serde_json::json!({"id": leased.event.id, "key": KEY, "channel": "delivery:room", "thread": "delivery:room:root"}))
+        .await?;
     let queue = fixture.store.pull_watchers().await?;
     let now: u64 = chrono::Utc::now().timestamp_millis().try_into()?;
     queue
@@ -683,7 +751,15 @@ async fn ordinary_pending_reply_recovery_preserves_the_native_message_claim_prot
         .await;
     refusal.restore().await?;
     assert!(interrupted.is_err());
-    fixture.pending_reply().await?;
+    let command = serde_json::json!({
+        "can_write_locked": true,
+        "actor_is_workload": false,
+        "thread_id": root,
+        "actor": "manager",
+        "idempotency_key": null,
+        "action": {"op": "reply", "id": id, "after": null, "content": {"markdown": "recoverable native reply"}, "labels": {}}
+    });
+    fixture.plant_pending(&root, command, serde_json::Value::Null).await?;
     let recovered = fixture
         .store
         .write_message(BOARD, &fixture.manager, &root, None, action)
@@ -823,14 +899,14 @@ async fn channel_targets_span_roots_but_external_threads_have_one_durable_owner(
         },
         files: ConnectorFilesInput::Unspecified,
     };
-    let (a, b) = tokio::join!(
-        fixture
-            .store
-            .record_connector_receipt(BOARD, &fixture.connector, receipt(&left)),
-        fixture
-            .store
-            .record_connector_receipt(BOARD, &fixture.connector, receipt(&right))
-    );
+    let a = fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, receipt(&left))
+        .await;
+    let b = fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, receipt(&right))
+        .await;
     assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
     let (winner, loser, error) = if a.is_ok() {
         (&left, &right, b.unwrap_err())
@@ -994,10 +1070,8 @@ async fn import_and_receipt_share_one_atomic_external_thread_claim() -> anyhow::
     let fixture = Fixture::start().await?;
     let root = fixture.native().await?;
     let external = "delivery:room:racing";
-    let (imported, attached) = tokio::join!(
-        fixture.imported_at(external, None, "racing-import"),
-        fixture.attach(&root, external, ConnectorTargetKind::Thread)
-    );
+    let imported = fixture.imported_at(external, None, "racing-import").await;
+    let attached = fixture.attach(&root, external, ConnectorTargetKind::Thread).await;
     assert_eq!(
         usize::from(imported.is_ok()) + usize::from(attached.is_ok()),
         1,

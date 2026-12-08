@@ -9,18 +9,16 @@ use board_domain::{
     },
 };
 use serde::Serialize;
-use trogon_decider::{EventEncode, EventType};
-use trogon_decider_nats::StreamSubjectResolver;
 use trogonai_proto::board::threads::{
     ConnectorDeliveryActionCase,
     v1::{self},
 };
 
 use crate::{
-    Family, Store,
+    Store,
     access::{AccessError, Caller},
-    batch::SubjectEvent,
     connector_authorization::owner,
+    thread_revision::is_revision_conflict,
 };
 
 pub use board_domain::thread::{ConnectorSyncCause, ConnectorTargetKind};
@@ -614,12 +612,13 @@ impl Store {
     ) -> Result<ConnectorReceiptOutcome> {
         let (id, delivery) = delivery(caller, input)?;
         for _ in 0..16 {
-            let head = self.stream.get_info().await?.state.last_sequence;
-            let (root, state, channel, keys) = self.delivery_state(board, caller, &id).await?;
+            let (root, _, channel, keys) = self.delivery_state(board, caller, &id).await?;
+            let seen = self.observe_thread(board, &root).await?;
+            let state = &seen.state;
             let key = self
                 .authorize_connector(board, caller, &channel, delivery.key())
                 .await?;
-            let view = Self::delivery_view(caller, &root, &state, channel, &keys)?;
+            let view = Self::delivery_view(caller, &root, state, channel, &keys)?;
             let is_target = view.targets.iter().any(|target| target == delivery.target().as_str());
             let attached = match delivery.action() {
                 Some(ConnectorDeliveryActionCase::Thread(_)) if is_target => {
@@ -635,8 +634,7 @@ impl Store {
             };
             if let Some(ConnectorDeliveryActionCase::Message(delivered)) = delivery.action()
                 && let Some(external) = delivered.external.as_option()
-                && let Some(primary) =
-                    Self::delivery_copies(caller, &state, &id, &keys)?.get(delivery.target().as_str())
+                && let Some(primary) = Self::delivery_copies(caller, state, &id, &keys)?.get(delivery.target().as_str())
             {
                 ensure!(
                     primary.thread == external.thread().as_str() && primary.message == external.message(),
@@ -660,24 +658,13 @@ impl Store {
                 Err(ThreadError::NoChange) => return Ok(ConnectorReceiptOutcome { attached }),
                 Err(error) => return Err(error.into()),
             };
-            let physical = self
-                .aggregate(board, Family::Thread)?
-                .0
-                .subject_resolver()
-                .resolve_subject_state(&self.stream, &root)
-                .await?;
             Box::pin(self.validate_connector_locations(board, caller, &key, &events)).await?;
-            let mut batch = Vec::new();
-            for event in events {
-                batch.push(SubjectEvent::encoded(event.event_type()?, event.encode()?));
-            }
             self.authorize_connector(board, caller, &view.channel, key.as_str())
                 .await?;
-            if self
-                .append_subject_batch_at(head, physical.subject.as_str(), &caller.actor(), &batch)
-                .await?
-            {
-                return Ok(ConnectorReceiptOutcome { attached });
+            match Box::pin(self.commit_thread(board, &command, &seen)).await {
+                Ok(_) => return Ok(ConnectorReceiptOutcome { attached }),
+                Err(error) if is_revision_conflict(&error) => {}
+                Err(error) => return Err(error),
             }
         }
         Err(ThreadError::RevisionConflict.into())

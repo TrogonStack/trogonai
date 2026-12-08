@@ -53,6 +53,7 @@ pub mod tenant_definitions;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod thread_history;
+mod thread_revision;
 pub mod views;
 pub mod watchers;
 
@@ -369,10 +370,25 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        Box::pin(self.append_thread_recorded(board, cmd, expected, None)).await
+    }
+
+    /// Appends a Thread command, stamping the acting principal on each event when the projections
+    /// attribute the event to it (connector locations match their claimant by this header).
+    pub(crate) async fn append_thread_recorded(
+        &self,
+        board: &str,
+        cmd: &ThreadCommand,
+        expected: Option<trogon_decider_runtime::StreamPosition>,
+        recorded_actor: Option<&str>,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
         let mut headers = vec![("board", board)];
+        if let Some(actor) = recorded_actor {
+            headers.push(("actor", actor));
+        }
         if let Some((watcher, _)) = cmd
             .idempotency_key
             .as_deref()
