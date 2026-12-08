@@ -92,6 +92,10 @@ impl Store {
                     link.closes_issue == request.closes_issue && link.kind == request.kind,
                     IssueError::RevisionConflict
                 );
+                if link.state == WorkState::Active {
+                    self.reconcile_work_link(board, &issue.id, request.task_id, &caller.actor(), None)
+                        .await?;
+                }
                 return Ok(link.clone());
             }
             ensure!(issue.revision == request.if_revision, IssueError::RevisionConflict);
@@ -158,6 +162,11 @@ impl Store {
             let ledger = event.ledger_event().map_err(IssueError::from)?;
             let prepared = Prepared { event: ledger };
             if self.commit_at(board, &prepared, &event.actor, at).await? {
+                // The guard covers the ledger, not the task's thread. A task that finished after the
+                // read above saw no link to reconcile, so settle the new link against the task now.
+                // Reconciling is guarded by the ledger, so a concurrent reconcile lands only once.
+                self.reconcile_work_link(board, &issue.id, request.task_id, &caller.actor(), None)
+                    .await?;
                 return Ok(*event.work.context("missing work link")?);
             }
         }

@@ -419,3 +419,6 @@ async fn task_reactor_recovers_terminal_evidence_after_real_restart_and_never_ap
 
 #[path = "linked_work/outputs_tests.rs"]
 mod outputs_tests;
+
+#[path = "linked_work/race_tests.rs"]
+mod race_tests;
