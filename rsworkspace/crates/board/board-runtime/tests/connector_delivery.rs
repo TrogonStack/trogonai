@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use anyhow::Context;
-use futures_util::StreamExt;
+use buffa::Message as _;
 use std::collections::BTreeSet;
 
 use board_domain::{
@@ -23,6 +23,7 @@ use board_runtime::{
     pull_watchers::{InboxAck, InboxDisposition, InboxLease, InboxPushInput, SyncRegistration},
     test_support::Server,
 };
+use trogonai_proto::board::requests;
 use ulid::Ulid;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -368,12 +369,19 @@ impl Fixture {
         Ok((key, pending, claims))
     }
     async fn bound_reply_id(&self) -> anyhow::Result<String> {
-        let requests = self.broker.jetstream().await.get_key_value("board-requests").await?;
-        let mut keys = requests.keys().await?;
-        while let Some(key) = keys.next().await {
-            let binding: serde_json::Value = serde_json::from_slice(&requests.get(&key?).await?.context("binding")?)?;
-            if let Some(reply) = binding["reply"].as_str() {
-                return Ok(reply.to_owned());
+        let stream = self.broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
+        let last = stream.get_info().await?.state.last_sequence;
+        for sequence in 1..=last {
+            let Ok(message) = stream.get_raw_message(sequence).await else {
+                continue;
+            };
+            if !message.subject.starts_with("trogonai.board.v1.events.tenant.requests.") {
+                continue;
+            }
+            // Each event payload is the oneof case message; its type travels in the headers.
+            let binding = requests::v1::RequestBound::decode_from_slice(&message.payload)?;
+            if let Some(reply) = binding.reply {
+                return Ok(reply);
             }
         }
         anyhow::bail!("the refused import bound no reply id")
