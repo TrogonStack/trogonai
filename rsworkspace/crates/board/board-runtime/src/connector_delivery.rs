@@ -18,6 +18,7 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     connector_authorization::owner,
+    connector_claims::ClaimedLocation,
     thread_revision::is_revision_conflict,
 };
 
@@ -611,8 +612,25 @@ impl Store {
         input: ConnectorReceiptInput,
     ) -> Result<ConnectorReceiptOutcome> {
         let (id, delivery) = delivery(caller, input)?;
+        let mut claimed = Vec::new();
+        let outcome =
+            Box::pin(self.record_connector_receipt_attempts(board, caller, &id, &delivery, &mut claimed)).await;
+        Box::pin(self.settle_connector_claims(board, caller, &claimed, &outcome)).await;
+        outcome
+    }
+
+    /// Retries the receipt on revision conflicts, collecting in `claimed` every location it newly
+    /// reserved in any attempt.
+    async fn record_connector_receipt_attempts(
+        &self,
+        board: &str,
+        caller: &Caller,
+        id: &str,
+        delivery: &ConnectorDelivery,
+        claimed: &mut Vec<ClaimedLocation>,
+    ) -> Result<ConnectorReceiptOutcome> {
         for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
-            let (root, _, channel, keys) = self.delivery_state(board, caller, &id).await?;
+            let (root, _, channel, keys) = self.delivery_state(board, caller, id).await?;
             let seen = self.observe_thread(board, &root).await?;
             let state = &seen.state;
             let key = self
@@ -634,7 +652,7 @@ impl Store {
             };
             if let Some(ConnectorDeliveryActionCase::Message(delivered)) = delivery.action()
                 && let Some(external) = delivered.external.as_option()
-                && let Some(primary) = Self::delivery_copies(caller, state, &id, &keys)?.get(delivery.target().as_str())
+                && let Some(primary) = Self::delivery_copies(caller, state, id, &keys)?.get(delivery.target().as_str())
             {
                 ensure!(
                     primary.thread == external.thread().as_str() && primary.message == external.message(),
@@ -649,7 +667,7 @@ impl Store {
                 can_write_locked: true,
                 idempotency_key: None,
                 action: ThreadAction::RecordConnectorDelivery {
-                    message: id.clone(),
+                    message: id.to_owned(),
                     delivery: delivery.clone(),
                 },
             };
@@ -660,7 +678,9 @@ impl Store {
             };
             self.authorize_connector(board, caller, &view.channel, key.as_str())
                 .await?;
-            Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
+            Box::pin(self.reserve_connector_locations(board, caller, &key, &events, claimed)).await?;
+            #[cfg(test)]
+            crate::connector_claims::commit_pause_test_hook::wait(&root).await;
             match Box::pin(self.commit_thread(board, &command, &seen)).await {
                 Ok(_) => return Ok(ConnectorReceiptOutcome { attached }),
                 Err(error) if is_revision_conflict(&error) => {}
@@ -670,3 +690,6 @@ impl Store {
         Err(ThreadError::RevisionConflict.into())
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests;
