@@ -70,5 +70,15 @@ pub mod task_reactor_event {
                 super::super::super::super::__buffa::view::ReactionSettledView<'a>,
             >,
         ),
+        Imported(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ReactorCursorImportedView<'a>,
+            >,
+        ),
+        Checkpoint(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ReactionCheckpointView<'a>,
+            >,
+        ),
     }
 }

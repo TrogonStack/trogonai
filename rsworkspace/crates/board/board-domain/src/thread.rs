@@ -2087,6 +2087,7 @@ impl ThreadState {
                     return Err(ThreadError::Task(crate::task::TaskError::StaleLease));
                 }
                 for event in events {
+                    let only_position = matches!(event.event.as_ref(),Some(TaskEventCase::DependencyChanged(change)) if task.completed_needs().contains(&change.dependency)==change.completed);
                     task.apply(&event);
                     if let Some(command) = vercel {
                         task.apply_vercel_metadata(command, &event);
@@ -2123,10 +2124,12 @@ impl ThreadState {
                             disposition: disposition.into(),
                         }
                         .into();
-                    } else {
+                    } else if !matches!(event.event.as_ref(), Some(TaskEventCase::DependencyChanged(_))) {
                         task.completion = Default::default();
                     }
-                    root.advance_revision()?;
+                    if !only_position {
+                        root.advance_revision()?;
+                    }
                     labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
                     snapshots.push((task_change(event), root.clone(), Some(task.clone())));
                 }
@@ -2268,6 +2271,10 @@ impl Evolve<ThreadEvent> for ThreadState {
                 if matches!(change, Some(ThreadChangeCase::ConnectorDelivery(_)))
                     && old == event_message
                     && !old.is_deleted() => {}
+            (false, Some(old))
+                if old == event_message
+                    && matches!(event.change().and_then(|c|c.task_event()).and_then(|e|e.case()),Some(TaskEventCase::DependencyChanged(change)) if self.task().is_some_and(|t|t.completed_needs().contains(&change.dependency)==change.completed)) =>
+                {}
             (true, None) if event_message.revision == 1 => {
                 self.message_order.push(event_message.id.clone());
             }

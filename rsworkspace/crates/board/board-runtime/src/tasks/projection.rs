@@ -273,12 +273,23 @@ impl TaskQueue<'_> {
         let Some(row) = row else {
             return Ok(None);
         };
+        let completed = row.value.is_some_and(|r| r.task.status().is_completed());
+        let thread = self.store.thread_state(board, id).await?;
+        let Some(dependent) = thread.task() else {
+            return Ok(None);
+        };
+        if dependent.status().is_completed()
+            || !dependent.needs().iter().any(|n| n == need)
+            || dependent.completed_needs().iter().any(|n| n == need) == completed
+        {
+            return Ok(None);
+        }
         Ok(Some(ReactionTarget {
             thread: id.into(),
             kind: "dependency".into(),
             dependency: need.into(),
             observed_position: row.seq,
-            completed: row.value.is_some_and(|r| r.task.status().is_completed()),
+            completed,
             ..Default::default()
         }))
     }
@@ -321,7 +332,10 @@ impl TaskQueue<'_> {
             });
         }
         if (matches!(change, Some(ThreadChangeCase::TaskCreated(_)))
-            || matches!(action, Some(TaskEventCase::NeedsChanged(_))))
+            || matches!(
+                action,
+                Some(TaskEventCase::NeedsChanged(_) | TaskEventCase::Reopened(_))
+            ))
             && let Some(row) = self.row(board, id).await?
         {
             for need in row.task.needs() {
@@ -428,14 +442,16 @@ impl TaskQueue<'_> {
                 && !denied.contains(id)
                 && (can_write_locked || !row.locked)
                 && (actor_is_workload || !row.task.workload_only())
-                && self
-                    .store
-                    .thread_state(board, id)
-                    .await?
-                    .receipt(&req.actor, &format!("board.claim-next.{}", req.idempotency_key))
-                    .is_none()
             {
-                rows.insert(id.as_str(), row);
+                let thread = self.store.thread_state(board, id).await?;
+                if thread.task().is_some()
+                    && thread.root().is_some_and(|root| root.revision == row.revision)
+                    && thread
+                        .receipt(&req.actor, &format!("board.claim-next.{}", req.idempotency_key))
+                        .is_none()
+                {
+                    rows.insert(id.as_str(), row);
+                }
             }
         }
         let candidates = ids.iter().filter_map(|id| {

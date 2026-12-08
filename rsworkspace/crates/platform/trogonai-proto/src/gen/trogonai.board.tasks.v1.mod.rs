@@ -46,6 +46,8 @@ pub mod __buffa {
         reg.register_json_any(super::__REACTION_PLANNED_JSON_ANY);
         reg.register_json_any(super::__REACTION_TARGET_JSON_ANY);
         reg.register_json_any(super::__REACTION_SETTLED_JSON_ANY);
+        reg.register_json_any(super::__REACTOR_CURSOR_IMPORTED_JSON_ANY);
+        reg.register_json_any(super::__REACTION_CHECKPOINT_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -104,5 +106,13 @@ pub use self::__buffa::view::ReactionTargetOwnedView;
 pub use self::__buffa::view::ReactionSettledView;
 #[doc(inline)]
 pub use self::__buffa::view::ReactionSettledOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ReactorCursorImportedView;
+#[doc(inline)]
+pub use self::__buffa::view::ReactorCursorImportedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ReactionCheckpointView;
+#[doc(inline)]
+pub use self::__buffa::view::ReactionCheckpointOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

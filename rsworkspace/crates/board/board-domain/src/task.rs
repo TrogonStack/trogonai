@@ -806,6 +806,7 @@ impl TaskExt for Task {
                 observed_position,
             } if *observed_position != 0 => {
                 if !self.needs().contains(dependency)
+                    || self.status().is_completed()
                     || self
                         .observed_positions
                         .get(dependency)

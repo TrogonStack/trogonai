@@ -10,7 +10,8 @@ use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{CommandId, Headers, StreamPosition};
 use trogonai_proto::board::tasks::v1::{
-    __buffa::oneof::task_reactor_event::Event, ReactionPlanned, ReactionSettled, ReactionTarget, TaskReactorEvent,
+    __buffa::oneof::task_reactor_event::Event, ReactionCheckpoint, ReactionPlanned, ReactionSettled, ReactionTarget,
+    ReactorCursorImported, TaskReactorEvent,
 };
 
 use super::{TaskQueue, clock_ms};
@@ -24,7 +25,8 @@ impl TaskQueue<'_> {
         Ok(())
     }
 
-    async fn next_reaction(&self, board: &str, mut cursor: u64, high: u64) -> Result<Option<ReactionPlanned>> {
+    async fn next_reaction(&self, board: &str, start: u64, high: u64) -> Result<Option<Event>> {
+        let mut cursor = start;
         while cursor < high {
             let raw = match self
                 .store
@@ -61,16 +63,30 @@ impl TaskQueue<'_> {
                 .context("invalid thread event")?;
             ensure!(event.thread_id == id, "wrong task event id");
             let targets = self.reaction_targets(board, &event).await?;
-            return Ok(Some(ReactionPlanned {
-                source_subject: raw.subject.to_string(),
-                source_sequence: cursor,
-                targets,
-                timer: None,
-                now_ms: Some(clock_ms()?),
-            }));
+            if targets.is_empty() {
+                continue;
+            }
+            return Ok(Some(
+                ReactionPlanned {
+                    source_subject: raw.subject.to_string(),
+                    source_sequence: cursor,
+                    targets,
+                    timer: None,
+                    now_ms: Some(clock_ms()?),
+                }
+                .into(),
+            ));
+        }
+        if cursor > start {
+            return Ok(Some(
+                ReactionCheckpoint {
+                    source_sequence: cursor,
+                }
+                .into(),
+            ));
         }
         self.project_rows(board).await?;
-        self.due_plan(board, clock_ms()?).await
+        Ok(self.due_plan(board, clock_ms()?).await?.map(Into::into))
     }
 
     async fn reaction_transition(&self, board: &str, position: u64, event: impl Into<Event>) -> Result<()> {
@@ -103,9 +119,21 @@ impl TaskQueue<'_> {
                 .store
                 .state_at::<TaskReactor, TaskReactorEvent>(board, Family::TaskReactor, "reactor")
                 .await?;
+            if position == 0 {
+                let (_, cursor) = super::load::<u64>(&self.needs, &format!("v2.reactor.{board}")).await?;
+                self.reaction_transition(
+                    board,
+                    position,
+                    ReactorCursorImported {
+                        source_sequence: cursor.unwrap_or_default(),
+                    },
+                )
+                .await?;
+                continue;
+            }
             if let Some(plan) = state.0.pending.as_option() {
                 for target in &plan.targets {
-                    self.run_target(board, plan, target).await?;
+                    self.run_target(board, position, plan, target).await?;
                 }
                 #[cfg(feature = "test-support")]
                 ensure!(
@@ -121,14 +149,27 @@ impl TaskQueue<'_> {
                 )
                 .await?;
             } else if let Some(plan) = self.next_reaction(board, state.0.settled, high).await? {
+                #[cfg(feature = "test-support")]
+                let timer = matches!(&plan,Event::Planned(p) if p.timer==Some(true));
                 self.reaction_transition(board, position, plan).await?;
+                #[cfg(feature = "test-support")]
+                ensure!(
+                    !timer || self.interrupt_at != Some(super::TaskInterruption::AfterExpiryPlan),
+                    "interrupted after expiry plan"
+                );
             } else {
                 return Ok(());
             }
         }
     }
 
-    async fn run_target(&self, board: &str, plan: &ReactionPlanned, target: &ReactionTarget) -> Result<()> {
+    async fn run_target(
+        &self,
+        board: &str,
+        plan_position: u64,
+        plan: &ReactionPlanned,
+        target: &ReactionTarget,
+    ) -> Result<()> {
         let command = match target.kind.as_str() {
             "dependency" => TaskCommand::DependencyChanged {
                 dependency: target.dependency.clone(),
@@ -193,16 +234,38 @@ impl TaskQueue<'_> {
             can_write_locked: true,
             thread_id: target.thread.clone(),
             actor: "board.reactor".into(),
-            idempotency_key: Some(format!("board.reactor.{key}")),
+            idempotency_key: None,
             action: ThreadAction::Task {
                 command,
                 now_ms: plan.now_ms.context("missing reaction time")?,
             },
         };
+        // Observe the receiver before checking ownership of the plan. A worker delayed
+        // after this check can append only at the head it already observed.
+        let seen = self.store.observe_thread(board, &target.thread).await?;
+        let Some(head) = seen.position else {
+            return Ok(());
+        };
+        let (_, active) = self
+            .store
+            .state_at::<TaskReactor, TaskReactorEvent>(board, Family::TaskReactor, "reactor")
+            .await?;
+        if active != plan_position {
+            return Ok(());
+        }
+        if target.kind == "dependency"
+            && seen.state.task().is_none_or(|task| {
+                !task.needs().contains(&target.dependency)
+                    || task.completed_needs().contains(&target.dependency) == target.completed
+            })
+        {
+            return Ok(());
+        }
         let adapter = self.store.aggregate(board, Family::Thread)?;
         let snapshots = self.store.snapshot(board);
         if let Err(error) = snapshots
             .command(&adapter, &command)
+            .with_expected_revision(head)
             .with_command_id(command_id)
             .with_headers(Headers::from_entries([("board", board)])?)
             .execute()

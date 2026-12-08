@@ -408,6 +408,8 @@ pub struct TaskReactorStateSnapshotView<'a> {
     pub pending: ::buffa::MessageFieldView<
         super::super::super::super::v1::__buffa::view::ReactionPlannedView<'a>,
     >,
+    /// Field 3: `initialized`
+    pub initialized: ::core::option::Option<bool>,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -480,6 +482,13 @@ impl<'a> ::buffa::MessageView<'a> for TaskReactorStateSnapshotView<'a> {
                     }
                 }
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.initialized = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -516,6 +525,7 @@ impl<'a> ::buffa::MessageView<'a> for TaskReactorStateSnapshotView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            initialized: self.initialized,
             ..::core::default::Default::default()
         })
     }
@@ -535,6 +545,9 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskReactorStateSnapshotView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.initialized.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -553,6 +566,9 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskReactorStateSnapshotView<'a> {
                 buf,
             );
             self.pending.write_to(__cache, buf);
+        }
+        if let Some(v) = self.initialized {
+            ::buffa::types::put_bool_field(3u32, v, buf);
         }
     }
 }
@@ -585,6 +601,9 @@ impl<'__a> ::serde::Serialize for TaskReactorStateSnapshotView<'__a> {
             if let ::core::option::Option::Some(__v) = self.pending.as_option() {
                 __map.serialize_entry("pending", __v)?;
             }
+        }
+        if let ::core::option::Option::Some(__v) = self.initialized {
+            __map.serialize_entry("initialized", &__v)?;
         }
         __map.end()
     }
@@ -694,6 +713,11 @@ impl TaskReactorStateSnapshotOwnedView {
         super::super::super::super::v1::__buffa::view::ReactionPlannedView<'_>,
     > {
         &self.0.reborrow().pending
+    }
+    /// Field 3: `initialized`
+    #[must_use]
+    pub fn initialized(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().initialized
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TaskReactorStateSnapshotView<'static>>>

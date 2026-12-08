@@ -77,6 +77,8 @@ message TaskReactorEvent {
   oneof event {
     ReactionPlanned planned = 1;
     ReactionSettled settled = 2;
+    ReactorCursorImported imported = 3;
+    ReactionCheckpoint checkpoint = 4;
   }
 }
 
@@ -98,5 +100,13 @@ message ReactionTarget {
 }
 
 message ReactionSettled {
+  uint64 source_sequence = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ReactorCursorImported {
+  uint64 source_sequence = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ReactionCheckpoint {
   uint64 source_sequence = 1 [features.field_presence = LEGACY_REQUIRED];
 }

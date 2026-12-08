@@ -162,6 +162,8 @@ pub mod task_reactor_event {
     pub enum Event {
         Planned(::buffa::alloc::boxed::Box<super::super::super::ReactionPlanned>),
         Settled(::buffa::alloc::boxed::Box<super::super::super::ReactionSettled>),
+        Imported(::buffa::alloc::boxed::Box<super::super::super::ReactorCursorImported>),
+        Checkpoint(::buffa::alloc::boxed::Box<super::super::super::ReactionCheckpoint>),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::ReactionPlanned> for Event {
@@ -184,6 +186,28 @@ pub mod task_reactor_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::ReactorCursorImported> for Event {
+        fn from(v: super::super::super::ReactorCursorImported) -> Self {
+            Self::Imported(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ReactorCursorImported>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::ReactorCursorImported) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::ReactionCheckpoint> for Event {
+        fn from(v: super::super::super::ReactionCheckpoint) -> Self {
+            Self::Checkpoint(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ReactionCheckpoint>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::ReactionCheckpoint) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -197,6 +221,12 @@ pub mod task_reactor_event {
                 }
                 Self::Settled(v) => {
                     map.serialize_entry("settled", &**v)?;
+                }
+                Self::Imported(v) => {
+                    map.serialize_entry("imported", &**v)?;
+                }
+                Self::Checkpoint(v) => {
+                    map.serialize_entry("checkpoint", &**v)?;
                 }
             }
             map.end()

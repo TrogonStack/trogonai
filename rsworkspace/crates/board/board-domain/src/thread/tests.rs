@@ -413,3 +413,37 @@ fn closing_a_claim_attempt_preserves_a_receiver_receipt_that_rejects_a_delayed_g
     };
     assert_eq!(state.decide(&grant), Err(ThreadError::KeyConflict));
 }
+
+#[test]
+fn redundant_observation_on_completed_dependent_preserves_revision_and_completion() {
+    let mut state = ThreadState::default();
+    execute(
+        &mut state,
+        &command(ThreadAction::CreateTask {
+            channel: "dev".into(),
+            content: content("dependent"),
+            needs: BTreeSet::from(["need".into()]),
+            assignee: None,
+            labels: Labels::new(),
+        }),
+    )
+    .unwrap();
+    let observe = |pos| TaskCommand::DependencyChanged {
+        dependency: "need".into(),
+        completed: true,
+        observed_position: pos,
+    };
+    let action = |c| command(ThreadAction::Task { command: c, now_ms: 1 });
+    for c in [
+        observe(1),
+        TaskCommand::Claim { lease_ms: 100 },
+        TaskCommand::Complete { epoch: 1 },
+    ] {
+        execute(&mut state, &action(c)).unwrap();
+    }
+    let before = state.clone();
+    assert!(state.task().unwrap().completion.is_set());
+    let result = execute(&mut state, &action(observe(2)));
+    assert!(matches!(result, Err(ThreadError::NoChange)) || result.unwrap().is_empty());
+    assert_eq!(before, state);
+}

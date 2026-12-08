@@ -28,6 +28,14 @@ impl Evolve<TaskReactorEvent> for TaskReactor {
     type Error = StaleReactionError;
     fn evolve(mut self, event: &TaskReactorEvent) -> Result<Self, StaleReactionError> {
         match event.event.as_ref() {
+            Some(Event::Imported(cursor))
+                if self.0.initialized != Some(true) && self.0.settled == 0 && !self.0.pending.is_set() =>
+            {
+                self.0.settled = cursor.source_sequence;
+            }
+            Some(Event::Checkpoint(cursor)) if !self.0.pending.is_set() && cursor.source_sequence > self.0.settled => {
+                self.0.settled = cursor.source_sequence;
+            }
             Some(Event::Planned(plan))
                 if !self.0.pending.is_set() && (plan.timer == Some(true) || plan.source_sequence > self.0.settled) =>
             {
@@ -47,6 +55,7 @@ impl Evolve<TaskReactorEvent> for TaskReactor {
             }
             _ => return Err(StaleReactionError),
         }
+        self.0.initialized = Some(true);
         Ok(self)
     }
 }
