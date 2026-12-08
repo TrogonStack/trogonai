@@ -1,6 +1,7 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 
+use a2a::jsonrpc::methods;
 use a2a::types::{
     CancelTaskRequest, DeleteTaskPushNotificationConfigRequest, GetTaskPushNotificationConfigRequest, GetTaskRequest,
     ListTaskPushNotificationConfigsRequest, ListTasksRequest, SendMessageRequest, TaskPushNotificationConfig,
@@ -12,7 +13,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use futures::{Stream, StreamExt};
+use futures::Stream;
 use jsonrpc_nats::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, ResponseId};
 use serde::Deserialize;
 use serde_json::Value;
@@ -20,7 +21,7 @@ use trogon_nats::RequestClient;
 use trogon_nats::jetstream::{JetStreamCreateConsumer, JetStreamGetStream, JsAck, JsMessageOf, JsMessageRef};
 
 use crate::sse::{client_error_to_jsonrpc_code, typed_event_stream_to_sse};
-use crate::wire::{self, InboundRequest, RestError};
+use crate::wire::{self, InboundRequest};
 
 pub async fn handle_jsonrpc<N, J>(
     State(client): State<Arc<A2aClient<N, J>>>,
@@ -57,7 +58,7 @@ where
     };
 
     match method {
-        "message/send" => {
+        methods::SEND_MESSAGE => {
             let req: SendMessageRequest = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
@@ -67,30 +68,26 @@ where
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "message/stream" => {
+        methods::SEND_STREAMING_MESSAGE => {
             let req: SendMessageRequest = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
             };
             match client.message_stream_validated(&req).await {
                 Ok((bootstrap, stream)) => {
-                    // Mirror tasks/resubscribe and the stdio bridge: emit the
+                    // Mirror SubscribeToTask and the stdio bridge: emit the
                     // unary response envelope as the opening SSE event so the
                     // caller has a task handle for subsequent JetStream events.
                     let bootstrap_bytes = match bootstrap.body_with_client_id(&id) {
                         Ok(body) => body,
                         Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
                     };
-                    let bootstrap_sse = futures::stream::once(async move {
-                        Ok::<Event, Infallible>(Event::default().data(String::from_utf8_lossy(&bootstrap_bytes)))
-                    });
-                    let sse_stream = typed_event_stream_to_sse(stream, id);
-                    sse_response(bootstrap_sse.chain(sse_stream))
+                    sse_response(typed_event_stream_to_sse(&bootstrap_bytes, stream, id))
                 }
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "tasks/get" => {
+        methods::GET_TASK => {
             let req: GetTaskRequest = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
@@ -100,7 +97,7 @@ where
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "tasks/list" => {
+        methods::LIST_TASKS => {
             let req: ListTasksRequest = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
@@ -110,7 +107,7 @@ where
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "tasks/cancel" => {
+        methods::CANCEL_TASK => {
             let req: CancelTaskRequest = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
@@ -120,7 +117,7 @@ where
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "tasks/resubscribe" => {
+        methods::SUBSCRIBE_TO_TASK => {
             // Accept both shapes:
             //  - a2a-nats-stdio convention: top-level `lastSeq` (camelCase u64)
             //  - older clients: `metadata.lastEventId` (string-encoded u64)
@@ -159,16 +156,12 @@ where
                         Ok(body) => body,
                         Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
                     };
-                    let snapshot_sse = futures::stream::once(async move {
-                        Ok::<Event, Infallible>(Event::default().data(String::from_utf8_lossy(&snapshot_bytes)))
-                    });
-                    let sse_stream = typed_event_stream_to_sse(stream, id);
-                    sse_response(snapshot_sse.chain(sse_stream))
+                    sse_response(typed_event_stream_to_sse(&snapshot_bytes, stream, id))
                 }
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "tasks/pushNotificationConfig/set" => {
+        methods::CREATE_PUSH_CONFIG => {
             let req: TaskPushNotificationConfig = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
@@ -178,7 +171,7 @@ where
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "tasks/pushNotificationConfig/get" => {
+        methods::GET_PUSH_CONFIG => {
             let req: GetTaskPushNotificationConfigRequest = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
@@ -188,7 +181,7 @@ where
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "tasks/pushNotificationConfig/list" => {
+        methods::LIST_PUSH_CONFIGS => {
             let req: ListTaskPushNotificationConfigsRequest = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
@@ -198,7 +191,7 @@ where
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "tasks/pushNotificationConfig/delete" => {
+        methods::DELETE_PUSH_CONFIG => {
             let req: DeleteTaskPushNotificationConfigRequest = match serde_json::from_value(params) {
                 Ok(r) => r,
                 Err(e) => return jsonrpc_parse_error(&id, &e.to_string()),
@@ -208,7 +201,7 @@ where
                 Err(e) => jsonrpc_error_response(&id, &e),
             }
         }
-        "agent/getAuthenticatedExtendedCard" => match client.agent_card_validated().await {
+        methods::GET_EXTENDED_AGENT_CARD => match client.agent_card_validated().await {
             Ok(validated) => jsonrpc_forward(&id, validated),
             Err(e) => jsonrpc_error_response(&id, &e),
         },
@@ -233,13 +226,9 @@ where
     match client.agent_card().await {
         Ok(card) => Json(card).into_response(),
         Err(e) => {
-            // Share the REST status mapping so the well-known card and
-            // /v1/card return the same HTTP status + JSON shape for the same
-            // ClientError (extended card not configured → 404, invalid agent
-            // response → 502, etc.) instead of bucketing everything as 500.
-            let (code, message) = client_error_to_jsonrpc_code(&e);
-            let status = crate::rest::http_status_for_jsonrpc_code(code);
-            (status, Json(RestError::new(code, message))).into_response()
+            // The well-known card fails the way the REST routes do, so a
+            // client reads one error shape whichever card URL it asked.
+            crate::rest::rest_error_response(&e)
         }
     }
 }

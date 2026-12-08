@@ -20,6 +20,7 @@ fn cancellation_provenance_preserves_ordinary_frame_bytes() {
         seq: 1,
         timestamp_ms: 1,
         event: ConversationEvent::Interrupted(ConversationInterruption {
+            definition: None,
             reason: InterruptedTerminalReason::Cancelled,
             partial_text: None,
             command_replay_ref: None,
@@ -219,6 +220,7 @@ fn history_turn_projects_to_flat_conversation_events_with_artifact_references() 
             .saving_images("image-result-shell.txt".to_owned()),
     );
     let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn::new("Run the command."),
         assistant: "It completed.".to_owned(),
         execution: ExecutionMemory {
@@ -412,6 +414,7 @@ fn legacy_batches_remain_readable_but_cannot_mix_with_singular_data() {
         operations: Vec::new(),
     });
     let complete = ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+        definition: None,
         files: vec![],
         turn_summary: None,
     });
@@ -479,5 +482,38 @@ fn legacy_batches_remain_readable_but_cannot_mix_with_singular_data() {
                 version == accepted
             );
         }
+    }
+}
+
+#[test]
+fn a_turn_read_back_from_its_frames_still_names_the_definition_it_ran_under() {
+    let definition = ContentHash::of(b"the shipped definition");
+    let mut answered = AssistantHistoryTurn::new(UserTurn::new("hello"), "answered");
+    answered.definition = Some(definition);
+    let mut stopped = trogonai_harness_types::history::InterruptedHistoryTurn::cancelled(UserTurn::new("stop"));
+    stopped.definition = Some(definition);
+    for turn in [HistoryTurn::from(answered), HistoryTurn::Interrupted(Box::new(stopped))] {
+        let mut events = Vec::new();
+        append_history_turn_conversation_events(&mut events, &turn).expect("events");
+        let wire = events
+            .into_iter()
+            .enumerate()
+            .map(|(index, event)| {
+                encode_conversation_frame(&ConversationEnvelope {
+                    schema_version: conversation_event_schema(&event),
+                    seq: index as u64 + 1,
+                    timestamp_ms: 0,
+                    event,
+                    compatibility_usage_totals: None,
+                })
+                .expect("a frame")
+            })
+            .collect::<String>();
+        assert!(wire.contains(&format!("\"definition\":\"{definition}\"")), "{wire}");
+        let read_back = ConversationHistoryReader::over(wire)
+            .next()
+            .expect("a readable log")
+            .expect("one turn");
+        assert_eq!(read_back.definition(), Some(definition));
     }
 }

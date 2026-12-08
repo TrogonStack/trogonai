@@ -416,9 +416,7 @@ fn metadata_from_state_with_title_origin(
         title_origin,
         subagent_child: state.subagent_child,
     };
-    if requirement == crate::format_requirement::FormatRequirement::ToolMemory {
-        metadata.require_tool_memory();
-    }
+    metadata.require_schema(requirement.metadata_schema());
     metadata
 }
 
@@ -568,12 +566,12 @@ pub(crate) async fn ensure_conversation_format_requirement(
     if requirement == crate::format_requirement::FormatRequirement::Base {
         return Ok(());
     }
-    if requirement == crate::format_requirement::FormatRequirement::ToolMemory {
+    if requirement >= crate::format_requirement::FormatRequirement::ToolMemory {
         let mut metadata = read_conversation_metadata(store)
             .await?
             .ok_or(ConversationStorageError::InvalidMetadata)?;
-        if metadata.tool_memory.is_none() {
-            metadata.require_tool_memory();
+        if metadata.tool_memory.is_none() || metadata.schema_version < requirement.metadata_schema() {
+            metadata.require_schema(requirement.metadata_schema());
             let bytes = encode_session_metadata(&metadata)?;
             let bytes = tag_component_control(store, &bytes).await?;
             store
@@ -1447,7 +1445,7 @@ async fn load_conversation_state_core_with_history(
                     .as_ref()
                     .map(crate::format_requirement::FormatRequirement::checkpoint),
             )
-            .any(|requirement| requirement == crate::format_requirement::FormatRequirement::ToolMemory))
+            .any(|requirement| requirement >= crate::format_requirement::FormatRequirement::ToolMemory))
     {
         return Err(ConversationStorageError::InvalidMetadata);
     }

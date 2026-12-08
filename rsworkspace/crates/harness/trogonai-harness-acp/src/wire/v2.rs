@@ -292,6 +292,7 @@ pub fn permission_request_params(prompt: &PermissionPrompt<'_>) -> String {
         quoted(tool_call_status_wire_name(ToolCallStatus::Pending)),
     );
     out.push_str(prompt.raw_input_json);
+    super::v1::write_permission_content(&mut out, prompt.content_text);
     out.push_str("}},\"options\":");
     let options: Vec<serde_json::Value> = PermissionOption::OFFERED
         .iter()

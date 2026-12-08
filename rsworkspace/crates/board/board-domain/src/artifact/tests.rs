@@ -1,4 +1,4 @@
-use trogon_decider::{evaluate_decision, testing::TestCase};
+use trogon_decider::{DecisionError, evaluate_decision, testing::TestCase};
 use trogon_decider_runtime::{
     EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType,
@@ -339,7 +339,7 @@ fn replay_rebuilds_state_from_legacy_json_and_protobuf_records() {
         fingerprint: [7; 32],
     });
     assert!(matches!(
-        ArtifactCommand::decide(&state, &retry),
-        Err(ArtifactError::Applied { number: 1, revision: 1 })
+        evaluate_decision(state, &retry),
+        Err(DecisionError::Decide(ArtifactError::Applied { number: 1, revision: 1 }))
     ));
 }

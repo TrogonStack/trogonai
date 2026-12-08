@@ -9,7 +9,12 @@
 //! Write order is reserve first, then append the Thread event. A crash between the two leaves the
 //! reservation without its Thread event. Nothing is rolled back: the same owner retrying re-reserves
 //! idempotently and finishes the append, and any other owner is correctly refused, because the
-//! key now belongs to the first one.
+//! key now belongs to the first one. Owners are derived from the write itself, so a retry of one
+//! logical write is the same owner.
+//!
+//! When a later step of the same attempt is refused deterministically (another key is already
+//! taken), the keys this attempt newly acquired are released, because the Thread append they
+//! guarded can no longer happen. A transport failure releases nothing: the append may have landed.
 //!
 //! Backfill: history written before reservations existed has no reservation events. On a
 //! reservation miss the rebuildable lookup index is consulted once, and what it holds is converted
@@ -20,7 +25,7 @@ use std::future::Future;
 
 use anyhow::{Result, anyhow, ensure};
 use board_domain::{
-    reservation::{ReservationCommand, ReservationError, ReservationState},
+    reservation::{ReleaseCommand, ReservationCommand, ReservationError, ReservationState},
     thread::ThreadError,
 };
 use sha2::{Digest, Sha256};
@@ -34,10 +39,32 @@ mod constants;
 /// Outcome of a reservation claim.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Reserved {
-    /// The caller owns the key, newly or because it already did.
+    /// This claim appended the reservation: the caller owns the key and did not before.
+    Acquired,
+    /// The caller already owned the key.
     Held,
     /// Another owner holds the key.
     Taken { owner: String },
+}
+
+impl Reserved {
+    /// Whether the caller owns the key after the claim.
+    pub(crate) fn is_owned(&self) -> bool {
+        matches!(self, Self::Acquired | Self::Held)
+    }
+}
+
+/// A key one attempt newly reserved, which it gives back if that attempt is refused before writing.
+#[derive(Debug)]
+pub(crate) struct Acquired {
+    identity: String,
+    owner: String,
+}
+
+impl Acquired {
+    pub(crate) fn new(identity: String, owner: String) -> Self {
+        Self { identity, owner }
+    }
 }
 
 /// Names the subject that guards one unique `identity` within a board.
@@ -66,7 +93,7 @@ impl Store {
                 .map(|(_, prior)| prior.thread_id))
         };
         ensure!(
-            self.reserve(board, &identity, thread, legacy).await? == Reserved::Held,
+            self.reserve(board, &identity, thread, legacy).await?.is_owned(),
             ThreadError::MessageExists
         );
         Ok(())
@@ -145,7 +172,7 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) => Ok(Some(Reserved::Held)),
+            Ok(_) => Ok(Some(Reserved::Acquired)),
             Err(error) => {
                 let error = anyhow::Error::from(error);
                 match decided(&error) {
@@ -158,6 +185,43 @@ impl Store {
                 }
             }
         }
+    }
+
+    /// Gives back keys an attempt acquired when a later step refused it before its Thread append.
+    ///
+    /// Best effort: a release that does not land leaves the key with its owner, whose retry of the
+    /// same logical write reclaims it, which is the behavior without a release.
+    pub(crate) async fn release_acquired(&self, board: &str, acquired: &[Acquired]) {
+        for entry in acquired.iter().rev() {
+            let _released = self.release(board, &entry.identity, &entry.owner).await;
+        }
+    }
+
+    /// Releases `identity` when `owner` holds it. Another holder, or none, leaves it untouched.
+    pub(crate) async fn release(&self, board: &str, identity: &str, owner: &str) -> Result<()> {
+        let adapter = self.aggregate(board, Family::Reservation)?;
+        let command = ReleaseCommand {
+            key: reservation_id(identity),
+            owner: owner.to_owned(),
+        };
+        for _ in 0..constants::ATTEMPTS {
+            match CommandExecution::new(&adapter, &command)
+                .with_headers(Headers::from_entries([("board", board)])?)
+                .execute()
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(error) => {
+                    let error = anyhow::Error::from(error);
+                    match decided(&error) {
+                        Some(ReservationError::NotHeld | ReservationError::AlreadyReserved { .. }) => return Ok(()),
+                        _ if is_revision_conflict(&error) => {}
+                        _ => return Err(error),
+                    }
+                }
+            }
+        }
+        Err(anyhow!("reservation kept changing under concurrent claims"))
     }
 }
 

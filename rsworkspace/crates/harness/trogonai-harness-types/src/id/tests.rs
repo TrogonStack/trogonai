@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 #[test]
@@ -84,4 +86,14 @@ fn round_trips_text() {
     let id = ToolCallId::new("call_42").expect("non-empty");
     assert_eq!(id.as_str(), "call_42");
     assert_eq!(id.to_string(), "call_42");
+}
+
+#[test]
+fn a_name_written_into_the_source_is_the_same_name_read_at_run_time() {
+    const BASH: ToolName = ToolName::from_static("bash");
+    let read = ToolName::new("bash".to_owned()).expect("a tool name");
+    assert_eq!(BASH, read);
+    assert_eq!(serde_json::to_string(&BASH).expect("serializes"), "\"bash\"");
+    assert!(HashSet::from([read]).contains(&BASH));
+    assert_eq!(BASH.into_string(), "bash");
 }

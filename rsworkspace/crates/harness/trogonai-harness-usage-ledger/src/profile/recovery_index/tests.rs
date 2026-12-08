@@ -2,8 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
+use crate::report::Completeness;
 use crate::report::UsageTokens;
-use crate::session::usage::{Availability, Sequence};
+use crate::session::usage::Sequence;
 use futures_executor::block_on;
 use trogonai_harness_host::Mode;
 use trogonai_harness_host::memory::FixedClock;
@@ -189,7 +190,7 @@ fn a_machine_with_no_profile_has_nowhere_to_record_what_it_owes() {
 
 fn settled() -> Snapshot {
     Snapshot {
-        billing: Availability::Complete,
+        billing: Completeness::Complete,
         api_duration_complete: true,
         wall_duration_complete: true,
         code_complete: true,

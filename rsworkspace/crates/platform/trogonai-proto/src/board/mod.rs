@@ -11,6 +11,7 @@ pub mod schedules;
 pub mod schemas;
 pub mod slack_inbound;
 pub mod subscriptions;
+pub mod tasks;
 pub mod threads;
 pub mod uploads;
 pub mod views;

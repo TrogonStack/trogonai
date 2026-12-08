@@ -191,7 +191,7 @@ fn a_frame_without_its_newline_is_not_a_frame() {
 #[test]
 fn a_frame_from_a_schema_this_does_not_read_is_refused() {
     let line = encode_frame(&frame(1, STARTED_AT, session_started())).expect("a frame");
-    let ahead = line.replace("\"schema_version\":1", "\"schema_version\":6");
+    let ahead = line.replace("\"schema_version\":1", "\"schema_version\":7");
     assert_eq!(decode_frame(&ahead), Err(EventLogError::UnsupportedSchema));
 }
 
@@ -1046,5 +1046,74 @@ fn an_explicit_ultrafast_off_event_survives_log_reduction() {
     assert_eq!(
         reduce_jsonl(&source, None).unwrap().state.preferences.service_tier,
         ServiceTierPreference::Off
+    );
+}
+
+fn committing(turn: HistoryTurn) -> Event {
+    Event::HistoryTurnCommitted(HistoryTurnCommitted {
+        conversation_language: ConversationLanguage::new("en").expect("a language"),
+        total_input_tokens: 1,
+        total_output_tokens: 1,
+        work_id: None,
+        turn,
+    })
+}
+
+#[test]
+fn a_turn_that_names_its_definition_is_written_at_a_schema_older_readers_refuse() {
+    let definition = trogonai_harness_types::ContentHash::of(b"the shipped definition");
+    let mut answered = AssistantHistoryTurn::new(UserTurn::new("hello"), "answered");
+    answered.definition = Some(definition);
+    let committed = frame(2, STARTED_AT + 1, committing(HistoryTurn::from(answered)));
+    let encoded = encode_frame(&committed).expect("a frame");
+    // An older reader refuses the turn's unknown `definition` key as
+    // corruption; a schema it does not know is a clean refusal instead.
+    assert!(encoded.starts_with("{\"schema_version\":6,"), "{encoded}");
+    assert!(
+        encoded.contains(&format!("\"definition\":\"{definition}\"")),
+        "{encoded}"
+    );
+    assert_eq!(decode_frame(&encoded), Ok(committed));
+
+    let unnamed = frame(2, STARTED_AT + 1, committing(turn("hello")));
+    assert!(
+        encode_frame(&unnamed)
+            .expect("a frame")
+            .starts_with("{\"schema_version\":1,"),
+        "a turn without a definition keeps the schema every reader knows"
+    );
+}
+
+#[test]
+fn a_session_whose_turn_names_its_definition_asks_its_readers_for_that_record() {
+    let mut answered = AssistantHistoryTurn::new(UserTurn::new("hello"), "answered");
+    answered.definition = Some(trogonai_harness_types::ContentHash::of(b"the shipped definition"));
+    let state = reduce_jsonl(
+        &log(&[
+            frame(1, STARTED_AT, session_started()),
+            frame(2, STARTED_AT + 1, committing(HistoryTurn::from(answered))),
+        ]),
+        None,
+    )
+    .expect("a session")
+    .state;
+
+    let metadata = crate::conversation_storage::metadata_from_state(&state, None);
+    assert_eq!(
+        metadata.schema_version,
+        crate::session_metadata::TURN_DEFINITION_METADATA_SCHEMA_VERSION
+    );
+    assert!(
+        metadata.tool_memory.is_some(),
+        "the newer requirement still carries every older one"
+    );
+    let encoded = crate::session_metadata::encode_session_metadata(&metadata).expect("valid metadata");
+    assert_eq!(crate::session_metadata::decode_session_metadata(&encoded), Ok(metadata));
+
+    let mut unmarked = crate::conversation_storage::metadata_from_state(&state, None);
+    unmarked.tool_memory = None;
+    assert_eq!(
+        crate::session_metadata::encode_session_metadata(&unmarked),
+        Err(crate::session_metadata::SessionMetadataError::UnsupportedSchema)
     );
 }

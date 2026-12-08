@@ -459,6 +459,17 @@ fn task_event(event: &v1::TaskEvent) -> Value {
             value.insert("needs".into(), string_set(changed.needs.as_option()));
             value.insert("completed".into(), string_set(changed.completed.as_option()));
         }
+        Some(TaskEventCase::DependencyChanged(change)) => {
+            let kind = if change.position_only == Some(true) {
+                "dependency_observed"
+            } else {
+                "dependency_changed"
+            };
+            value.insert("event".into(), json!(kind));
+            value.insert("dependency".into(), json!(change.dependency));
+            value.insert("completed".into(), json!(change.completed));
+            value.insert("observed_position".into(), json!(change.observed_position));
+        }
         Some(TaskEventCase::Expired(_)) => {
             value.insert("event".into(), Value::String("expired".into()));
         }
@@ -625,6 +636,18 @@ fn change(change: Option<&v1::ThreadChange>) -> Value {
                 .action
                 .as_option()
                 .map_or(Value::Null, conversation_action),
+        )]),
+        Some(ThreadChangeCase::ClaimAttemptClosed(change)) => object([(
+            "claim_attempt_closed",
+            json!({
+                "request": change.request, "attempt": change.attempt
+            }),
+        )]),
+        Some(ThreadChangeCase::GraphEffectClosed(change)) => object([(
+            "graph_effect_closed",
+            json!({
+                "proposal": change.proposal
+            }),
         )]),
         Some(ThreadChangeCase::Task(task)) => {
             object([("task", task.event.as_option().map_or(Value::Null, task_event))])

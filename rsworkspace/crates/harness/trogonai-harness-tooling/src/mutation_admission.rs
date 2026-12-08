@@ -183,7 +183,7 @@ impl PendingFileMutation {
         } = self;
         let prepared = prepared_mutation(change, binding, &input, policy_targets)?;
         let noop = prepared.is_noop();
-        let tool = ToolName::new(prepared.tool_name()).expect("a mutation tool's own name");
+        let tool = ToolName::from_static(prepared.tool_name());
         let authorization = FileExecutionAuthorization::from_prepared(input, prepared);
         finish(
             authorization,
@@ -282,7 +282,7 @@ fn finish<'c>(
 /// A write that changes nothing still tells the model what the file holds, so
 /// the question is the one the rules answer about reading it.
 fn disclosure_requires_prompt(request: &FileMutationRequest<'_>, target_path: &str) -> bool {
-    let tool = ToolName::new(DISCLOSING_TOOL).expect("a static tool name");
+    let tool = DISCLOSING_TOOL;
     match path_rule_decision(request.rules, request.root, &tool, target_path) {
         RuleDecision::Allow | RuleDecision::None => false,
         RuleDecision::Deny => true,

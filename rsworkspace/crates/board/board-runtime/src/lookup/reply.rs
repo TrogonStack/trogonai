@@ -278,7 +278,7 @@ async fn execute(
     let (ThreadAction::Reply { id, .. } | ThreadAction::ImportSlackReply { id, .. }) = &cmd.action else {
         anyhow::bail!("expected reply command");
     };
-    for _ in 0..16 {
+    for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
         // A message id is unique across threads, which no one Thread subject decides. Reserve it
         // for this thread only once the decider would accept the reply, so a reply that fails its
         // own validation never holds the id. A drained claim's append is pinned to a revision that
@@ -291,8 +291,8 @@ async fn execute(
         if let Some(hook) = race_test_hook::get() {
             hook.hold(&cmd.thread_id).await;
         }
-        // The append is pinned to the revision the reservation was decided against.
-        match Box::pin(store.append_thread(board, cmd, expected.or(seen.position))).await {
+        // Pin the append to the observed revision and record the actor for claimant projections.
+        match Box::pin(store.append_thread_recorded(board, cmd, expected.or(seen.position), Some(&cmd.actor))).await {
             // An unpinned write lost a race: the decider decides again against the newer revision.
             Err(error) if expected.is_none() && is_revision_conflict(&error) => {}
             other => return other,

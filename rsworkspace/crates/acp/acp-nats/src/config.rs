@@ -32,10 +32,6 @@ impl Config {
         }
     }
 
-    pub fn with_prefix(acp_prefix: AcpPrefix, nats: NatsConfig) -> Self {
-        Self::new(acp_prefix, nats)
-    }
-
     pub fn with_operation_timeout(mut self, timeout: Duration) -> Self {
         self.operation_timeout = timeout;
         self
@@ -87,83 +83,44 @@ impl Config {
     }
 }
 
-pub fn apply_timeout_overrides<E: ReadEnv>(config: Config, env_provider: &E) -> Config {
-    let mut config = config;
-
-    if let Ok(raw) = env_provider.var(ENV_OPERATION_TIMEOUT_SECS) {
-        match raw.parse::<u64>() {
-            Ok(secs) if secs >= MIN_TIMEOUT_SECS => {
-                config = config.with_operation_timeout(Duration::from_secs(secs));
-            }
-            Ok(secs) => {
-                warn!(
-                    env_var = ENV_OPERATION_TIMEOUT_SECS,
-                    value = secs,
-                    minimum = MIN_TIMEOUT_SECS,
-                    "environment variable is below the minimum timeout, using default"
-                );
-            }
-            Err(_) => {
-                warn!(
-                    env_var = ENV_OPERATION_TIMEOUT_SECS,
-                    value = raw,
-                    "environment variable is not a valid integer, using default"
-                );
-            }
-        }
+pub fn apply_timeout_overrides<E: ReadEnv>(mut config: Config, env_provider: &E) -> Config {
+    if let Some(timeout) = timeout_from_env(env_provider, ENV_OPERATION_TIMEOUT_SECS) {
+        config.operation_timeout = timeout;
     }
-
-    if let Ok(raw) = env_provider.var(ENV_PROMPT_TIMEOUT_SECS) {
-        match raw.parse::<u64>() {
-            Ok(secs) if secs >= MIN_TIMEOUT_SECS => {
-                config = config.with_prompt_timeout(Duration::from_secs(secs));
-            }
-            Ok(secs) => {
-                warn!(
-                    env_var = ENV_PROMPT_TIMEOUT_SECS,
-                    value = secs,
-                    minimum = MIN_TIMEOUT_SECS,
-                    "environment variable is below the minimum timeout, using default"
-                );
-            }
-            Err(_) => {
-                warn!(
-                    env_var = ENV_PROMPT_TIMEOUT_SECS,
-                    value = raw,
-                    "environment variable is not a valid integer, using default"
-                );
-            }
-        }
+    if let Some(timeout) = timeout_from_env(env_provider, ENV_PROMPT_TIMEOUT_SECS) {
+        config.prompt_timeout = timeout;
     }
-
     config
 }
 
 pub fn nats_connect_timeout<E: ReadEnv>(env_provider: &E) -> Duration {
-    let default = Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS);
+    timeout_from_env(env_provider, ENV_CONNECT_TIMEOUT_SECS)
+        .unwrap_or(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
+}
 
-    match env_provider.var(ENV_CONNECT_TIMEOUT_SECS) {
-        Ok(raw) => match raw.parse::<u64>() {
-            Ok(secs) if secs >= MIN_TIMEOUT_SECS => Duration::from_secs(secs),
-            Ok(secs) => {
-                warn!(
-                    env_var = ENV_CONNECT_TIMEOUT_SECS,
-                    value = secs,
-                    minimum = MIN_TIMEOUT_SECS,
-                    "environment variable is below the minimum timeout, using default"
-                );
-                default
-            }
-            Err(_) => {
-                warn!(
-                    env_var = ENV_CONNECT_TIMEOUT_SECS,
-                    value = raw,
-                    "environment variable is not a valid integer, using default"
-                );
-                default
-            }
-        },
-        Err(_) => default,
+/// Whole seconds from `env_var`, when it is set to at least
+/// [`MIN_TIMEOUT_SECS`]. Any other value is logged and ignored.
+fn timeout_from_env<E: ReadEnv>(env_provider: &E, env_var: &'static str) -> Option<Duration> {
+    let raw = env_provider.var(env_var).ok()?;
+    match raw.parse::<u64>() {
+        Ok(secs) if secs >= MIN_TIMEOUT_SECS => Some(Duration::from_secs(secs)),
+        Ok(secs) => {
+            warn!(
+                env_var,
+                value = secs,
+                minimum = MIN_TIMEOUT_SECS,
+                "environment variable is below the minimum timeout, using default"
+            );
+            None
+        }
+        Err(_) => {
+            warn!(
+                env_var,
+                value = raw,
+                "environment variable is not a valid integer, using default"
+            );
+            None
+        }
     }
 }
 

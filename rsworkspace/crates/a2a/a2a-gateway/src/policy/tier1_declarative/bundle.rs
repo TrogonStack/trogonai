@@ -12,7 +12,7 @@
 //!
 //! [[rule.matches]]
 //! kind = "agent_method"
-//! pattern = "message/send"
+//! pattern = "SendMessage"
 //! negate = false
 //!
 //! [[rule.matches]]

@@ -19214,6 +19214,8 @@ pub struct TaskView<'a> {
     pub completed_needs: ::buffa::MessageFieldView<
         super::super::__buffa::view::StringSetView<'a>,
     >,
+    /// Field 13: `observed_positions` (map)
+    pub observed_positions: ::buffa::MapView<'a, &'a str, u64>,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -19431,6 +19433,47 @@ impl<'a> ::buffa::MessageView<'a> for TaskView<'a> {
                     }
                 }
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let entry_bytes = ::buffa::types::borrow_bytes(&mut cur)?;
+                let mut entry_cur: &'a [u8] = entry_bytes;
+                let mut key = "";
+                let mut val = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&key)
+                        + ::buffa::__private::element_footprint(&val),
+                )?;
+                while !entry_cur.is_empty() {
+                    let entry_tag = ::buffa::encoding::Tag::decode(&mut entry_cur)?;
+                    match entry_tag.field_number() {
+                        1 => {
+                            ::buffa::encoding::check_wire_type(
+                                entry_tag,
+                                ::buffa::encoding::WireType::LengthDelimited,
+                            )?;
+                            key = ::buffa::types::borrow_str(&mut entry_cur)?;
+                        }
+                        2 => {
+                            ::buffa::encoding::check_wire_type(
+                                entry_tag,
+                                ::buffa::encoding::WireType::Varint,
+                            )?;
+                            val = ::buffa::types::decode_uint64(&mut entry_cur)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(
+                                entry_tag,
+                                &mut entry_cur,
+                                ctx.depth(),
+                            )?;
+                        }
+                    }
+                }
+                view.observed_positions.push(key, val);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -19495,6 +19538,11 @@ impl<'a> ::buffa::MessageView<'a> for TaskView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            observed_positions: self
+                .observed_positions
+                .iter()
+                .map(|(k, v)| (k.to_string(), *v))
+                .collect(),
             ..::core::default::Default::default()
         })
     }
@@ -19557,6 +19605,12 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        #[allow(clippy::for_kv_map)]
+        for (k, v) in &self.observed_positions {
+            let entry_size: u64 = 1u64 + ::buffa::types::string_encoded_len(k) as u64
+                + 1u64 + ::buffa::types::uint64_encoded_len(*v) as u64;
+            size += 1u64 + ::buffa::encoding::varint_len(entry_size) as u64 + entry_size;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -19618,6 +19672,25 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskView<'a> {
                 buf,
             );
             self.completed_needs.write_to(__cache, buf);
+        }
+        for (k, v) in &self.observed_positions {
+            let entry_size: u64 = 1u64 + ::buffa::types::string_encoded_len(k) as u64
+                + 1u64 + ::buffa::types::uint64_encoded_len(*v) as u64;
+            ::buffa::encoding::Tag::new(
+                    13u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(entry_size, buf);
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(k, buf);
+            ::buffa::encoding::Tag::new(2u32, ::buffa::encoding::WireType::Varint)
+                .encode(buf);
+            ::buffa::types::encode_uint64(*v, buf);
         }
     }
 }
@@ -19690,6 +19763,24 @@ impl<'__a> ::serde::Serialize for TaskView<'__a> {
             if let ::core::option::Option::Some(__v) = self.completed_needs.as_option() {
                 __map.serialize_entry("completedNeeds", __v)?;
             }
+        }
+        if !self.observed_positions.is_empty() {
+            struct _WM<'__a, '__x>(&'__x ::buffa::MapView<'__x, &'__a str, u64>);
+            impl<'__a> ::serde::Serialize for _WM<'__a, '_> {
+                fn serialize<__S: ::serde::Serializer>(
+                    &self,
+                    __s: __S,
+                ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                    use ::serde::ser::SerializeMap as _;
+                    let mut __m = __s
+                        .serialize_map(::core::option::Option::Some(self.0.len()))?;
+                    for (k, v) in self.0.iter_unique() {
+                        __m.serialize_entry(k, &::buffa::json_helpers::ProtoJson(v))?;
+                    }
+                    __m.end()
+                }
+            }
+            __map.serialize_entry("observedPositions", &_WM(&self.observed_positions))?;
         }
         __map.end()
     }
@@ -19847,6 +19938,11 @@ impl TaskOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::StringSetView<'_>> {
         &self.0.reborrow().completed_needs
+    }
+    /// Field 13: `observed_positions` (map)
+    #[must_use]
+    pub fn observed_positions(&self) -> &::buffa::MapView<'_, &'_ str, u64> {
+        &self.0.reborrow().observed_positions
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TaskView<'static>>> for TaskOwnedView {

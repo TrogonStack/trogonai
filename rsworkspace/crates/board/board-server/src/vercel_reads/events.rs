@@ -918,6 +918,11 @@ fn task_payload(
                 })
             }));
         }
+        TaskEventCase::DependencyChanged(change) if change.position_only == Some(true) => return None,
+        TaskEventCase::DependencyChanged(_) => {
+            payload["needs"] = json!(task.needs());
+            return Some(("task.needs_changed", payload));
+        }
         TaskEventCase::NeedsChanged(changed) => {
             payload["needs"] = json!(changed.needs.as_option().map_or(&[][..], |needs| &needs.values));
         }

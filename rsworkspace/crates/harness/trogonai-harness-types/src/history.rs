@@ -29,12 +29,19 @@ pub struct AssistantHistoryTurn {
     /// The steps inside [`Self::execution`] carry their own; this is the round
     /// that produced the answer and closed the turn, which is no step.
     pub provider_replay: Option<ProviderReplay>,
+    /// The digest of the agent definition the turn ran under, when the host served one.
+    ///
+    /// `None` when the turn ran under no served definition, or when a hook replaced the
+    /// instructions the definition supplied: the record names only what the model was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<crate::hash::ContentHash>,
 }
 
 impl AssistantHistoryTurn {
     /// A turn that answered without touching anything.
     pub fn new(user: UserTurn, assistant: impl Into<String>) -> Self {
         Self {
+            definition: None,
             user,
             assistant: assistant.into(),
             execution: ExecutionMemory::default(),
@@ -80,6 +87,12 @@ pub struct InterruptedHistoryTurn {
     pub terminal_reason: InterruptedTerminalReason,
     /// What stopped it.
     pub cancellation_origin: CancellationOrigin,
+    /// The digest of the agent definition the turn ran under, when the host served one.
+    ///
+    /// `None` when the turn ran under no served definition, or when a hook replaced the
+    /// instructions the definition supplied: the record names only what the model was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<crate::hash::ContentHash>,
 }
 
 impl InterruptedHistoryTurn {
@@ -87,6 +100,7 @@ impl InterruptedHistoryTurn {
     #[must_use]
     pub fn cancelled(user: UserTurn) -> Self {
         Self {
+            definition: None,
             user,
             assistant: None,
             tool_call: None,
@@ -282,6 +296,16 @@ impl HistoryTurn {
             Self::CompactedSummary(_) => None,
             Self::Assistant(turn) => Some(&turn.execution),
             Self::Interrupted(turn) => Some(&turn.execution),
+        }
+    }
+
+    /// The digest of the agent definition the turn ran under, if it names one.
+    #[must_use]
+    pub fn definition(&self) -> Option<crate::hash::ContentHash> {
+        match self {
+            Self::CompactedSummary(_) => None,
+            Self::Assistant(turn) => turn.definition,
+            Self::Interrupted(turn) => turn.definition,
         }
     }
 

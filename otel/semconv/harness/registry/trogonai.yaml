@@ -34,6 +34,11 @@ groups:
         type: boolean
         stability: development
         brief: Set on a turn the process ended before the turn did.
+      - id: trogonai.model_profile.id
+        type: string
+        stability: development
+        brief: The model profile a turn ran under, resolved from the turn's provider and model.
+        examples: ["family/anthropic", "default", "model/zai/glm-5.2"]
       - id: trogonai.step
         type: int
         stability: development

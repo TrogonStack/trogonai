@@ -13,8 +13,8 @@ use trogonai_harness_types::FinishReason;
 use trogonai_harness_types::completion::{ProviderCompletion, ProviderFailureCause};
 
 pub use crate::constants::{
-    BILLABLE_RETRY_WINDOW, MAX_MALFORMED_RETRIES, MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, PAUSE_RETRY_AFTER,
-    RATE_LIMIT_WAIT_WINDOW, THROTTLED_RETRY_DELAY,
+    BILLABLE_RETRY_WINDOW, MAX_MALFORMED_RETRIES, MAX_PROVIDER_ATTEMPTS, MAX_RATE_LIMIT_RETRIES, MAX_RETRY_AFTER,
+    PAUSE_RETRY_AFTER, THROTTLED_RETRY_DELAY,
 };
 
 /// Why the turn did not finish.
@@ -62,7 +62,7 @@ impl FailureCause {
     /// Whether recovering from it spends the provider attempt budget, which
     /// then bounds the recovery instead of a stall verdict.
     ///
-    /// A rate limit is bounded by [`RATE_LIMIT_WAIT_WINDOW`] instead.
+    /// A rate limit is bounded by [`MAX_RATE_LIMIT_RETRIES`] instead.
     #[must_use]
     pub const fn spends_provider_attempts(self) -> bool {
         !matches!(
@@ -309,10 +309,12 @@ impl RetryPacing {
     /// The pacing after one more failure, honoring a positive server hint.
     ///
     /// A zero or missing server hint carries no useful information; a failing
-    /// endpoint saying "retry instantly" must not disable backoff.
+    /// endpoint saying "retry instantly" must not disable backoff. A rate limit
+    /// keeps counting whatever it hints, because the count is what bounds it.
     const fn after_failure(self, cause: FailureCause, retry_after: Option<Duration>) -> Self {
         if let Some(wait) = retry_after
             && !wait.is_zero()
+            && !matches!(cause, FailureCause::RateLimited)
         {
             return Self::Idle;
         }
@@ -576,8 +578,10 @@ pub fn decide(evidence: Evidence) -> Decision {
                 .retry_after
                 .is_some_and(|asked_for| asked_for > PAUSE_RETRY_AFTER)
                 || evidence
-                    .recovery_elapsed
-                    .is_some_and(|waited| waited >= RATE_LIMIT_WAIT_WINDOW) =>
+                    .pacing
+                    .after_failure(FailureCause::RateLimited, evidence.retry_after)
+                    .attempt_number()
+                    > MAX_RATE_LIMIT_RETRIES =>
         {
             return Decision::halting(Strategy::Pause, RequiredAction::ContinueLater);
         }
@@ -655,6 +659,13 @@ pub fn decide(evidence: Evidence) -> Decision {
         Some(asked_for) if asked_for.is_zero() => retry_delay(next_pacing.attempt_number()),
         Some(asked_for) => {
             let hinted = asked_for.min(MAX_RETRY_AFTER);
+            // A rate limit has no request budget behind it, so a short hint
+            // cannot be allowed to undercut the backoff.
+            let hinted = if evidence.cause.spends_provider_attempts() {
+                hinted
+            } else {
+                hinted.max(retry_delay(next_pacing.attempt_number()))
+            };
             if throttled {
                 hinted.max(THROTTLED_RETRY_DELAY)
             } else {

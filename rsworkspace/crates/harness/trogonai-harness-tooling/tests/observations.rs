@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a call reports on its way out, besides its answer.
 
 use std::sync::Arc;

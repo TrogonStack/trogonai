@@ -12,7 +12,7 @@ use trogonai_harness_types::result::{
     CommandOutputReplay, CommandProcessOutcome, CommittedFileContent, CommittedFilePresentation,
     TerminalActionPresentation,
 };
-use trogonai_harness_types::{ToolOutputFragment, TurnSummary, UnixMillis};
+use trogonai_harness_types::{ContentHash, ToolOutputFragment, TurnSummary, UnixMillis};
 
 use crate::conversation_frame::{
     CONVERSATION_SCHEMA_VERSION, ConversationFrameError, MAX_CONVERSATION_ARGUMENTS_BYTES, MAX_CONVERSATION_PATH_BYTES,
@@ -243,6 +243,8 @@ pub struct ConversationInterruption {
     pub turn_summary: Option<TurnSummary>,
     /// What stopped the turn.
     pub cancellation_origin: CancellationOrigin,
+    /// The digest of the agent definition the turn ran under, if it ran under one.
+    pub definition: Option<ContentHash>,
 }
 
 /// A turn that finished normally.
@@ -252,6 +254,8 @@ pub struct ConversationTurnCompleted {
     pub files: Vec<FileEvidence>,
     /// How long the turn took.
     pub turn_summary: Option<TurnSummary>,
+    /// The digest of the agent definition the turn ran under, if it ran under one.
+    pub definition: Option<ContentHash>,
 }
 
 /// A checkpoint written into the conversation log.
@@ -572,6 +576,7 @@ fn append_assistant_turn(
     events.push(ConversationEvent::TurnCompleted(ConversationTurnCompleted {
         files: entry.execution.files.clone(),
         turn_summary: entry.execution.turn_summary,
+        definition: entry.definition,
     }));
     Ok(())
 }
@@ -615,6 +620,7 @@ fn append_interrupted_turn(
             .and_then(|presentation| presentation.command_artifact_handle.clone()),
         files: entry.execution.files.clone(),
         turn_summary: entry.execution.turn_summary,
+        definition: entry.definition,
     }));
     Ok(())
 }
@@ -1289,7 +1295,14 @@ fn turn_completed_json(completed: &ConversationTurnCompleted) -> Value {
         "turn_summary".to_owned(),
         completed.turn_summary.map(turn_summary_json).unwrap_or(Value::Null),
     );
+    crate::durable_turn::insert_definition(&mut object, completed.definition);
     Value::Object(object)
+}
+
+/// The definition a turn's closing record names, if it names one.
+fn parse_definition(payload: &Value) -> Result<Option<ContentHash>, ConversationEventError> {
+    let object = payload.as_object().ok_or(ConversationEventError::InvalidFrame)?;
+    crate::durable_turn::parse_definition(object).map_err(|_| ConversationEventError::InvalidFrame)
 }
 
 fn interrupted_json(interrupted: &ConversationInterruption) -> Value {
@@ -1339,6 +1352,7 @@ fn interrupted_json(interrupted: &ConversationInterruption) -> Value {
     if interrupted.cancellation_origin == CancellationOrigin::Compaction {
         object.insert("cancellation_origin".to_owned(), Value::from("compaction"));
     }
+    crate::durable_turn::insert_definition(&mut object, interrupted.definition);
     Value::Object(object)
 }
 
@@ -1636,6 +1650,7 @@ fn parse_turn_completed(payload: &Value) -> Result<ConversationTurnCompleted, Co
     Ok(ConversationTurnCompleted {
         files: parse_files(payload)?,
         turn_summary: None,
+        definition: parse_definition(payload)?,
     })
 }
 
@@ -1661,6 +1676,7 @@ fn parse_interrupted(payload: &Value) -> Result<ConversationInterruption, Conver
         files: parse_files(payload)?,
         turn_summary: None,
         cancellation_origin,
+        definition: parse_definition(payload)?,
     })
 }
 

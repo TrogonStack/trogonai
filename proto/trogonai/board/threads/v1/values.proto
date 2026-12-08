@@ -361,6 +361,7 @@ message Task {
   string assignee = 10;
   StringSet needs = 11 [features.field_presence = LEGACY_REQUIRED];
   StringSet completed_needs = 12 [features.field_presence = LEGACY_REQUIRED];
+  map<string, uint64> observed_positions = 13;
 }
 
 message Receipt {

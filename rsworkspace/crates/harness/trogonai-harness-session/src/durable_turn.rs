@@ -79,6 +79,7 @@ pub fn durable_turn_json(turn: &HistoryTurn) -> Value {
                 provider_replay_json(assistant.provider_replay.as_ref()),
             );
             entry.insert("execution".to_owned(), completed_execution_json(&assistant.execution));
+            insert_definition(&mut entry, assistant.definition);
         }
         HistoryTurn::Interrupted(interrupted) => {
             entry.insert("kind".to_owned(), "interrupted".into());
@@ -109,9 +110,29 @@ pub fn durable_turn_json(turn: &HistoryTurn) -> Value {
             if let Some(presentation) = &interrupted.cancelled_command {
                 entry.insert("cancelled_command".to_owned(), cancelled_command_json(presentation));
             }
+            insert_definition(&mut entry, interrupted.definition);
         }
     }
     Value::Object(entry)
+}
+
+/// Names the definition a turn ran under, written only when it ran under one.
+pub(crate) fn insert_definition(entry: &mut Map<String, Value>, definition: Option<ContentHash>) {
+    if let Some(definition) = definition {
+        entry.insert("definition".to_owned(), definition.to_string().into());
+    }
+}
+
+/// The definition a stored turn or a turn's closing record names, if it names one.
+///
+/// Only the lowercase hex digest the writer produces is read back: anything else in the slot
+/// is a record no runtime wrote.
+pub(crate) fn parse_definition(entry: &Map<String, Value>) -> Result<Option<ContentHash>, SessionFormatError> {
+    match entry.get("definition") {
+        None => Ok(None),
+        Some(Value::String(text)) => ContentHash::parse(text).map(Some).ok_or(SessionFormatError::Malformed),
+        Some(_) => Err(SessionFormatError::Malformed),
+    }
 }
 
 /// Reads one stored turn back.
@@ -194,12 +215,16 @@ fn parse_compacted_summary(value: &Value) -> Result<CompactedSummaryHistoryTurn,
 
 /// A turn the model answered in full.
 fn parse_assistant(value: &Value) -> Result<AssistantHistoryTurn, SessionFormatError> {
-    let (entry, _) = exact_variant_object(
-        value,
-        &["kind", "user", "assistant", "execution"],
-        &["kind", "user", "assistant", "execution", "provider_replay"],
-    )?;
+    let source = require_object(value)?;
+    let mut keys = vec!["kind", "user", "assistant", "execution"];
+    for optional in ["provider_replay", "definition"] {
+        if source.contains_key(optional) {
+            keys.push(optional);
+        }
+    }
+    let entry = exact_object(value, &keys)?;
     Ok(AssistantHistoryTurn {
+        definition: parse_definition(entry)?,
         user: parse_durable_user_turn(at(entry, "user")?)?,
         assistant: text_at(entry, "assistant")?,
         execution: parse_durable_execution(at(entry, "execution")?)?,
@@ -251,6 +276,7 @@ fn parse_legacy_background_command(value: &Value) -> Result<AssistantHistoryTurn
     require_bool(entry, "expect_url")?;
     require_optional_identifier(at(entry, "background_record_id")?)?;
     Ok(AssistantHistoryTurn {
+        definition: None,
         user,
         assistant: legacy_background_assistant(spoken.as_deref(), &log_path, url.as_deref()),
         execution,
@@ -301,6 +327,9 @@ fn parse_interrupted(value: &Value) -> Result<InterruptedHistoryTurn, SessionFor
     if source.contains_key("terminal_reason") {
         keys.push("terminal_reason");
     }
+    if source.contains_key("definition") {
+        keys.push("definition");
+    }
     let entry = exact_object(value, &keys)?;
 
     let tool_call = match at(entry, "tool_call")? {
@@ -329,6 +358,7 @@ fn parse_interrupted(value: &Value) -> Result<InterruptedHistoryTurn, SessionFor
     }
 
     Ok(InterruptedHistoryTurn {
+        definition: parse_definition(entry)?,
         user: parse_durable_user_turn(at(entry, "user")?)?,
         assistant: optional_text_at(entry, "assistant")?,
         tool_call,

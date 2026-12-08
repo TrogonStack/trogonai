@@ -22,24 +22,23 @@
 //! mean, what a record looks like and when compaction is worth doing is, and all
 //! of it is pure.
 
+pub use crate::profile::constants::{
+    COMPACTION_THRESHOLD_BYTES, LOCK_DEADLINE, LOCK_DEADLINE_MS, MAX_FILE_BYTES, MAX_FILE_INCIDENTS, MAX_RECORD_BYTES,
+    MAX_RECORDS, RETENTION_MS, USAGE_LOCK_FILE,
+};
+use crate::profile::constants::{TAIL_SAMPLE_BYTES, TAIL_WINDOW_BYTES};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use crate::WRITE_CANNOT_FAIL;
 use crate::generation::record_codec;
 use crate::report::{Incident, IncidentKind, PendingMarker, ProfileEvent, is_reportable};
 use trogonai_harness_host::{
     CancelToken, Clock, DurableError, FileKind, HostFailureError, LeafName, LockError, Mode, PrivateFileHandle,
-    PrivateStore, Stat, Timer, Tracer, trace_log,
+    PrivateStore, Stat, Timer,
 };
 use trogonai_harness_types::time::UnixMillis;
 use trogonai_harness_types::{GenerationId, GenerationRecord, Profile};
-
-mod constants;
-pub use constants::{
-    COMPACTION_THRESHOLD_BYTES, LOCK_DEADLINE, LOCK_DEADLINE_MS, MAX_FILE_BYTES, MAX_FILE_INCIDENTS, MAX_RECORD_BYTES,
-    MAX_RECORDS, RETENTION_MS, USAGE_LOCK_FILE,
-};
-use constants::{TAIL_SAMPLE_BYTES, TAIL_WINDOW_BYTES, TRACE_SCOPE, WRITE_CANNOT_FAIL};
 
 /// What appending an event did to the ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +105,17 @@ pub struct AppendDecision {
     pub write: bool,
 }
 
+impl AppendDecision {
+    const APPENDED: Self = Self {
+        outcome: AppendOutcome::Appended,
+        write: true,
+    };
+    const DUPLICATE: Self = Self {
+        outcome: AppendOutcome::Duplicate,
+        write: false,
+    };
+}
+
 /// Where the at most two accounts of one identity ended up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct VariantIndexes {
@@ -116,6 +126,7 @@ struct VariantIndexes {
 /// One durable parse of the usage ledger, kept across appends so steady-state
 /// publication reads only the bytes appended since the last boundary instead
 /// of re-parsing the whole file.
+#[derive(Default)]
 pub(crate) struct RecordIndex {
     coverage_started_at: Option<UnixMillis>,
     facts: Vec<GenerationRecord>,
@@ -209,16 +220,7 @@ fn absorb_bytes(index: &mut RecordIndex, bytes: &[u8]) -> Result<(), StoreError>
 /// Whether compacting would drop anything at all.
 #[must_use]
 pub(crate) fn has_expired_records(index: &RecordIndex, now_ms: i64) -> bool {
-    let cutoff_ms = retention_cutoff(now_ms);
-    index.facts.iter().any(|fact| fact.created_at.as_millis() < cutoff_ms)
-        || index
-            .pending
-            .iter()
-            .any(|marker| marker.observed_at.as_millis() < cutoff_ms || pending_resolved(index, &marker.id))
-        || index
-            .incidents
-            .iter()
-            .any(|incident| incident.occurred_at.as_millis() < cutoff_ms)
+    has_aged_records(index, now_ms) || index.pending.iter().any(|marker| pending_resolved(index, &marker.id))
 }
 
 /// Whether any record is old enough to compact, without treating a resolved
@@ -226,15 +228,10 @@ pub(crate) fn has_expired_records(index: &RecordIndex, now_ms: i64) -> bool {
 #[must_use]
 pub(crate) fn has_aged_records(index: &RecordIndex, now_ms: i64) -> bool {
     let cutoff_ms = retention_cutoff(now_ms);
-    index.facts.iter().any(|fact| fact.created_at.as_millis() < cutoff_ms)
-        || index
-            .pending
-            .iter()
-            .any(|marker| marker.observed_at.as_millis() < cutoff_ms)
-        || index
-            .incidents
-            .iter()
-            .any(|incident| incident.occurred_at.as_millis() < cutoff_ms)
+    let facts = index.facts.iter().map(|fact| fact.created_at.as_millis());
+    let markers = index.pending.iter().map(|marker| marker.observed_at.as_millis());
+    let incidents = index.incidents.iter().map(|incident| incident.occurred_at.as_millis());
+    facts.chain(markers).chain(incidents).any(|at| at < cutoff_ms)
 }
 
 /// Whether a marker's generation has since been fully accounted for.
@@ -254,12 +251,6 @@ pub fn checked_record_count(current: usize, additional: usize) -> Result<usize, 
         return Err(StoreError::CapacityExceeded);
     }
     Ok(next)
-}
-
-/// Whether adding this many records would be more than the ledger may hold.
-#[must_use]
-pub fn exceeds_record_capacity(current: usize, additional: usize) -> bool {
-    checked_record_count(current, additional).is_err()
 }
 
 /// How many records a compaction now would keep.
@@ -297,7 +288,7 @@ pub(crate) fn should_compact_before_append(
     index: &RecordIndex,
     now_ms: i64,
 ) -> bool {
-    (next_length > MAX_FILE_BYTES as u64 || exceeds_record_capacity(record_count, append_record_count))
+    (next_length > MAX_FILE_BYTES as u64 || checked_record_count(record_count, append_record_count).is_err())
         && has_expired_records(index, now_ms)
 }
 
@@ -356,98 +347,33 @@ pub fn validate_event(event: &ProfileEvent) -> Result<(), StoreError> {
 #[must_use]
 pub(crate) fn classify_event(index: &RecordIndex, event: &ProfileEvent) -> AppendDecision {
     match event {
-        ProfileEvent::Generation(fact) => classify_generation(index, fact),
-        ProfileEvent::Pending(marker) => classify_pending(index, marker),
-        ProfileEvent::Incident(incident) => {
-            if index.incidents.len() >= MAX_FILE_INCIDENTS {
-                trace_log!(
-                    Tracer::disabled(),
-                    TRACE_SCOPE,
-                    "usage profile incident dropped reason=cap limit={MAX_FILE_INCIDENTS}"
-                );
-                return AppendDecision {
-                    outcome: AppendOutcome::Duplicate,
-                    write: false,
-                };
-            }
-            if index.incidents.contains(incident) {
-                AppendDecision {
-                    outcome: AppendOutcome::Duplicate,
-                    write: false,
-                }
-            } else {
-                AppendDecision {
-                    outcome: AppendOutcome::Appended,
-                    write: true,
-                }
-            }
+        ProfileEvent::Generation(fact) => classify_variant(&index.facts, &index.fact_indexes, &fact.id, fact),
+        ProfileEvent::Pending(marker) => classify_variant(&index.pending, &index.pending_indexes, &marker.id, marker),
+        ProfileEvent::Incident(incident)
+            if index.incidents.len() >= MAX_FILE_INCIDENTS || index.incidents.contains(incident) =>
+        {
+            AppendDecision::DUPLICATE
         }
+        ProfileEvent::Incident(_) => AppendDecision::APPENDED,
     }
 }
 
-/// What appending this account of a generation should do.
-#[must_use]
-pub(crate) fn classify_generation(index: &RecordIndex, fact: &GenerationRecord) -> AppendDecision {
-    let Some(seen) = index.fact_indexes.get(&fact.id) else {
-        return AppendDecision {
-            outcome: AppendOutcome::Appended,
-            write: true,
-        };
+/// What appending this account of an identity should do, given the at most two already kept.
+fn classify_variant<T: PartialEq>(
+    kept: &[T],
+    indexes: &HashMap<GenerationId, VariantIndexes>,
+    id: &GenerationId,
+    candidate: &T,
+) -> AppendDecision {
+    let Some(seen) = indexes.get(id) else {
+        return AppendDecision::APPENDED;
     };
-    if index.facts[seen.first] == *fact {
-        return AppendDecision {
-            outcome: AppendOutcome::Duplicate,
-            write: false,
-        };
-    }
-    if let Some(second) = seen.second {
-        if index.facts[second] == *fact {
-            return AppendDecision {
-                outcome: AppendOutcome::Duplicate,
-                write: false,
-            };
-        }
-        return AppendDecision {
-            outcome: AppendOutcome::Conflict,
-            write: false,
-        };
+    if kept[seen.first] == *candidate || seen.second.is_some_and(|second| kept[second] == *candidate) {
+        return AppendDecision::DUPLICATE;
     }
     AppendDecision {
         outcome: AppendOutcome::Conflict,
-        write: true,
-    }
-}
-
-/// What appending this marker should do.
-#[must_use]
-pub(crate) fn classify_pending(index: &RecordIndex, marker: &PendingMarker) -> AppendDecision {
-    let Some(seen) = index.pending_indexes.get(&marker.id) else {
-        return AppendDecision {
-            outcome: AppendOutcome::Appended,
-            write: true,
-        };
-    };
-    if index.pending[seen.first] == *marker {
-        return AppendDecision {
-            outcome: AppendOutcome::Duplicate,
-            write: false,
-        };
-    }
-    if let Some(second) = seen.second {
-        if index.pending[second] == *marker {
-            return AppendDecision {
-                outcome: AppendOutcome::Duplicate,
-                write: false,
-            };
-        }
-        return AppendDecision {
-            outcome: AppendOutcome::Conflict,
-            write: false,
-        };
-    }
-    AppendDecision {
-        outcome: AppendOutcome::Conflict,
-        write: true,
+        write: seen.second.is_none(),
     }
 }
 
@@ -505,10 +431,7 @@ pub fn write_pending(out: &mut String, marker: &PendingMarker) {
 
 /// Writes the line saying the account broke.
 pub fn write_incident(out: &mut String, incident: Incident) {
-    let completeness = match incident.kind {
-        IncidentKind::Pending => "pending",
-        IncidentKind::Incomplete => "incomplete",
-    };
+    let completeness = incident.kind.label();
     writeln!(
         out,
         "{{\"schema_version\":1,\"kind\":\"incident\",\"occurred_at_ms\":{},\"completeness\":\"{completeness}\"}}",
@@ -551,11 +474,10 @@ pub fn parse_record(line: &[u8]) -> Result<ParsedRecord, StoreError> {
             Ok(ParsedRecord::Pending(marker))
         }
         "incident" if object.len() == 4 => {
-            let kind = match object.get("completeness").and_then(serde_json::Value::as_str) {
-                Some("pending") => IncidentKind::Pending,
-                Some("incomplete") => IncidentKind::Incomplete,
-                _ => return Err(StoreError::Invalid),
-            };
+            let kind = (object.get("completeness"))
+                .and_then(serde_json::Value::as_str)
+                .and_then(IncidentKind::parse)
+                .ok_or(StoreError::Invalid)?;
             Ok(ParsedRecord::Incident(Incident {
                 occurred_at: parse_millis(object.get("occurred_at_ms"))?,
                 kind,
@@ -592,25 +514,9 @@ pub fn load_from_bytes(bytes: &[u8]) -> Result<Loaded, StoreError> {
         return Err(StoreError::Incomplete);
     }
 
-    Ok(load_index_from_bytes(bytes)?.to_loaded())
-}
-
-fn load_index_from_bytes(bytes: &[u8]) -> Result<RecordIndex, StoreError> {
-    let mut index = RecordIndex {
-        coverage_started_at: None,
-        facts: Vec::new(),
-        pending: Vec::new(),
-        incidents: Vec::new(),
-        fact_indexes: HashMap::new(),
-        pending_indexes: HashMap::new(),
-        record_count: 0,
-        boundary: 0,
-        tail_sample: [0; TAIL_SAMPLE_BYTES],
-        tail_sample_len: 0,
-        incremental_absorbs: 0,
-    };
+    let mut index = RecordIndex::default();
     absorb_bytes(&mut index, bytes)?;
-    Ok(index)
+    Ok(index.to_loaded())
 }
 
 /// Files one account of an identity, keeping at most two that disagree.
@@ -957,56 +863,32 @@ impl Store {
         file: &dyn PrivateFileHandle,
         boundary: u64,
     ) -> Result<&mut RecordIndex, LedgerError> {
-        let mut cache_hit = false;
-        if let Some(index) = self.index.as_ref() {
-            if boundary == index.boundary && verify_tail_sample(index, file).await? {
-                cache_hit = true;
-            } else if boundary > index.boundary {
-                let absorbed = try_absorb_tail(
-                    self.index.as_mut().expect("index was present for absorb"),
-                    file,
-                    boundary,
-                )
-                .await?;
-                if absorbed {
-                    cache_hit = true;
-                } else {
-                    self.invalidate_index();
-                }
-            } else {
-                self.invalidate_index();
-            }
-        }
-        if cache_hit {
-            return Ok(self.index.as_mut().expect("index cache hit"));
-        }
-        if boundary > MAX_FILE_BYTES as u64 {
-            return Err(StoreError::CapacityExceeded.into());
-        }
-        let mut fresh = RecordIndex {
-            coverage_started_at: None,
-            facts: Vec::new(),
-            pending: Vec::new(),
-            incidents: Vec::new(),
-            fact_indexes: HashMap::new(),
-            pending_indexes: HashMap::new(),
-            record_count: 0,
-            boundary: 0,
-            tail_sample: [0; TAIL_SAMPLE_BYTES],
-            tail_sample_len: 0,
-            incremental_absorbs: 0,
+        let cached = match self.index.as_mut() {
+            Some(index) if boundary == index.boundary => verify_tail_sample(index, file).await?,
+            Some(index) if boundary > index.boundary => try_absorb_tail(index, file, boundary).await?,
+            _ => false,
         };
-        if boundary > 0 {
-            let bytes = read_prefix(file, boundary).await?;
-            if bytes.last() != Some(&b'\n') {
-                return Err(StoreError::Incomplete.into());
+        if !cached {
+            self.invalidate_index();
+            if boundary > MAX_FILE_BYTES as u64 {
+                return Err(StoreError::CapacityExceeded.into());
             }
-            absorb_bytes(&mut fresh, &bytes).map_err(LedgerError::from)?;
-            fresh.boundary = boundary;
-            fresh.capture_tail_sample(&bytes);
+            let mut fresh = RecordIndex::default();
+            if boundary > 0 {
+                let bytes = read_prefix(file, boundary).await?;
+                if bytes.last() != Some(&b'\n') {
+                    return Err(StoreError::Incomplete.into());
+                }
+                absorb_bytes(&mut fresh, &bytes)?;
+                fresh.boundary = boundary;
+                fresh.capture_tail_sample(&bytes);
+            }
+            self.index = Some(fresh);
         }
-        self.index = Some(fresh);
-        Ok(self.index.as_mut().expect("index was just installed"))
+        Ok(self
+            .index
+            .as_mut()
+            .expect("the index is either cached or was just installed"))
     }
 
     fn note_appended_records(&mut self, written: &[u8], final_length: u64, content_replaced: bool) {

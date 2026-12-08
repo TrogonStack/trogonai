@@ -2,7 +2,8 @@
 // source: trogonai/board/reservations/state/v1/state.proto
 
 /// ReservationStateSnapshot is the complete rebuildable reservation state. An
-/// empty owner is the initial state before a Reserved event.
+/// empty owner is the initial state before a Reserved event, and the state after
+/// a Released event.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]

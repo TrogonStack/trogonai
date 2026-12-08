@@ -54,7 +54,7 @@ pub fn config_from_args<E: ReadEnv>(args: Args, env_provider: &E) -> Result<Serv
         .unwrap_or_else(|| acp_nats::DEFAULT_ACP_PREFIX.to_string());
     let prefix = AcpPrefix::new(raw_prefix)?;
     Ok(ServerConfig {
-        acp: Config::with_prefix(prefix, NatsConfig::from_env(env_provider)),
+        acp: Config::new(prefix, NatsConfig::from_env(env_provider)),
         host: args
             .host
             .or(read_env_var(env_provider, "ACP_SERVER_HOST")?)

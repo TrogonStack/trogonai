@@ -95,9 +95,6 @@ pub trait ProviderPickerAuth {
     /// How many characters of an inline API key have been typed.
     fn api_key_mask_count(&self) -> usize;
 
-    /// Whether inline API key entry is still active.
-    fn api_key_inline_active(&self) -> bool;
-
     /// Whether an API key save thread is still running.
     fn api_key_save_in_flight(&self) -> bool;
 
@@ -169,7 +166,7 @@ pub trait ProviderPickerEffects {
 /// Fills one column with its options and their `current` annotations, then
 /// narrows both to what the typed query matches.
 #[must_use]
-pub fn column_options<A: ProviderPickerAuth, S: ProviderPickerSelection>(
+fn column_options<A: ProviderPickerAuth, S: ProviderPickerSelection>(
     auth: &A,
     selection: &S,
     composer: &trogonai_harness_text::Composer,
@@ -278,7 +275,7 @@ pub fn column_options<A: ProviderPickerAuth, S: ProviderPickerSelection>(
 
 /// Whether the composer currently has an active provider-picker query.
 #[must_use]
-pub fn has_query(editor: &Editor) -> bool {
+fn has_query(editor: &Editor) -> bool {
     editor
         .pickers()
         .active_provider_picker_query(editor.composer())
@@ -565,7 +562,7 @@ struct SubmitQuery {
 
 /// Exact token match for space-to-advance, ignoring case and surrounding tabs.
 #[must_use]
-pub fn exact_label(raw_query: &str, column: &ColumnBuffer) -> Option<String> {
+fn exact_label(raw_query: &str, column: &ColumnBuffer) -> Option<String> {
     let query = raw_query.trim_matches(|c| matches!(c, ' ' | '\t'));
     if query.is_empty() {
         return None;

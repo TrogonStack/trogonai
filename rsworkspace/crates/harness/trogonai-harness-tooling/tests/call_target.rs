@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What the rules are read against, for each of the three kinds of call.
 
 use std::path::Path;
