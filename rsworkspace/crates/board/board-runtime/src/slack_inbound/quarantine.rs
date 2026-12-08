@@ -79,7 +79,7 @@ impl LegacyEntry<'_> {
         slot: Slot,
         reason: QuarantineReason,
         value: Vec<u8>,
-        detail: &dyn fmt::Display,
+        detail: &(dyn fmt::Display + Sync),
     ) -> Result<()> {
         let key = self.quarantine_key(slot, reason);
         match self.bucket.create(&key, value.into()).await {
