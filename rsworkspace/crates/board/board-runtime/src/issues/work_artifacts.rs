@@ -244,5 +244,7 @@ impl Store {
     }
 }
 
+#[cfg(all(test, feature = "test-support"))]
+mod completion_race_tests;
 #[cfg(test)]
 mod tests;
