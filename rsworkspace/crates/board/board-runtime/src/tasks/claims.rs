@@ -26,7 +26,7 @@ pub(super) fn claim_id(req: &ClaimNext) -> Result<String> {
     Ok(hex::encode(hash.finalize()))
 }
 
-fn opening(req: &ClaimNext) -> v1::ClaimOpened {
+pub(super) fn opening(req: &ClaimNext) -> v1::ClaimOpened {
     v1::ClaimOpened {
         actor: req.actor.clone(),
         key: req.idempotency_key.clone(),
@@ -253,9 +253,7 @@ impl TaskQueue<'_> {
             let target = if denied
                 || matches!(
                     seen.state.decide(&command),
-                    Err(ThreadError::Locked
-                        | ThreadError::WorkloadRequired
-                        | ThreadError::Task(board_domain::task::TaskError::InvalidState))
+                    Err(ThreadError::Locked | ThreadError::WorkloadRequired | ThreadError::Task(_))
                 ) {
                 &close
             } else {

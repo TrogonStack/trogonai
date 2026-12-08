@@ -245,8 +245,8 @@ impl<'a> TaskQueue<'a> {
         board_id(board)?;
         let channel: ChannelPath = req.channel.parse()?;
         ensure!(
-            !req.actor.trim().is_empty() && !req.idempotency_key.trim().is_empty() && req.lease_ms > 0,
-            "actor, idempotency key and positive lease are required"
+            !req.actor.trim().is_empty() && !req.idempotency_key.trim().is_empty(),
+            "actor and idempotency key are required"
         );
         let end = Instant::now()
             .checked_add(Duration::from_millis(req.wait_ms))
@@ -275,6 +275,20 @@ impl<'a> TaskQueue<'a> {
             } else {
                 (false, false)
             };
+            if req.lease_ms == 0 || clock_ms()?.checked_add(req.lease_ms).is_none() {
+                // A request admitted by an older writer may still own a pin.
+                // Recover its receiver decision before rejecting another dispatch.
+                let (state, sequence) = self.claim_state(board, &id).await?;
+                match state {
+                    TaskClaimState::Pinned { request, pin } if request == claims::opening(req) => {
+                        self.finish_pin(board, &id, req, (&pin, sequence), can_write_locked, actor_is_workload)
+                            .await?;
+                        continue;
+                    }
+                    TaskClaimState::Won { request, .. } if request == claims::opening(req) => (),
+                    _ => return Err(board_domain::task::TaskError::InvalidDuration.into()),
+                }
+            }
             if !opened {
                 opened = self.open_claim(board, &id, &key, req).await?;
                 if !opened {

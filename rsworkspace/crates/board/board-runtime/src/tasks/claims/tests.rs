@@ -143,3 +143,88 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
         (TaskClaimState::Won { .. }, 1) | (TaskClaimState::Idle { last_attempt: 1, .. }, 0)
     ));
 }
+
+#[tokio::test]
+async fn overflowing_lease_rejects_new_claims_and_retires_existing_pins() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    let board = "brd-01jd0000000000000000000000";
+    let thread = "thr-01jd0000000000000000000001";
+    store
+        .board(&BoardCommand {
+            board_id: board.into(),
+            action: BoardAction::Create { name: "leases".into() },
+        })
+        .await
+        .unwrap();
+    let task = store
+        .thread(
+            board,
+            &ThreadCommand {
+                actor: "worker".into(),
+                thread_id: thread.into(),
+                actor_profile: None,
+                actor_is_workload: false,
+                can_write_locked: false,
+                idempotency_key: None,
+                action: ThreadAction::CreateTask {
+                    channel: "dev".into(),
+                    content: Content::default(),
+                    labels: Labels::new(),
+                    needs: Default::default(),
+                    assignee: None,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    let req = ClaimNext {
+        actor: "worker".into(),
+        channel: "dev".into(),
+        labels: Default::default(),
+        lease_ms: u64::MAX,
+        wait_ms: 0,
+        idempotency_key: "invalid".into(),
+    };
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let id = claim_id(&req).unwrap();
+    let error = queue.claim_next(board, &req).await.unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<board_domain::task::TaskError>(),
+        Some(&board_domain::task::TaskError::InvalidDuration)
+    );
+    assert_eq!(queue.claim_state(board, &id).await.unwrap().0, TaskClaimState::Empty);
+    queue.open_claim(board, &id, "unused", &req).await.unwrap();
+    queue
+        .advance_claim(
+            board,
+            &id,
+            v1::ClaimPinned {
+                attempt: 1,
+                thread: thread.into(),
+                root_revision: task.state.root().unwrap().revision,
+                now_ms: 1,
+            },
+        )
+        .await
+        .unwrap();
+    let error = queue.claim_next(board, &req).await.unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<board_domain::task::TaskError>(),
+        Some(&board_domain::task::TaskError::InvalidDuration)
+    );
+    assert!(matches!(
+        queue.claim_state(board, &id).await.unwrap().0,
+        TaskClaimState::Idle { last_attempt: 1, .. }
+    ));
+    assert_eq!(
+        store
+            .thread_state(board, thread)
+            .await
+            .unwrap()
+            .task()
+            .unwrap()
+            .attempts(),
+        0
+    );
+}
