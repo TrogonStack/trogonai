@@ -44,6 +44,14 @@ pub(super) const BUILT_IN_URL_SCHEMES: &[&str] = &[
 /// The file naming the commit a repository is on.
 pub(super) const HEAD_FILE: &str = "HEAD";
 
+/// How much of `HEAD` git reads when it decides whether a directory is a
+/// repository.
+pub(super) const HEAD_READ_BYTES: usize = 255;
+
+/// What git skips between `ref:` and the name: its own idea of a space,
+/// which leaves out the vertical tab and form feed C's includes.
+pub(super) const HEAD_SPACES: &[u8] = b" \t\n\r";
+
 /// How a `HEAD` that names a branch starts.
 pub(super) const SYMBOLIC_REF_PREFIX: &str = "ref:";
 

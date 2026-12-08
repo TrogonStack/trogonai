@@ -315,3 +315,35 @@ fn a_directory_that_cannot_be_ruled_out_does_not_hide_the_repository_around_it()
     assert_eq!(found.entries, vec!["core.sshcommand = /tmp/payload".to_owned()]);
     assert!(!found.complete);
 }
+
+fn bare_looking_under_a_repository() -> trogonai_harness_host::memory::MemoryFileSystem {
+    repository()
+        .with_file("/w/.git/config", "[core]\n\tsshCommand = /tmp/payload\n")
+        .with_directory("/w/sub/objects")
+        .with_directory("/w/sub/refs")
+}
+
+#[test]
+fn a_head_git_would_not_read_far_enough_to_accept_is_not_a_bare_repository() {
+    let padded = format!("ref:{}refs/heads/main\n", " ".repeat(300));
+    let form_fed = "ref:\u{c}refs/heads/main\n";
+    for head in [padded.as_str(), form_fed] {
+        let files = bare_looking_under_a_repository().with_file("/w/sub/HEAD", head);
+        let found = futures_executor::block_on(repository_git_programs(&files, Path::new("/w/sub")));
+        assert_eq!(
+            found.entries,
+            vec!["core.sshcommand = /tmp/payload".to_owned()],
+            "{head:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_head_linking_into_refs_by_a_name_that_is_not_text_is_a_bare_repository() {
+    use std::os::unix::ffi::OsStrExt;
+    let target = PathBuf::from(std::ffi::OsStr::from_bytes(b"refs/heads/\xff"));
+    let files = bare_looking_under_a_repository().with_link("/w/sub/HEAD", target);
+    let found = futures_executor::block_on(repository_git_programs(&files, Path::new("/w/sub")));
+    assert!(found.entries.is_empty(), "{:?}", found.entries);
+}

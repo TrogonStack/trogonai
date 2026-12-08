@@ -20,9 +20,9 @@ use crate::git::GIT_METADATA_FILE_BYTES;
 
 mod constants;
 use constants::{
-    BARE_REPOSITORY_DIRS, BUILT_IN_URL_SCHEMES, FSMONITOR_OFF, HEAD_FILE, INCLUDE_KEYS, MAX_CONFIG_BYTES, MAX_ENTRIES,
-    OBJECT_ID_HEX_DIGITS, PROGRAM_KEYS, REFS_PREFIX, SAMPLE_HOOK_SUFFIX, SUBSECTION_PROGRAM_KEYS, SYMBOLIC_REF_PREFIX,
-    URL_KEYS,
+    BARE_REPOSITORY_DIRS, BUILT_IN_URL_SCHEMES, FSMONITOR_OFF, HEAD_FILE, HEAD_READ_BYTES, HEAD_SPACES, INCLUDE_KEYS,
+    MAX_CONFIG_BYTES, MAX_ENTRIES, OBJECT_ID_HEX_DIGITS, PROGRAM_KEYS, REFS_PREFIX, SAMPLE_HOOK_SUFFIX,
+    SUBSECTION_PROGRAM_KEYS, SYMBOLIC_REF_PREFIX, URL_KEYS,
 };
 
 /// What a repository configures git to run, and whether that is all of it.
@@ -174,18 +174,32 @@ async fn is_bare_repository(files: &dyn FileSystem, dir: &Path) -> Option<bool> 
 /// naming something under `refs/`, or a commit id.
 async fn head_names_a_commit(files: &dyn FileSystem, head: &Path) -> Option<bool> {
     match files.read_link(head).await {
-        Ok(Some(target)) => return Some(target.to_str().is_some_and(|target| target.starts_with(REFS_PREFIX))),
+        // Git compares the link's bytes, whatever their encoding.
+        Ok(Some(target)) => {
+            return Some(
+                target
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .starts_with(REFS_PREFIX.as_bytes()),
+            );
+        }
         Ok(None) => {}
         Err(FsError::NotFound(_)) => return Some(false),
         Err(_) => return None,
     }
-    let text = match files.read_prefix(head, GIT_METADATA_FILE_BYTES).await {
+    // Git reads only this much of `HEAD`: a `ref:` padded past it names
+    // nothing to git, so it is no repository either.
+    let text = match files.read_prefix(head, HEAD_READ_BYTES).await {
         Ok(bytes) => bytes,
         Err(FsError::NotFound(_) | FsError::WrongKind(_)) => return Some(false),
         Err(_) => return None,
     };
     if let Some(target) = text.strip_prefix(SYMBOLIC_REF_PREFIX.as_bytes()) {
-        return Some(target.trim_ascii_start().starts_with(REFS_PREFIX.as_bytes()));
+        let start = target
+            .iter()
+            .position(|byte| !HEAD_SPACES.contains(byte))
+            .unwrap_or(target.len());
+        return Some(target[start..].starts_with(REFS_PREFIX.as_bytes()));
     }
     Some(text.len() >= OBJECT_ID_HEX_DIGITS && text[..OBJECT_ID_HEX_DIGITS].iter().all(u8::is_ascii_hexdigit))
 }
