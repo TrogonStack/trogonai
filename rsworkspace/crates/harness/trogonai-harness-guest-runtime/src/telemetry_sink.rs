@@ -140,6 +140,7 @@ pub(crate) fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             trace_state: started.trace_state.as_ref().map(|state| state.as_str().to_owned()),
             previous_turn: started.previous_turn.map(context_out),
             agent_version: started.agent_version.clone(),
+            model_profile: started.model_profile.clone(),
         }),
         TelemetryRecord::TurnFinished(finished) => types::TelemetryRecord::TurnFinished(types::TurnFinished {
             span: position_out(&finished.span),
@@ -148,6 +149,7 @@ pub(crate) fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             duration_nanos: nanos(finished.duration),
             outcome: outcome_out(finished.outcome),
             agent_version: finished.agent_version.clone(),
+            model_profile: finished.model_profile.clone(),
         }),
         TelemetryRecord::ModelCall(call) => types::TelemetryRecord::ModelCall(types::ModelCall {
             span: position_out(&call.span),

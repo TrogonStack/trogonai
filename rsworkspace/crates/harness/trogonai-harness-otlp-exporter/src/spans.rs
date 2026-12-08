@@ -61,9 +61,12 @@ pub(crate) fn scope_attributes(scope: &Scope, attributes: &mut Vec<Attribute>) {
     }
 }
 
-/// `gen_ai.agent.version`, when the turn ran under a served definition.
-fn agent_version(version: Option<&str>) -> Option<Attribute> {
-    version.map(|version| Attribute::str(names::GEN_AI_AGENT_VERSION, version))
+/// What a turn ran under: `gen_ai.agent.version` when it ran under a served
+/// definition, and `trogonai.model_profile.id` when its model profile is known.
+fn ran_under(agent_version: Option<&str>, model_profile: Option<&str>) -> impl Iterator<Item = Attribute> {
+    let version = agent_version.map(|version| Attribute::str(names::GEN_AI_AGENT_VERSION, version));
+    let profile = model_profile.map(|profile| Attribute::str(names::TROGONAI_MODEL_PROFILE_ID, profile));
+    version.into_iter().chain(profile)
 }
 
 /// The span of a turn that ended, carrying what its opening said.
@@ -74,9 +77,12 @@ pub fn turn(finished: &TurnFinished, opened: Option<&TurnStarted>, agent: &str) 
         Attribute::str(names::GEN_AI_AGENT_NAME, agent),
         Attribute::str(names::TROGONAI_TURN_OUTCOME, finished.outcome.as_str()),
     ];
-    // The finish carries the version itself, so a turn whose opening was
-    // never seen still says which definition it ran under.
-    attributes.extend(agent_version(finished.agent_version.as_deref()));
+    // The finish carries the version and profile itself, so a turn whose
+    // opening was never seen still says what it ran under.
+    attributes.extend(ran_under(
+        finished.agent_version.as_deref(),
+        finished.model_profile.as_deref(),
+    ));
     scope_attributes(&finished.scope, &mut attributes);
     let failed = matches!(finished.outcome, crate::model::TurnOutcome::Failed);
     if failed {
@@ -103,7 +109,10 @@ pub fn abandoned_turn(opened: &TurnStarted, now: u64, agent: &str) -> Span {
         Attribute::str(names::GEN_AI_AGENT_NAME, agent),
         Attribute::bool(names::TROGONAI_TURN_ABANDONED, true),
     ];
-    attributes.extend(agent_version(opened.agent_version.as_deref()));
+    attributes.extend(ran_under(
+        opened.agent_version.as_deref(),
+        opened.model_profile.as_deref(),
+    ));
     scope_attributes(&opened.scope, &mut attributes);
     Span {
         position: opened.span,
