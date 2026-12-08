@@ -160,13 +160,12 @@ impl Store {
             at_ms: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?,
         };
         let adapter = self.aggregate(board, Family::Issues)?;
-        let out = self
-            .snapshot(board)
+        let snapshots = self.snapshot(board);
+        let execution = snapshots
             .command(&adapter, &cmd)
             .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-            .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-            .execute()
-            .await?;
+            .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
+        let out = Box::pin(execution.execute()).await?;
         let Some(event) = super::proto::decode_catalog(out.events.first())? else {
             unreachable!("catalog command emitted issue event")
         };

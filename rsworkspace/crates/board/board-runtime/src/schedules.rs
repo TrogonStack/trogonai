@@ -206,9 +206,8 @@ impl Schedules {
     async fn append(&self, board: &str, id: &str, actor: &str, event: ScheduleEvent) -> Result<ScheduleView> {
         let adapter = self.store.aggregate(board, Family::Schedule)?;
         let cmd = ScheduleCommand { id: id.into(), event };
-        CommandExecution::new(&adapter, &cmd)
-            .with_headers(Headers::from_entries([("actor", actor)])?)
-            .execute()
+        let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
+        Box::pin(execution.execute())
             .await?
             .state
             .0
