@@ -49,6 +49,7 @@ fn assistant() -> ConversationEvent {
 
 fn interruption() -> ConversationEvent {
     ConversationEvent::Interrupted(ConversationInterruption {
+        definition: None,
         reason: trogonai_harness_types::history::InterruptedTerminalReason::Failed,
         partial_text: None,
         command_replay_ref: None,

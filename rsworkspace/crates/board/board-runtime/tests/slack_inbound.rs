@@ -23,7 +23,7 @@ use board_runtime::{
     slack_inbound::SlackReply,
     test_support::Server,
 };
-use futures_util::{StreamExt, future::join_all};
+use futures_util::{StreamExt, TryStreamExt, future::join_all};
 use trogon_decider::{EventData, EventDecode};
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -401,5 +401,116 @@ async fn the_legacy_kv_queue_drains_into_the_stream_once() -> anyhow::Result<()>
     assert!(bucket.get(BOARD).await?.is_none());
     assert_eq!(fixture.kinds().await?, [RECEIVED, SETTLED]);
     assert_eq!(fixture.replies(message).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_legacy_item_is_quarantined_without_blocking_the_queue() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let js: jetstream::Context = fixture.broker.jetstream().await;
+    let bucket = js
+        .create_key_value(kv::Config {
+            bucket: "board-slack-inbound".into(),
+            history: 1,
+            ..Default::default()
+        })
+        .await?;
+    let good = "1730000000.000002";
+    let mut stray = fixture.reply("1730000000.000003");
+    stray.thread = "not-a-thread".into();
+    let malformed = serde_json::json!({ "id": "01JD0000000000000000000004" });
+    let bad = serde_json::json!({
+        "id": "01JD0000000000000000000002",
+        "owner": fixture.connector.owner(),
+        "channel": fixture.channel,
+        "reply": stray,
+    });
+    let reused = serde_json::json!({
+        "id": "01JD0000000000000000000001",
+        "owner": fixture.connector.owner(),
+        "channel": fixture.channel,
+        "reply": fixture.reply("1730000000.000005"),
+    });
+    let legacy = serde_json::to_vec(&serde_json::json!([
+        {
+            "id": "01JD0000000000000000000001",
+            "owner": fixture.connector.owner(),
+            "channel": fixture.channel,
+            "reply": fixture.reply(good),
+        },
+        bad,
+        malformed,
+        reused,
+    ]))?;
+    let revision = bucket.put(BOARD, legacy.into()).await?;
+
+    fixture.tick(&fixture.store).await?;
+
+    assert!(bucket.get(BOARD).await?.is_none());
+    assert_eq!(fixture.kinds().await?, [RECEIVED, SETTLED]);
+    assert_eq!(fixture.replies(good).await?, 1);
+    let quarantined = |slot: &str, reason: &str| format!("quarantine.{BOARD}.{revision}.{slot}.{reason}");
+    let mut keys: Vec<String> = bucket.keys().await?.try_collect().await?;
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            quarantined("1", "invalid_thread"),
+            quarantined("2", "malformed"),
+            quarantined("3", "duplicate_id"),
+        ]
+    );
+    let kept: serde_json::Value = serde_json::from_slice(
+        &bucket
+            .get(quarantined("1", "invalid_thread"))
+            .await?
+            .expect("quarantined item"),
+    )?;
+    assert_eq!(kept, bad);
+    let kept: serde_json::Value = serde_json::from_slice(
+        &bucket
+            .get(quarantined("3", "duplicate_id"))
+            .await?
+            .expect("quarantined item"),
+    )?;
+    assert_eq!(kept, reused);
+
+    let later = "1730000000.000006";
+    fixture
+        .store
+        .enqueue_slack_reply(BOARD, &fixture.connector, fixture.reply(later))
+        .await?;
+    fixture.tick(&fixture.store).await?;
+
+    assert_eq!(fixture.replies(later).await?, 1);
+    assert_eq!(fixture.kinds().await?, [RECEIVED, SETTLED, RECEIVED, SETTLED]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_malformed_legacy_queue_is_quarantined_whole() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let js: jetstream::Context = fixture.broker.jetstream().await;
+    let bucket = js
+        .create_key_value(kv::Config {
+            bucket: "board-slack-inbound".into(),
+            history: 1,
+            ..Default::default()
+        })
+        .await?;
+    let revision = bucket.put(BOARD, "not a queue".into()).await?;
+    let message = "1730000000.000002";
+
+    fixture
+        .store
+        .enqueue_slack_reply(BOARD, &fixture.connector, fixture.reply(message))
+        .await?;
+    fixture.tick(&fixture.store).await?;
+
+    assert!(bucket.get(BOARD).await?.is_none());
+    let key = format!("quarantine.{BOARD}.{revision}.entry.malformed");
+    assert_eq!(bucket.get(&key).await?.as_deref(), Some(b"not a queue".as_slice()));
+    assert_eq!(fixture.replies(message).await?, 1);
+    assert_eq!(fixture.kinds().await?, [RECEIVED, SETTLED]);
     Ok(())
 }

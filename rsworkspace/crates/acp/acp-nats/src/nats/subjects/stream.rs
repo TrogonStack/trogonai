@@ -136,3 +136,6 @@ impl std::fmt::Display for AcpStream {
 pub trait StreamAssignment {
     const STREAM: Option<AcpStream>;
 }
+
+#[cfg(test)]
+mod tests;

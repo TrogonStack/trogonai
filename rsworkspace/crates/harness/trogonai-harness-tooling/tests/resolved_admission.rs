@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Which rung of the whole ladder settles a call, and what it settles it as.
 
 use std::path::Path;

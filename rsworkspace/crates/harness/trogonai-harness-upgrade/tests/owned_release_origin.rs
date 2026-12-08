@@ -1,5 +1,7 @@
 //! Release requests cannot cross the product ownership boundary.
 
+#![allow(clippy::unwrap_used)]
+
 use futures_executor::block_on;
 use futures_util::FutureExt;
 use serde_json::{Value, json};

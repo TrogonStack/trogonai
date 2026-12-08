@@ -674,7 +674,7 @@ impl Tool for HostTool {
 
     fn parallel_capacity(&self) -> ToolConcurrencyCapacity {
         match self.execution_policy.concurrency() {
-            HostToolConcurrency::Serial => ToolConcurrencyCapacity::new(1).expect("serial capacity"),
+            HostToolConcurrency::Serial => ToolConcurrencyCapacity::SERIAL,
             HostToolConcurrency::BoundedRead(capacity) => capacity,
         }
     }

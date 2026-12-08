@@ -479,7 +479,7 @@ impl Store {
                     .transfer_claim(board, &identity, &native_owner, &owner, action, None)
                     .await
                 {
-                    Ok(Reserved::Held) => {}
+                    Ok(Reserved::Acquired | Reserved::Held) => {}
                     Ok(Reserved::Taken { .. }) => return Err(BatchAdmissionError::Taken.into()),
                     Err(error)
                         if matches!(

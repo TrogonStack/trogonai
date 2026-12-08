@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What an escalated call ends as, for each answer a reviewer can give.
 
 use std::future::Future;

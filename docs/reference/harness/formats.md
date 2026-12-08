@@ -121,7 +121,7 @@ a reason drawn from `compaction`, `migration`, `recovery`, `log_compaction`.
 **Unknown keys and unknown kinds are refused, not skipped.** `decode_frame`
 checks the root object against an exact key list, so an extra top-level key is
 `EventLogError::InvalidFrame`. `Kind::parse` returns `None` for a label it does
-not know, which is also `InvalidFrame`. A `schema_version` outside 1 to 5 is
+not know, which is also `InvalidFrame`. A `schema_version` outside 1 to 6 is
 `EventLogError::UnsupportedSchema`. The one payload with optional keys is
 `session_started`, which requires `id`, `created_at_ms`,
 `origin_workspace_root`, `workspace_root`, `conversation_language`, and
@@ -150,6 +150,19 @@ schema and stays readable by older readers, which ignore the key.
 
 A session kept by a Wasm session store records a provider switch too, and is
 restored by the same rule when it is loaded or claimed.
+
+**A turn's agent definition.** A finished or stopped turn names the digest of
+the agent definition it ran under: a `definition` key holding the lowercase hex
+SHA-256 that telemetry reports as `gen_ai.agent.version`. It is written only
+when the turn ran under a definition the host served, and is absent when a hook
+replaced the instructions that definition supplied. The key sits on the stored
+turn (`durable_turn.rs`) and on the conversation `turn_completed` and
+`interrupted` records, so it survives a resume that converts the log. A
+`history_turn_committed` frame whose turn names one is written at
+`schema_version` 6, and the session's metadata at schema 10, which also carries
+the tool-memory requirement; a reader older than this refuses either cleanly
+instead of calling the turn corrupt. A turn left open by a crash is closed
+without a digest, because the record that would have named it was never written.
 
 A terminal UI session also writes down a model, effort or fast-mode choice
 made with `/model` or `/effort`, at the next turn that runs under it, so the

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Who has to answer for a change to a file, and when nobody does.
 
 use std::sync::Arc;

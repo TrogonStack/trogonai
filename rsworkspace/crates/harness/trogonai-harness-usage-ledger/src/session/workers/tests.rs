@@ -37,7 +37,7 @@ fn runtime_waiting_on(tags: &[&str]) -> SharedLedger {
     clock.advance(Duration::from_millis(1_700_000_000_000));
     let runtime: SharedLedger = Rc::new(RefCell::new(Ledger::fresh(clock)));
     for tag in tags {
-        let mut ledger = runtime.ledger();
+        let mut ledger = runtime.borrow_mut();
         let sequence = ledger.reserve_invocation().expect("room to reserve");
         ledger
             .finish_observed_invocation(
@@ -183,9 +183,9 @@ fn a_checkpoint_sink_is_kept_until_cleared() {
 fn finishing_without_a_sink_leaves_the_backlog_where_it_is() {
     let workers = SessionUsageWorkers::new();
     let runtime = runtime_waiting_on(&["1"]);
-    let before = runtime.ledger().publication_backlog().len();
+    let before = runtime.borrow_mut().publication_backlog().len();
 
     block_on(workers.finish_profile_publications_before_shutdown(runtime.as_ref(), &Tracer::disabled()));
 
-    assert_eq!(runtime.ledger().publication_backlog().len(), before);
+    assert_eq!(runtime.borrow_mut().publication_backlog().len(), before);
 }

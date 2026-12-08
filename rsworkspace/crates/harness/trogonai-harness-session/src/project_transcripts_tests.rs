@@ -148,3 +148,17 @@ fn empty_words_are_left_out() {
 
     assert_eq!(said(&transcript_of(&state).turns[0]), vec![(Speaker::User, "hi")]);
 }
+
+#[test]
+fn a_transcript_carries_when_the_session_was_last_written() {
+    let mut state = state(vec![HistoryTurn::from(AssistantHistoryTurn::new(
+        UserTurn::new("hi"),
+        "ok",
+    ))]);
+    state.updated_at = UnixMillis::new(1_700_000_500_000);
+
+    let transcript = transcript_of(&state);
+
+    assert_eq!(transcript.created_at, UnixMillis::new(1_700_000_000_000));
+    assert_eq!(transcript.updated_at, UnixMillis::new(1_700_000_500_000));
+}

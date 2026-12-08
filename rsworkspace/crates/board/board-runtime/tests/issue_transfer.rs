@@ -738,3 +738,6 @@ async fn old_departure_without_a_plan_retires_source_content() -> Result<()> {
     );
     Ok(())
 }
+
+#[path = "issue_transfer/legacy_deletion.rs"]
+mod legacy_deletion_tests;

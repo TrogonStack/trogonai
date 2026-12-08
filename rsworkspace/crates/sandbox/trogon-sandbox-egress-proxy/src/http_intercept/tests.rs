@@ -1215,7 +1215,7 @@ fn test_transform(match_rules: Vec<MatchRule>) -> Result<CredentialTransform, Bo
             ttl_seconds: 60,
             requester: None,
         },
-        injection: CredentialInjection::Header(HeaderName::new("Authorization")?),
+        injection: trogon_sandbox_contract::CredentialInjection::Header(HeaderName::new("Authorization")?),
     })
 }
 

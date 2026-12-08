@@ -11,9 +11,10 @@ use trogonai_harness_types::{
     GatewayTimestamp, GenerationCost, GenerationId, GenerationRecord, GenerationTokens, ModelId,
 };
 
+use crate::report::Completeness;
 use crate::session::ledger::DeliveryOutcome;
 use crate::session::ledger::Ledger;
-use crate::session::usage::{Availability, GatewayOrigin};
+use crate::session::usage::GatewayOrigin;
 
 use super::*;
 use std::time::Duration;
@@ -128,7 +129,7 @@ fn a_generation_the_gateway_priced_is_added_to_the_account() {
 
     let ledger = ledger.borrow_mut();
     assert!(ledger.pending().is_empty());
-    assert_eq!(ledger.billing(), Availability::Complete);
+    assert_eq!(ledger.billing(), Completeness::Complete);
 }
 
 #[test]
@@ -156,7 +157,7 @@ fn a_lookup_nobody_authorized_leaves_the_generation_pending_and_stops_asking() {
     );
     let ledger = ledger.borrow_mut();
     assert_eq!(ledger.pending().len(), 1);
-    assert_eq!(ledger.billing(), Availability::Pending);
+    assert_eq!(ledger.billing(), Completeness::Pending);
 }
 
 #[test]
@@ -170,7 +171,7 @@ fn a_generation_that_will_never_be_accounted_for_stops_the_ledger_vouching() {
     assert!(ledger.pending().is_empty());
     assert_eq!(
         ledger.billing(),
-        Availability::Incomplete,
+        Completeness::Incomplete,
         "dropping a generation is a smaller lie than a total that omits it silently"
     );
 }
@@ -195,7 +196,7 @@ fn one_generation_that_is_not_ready_does_not_hold_up_the_one_that_is() {
 
     let ledger = ledger.borrow_mut();
     assert!(ledger.pending().is_empty());
-    assert_eq!(ledger.billing(), Availability::Complete);
+    assert_eq!(ledger.billing(), Completeness::Complete);
 }
 
 #[test]
@@ -223,7 +224,7 @@ fn a_gateway_that_never_answers_is_given_the_rounds_it_was_allowed_and_no_more()
         1,
         "a gateway trogonai could not reach proves nothing about the generation"
     );
-    assert_eq!(ledger.billing(), Availability::Pending);
+    assert_eq!(ledger.billing(), Completeness::Pending);
 }
 
 #[test]

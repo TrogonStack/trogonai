@@ -17,3 +17,7 @@ pub(crate) const LEGACY_REQUESTS_BUCKET: &str = "board-requests";
 pub(crate) const LEGACY_VIEWS_BUCKET: &str = "board-issue-views";
 /// Longest keyed stream aggregate key, in bytes.
 pub(crate) const KEYED_STREAM_KEY_LIMIT: usize = 256;
+
+/// Times an optimistic Thread write decides again after losing a revision race before it reports
+/// the conflict.
+pub(crate) const THREAD_WRITE_ATTEMPTS: usize = 16;

@@ -396,6 +396,7 @@ pub fn web_fetch_progress_label(progress: &WebFetchProgress) -> String {
     }
 }
 
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 fn append_domains(detail: &mut String, label: &str, value: Option<&Value>) {
     let Some(Value::Array(domains)) = value else {
         return;

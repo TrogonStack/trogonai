@@ -23,6 +23,7 @@ use board_domain::{
     watcher::Owner,
 };
 use futures_util::StreamExt;
+use serde::Deserialize as _;
 use trogon_decider::{Decider, EventData, EventDecode, Evolve};
 use trogon_decider_nats::{JetStreamStore, SnapshotStoreError, read_snapshot, record_stream_message};
 use trogon_decider_runtime::{
@@ -44,13 +45,19 @@ pub use reply::SlackReply;
 mod constants;
 mod cursor;
 mod legacy;
+mod quarantine;
 mod reply;
 mod resolver;
+mod scan;
 
-use constants::{CONFLICT_RETRIES, CURSOR_KEY_PREFIX, LEGACY_BUCKET, LEGACY_DRAIN_ATTEMPTS, SCAN_LIMIT, SERVICE_ACTOR};
+use constants::{
+    CONFLICT_RETRIES, CURSOR_KEY_PREFIX, LEGACY_BUCKET, LEGACY_DRAIN_ATTEMPTS, SCAN_IDLE, SCAN_LIMIT, SERVICE_ACTOR,
+};
 use cursor::InboundCursor;
 use legacy::LegacyPending;
+use quarantine::{LegacyEntry, QuarantineReason, Slot};
 use resolver::InboundResolver;
+use scan::ScanEntry;
 
 /// What one process manager step did with the oldest reply of a thread.
 enum Step {
@@ -68,9 +75,14 @@ impl Store {
         )
     }
 
-    /// Runs one queue command. The outer error is a store failure, the inner
-    /// one the queue's own answer.
-    async fn run_slack_inbound<C>(&self, board: &str, actor: &str, command: &C) -> Result<Result<(), SlackInboundError>>
+    /// Runs one queue command and returns the queue state after it. The outer
+    /// error is a store failure, the inner one the queue's own answer.
+    async fn run_slack_inbound<C>(
+        &self,
+        board: &str,
+        actor: &str,
+        command: &C,
+    ) -> Result<Result<SlackInboundState, SlackInboundError>>
     where
         C: Decider<
                 StreamId = str,
@@ -91,7 +103,7 @@ impl Store {
         )
         .await;
         match result {
-            Ok(_) => Ok(Ok(())),
+            Ok(executed) => Ok(Ok(executed.state)),
             Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
@@ -141,7 +153,7 @@ impl Store {
             enforce_capacity: true,
         };
         match self.run_slack_inbound(board, &caller.actor(), &command).await? {
-            Ok(()) | Err(SlackInboundError::AlreadyRecorded) => Ok(()),
+            Ok(_) | Err(SlackInboundError::AlreadyRecorded) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -204,21 +216,26 @@ impl Store {
         if count == 0 {
             return Ok((position, threads));
         }
-        let mut messages = consumer.messages().await?;
-        for _ in 0..count {
-            let message = messages.next().await.context("Slack inbound consumer ended")??;
-            let thread = message
+        let messages = consumer.messages().await?.map(|message| {
+            let message = message?;
+            let info = message
+                .info()
+                .map_err(|e| anyhow::anyhow!("invalid Slack inbound event metadata: {e}"))?;
+            Ok(ScanEntry {
+                subject: message.subject.to_string(),
+                sequence: info.stream_sequence,
+                pending: info.pending,
+            })
+        });
+        for entry in scan::collect(messages, count, SCAN_IDLE).await? {
+            let thread = entry
                 .subject
-                .as_str()
                 .strip_prefix(&prefix)
                 .context("invalid Slack inbound subject")?;
             if !threads.iter().any(|known| known == thread) {
                 threads.push(thread.to_owned());
             }
-            position = message
-                .info()
-                .map_err(|e| anyhow::anyhow!("invalid Slack inbound event metadata: {e}"))?
-                .stream_sequence;
+            position = entry.sequence;
         }
         Ok((position, threads))
     }
@@ -278,13 +295,12 @@ impl Store {
             outcome,
             reason: reason.to_owned(),
         };
-        match self.run_slack_inbound(board, SERVICE_ACTOR, &command).await? {
-            Ok(()) | Err(SlackInboundError::AlreadySettled) => {}
+        let settled = match self.run_slack_inbound(board, SERVICE_ACTOR, &command).await? {
+            Ok(settled) => settled,
+            Err(SlackInboundError::AlreadySettled) => self.slack_inbound_state(board, thread).await?,
             Err(error) => return Err(error.into()),
-        }
-        // Replies queued after the scan land after the new cursor position, so
-        // only the ones already in this state keep the thread waiting.
-        Ok(state.pending().len() > 1)
+        };
+        Ok(!settled.pending().is_empty())
     }
 
     async fn apply_queued_slack_reply(
@@ -335,7 +351,8 @@ impl Store {
 
     /// Moves a Board's queue from the retired KV bucket into the queue
     /// streams, then deletes it. Safe to repeat and to race: each reply keeps
-    /// its id and is recorded once by its Slack origin.
+    /// its id and is recorded once by its Slack origin. Content that cannot be
+    /// recorded is quarantined first, so it never blocks the other replies.
     async fn drain_legacy_slack_inbound(&self, board: &str) -> Result<()> {
         let Some(bucket) = self.legacy_slack_inbound_bucket().await? else {
             return Ok(());
@@ -347,18 +364,12 @@ impl Store {
             if entry.operation != kv::Operation::Put {
                 return Ok(());
             }
-            let pending: Vec<LegacyPending> = serde_json::from_slice(&entry.value)?;
-            for item in &pending {
-                let command = ReceiveSlackReply {
-                    stream_id: slack_inbound_stream_id(board, &item.reply.thread),
-                    received: ReplyReceived::from(item),
-                    enforce_capacity: false,
-                };
-                match self.run_slack_inbound(board, SERVICE_ACTOR, &command).await? {
-                    Ok(()) | Err(SlackInboundError::AlreadyRecorded) => {}
-                    Err(error) => return Err(error.into()),
-                }
-            }
+            let legacy = LegacyEntry {
+                bucket,
+                board,
+                revision: entry.revision,
+            };
+            self.drain_legacy_entry(&legacy, &entry.value).await?;
             match bucket.delete_expect_revision(board, Some(entry.revision)).await {
                 Ok(()) => return Ok(()),
                 Err(error) if error.kind() == kv::DeleteErrorKind::WrongLastRevision => continue,
@@ -366,6 +377,57 @@ impl Store {
             }
         }
         anyhow::bail!("the legacy Board Slack reply queue kept changing")
+    }
+
+    /// Records every item of one legacy entry, quarantining the ones that
+    /// cannot be recorded. Store failures still fail, so the entry is kept
+    /// and drained again later.
+    async fn drain_legacy_entry(&self, legacy: &LegacyEntry<'_>, value: &[u8]) -> Result<()> {
+        let items: Vec<serde_json::Value> = match serde_json::from_slice(value) {
+            Ok(items) => items,
+            Err(error) => {
+                return legacy
+                    .quarantine(Slot::Entry, QuarantineReason::Malformed, value.to_vec(), &error)
+                    .await;
+            }
+        };
+        for (index, raw) in items.into_iter().enumerate() {
+            let slot = Slot::Item(index);
+            let item = match LegacyPending::deserialize(&raw) {
+                Ok(item) => item,
+                Err(error) => {
+                    legacy
+                        .quarantine(slot, QuarantineReason::Malformed, serde_json::to_vec(&raw)?, &error)
+                        .await?;
+                    continue;
+                }
+            };
+            if !crate::valid_id(&item.reply.thread, "thr-") {
+                legacy
+                    .quarantine(
+                        slot,
+                        QuarantineReason::InvalidThread,
+                        serde_json::to_vec(&raw)?,
+                        &item.reply.thread,
+                    )
+                    .await?;
+                continue;
+            }
+            let command = ReceiveSlackReply {
+                stream_id: slack_inbound_stream_id(legacy.board, &item.reply.thread),
+                received: ReplyReceived::from(&item),
+                enforce_capacity: false,
+            };
+            let (reason, error) = match self.run_slack_inbound(legacy.board, SERVICE_ACTOR, &command).await? {
+                Ok(_) | Err(SlackInboundError::AlreadyRecorded) => continue,
+                Err(error @ SlackInboundError::DuplicateId) => (QuarantineReason::DuplicateId, error),
+                Err(error) => (QuarantineReason::Invalid, error),
+            };
+            legacy
+                .quarantine(slot, reason, serde_json::to_vec(&raw)?, &error)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn legacy_slack_inbound_bucket(&self) -> Result<Option<&kv::Store>> {

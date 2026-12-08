@@ -68,6 +68,7 @@ pub(crate) fn unopened(target: &str, error: &str) -> String {
 }
 
 /// The listing of `target`, rendered by the native tool's code.
+#[expect(clippy::expect_used, reason = "LIST_SHOWN_ROOT is a non-empty absolute path")]
 pub(crate) fn render(target: &str, entries: Vec<ListedEntry>, scan_limited: bool) -> String {
     let root = WorkspaceRoot::new(constants::LIST_SHOWN_ROOT).expect("the stand-in root is absolute");
     let shown = crate::shown::shown(target);

@@ -15,6 +15,7 @@ mod family_guard;
 #[cfg(test)]
 mod fixture_events;
 mod legacy_journal;
+mod on_empty;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;
@@ -120,6 +121,9 @@ enum Family {
     TransferArtifacts,
     TransferContent,
     TaskBatch,
+    TaskClaim,
+    TaskGraph,
+    TaskReactor,
 }
 
 #[derive(Clone)]
@@ -173,6 +177,8 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::TaskGraph => id == "graph",
             Family::IssueTransfer => board_domain::issue_book::TransferId::parse(id).is_ok(),
             Family::IssueForm => board_domain::issue_form::valid_id(id),
+            Family::TaskReactor => id == "reactor",
+            Family::TaskGraph => id == "graph",
         };
         if !valid {
             return Err(ResolveError::InvalidId);
@@ -233,6 +239,8 @@ impl StreamSubjectResolver<str> for Resolver {
 
 #[derive(Clone)]
 pub struct Store {
+    #[cfg(feature = "test-support")]
+    skip_link_reconcile: bool,
     deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
@@ -282,6 +290,8 @@ impl Store {
                 stream.clone(),
                 snapshots.clone(),
             )?),
+            #[cfg(feature = "test-support")]
+            skip_link_reconcile: false,
             board_stores: None,
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
@@ -349,6 +359,9 @@ impl Store {
             Family::IssueTransfer => "issue_transfer",
             Family::IssueHome => "issue_home",
             Family::IssueOwner => "issue_owner",
+            Family::TaskClaim => "task_claim",
+            Family::TaskGraph => "task_graph",
+            Family::TaskReactor => "task_reactor",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
             SubjectScope::new("trogonai.board.v1.events")?

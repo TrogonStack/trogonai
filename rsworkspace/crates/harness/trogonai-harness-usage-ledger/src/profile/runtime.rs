@@ -22,6 +22,7 @@
 //! profile directory keeps that pair empty and goes on reporting nothing, which
 //! is why failing to open is an answer here and not an error.
 
+use crate::profile::constants::TRACE_SCOPE;
 use std::sync::Arc;
 
 use crate::report::{
@@ -37,9 +38,6 @@ use trogonai_harness_types::time::UnixMillis;
 use trogonai_harness_types::{GenerationId, GenerationRecord};
 
 use crate::profile::store::{AppendOutcome, LedgerError, Loaded, Store};
-
-mod constants;
-use constants::TRACE_SCOPE;
 
 /// Whether a profile ledger could be opened at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,19 +78,12 @@ pub fn rolling_snapshot(
         return Err(BuildError::InvalidSnapshotTime);
     }
 
-    let mut coverage_started_at = loaded.coverage_started_at;
-    let recovered_moments = recovery
-        .facts
-        .iter()
+    let coverage_started_at = (recovery.facts.iter())
         .map(|fact| UnixMillis::new(fact.created_at.as_millis()))
         .chain(recovery.incidents.iter().map(|incident| incident.occurred_at))
-        .chain(recovery.pending.iter().map(|marker| marker.observed_at));
-    for moment in recovered_moments {
-        coverage_started_at = Some(match coverage_started_at {
-            Some(started_at) => started_at.min(moment),
-            None => moment,
-        });
-    }
+        .chain(recovery.pending.iter().map(|marker| marker.observed_at))
+        .chain(loaded.coverage_started_at)
+        .min();
 
     let mut facts = loaded.facts.clone();
     facts.extend(recovery.facts.iter().cloned());
@@ -284,18 +275,7 @@ impl Runtime {
         timer: &dyn Timer,
         cancel: &CancelToken,
     ) -> Result<[Snapshot; 3], RuntimeError> {
-        let store = self.store.as_mut().ok_or(RuntimeError::Unavailable)?;
-        let loaded = match store.load(clock, timer, cancel).await {
-            Ok(loaded) => {
-                self.last_error = None;
-                loaded
-            }
-            Err(error) => {
-                let error = RuntimeError::from(error);
-                self.last_error = Some(error.clone());
-                return Err(error);
-            }
-        };
+        let loaded = self.load(clock, timer, cancel).await?;
         Ok([
             rolling_snapshot(Scope::Days30, snapshot_time, &loaded, recovery)?,
             rolling_snapshot(Scope::Days7, snapshot_time, &loaded, recovery)?,
@@ -323,18 +303,7 @@ impl Runtime {
         if scope == Scope::Session {
             return Err(BuildError::InvalidSnapshotTime.into());
         }
-        let store = self.store.as_mut().ok_or(RuntimeError::Unavailable)?;
-        let loaded = match store.load(clock, timer, cancel).await {
-            Ok(loaded) => {
-                self.last_error = None;
-                loaded
-            }
-            Err(error) => {
-                let error = RuntimeError::from(error);
-                self.last_error = Some(error.clone());
-                return Err(error);
-            }
-        };
+        let loaded = self.load(clock, timer, cancel).await?;
         Ok(rolling_snapshot(scope, snapshot_time, &loaded, recovery)?)
     }
 
@@ -354,33 +323,47 @@ impl Runtime {
         cancel: &CancelToken,
     ) -> Result<(), RuntimeError> {
         let store = self.store.as_mut().ok_or(RuntimeError::Unavailable)?;
-        let started_ms = UnixMillis::from_system_time(clock.now())
-            .unwrap_or(UnixMillis::new(0))
-            .as_millis();
-        let outcome = match store.append_event(event, clock, timer, cancel).await {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                let error = RuntimeError::from(error);
-                self.last_error = Some(error.clone());
-                return Err(error);
+        // The clock is read around the append, and a stepping clock shows it: the append's own
+        // reading, which can become the ledger's coverage start, is the one after this.
+        let started_ms = now_ms(clock);
+        let published = match store.append_event(event, clock, timer, cancel).await {
+            Ok(outcome) => {
+                let elapsed_ms = now_ms(clock).saturating_sub(started_ms);
+                trace_log!(
+                    Tracer::disabled(),
+                    "session",
+                    "usage profile append ms={elapsed_ms} outcome={outcome:?}"
+                );
+                if outcome == AppendOutcome::Conflict {
+                    Err(RuntimeError::Conflicting)
+                } else {
+                    Ok(())
+                }
             }
+            Err(error) => Err(error.into()),
         };
-        let finished_ms = UnixMillis::from_system_time(clock.now())
-            .unwrap_or(UnixMillis::new(0))
-            .as_millis();
-        trace_log!(
-            Tracer::disabled(),
-            "session",
-            "usage profile append ms={} outcome={outcome:?}",
-            finished_ms.saturating_sub(started_ms)
-        );
-        if outcome == AppendOutcome::Conflict {
-            self.last_error = Some(RuntimeError::Conflicting);
-            return Err(RuntimeError::Conflicting);
-        }
-        self.last_error = None;
-        Ok(())
+        self.last_error = published.as_ref().err().cloned();
+        published
     }
+
+    /// Reads the whole ledger, remembering whether it refused.
+    async fn load(
+        &mut self,
+        clock: &dyn Clock,
+        timer: &dyn Timer,
+        cancel: &CancelToken,
+    ) -> Result<Loaded, RuntimeError> {
+        let store = self.store.as_mut().ok_or(RuntimeError::Unavailable)?;
+        let loaded = store.load(clock, timer, cancel).await.map_err(RuntimeError::from);
+        self.last_error = loaded.as_ref().err().cloned();
+        loaded
+    }
+}
+
+fn now_ms(clock: &dyn Clock) -> i64 {
+    UnixMillis::from_system_time(clock.now())
+        .unwrap_or(UnixMillis::new(0))
+        .as_millis()
 }
 
 #[cfg(test)]

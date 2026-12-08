@@ -8,7 +8,8 @@ package trogonai.board.reservations.v1;
 message ReservationEvent {
   oneof event {
     Reserved reserved = 1;
-    TransferClaimAcquired transfer_claim_acquired = 2;
+    Released released = 2;
+    TransferClaimAcquired transfer_claim_acquired = 4;
     TransferClaimSettled transfer_claim_settled = 3;
   }
 }
@@ -16,6 +17,12 @@ message ReservationEvent {
 // Reserved records the thread that owns the reservation key.
 message Reserved {
   bytes fingerprint = 2;
+  string owner = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Released records that the owner gave the reservation key back before any
+// write relied on it, so the key is free to reserve again.
+message Released {
   string owner = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 

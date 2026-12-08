@@ -364,10 +364,12 @@ impl PromptHistory {
     /// pending-only.
     #[must_use]
     pub fn claim_latest_image_snapshots(&self, expected: &[ImageAttachment]) -> bool {
-        if expected.is_empty() || self.entries.is_empty() {
+        if expected.is_empty() {
             return false;
         }
-        let latest = self.entries.last().expect("non-empty entries");
+        let Some(latest) = self.entries.last() else {
+            return false;
+        };
         if latest.images().len() != expected.len() {
             return false;
         }

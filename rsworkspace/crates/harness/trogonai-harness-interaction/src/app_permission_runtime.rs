@@ -191,7 +191,7 @@ impl<App: PermissionRuntimeApp> Runtime<App> {
 
     /// Returns the live permission mode captured for a queued prompt.
     #[must_use]
-    pub fn live_permission_snapshot(app: &App) -> PermissionSnapshot {
+    fn live_permission_snapshot(app: &App) -> PermissionSnapshot {
         PermissionSnapshot {
             mode: app.permission_mode(),
         }

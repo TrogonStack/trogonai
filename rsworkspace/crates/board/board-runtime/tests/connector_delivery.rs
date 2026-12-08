@@ -1436,3 +1436,48 @@ async fn retained_helper_views_keep_deleted_copy_locations_without_reviving_impo
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_workload_reply_records_its_actor_and_connector_writes_continue() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture.imported().await?;
+    let id = format!("msg-{}", Ulid::new().to_string().to_ascii_lowercase());
+    fixture
+        .store
+        .write_message(
+            BOARD,
+            &fixture.connector,
+            &root,
+            None,
+            ThreadAction::Reply {
+                id,
+                content: Content {
+                    markdown: "workload reply in an imported thread".into(),
+                    ..Default::default()
+                },
+                labels: Default::default(),
+                no_sync: None,
+                reply_to: None,
+                after: None,
+            },
+        )
+        .await?;
+    let stream = fixture.broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
+    let reply = stream
+        .get_last_raw_message_by_subject(&format!("trogonai.board.v1.events.{BOARD}.thread.{root}"))
+        .await?;
+    assert_eq!(
+        reply.headers.get("Trogon-Header-actor").map(|actor| actor.as_str()),
+        Some(fixture.connector.actor().as_str()),
+        "the reply carries the actor header the connector-locations index matches"
+    );
+    fixture.external_reply(&root).await?;
+    assert_eq!(
+        fixture
+            .store
+            .find_connector_root(BOARD, &fixture.connector, "delivery:room:root", None)
+            .await?,
+        Some((root.clone(), root))
+    );
+    Ok(())
+}

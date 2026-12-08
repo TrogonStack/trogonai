@@ -1,82 +1,57 @@
 use super::*;
 
 #[test]
-fn parses_optional_extension_with_question_prefix() {
-    let ext = RequestedExtension::parse("?https://example.com/ext/foo").unwrap();
-    assert_eq!(ext.uri, "https://example.com/ext/foo");
-    assert!(!ext.required);
+fn major_minor_drops_the_patch_and_reads_a_bare_major_as_dot_zero() {
+    assert_eq!(major_minor("1.0").as_deref(), Some("1.0"));
+    assert_eq!(major_minor(" 1.0.1 ").as_deref(), Some("1.0"));
+    assert_eq!(major_minor("1").as_deref(), Some("1.0"));
+    assert_eq!(major_minor("0.3").as_deref(), Some("0.3"));
+    assert_eq!(major_minor("v1"), None);
+    assert_eq!(major_minor("1.x"), None);
+    assert_eq!(major_minor(""), None);
 }
 
 #[test]
-fn parses_required_extension_default() {
-    let ext = RequestedExtension::parse("https://example.com/ext/bar").unwrap();
-    assert_eq!(ext.uri, "https://example.com/ext/bar");
-    assert!(ext.required);
+fn parse_extensions_splits_on_comma_and_ignores_blanks() {
+    let exts = parse_extensions("https://a/, ,https://b/,");
+    assert_eq!(
+        exts.into_iter().collect::<Vec<_>>(),
+        vec!["https://a/".to_owned(), "https://b/".to_owned()]
+    );
 }
 
 #[test]
-fn parses_q_zero_as_optional() {
-    let ext = RequestedExtension::parse("https://example.com/ext/baz;q=0").unwrap();
-    assert_eq!(ext.uri, "https://example.com/ext/baz");
-    assert!(!ext.required);
-}
-
-#[test]
-fn parse_extensions_splits_on_comma_and_ignores_empty() {
-    let exts = parse_extensions("https://a/, ,?https://b/");
-    assert_eq!(exts.len(), 2);
-    assert_eq!(exts[0].uri, "https://a/");
-    assert!(exts[0].required);
-    assert_eq!(exts[1].uri, "https://b/");
-    assert!(!exts[1].required);
-}
-
-#[test]
-fn default_config_has_one_version() {
+fn default_config_serves_the_v1_protocol_only() {
     let cfg = SpecNegotiationConfig::default();
-    assert!(cfg.supported_versions.contains(DEFAULT_A2A_VERSION));
-    assert_eq!(cfg.default_version, DEFAULT_A2A_VERSION);
+    assert_eq!(DEFAULT_A2A_VERSION, "1.0");
+    assert_eq!(cfg.supported_versions.iter().collect::<Vec<_>>(), vec!["1.0"]);
     assert!(cfg.supported_extensions.is_empty());
+    assert!(cfg.required_extensions.is_empty());
 }
 
 #[test]
-fn with_version_appends_to_supported_set() {
-    let cfg = SpecNegotiationConfig::new("0.3.0").with_version("0.2.0");
-    assert!(cfg.supported_versions.contains("0.3.0"));
-    assert!(cfg.supported_versions.contains("0.2.0"));
+fn with_version_stores_major_minor() {
+    let cfg = SpecNegotiationConfig::new("1.0.1").with_version("0.3");
+    assert!(cfg.supported_versions.contains("1.0"));
+    assert!(cfg.supported_versions.contains("0.3"));
+    assert_eq!(cfg.supported_versions.len(), 2);
 }
 
 #[test]
-fn with_extension_appends() {
-    let cfg = SpecNegotiationConfig::default().with_extension("https://example.com/ext/x");
+fn with_required_extension_also_supports_it() {
+    let cfg = SpecNegotiationConfig::default()
+        .with_extension("https://example.com/ext/x")
+        .with_required_extension("https://example.com/ext/y");
     assert!(cfg.supported_extensions.contains("https://example.com/ext/x"));
+    assert!(cfg.supported_extensions.contains("https://example.com/ext/y"));
+    assert_eq!(
+        cfg.required_extensions.iter().collect::<Vec<_>>(),
+        vec!["https://example.com/ext/y"]
+    );
 }
 
 #[test]
-fn parses_bare_question_mark_as_none() {
-    assert!(RequestedExtension::parse("?").is_none());
-}
-
-#[test]
-fn parses_semicolon_with_empty_uri_as_none() {
-    assert!(RequestedExtension::parse(";q=0").is_none());
-}
-
-#[test]
-fn parses_q_zero_point_zero_as_optional() {
-    let ext = RequestedExtension::parse("https://example.com/ext/foo;q=0.0").unwrap();
-    assert!(!ext.required);
-    assert_eq!(ext.uri, "https://example.com/ext/foo");
-}
-
-#[test]
-fn parses_optional_keyword_as_optional() {
-    let ext = RequestedExtension::parse("https://example.com/ext/bar;optional").unwrap();
-    assert!(!ext.required);
-}
-
-#[test]
-fn default_config_wraps_default_version() {
+fn default_config_serves_the_default_version() {
     let config = default_config();
     assert!(config.supported_versions.contains(DEFAULT_A2A_VERSION));
 }

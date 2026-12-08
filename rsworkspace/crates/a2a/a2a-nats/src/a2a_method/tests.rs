@@ -37,17 +37,17 @@ fn from_dotted_suffix_unknown_returns_none() {
 #[test]
 fn as_str_covers_every_variant() {
     let pairs = [
-        (A2aMethod::MessageSend, "message/send"),
-        (A2aMethod::MessageStream, "message/stream"),
-        (A2aMethod::TasksGet, "tasks/get"),
-        (A2aMethod::TasksList, "tasks/list"),
-        (A2aMethod::TasksCancel, "tasks/cancel"),
-        (A2aMethod::TasksResubscribe, "tasks/resubscribe"),
-        (A2aMethod::PushNotificationSet, "tasks/pushNotificationConfig/set"),
-        (A2aMethod::PushNotificationGet, "tasks/pushNotificationConfig/get"),
-        (A2aMethod::PushNotificationList, "tasks/pushNotificationConfig/list"),
-        (A2aMethod::PushNotificationDelete, "tasks/pushNotificationConfig/delete"),
-        (A2aMethod::AgentCard, "agent/card"),
+        (A2aMethod::MessageSend, "SendMessage"),
+        (A2aMethod::MessageStream, "SendStreamingMessage"),
+        (A2aMethod::TasksGet, "GetTask"),
+        (A2aMethod::TasksList, "ListTasks"),
+        (A2aMethod::TasksCancel, "CancelTask"),
+        (A2aMethod::TasksResubscribe, "SubscribeToTask"),
+        (A2aMethod::PushNotificationSet, "CreateTaskPushNotificationConfig"),
+        (A2aMethod::PushNotificationGet, "GetTaskPushNotificationConfig"),
+        (A2aMethod::PushNotificationList, "ListTaskPushNotificationConfigs"),
+        (A2aMethod::PushNotificationDelete, "DeleteTaskPushNotificationConfig"),
+        (A2aMethod::AgentCard, "GetExtendedAgentCard"),
     ];
     for (method, expected) in pairs {
         assert_eq!(method.as_str(), expected);
