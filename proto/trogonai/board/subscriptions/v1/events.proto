@@ -1,0 +1,23 @@
+edition = "2024";
+
+package trogonai.board.subscriptions.v1;
+
+// SubscriptionEvent is one thread subscription aggregate's persisted event
+// stream. Each stream belongs to one principal, profile and thread.
+message SubscriptionEvent {
+  oneof event {
+    ThreadSubscribed subscribed = 1;
+    ThreadUnsubscribed unsubscribed = 2;
+  }
+}
+
+// ThreadSubscribed records that notifications start after the board stream
+// position. Imported marks a subscription copied once from the legacy stored
+// record.
+message ThreadSubscribed {
+  uint64 position = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool imported = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ThreadUnsubscribed records that the subscriber stopped notifications.
+message ThreadUnsubscribed {}

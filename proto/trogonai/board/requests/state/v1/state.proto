@@ -1,0 +1,11 @@
+edition = "2024";
+
+package trogonai.board.requests.state.v1;
+
+import "trogonai/board/requests/v1/events.proto";
+
+// RequestStateSnapshot is the complete rebuildable request binding state. An
+// absent binding means the key is still free.
+message RequestStateSnapshot {
+  trogonai.board.requests.v1.RequestBound binding = 1;
+}

@@ -1,0 +1,12 @@
+edition = "2024";
+
+package trogonai.board.views.state.v1;
+
+import "trogonai/board/views/v1/values.proto";
+
+// ViewCatalogStateSnapshot is the complete rebuildable view catalog state.
+message ViewCatalogStateSnapshot {
+  trogonai.board.views.v1.ViewCatalog catalog = 1 [features.field_presence = LEGACY_REQUIRED];
+  // True once any event was recorded, so a legacy catalog is never imported twice.
+  bool initialized = 2 [features.field_presence = LEGACY_REQUIRED];
+}

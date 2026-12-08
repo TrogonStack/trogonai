@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.board.requests.v1;
+
+// RequestEvent is one idempotent request binding's persisted event stream.
+// Each stream belongs to one board, owner and idempotency key.
+message RequestEvent {
+  oneof event {
+    RequestBound bound = 1;
+  }
+}
+
+// RequestBound assigns the thread and reply a keyed request lands on. The
+// binding never changes, so retries reuse the same destination. Imported marks
+// a binding copied once from the legacy stored record.
+message RequestBound {
+  string thread = 1 [features.field_presence = LEGACY_REQUIRED];
+  string reply = 2;
+  bytes fingerprint = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool imported = 4 [features.field_presence = LEGACY_REQUIRED];
+}
