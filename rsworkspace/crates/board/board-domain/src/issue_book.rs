@@ -408,7 +408,10 @@ impl TransferSagaEvent {
 )]
 pub enum TransferCommand {
     Lock(TransferLock),
-    Arrive(TransferArrival),
+    Arrive {
+        source_lock: Box<TransferLock>,
+        arrival: TransferArrival,
+    },
     Reject(TransferRejection),
     RejectKeyConflict(TransferRejection),
     Depart(Transfer),
@@ -422,8 +425,12 @@ impl TransferCommand {
                 lock.validate()?;
                 TransferSagaEvent::Locked(lock.clone())
             }
-            Self::Arrive(arrival) => {
+            Self::Arrive { source_lock, arrival } => {
+                source_lock.validate()?;
                 arrival.validate()?;
+                if Transfer::from_lock(source_lock, arrival.transfer.receipt.clone())? != arrival.transfer {
+                    return Err(TransferSagaError::IdentityConflict);
+                }
                 TransferSagaEvent::Arrived(arrival.clone())
             }
             Self::Reject(rejection) => {

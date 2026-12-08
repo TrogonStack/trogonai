@@ -150,6 +150,12 @@ pub(crate) enum TransferEvent {
 }
 
 impl Book {
+    fn record_arrival(&mut self, issue: Issue) {
+        self.numbers.insert(issue.number, issue.id.clone());
+        self.transfers.moved.remove(&issue.id);
+        self.issues.insert(issue.id.clone(), issue);
+    }
+
     fn record_departure(&mut self, transfer: &Transfer) {
         let source = &transfer.receipt.source;
         self.suggestions.remove(&source.id);
@@ -208,9 +214,7 @@ impl TransferEvent {
                 if !book.transfers.saga.apply(&TransferSagaEvent::Arrived(arrival))? {
                     return Ok(());
                 }
-                book.numbers.insert(issue.number, issue.id.clone());
-                book.issues.insert(issue.id.clone(), (**issue).clone());
-                book.transfers.moved.remove(&issue.id);
+                book.record_arrival((**issue).clone());
                 Ok(())
             }
         }

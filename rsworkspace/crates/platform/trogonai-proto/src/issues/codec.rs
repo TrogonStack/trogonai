@@ -161,6 +161,9 @@ impl EventDecode for v1::IssueBookEvent {
             Ok(IssueBookEventCase::TransferredOut(event)) if event.legacy_atomic => Err(
                 IssueBookEventPayloadError::Decode(IssueBookDecodeError::InvalidTransferProvenance),
             ),
+            Ok(IssueBookEventCase::TransferredIn(event)) if event.legacy_atomic => Err(
+                IssueBookEventPayloadError::Decode(IssueBookDecodeError::InvalidTransferProvenance),
+            ),
             Ok(event) => Ok(EventDecodeOutcome::Decoded(v1::IssueBookEvent { event: Some(event) })),
             Err(error) => Err(IssueBookEventPayloadError::Decode(error.into())),
         }

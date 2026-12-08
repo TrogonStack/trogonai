@@ -514,6 +514,7 @@ fn every_issue_book_event_case_round_trips_with_its_public_kind() {
     );
     assert_case(
         v1::IssueTransferredIn {
+            legacy_atomic: false,
             transfer: transfer().into(),
             issue: issue().into(),
         }

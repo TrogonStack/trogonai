@@ -435,6 +435,9 @@ fn deployed_ledger_events_decode_to_the_complete_domain_record() {
         if let Some(IssueBookEventCase::TransferredOut(value)) = &mut event.event {
             value.legacy_atomic = true;
         }
+        if let Some(IssueBookEventCase::TransferredIn(value)) = &mut event.event {
+            value.legacy_atomic = true;
+        }
         let tag = event.kind();
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../platform/trogonai-proto/src/issues/codec/fixtures")
@@ -445,5 +448,60 @@ fn deployed_ledger_events_decode_to_the_complete_domain_record() {
             .into_decoded()
             .unwrap();
         assert_eq!(decoded, event, "{tag}");
+    }
+}
+
+fn deployed_transfer_record(tag: &str) -> LedgerEvent {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/issues/proto/fixtures")
+        .join(format!("{tag}.json"));
+    let bytes = std::fs::read(path).unwrap();
+    <LedgerEvent as EventDecode>::decode(EventData::new(tag, &bytes))
+        .unwrap()
+        .into_decoded()
+        .unwrap()
+}
+
+#[test]
+fn deployed_atomic_transfer_replays_source_destination_and_suggestions_without_a_lock() {
+    let mut source = Book::default();
+    for tag in ["issue.created", "issue.updated", "issue.suggestion_changed"] {
+        source = source.evolve(&deployed_transfer_record(tag)).unwrap();
+    }
+    assert_eq!(source.get("issue-1").unwrap(), &issue("issue-1", 1, 2));
+    let suggestion = source.suggestions.by_issue["issue-1"]["suggestion-1"].clone();
+    let departure = deployed_transfer_record("issue.transferred_out");
+    assert!(matches!(&departure.event, Some(IssueBookEventCase::TransferredOut(value)) if value.legacy_atomic));
+    source = source.evolve(&departure).unwrap();
+    assert!(source.issues.is_empty());
+    assert!(source.numbers.is_empty());
+    assert!(source.suggestions.by_issue.is_empty());
+    assert_eq!(source.transfers.aliases[&1], "issue-1");
+    let moved = &source.transfers.moved["issue-1"];
+    assert_eq!(source.transfers.receipts["owner"]["request-1"], *moved);
+    assert_eq!(source.transfers.saga.to_parts(), TransferSagaParts::default());
+    assert_eq!(
+        source.transfers.saga.decide(TransferCommand::Depart(moved.clone())),
+        Err(TransferSagaError::MissingLock)
+    );
+    let arrival = deployed_transfer_record("issue.transferred_in");
+    assert!(matches!(&arrival.event, Some(IssueBookEventCase::TransferredIn(value)) if value.legacy_atomic));
+    let destination = Book::default()
+        .evolve(&arrival)
+        .unwrap()
+        .evolve(&deployed_transfer_record("issue.suggestion_transferred"))
+        .unwrap();
+    assert_eq!(destination.get("issue-1").unwrap(), &issue("issue-1", 7, 3));
+    assert_eq!(destination.numbers[&7], "issue-1");
+    assert_eq!(destination.suggestions.by_issue["issue-1"]["suggestion-1"], suggestion);
+    assert_eq!(destination.transfers.saga.to_parts(), TransferSagaParts::default());
+}
+
+#[test]
+fn protobuf_transfer_records_cannot_claim_atomic_journal_provenance() {
+    for tag in ["issue.transferred_out", "issue.transferred_in"] {
+        let record = deployed_transfer_record(tag);
+        let bytes = EventEncode::encode(&record).unwrap();
+        assert!(<LedgerEvent as EventDecode>::decode(EventData::new(tag, &bytes)).is_err());
     }
 }

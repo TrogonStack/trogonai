@@ -435,6 +435,7 @@ pub(super) fn decode(tag: &str, bytes: &[u8]) -> Result<Option<v1::IssueBookEven
                 }
                 TransferEvent::Arrived { transfer, issue } => {
                     IssueBookEventCase::TransferredIn(Box::new(v1::IssueTransferredIn {
+                        legacy_atomic: true,
                         transfer: transfer_to_proto(&transfer).into(),
                         issue: issue_to_proto(&issue).into(),
                     }))

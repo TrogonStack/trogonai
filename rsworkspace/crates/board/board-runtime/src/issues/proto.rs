@@ -1142,6 +1142,7 @@ impl TransferEvent {
                 transfer: transfer_to_proto(transfer).into(),
             })),
             Self::Arrived { transfer, issue } => IssueBookEventCase::TransferredIn(Box::new(v1::IssueTransferredIn {
+                legacy_atomic: false,
                 transfer: transfer_to_proto(transfer).into(),
                 issue: issue_to_proto(issue).into(),
             })),
@@ -1783,14 +1784,23 @@ impl Evolve<LedgerEvent> for Book {
                 }
             }
             Some(IssueBookEventCase::TransferredIn(event)) => {
-                TransferEvent::Arrived {
-                    transfer: transfer_from_proto(required(event.transfer.as_option(), "transfer in")?)?,
-                    issue: Box::new(issue_from_proto(required(
-                        event.issue.as_option(),
-                        "transferred issue",
-                    )?)?),
+                let transfer = transfer_from_proto(required(event.transfer.as_option(), "transfer in")?)?;
+                let issue = issue_from_proto(required(event.issue.as_option(), "transferred issue")?)?;
+                if event.legacy_atomic {
+                    let arrival = TransferArrival::new(transfer, issue)?;
+                    if let Some(lock) = self.transfers.saga.lock_for_issue(&arrival.issue.id) {
+                        return Err(IssueError::TransferLocked {
+                            transfer_id: lock.id.to_string(),
+                        });
+                    }
+                    self.record_arrival(*arrival.issue);
+                } else {
+                    TransferEvent::Arrived {
+                        transfer,
+                        issue: Box::new(issue),
+                    }
+                    .apply(&mut self)?;
                 }
-                .apply(&mut self)?;
             }
             Some(IssueBookEventCase::TransferLocked(event)) => {
                 TransferEvent::Locked(transfer_lock_from_proto(required(
