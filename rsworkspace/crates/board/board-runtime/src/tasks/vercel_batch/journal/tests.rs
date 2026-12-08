@@ -18,6 +18,7 @@ use buffa::Message;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Barrier;
 use trogon_decider::EventEncode;
+use trogon_std::{NowV7, UuidV7Generator};
 use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
 
 use anyhow::{Context, Result};
@@ -35,6 +36,21 @@ use crate::{
 };
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
+
+async fn seed_staged_journal(store: &Store, subject: &str, actor: &str, records: Vec<(&str, Vec<u8>)>) -> Result<()> {
+    for (kind, bytes) in records {
+        let mut headers = async_nats::HeaderMap::new();
+        headers.insert("Nats-Msg-Id", UuidV7Generator.now_v7().to_string());
+        headers.insert(TROGON_EVENT_TYPE, kind);
+        headers.insert("Trogon-Header-actor", actor);
+        store
+            .js
+            .publish_with_headers(subject.to_owned(), headers, bytes.into())
+            .await?
+            .await?;
+    }
+    Ok(())
+}
 
 async fn start() -> Result<(Server, Store, Caller)> {
     let server = Server::start().await;
@@ -524,24 +540,14 @@ async fn legacy_root_recovery_preserves_both_records_and_unrelated_items() -> Re
             for item in &items {
                 let cmd = super::super::item_command(item, &manifest.channel, None);
                 for event in board_domain::thread::ThreadState::default().decide(&cmd)? {
-                    staged.push(crate::batch::SubjectEvent::encoded(
-                        super::STAGED_THREAD_EVENT,
-                        trogon_decider::EventEncode::encode(&event)?,
-                    ));
+                    staged.push((super::STAGED_THREAD_EVENT, trogon_decider::EventEncode::encode(&event)?));
                 }
             }
-            staged.push(crate::batch::SubjectEvent::encoded(
-                ACCEPTED,
-                buffa::Message::encode_to_vec(&manifest),
-            ));
+            staged.push((ACCEPTED, buffa::Message::encode_to_vec(&manifest)));
             if issue_first {
                 store.seed_legacy_issue(BOARD, &caller, root, data.clone()).await?;
             }
-            assert!(
-                store
-                    .append_after_subject_sequence(&subject, 0, &caller.actor(), staged)
-                    .await?
-            );
+            seed_staged_journal(&store, &subject, &caller.actor(), staged).await?;
             if !issue_first {
                 store.seed_legacy_issue(BOARD, &caller, root, data).await?;
             }
@@ -657,18 +663,11 @@ async fn conflicting_legacy_prefix_quarantines_only_the_conflicting_item() -> Re
     for item in &items {
         let command = super::super::item_command(item, &manifest.channel, None);
         for event in ThreadState::default().decide(&command)? {
-            staged.push(crate::batch::SubjectEvent::encoded(
-                super::STAGED_THREAD_EVENT,
-                EventEncode::encode(&event)?,
-            ));
+            staged.push((super::STAGED_THREAD_EVENT, EventEncode::encode(&event)?));
         }
     }
-    staged.push(crate::batch::SubjectEvent::encoded(ACCEPTED, manifest.encode_to_vec()));
-    assert!(
-        store
-            .append_after_subject_sequence(&subject, 0, &caller.actor(), staged)
-            .await?
-    );
+    staged.push((ACCEPTED, manifest.encode_to_vec()));
+    seed_staged_journal(&store, &subject, &caller.actor(), staged).await?;
     let mut conflicting = items[0].clone();
     conflicting.content.as_option_mut().unwrap().markdown = "another thread".into();
     let command = super::super::item_command(&conflicting, &manifest.channel, None);

@@ -23,7 +23,6 @@ mod slack_import;
 mod slack_request;
 pub use issues::artifacts;
 pub mod attachments;
-mod batch;
 pub mod board_schemas;
 mod board_stores;
 pub mod collaboration;
