@@ -1415,9 +1415,6 @@ impl ThreadState {
                 prerequisite: conflict.prerequisite.clone(),
             });
         }
-        if self.transfer_fence.is_some() {
-            return Err(ThreadError::TransferFenced);
-        }
         if cmd.actor.trim().is_empty() {
             return Err(ThreadError::Invalid("actor"));
         }
@@ -1458,6 +1455,9 @@ impl ThreadState {
             [0; 32]
         };
         self.prior_receipt(cmd, fingerprint)?;
+        if self.transfer_fence.is_some() {
+            return Err(ThreadError::TransferFenced);
+        }
         if !cmd.can_write_locked && self.conversation().locked {
             return Err(ThreadError::Locked);
         }
