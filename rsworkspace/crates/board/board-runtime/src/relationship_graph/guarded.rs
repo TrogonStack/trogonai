@@ -31,11 +31,12 @@ impl Store {
     ) -> Result<Guarded> {
         let feed = self.relationship_feed(board);
         let headers = Headers::from_entries([("actor", actor)])?;
-        match NonZeroU64::new(cursor) {
-            Some(cursor) => settle(
+        let expected = NonZeroU64::new(cursor).map(StreamPosition::new);
+        match expected {
+            Some(_) => settle(
                 feed.command(command)
                     .with_headers(headers)
-                    .with_expected_revision(StreamPosition::new(cursor))
+                    .with_expected_revision(expected)
                     .execute()
                     .await,
                 Ok,
@@ -51,8 +52,10 @@ impl Store {
     }
 }
 
+type FeedOutcome<T, D, EV, RS, RD, ET, EE, DE> = Result<T, CommandError<D, EV, RS, RD, FeedError, ET, EE, DE>>;
+
 fn settle<T, D, EV, RS, RD, ET, EE, DE>(
-    outcome: Result<T, CommandError<D, EV, RS, RD, FeedError, ET, EE, DE>>,
+    outcome: FeedOutcome<T, D, EV, RS, RD, ET, EE, DE>,
     rejected: impl FnOnce(D) -> Result<RelationshipError>,
 ) -> Result<Guarded>
 where

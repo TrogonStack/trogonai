@@ -760,11 +760,13 @@ impl Decider for Prepared {
 }
 
 type LedgerAppendError = <crate::aggregate::Aggregate as StreamAppend<str>>::Error;
+type LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE> =
+    Result<T, CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>>;
 
 /// Reads a guarded ledger write's outcome: `false` when the ledger moved, so the caller gathers again.
 fn ledger_written<T, D, EV, RS, RD, ET, EE, DE>(
     adapter: &crate::aggregate::Aggregate,
-    outcome: Result<T, CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>>,
+    outcome: LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE>,
 ) -> Result<bool>
 where
     CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>: std::error::Error + Send + Sync + 'static,
