@@ -316,6 +316,7 @@ fn legacy_event(
         actor: "actor".to_owned(),
         receipt: receipt.into(),
         outcome: v1::ArtifactOutcome { outcome: Some(outcome) }.into(),
+        task_outputs: Default::default(),
     }
 }
 

@@ -272,6 +272,7 @@ impl From<ArtifactEvent> for v1::ArtifactEvent {
                 outcome: Some(value.outcome.into()),
             }
             .into(),
+            task_outputs: Default::default(),
         }
     }
 }
