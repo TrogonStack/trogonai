@@ -3,16 +3,18 @@ use board_domain::{
     board::ChannelPath,
     thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
-use trogon_decider::{EventEncode, EventType, Events, Evolve};
-use trogon_decider_nats::StreamSubjectResolver;
 use trogon_decider_runtime::{ExecutionResult, StreamPosition};
 
 use crate::{
-    Family, Store,
+    Store,
     access::{AccessError, Caller},
-    batch::SubjectEvent,
     connector_admission::ConnectorIntake,
+    connector_claims::refused_before_write,
+    thread_revision::is_revision_conflict,
 };
+
+#[cfg(test)]
+mod append_fault_test_hook;
 
 impl Store {
     pub(crate) async fn append_connector_import(
@@ -37,28 +39,18 @@ impl Store {
             command.actor_is_workload && caller.authored_message(&command.actor),
             AccessError::Denied
         );
-        for _ in 0..16 {
-            let head = self.stream().get_info().await?.state.last_sequence;
-            let adapter = self.aggregate(board, Family::Thread)?;
-            let physical = adapter
-                .0
-                .subject_resolver()
-                .resolve_subject_state(self.stream(), &command.thread_id)
-                .await?;
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
+            let seen = self.observe_thread(board, &command.thread_id).await?;
             ensure!(
-                expected.is_none() || physical.current_position == expected,
+                expected.is_none() || seen.position == expected,
                 ThreadError::ReplyConflict
             );
-            let state = Box::pin(self.thread_state(board, &command.thread_id)).await?;
-            let (channel, metadata, message) = match &command.action {
-                ThreadAction::ImportConnectorRoot { channel, metadata, .. } => {
-                    (channel.as_str(), metadata, command.thread_id.as_str())
+            let state = &seen.state;
+            let (channel, metadata) = match &command.action {
+                ThreadAction::ImportConnectorRoot { channel, metadata, .. } => (channel.as_str(), metadata),
+                ThreadAction::ImportConnectorReply { metadata, .. } => {
+                    (state.channel.as_deref().context(ThreadError::NoThread)?, metadata)
                 }
-                ThreadAction::ImportConnectorReply { metadata, id, .. } => (
-                    state.channel.as_deref().context(ThreadError::NoThread)?,
-                    metadata,
-                    id.as_str(),
-                ),
                 _ => return Err(AccessError::Denied.into()),
             };
             let channel: ChannelPath = channel.parse()?;
@@ -77,41 +69,37 @@ impl Store {
             let key = self
                 .authorize_connector(board, caller, &channel, metadata_key.value.as_str())
                 .await?;
+            // The Thread stream is the authority for a duplicate message id: the decider rejects an
+            // id its own history already holds, and the append below is pinned to this revision.
             let events = state.decide(command)?;
-            if matches!(command.action, ThreadAction::ImportConnectorReply { .. }) {
-                let index = Box::pin(crate::lookup::Lookups::open(self)).await?;
-                let homes = index.message_homes(board).await?;
-                ensure!(
-                    Box::pin(index.posted_message(board, &homes, message)).await?.is_none(),
-                    ThreadError::MessageExists
-                );
-            }
-            Box::pin(self.validate_connector_locations(board, caller, &key, &events)).await?;
-            let mut batch = Vec::new();
-            let mut evolved = state;
-            for event in &events {
-                evolved = evolved.evolve(event)?;
-                batch.push(SubjectEvent::encoded(event.event_type()?, event.encode()?));
-            }
             self.authorize_connector(board, caller, &channel, key.as_str()).await?;
             if let Some(intake) = intake {
                 self.verify_connector_intake_command(board, caller, intake, command)
                     .await?;
             }
-            if self
-                .append_subject_batch_at(head, physical.subject.as_str(), &command.actor, &batch)
-                .await?
+            let acquired = Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
+            if let ThreadAction::ImportConnectorReply { id, .. } = &command.action
+                && let Err(error) = self.reserve_message_id(board, &command.thread_id, id).await
             {
-                return Ok(ExecutionResult {
-                    state: evolved,
-                    stream_position: StreamPosition::try_new(
-                        head.checked_add(batch.len().try_into()?)
-                            .context("connector import sequence overflow")?,
-                    )?,
-                    events: Events::from_vec(events).context("connector import has no event")?,
-                });
+                // Another thread holds the id, so this append cannot happen: give back the locations
+                // it would have claimed.
+                if refused_before_write(&error) {
+                    self.release_acquired(board, &acquired).await;
+                }
+                return Err(error);
+            }
+            #[cfg(test)]
+            if append_fault_test_hook::take(&command.thread_id) {
+                anyhow::bail!("injected failure between reservation and append");
+            }
+            match Box::pin(self.commit_thread(board, command, &seen)).await {
+                Err(error) if is_revision_conflict(&error) => {}
+                result => return result,
             }
         }
         Err(ThreadError::RevisionConflict.into())
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests;

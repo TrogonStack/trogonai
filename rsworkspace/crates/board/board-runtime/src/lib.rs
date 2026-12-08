@@ -16,6 +16,7 @@ mod on_empty;
 mod projection;
 mod relationship_graph;
 mod relationship_scope;
+mod reservation;
 mod schedule_occurrence;
 mod slack_import;
 mod slack_request;
@@ -54,6 +55,7 @@ pub mod tenant_definitions;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod thread_history;
+mod thread_revision;
 pub mod views;
 pub mod watchers;
 
@@ -103,6 +105,7 @@ enum Family {
     Thread,
     Schedule,
     Issues,
+    Reservation,
 }
 
 #[derive(Clone)]
@@ -143,6 +146,7 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Thread => valid_id(id, "thr-"),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
+            Family::Reservation => valid_id(id, "res-"),
         };
         if !valid {
             return Err(ResolveError::InvalidId);
@@ -321,6 +325,7 @@ impl Store {
             Family::Thread => "thread",
             Family::Schedule => "schedule",
             Family::Issues => "issue",
+            Family::Reservation => "reservation",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
             SubjectScope::new("trogonai.board.v1.events")?
@@ -374,10 +379,25 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        Box::pin(self.append_thread_recorded(board, cmd, expected, None)).await
+    }
+
+    /// Appends a Thread command, stamping the acting principal on each event when the projections
+    /// attribute the event to it (connector locations match their claimant by this header).
+    pub(crate) async fn append_thread_recorded(
+        &self,
+        board: &str,
+        cmd: &ThreadCommand,
+        expected: Option<trogon_decider_runtime::StreamPosition>,
+        recorded_actor: Option<&str>,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
         let mut headers = vec![("board", board)];
+        if let Some(actor) = recorded_actor {
+            headers.push(("actor", actor));
+        }
         if let Some((watcher, _)) = cmd
             .idempotency_key
             .as_deref()
