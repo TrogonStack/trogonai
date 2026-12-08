@@ -119,6 +119,28 @@ fn event_codec_rejects_missing_outcome() {
 }
 
 #[test]
+fn event_codec_rejects_outcome_without_transition() {
+    let mut event = v1::ArtifactEvent::default();
+    event.outcome = v1::ArtifactOutcome::default().into();
+
+    assert!(matches!(
+        EventEncode::encode(&event),
+        Err(ArtifactEventPayloadError::MissingEvent)
+    ));
+    assert!(matches!(
+        event.event_type(),
+        Err(ArtifactEventPayloadError::MissingEvent)
+    ));
+    assert!(matches!(
+        <v1::ArtifactEvent as EventDecode>::decode(EventData::new(
+            <v1::ArtifactEvent as buffa::MessageName>::FULL_NAME,
+            &event.encode_to_vec()
+        )),
+        Err(ArtifactEventPayloadError::MissingEvent)
+    ));
+}
+
+#[test]
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::ArtifactEvent as EventDecode>::decode(EventData::new("trogonai.board.artifacts.v1.Unknown", &[])),

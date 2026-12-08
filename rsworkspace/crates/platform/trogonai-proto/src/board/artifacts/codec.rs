@@ -21,6 +21,13 @@ impl v1::ArtifactEvent {
     pub fn kind(&self) -> &'static str {
         self.outcome.as_option().map_or("", v1::ArtifactOutcome::kind)
     }
+
+    /// An outcome wrapper without a concrete transition is as empty as no wrapper at all.
+    fn has_transition(&self) -> bool {
+        self.outcome
+            .as_option()
+            .is_some_and(|outcome| outcome.outcome.is_some())
+    }
 }
 
 impl v1::ArtifactOutcome {
@@ -44,7 +51,7 @@ impl EventEncode for v1::ArtifactEvent {
     type Error = ArtifactEventPayloadError;
 
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        if self.outcome.is_unset() {
+        if !self.has_transition() {
             return Err(ArtifactEventPayloadError::MissingEvent);
         }
         Ok(self.encode_to_vec())
@@ -59,7 +66,7 @@ impl EventDecode for v1::ArtifactEvent {
             return Ok(EventDecodeOutcome::Skipped);
         }
         let decoded = Self::decode_from_slice(event.payload).map_err(ArtifactEventPayloadError::Decode)?;
-        if decoded.outcome.is_unset() {
+        if !decoded.has_transition() {
             return Err(ArtifactEventPayloadError::MissingEvent);
         }
         Ok(EventDecodeOutcome::Decoded(decoded))
@@ -70,7 +77,7 @@ impl EventType for v1::ArtifactEvent {
     type Error = ArtifactEventPayloadError;
 
     fn event_type(&self) -> Result<&'static str, Self::Error> {
-        if self.outcome.is_unset() {
+        if !self.has_transition() {
             return Err(ArtifactEventPayloadError::MissingEvent);
         }
         Ok(event_type::<Self>())
