@@ -589,6 +589,7 @@ impl Schedules {
         A: AsyncFn(&Owner) -> Result<Option<Caller>>,
     {
         let view = Self::load(&self.store, board, id).await?;
+        reactors::fault(board, FaultPoint::Read).await?;
         let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
         let lane = self.reactor.lane(board, id).await?;
         let current = match view.status {
