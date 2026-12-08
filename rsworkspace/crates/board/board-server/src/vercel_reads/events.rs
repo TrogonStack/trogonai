@@ -1,4 +1,3 @@
-use board_domain::thread::ThreadChange::Collaboration;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, VecDeque},
@@ -16,10 +15,9 @@ use axum::{
 };
 use board_domain::{
     board::{BoardEventCase, ChannelPath, ChannelPattern},
-    conversation::ConversationAction,
     filter::LabelFilter,
     task::TaskEvent,
-    thread::{ActorProfile, ConnectorDeliveryAction, Labels, Message, ThreadChange, ThreadEvent},
+    thread::{ActorProfile, Labels, Message, ThreadChange, ThreadEvent},
 };
 use board_runtime::{
     Store,
@@ -32,6 +30,9 @@ use connectrpc::{ConnectError, ErrorCode};
 use http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use trogonai_proto::board::threads::{
+    ConnectorDeliveryActionCase, ConversationActionCase, TaskEventCase, ThreadChangeCase, v1,
+};
 
 use super::{
     ReadError, Reads, authenticate_scoped,
@@ -254,7 +255,7 @@ impl EventRequest {
             if event.actor_is_workload != Some(true) {
                 return None;
             }
-            let (wire, view) = configured_project_actor(&self.reads, &event.actor, event.actor_profile.as_ref())?;
+            let (wire, view) = configured_project_actor(&self.reads, &event.actor, event.actor_profile())?;
             Some((event.actor.clone(), wire, view))
         });
         let mut rendered = self.view(caller, record, false, true).await?;
@@ -502,7 +503,10 @@ impl EventRequest {
                 }
                 let store = &self.reads.gateway.store;
                 let board = &self.reads.board;
-                let through = if newest || event.message.is_deleted() {
+                let Some(event_message) = event.message() else {
+                    return Ok(None);
+                };
+                let through = if newest || event_message.is_deleted() {
                     u64::MAX
                 } else {
                     record.position
@@ -515,25 +519,29 @@ impl EventRequest {
                 {
                     return Ok(None);
                 }
-                let Some((root, message)) = history.state.root().zip(history.state.messages.get(&event.message.id))
-                else {
+                let Some((root, message)) = history.state.root().zip(history.state.message(&event_message.id)) else {
                     return Ok(None);
                 };
                 let matches_after = self.message_matches(caller, &history, root, message);
                 let exits_filter = !newest
                     && !matches_after
-                    && (matches!(event.change, ThreadChange::Task(_) | ThreadChange::TaskAttached)
-                        || record.kind == "message.edited");
-                let historical_reaction = match &event.change {
-                    ThreadChange::Collaboration(ConversationAction::RemoveReaction { message, content })
+                    && (matches!(
+                        event.change().and_then(|change| change.case()),
+                        Some(ThreadChangeCase::Task(_) | ThreadChangeCase::TaskAttached(_))
+                    ) || record.kind == "message.edited");
+                let historical_reaction = match event
+                    .change()
+                    .and_then(|change| change.collaboration_action())
+                    .and_then(|action| action.action.as_ref())
+                {
+                    Some(ConversationActionCase::RemoveReaction(reaction))
                         if !newest
                             && matches_after
                             && event
-                                .actor_profile
-                                .as_ref()
+                                .actor_profile()
                                 .is_none_or(|profile| profile.workflow_repository_id.is_none()) =>
                     {
-                        Some((message, content))
+                        Some((&reaction.message, &reaction.content))
                     }
                     _ => None,
                 };
@@ -548,7 +556,7 @@ impl EventRequest {
                     history
                         .state
                         .root()
-                        .zip(history.state.messages.get(&event.message.id))
+                        .zip(history.state.message(&event_message.id))
                         .map(|(root, message)| (history, root, message))
                 });
                 let matches_before = !newest
@@ -566,13 +574,13 @@ impl EventRequest {
                             .as_ref()?
                             .reaction_profile(message, emoji, &event.actor)
                     })
-                    .or(event.actor_profile.as_ref());
+                    .or(event.actor_profile());
                 let projected = configured_actor(&self.reads, &event.actor, event.actor_is_workload, actor_profile);
                 let mut actor = projected
                     .map(|(_, view)| view)
                     .or_else(|| actor_view(&event.actor, event.actor_is_workload, actor_profile));
                 if let Some(actor) = actor.as_mut() {
-                    if let Some(connector) = &event.connector_actor {
+                    if let Some(connector) = event.connector_actor() {
                         super::identity::connector_actor_view(actor, connector, &event.actor);
                     }
                     actor["id"] = json!(bound_actor_ref(
@@ -589,7 +597,7 @@ impl EventRequest {
                     &rendered,
                     &history,
                     newest,
-                    previous.map(|(_, _, message)| &message.labels),
+                    previous.and_then(|(_, _, message)| message.labels.as_option()),
                 ) else {
                     return Ok(None);
                 };
@@ -684,7 +692,7 @@ impl EventRequest {
             && self.query.text.as_ref().is_none_or(|text| {
                 message
                     .content
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|content| content.markdown.to_lowercase().contains(text))
             })
             && self
@@ -709,26 +717,40 @@ fn thread_payload(
     newest: bool,
     previous: Option<&Labels>,
 ) -> Option<(&'static str, Value)> {
-    if let ThreadChange::ConnectorDelivery(delivery) = &event.change {
-        return match delivery.action() {
-            ConnectorDeliveryAction::Thread { target_kind, cause } => Some((
-                "thread.synced",
-                json!({"thread":event.thread_id,"target":delivery.target(),"kind":target_kind,"cause":cause,"by":author_ref(&event.actor,actor_profile)}),
-            )),
-            _ => None,
+    if let Some(ThreadChangeCase::ConnectorDelivery(delivery)) = event.change().and_then(|change| change.case()) {
+        let delivery = delivery.delivery.as_option()?;
+        let ConnectorDeliveryActionCase::Thread(thread) = delivery.action()? else {
+            return None;
         };
+        let kind = match thread.target_kind.as_known().unwrap_or_default() {
+            v1::ConnectorTargetKind::Channel => "channel",
+            v1::ConnectorTargetKind::Thread => "thread",
+            v1::ConnectorTargetKind::Unspecified => "channel",
+        };
+        let cause = match thread.cause.as_known().unwrap_or_default() {
+            v1::ConnectorSyncCause::Config => "config",
+            v1::ConnectorSyncCause::Request => "request",
+            v1::ConnectorSyncCause::Unspecified => "config",
+        };
+        return Some((
+            "thread.synced",
+            json!({"thread":event.thread_id,"target":delivery.target().value,"kind":kind,"cause":cause,"by":author_ref(&event.actor,actor_profile)}),
+        ));
     }
-    match &event.change {
-        ThreadChange::Task(task) => return task_payload(reads, event, task, history),
-        ThreadChange::TaskAttached => {
-            let task = event.task.as_ref()?;
+    let event_message = event.message()?;
+    match event.change().and_then(|change| change.case()) {
+        Some(ThreadChangeCase::Task(task)) => {
+            return task_payload(reads, event, task.event.as_option()?, history);
+        }
+        Some(ThreadChangeCase::TaskAttached(_)) => {
+            let task = event.task()?;
             return Some((
                 "task.created",
                 json!({
-                    "id": event.message.id, "thread": event.thread_id,
+                    "id": event_message.id, "thread": event.thread_id,
                     "needs": task.needs(),
                     "for": task.assignee().map(|assignee| {
-                        assignee_ref(reads, &event.actor, event.actor_is_workload, event.actor_profile.as_ref(), assignee)
+                        assignee_ref(reads, &event.actor, event.actor_is_workload, event.actor_profile(), assignee)
                     }),
                     "by": author_ref(&bound_actor_ref(reads, &event.actor, event.actor_is_workload, actor_profile), actor_profile),
                 }),
@@ -736,13 +758,14 @@ fn thread_payload(
         }
         _ => (),
     }
-    let id = &event.message.id;
+    let id = &event_message.id;
     let thread = &event.thread_id;
     let by = author_ref(
         &bound_actor_ref(reads, &event.actor, event.actor_is_workload, actor_profile),
         actor_profile,
     );
-    let result = match event.change.kind() {
+    let from = connector_key_json(event.sync_from());
+    let result = match event.change().map_or("", ThreadChange::kind) {
         "message.posted" | "task.created" => (
             "message.posted",
             json!({
@@ -754,26 +777,32 @@ fn thread_payload(
         ),
         "message.edited" => (
             "message.edited",
-            json!({ "id": id, "thread": thread, "text": view["text"], "by": by, "from": event.sync_from }),
+            json!({ "id": id, "thread": thread, "text": view["text"], "by": by, "from": from }),
         ),
         "message.deleted" => (
             "message.deleted",
-            json!({ "id": id, "thread": thread, "by": by, "from": event.sync_from }),
+            json!({ "id": id, "thread": thread, "by": by, "from": from }),
         ),
         "reaction.added" | "reaction.removed" => {
-            let (kind, emoji) = match &event.change {
-                Collaboration(ConversationAction::AddReaction { content, .. }) => ("reaction.added", content),
-                Collaboration(ConversationAction::RemoveReaction { content, .. }) => ("reaction.removed", content),
+            let (kind, emoji) = match event
+                .change()
+                .and_then(|change| change.collaboration_action())
+                .and_then(|action| action.action.as_ref())
+            {
+                Some(ConversationActionCase::AddReaction(reaction)) => ("reaction.added", &reaction.content),
+                Some(ConversationActionCase::RemoveReaction(reaction)) => ("reaction.removed", &reaction.content),
                 _ => return None,
             };
             let actors = history
                 .state
-                .conversation
+                .conversation()
                 .reactions
-                .get(id)
-                .and_then(|reactions| reactions.get(emoji));
+                .iter()
+                .find(|saved| &saved.message_id == id)
+                .and_then(|saved| saved.reactions.iter().find(|reaction| &reaction.content == emoji))
+                .and_then(|reaction| reaction.actors.as_option());
             if newest {
-                if !actors.is_some_and(|actors| actors.contains(&event.actor)) {
+                if !actors.is_some_and(|actors| actors.values.iter().any(|actor| actor == &event.actor)) {
                     return None;
                 }
             } else if let Some(profile) = actor_profile
@@ -781,7 +810,7 @@ fn thread_payload(
             {
                 let reference = actor_ref(&event.actor, Some(profile));
                 if actors.is_some_and(|actors| {
-                    actors.iter().any(|actor| {
+                    actors.values.iter().any(|actor| {
                         actor != &event.actor
                             && actor_ref(actor, history.reaction_profile(id, emoji, actor)) == reference
                     })
@@ -791,19 +820,25 @@ fn thread_payload(
             }
             (
                 kind,
-                json!({ "id": id, "thread": thread, "emoji": emoji, "by": by, "from": event.sync_from }),
+                json!({ "id": id, "thread": thread, "emoji": emoji, "by": by, "from": from }),
             )
         }
-        "labels.changed" if !event.message.is_deleted() => {
-            let (set, unset) = label_changes(previous, &event.message.labels, view, newest);
+        "labels.changed" if !event_message.is_deleted() => {
+            let empty = Labels::default();
+            let (set, unset) = label_changes(
+                previous,
+                event_message.labels.as_option().unwrap_or(&empty),
+                view,
+                newest,
+            );
             (
                 "labels.changed",
                 json!({ "id": id, "thread": thread, "set": set, "unset": unset, "by": by }),
             )
         }
-        "message.linked" if !event.message.is_deleted() => (
+        "message.linked" if !event_message.is_deleted() => (
             "message.linked",
-            json!({ "id": id, "thread": thread, "links": view["links"], "by": by, "from": event.sync_from }),
+            json!({ "id": id, "thread": thread, "links": view["links"], "by": by, "from": from }),
         ),
         _ => return None,
     };
@@ -829,48 +864,48 @@ fn task_payload(
     transition: &TaskEvent,
     history: &ThreadHistory,
 ) -> Option<(&'static str, Value)> {
-    let task = event.task.as_ref()?;
-    let mut payload = json!({"id": event.message.id, "thread": event.thread_id});
-    if !matches!(transition, TaskEvent::Ready | TaskEvent::Expired) {
+    let task = event.task()?;
+    let event_message = event.message()?;
+    let kind = transition.kind();
+    let transition = transition.case()?;
+    let mut payload = json!({"id": event_message.id, "thread": event.thread_id});
+    if !matches!(transition, TaskEventCase::Ready(_) | TaskEventCase::Expired(_)) {
         payload["by"] = author_ref(
-            &bound_actor_ref(
-                reads,
-                &event.actor,
-                event.actor_is_workload,
-                event.actor_profile.as_ref(),
-            ),
-            event.actor_profile.as_ref(),
+            &bound_actor_ref(reads, &event.actor, event.actor_is_workload, event.actor_profile()),
+            event.actor_profile(),
         )
         .into();
     }
     match transition {
-        TaskEvent::Claimed { lease } => {
+        TaskEventCase::Claimed(claimed) => {
+            let lease = claimed.lease.as_option()?;
             payload["epoch"] = json!(lease.epoch);
             payload["until"] = task_lease_time(lease.expires_at_ms)?;
         }
-        TaskEvent::Renewed { expires_at_ms } => {
+        TaskEventCase::Renewed(renewed) => {
             payload["epoch"] = json!(task.attempts());
-            payload["until"] = task_lease_time(*expires_at_ms)?;
+            payload["until"] = task_lease_time(renewed.expires_at_ms)?;
         }
-        TaskEvent::Released | TaskEvent::Expired => {
+        TaskEventCase::Released(_) | TaskEventCase::Expired(_) => {
             payload["epoch"] = json!(task.attempts());
         }
-        TaskEvent::Completed => {
+        TaskEventCase::Completed(_) => {
             payload["epoch"] = json!(task.attempts());
             payload["result"] = json!(task.result());
         }
-        TaskEvent::Failed { reason } => {
+        TaskEventCase::Failed(failed) => {
             payload["epoch"] = json!(task.attempts());
-            payload["reason"] = json!(reason);
+            payload["reason"] = json!(failed.reason);
         }
-        TaskEvent::Blocked { reason } => {
+        TaskEventCase::Blocked(blocked) => {
             payload["kind"] = json!(task.block_kind());
-            payload["reason"] = json!(reason);
+            payload["reason"] = json!(blocked.reason);
         }
-        TaskEvent::Canceled => {
+        TaskEventCase::Canceled(_) => {
             payload["reason"] = json!(task.reason().unwrap_or("canceled"));
         }
-        TaskEvent::Assigned { assignee } => {
+        TaskEventCase::Assigned(assigned) => {
+            let assignee = &assigned.assignee;
             payload["for"] = json!(assignee.as_deref().map(|assignee| {
                 history.task_origin.as_ref().map_or(Cow::Borrowed(assignee), |origin| {
                     assignee_ref(
@@ -883,10 +918,16 @@ fn task_payload(
                 })
             }));
         }
-        TaskEvent::NeedsChanged { needs, .. } => payload["needs"] = json!(needs),
-        TaskEvent::Ready | TaskEvent::Unblocked | TaskEvent::Reopened => (),
+        TaskEventCase::NeedsChanged(changed) => {
+            payload["needs"] = json!(changed.needs.as_option().map_or(&[][..], |needs| &needs.values));
+        }
+        TaskEventCase::Ready(_) | TaskEventCase::Unblocked(_) | TaskEventCase::Reopened(_) => (),
     }
-    Some((transition.kind(), payload))
+    Some((kind, payload))
+}
+
+fn connector_key_json(key: Option<&v1::ConnectorKey>) -> Value {
+    key.map_or(Value::Null, |key| Value::String(key.value.clone()))
 }
 
 fn task_lease_time(millis: u64) -> Option<Value> {
@@ -903,13 +944,13 @@ fn label_changes<'a>(
     let set = current
         .iter()
         .filter(|(key, value)| {
-            previous.and_then(|labels| labels.get(*key)) != Some(*value) && (!newest || view["labels"][*key] == **value)
+            previous.and_then(|labels| labels.get(key)) != Some(*value) && (!newest || view["labels"][*key] == **value)
         })
         .collect();
     let unset = previous
         .into_iter()
         .flat_map(|labels| labels.keys())
-        .filter(|key| !current.contains_key(*key))
+        .filter(|key| !current.contains_key(key))
         .collect();
     (set, unset)
 }

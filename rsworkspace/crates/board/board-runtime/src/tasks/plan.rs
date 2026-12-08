@@ -111,7 +111,7 @@ impl TaskQueue<'_> {
         for id in external {
             let state = self.store.read_thread(board, caller, id).await?;
             ensure!(
-                state.task.is_some() && state.root().is_some_and(|msg| !msg.is_deleted()),
+                state.task().is_some() && state.root().is_some_and(|msg| !msg.is_deleted()),
                 "prerequisite must be a readable task"
             );
         }

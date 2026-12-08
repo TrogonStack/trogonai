@@ -2,6 +2,7 @@ pub mod artifacts;
 mod codec;
 pub mod relationships;
 pub mod schedules;
+pub mod threads;
 
 pub use crate::r#gen::trogonai::board::board::state::v1 as state_v1;
 pub use crate::r#gen::trogonai::board::board::v1;

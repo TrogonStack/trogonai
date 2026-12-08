@@ -407,13 +407,13 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
         idempotency_key: "claim".into(),
     };
     assert_eq!(queue.claim_next(A, &claim).await?.unwrap().0, blocked.id);
-    let leased = store.read_thread(A, &who, &blocked.id).await?.task;
+    let leased = store.read_thread(A, &who, &blocked.id).await?.task().cloned();
     let err = store
         .transfer_issue(A, &all, &blocked.id, B, None, "blocked")
         .await
         .unwrap_err();
     assert!(err.is::<TransferError>());
-    assert_eq!(store.read_thread(A, &who, &blocked.id).await?.task, leased);
+    assert_eq!(store.read_thread(A, &who, &blocked.id).await?.task(), leased.as_ref());
     assert!(store.list_issues(B, &who).await?.is_empty());
     let good = store.create_issue(A, &who, data("Transferable"), None).await?;
     let (first, second) = tokio::join!(

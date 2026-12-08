@@ -60,7 +60,10 @@ pub(super) async fn assert_delivery(sink: &mut async_nats::Subscriber, text: &st
     };
     assert_eq!(event.channel, CHANNEL);
     assert_eq!(
-        event.message.content.as_ref().map(|content| content.markdown.as_str()),
+        event
+            .message()
+            .and_then(|message| message.content.as_option())
+            .map(|content| content.markdown.as_str()),
         Some(text)
     );
     Ok(())

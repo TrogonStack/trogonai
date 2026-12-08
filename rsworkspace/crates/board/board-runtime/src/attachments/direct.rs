@@ -122,7 +122,7 @@ impl Store {
                     id: id.clone(),
                     name: name.clone(),
                     content_type: content_type.clone(),
-                    size,
+                    size: size as u64,
                 },
                 uploader: caller.access.principal.clone(),
                 proof,
@@ -165,12 +165,13 @@ impl Store {
     }
 
     pub async fn attachment_upload_limit(&self, board: &str, id: &str, key: &str, content_type: &str) -> Result<usize> {
-        Ok(self
-            .pending_upload(board, id, key, content_type)
+        self.pending_upload(board, id, key, content_type)
             .await?
             .0
             .attachment
-            .size)
+            .size
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("attachment size is outside the supported range"))
     }
 
     pub async fn upload_attachment_payload(
@@ -183,7 +184,7 @@ impl Store {
     ) -> Result<()> {
         let (mut ticket, revision) = self.pending_upload(board, id, key, content_type).await?;
         let size = file.metadata().await?.len();
-        ensure!(size <= ticket.attachment.size as u64, AttachmentError::TooLarge);
+        ensure!(size <= ticket.attachment.size, AttachmentError::TooLarge);
         file.rewind().await?;
 
         let store = self.attachment_blobs().await?;
@@ -250,7 +251,10 @@ impl Store {
                 UploadState::Finished(_) => return Ok(ticket.attachment),
                 UploadState::Uploaded(object_key) => {
                     let object = attachment_info(self.attachment_blobs().await?, object_key).await?;
-                    ensure!(ticket.attachment.size == object.size, DirectUploadError::SizeMismatch);
+                    ensure!(
+                        ticket.attachment.size == object.size as u64,
+                        DirectUploadError::SizeMismatch
+                    );
                     ticket.state = UploadState::Finished(object_key.clone());
                     match bucket.update(&key, serde_json::to_vec(&ticket)?.into(), revision).await {
                         Ok(_) => return Ok(ticket.attachment),

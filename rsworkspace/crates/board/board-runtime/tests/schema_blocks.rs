@@ -6,7 +6,7 @@ use board_runtime::{
     Store,
     board_schemas::{NewSchema, SchemaBlockError},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
 const OTHER: &str = "brd-01jd0000000000000000000001";
@@ -50,7 +50,10 @@ async fn markdown_carries_only_closed_top_level_schema_fences() -> anyhow::Resul
     assert_eq!(blocks.len(), 2);
     for block in blocks {
         assert_eq!(block.schema, "rollout@1");
-        assert_eq!(block.data, json!({"id":"rollout-1"}));
+        assert_eq!(
+            serde_json::from_str::<Value>(&block.data_json).unwrap(),
+            json!({"id":"rollout-1"})
+        );
     }
     assert!(matches!(
         schemas.check_markdown(OTHER, &good).await.unwrap_err().downcast_ref(),

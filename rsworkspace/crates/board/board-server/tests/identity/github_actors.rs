@@ -282,7 +282,7 @@ pub(super) async fn assert_historical_reaction_removals(
             },
         };
         let result = Box::pin(store.thread(board, &command)).await?;
-        assert!(result.events.iter().all(|event| event.actor_profile.is_none()));
+        assert!(result.events.iter().all(|event| event.actor_profile().is_none()));
         Ok(())
     };
     for ((_, native_actor), expected) in reactors.into_iter().zip([json!([ACTOR]), Value::Null]) {

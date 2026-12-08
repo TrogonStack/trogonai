@@ -336,7 +336,9 @@ impl Store {
 
 use crate::feed::Cursor;
 use board_domain::board::ChannelPath;
-use board_domain::task::{TaskCommand, TaskStatus, VercelTaskCommand, VercelTaskStart, valid_vercel_assignee};
+use board_domain::task::{
+    TaskCommand, TaskExt, TaskStatusCase, VercelTaskCommand, VercelTaskStart, valid_vercel_assignee,
+};
 use board_domain::thread::{
     ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, VERCEL_POST_KEY_PREFIX, VercelTaskRoot,
 };
@@ -383,13 +385,14 @@ pub struct WriteReceipt {
 
 impl WriteReceipt {
     pub(crate) fn from_event(board: &str, event: &ThreadEvent, sequence: u64) -> Self {
+        let message = event.message();
         Self {
             thread_id: event.thread_id.clone(),
-            message_id: event.message.id.clone(),
-            revision: event.message.revision,
+            message_id: message.map_or("", |message| message.id.as_str()).to_owned(),
+            revision: message.map_or(0, |message| message.revision),
             cursor: Cursor::at(board, sequence),
-            lease: event.task.as_ref().and_then(|task| match task.status() {
-                board_domain::task::TaskStatus::Claimed { lease } => Some(lease.clone()),
+            lease: event.task().and_then(|task| match task.status().case() {
+                Some(TaskStatusCase::Claimed(claimed)) => claimed.lease.as_option().cloned(),
                 _ => None,
             }),
         }
@@ -422,14 +425,14 @@ impl Store {
         state: &ThreadState,
         permissions: &Permissions,
     ) -> Result<Option<TaskActionAccess>> {
-        let Some((task, root)) = state.task.as_ref().zip(state.root()) else {
+        let Some((task, root)) = state.task().zip(state.root()) else {
             return Ok(None);
         };
         if root.is_deleted() {
             return Ok(Some(TaskActionAccess::default()));
         }
         let actor = caller.actor();
-        let locked = state.conversation.locked;
+        let locked = state.conversation().locked;
         let workload = matches!(caller.access.principal, Principal::Workload(_));
         let can_write = native_task_write_access(permissions, locked);
         let can_use_lease = can_write && (!task.workload_only() || workload);
@@ -443,8 +446,9 @@ impl Store {
             && task.lease_is_workload.is_none_or(|kind| kind == workload)
             && task.can_manage_native_lease(&actor, crate::tasks::clock_ms()?);
         let can_configure = native_task_configuration_access(permissions, locked, Some(&root.author), &actor);
-        let can_complete = if let TaskStatus::Claimed { lease } = task.status()
+        let can_complete = if let Some(TaskStatusCase::Claimed(claimed)) = task.status().case()
             && can_manage_lease
+            && let Some(lease) = claimed.lease.as_option()
         {
             match self
                 .authorize_work_finish(board, caller, &root.id, &TaskCommand::Complete { epoch: lease.epoch })
@@ -462,10 +466,7 @@ impl Store {
         } else {
             false
         };
-        let terminal = matches!(
-            task.status(),
-            TaskStatus::Completed | TaskStatus::Failed { .. } | TaskStatus::Canceled
-        );
+        let terminal = task.status().terminal();
         Ok(Some(TaskActionAccess {
             can_claim,
             can_manage_lease,
@@ -473,8 +474,12 @@ impl Store {
             can_edit_needs: can_configure && task.can_edit_needs(),
             can_complete,
             can_block: can_manage_lease
-                || (can_write && matches!(task.status(), TaskStatus::Created | TaskStatus::Ready)),
-            can_unblock: can_write && matches!(task.status(), TaskStatus::Blocked { .. }),
+                || (can_write
+                    && matches!(
+                        task.status().case(),
+                        Some(TaskStatusCase::Created(_) | TaskStatusCase::Ready(_))
+                    )),
+            can_unblock: can_write && matches!(task.status().case(), Some(TaskStatusCase::Blocked(_))),
             can_reopen: can_configure && terminal,
             can_cancel: can_configure && !terminal,
         }))
@@ -714,8 +719,7 @@ impl Store {
                 ThreadAction::Edit { id, .. } | ThreadAction::Delete { id, .. } => {
                     rights.contains(&Permission::Post)
                         && current
-                            .messages
-                            .get(id)
+                            .message(id)
                             .is_some_and(|message| caller.authored_message(&message.author))
                 }
                 ThreadAction::React { .. } => rights.contains(&Permission::React),
@@ -769,15 +773,12 @@ impl Store {
             };
             anyhow::ensure!(permitted, AccessError::Denied);
             if let ThreadAction::React { message, .. } = &action
-                && current
-                    .messages
-                    .get(message)
-                    .is_some_and(|message| message.is_deleted())
+                && current.message(message).is_some_and(|message| message.is_deleted())
             {
                 return Err(ThreadError::Deleted.into());
             }
         }
-        if current.conversation.locked && !rights.contains(&Permission::Manage) {
+        if current.conversation().locked && !rights.contains(&Permission::Manage) {
             return Err(ThreadError::Locked.into());
         }
         let allowed = match &action {
@@ -798,12 +799,12 @@ impl Store {
             ThreadAction::Post { .. } | ThreadAction::PostWithSync { .. } | ThreadAction::CreateTask { .. } => {
                 rights.contains(&Permission::Post)
             }
-            ThreadAction::Labels { .. } => can_label_message(&rights, current.conversation.locked),
+            ThreadAction::Labels { .. } => can_label_message(&rights, current.conversation().locked),
             ThreadAction::Edit { id, .. } | ThreadAction::Delete { id, .. } => can_edit_message(
                 &rights,
-                current.conversation.locked,
+                current.conversation().locked,
                 &actor,
-                current.messages.get(id).map(|message| message.author.as_str()),
+                current.message(id).map(|message| message.author.as_str()),
             ),
             ThreadAction::AttachTask | ThreadAction::HandoffTask { .. } => {
                 rights.contains(&Permission::Read)
@@ -834,11 +835,11 @@ impl Store {
                 ..
             } => native_task_configuration_access(
                 &rights,
-                current.conversation.locked,
+                current.conversation().locked,
                 current.root().map(|root| root.author.as_str()),
                 &actor,
             ),
-            ThreadAction::Task { .. } => native_task_write_access(&rights, current.conversation.locked),
+            ThreadAction::Task { .. } => native_task_write_access(&rights, current.conversation().locked),
         };
         if !matches!(&mode, MessageWrite::Vercel(_)) && !allowed {
             return Err(AccessError::Denied.into());
@@ -900,9 +901,8 @@ impl Store {
                 for dependency in &start.needs {
                     let state = self.read_thread(board, caller, dependency).await?;
                     if state
-                        .task
-                        .as_ref()
-                        .is_some_and(|task| task.status() == &TaskStatus::Completed)
+                        .task()
+                        .is_some_and(|task| matches!(task.status().case(), Some(TaskStatusCase::Completed(_))))
                     {
                         start.completed.insert(dependency.clone());
                     }
@@ -947,8 +947,8 @@ impl Store {
         let preserve_attachments = if let MessageWrite::Native(attachments) = &mode
             && attachments.ids.is_empty()
             && let ThreadAction::Edit { id, if_revision, .. } = &mut action
-            && let Some(message) = current.messages.get(id)
-            && let Some(original) = &message.content
+            && let Some(message) = current.message(id)
+            && let Some(original) = message.content.as_option()
             && !original.attachments.is_empty()
         {
             *if_revision = Some(if_revision.unwrap_or(message.revision));
@@ -1004,7 +1004,7 @@ impl Store {
                 ThreadError::RevisionConflict
             );
             *if_revision = Some(revision);
-            if current.task.is_some() {
+            if current.task().is_some() {
                 let history = Box::pin(self.read_thread_history(board, caller, thread)).await?;
                 anyhow::ensure!(
                     history.state.root().is_some_and(|root| root.revision == revision),
@@ -1088,7 +1088,7 @@ impl Store {
         for record in history.events {
             if let EventDecodeOutcome::Decoded(event) = record.decode::<ThreadEvent>()?
                 && event.actor == actor
-                && event.receipt.as_ref().is_some_and(|r| r.key == key)
+                && event.receipt().is_some_and(|r| r.key == key)
             {
                 return Ok(WriteReceipt::from_event(board, &event, record.stream_position.as_u64()));
             }

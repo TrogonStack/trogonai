@@ -20,9 +20,9 @@ impl Store {
             .read_owned_bound_post(board, caller, &binding)
             .await?
             .ok_or(ThreadError::KeyConflict)?;
-        let stored = history.state.messages.get(&message).ok_or(ThreadError::KeyConflict)?;
+        let stored = history.state.message(&message).ok_or(ThreadError::KeyConflict)?;
         ensure!(
-            stored.slack_origin.as_ref().is_some_and(|origin| origin.key == key),
+            stored.slack_origin.as_option().is_some_and(|origin| origin.key == key),
             ThreadError::KeyConflict
         );
         let channel = history
@@ -32,7 +32,15 @@ impl Store {
             .context(ThreadError::NoThread)?
             .parse()?;
         self.authorize_connector(board, caller, &channel, key).await?;
-        Ok(Some((history.state.thread_id.context(ThreadError::NoThread)?, message)))
+        Ok(Some((
+            history
+                .state
+                .thread_id
+                .as_deref()
+                .context(ThreadError::NoThread)?
+                .to_owned(),
+            message,
+        )))
     }
 
     pub async fn find_connector_root(
@@ -79,8 +87,7 @@ impl Store {
                 }
             };
             return Ok(state
-                .messages
-                .get(&message)
+                .message(&message)
                 .filter(|message| !message.is_deleted())
                 .map(|_| (thread, message)));
         }
@@ -92,27 +99,32 @@ impl Store {
         else {
             return Ok(None);
         };
-        let Some(metadata) = root.sync_import.as_ref().filter(|metadata| {
+        let Some(metadata) = root.sync_import.as_option().filter(|metadata| {
             metadata
                 .origin
-                .as_ref()
+                .as_option()
                 .is_some_and(|origin| origin.thread() == external_thread)
         }) else {
             return Ok(None);
         };
         let channel = state.channel.as_deref().context(ThreadError::NoThread)?.parse()?;
-        self.authorize_connector(board, caller, &channel, metadata.key.as_str())
-            .await?;
+        self.authorize_connector(
+            board,
+            caller,
+            &channel,
+            metadata.key.as_option().map_or("", |key| key.value.as_str()),
+        )
+        .await?;
         let message = match external_message {
             None => Some(root),
-            Some(id) => state.messages.values().find(|message| {
+            Some(id) => state.messages().find(|message| {
                 !message.is_deleted()
                     && caller.authored_message(&message.author)
-                    && message.sync_import.as_ref().is_some_and(|candidate| {
+                    && message.sync_import.as_option().is_some_and(|candidate| {
                         candidate.key == metadata.key
                             && candidate
                                 .origin
-                                .as_ref()
+                                .as_option()
                                 .is_some_and(|origin| origin.thread() == external_thread && origin.message() == id)
                     })
             }),
@@ -129,15 +141,10 @@ impl Store {
         let Some((history, message)) = self.read_owned_bound_post(board, caller, &post_key(id)).await? else {
             return Ok(None);
         };
-        let Some(stored) = history
-            .state
-            .messages
-            .get(&message)
-            .filter(|message| !message.is_deleted())
-        else {
+        let Some(stored) = history.state.message(&message).filter(|message| !message.is_deleted()) else {
             return Ok(None);
         };
-        let Some(metadata) = &stored.sync_import else {
+        let Some(metadata) = stored.sync_import.as_option() else {
             return Ok(None);
         };
         let channel = history
@@ -146,8 +153,21 @@ impl Store {
             .as_deref()
             .context(ThreadError::NoThread)?
             .parse()?;
-        self.authorize_connector(board, caller, &channel, metadata.key.as_str())
-            .await?;
-        Ok(Some((history.state.thread_id.context(ThreadError::NoThread)?, message)))
+        self.authorize_connector(
+            board,
+            caller,
+            &channel,
+            metadata.key.as_option().map_or("", |key| key.value.as_str()),
+        )
+        .await?;
+        Ok(Some((
+            history
+                .state
+                .thread_id
+                .as_deref()
+                .context(ThreadError::NoThread)?
+                .to_owned(),
+            message,
+        )))
     }
 }

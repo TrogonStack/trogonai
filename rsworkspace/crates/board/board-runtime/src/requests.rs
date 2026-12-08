@@ -87,7 +87,7 @@ impl Store {
         let binding: Binding = serde_json::from_slice(&value)?;
         let message = binding.reply.unwrap_or_else(|| binding.thread.clone());
         let history = self.read_thread_history(board, caller, &binding.thread).await?;
-        let landed = history.state.messages.get(&message).is_some_and(|message| {
+        let landed = history.state.message(&message).is_some_and(|message| {
             caller.authored_message(&message.author)
                 && history.state.receipt_message_id(&message.author, key) == Some(&message.id)
         });

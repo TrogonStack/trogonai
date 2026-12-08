@@ -51,7 +51,7 @@ struct PostBody {
     id: Option<String>,
     #[serde(default)]
     text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     labels: Labels,
     #[serde(default, rename = "noSync")]
     no_sync: bool,
@@ -104,7 +104,9 @@ pub(super) fn parse_content(text: String, has_attachments: bool) -> Result<Conte
     })
 }
 
-pub(super) use super::validation::{present, valid_label_key, validates_channel, validates_labels};
+pub(super) use super::validation::{
+    labels, optional_labels, present, valid_label_key, validates_channel, validates_labels,
+};
 
 pub(super) fn canonical_client_id(id: String, reads: &Reads, caller: &Caller) -> Result<String, ReadError> {
     if id.is_empty() || id.encode_utf16().count() > 200 || id.contains('\0') || id.starts_with("sync:") {
@@ -165,7 +167,7 @@ pub(super) async fn resolve(reads: &Reads, caller: &Caller, id: &str) -> Result<
         .read_thread_history(&reads.board, caller, &thread)
         .await
         .map_err(lookup_error)?;
-    if !history.state.messages.contains_key(id) {
+    if history.state.message(id).is_none() {
         return Err(ReadError::MISSING);
     }
     Ok((thread, history))
@@ -216,7 +218,7 @@ pub(super) async fn create(
             }
             if let Some(anchor) = &input.after {
                 parse_ref(anchor)?;
-                if !history.state.messages.contains_key(anchor) {
+                if history.state.message(anchor).is_none() {
                     return Err(ReadError(
                         StatusCode::BAD_REQUEST,
                         "invalid_after",
@@ -267,11 +269,7 @@ pub(super) async fn create(
     if scope.is_some() && history.state.channel.as_deref() != Some(authorized_channel.as_str()) {
         return Err(ReadError::MISSING);
     }
-    let message = history
-        .state
-        .messages
-        .get(&receipt.message_id)
-        .ok_or(ReadError::MISSING)?;
+    let message = history.state.message(&receipt.message_id).ok_or(ReadError::MISSING)?;
     let mut blocks = None;
     load_block_reader(&reads, &mut blocks, [message]).await?;
     let mut view = message_view(&reads, &history, &receipt.thread_id, message, blocks.as_ref());
@@ -279,7 +277,7 @@ pub(super) async fn create(
     let mut response = crate::vercel_reads::wire::encode(crate::vercel_reads::wire::MessageResponse { message: view })?;
     settled.add_to(
         &mut response,
-        message.content.as_ref().map_or("", |content| &content.markdown),
+        message.content.as_option().map_or("", |content| &content.markdown),
     )?;
     Ok((StatusCode::CREATED, Json(response)))
 }
@@ -337,7 +335,7 @@ async fn change(
     let (thread, mut history) = resolve(reads, caller, id).await?;
     let mut mentions = None;
     for _ in 0..8 {
-        let message = history.state.messages.get(id).ok_or(ReadError::MISSING)?;
+        let message = history.state.message(id).ok_or(ReadError::MISSING)?;
         let channel = channel_of(&history.state)?;
         let limited = scope.map(|scope| scope.for_read(caller, &channel)).transpose()?;
         let writer = limited.as_ref().unwrap_or(caller);
@@ -374,7 +372,7 @@ async fn change(
             Some(content) => {
                 if message
                     .content
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|existing| !existing.blocks.is_empty())
                 {
                     return Err(ReadError(

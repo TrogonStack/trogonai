@@ -63,7 +63,7 @@ async fn dependencies_wake_a_review_and_claim_redelivery_does_not_consume_it() {
     let mut claim = ClaimNext {
         actor: "ada".into(),
         channel: "dev".into(),
-        labels: Labels::new(),
+        labels: Default::default(),
         lease_ms: 60_000,
         wait_ms: 0,
         idempotency_key: "work".into(),
@@ -90,7 +90,7 @@ async fn dependencies_wake_a_review_and_claim_redelivery_does_not_consume_it() {
     queue.tick(BOARD).await.unwrap();
     assert_eq!(queue.claim_next(BOARD, &claim).await.unwrap().unwrap().0, WORK);
     let original = queue.claim_next(BOARD, &claim).await.unwrap().unwrap().1;
-    assert_eq!(original.task.unwrap().status().as_str(), "claimed");
+    assert_eq!(original.task().unwrap().status().as_str(), "claimed");
     claim.idempotency_key = "review".into();
     assert_eq!(queue.claim_next(BOARD, &claim).await.unwrap().unwrap().0, REVIEW);
 }
@@ -144,7 +144,7 @@ async fn large_labels_and_long_channel_names_span_ready_pages_without_an_oversiz
     let mut req = ClaimNext {
         actor: "worker".into(),
         channel,
-        labels: Labels::new(),
+        labels: Default::default(),
         lease_ms: 60_000,
         wait_ms: 0,
         idempotency_key: "first".into(),
@@ -248,7 +248,7 @@ async fn forward_plan_references_resume_in_original_input_order_and_preflight_in
             .to_string()
             .contains("reserved idempotency key")
     );
-    let review_state = review_state.task.unwrap();
+    let review_state = review_state.task().unwrap();
     assert_eq!(review_state.assignee(), Some("reviewer"));
     assert!(review_state.needs().contains(&ids[1]));
     assert_eq!(
@@ -256,7 +256,7 @@ async fn forward_plan_references_resume_in_original_input_order_and_preflight_in
             .thread_state(BOARD, &ids[1])
             .await
             .unwrap()
-            .task
+            .task()
             .unwrap()
             .status()
             .as_str(),
@@ -346,9 +346,14 @@ async fn concurrent_dependency_commands_cannot_create_a_cycle() {
     let b = set_needs(REVIEW, WORK);
     let (first, second) = tokio::join!(store.thread(BOARD, &a), store.thread(BOARD, &b));
     assert_ne!(first.is_ok(), second.is_ok());
-    let work = store.thread_state(BOARD, WORK).await.unwrap().task.unwrap();
-    let review = store.thread_state(BOARD, REVIEW).await.unwrap().task.unwrap();
-    assert_ne!(work.needs().contains(REVIEW), review.needs().contains(WORK));
+    let work_state = store.thread_state(BOARD, WORK).await.unwrap();
+    let review_state = store.thread_state(BOARD, REVIEW).await.unwrap();
+    let work = work_state.task().unwrap();
+    let review = review_state.task().unwrap();
+    assert_ne!(
+        work.needs().iter().any(|need| need == REVIEW),
+        review.needs().iter().any(|need| need == WORK)
+    );
 }
 
 #[tokio::test]
@@ -385,10 +390,11 @@ async fn next_graph_writer_recovers_an_interrupted_accepted_intent() {
             .thread_state(BOARD, WORK)
             .await
             .unwrap()
-            .task
+            .task()
             .unwrap()
             .needs()
-            .contains(REVIEW)
+            .iter()
+            .any(|need| need == REVIEW)
     );
     let queue = TaskQueue::open(&store).await.unwrap();
     assert!(
@@ -452,12 +458,12 @@ async fn expired_lease_becomes_claimable_without_a_message_from_the_old_worker()
     let req = ClaimNext {
         actor: "new".into(),
         channel: "dev".into(),
-        labels: Labels::new(),
+        labels: Default::default(),
         lease_ms: 60_000,
         wait_ms: 0,
         idempotency_key: "new".into(),
     };
     let queue = TaskQueue::open(&store).await.unwrap();
     let (_, state) = queue.claim_next(BOARD, &req).await.unwrap().unwrap();
-    assert_eq!(state.task.unwrap().attempts(), 2);
+    assert_eq!(state.task().unwrap().attempts(), 2);
 }

@@ -3,7 +3,7 @@
 mod common;
 
 use board_domain::board::{BoardAction, BoardCommand};
-use board_domain::task::{TaskCommand, TaskStatus};
+use board_domain::task::{TaskCommand, TaskStatusCase};
 use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand};
 use board_runtime::Store;
 
@@ -73,7 +73,7 @@ async fn reply_ids_reject_cross_thread_races_and_failed_validation_does_not_rese
     assert_ne!(one.is_ok(), two.is_ok());
     let x = store.thread_state(BOARD, THREAD).await.unwrap();
     let y = store.thread_state(BOARD, SECOND).await.unwrap();
-    assert_ne!(x.messages.contains_key(MESSAGE), y.messages.contains_key(MESSAGE));
+    assert_ne!(x.message(MESSAGE).is_some(), y.message(MESSAGE).is_some());
     let invalid = reply(THREAD, RETRY, Some("missing-anchor".into()));
     assert!(store.thread(BOARD, &invalid).await.is_err());
     assert!(store.thread(BOARD, &reply(SECOND, RETRY, None)).await.is_ok());
@@ -110,7 +110,7 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
     );
     let posted = store.thread(BOARD, &task).await.unwrap();
     assert!(posted.stream_position > board.stream_position);
-    assert_eq!(posted.state.task.unwrap().status(), &TaskStatus::Ready);
+    assert!(posted.state.task().is_some_and(|task| task.status().is_ready()));
     drop(store);
     let store = Store::open(js.clone()).await.unwrap();
     assert_eq!(store.board_state(BOARD).await.unwrap().name(), Some("Coordination"));
@@ -150,10 +150,11 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
     assert_eq!(won.events.first().change.kind(), "task.claimed");
     assert!(won.stream_position > posted.stream_position);
     let replay = store.thread_state(BOARD, THREAD).await.unwrap();
-    let task = replay.task.unwrap();
-    let TaskStatus::Claimed { lease } = task.status() else {
+    let task = replay.task().unwrap();
+    let Some(TaskStatusCase::Claimed(claimed)) = task.status().case() else {
         panic!("winning lease must survive replay");
     };
+    let lease = claimed.lease.as_option().unwrap();
     assert_eq!(lease.holder, actor);
     assert_eq!(task.attempts(), 1);
     let release = command(
@@ -173,8 +174,12 @@ async fn commands_survive_reconnect_and_scope_concurrent_claims_to_one_thread() 
             .collect::<Vec<_>>(),
         ["task.released", "task.ready"]
     );
-    assert_eq!(
-        store.thread_state(BOARD, THREAD).await.unwrap().task.unwrap().status(),
-        &TaskStatus::Ready
+    assert!(
+        store
+            .thread_state(BOARD, THREAD)
+            .await
+            .unwrap()
+            .task()
+            .is_some_and(|task| task.status().is_ready())
     );
 }

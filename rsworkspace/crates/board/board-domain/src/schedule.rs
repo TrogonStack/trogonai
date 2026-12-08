@@ -149,6 +149,7 @@ pub enum ScheduleError {
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleState(pub Option<ScheduleView>);
+
 impl Evolve<ScheduleEvent> for ScheduleState {
     type Error = ScheduleError;
     fn evolve(mut self, event: &ScheduleEvent) -> Result<Self, ScheduleError> {

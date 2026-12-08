@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{AccessContext, ChannelPath},
     task::{TaskCommand, VercelTaskCommand, VercelTaskStart},
-    thread::{Labels, ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
+    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -30,7 +30,7 @@ pub use vercel_batch::{VercelBatch, VercelBatchReceipt, VercelBatchTask};
 pub struct ClaimNext {
     pub actor: String,
     pub channel: String,
-    pub labels: Labels,
+    pub labels: BTreeMap<String, String>,
     pub lease_ms: u64,
     pub wait_ms: u64,
     pub idempotency_key: String,
@@ -296,8 +296,7 @@ impl<'a> TaskQueue<'a> {
             if raw.sequence > expected {
                 let found = event.actor == intent.command.actor
                     && event
-                        .receipt
-                        .as_ref()
+                        .receipt()
                         .is_some_and(|r| Some(&r.key) == intent.command.idempotency_key.as_ref());
                 batch.push(event);
                 if found {
@@ -307,7 +306,7 @@ impl<'a> TaskQueue<'a> {
                         state,
                     }));
                 }
-                if batch.last().is_some_and(|e| e.receipt.is_some()) {
+                if batch.last().is_some_and(|e| e.receipt().is_some()) {
                     return Ok(None);
                 }
             }
@@ -367,18 +366,21 @@ impl<'a> TaskQueue<'a> {
                 .into_decoded()
                 .context("invalid claim event")?;
             state = state.evolve(&event)?;
-            if kind == "task.claimed"
+            if event.kind() == "task.claimed"
                 && event.actor == req.actor
-                && event.receipt.as_ref().is_some_and(|receipt| receipt.key == receipt_key)
+                && event.receipt().is_some_and(|receipt| receipt.key == receipt_key)
             {
                 let current = self.store.thread_state(board, thread).await?;
-                for (id, old) in &mut state.messages {
-                    if let Some(tombstone) = current.messages.get(id).filter(|m| m.is_deleted()) {
+                for entry in &mut state.messages {
+                    let Some(old) = entry.message.as_option_mut() else {
+                        continue;
+                    };
+                    if let Some(tombstone) = current.message(&entry.id).filter(|m| m.is_deleted()) {
                         old.clone_from(tombstone);
                     }
                 }
                 if state.root().is_some_and(|m| m.is_deleted()) {
-                    state.task = None;
+                    state.set_task(None);
                 }
                 return Ok(state);
             }
@@ -436,14 +438,13 @@ impl<'a> TaskQueue<'a> {
                 if receipt.won {
                     let state = self.claimed_state(board, &candidate.thread, req).await?;
                     if state
-                        .task
-                        .as_ref()
+                        .task()
                         .and_then(|task| task.lease_is_workload)
                         .is_some_and(|kind| kind != actor_is_workload)
                     {
                         return Err(crate::access::AccessError::Denied.into());
                     }
-                    if state.task.as_ref().is_some_and(|task| task.workload_only()) && !actor_is_workload {
+                    if state.task().is_some_and(|task| task.workload_only()) && !actor_is_workload {
                         return Err(crate::access::AccessError::Denied.into());
                     }
                     return Ok(Some((candidate.thread.clone(), state)));

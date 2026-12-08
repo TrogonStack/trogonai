@@ -1,164 +1,70 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Deref, DerefMut};
 
-use crate::board::{ChannelPath, ConnectorKey};
-use crate::conversation::ConversationAction;
-pub use crate::thread_error::ThreadError;
-mod connector_actor;
-mod connector_copy;
-mod connector_delivery;
-mod connector_delivery_state;
-mod connector_files;
-mod connector_target;
-pub use connector_copy::ConnectorCopy;
-pub use connector_delivery::{ConnectorDelivery, ConnectorDeliveryAction, ConnectorSyncCause, ConnectorTargetKind};
-pub use connector_delivery_state::ConnectorDeliveryState;
-pub use connector_files::ConnectorFiles;
-pub use connector_target::ConnectorTarget;
-mod connector_origin;
-pub use connector_actor::{ConnectorActor, ConnectorActorError, ConnectorActorInput, ConnectorActorKind};
-mod connector_link;
-pub use connector_link::{
-    ConnectorLink, ConnectorLinkError, ConnectorLinkFileInput, ConnectorLinkInput, ConnectorLinkSnapshotInput,
-};
-mod connector_import_metadata;
-pub use connector_import_metadata::ConnectorImportMetadata;
-mod conversation_validation;
+use crate::board::ChannelPath;
 pub use crate::constants::VERCEL_POST_KEY_PREFIX;
-pub use connector_origin::{ConnectorOrigin, ConnectorOriginError, ConnectorOriginInput};
+pub use crate::task::{
+    Task, TaskCommand, TaskError, TaskEvent, TaskExt, TaskStatus, VercelTaskCommand, VercelTaskStart, WorkCompletion,
+    WorkDisposition,
+};
+use crate::task::{TaskEventCase, TaskStatusCase};
+pub use crate::thread_error::ThreadError;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
-use thiserror::Error;
-use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Events, Evolve,
-    WritePrecondition,
+use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
+pub use trogonai_proto::board::threads::ThreadEventPayloadError as EventDecodeError;
+use trogonai_proto::board::threads::v1;
+pub use trogonai_proto::board::threads::v1::{
+    ActorProfile, Attachment, Block, ConnectorActor, ConnectorActorKind, ConnectorCopy, ConnectorDelivery,
+    ConnectorDeliveryState, ConnectorFiles, ConnectorImportMetadata, ConnectorKey, ConnectorLink, ConnectorOrigin,
+    ConnectorSyncCause, ConnectorTarget, ConnectorTargetKind, Content, Conversation, ConversationAction, Labels,
+    Message, Receipt, SlackImportMetadata, SlackImportOrigin, StringSet, ThreadChange, ThreadEvent,
+};
+pub use trogonai_proto::board::threads::{
+    ConnectorDeliveryActionCase, ConversationActionCase, ThreadChangeCase, state_v1,
 };
 
-use crate::task::{
-    Task, TaskCommand, TaskError, TaskEvent, VercelTaskCommand, VercelTaskStart, WorkCompletion, WorkDisposition,
-};
-
-pub type Labels = BTreeMap<String, String>;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Block {
-    pub schema: String,
-    pub data: Value,
+pub trait MessageFieldExt<T> {
+    fn as_ref(&self) -> Option<&T>;
+    fn is_some(&self) -> bool;
+    fn is_none(&self) -> bool;
+    fn or_else<F>(self, fallback: F) -> Option<T>
+    where
+        F: FnOnce() -> Option<T>;
+    fn map<U, F>(self, map: F) -> Option<U>
+    where
+        F: FnOnce(T) -> U;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attachment {
-    pub id: String,
-    pub name: String,
-    #[serde(rename = "type")]
-    pub content_type: String,
-    pub size: usize,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Content {
-    pub markdown: String,
-    #[serde(default)]
-    pub blocks: Vec<Block>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<Attachment>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SlackImportOrigin {
-    pub channel: String,
-    pub thread: String,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SlackImportMetadata {
-    pub key: String,
-    pub origin: SlackImportOrigin,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Message {
-    pub id: String,
-    pub author: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_sync: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slack_origin: Option<SlackImportMetadata>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sync_import: Option<ConnectorImportMetadata>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub mentioned_actors: BTreeMap<String, ConnectorActor>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub links: Vec<ConnectorLink>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply_to: Option<String>,
-    pub revision: u64,
-    pub content: Option<Content>,
-    pub labels: Labels,
-    pub mentions: BTreeSet<String>,
-}
-
-impl Message {
-    pub fn mentioned_profiles(&self) -> impl Iterator<Item = (&String, &ConnectorActor)> {
-        self.mentioned_actors.iter().chain(
-            self.sync_import
-                .iter()
-                .flat_map(|metadata| metadata.mentioned.iter())
-                .filter(|(actor, _)| !self.mentioned_actors.contains_key(*actor)),
-        )
+impl<T: Default, P: buffa::ProtoBox<T>> MessageFieldExt<T> for buffa::MessageField<T, P> {
+    fn as_ref(&self) -> Option<&T> {
+        self.as_option()
     }
 
-    pub fn connector_links(&self) -> &[ConnectorLink] {
-        if self.links.is_empty() {
-            self.sync_import.as_ref().map_or(&[], |metadata| &metadata.links)
-        } else {
-            &self.links
-        }
+    fn is_some(&self) -> bool {
+        self.is_set()
     }
 
-    pub fn is_deleted(&self) -> bool {
-        self.content.is_none()
+    fn is_none(&self) -> bool {
+        self.is_unset()
     }
 
-    fn replace_content(&mut self, content: &Content) {
-        self.mentions = mentioned_handles(&content.markdown);
-        let mut replacement = content.clone();
-        if let Some(current) = &mut self.content {
-            replacement.attachments = std::mem::take(&mut current.attachments);
-        }
-        self.content = Some(replacement);
+    fn or_else<F>(self, fallback: F) -> Option<T>
+    where
+        F: FnOnce() -> Option<T>,
+    {
+        self.into_option().or_else(fallback)
     }
 
-    fn advance_revision(&mut self) -> Result<(), ThreadError> {
-        self.revision = self.revision.checked_add(1).ok_or(ThreadError::RevisionOverflow)?;
-        Ok(())
+    fn map<U, F>(self, map: F) -> Option<U>
+    where
+        F: FnOnce(T) -> U,
+    {
+        self.into_option().map(map)
     }
 }
 
-pub fn mentioned_handles(markdown: &str) -> BTreeSet<String> {
-    markdown
-        .match_indices('@')
-        .filter_map(|(at, _)| {
-            let previous = markdown[..at].chars().next_back();
-            if previous.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '@' | '\\')) {
-                return None;
-            }
-            let rest = &markdown[at + 1..];
-            if let Some(bracketed) = rest.strip_prefix('[') {
-                let (id, _) = bracketed.split_once(']')?;
-                return (!id.is_empty() && !id.chars().any(char::is_whitespace)).then(|| id.to_owned());
-            }
-            let end = rest
-                .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'))
-                .unwrap_or(rest.len());
-            let handle = &rest[..end];
-            handle
-                .starts_with(|c: char| c.is_ascii_alphanumeric())
-                .then(|| handle.to_owned())
-        })
-        .collect()
-}
+static EMPTY_LABELS: Labels = Labels { entries: Vec::new() };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -178,7 +84,7 @@ pub struct LabelChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ThreadAction {
-    Collaborate(crate::conversation::ConversationAction),
+    Collaborate(ConversationAction),
     React {
         message: String,
         emoji: crate::emoji::Emoji,
@@ -352,27 +258,6 @@ impl ThreadAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ActorProfile {
-    pub name: String,
-    pub avatar: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workflow_repository: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workflow_repository_id: Option<String>,
-}
-
-impl ActorProfile {
-    pub fn with_workflow(details: Option<&Self>, repository: &str, repository_id: &str) -> Self {
-        Self {
-            name: details.map_or_else(|| repository.to_owned(), |details| details.name.clone()),
-            avatar: details.and_then(|details| details.avatar.clone()),
-            workflow_repository: Some(repository.to_owned()),
-            workflow_repository_id: Some(repository_id.to_owned()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadCommand {
     #[serde(default)]
     pub can_write_locked: bool,
@@ -390,7 +275,7 @@ impl ThreadCommand {
     pub fn is_vercel_post(&self) -> bool {
         self.idempotency_key
             .as_deref()
-            .is_some_and(|key| key.starts_with(VERCEL_POST_KEY_PREFIX))
+            .is_some_and(|key| key.starts_with(crate::constants::VERCEL_POST_KEY_PREFIX))
     }
 
     pub fn fingerprint(&self) -> Result<[u8; 32], ThreadError> {
@@ -441,88 +326,963 @@ impl ThreadCommand {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThreadChange {
-    ConnectorDelivery(ConnectorDelivery),
-    Collaboration(crate::conversation::ConversationAction),
-    Posted,
-    Edited,
-    Linked,
-    Deleted,
-    LabelsChanged,
-    TaskCreated,
-    TaskAttached,
-    Task(TaskEvent),
+pub trait MessageExt {
+    fn mentioned_profiles(&self) -> Vec<(&String, &ConnectorActor)>;
+    fn connector_links(&self) -> &[ConnectorLink];
+    fn is_deleted(&self) -> bool;
+    fn replace_content(&mut self, content: &Content);
+    fn advance_revision(&mut self) -> Result<(), ThreadError>;
 }
 
-impl ThreadChange {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::ConnectorDelivery(delivery) => delivery.kind(),
-            Self::Collaboration(action) => action.kind(),
-            Self::Posted => "message.posted",
-            Self::Edited => "message.edited",
-            Self::Linked => "message.linked",
-            Self::Deleted => "message.deleted",
-            Self::LabelsChanged => "labels.changed",
-            Self::TaskCreated => "task.created",
-            Self::TaskAttached => "task.attached",
-            Self::Task(event) => event.kind(),
+impl MessageExt for Message {
+    fn mentioned_profiles(&self) -> Vec<(&String, &ConnectorActor)> {
+        let mut actors: Vec<_> = self
+            .mentioned_actors
+            .as_option()
+            .map_or(&[][..], |mentioned| &mentioned.entries)
+            .iter()
+            .filter_map(|entry| entry.actor.as_option().map(|actor| (&entry.handle, actor)))
+            .collect();
+        if let Some(metadata) = self.sync_import.as_option()
+            && let Some(mentioned) = metadata.mentioned.as_option()
+        {
+            actors.extend(mentioned.iter().filter(|(actor, _)| {
+                !self
+                    .mentioned_actors
+                    .as_option()
+                    .is_some_and(|saved| saved.contains_key(actor))
+            }));
+        }
+        actors
+    }
+
+    fn connector_links(&self) -> &[ConnectorLink] {
+        if self.links.is_empty() {
+            self.sync_import.as_option().map_or(&[], |metadata| &metadata.links)
+        } else {
+            &self.links
+        }
+    }
+
+    fn is_deleted(&self) -> bool {
+        !self.content.is_set()
+    }
+
+    fn replace_content(&mut self, content: &Content) {
+        self.mentions = string_set(mentioned_handles(&content.markdown)).into();
+        let mut replacement = content.clone();
+        if let Some(current) = self.content.as_option_mut() {
+            replacement.attachments = std::mem::take(&mut current.attachments);
+        }
+        self.content = replacement.into();
+    }
+
+    fn advance_revision(&mut self) -> Result<(), ThreadError> {
+        self.revision = self.revision.checked_add(1).ok_or(ThreadError::RevisionOverflow)?;
+        Ok(())
+    }
+}
+
+pub fn mentioned_handles(markdown: &str) -> BTreeSet<String> {
+    markdown
+        .match_indices('@')
+        .filter_map(|(at, _)| {
+            let previous = markdown[..at].chars().next_back();
+            if previous.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '@' | '\\')) {
+                return None;
+            }
+            let rest = &markdown[at + 1..];
+            if let Some(bracketed) = rest.strip_prefix('[') {
+                let (id, _) = bracketed.split_once(']')?;
+                return (!id.is_empty() && !id.chars().any(char::is_whitespace)).then(|| id.to_owned());
+            }
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'))
+                .unwrap_or(rest.len());
+            let handle = &rest[..end];
+            handle
+                .starts_with(|c: char| c.is_ascii_alphanumeric())
+                .then(|| handle.to_owned())
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct ThreadState(pub state_v1::ThreadStateSnapshot);
+
+impl Deref for ThreadState {
+    type Target = state_v1::ThreadStateSnapshot;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ThreadState {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<state_v1::ThreadStateSnapshot> for ThreadState {
+    fn from(value: state_v1::ThreadStateSnapshot) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ThreadState> for state_v1::ThreadStateSnapshot {
+    fn from(value: ThreadState) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<state_v1::ThreadStateSnapshot> for ThreadState {
+    fn as_ref(&self) -> &state_v1::ThreadStateSnapshot {
+        &self.0
+    }
+}
+
+fn labels_from_map(labels: BTreeMap<String, String>) -> Labels {
+    Labels {
+        entries: labels
+            .into_iter()
+            .map(|(key, value)| v1::Label { key, value })
+            .collect(),
+    }
+}
+
+fn labels_to_map(labels: &Labels) -> BTreeMap<String, String> {
+    labels
+        .entries
+        .iter()
+        .map(|entry| (entry.key.clone(), entry.value.clone()))
+        .collect()
+}
+
+fn string_set(values: BTreeSet<String>) -> StringSet {
+    StringSet {
+        values: values.into_iter().collect(),
+    }
+}
+
+fn labels(message: &Message) -> &Labels {
+    message.labels.as_option().unwrap_or(&EMPTY_LABELS)
+}
+
+fn labels_mut(message: &mut Message) -> &mut Labels {
+    if !message.labels.is_set() {
+        message.labels = Labels::new().into();
+    }
+    unwrap_initialized(message.labels.as_option_mut())
+}
+
+fn unwrap_initialized<T>(value: Option<T>) -> T {
+    match value {
+        Some(value) => value,
+        None => unreachable!("value initialized"),
+    }
+}
+
+fn mentions_mut(message: &mut Message) -> &mut StringSet {
+    if !message.mentions.is_set() {
+        message.mentions = StringSet::new().into();
+    }
+    unwrap_initialized(message.mentions.as_option_mut())
+}
+
+fn sync_import_mut(message: &mut Message) -> Option<&mut ConnectorImportMetadata> {
+    message.sync_import.as_option_mut()
+}
+
+pub trait ConnectorActorExt {
+    fn handle(&self) -> &str;
+    fn profile(&self) -> &ActorProfile;
+    fn kind(&self) -> ConnectorActorKind;
+}
+
+impl ConnectorActorExt for ConnectorActor {
+    fn handle(&self) -> &str {
+        &self.handle
+    }
+
+    fn profile(&self) -> &ActorProfile {
+        self.profile.as_option().unwrap_or(&DEFAULT_PROFILE)
+    }
+
+    fn kind(&self) -> ConnectorActorKind {
+        self.kind.as_known().unwrap_or_default()
+    }
+}
+
+static DEFAULT_PROFILE: ActorProfile = ActorProfile {
+    name: String::new(),
+    avatar: None,
+    workflow_repository: None,
+    workflow_repository_id: None,
+};
+
+pub trait ConnectorOriginExt {
+    fn channel(&self) -> Option<&str>;
+    fn thread(&self) -> &str;
+    fn subthread(&self) -> Option<&str>;
+    fn message(&self) -> &str;
+}
+
+impl ConnectorOriginExt for ConnectorOrigin {
+    fn channel(&self) -> Option<&str> {
+        self.channel.as_deref()
+    }
+
+    fn thread(&self) -> &str {
+        &self.thread
+    }
+
+    fn subthread(&self) -> Option<&str> {
+        self.subthread.as_deref()
+    }
+
+    fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+pub trait ConnectorTargetExt {
+    fn as_str(&self) -> &str;
+    fn key(&self) -> &str;
+}
+
+impl ConnectorTargetExt for ConnectorTarget {
+    fn as_str(&self) -> &str {
+        &self.value
+    }
+
+    fn key(&self) -> &str {
+        self.value.split_once(':').map_or("", |(key, _)| key)
+    }
+}
+
+pub trait ConnectorCopyExt {
+    fn thread(&self) -> &ConnectorTarget;
+    fn message(&self) -> &str;
+}
+
+impl ConnectorCopyExt for ConnectorCopy {
+    fn thread(&self) -> &ConnectorTarget {
+        self.thread.as_option().unwrap_or(&DEFAULT_TARGET)
+    }
+
+    fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+static DEFAULT_TARGET: ConnectorTarget = ConnectorTarget { value: String::new() };
+
+pub trait ConnectorFilesExt {
+    fn is_unspecified(&self) -> bool;
+    fn as_wire(&self) -> Option<Option<Vec<String>>>;
+}
+
+impl ConnectorFilesExt for ConnectorFiles {
+    fn is_unspecified(&self) -> bool {
+        self.status.as_known() == Some(v1::connector_files::Status::Unspecified)
+    }
+
+    fn as_wire(&self) -> Option<Option<Vec<String>>> {
+        match self.status.as_known() {
+            Some(v1::connector_files::Status::Unspecified) | None => None,
+            Some(v1::connector_files::Status::Refused) => Some(None),
+            Some(v1::connector_files::Status::Sent) => Some(Some(self.ids.clone())),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Receipt {
-    pub key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    actor_is_workload: Option<bool>,
-    fingerprint: [u8; 32],
-    pub message_id: String,
-    pub revision: u64,
+pub trait ConnectorDeliveryExt {
+    fn owner(&self) -> &trogonai_proto::board::v1::PrincipalId;
+    fn target(&self) -> &ConnectorTarget;
+    fn action(&self) -> Option<&ConnectorDeliveryActionCase>;
+    fn key(&self) -> &str;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadEvent {
-    pub thread_id: String,
-    pub channel: String,
-    pub actor: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor_is_workload: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor_profile: Option<ActorProfile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sync_from: Option<ConnectorKey>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connector_actor: Option<ConnectorActor>,
-    pub change: ThreadChange,
-    pub message: Message,
-    pub root_labels: Labels,
-    pub task: Option<Task>,
-    pub receipt: Option<Receipt>,
-}
+impl ConnectorDeliveryExt for ConnectorDelivery {
+    fn owner(&self) -> &trogonai_proto::board::v1::PrincipalId {
+        self.owner.as_option().unwrap_or(&DEFAULT_PRINCIPAL)
+    }
 
-impl ThreadEvent {
-    pub fn effective_labels(&self) -> Labels {
-        let mut labels = self.message.labels.clone();
-        labels.extend(self.root_labels.clone());
-        labels
+    fn target(&self) -> &ConnectorTarget {
+        self.target.as_option().unwrap_or(&DEFAULT_TARGET)
+    }
+
+    fn action(&self) -> Option<&ConnectorDeliveryActionCase> {
+        self.action.as_ref()
+    }
+
+    fn key(&self) -> &str {
+        self.target().key()
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadState {
-    #[serde(default, skip_serializing_if = "ConnectorDeliveryState::is_empty")]
-    pub connector_delivery: ConnectorDeliveryState,
-    #[serde(default)]
-    pub conversation: crate::conversation::Conversation,
-    pub thread_id: Option<String>,
-    pub channel: Option<String>,
-    pub messages: BTreeMap<String, Message>,
-    pub message_order: Vec<String>,
-    pub task: Option<Task>,
-    receipts: BTreeMap<String, BTreeMap<String, Receipt>>,
+static DEFAULT_PRINCIPAL: trogonai_proto::board::v1::PrincipalId =
+    trogonai_proto::board::v1::PrincipalId { value: String::new() };
+
+pub trait ConnectorDeliveryStateExt {
+    fn is_empty(&self) -> bool;
+    fn targets(&self, owner: &trogonai_proto::board::v1::PrincipalId) -> BTreeMap<String, ConnectorTargetKind>;
+    fn external(&self, owner: &trogonai_proto::board::v1::PrincipalId) -> BTreeMap<String, ConnectorTarget>;
+    fn copies(
+        &self,
+        owner: &trogonai_proto::board::v1::PrincipalId,
+        message: &str,
+    ) -> BTreeMap<String, (ConnectorCopy, ConnectorFiles)>;
+    fn files(
+        &self,
+        owner: &trogonai_proto::board::v1::PrincipalId,
+        message: &str,
+        target: &ConnectorTarget,
+    ) -> Option<&ConnectorFiles>;
+    fn failures(&self, owner: &trogonai_proto::board::v1::PrincipalId, message: &str) -> BTreeMap<String, String>;
+    fn apply(&mut self, message: &str, delivery: &ConnectorDelivery) -> Result<bool, ThreadError>;
+}
+
+impl ConnectorDeliveryStateExt for ConnectorDeliveryState {
+    fn is_empty(&self) -> bool {
+        self.owners.is_empty()
+    }
+
+    fn targets(&self, owner: &trogonai_proto::board::v1::PrincipalId) -> BTreeMap<String, ConnectorTargetKind> {
+        self.owners
+            .iter()
+            .find(|saved| saved.owner.as_option() == Some(owner))
+            .map(|state| {
+                state
+                    .targets
+                    .iter()
+                    .filter_map(|entry| {
+                        Some((
+                            entry.target.as_option()?.value.clone(),
+                            entry.state.as_option()?.kind.as_known().unwrap_or_default(),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn external(&self, owner: &trogonai_proto::board::v1::PrincipalId) -> BTreeMap<String, ConnectorTarget> {
+        let Some(state) = self.owners.iter().find(|saved| saved.owner.as_option() == Some(owner)) else {
+            return BTreeMap::new();
+        };
+        let mut targets: BTreeMap<_, _> = state
+            .targets
+            .iter()
+            .filter(|entry| {
+                entry
+                    .state
+                    .as_option()
+                    .is_some_and(|state| state.kind.as_known() == Some(ConnectorTargetKind::Thread))
+            })
+            .filter_map(|entry| {
+                let target = entry.target.as_option()?.clone();
+                Some((target.value.clone(), target))
+            })
+            .collect();
+        targets.extend(state.external.iter().filter_map(|entry| {
+            Some((
+                entry.target.as_option()?.value.clone(),
+                entry.external.as_option()?.clone(),
+            ))
+        }));
+        targets
+    }
+
+    fn copies(
+        &self,
+        owner: &trogonai_proto::board::v1::PrincipalId,
+        message: &str,
+    ) -> BTreeMap<String, (ConnectorCopy, ConnectorFiles)> {
+        self.owners
+            .iter()
+            .find(|saved| saved.owner.as_option() == Some(owner))
+            .and_then(|state| state.messages.iter().find(|saved| saved.message_id == message))
+            .map(|state| {
+                state
+                    .copies
+                    .iter()
+                    .filter_map(|entry| {
+                        let copy = entry.state.as_option()?.external.as_option()?.clone();
+                        let files = entry.state.as_option()?.files.as_option()?.clone();
+                        Some((entry.target.as_option()?.value.clone(), (copy, files)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn files(
+        &self,
+        owner: &trogonai_proto::board::v1::PrincipalId,
+        message: &str,
+        target: &ConnectorTarget,
+    ) -> Option<&ConnectorFiles> {
+        self.owners
+            .iter()
+            .find(|saved| saved.owner.as_option() == Some(owner))?
+            .messages
+            .iter()
+            .find(|saved| saved.message_id == message)?
+            .copies
+            .iter()
+            .find(|entry| entry.target.as_option() == Some(target))?
+            .state
+            .as_option()?
+            .files
+            .as_option()
+    }
+
+    fn failures(&self, owner: &trogonai_proto::board::v1::PrincipalId, message: &str) -> BTreeMap<String, String> {
+        self.owners
+            .iter()
+            .find(|saved| saved.owner.as_option() == Some(owner))
+            .and_then(|state| state.messages.iter().find(|saved| saved.message_id == message))
+            .map(|state| {
+                state
+                    .copies
+                    .iter()
+                    .filter_map(|entry| {
+                        Some((
+                            entry.target.as_option()?.value.clone(),
+                            entry.state.as_option()?.error.clone()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn apply(&mut self, message: &str, delivery: &ConnectorDelivery) -> Result<bool, ThreadError> {
+        let owner = delivery.owner();
+        let state = if let Some(index) = self
+            .owners
+            .iter()
+            .position(|saved| saved.owner.as_option() == Some(owner))
+        {
+            &mut self.owners[index]
+        } else {
+            self.owners.push(v1::ConnectorOwnerDeliveryState {
+                owner: owner.clone().into(),
+                targets: Vec::new(),
+                external: Vec::new(),
+                messages: Vec::new(),
+            });
+            unwrap_initialized(self.owners.last_mut())
+        };
+        let target = delivery.target();
+        if let Some(ConnectorDeliveryActionCase::Thread(thread)) = delivery.action() {
+            if state
+                .targets
+                .iter()
+                .any(|entry| entry.target.as_option() == Some(target))
+            {
+                return Ok(false);
+            }
+            state.targets.push(v1::ConnectorTargetStateEntry {
+                target: target.clone().into(),
+                state: v1::ConnectorTargetState {
+                    kind: thread.target_kind,
+                    cause: thread.cause,
+                }
+                .into(),
+            });
+            state.targets.sort_by(|left, right| {
+                left.target
+                    .as_option()
+                    .map(|target| target.value.as_str())
+                    .cmp(&right.target.as_option().map(|target| target.value.as_str()))
+            });
+            return Ok(true);
+        }
+        let message_state = if let Some(index) = state.messages.iter().position(|saved| saved.message_id == message) {
+            &mut state.messages[index]
+        } else {
+            state.messages.push(v1::ConnectorMessageCopies {
+                message_id: message.to_owned(),
+                copies: Vec::new(),
+            });
+            unwrap_initialized(state.messages.last_mut())
+        };
+        let copy = if let Some(index) = message_state
+            .copies
+            .iter()
+            .position(|entry| entry.target.as_option() == Some(target))
+        {
+            &mut message_state.copies[index]
+        } else {
+            message_state.copies.push(v1::ConnectorCopyStateEntry {
+                target: target.clone().into(),
+                state: v1::ConnectorCopyState {
+                    message_receipt: Default::default(),
+                    file_receipt: Default::default(),
+                    failed_receipt: None,
+                    external: Default::default(),
+                    files: v1::ConnectorFiles {
+                        status: v1::connector_files::Status::Unspecified.into(),
+                        ids: Vec::new(),
+                    }
+                    .into(),
+                    error: None,
+                }
+                .into(),
+            });
+            unwrap_initialized(message_state.copies.last_mut())
+        };
+        let Some(saved) = copy.state.as_option_mut() else {
+            return Err(ThreadError::Invalid("connector delivery"));
+        };
+        match delivery.action() {
+            Some(ConnectorDeliveryActionCase::Message(delivered)) => {
+                let Some(external) = delivered.external.as_option() else {
+                    return Err(ThreadError::Invalid("connector delivery"));
+                };
+                let files = delivered.files.as_option().cloned().unwrap_or_default();
+                if let Some(receipt) = saved.message_receipt.as_option() {
+                    if receipt.external.as_option() != Some(external) {
+                        return Err(ThreadError::KeyConflict);
+                    }
+                    return Ok(false);
+                }
+                if state
+                    .external
+                    .iter()
+                    .find(|entry| entry.target.as_option() == Some(target))
+                    .and_then(|entry| entry.external.as_option())
+                    .is_some_and(|saved| saved != external.thread.as_option().unwrap_or(&DEFAULT_TARGET))
+                {
+                    return Err(ThreadError::KeyConflict);
+                }
+                if let Some(entry) = state
+                    .external
+                    .iter_mut()
+                    .find(|entry| entry.target.as_option() == Some(target))
+                {
+                    entry.external = external.thread.clone();
+                } else {
+                    state.external.push(v1::ConnectorExternalEntry {
+                        target: target.clone().into(),
+                        external: external.thread.clone(),
+                    });
+                }
+                saved.message_receipt = v1::ConnectorMessageReceipt {
+                    external: external.clone().into(),
+                    files: files.clone().into(),
+                }
+                .into();
+                saved.external = external.clone().into();
+                if !files.is_unspecified() {
+                    saved.files = files.into();
+                }
+                saved.error = None;
+            }
+            Some(ConnectorDeliveryActionCase::Files(delivered)) => {
+                if saved.file_receipt.is_set() {
+                    return Ok(false);
+                }
+                let files = delivered.files.as_option().cloned().unwrap_or_default();
+                saved.file_receipt = files.clone().into();
+                saved.files = files.into();
+            }
+            Some(ConnectorDeliveryActionCase::Failed(failed)) => {
+                if saved.failed_receipt.is_some() {
+                    return Ok(false);
+                }
+                saved.failed_receipt = Some(failed.error.clone());
+                saved.error = Some(failed.error.clone());
+            }
+            Some(ConnectorDeliveryActionCase::Thread(_)) | None => {
+                return Err(ThreadError::Invalid("connector delivery"));
+            }
+        }
+        Ok(true)
+    }
+}
+
+pub trait ConversationActionExt {
+    fn message<'a>(&'a self, root: &'a str) -> &'a str;
+    fn needs_management(&self) -> bool;
+}
+
+impl ConversationActionExt for ConversationAction {
+    fn message<'a>(&'a self, root: &'a str) -> &'a str {
+        match self.action.as_ref() {
+            Some(ConversationActionCase::Lock(_) | ConversationActionCase::Unlock(_)) | None => root,
+            Some(ConversationActionCase::Pin(pin)) => &pin.message,
+            Some(ConversationActionCase::Unpin(unpin)) => &unpin.message,
+            Some(ConversationActionCase::AddReaction(reaction)) => &reaction.message,
+            Some(ConversationActionCase::RemoveReaction(reaction)) => &reaction.message,
+        }
+    }
+
+    fn needs_management(&self) -> bool {
+        matches!(
+            self.action.as_ref(),
+            Some(
+                ConversationActionCase::Lock(_)
+                    | ConversationActionCase::Unlock(_)
+                    | ConversationActionCase::Pin(_)
+                    | ConversationActionCase::Unpin(_)
+            )
+        )
+    }
+}
+
+pub trait ConversationExt {
+    fn check_reaction(&self, message: &str, content: &str, actor: &str, remove: bool) -> Result<(), ThreadError>;
+    fn apply(&mut self, action: &ConversationAction, actor: &str);
+    fn forget(&mut self, message: &str);
+}
+
+impl ConversationExt for Conversation {
+    fn check_reaction(&self, message: &str, content: &str, actor: &str, remove: bool) -> Result<(), ThreadError> {
+        let reacted = self
+            .reactions
+            .iter()
+            .find(|saved| saved.message_id == message)
+            .and_then(|saved| saved.reactions.iter().find(|entry| entry.content == content))
+            .and_then(|entry| entry.actors.as_option())
+            .is_some_and(|actors| actors.contains(actor));
+        if reacted != remove {
+            return Err(ThreadError::NoChange);
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, action: &ConversationAction, actor: &str) {
+        match action.action.as_ref() {
+            Some(ConversationActionCase::Lock(lock)) => {
+                self.locked = true;
+                self.lock_reason.clone_from(&lock.reason);
+            }
+            Some(ConversationActionCase::Unlock(_)) => {
+                self.locked = false;
+                self.lock_reason = None;
+            }
+            Some(ConversationActionCase::Pin(pin)) => self.pinned.push(pin.message.clone()),
+            Some(ConversationActionCase::Unpin(unpin)) => self.pinned.retain(|id| id != &unpin.message),
+            Some(ConversationActionCase::AddReaction(reaction)) => {
+                let message = reaction_message(self, &reaction.message);
+                let entry = reaction_entry(message, &reaction.content);
+                let actors = reaction_actors(entry);
+                actors.insert(actor.into());
+            }
+            Some(ConversationActionCase::RemoveReaction(reaction)) => {
+                if let Some(message) = self
+                    .reactions
+                    .iter_mut()
+                    .find(|saved| saved.message_id == reaction.message)
+                    && let Some(index) = message
+                        .reactions
+                        .iter()
+                        .position(|entry| entry.content == reaction.content)
+                {
+                    let remove_content = {
+                        let actors = reaction_actors(&mut message.reactions[index]);
+                        actors.remove(actor);
+                        actors.is_empty()
+                    };
+                    if remove_content {
+                        message.reactions.remove(index);
+                    }
+                }
+                self.reactions.retain(|message| !message.reactions.is_empty());
+            }
+            None => {}
+        }
+    }
+
+    fn forget(&mut self, message: &str) {
+        self.pinned.retain(|id| id != message);
+        self.reactions.retain(|saved| saved.message_id != message);
+    }
+}
+
+fn reaction_message<'a>(conversation: &'a mut Conversation, message: &str) -> &'a mut v1::MessageReactions {
+    if let Some(index) = conversation
+        .reactions
+        .iter()
+        .position(|saved| saved.message_id == message)
+    {
+        return &mut conversation.reactions[index];
+    }
+    conversation.reactions.push(v1::MessageReactions {
+        message_id: message.to_owned(),
+        reactions: Vec::new(),
+    });
+    unwrap_initialized(conversation.reactions.last_mut())
+}
+
+fn reaction_entry<'a>(message: &'a mut v1::MessageReactions, content: &str) -> &'a mut v1::ReactionEntry {
+    if let Some(index) = message.reactions.iter().position(|entry| entry.content == content) {
+        return &mut message.reactions[index];
+    }
+    message.reactions.push(v1::ReactionEntry {
+        content: content.to_owned(),
+        actors: StringSet::new().into(),
+    });
+    unwrap_initialized(message.reactions.last_mut())
+}
+
+fn reaction_actors(entry: &mut v1::ReactionEntry) -> &mut StringSet {
+    if !entry.actors.is_set() {
+        entry.actors = StringSet::new().into();
+    }
+    unwrap_initialized(entry.actors.as_option_mut())
+}
+
+impl ThreadState {
+    pub fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.messages.iter().filter_map(|entry| entry.message.as_option())
+    }
+
+    pub fn message(&self, id: &str) -> Option<&Message> {
+        self.messages
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.message.as_option())
+    }
+
+    fn message_index(&self, id: &str) -> Option<usize> {
+        self.messages.iter().position(|entry| entry.id == id)
+    }
+
+    fn insert_message(&mut self, id: String, message: Message) {
+        if let Some(index) = self.message_index(&id) {
+            self.messages[index].message = message.into();
+        } else {
+            self.messages.push(state_v1::MessageEntry {
+                id,
+                message: message.into(),
+            });
+        }
+    }
+
+    pub fn receipt(&self, actor: &str, key: &str) -> Option<&Receipt> {
+        self.receipts
+            .iter()
+            .find(|saved| saved.actor == actor)?
+            .entries
+            .iter()
+            .find(|entry| entry.key == key)?
+            .receipt
+            .as_option()
+    }
+
+    fn insert_receipt(&mut self, actor: String, key: String, receipt: Receipt) {
+        let receipts = if let Some(index) = self.receipts.iter().position(|saved| saved.actor == actor) {
+            &mut self.receipts[index]
+        } else {
+            self.receipts.push(state_v1::ActorReceipts {
+                actor,
+                entries: Vec::new(),
+            });
+            unwrap_initialized(self.receipts.last_mut())
+        };
+        if let Some(entry) = receipts.entries.iter_mut().find(|entry| entry.key == key) {
+            entry.receipt = receipt.into();
+        } else {
+            receipts.entries.push(state_v1::ReceiptEntry {
+                key,
+                receipt: receipt.into(),
+            });
+        }
+        receipts.entries.sort_by(|left, right| left.key.cmp(&right.key));
+    }
+
+    pub fn connector_delivery(&self) -> &ConnectorDeliveryState {
+        self.connector_delivery.as_option().unwrap_or(&EMPTY_DELIVERY)
+    }
+
+    fn connector_delivery_mut(&mut self) -> &mut ConnectorDeliveryState {
+        if !self.connector_delivery.is_set() {
+            self.connector_delivery = ConnectorDeliveryState::default().into();
+        }
+        unwrap_initialized(self.connector_delivery.as_option_mut())
+    }
+
+    pub fn conversation(&self) -> &Conversation {
+        self.conversation.as_option().unwrap_or(&EMPTY_CONVERSATION)
+    }
+
+    fn conversation_mut(&mut self) -> &mut Conversation {
+        if !self.conversation.is_set() {
+            self.conversation = Conversation::default().into();
+        }
+        unwrap_initialized(self.conversation.as_option_mut())
+    }
+
+    pub fn task(&self) -> Option<&Task> {
+        self.task.as_option()
+    }
+
+    pub fn task_mut(&mut self) -> Option<&mut Task> {
+        self.task.as_option_mut()
+    }
+
+    pub fn set_task(&mut self, task: Option<Task>) {
+        self.task = task.into();
+    }
+
+    pub fn receipt_message_id(&self, actor: &str, key: &str) -> Option<&str> {
+        self.receipt(actor, key).map(|receipt| receipt.message_id.as_str())
+    }
+
+    pub fn root(&self) -> Option<&Message> {
+        self.thread_id.as_deref().and_then(|id| self.message(id))
+    }
+
+    pub fn visible_event(&self, event: &ThreadEvent) -> Result<ThreadEvent, ThreadError> {
+        if self.thread_id.as_deref() != Some(event.thread_id.as_str()) {
+            return Err(ThreadError::Invalid("event thread"));
+        }
+        let mut visible = event.clone();
+        visible.receipt = Default::default();
+        if let Some(task) = visible.task.as_option_mut() {
+            task.redact_claim_token_hash();
+        }
+        let event_message = event.message.as_option().ok_or(ThreadError::NoMessage)?;
+        let latest = self.message(&event_message.id).ok_or(ThreadError::NoMessage)?;
+        if latest.is_deleted() {
+            visible.message = latest.clone().into();
+            visible.task = Default::default();
+            // Task transitions may carry an assignment, dependency, or failure reason.
+            if matches!(
+                visible.change.as_option().and_then(|change| change.change.as_ref()),
+                Some(ThreadChangeCase::Task(_) | ThreadChangeCase::Collaboration(_))
+            ) {
+                visible.change = deleted_change().into();
+            }
+        }
+        if self.root().is_some_and(MessageExt::is_deleted)
+            && let Some(root_labels) = visible.root_labels.as_option_mut()
+        {
+            root_labels.clear();
+        }
+        Ok(visible)
+    }
+
+    fn writable(&self, id: &str, expected: Option<u64>) -> Result<Message, ThreadError> {
+        let message = self.message(id).ok_or(ThreadError::NoMessage)?;
+        if message.is_deleted() {
+            return Err(ThreadError::Deleted);
+        }
+        if expected.is_some_and(|rev| rev != message.revision) {
+            return Err(ThreadError::RevisionConflict);
+        }
+        let mut next = message.clone();
+        next.advance_revision()?;
+        Ok(next)
+    }
+
+    fn prior_receipt(&self, cmd: &ThreadCommand, fingerprint: [u8; 32]) -> Result<(), ThreadError> {
+        let Some(key) = &cmd.idempotency_key else {
+            return Ok(());
+        };
+        if key.trim().is_empty() {
+            return Err(ThreadError::Invalid("idempotency key"));
+        }
+        if let Some(receipt) = self.receipt(&cmd.actor, key) {
+            if receipt.fingerprint.as_slice() != fingerprint
+                || receipt
+                    .actor_is_workload
+                    .is_some_and(|kind| kind != cmd.actor_is_workload)
+            {
+                return Err(ThreadError::KeyConflict);
+            }
+            return Err(ThreadError::AlreadyApplied {
+                message_id: receipt.message_id.clone(),
+                revision: receipt.revision,
+            });
+        }
+        Ok(())
+    }
+}
+
+static EMPTY_DELIVERY: ConnectorDeliveryState = ConnectorDeliveryState { owners: Vec::new() };
+static EMPTY_CONVERSATION: Conversation = Conversation {
+    locked: false,
+    lock_reason: None,
+    pinned: Vec::new(),
+    reactions: Vec::new(),
+};
+
+fn thread_change(change: ThreadChangeCase) -> ThreadChange {
+    ThreadChange { change: Some(change) }
+}
+
+fn posted_change() -> ThreadChange {
+    thread_change(ThreadChangeCase::Posted(Box::default()))
+}
+
+fn edited_change() -> ThreadChange {
+    thread_change(ThreadChangeCase::Edited(Box::default()))
+}
+
+fn linked_change() -> ThreadChange {
+    thread_change(ThreadChangeCase::Linked(Box::default()))
+}
+
+fn deleted_change() -> ThreadChange {
+    thread_change(ThreadChangeCase::Deleted(Box::default()))
+}
+
+fn labels_changed_change() -> ThreadChange {
+    thread_change(ThreadChangeCase::LabelsChanged(Box::default()))
+}
+
+fn task_created_change() -> ThreadChange {
+    thread_change(ThreadChangeCase::TaskCreated(Box::default()))
+}
+
+fn task_attached_change() -> ThreadChange {
+    thread_change(ThreadChangeCase::TaskAttached(Box::default()))
+}
+
+fn collaboration_change(action: ConversationAction) -> ThreadChange {
+    thread_change(ThreadChangeCase::Collaboration(Box::new(v1::CollaborationChange {
+        action: action.into(),
+    })))
+}
+
+fn connector_delivery_change(delivery: ConnectorDelivery) -> ThreadChange {
+    thread_change(ThreadChangeCase::ConnectorDelivery(Box::new(
+        v1::ConnectorDeliveryChange {
+            delivery: delivery.into(),
+        },
+    )))
+}
+
+fn task_change(event: TaskEvent) -> ThreadChange {
+    thread_change(ThreadChangeCase::Task(Box::new(v1::TaskChange { event: event.into() })))
+}
+
+fn new_message(id: &str, actor: &str, content: &Content, labels: &Labels) -> Result<Message, ThreadError> {
+    validate_content(content)?;
+    for key in labels.keys() {
+        validate_label(key)?;
+    }
+    Ok(Message {
+        id: id.into(),
+        author: actor.into(),
+        no_sync: None,
+        slack_origin: Default::default(),
+        sync_import: Default::default(),
+        mentioned_actors: Default::default(),
+        links: Vec::new(),
+        reply_to: None,
+        revision: 1,
+        content: content.clone().into(),
+        labels: labels.clone().into(),
+        mentions: string_set(mentioned_handles(&content.markdown)).into(),
+    })
 }
 
 fn validate_label(key: &str) -> Result<(), ThreadError> {
@@ -544,99 +1304,94 @@ fn validate_content(content: &Content) -> Result<(), ThreadError> {
     Ok(())
 }
 
-fn new_message(id: &str, actor: &str, content: &Content, labels: &Labels) -> Result<Message, ThreadError> {
-    validate_content(content)?;
-    for key in labels.keys() {
-        validate_label(key)?;
+fn task_status_as_str(task: &Task) -> &'static str {
+    match task.status().state.as_ref() {
+        Some(TaskStatusCase::Created(_)) => "created",
+        Some(TaskStatusCase::Ready(_)) => "ready",
+        Some(TaskStatusCase::Claimed(_)) => "claimed",
+        Some(TaskStatusCase::Blocked(_)) => "blocked",
+        Some(TaskStatusCase::Completed(_)) => "completed",
+        Some(TaskStatusCase::Failed(_)) => "failed",
+        Some(TaskStatusCase::Canceled(_)) => "canceled",
+        None => "",
     }
-    Ok(Message {
-        no_sync: None,
-        slack_origin: None,
-        sync_import: None,
-        mentioned_actors: BTreeMap::new(),
-        links: Vec::new(),
-        id: id.into(),
-        author: actor.into(),
-        reply_to: None,
-        revision: 1,
-        content: Some(content.clone()),
-        labels: labels.clone(),
-        mentions: mentioned_handles(&content.markdown),
-    })
+}
+
+fn task_status_claimed(task: &Task) -> bool {
+    matches!(task.status().state.as_ref(), Some(TaskStatusCase::Claimed(_)))
+}
+
+fn validate_conversation(
+    conversation: &Conversation,
+    state: &ThreadState,
+    action: &ConversationAction,
+    actor: &str,
+) -> Result<(), ThreadError> {
+    let root = state.thread_id.as_deref().ok_or(ThreadError::NoThread)?;
+    let target = action.message(root);
+    if state.message(target).is_none_or(MessageExt::is_deleted) {
+        return Err(ThreadError::NoMessage);
+    }
+    match action.action.as_ref() {
+        Some(ConversationActionCase::Lock(lock)) => {
+            if lock
+                .reason
+                .as_deref()
+                .is_some_and(|v| !matches!(v, "off-topic" | "too heated" | "resolved" | "spam"))
+            {
+                return Err(ThreadError::Invalid("lock reason"));
+            }
+            if conversation.locked && conversation.lock_reason == lock.reason {
+                return Err(ThreadError::NoChange);
+            }
+        }
+        Some(ConversationActionCase::Unlock(_)) if !conversation.locked => {
+            return Err(ThreadError::NoChange);
+        }
+        Some(ConversationActionCase::Pin(pin)) => {
+            if pin.message == root {
+                return Err(ThreadError::Invalid("pin a reply comment"));
+            }
+            if conversation.pinned.contains(&pin.message) {
+                return Err(ThreadError::NoChange);
+            }
+        }
+        Some(ConversationActionCase::Unpin(unpin)) if !conversation.pinned.contains(&unpin.message) => {
+            return Err(ThreadError::NoChange);
+        }
+        Some(ConversationActionCase::AddReaction(reaction)) => {
+            validate_reaction(conversation, action, &reaction.message, &reaction.content, actor)?;
+        }
+        Some(ConversationActionCase::RemoveReaction(reaction)) => {
+            validate_reaction(conversation, action, &reaction.message, &reaction.content, actor)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn validate_reaction(
+    conversation: &Conversation,
+    action: &ConversationAction,
+    message: &str,
+    content: &str,
+    actor: &str,
+) -> Result<(), ThreadError> {
+    if !matches!(
+        content,
+        "+1" | "-1" | "laugh" | "hooray" | "confused" | "heart" | "rocket" | "eyes"
+    ) {
+        return Err(ThreadError::Invalid("reaction"));
+    }
+    conversation.check_reaction(
+        message,
+        content,
+        actor,
+        matches!(action.action.as_ref(), Some(ConversationActionCase::RemoveReaction(_))),
+    )
 }
 
 impl ThreadState {
-    pub fn receipt_message_id(&self, actor: &str, key: &str) -> Option<&str> {
-        self.receipts
-            .get(actor)?
-            .get(key)
-            .map(|receipt| receipt.message_id.as_str())
-    }
-
-    pub fn root(&self) -> Option<&Message> {
-        self.thread_id.as_ref().and_then(|id| self.messages.get(id))
-    }
-
-    pub fn visible_event(&self, event: &ThreadEvent) -> Result<ThreadEvent, ThreadError> {
-        if self.thread_id.as_ref() != Some(&event.thread_id) {
-            return Err(ThreadError::Invalid("event thread"));
-        }
-        let mut visible = event.clone();
-        visible.receipt = None;
-        if let Some(task) = &mut visible.task {
-            task.redact_claim_token_hash();
-        }
-        let latest = self.messages.get(&event.message.id).ok_or(ThreadError::NoMessage)?;
-        if latest.is_deleted() {
-            visible.message = latest.clone();
-            visible.task = None;
-            // Task transitions may carry an assignment, dependency, or failure reason.
-            if matches!(visible.change, ThreadChange::Task(_) | ThreadChange::Collaboration(_)) {
-                visible.change = ThreadChange::Deleted;
-            }
-        }
-        if self.root().is_some_and(Message::is_deleted) {
-            visible.root_labels.clear();
-        }
-        Ok(visible)
-    }
-
-    fn writable(&self, id: &str, expected: Option<u64>) -> Result<Message, ThreadError> {
-        let message = self.messages.get(id).ok_or(ThreadError::NoMessage)?;
-        if message.is_deleted() {
-            return Err(ThreadError::Deleted);
-        }
-        if expected.is_some_and(|rev| rev != message.revision) {
-            return Err(ThreadError::RevisionConflict);
-        }
-        let mut next = message.clone();
-        next.advance_revision()?;
-        Ok(next)
-    }
-
-    fn prior_receipt(&self, cmd: &ThreadCommand, fingerprint: [u8; 32]) -> Result<(), ThreadError> {
-        let Some(key) = &cmd.idempotency_key else {
-            return Ok(());
-        };
-        if key.trim().is_empty() {
-            return Err(ThreadError::Invalid("idempotency key"));
-        }
-        if let Some(receipt) = self.receipts.get(&cmd.actor).and_then(|by_key| by_key.get(key)) {
-            if receipt.fingerprint != fingerprint
-                || receipt
-                    .actor_is_workload
-                    .is_some_and(|kind| kind != cmd.actor_is_workload)
-            {
-                return Err(ThreadError::KeyConflict);
-            }
-            return Err(ThreadError::AlreadyApplied {
-                message_id: receipt.message_id.clone(),
-                revision: receipt.revision,
-            });
-        }
-        Ok(())
-    }
-
     pub fn decide(&self, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
         if cmd.actor.trim().is_empty() {
             return Err(ThreadError::Invalid("actor"));
@@ -644,7 +1399,7 @@ impl ThreadState {
         if cmd.thread_id.is_empty() || self.thread_id.as_ref().is_some_and(|id| id != &cmd.thread_id) {
             return Err(ThreadError::Invalid("thread id"));
         }
-        if self.task.as_ref().is_some_and(Task::workload_only)
+        if self.task().is_some_and(|task| task.workload_only())
             && !cmd.actor_is_workload
             && matches!(
                 &cmd.action,
@@ -678,7 +1433,7 @@ impl ThreadState {
             [0; 32]
         };
         self.prior_receipt(cmd, fingerprint)?;
-        if !cmd.can_write_locked && self.conversation.locked {
+        if !cmd.can_write_locked && self.conversation().locked {
             return Err(ThreadError::Locked);
         }
         if let ThreadAction::ImportConnectorChange {
@@ -707,12 +1462,20 @@ impl ThreadState {
             inner.action = action.as_ref().clone();
             let mut events = self.decide(&inner)?;
             for event in &mut events {
-                event.sync_from.clone_from(from);
-                event.connector_actor = Some(author.clone());
-                if let Some(metadata) = &mut event.message.sync_import {
-                    metadata.mentioned.extend(mentioned.clone());
-                } else {
-                    event.message.mentioned_actors.extend(mentioned.clone());
+                event.sync_from = from.clone().into();
+                event.connector_actor = author.clone().into();
+                if let Some(message) = event.message.as_option_mut() {
+                    if let Some(metadata) = sync_import_mut(message) {
+                        if let Some(saved) = metadata.mentioned.as_option_mut() {
+                            saved.extend(mentioned.clone());
+                        }
+                    } else if let Some(saved) = message.mentioned_actors.as_option_mut() {
+                        saved.extend(mentioned.clone());
+                    } else {
+                        let mut saved = v1::MentionedActors::default();
+                        saved.extend(mentioned.clone());
+                        message.mentioned_actors = saved.into();
+                    }
                 }
             }
             return Ok(events);
@@ -721,22 +1484,20 @@ impl ThreadState {
         let mut snapshots = Vec::new();
         match &cmd.action {
             ThreadAction::RecordConnectorDelivery { message, delivery } => {
-                if !cmd.actor_is_workload
-                    || cmd.actor != delivery.owner().as_str().replace('%', "%25").replace('+', "%2B")
+                if !cmd.actor_is_workload || cmd.actor != delivery.owner().value.replace('%', "%25").replace('+', "%2B")
                 {
                     return Err(ThreadError::Invalid("connector receipt owner"));
                 }
                 let message = self
-                    .messages
-                    .get(message)
+                    .message(message)
                     .filter(|message| !message.is_deleted())
                     .ok_or(ThreadError::NoMessage)?
                     .clone();
-                let mut state = self.connector_delivery.clone();
+                let mut state = self.connector_delivery().clone();
                 if !state.apply(&message.id, delivery)? {
                     return Err(ThreadError::NoChange);
                 }
-                snapshots.push((ThreadChange::ConnectorDelivery(delivery.clone()), message, None));
+                snapshots.push((connector_delivery_change(delivery.clone()), message, None));
             }
             ThreadAction::Post {
                 channel: path,
@@ -781,10 +1542,10 @@ impl ThreadState {
                             task.apply(&event);
                         }
                     }
-                    root.labels.insert("board.task".into(), task.status().as_str().into());
-                    snapshots.push((ThreadChange::TaskCreated, root, Some(task)));
+                    labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
+                    snapshots.push((task_created_change(), root, Some(task)));
                 } else {
-                    snapshots.push((ThreadChange::Posted, root, None));
+                    snapshots.push((posted_change(), root, None));
                 }
             }
             ThreadAction::ImportConnectorRoot {
@@ -804,8 +1565,8 @@ impl ThreadState {
                 root.no_sync = Some(*no_sync);
                 let mut metadata = metadata.clone();
                 root.links = std::mem::take(&mut metadata.links);
-                root.sync_import = Some(metadata);
-                snapshots.push((ThreadChange::Posted, root, None));
+                root.sync_import = metadata.into();
+                snapshots.push((posted_change(), root, None));
             }
             ThreadAction::ImportSlackRoot {
                 channel: path,
@@ -822,11 +1583,12 @@ impl ThreadState {
                 channel = path;
                 let mut root = new_message(&cmd.thread_id, &cmd.actor, content, &Labels::new())?;
                 root.no_sync = Some(*no_sync);
-                root.slack_origin = Some(SlackImportMetadata {
+                root.slack_origin = SlackImportMetadata {
                     key: key.clone(),
-                    origin: origin.clone(),
-                });
-                snapshots.push((ThreadChange::Posted, root, None));
+                    origin: origin.clone().into(),
+                }
+                .into();
+                snapshots.push((posted_change(), root, None));
             }
             ThreadAction::StartVercelTask { root, start } => {
                 let mut root = if let Some(root) = root {
@@ -839,10 +1601,10 @@ impl ThreadState {
                     channel = &root.channel;
                     let mut message = new_message(&cmd.thread_id, &cmd.actor, &root.content, &root.labels)?;
                     message.no_sync = Some(root.no_sync);
-                    snapshots.push((ThreadChange::Posted, message.clone(), None));
+                    snapshots.push((posted_change(), message.clone(), None));
                     message
                 } else {
-                    if self.task.is_some() {
+                    if self.task().is_some() {
                         return Err(ThreadError::NoChange);
                     }
                     self.root()
@@ -855,13 +1617,14 @@ impl ThreadState {
                 }
                 let mut task = Task::start_vercel(start)?;
                 root.advance_revision()?;
-                root.labels.insert("board.task".into(), task.status().as_str().into());
-                snapshots.push((ThreadChange::TaskAttached, root.clone(), Some(task.clone())));
+                labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
+                snapshots.push((task_attached_change(), root.clone(), Some(task.clone())));
                 if !start.needs.is_empty() && start.needs == start.completed {
-                    task.apply(&TaskEvent::Ready);
+                    let ready = ready_task_event();
+                    task.apply(&ready);
                     root.advance_revision()?;
-                    root.labels.insert("board.task".into(), "ready".into());
-                    snapshots.push((ThreadChange::Task(TaskEvent::Ready), root.clone(), Some(task.clone())));
+                    labels_mut(&mut root).insert("board.task".into(), "ready".into());
+                    snapshots.push((task_change(ready), root.clone(), Some(task.clone())));
                 }
                 if let Some(claim) = &start.claim {
                     let command = VercelTaskCommand::Claim {
@@ -875,8 +1638,8 @@ impl ThreadState {
                         task.apply_vercel_metadata(&command, &event);
                         task.lease_is_workload = Some(cmd.actor_is_workload);
                         root.advance_revision()?;
-                        root.labels.insert("board.task".into(), task.status().as_str().into());
-                        snapshots.push((ThreadChange::Task(event), root.clone(), Some(task.clone())));
+                        labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
+                        snapshots.push((task_change(event), root.clone(), Some(task.clone())));
                     }
                 }
             }
@@ -886,22 +1649,20 @@ impl ThreadState {
                     return Err(ThreadError::Invalid("workload assignee"));
                 }
                 let mut root = self.writable(&cmd.thread_id, None)?;
-                let mut task = self.task.clone().unwrap_or_else(|| Task::create(BTreeSet::new()));
+                let mut task = self.task().cloned().unwrap_or_else(|| Task::create(BTreeSet::new()));
                 if !task.bind_workload(assignee)? {
                     return Err(ThreadError::NoChange);
                 }
-                root.labels.insert("board.task".into(), task.status().as_str().into());
-                let change = if self.task.is_none() {
-                    ThreadChange::TaskAttached
+                labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
+                let change = if self.task().is_none() {
+                    task_attached_change()
                 } else {
-                    ThreadChange::Task(TaskEvent::Assigned {
-                        assignee: Some(assignee.clone()),
-                    })
+                    task_change(assigned_task_event(Some(assignee.clone())))
                 };
                 snapshots.push((change, root, Some(task)));
             }
             ThreadAction::AttachTask => {
-                if self.task.is_some() {
+                if self.task().is_some() {
                     return Err(ThreadError::NoChange);
                 }
                 let mut root = self.root().ok_or(ThreadError::NoThread)?.clone();
@@ -910,38 +1671,45 @@ impl ThreadState {
                 }
                 let task = Task::create(BTreeSet::new());
                 root.advance_revision()?;
-                root.labels.insert("board.task".into(), task.status().as_str().into());
-                snapshots.push((ThreadChange::TaskAttached, root, Some(task)));
+                labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
+                snapshots.push((task_attached_change(), root, Some(task)));
             }
             ThreadAction::React { message, emoji, remove } => {
                 let target = self
-                    .messages
-                    .get(message)
+                    .message(message)
                     .filter(|target| !target.is_deleted())
                     .ok_or(ThreadError::NoMessage)?;
                 let content = emoji.as_str();
-                self.conversation
+                self.conversation()
                     .check_reaction(message, content, &cmd.actor, *remove)?;
                 let action = if *remove {
-                    ConversationAction::RemoveReaction {
-                        message: message.clone(),
-                        content: content.into(),
+                    ConversationAction {
+                        action: Some(ConversationActionCase::RemoveReaction(Box::new(
+                            v1::ConversationRemoveReaction {
+                                message: message.clone(),
+                                content: content.into(),
+                            },
+                        ))),
                     }
                 } else {
-                    ConversationAction::AddReaction {
-                        message: message.clone(),
-                        content: content.into(),
+                    ConversationAction {
+                        action: Some(ConversationActionCase::AddReaction(Box::new(
+                            v1::ConversationAddReaction {
+                                message: message.clone(),
+                                content: content.into(),
+                            },
+                        ))),
                     }
                 };
-                snapshots.push((ThreadChange::Collaboration(action), target.clone(), None));
+                snapshots.push((collaboration_change(action), target.clone(), None));
             }
             ThreadAction::Collaborate(action) => {
                 if action.needs_management() && !cmd.can_write_locked {
                     return Err(ThreadError::Locked);
                 }
-                self.conversation.validate(self, action, &cmd.actor)?;
+                validate_conversation(self.conversation(), self, action, &cmd.actor)?;
                 let message = self.writable(action.message(&cmd.thread_id), None)?;
-                snapshots.push((ThreadChange::Collaboration(action.clone()), message, None));
+                snapshots.push((collaboration_change(action.clone()), message, None));
             }
             ThreadAction::ImportConnectorReply {
                 id,
@@ -956,7 +1724,7 @@ impl ThreadState {
                     .root()
                     .filter(|root| !root.is_deleted())
                     .ok_or(ThreadError::NoThread)?;
-                if id.is_empty() || self.messages.contains_key(id) {
+                if id.is_empty() || self.message(id).is_some() {
                     return Err(ThreadError::MessageExists);
                 }
                 if after
@@ -967,36 +1735,39 @@ impl ThreadState {
                 }
                 if reply_to
                     .as_ref()
-                    .is_some_and(|reply_to| !self.messages.contains_key(reply_to))
+                    .is_some_and(|reply_to| self.message(reply_to).is_none())
                 {
                     return Err(ThreadError::NoMessage);
                 }
-                if let Some(origin) = &metadata.origin {
+                if let Some(origin) = metadata.origin.as_option() {
                     let owner_actor = cmd.actor.split_once('+').map(|(owner, _)| owner);
                     let linked = root
                         .sync_import
-                        .as_ref()
+                        .as_option()
                         .filter(|stored| {
-                            stored.key == metadata.key
+                            stored.key.as_option() == metadata.key.as_option()
                                 && root.author.split_once('+').map(|(owner, _)| owner) == owner_actor
                         })
-                        .and_then(|metadata| metadata.origin.as_ref());
+                        .and_then(|metadata| metadata.origin.as_option());
                     let imported = linked.is_some_and(|linked| {
                         linked.thread() == origin.thread() || linked.subthread() == Some(origin.thread())
-                    }) || root.slack_origin.as_ref().is_some_and(|stored| {
-                        stored.key == metadata.key.as_str()
-                            && stored.origin.thread == origin.thread()
+                    }) || root.slack_origin.as_option().is_some_and(|stored| {
+                        stored.key.as_str() == metadata.key.as_option().map_or("", |key| key.value.as_str())
+                            && stored
+                                .origin
+                                .as_option()
+                                .is_some_and(|saved| saved.thread == origin.thread)
                             && root.author.split_once('+').map(|(owner, _)| owner) == owner_actor
                     });
                     let copied = owner_actor
                         .map(|owner| owner.replace("%2B", "+").replace("%25", "%"))
-                        .and_then(|owner| crate::principal_id::PrincipalId::try_from(owner).ok())
+                        .map(|owner| trogonai_proto::board::v1::PrincipalId { value: owner })
                         .is_some_and(|owner| {
-                            self.connector_delivery
+                            self.connector_delivery()
                                 .external(&owner)
                                 .iter()
                                 .any(|(target, external)| {
-                                    target.key() == metadata.key.as_str()
+                                    target.key() == metadata.key.as_option().map_or("", |key| key.value.as_str())
                                         && (external.as_str() == origin.thread()
                                             || Some(external.as_str()) == origin.subthread())
                                 })
@@ -1004,18 +1775,22 @@ impl ThreadState {
                     if !imported && !copied {
                         return Err(ThreadError::Invalid("connector reply source"));
                     }
-                    if self.messages.values().any(|message| {
-                        message.sync_import.as_ref().is_some_and(|stored| {
-                            stored.key == metadata.key
-                                && stored.origin.as_ref().is_some_and(|stored| {
-                                    stored.subthread().unwrap_or(stored.thread())
-                                        == origin.subthread().unwrap_or(origin.thread())
-                                        && stored.message() == origin.message()
-                                })
-                        }) || message.slack_origin.as_ref().is_some_and(|stored| {
-                            stored.key == metadata.key.as_str()
-                                && stored.origin.thread == origin.subthread().unwrap_or(origin.thread())
-                                && stored.origin.message == origin.message()
+                    if self.messages.iter().any(|entry| {
+                        entry.message.as_option().is_some_and(|message| {
+                            message.sync_import.as_option().is_some_and(|stored| {
+                                stored.key.as_option() == metadata.key.as_option()
+                                    && stored.origin.as_option().is_some_and(|stored| {
+                                        stored.subthread().unwrap_or(stored.thread())
+                                            == origin.subthread().unwrap_or(origin.thread())
+                                            && stored.message() == origin.message()
+                                    })
+                            }) || message.slack_origin.as_option().is_some_and(|stored| {
+                                stored.key == metadata.key.as_option().map_or("", |key| key.value.as_str())
+                                    && stored.origin.as_option().is_some_and(|saved| {
+                                        saved.thread == origin.subthread().unwrap_or(origin.thread())
+                                            && saved.message == origin.message()
+                                    })
+                            })
                         })
                     }) {
                         return Err(ThreadError::MessageExists);
@@ -1026,8 +1801,8 @@ impl ThreadState {
                 message.reply_to.clone_from(reply_to);
                 let mut metadata = metadata.clone();
                 message.links = std::mem::take(&mut metadata.links);
-                message.sync_import = Some(metadata);
-                snapshots.push((ThreadChange::Posted, message, None));
+                message.sync_import = metadata.into();
+                snapshots.push((posted_change(), message, None));
             }
             ThreadAction::ImportSlackReply {
                 id,
@@ -1042,34 +1817,38 @@ impl ThreadState {
                 }
                 let metadata = root
                     .slack_origin
-                    .as_ref()
+                    .as_option()
                     .ok_or(ThreadError::Invalid("Slack reply root"))?;
                 if metadata.key != *key
-                    || metadata.origin.channel != origin.channel
-                    || metadata.origin.thread != origin.thread
+                    || metadata
+                        .origin
+                        .as_option()
+                        .is_none_or(|saved| saved.channel != origin.channel || saved.thread != origin.thread)
                 {
                     return Err(ThreadError::Invalid("Slack reply source"));
                 }
                 if id.is_empty() {
                     return Err(ThreadError::Invalid("message id"));
                 }
-                if self.messages.contains_key(id)
-                    || self.messages.values().any(|message| {
-                        message
-                            .slack_origin
-                            .as_ref()
-                            .is_some_and(|metadata| metadata.key == *key && metadata.origin == *origin)
+                if self.message(id).is_some()
+                    || self.messages.iter().any(|entry| {
+                        entry.message.as_option().is_some_and(|message| {
+                            message.slack_origin.as_option().is_some_and(|metadata| {
+                                metadata.key == *key && metadata.origin.as_option() == Some(origin)
+                            })
+                        })
                     })
                 {
                     return Err(ThreadError::MessageExists);
                 }
                 let mut message = new_message(id, &cmd.actor, content, &Labels::new())?;
                 message.no_sync = Some(*no_sync);
-                message.slack_origin = Some(SlackImportMetadata {
+                message.slack_origin = SlackImportMetadata {
                     key: key.clone(),
-                    origin: origin.clone(),
-                });
-                snapshots.push((ThreadChange::Posted, message, None));
+                    origin: origin.clone().into(),
+                }
+                .into();
+                snapshots.push((posted_change(), message, None));
             }
             ThreadAction::Reply {
                 id,
@@ -1082,22 +1861,19 @@ impl ThreadState {
                 if id.is_empty() {
                     return Err(ThreadError::Invalid("message id"));
                 }
-                if self.messages.contains_key(id) {
+                if self.message(id).is_some() {
                     return Err(ThreadError::MessageExists);
                 }
                 if after.as_ref().is_some_and(|id| Some(id) != self.message_order.last()) {
                     return Err(ThreadError::ReplyConflict);
                 }
-                if reply_to
-                    .as_ref()
-                    .is_some_and(|target| !self.messages.contains_key(target))
-                {
+                if reply_to.as_ref().is_some_and(|target| self.message(target).is_none()) {
                     return Err(ThreadError::NoMessage);
                 }
                 let mut message = new_message(id, &cmd.actor, content, labels)?;
                 message.no_sync = *no_sync;
                 message.reply_to.clone_from(reply_to);
-                snapshots.push((ThreadChange::Posted, message, None));
+                snapshots.push((posted_change(), message, None));
             }
             ThreadAction::Edit {
                 id,
@@ -1107,22 +1883,23 @@ impl ThreadState {
                 validate_content(content)?;
                 let mut message = self.writable(id, *if_revision)?;
                 message.replace_content(content);
-                snapshots.push((ThreadChange::Edited, message, None));
+                snapshots.push((edited_change(), message, None));
             }
             ThreadAction::ConnectorLinks { id, links } => {
                 let mut message = self
-                    .messages
-                    .get(id)
+                    .message(id)
                     .filter(|message| !message.is_deleted())
                     .ok_or(ThreadError::NoMessage)?
                     .clone();
                 message.links.clone_from(links);
-                if let Some(metadata) = &mut message.sync_import {
+                if let Some(metadata) = sync_import_mut(&mut message) {
                     metadata.links.clear();
                 }
-                snapshots.push((ThreadChange::Linked, message, None));
+                snapshots.push((linked_change(), message, None));
             }
-            ThreadAction::ImportConnectorChange { .. } => return Err(ThreadError::Invalid("connector change")),
+            ThreadAction::ImportConnectorChange { .. } => {
+                return Err(ThreadError::Invalid("connector change"));
+            }
             ThreadAction::EditTaskRoot {
                 id,
                 if_revision,
@@ -1131,27 +1908,25 @@ impl ThreadState {
                 if id != &cmd.thread_id {
                     return Err(ThreadError::Invalid("task root"));
                 }
-                let mut task = self.task.clone().ok_or(ThreadError::NoTask)?;
+                let mut task = self.task().cloned().ok_or(ThreadError::NoTask)?;
                 validate_content(content)?;
                 let mut message = self.writable(id, Some(*if_revision))?;
                 message.replace_content(content);
                 if let Some(hold) = task.hold_after_edit() {
-                    snapshots.push((ThreadChange::Edited, message.clone(), None));
+                    snapshots.push((edited_change(), message.clone(), None));
                     message.advance_revision()?;
-                    message
-                        .labels
-                        .insert("board.task".into(), task.status().as_str().into());
-                    snapshots.push((ThreadChange::Task(hold), message, Some(task)));
+                    labels_mut(&mut message).insert("board.task".into(), task_status_as_str(&task).into());
+                    snapshots.push((task_change(hold), message, Some(task)));
                 } else {
-                    snapshots.push((ThreadChange::Edited, message, None));
+                    snapshots.push((edited_change(), message, None));
                 }
             }
             ThreadAction::Delete { id, if_revision } => {
                 let mut message = self.writable(id, *if_revision)?;
-                message.content = None;
-                message.mentions.clear();
-                message.labels.clear();
-                snapshots.push((ThreadChange::Deleted, message, None));
+                message.content = Default::default();
+                mentions_mut(&mut message).clear();
+                labels_mut(&mut message).clear();
+                snapshots.push((deleted_change(), message, None));
             }
             ThreadAction::Labels { id, changes } => {
                 if changes.is_empty() {
@@ -1164,7 +1939,7 @@ impl ThreadState {
                     if !touched.insert(&change.key) {
                         return Err(ThreadError::Invalid("duplicate label key"));
                     }
-                    let current = message.labels.get(&change.key);
+                    let current = labels(&message).get(&change.key);
                     let matched = match &change.condition {
                         LabelCondition::Any => true,
                         LabelCondition::Absent => current.is_none(),
@@ -1174,17 +1949,17 @@ impl ThreadState {
                         return Err(ThreadError::LabelConflict(change.key.clone()));
                     }
                     if let Some(value) = &change.value {
-                        message.labels.insert(change.key.clone(), value.clone());
+                        labels_mut(&mut message).insert(change.key.clone(), value.clone());
                     } else {
-                        message.labels.remove(&change.key);
+                        labels_mut(&mut message).remove(&change.key);
                     }
                 }
-                snapshots.push((ThreadChange::LabelsChanged, message, None));
+                snapshots.push((labels_changed_change(), message, None));
             }
             ThreadAction::VercelLabels { id, changes, expected } => {
                 let mut message = self.writable(id, None)?;
                 for (key, value) in expected {
-                    if message.labels.get(key) != value.as_ref() {
+                    if labels(&message).get(key) != value.as_ref() {
                         return Err(ThreadError::LabelConflict(key.clone()));
                     }
                 }
@@ -1192,21 +1967,21 @@ impl ThreadState {
                     validate_label(key)?;
                     match value {
                         Some(value) => {
-                            message.labels.insert(key.clone(), value.clone());
+                            labels_mut(&mut message).insert(key.clone(), value.clone());
                         }
                         None => {
-                            message.labels.remove(key);
+                            labels_mut(&mut message).remove(key);
                         }
                     }
                 }
-                snapshots.push((ThreadChange::LabelsChanged, message, None));
+                snapshots.push((labels_changed_change(), message, None));
             }
             ThreadAction::Task { .. } | ThreadAction::ClaimReady { .. } | ThreadAction::VercelTask { .. } => {
                 let mut root = self.root().ok_or(ThreadError::NoThread)?.clone();
                 if root.is_deleted() {
                     return Err(ThreadError::Deleted);
                 }
-                let mut task = self.task.clone().ok_or(ThreadError::NoTask)?;
+                let mut task = self.task().cloned().ok_or(ThreadError::NoTask)?;
                 let (command, events, vercel) = match &cmd.action {
                     ThreadAction::Task { command, now_ms } => {
                         (command.clone(), task.decide(command, &cmd.actor, *now_ms)?, None)
@@ -1256,14 +2031,14 @@ impl ThreadState {
                     if let Some(command) = vercel {
                         task.apply_vercel_metadata(command, &event);
                     }
-                    if matches!(event, TaskEvent::Claimed { .. }) {
+                    if matches!(event.event.as_ref(), Some(TaskEventCase::Claimed(_))) {
                         task.lease_is_workload = Some(cmd.actor_is_workload);
-                    } else if !matches!(task.status(), crate::task::TaskStatus::Claimed { .. }) {
+                    } else if !task_status_claimed(&task) {
                         task.lease_is_workload = None;
                     }
                     if matches!(
-                        event,
-                        TaskEvent::Completed | TaskEvent::Failed { .. } | TaskEvent::Canceled
+                        event.event.as_ref(),
+                        Some(TaskEventCase::Completed(_) | TaskEventCase::Failed(_) | TaskEventCase::Canceled(_))
                     ) {
                         let (epoch, disposition) = match command {
                             TaskCommand::Complete { epoch } => (epoch, WorkDisposition::ExecutionCompleted),
@@ -1281,18 +2056,19 @@ impl ThreadState {
                                 return Err(ThreadError::Invalid("completion requires a fenced terminal command"));
                             }
                         };
-                        task.completion = Some(WorkCompletion {
+                        task.completion = WorkCompletion {
                             actor: cmd.actor.clone(),
                             workload: cmd.actor_is_workload,
                             epoch,
-                            disposition,
-                        });
+                            disposition: disposition.into(),
+                        }
+                        .into();
                     } else {
-                        task.completion = None;
+                        task.completion = Default::default();
                     }
                     root.advance_revision()?;
-                    root.labels.insert("board.task".into(), task.status().as_str().into());
-                    snapshots.push((ThreadChange::Task(event), root.clone(), Some(task.clone())));
+                    labels_mut(&mut root).insert("board.task".into(), task_status_as_str(&task).into());
+                    snapshots.push((task_change(event), root.clone(), Some(task.clone())));
                 }
             }
         }
@@ -1300,50 +2076,69 @@ impl ThreadState {
             .into_iter()
             .map(|(change, message, task)| {
                 let root_labels = if message.id == cmd.thread_id {
-                    message.labels.clone()
+                    labels_to_map(labels(&message))
                 } else {
-                    self.root().map(|root| root.labels.clone()).unwrap_or_default()
+                    self.root().map(|root| labels_to_map(labels(root))).unwrap_or_default()
                 };
                 ThreadEvent {
                     thread_id: cmd.thread_id.clone(),
                     channel: channel.into(),
                     actor: cmd.actor.clone(),
-                    actor_profile: cmd.actor_profile.clone(),
+                    actor_profile: cmd.actor_profile.clone().into(),
                     sync_from: match &cmd.action {
                         ThreadAction::ImportConnectorRoot { metadata, .. }
-                        | ThreadAction::ImportConnectorReply { metadata, .. } => metadata.from.clone(),
+                        | ThreadAction::ImportConnectorReply { metadata, .. } => metadata.from.as_option().cloned(),
                         _ => None,
-                    },
+                    }
+                    .into(),
                     connector_actor: match &cmd.action {
                         ThreadAction::ImportConnectorRoot { metadata, .. }
-                        | ThreadAction::ImportConnectorReply { metadata, .. } => Some(metadata.author.clone()),
+                        | ThreadAction::ImportConnectorReply { metadata, .. } => metadata.author.as_option().cloned(),
                         _ => None,
-                    },
+                    }
+                    .into(),
                     actor_is_workload: Some(cmd.actor_is_workload),
-                    change,
-                    message,
-                    root_labels,
-                    task,
-                    receipt: None,
+                    change: change.into(),
+                    message: message.into(),
+                    root_labels: labels_from_map(root_labels).into(),
+                    task: task.into(),
+                    receipt: Default::default(),
                 }
             })
             .collect();
         if let (Some(key), Some(last)) = (&cmd.idempotency_key, events.last_mut()) {
-            last.receipt = Some(Receipt {
+            last.receipt = Receipt {
                 key: key.clone(),
                 actor_is_workload: matches!(cmd.action, ThreadAction::Task { .. } | ThreadAction::ClaimReady { .. })
                     .then_some(cmd.actor_is_workload),
-                fingerprint,
-                message_id: last.message.id.clone(),
-                revision: last.message.revision,
-            });
+                fingerprint: fingerprint.to_vec(),
+                message_id: last
+                    .message
+                    .as_option()
+                    .map_or("", |message| message.id.as_str())
+                    .to_owned(),
+                revision: last.message.as_option().map_or(0, |message| message.revision),
+            }
+            .into();
         }
         Ok(events)
     }
 }
 
+fn ready_task_event() -> TaskEvent {
+    TaskEvent {
+        event: Some(TaskEventCase::Ready(Box::default())),
+    }
+}
+
+fn assigned_task_event(assignee: Option<String>) -> TaskEvent {
+    TaskEvent {
+        event: Some(TaskEventCase::Assigned(Box::new(v1::TaskAssignedEvent { assignee }))),
+    }
+}
+
 impl trogon_decider::StateSnapshot for ThreadState {
-    type Payload = Self;
+    type Payload = state_v1::ThreadStateSnapshot;
 }
 
 impl AsRef<Self> for ThreadState {
@@ -1356,23 +2151,7 @@ impl trogon_decider_runtime::SnapshotType for ThreadState {
     type Error = trogon_decider_runtime::InvalidSnapshotTypeNameError;
 
     fn snapshot_type() -> Result<trogon_decider_runtime::SnapshotTypeName, Self::Error> {
-        trogon_decider_runtime::SnapshotTypeName::new("board.thread.v1")
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadEncode for ThreadState {
-    type Error = serde_json::Error;
-
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-
-impl trogon_decider_runtime::SnapshotPayloadDecode for ThreadState {
-    type Error = serde_json::Error;
-
-    fn decode(payload: trogon_decider_runtime::SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        serde_json::from_slice(payload.payload)
+        <state_v1::ThreadStateSnapshot as trogon_decider_runtime::SnapshotType>::snapshot_type()
     }
 }
 
@@ -1380,9 +2159,13 @@ impl Evolve<ThreadEvent> for ThreadState {
     type Error = ThreadError;
 
     fn evolve(mut self, event: &ThreadEvent) -> Result<Self, Self::Error> {
+        let event_message = event.message.as_option().ok_or(ThreadError::NoMessage)?;
         if self.thread_id.is_none() {
-            if event.message.id != event.thread_id
-                || !matches!(event.change, ThreadChange::Posted | ThreadChange::TaskCreated)
+            if event_message.id != event.thread_id
+                || !matches!(
+                    event.change.as_option().and_then(|change| change.change.as_ref()),
+                    Some(ThreadChangeCase::Posted(_) | ThreadChangeCase::TaskCreated(_))
+                )
             {
                 return Err(ThreadError::Invalid("thread creation event"));
             }
@@ -1391,70 +2174,96 @@ impl Evolve<ThreadEvent> for ThreadState {
         } else if self.thread_id.as_ref() != Some(&event.thread_id) || self.channel.as_ref() != Some(&event.channel) {
             return Err(ThreadError::Invalid("event stream"));
         }
-        if let ThreadChange::ConnectorDelivery(delivery) = &event.change
-            && (event.actor_is_workload != Some(true)
-                || event.actor != delivery.owner().as_str().replace('%', "%25").replace('+', "%2B")
-                || self.root().is_none_or(Message::is_deleted)
-                || self
-                    .messages
-                    .get(&event.message.id)
-                    .is_none_or(|saved| saved != &event.message || saved.is_deleted())
-                || event.task.is_some()
-                || event.receipt.is_some()
-                || event.sync_from.is_some()
-                || event.connector_actor.is_some()
-                || self.root().is_none_or(|root| root.labels != event.root_labels))
+        if let Some(ThreadChangeCase::ConnectorDelivery(change)) =
+            event.change.as_option().and_then(|change| change.change.as_ref())
         {
-            return Err(ThreadError::Invalid("connector receipt event"));
+            let delivery = change
+                .delivery
+                .as_option()
+                .ok_or(ThreadError::Invalid("connector receipt event"))?;
+            let root = self.root();
+            let saved = self.message(&event_message.id);
+            if event.actor_is_workload != Some(true)
+                || event.actor != delivery.owner().value.replace('%', "%25").replace('+', "%2B")
+                || root.is_none_or(MessageExt::is_deleted)
+                || saved.is_none_or(|saved| saved != event_message || saved.is_deleted())
+                || event.task.is_set()
+                || event.receipt.is_set()
+                || event.sync_from.is_set()
+                || event.connector_actor.is_set()
+                || root.is_none_or(|root| {
+                    labels_to_map(labels(root)) != event.root_labels.as_option().map(labels_to_map).unwrap_or_default()
+                })
+            {
+                return Err(ThreadError::Invalid("connector receipt event"));
+            }
         }
-        let is_new = matches!(event.change, ThreadChange::Posted | ThreadChange::TaskCreated);
-        match (is_new, self.messages.get(&event.message.id)) {
+        let change = event.change.as_option().and_then(|change| change.change.as_ref());
+        let is_new = matches!(
+            change,
+            Some(ThreadChangeCase::Posted(_) | ThreadChangeCase::TaskCreated(_))
+        );
+        match (is_new, self.message(&event_message.id)) {
             (false, Some(old))
-                if matches!(event.change, ThreadChange::ConnectorDelivery(_))
-                    && old == &event.message
+                if matches!(change, Some(ThreadChangeCase::ConnectorDelivery(_)))
+                    && old == event_message
                     && !old.is_deleted() => {}
-            (true, None) if event.message.revision == 1 => self.message_order.push(event.message.id.clone()),
+            (true, None) if event_message.revision == 1 => {
+                self.message_order.push(event_message.id.clone());
+            }
             (false, Some(old))
-                if matches!(event.change, ThreadChange::Linked) && !old.is_deleted() && {
+                if matches!(change, Some(ThreadChangeCase::Linked(_))) && !old.is_deleted() && {
                     let mut expected = old.clone();
-                    expected.links.clone_from(&event.message.links);
-                    if let Some(metadata) = &mut expected.sync_import {
+                    expected.links.clone_from(&event_message.links);
+                    if let Some(metadata) = sync_import_mut(&mut expected) {
                         metadata.links.clear();
                     }
-                    expected == event.message
+                    expected == *event_message
                 } => {}
             (false, Some(old))
                 if matches!(
-                    event.change,
-                    ThreadChange::Collaboration(
-                        crate::conversation::ConversationAction::AddReaction { .. }
-                            | crate::conversation::ConversationAction::RemoveReaction { .. }
-                    )
-                ) && old == &event.message
+                    change,
+                    Some(ThreadChangeCase::Collaboration(collaboration))
+                        if matches!(
+                            collaboration.action.as_option().and_then(|action| action.action.as_ref()),
+                            Some(ConversationActionCase::AddReaction(_) | ConversationActionCase::RemoveReaction(_))
+                        )
+                ) && old == event_message
                     && !old.is_deleted() => {}
-            (false, Some(old)) if old.revision.checked_add(1) == Some(event.message.revision) && !old.is_deleted() => {}
+            (false, Some(old)) if old.revision.checked_add(1) == Some(event_message.revision) && !old.is_deleted() => {}
             _ => return Err(ThreadError::RevisionConflict),
         }
-        match &event.change {
-            ThreadChange::ConnectorDelivery(delivery) => {
-                self.connector_delivery.apply(&event.message.id, delivery)?;
+        match change {
+            Some(ThreadChangeCase::ConnectorDelivery(delivery)) => {
+                self.connector_delivery_mut().apply(
+                    &event_message.id,
+                    delivery
+                        .delivery
+                        .as_option()
+                        .ok_or(ThreadError::Invalid("connector receipt event"))?,
+                )?;
             }
-            ThreadChange::Collaboration(action) => self.conversation.apply(action, &event.actor),
-            ThreadChange::Deleted => self.conversation.forget(&event.message.id),
+            Some(ThreadChangeCase::Collaboration(collaboration)) => {
+                self.conversation_mut().apply(
+                    collaboration
+                        .action
+                        .as_option()
+                        .ok_or(ThreadError::Invalid("collaboration event"))?,
+                    &event.actor,
+                );
+            }
+            Some(ThreadChangeCase::Deleted(_)) => self.conversation_mut().forget(&event_message.id),
             _ => {}
         }
-        if let Some(task) = &event.task {
-            self.task = Some(task.clone());
+        if let Some(task) = event.task.as_option() {
+            self.set_task(Some(task.clone()));
         }
-        if event.message.id == event.thread_id && event.message.is_deleted() {
-            self.task = None;
+        if event_message.id == event.thread_id && event_message.is_deleted() {
+            self.set_task(None);
         }
-        self.messages.insert(event.message.id.clone(), event.message.clone());
-        if let Some(receipt) = &event.receipt {
-            self.receipts
-                .entry(event.actor.clone())
-                .or_default()
-                .insert(receipt.key.clone(), receipt.clone());
+        self.insert_message(event_message.id.clone(), event_message.clone());
+        if let Some(receipt) = event.receipt.as_option() {
+            self.insert_receipt(event.actor.clone(), receipt.key.clone(), receipt.clone());
         }
         Ok(self)
     }
@@ -1466,82 +2275,14 @@ impl Decider for ThreadCommand {
     type Event = ThreadEvent;
     type DecideError = ThreadError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
     fn stream_id(&self) -> &str {
         &self.thread_id
     }
+
     fn decide(state: &ThreadState, command: &Self) -> Result<Decision<Self>, ThreadError> {
         let events = Events::from_vec(state.decide(command)?).ok_or(ThreadError::NoChange)?;
         Ok(Decision::events(events))
-    }
-}
-
-impl trogon_decider_runtime::EventIdentity for ThreadEvent {}
-
-impl EventType for ThreadEvent {
-    type Error = std::convert::Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        Ok(self.change.kind())
-    }
-}
-
-impl EventEncode for ThreadEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-
-#[derive(Debug, Error)]
-pub enum EventDecodeError {
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    #[error("stored event type and payload differ")]
-    TypeMismatch,
-}
-
-impl EventDecode for ThreadEvent {
-    type Error = EventDecodeError;
-    fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if !matches!(
-            stored.event_type,
-            "conversation.locked"
-                | "conversation.unlocked"
-                | "comment.pinned"
-                | "comment.unpinned"
-                | "reaction.added"
-                | "reaction.removed"
-                | "message.posted"
-                | "message.edited"
-                | "message.linked"
-                | "thread.synced"
-                | "message.synced"
-                | "message.files_synced"
-                | "message.sync_failed"
-                | "message.deleted"
-                | "labels.changed"
-                | "task.created"
-                | "task.attached"
-                | "task.ready"
-                | "task.claimed"
-                | "task.renewed"
-                | "task.released"
-                | "task.completed"
-                | "task.failed"
-                | "task.blocked"
-                | "task.unblocked"
-                | "task.canceled"
-                | "task.reopened"
-                | "task.assigned"
-                | "task.needs_changed"
-                | "task.expired"
-        ) {
-            return Ok(EventDecodeOutcome::Skipped);
-        }
-        let event: Self = serde_json::from_slice(stored.payload)?;
-        if event.change.kind() != stored.event_type {
-            return Err(EventDecodeError::TypeMismatch);
-        }
-        Ok(EventDecodeOutcome::Decoded(event))
     }
 }
 

@@ -9,7 +9,7 @@ use board_domain::{
         ArtifactCommand, ArtifactEvent, ArtifactKind, ArtifactOutcomeCase, ArtifactRequest, Artifacts, NewArtifact,
     },
     board::Principal,
-    task::{TaskCommand, TaskStatus},
+    task::{TaskCommand, TaskStatusCase},
 };
 
 #[derive(Serialize, Deserialize)]
@@ -145,7 +145,11 @@ impl Store {
                 }
             }
             for event in &completion {
-                batch.push(Append::new(thread_subject.clone(), event.change.kind(), event)?);
+                batch.push(Append::encoded(
+                    thread_subject.clone(),
+                    event.event_type()?,
+                    event.encode()?,
+                ));
             }
             batch.push(Append::new(
                 subject.clone(),
@@ -157,8 +161,9 @@ impl Store {
                     numbers: numbers.clone(),
                 },
             )?);
+            let now = now()?;
             ensure!(
-                matches!(task.task.as_ref().map(|t| t.status()), Some(TaskStatus::Claimed {lease}) if lease.expires_at_ms > now()?),
+                matches!(task.task().map(|t| t.status().case()), Some(Some(TaskStatusCase::Claimed(claimed))) if claimed.lease.as_option().is_some_and(|lease| lease.expires_at_ms > now)),
                 board_domain::task::TaskError::StaleLease
             );
             if self.append_batch_at(head, &actor, &batch).await? {

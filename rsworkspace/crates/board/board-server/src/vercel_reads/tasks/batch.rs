@@ -31,7 +31,7 @@ use crate::vercel_reads::{
     identity::refresh_message_authors,
     scope::Scope,
     writes::{
-        INVALID, authenticate_write, canonical_client_id, parse_body, parse_content, validates_channel,
+        INVALID, authenticate_write, canonical_client_id, labels, parse_body, parse_content, validates_channel,
         validates_labels, write_error,
     },
 };
@@ -50,7 +50,7 @@ struct Create {
 struct TaskInput {
     key: Option<String>,
     text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     labels: Labels,
     #[serde(default)]
     no_sync: bool,

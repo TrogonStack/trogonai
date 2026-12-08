@@ -31,11 +31,11 @@ pub struct SlackReply {
 
 impl SlackReply {
     fn already_imported(&self, state: &ThreadState) -> bool {
-        state.messages.values().any(|message| {
+        state.messages().any(|message| {
             message
                 .slack_origin
-                .as_ref()
-                .is_some_and(|metadata| metadata.key == self.key && metadata.origin == self.origin)
+                .as_option()
+                .is_some_and(|metadata| metadata.key == self.key && metadata.origin.as_option() == Some(&self.origin))
         })
     }
 
@@ -96,9 +96,11 @@ impl Store {
             .await?;
         let linked = &state
             .root()
-            .and_then(|root| root.slack_origin.as_ref())
+            .and_then(|root| root.slack_origin.as_option())
             .context(ThreadError::NoMessage)?
-            .origin;
+            .origin
+            .as_option()
+            .context(ThreadError::NoMessage)?;
         ensure!(
             reply.origin.channel == linked.channel
                 && reply.origin.message != linked.message

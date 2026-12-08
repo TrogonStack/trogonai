@@ -93,7 +93,7 @@ impl Store {
                 id,
                 name,
                 content_type,
-                size: bytes.len(),
+                size: bytes.len() as u64,
             },
             uploader: caller.access.principal.clone(),
         };
@@ -112,9 +112,11 @@ impl Store {
 
     pub async fn download_attachment(&self, board: &str, caller: &Caller, id: &str) -> Result<(Attachment, Vec<u8>)> {
         let (attachment, object) = self.open_attachment(board, caller, id).await?;
-        let mut bytes = Vec::with_capacity(attachment.size);
-        object.take(attachment.size as u64 + 1).read_to_end(&mut bytes).await?;
-        ensure!(bytes.len() == attachment.size, "incomplete attachment");
+        let mut bytes = Vec::with_capacity(
+            usize::try_from(attachment.size).context("attachment size is outside the supported range")?,
+        );
+        object.take(attachment.size + 1).read_to_end(&mut bytes).await?;
+        ensure!(bytes.len() as u64 == attachment.size, "incomplete attachment");
         Ok((attachment, bytes))
     }
 
@@ -226,7 +228,9 @@ impl Store {
         );
         let attachment = stored.attachment;
         ensure!(
-            attachment.id == id && attachment.size == info.size && attachment.size <= DIRECT_ATTACHMENT_LIMIT,
+            attachment.id == id
+                && attachment.size == info.size as u64
+                && attachment.size <= DIRECT_ATTACHMENT_LIMIT as u64,
             "attachment record does not match stored bytes"
         );
         Ok((attachment, key))
@@ -260,10 +264,10 @@ impl Store {
                         .and_then(|channel| channel.parse().ok())
                         .is_some_and(|channel| scope_reads_channel(scope, channel))
                 })
-                && state.messages.values().any(|message| {
+                && state.messages().any(|message| {
                     message
                         .content
-                        .as_ref()
+                        .as_option()
                         .is_some_and(|content| content.attachments.iter().any(|file| file.id == attachment))
                 })
             {

@@ -8,7 +8,7 @@ use async_nats::jetstream::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{BoardEvent, BoardEventCase, ChannelPath},
-    thread::{ThreadChange, ThreadEvent},
+    thread::{ThreadChangeCase, ThreadEvent},
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -45,7 +45,10 @@ pub(crate) fn dimension(value: &str) -> String {
 }
 
 pub(crate) fn posted(event: &ThreadEvent) -> bool {
-    matches!(event.change, ThreadChange::Posted | ThreadChange::TaskCreated)
+    matches!(
+        event.change().and_then(|change| change.case()),
+        Some(ThreadChangeCase::Posted(_) | ThreadChangeCase::TaskCreated(_))
+    )
 }
 
 pub(crate) async fn bucket(js: &jetstream::Context, name: &str) -> Result<kv::Store> {
@@ -204,23 +207,30 @@ impl Lookups {
             let channel = dimension(&event.channel);
             thread_id(&event.thread_id)?;
             let actor_key = format!("v3.{board}.{}.{channel}.{}", dimension(&event.actor), event.thread_id);
-            if event.actor_profile.is_some() {
+            if event.actor_profile().is_some() {
                 observe_latest(&self.buckets.actors, &actor_key, seq).await?;
             } else {
                 observe(&self.buckets.actors, actor_key, seq).await?;
             }
-            for (actor, _) in event.message.mentioned_profiles() {
+            for (actor, _) in event
+                .message()
+                .into_iter()
+                .flat_map(|message| message.mentioned_profiles())
+            {
                 let key = format!("v3.{board}.{}.{channel}.{}", dimension(actor), event.thread_id);
                 observe_latest(&self.buckets.actors, &key, seq).await?;
             }
             if posted(&event) {
                 observe(
                     &self.buckets.messages,
-                    format!("{board}.{}", component(&event.message.id)),
+                    format!(
+                        "{board}.{}",
+                        component(event.message().map_or("", |message| message.id.as_str()))
+                    ),
                     seq,
                 )
                 .await?;
-                if event.message.id == event.thread_id {
+                if event.message().is_some_and(|message| message.id == event.thread_id) {
                     observe(
                         &self.buckets.threads,
                         format!("v2.{board}.{channel}.{}", event.thread_id),

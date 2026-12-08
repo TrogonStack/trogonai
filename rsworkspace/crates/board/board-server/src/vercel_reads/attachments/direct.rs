@@ -134,7 +134,9 @@ pub(crate) async fn finish(
     Ok((
         StatusCode::CREATED,
         Json(crate::vercel_reads::wire::encode(
-            crate::vercel_reads::wire::AttachmentResponse { attachment },
+            crate::vercel_reads::wire::AttachmentResponse {
+                attachment: super::super::attachment_view(&attachment),
+            },
         )?),
     ))
 }

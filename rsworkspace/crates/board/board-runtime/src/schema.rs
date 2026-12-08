@@ -134,8 +134,11 @@ impl Schemas {
         let schema = self.get(&block.schema).await?;
         let validator =
             jsonschema::validator_for(&schema).map_err(|e| anyhow::anyhow!("invalid registered schema: {e}"))?;
+        let data = serde_json::from_str(&block.data_json).map_err(|_| SchemaError::BlockMismatch {
+            reference: block.schema.clone(),
+        })?;
         ensure!(
-            validator.is_valid(&block.data),
+            validator.is_valid(&data),
             SchemaError::BlockMismatch {
                 reference: block.schema.clone()
             }

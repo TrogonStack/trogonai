@@ -77,9 +77,9 @@ async fn project(
     let linked = state
         .root()
         .filter(|root| !root.is_deleted())
-        .and_then(|root| root.slack_origin.as_ref());
+        .and_then(|root| root.slack_origin.as_option());
     let origin = linked.and_then(|metadata| {
-        permalink(&metadata.key, &metadata.origin).map(|url| ExternalOrigin {
+        permalink(&metadata.key, metadata.origin.as_option()?).map(|url| ExternalOrigin {
             key: metadata.key.clone(),
             url,
         })
@@ -90,18 +90,19 @@ async fn project(
         Default::default()
     };
     let messages = state
-        .messages
-        .values()
+        .messages()
         .filter(|message| !message.is_deleted())
         .map(|message| {
-            let origin_url = message.slack_origin.as_ref().and_then(|metadata| {
+            let origin_url = message.slack_origin.as_option().and_then(|metadata| {
                 linked
                     .filter(|root| {
                         root.key == metadata.key
-                            && root.origin.thread == metadata.origin.thread
-                            && root.origin.channel == metadata.origin.channel
+                            && root.origin.as_option().map(|origin| &origin.thread)
+                                == metadata.origin.as_option().map(|origin| &origin.thread)
+                            && root.origin.as_option().map(|origin| &origin.channel)
+                                == metadata.origin.as_option().map(|origin| &origin.channel)
                     })
-                    .and_then(|_| permalink(&metadata.key, &metadata.origin))
+                    .and_then(|_| permalink(&metadata.key, metadata.origin.as_option()?))
             });
             let copy_url = copies.get(&message.id).and_then(|copy| {
                 let metadata = linked?;

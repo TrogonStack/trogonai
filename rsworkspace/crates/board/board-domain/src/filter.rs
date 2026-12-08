@@ -166,13 +166,13 @@ impl EventFilter {
                 event
                     .message
                     .content
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|content| content.markdown.contains(needle))
             })
             && (self.task_states.is_empty()
                 || event
                     .task
-                    .as_ref()
+                    .as_option()
                     .is_some_and(|task| self.task_states.contains(task.status().as_str())))
     }
 }

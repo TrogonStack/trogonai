@@ -1,8 +1,7 @@
-use board_domain::thread::ConnectorTarget;
 use board_runtime::connector_delivery::{
     ConnectorCopyInput, ConnectorFilesInput, ConnectorReceiptInput, ConnectorSyncCause, ConnectorTargetKind,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 
 use super::{INVALID_RECEIPT, ReadError, valid_ref};
 
@@ -15,7 +14,7 @@ pub(super) struct AttachedResponse {
 #[derive(Deserialize)]
 pub(super) struct Receipt {
     message: String,
-    target: ConnectorTarget,
+    target: String,
     #[serde(flatten)]
     action: Action,
 }
@@ -24,8 +23,9 @@ pub(super) struct Receipt {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Action {
     Thread {
-        #[serde(rename = "targetKind")]
+        #[serde(rename = "targetKind", deserialize_with = "target_kind")]
         target_kind: ConnectorTargetKind,
+        #[serde(deserialize_with = "sync_cause")]
         cause: ConnectorSyncCause,
     },
     Message {
@@ -41,9 +41,25 @@ enum Action {
     },
 }
 
+fn target_kind<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ConnectorTargetKind, D::Error> {
+    match String::deserialize(deserializer)?.as_str() {
+        "channel" => Ok(ConnectorTargetKind::Channel),
+        "thread" => Ok(ConnectorTargetKind::Thread),
+        _ => Err(D::Error::custom("invalid connector target kind")),
+    }
+}
+
+fn sync_cause<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ConnectorSyncCause, D::Error> {
+    match String::deserialize(deserializer)?.as_str() {
+        "config" => Ok(ConnectorSyncCause::Config),
+        "request" => Ok(ConnectorSyncCause::Request),
+        _ => Err(D::Error::custom("invalid connector sync cause")),
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct External {
-    pub thread: ConnectorTarget,
+    pub thread: String,
     pub message: String,
 }
 
@@ -104,7 +120,6 @@ impl TryFrom<Receipt> for ConnectorReceiptInput {
         if !valid_ref(&message) {
             return Err(INVALID_RECEIPT);
         }
-        let target = String::from(target);
         Ok(match action {
             Action::Thread { target_kind, cause } => Self::Thread {
                 message,
@@ -120,7 +135,7 @@ impl TryFrom<Receipt> for ConnectorReceiptInput {
                     message,
                     target,
                     external: ConnectorCopyInput {
-                        thread: external.thread.into(),
+                        thread: external.thread,
                         message: external.message,
                     },
                     files: match files {

@@ -1,3 +1,4 @@
+mod legacy_thread;
 mod relationships;
 use crate::issue_relationships::{BoardCallers, OneBoard};
 use board_domain::issue_relationships::{GRAPH_ID, RelationshipEvent};
@@ -76,12 +77,27 @@ pub enum FeedPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         current_status: Option<board_domain::issue_status::StatusDescriptor>,
     },
-    Thread(Box<ThreadEvent>),
+    Thread(#[serde(with = "legacy_thread")] Box<ThreadEvent>),
     Schedule {
         id: String,
         channel: board_domain::board::ChannelPath,
         kind: String,
     },
+}
+
+impl FeedPayload {
+    pub fn kind(&self) -> &str {
+        match self {
+            Self::Board(event) => event.kind(),
+            Self::Artifact { kind, .. }
+            | Self::Issue { kind, .. }
+            | Self::DuplicateRelationship { kind, .. }
+            | Self::Schedule { kind, .. } => kind,
+            Self::IssueMetadata { .. } => "issue.metadata_changed",
+            Self::IssueRelationship { change, .. } => change.kind(),
+            Self::Thread(event) => event.kind(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -122,13 +138,16 @@ impl RecentMessageFilter {
         let Some(root) = state.root() else {
             return false;
         };
-        let Some(message) = state.messages.get(&event.message.id) else {
+        let Some(message_id) = event.message().map(|message| message.id.clone()) else {
             return false;
         };
-        let Some(content) = &message.content else {
+        let Some(message) = state.message(&message_id) else {
             return false;
         };
-        let task_state = state.task.as_ref().map(|task| task.queue_state_at(self.now_ms));
+        let Some(content) = message.content.as_option() else {
+            return false;
+        };
+        let task_state = state.task().map(|task| task.queue_state_at(self.now_ms));
         if self
             .text
             .as_ref()
@@ -140,11 +159,11 @@ impl RecentMessageFilter {
         {
             return false;
         }
-        event.message = message.clone();
+        event.message = message.clone().into();
         if root.is_deleted() {
-            event.root_labels.clear();
+            event.root_labels = Default::default();
         } else {
-            event.root_labels.clone_from(&root.labels);
+            event.root_labels = root.labels.clone();
         }
         true
     }
@@ -526,14 +545,6 @@ impl<'a> Feed<'a> {
             let mut records = self.open_recent_window(board, caller, &filter, bounds, false).await?;
             let mut window = BTreeMap::new();
             while let Some((position, record)) = records.next().await? {
-                if !record
-                    .headers
-                    .as_ref()
-                    .and_then(|headers| headers.get(TROGON_EVENT_TYPE))
-                    .is_some_and(|kind| filter.kinds.contains(kind.as_str()))
-                {
-                    continue;
-                }
                 if let Some(FeedEvent {
                     event: FeedPayload::Thread(event),
                     ..
@@ -750,9 +761,14 @@ impl Visibility {
                 None
             };
         let visible = self.visible(record, caller).await?;
-        let kind = trogonai_proto::board::board_event_type_kind(&stored_type)
-            .unwrap_or(&stored_type)
-            .to_owned();
+        let kind = visible.as_ref().map_or_else(
+            || {
+                trogonai_proto::board::board_event_type_kind(&stored_type)
+                    .unwrap_or(&stored_type)
+                    .to_owned()
+            },
+            |event| event.event.kind().to_owned(),
+        );
         Ok(ScannedEvent {
             position,
             recorded_at,

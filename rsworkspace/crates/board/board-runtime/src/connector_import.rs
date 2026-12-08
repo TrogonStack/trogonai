@@ -189,8 +189,8 @@ impl Store {
         if let Some(receipt_key) = &receipt_key
             && let Some((history, message)) = self.read_bound_post(board, &profiled, &owner, receipt_key).await?
         {
-            let landed = history.state.messages.get(&message).ok_or(ThreadError::KeyConflict)?;
-            let stored = landed.sync_import.as_ref().ok_or(ThreadError::KeyConflict)?;
+            let landed = history.state.message(&message).ok_or(ThreadError::KeyConflict)?;
+            let stored = landed.sync_import.as_option().ok_or(ThreadError::KeyConflict)?;
             let placement = match reply {
                 None => history.state.thread_id.as_deref() == Some(message.as_str()),
                 Some(thread) => {
@@ -200,7 +200,12 @@ impl Store {
                 }
             };
             ensure!(
-                stored.key == key && history.state.channel.as_deref() == Some(input.channel.as_str()) && placement,
+                stored
+                    .key
+                    .as_option()
+                    .is_some_and(|stored| stored.value == key.as_str())
+                    && history.state.channel.as_deref() == Some(input.channel.as_str())
+                    && placement,
                 ThreadError::KeyConflict
             );
             if let Some(intake) = intake {
@@ -247,18 +252,21 @@ impl Store {
                 current.channel.as_deref() == Some(input.channel.as_str()),
                 AccessError::Denied
             );
-            ensure!(!current.conversation.locked, ThreadError::Locked);
+            ensure!(!current.conversation().locked, ThreadError::Locked);
             if let Some(origin) = &input.origin {
                 let claimed = self
                     .connector_claimed_thread(board, caller, key.as_str(), origin.thread())
                     .await?;
                 let own_import = caller.authored_message(&root.author)
-                    && (root.sync_import.as_ref().is_some_and(|metadata| {
-                        metadata.key == key
-                            && metadata.origin.as_ref().is_some_and(|linked| {
+                    && (root.sync_import.as_option().is_some_and(|metadata| {
+                        metadata
+                            .key
+                            .as_option()
+                            .is_some_and(|stored| stored.value == key.as_str())
+                            && metadata.origin.as_option().is_some_and(|linked| {
                                 linked.thread() == origin.thread() || linked.subthread() == Some(origin.thread())
                             })
-                    }) || root.slack_origin.as_ref().is_some_and(|metadata| {
+                    }) || root.slack_origin.as_option().is_some_and(|metadata| {
                         metadata.key == key.as_str() && metadata.origin.thread == origin.thread()
                     }));
                 ensure!(
@@ -281,12 +289,23 @@ impl Store {
                 },
             )
             .await?;
+        let generated_key = || trogonai_proto::board::threads::v1::ConnectorKey {
+            value: key.as_str().to_owned(),
+        };
+        let mut mentioned_actors = trogonai_proto::board::threads::v1::MentionedActors::default();
+        mentioned_actors.extend(mentioned);
         let metadata = ConnectorImportMetadata {
-            key: key.clone(),
-            from: input.from.map(|_| key.clone()),
-            origin: input.origin,
-            author: input.display,
-            mentioned,
+            key: generated_key().into(),
+            from: match input.from {
+                Some(_) => generated_key().into(),
+                None => Default::default(),
+            },
+            origin: match input.origin {
+                Some(origin) => origin.into(),
+                None => Default::default(),
+            },
+            author: input.display.into(),
+            mentioned: mentioned_actors.into(),
             links: input.links,
         };
         let action = if reply.is_some() {

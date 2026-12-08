@@ -78,7 +78,7 @@ async fn imported_project_host_refs_keep_external_actor_display_and_native_stora
     assert!(
         message
             .sync_import
-            .as_ref()
+            .as_option()
             .context("native provenance")?
             .mentioned
             .contains_key(&format!("machine+{KEY}:user:mentioned-person"))
@@ -119,7 +119,7 @@ async fn imported_project_exact_mentions_project_only_recorded_tokens_and_keep_c
             .root()
             .context("native root")?
             .content
-            .as_ref()
+            .as_option()
             .context("native content")?
             .markdown,
         format!("Hello @[{native}]{tail}")

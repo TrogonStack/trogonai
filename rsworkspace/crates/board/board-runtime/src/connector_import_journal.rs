@@ -3,7 +3,7 @@ use board_domain::{
     board::ChannelPath,
     thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
-use trogon_decider::{Events, Evolve};
+use trogon_decider::{EventEncode, EventType, Events, Evolve};
 use trogon_decider_nats::StreamSubjectResolver;
 use trogon_decider_runtime::{ExecutionResult, StreamPosition};
 
@@ -63,15 +63,20 @@ impl Store {
                 _ => return Err(AccessError::Denied.into()),
             };
             let channel: ChannelPath = channel.parse()?;
-            if let Some(origin) = &metadata.origin {
+            let metadata_key = metadata
+                .key
+                .as_option()
+                .context(ThreadError::Invalid("connector key"))?;
+            if let Some(origin) = metadata.origin.as_option() {
+                let stored_key = board_domain::board::ConnectorKey::try_from(metadata_key.value.clone())?;
                 crate::connector_import::validate_origin_for_import(
                     origin,
-                    &metadata.key,
-                    metadata.from.as_ref().map(|key| key.as_str()),
+                    &stored_key,
+                    metadata.from.as_option().map(|key| key.value.as_str()),
                 )?;
             }
             let key = self
-                .authorize_connector(board, caller, &channel, metadata.key.as_str())
+                .authorize_connector(board, caller, &channel, metadata_key.value.as_str())
                 .await?;
             let events = state.decide(command)?;
             if matches!(command.action, ThreadAction::ImportConnectorReply { .. }) {
@@ -83,7 +88,7 @@ impl Store {
                 );
             }
             let mut batch = Vec::new();
-            if let Some(origin) = &metadata.origin {
+            if let Some(origin) = metadata.origin.as_option() {
                 let group: board_domain::thread::ConnectorTarget = origin.thread().to_owned().try_into()?;
                 let exact: board_domain::thread::ConnectorTarget =
                     origin.subthread().unwrap_or(origin.thread()).to_owned().try_into()?;
@@ -135,11 +140,11 @@ impl Store {
             let mut evolved = state;
             for event in &events {
                 evolved = evolved.evolve(event)?;
-                batch.push(Append::new(
+                batch.push(Append::encoded(
                     physical.subject.as_str().into(),
-                    event.change.kind(),
-                    event,
-                )?);
+                    event.event_type()?,
+                    event.encode()?,
+                ));
             }
             self.authorize_connector(board, caller, &channel, key.as_str()).await?;
             if let Some(intake) = intake {

@@ -32,7 +32,9 @@ use super::{
     lists::bound_author_matches,
     mentions,
     scope::channel_of,
-    writes::{INVALID, parse_body, parse_content, present, resolve, validates_channel, validates_labels, write_error},
+    writes::{
+        INVALID, labels, parse_body, parse_content, present, resolve, validates_channel, validates_labels, write_error,
+    },
 };
 
 use crate::vercel_reads::constants::{
@@ -48,7 +50,7 @@ struct Create {
     re: Option<String>,
     #[serde(default)]
     text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     labels: Labels,
     #[serde(default)]
     no_sync: bool,
@@ -105,7 +107,9 @@ pub(super) async fn create(
             if let Some(scope) = &scope {
                 scope.for_read(&caller, &channel_of(&history.state)?)?;
             }
-            if history.state.messages[&id].is_deleted() || history.state.root().is_none_or(|root| root.is_deleted()) {
+            if history.state.message(&id).is_none_or(|message| message.is_deleted())
+                || history.state.root().is_none_or(|root| root.is_deleted())
+            {
                 return Err(ReadError::MISSING);
             }
             (ScheduleTarget::Reply { thread }, Some(history))
@@ -330,9 +334,15 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
             ScheduleTarget::Reply { thread } => Some(thread),
         },
         "text": schedule.spec.content.markdown,
-        "labels": schedule.spec.labels,
+        "labels": super::labels_json(Some(&schedule.spec.labels)),
         "noSync": schedule.vercel.as_ref().is_none_or(|metadata| metadata.no_sync),
-        "attachments": schedule.spec.content.attachments,
+        "attachments": schedule
+            .spec
+            .content
+            .attachments
+            .iter()
+            .map(super::attachment_view)
+            .collect::<Vec<_>>(),
         "first": iso(schedule.spec.first_at_ms)?,
         "every": schedule.spec.every_ms,
         "until": schedule.spec.until_ms.map(iso).transpose()?,

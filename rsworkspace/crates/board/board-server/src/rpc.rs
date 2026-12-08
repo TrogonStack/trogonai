@@ -21,7 +21,10 @@ mod issues;
 mod task_lists;
 mod tenant_definitions;
 mod views;
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use crate::Gateway;
 use board_client::trogonai::board::v1 as api;
@@ -32,6 +35,7 @@ use board_runtime::{
     tasks::{ClaimNext, TaskQueue},
 };
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream};
+use trogonai_proto::board::threads::{ConversationActionCase, TaskStatusCase};
 
 type RpcResult<T> = Result<T, ConnectError>;
 
@@ -226,7 +230,7 @@ fn content(input: Option<api::Content>) -> RpcResult<th::Content> {
                 .ok_or_else(|| invalid("block data is required"))?;
             Ok(th::Block {
                 schema: block.schema,
-                data: serde_json::to_value(&data).map_err(invalid)?,
+                data_json: serde_json::to_string(&data).map_err(invalid)?,
             })
         })
         .collect::<RpcResult<_>>()?;
@@ -362,7 +366,7 @@ fn content_out(content: &th::Content) -> RpcResult<api::Content> {
         .blocks
         .iter()
         .map(|block| {
-            let value = serde_json::from_value(block.data.clone()).map_err(invalid)?;
+            let value = serde_json::from_str(&block.data_json).map_err(invalid)?;
             Ok(api::Block {
                 schema: block.schema.clone(),
                 data: buffa::MessageField::some(value),
@@ -380,7 +384,7 @@ fn content_out(content: &th::Content) -> RpcResult<api::Content> {
                 id: file.id.clone(),
                 name: file.name.clone(),
                 media_type: file.content_type.clone(),
-                size: file.size as u64,
+                size: file.size,
                 ..Default::default()
             })
             .collect(),
@@ -454,20 +458,29 @@ fn schedule_out(view: board_domain::schedule::ScheduleView) -> RpcResult<api::Sc
     })
 }
 fn message_out(input: &th::Message) -> RpcResult<api::Message> {
-    let content = input.content.as_ref().map(content_out).transpose()?;
+    let content = input.content.as_option().map(content_out).transpose()?;
     Ok(api::Message {
         id: input.id.clone(),
         author: input.author.clone(),
         revision: input.revision,
         content: content.into(),
-        labels: input.labels.clone().into_iter().collect(),
-        mentions: input.mentions.iter().cloned().collect(),
+        labels: input
+            .labels
+            .as_option()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        mentions: input
+            .mentions
+            .as_option()
+            .map_or_else(Vec::new, |mentions| mentions.values.clone()),
         ..Default::default()
     })
 }
 fn message_with_reactions(
     message: &th::Message,
-    reactions: Option<&board_domain::conversation::ReactionActors>,
+    reactions: Option<&BTreeMap<String, BTreeSet<String>>>,
     actor: &str,
 ) -> RpcResult<api::Message> {
     let mut message = message_out(message)?;
@@ -481,6 +494,30 @@ fn message_with_reactions(
     }
     Ok(message)
 }
+
+fn thread_reactions(conversation: &th::Conversation, message: &str) -> BTreeMap<String, BTreeSet<String>> {
+    conversation
+        .reactions
+        .iter()
+        .find(|saved| saved.message_id == message)
+        .map(|saved| {
+            saved
+                .reactions
+                .iter()
+                .map(|reaction| {
+                    (
+                        reaction.content.clone(),
+                        reaction
+                            .actors
+                            .as_option()
+                            .map(|actors| actors.values.iter().cloned().collect())
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
 fn lease_out(lease: &t::Lease) -> api::Lease {
     api::Lease {
         epoch: lease.epoch,
@@ -490,16 +527,17 @@ fn lease_out(lease: &t::Lease) -> api::Lease {
     }
 }
 fn task_out(task: &t::Task) -> api::Task {
-    let (lease, reason) = match task.status() {
-        t::TaskStatus::Claimed { lease } => (Some(lease_out(lease)), None),
-        t::TaskStatus::Failed { reason } | t::TaskStatus::Blocked { reason } => (None, Some(reason.clone())),
+    let (lease, reason) = match task.status().case() {
+        Some(TaskStatusCase::Claimed(claimed)) => (claimed.lease.as_option().map(lease_out), None),
+        Some(TaskStatusCase::Failed(failed)) => (None, Some(failed.reason.clone())),
+        Some(TaskStatusCase::Blocked(blocked)) => (None, Some(blocked.reason.clone())),
         _ => (None, None),
     };
     api::Task {
         state: task.status().as_str().into(),
         attempts: task.attempts(),
         assignee: task.assignee().map(str::to_owned),
-        needs: task.needs().iter().cloned().collect(),
+        needs: task.needs().to_vec(),
         lease: lease.into(),
         reason,
         ..Default::default()
@@ -695,20 +733,29 @@ fn event_out(board: &str, input: FeedEvent) -> RpcResult<api::Event> {
             out.schedule_id = Some(id);
         }
         FeedPayload::Thread(e) => {
-            out.kind = e.change.kind().into();
-            if let th::ThreadChange::Collaboration(
-                board_domain::conversation::ConversationAction::AddReaction { content, .. }
-                | board_domain::conversation::ConversationAction::RemoveReaction { content, .. },
-            ) = &e.change
+            out.kind = e.change().map_or("", |change| change.kind()).into();
+            match e
+                .change()
+                .and_then(|change| change.collaboration_action())
+                .and_then(|action| action.action.as_ref())
             {
-                out.reaction_emoji = Some(content.clone());
+                Some(ConversationActionCase::AddReaction(reaction)) => {
+                    out.reaction_emoji = Some(reaction.content.clone());
+                }
+                Some(ConversationActionCase::RemoveReaction(reaction)) => {
+                    out.reaction_emoji = Some(reaction.content.clone());
+                }
+                _ => {}
             }
-            out.message = buffa::MessageField::some(message_out(&e.message)?);
+            out.message = buffa::MessageField::some(message_out(
+                e.message()
+                    .ok_or_else(|| invalid("thread event is missing its message"))?,
+            )?);
             out.effective_labels = e.effective_labels().into_iter().collect();
-            out.actor = e.actor;
-            out.thread_id = Some(e.thread_id);
-            out.channel = Some(e.channel);
-            out.task = e.task.as_ref().map(task_out).into();
+            out.actor = e.actor.clone();
+            out.thread_id = Some(e.thread_id.clone());
+            out.channel = Some(e.channel.clone());
+            out.task = e.task().map(task_out).into();
         }
         FeedPayload::Board(e) => {
             out.kind = e.kind().into();
@@ -1158,15 +1205,11 @@ impl Gateway {
             .await
             .map_err(service_error)?;
         let message = state
-            .messages
-            .get(&p.message_id)
+            .message(&p.message_id)
             .filter(|message| !message.is_deleted())
             .ok_or_else(|| missing("message not found"))?;
-        Response::ok(message_with_reactions(
-            message,
-            state.conversation.reactions.get(&message.id),
-            &caller.actor(),
-        )?)
+        let reactions = thread_reactions(state.conversation(), &message.id);
+        Response::ok(message_with_reactions(message, Some(&reactions), &caller.actor())?)
     }
     async fn handle_list_threads(
         &self,
@@ -1236,18 +1279,18 @@ impl Gateway {
             .await
             .map_err(service_error)?;
         let actor = caller.actor();
-        let locked = state.conversation.locked;
+        let locked = state.conversation().locked;
         let can_label = can_label_message(&permissions, locked);
         let messages = state
             .message_order
             .iter()
             .map(|id| {
                 state
-                    .messages
-                    .get(id)
+                    .message(id)
                     .ok_or_else(|| ConnectError::new(ErrorCode::Internal, "inconsistent message order"))
                     .and_then(|message| {
-                        let mut out = message_with_reactions(message, state.conversation.reactions.get(id), &actor)?;
+                        let reactions = thread_reactions(state.conversation(), id);
+                        let mut out = message_with_reactions(message, Some(&reactions), &actor)?;
                         if !message.is_deleted() {
                             out.can_edit = can_edit_message(&permissions, locked, &actor, Some(&message.author));
                             out.can_label = can_label;
@@ -1278,9 +1321,13 @@ impl Gateway {
         };
         Response::ok(api::Thread {
             thread_id: p.thread_id,
-            channel: state.channel.ok_or_else(|| missing("thread not found"))?,
+            channel: state
+                .channel
+                .as_deref()
+                .ok_or_else(|| missing("thread not found"))?
+                .to_owned(),
             messages,
-            task: state.task.as_ref().map(task_out).into(),
+            task: state.task().map(task_out).into(),
             task_access: task_access.into(),
             ..Default::default()
         })

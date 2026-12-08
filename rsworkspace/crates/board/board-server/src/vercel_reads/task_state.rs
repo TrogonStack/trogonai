@@ -6,5 +6,5 @@ pub(super) fn state(history: &ThreadHistory) -> Option<&'static str> {
 }
 
 pub(super) fn state_at(history: &ThreadHistory, now: u64) -> Option<&'static str> {
-    history.state.task.as_ref().map(|task| task.queue_state_at(now))
+    history.state.task().map(|task| task.queue_state_at(now))
 }

@@ -220,14 +220,12 @@ impl Lookups {
             );
             for id in ids {
                 let thread = self.store.thread_state(board, &id).await?;
-                let task_state = now_ms
-                    .zip(thread.task.as_ref())
-                    .map(|(now, task)| task.queue_state_at(now));
+                let task_state = now_ms.zip(thread.task()).map(|(now, task)| task.queue_state_at(now));
                 if thread.channel.as_deref() == Some(channel.as_str())
                     && let Some(root) = thread.root()
                     && (!filtered
-                        || thread.messages.values().any(|message| {
-                            message.content.as_ref().is_some_and(|content| {
+                        || thread.messages().any(|message| {
+                            message.content.as_option().is_some_and(|content| {
                                 text.as_ref()
                                     .is_none_or(|needle| content.markdown.to_lowercase().contains(needle))
                                     && labels
@@ -241,7 +239,28 @@ impl Lookups {
                         channel: channel.clone(),
                         root: root.clone(),
                         message_count: thread.messages.len(),
-                        root_reactions: thread.conversation.reactions.get(&root.id).cloned().unwrap_or_default(),
+                        root_reactions: thread
+                            .conversation()
+                            .reactions
+                            .iter()
+                            .find(|saved| saved.message_id == root.id)
+                            .map(|saved| {
+                                saved
+                                    .reactions
+                                    .iter()
+                                    .map(|entry| {
+                                        (
+                                            entry.content.clone(),
+                                            entry
+                                                .actors
+                                                .as_option()
+                                                .map(|actors| actors.values.iter().cloned().collect())
+                                                .unwrap_or_default(),
+                                        )
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
                     });
                     if summaries.len() == limit {
                         return Ok(summaries);
@@ -318,23 +337,25 @@ impl Lookups {
                             event.thread_id
                         )
                     };
-                    let imported = event.message.sync_import.as_ref();
+                    let message = event.message().context("thread event is missing its message")?;
+                    let imported = message.sync_import.as_option();
                     let (actor_id, is_workload, profile, connector) = if row_key == event_actor_key(&event.actor) {
-                        let connector = event.connector_actor.clone().or_else(|| {
+                        let connector = event.connector_actor().cloned().or_else(|| {
                             imported
-                                .filter(|_| event.actor == event.message.author)
-                                .map(|metadata| metadata.author.clone())
+                                .filter(|_| event.actor == message.author)
+                                .and_then(|metadata| metadata.author.as_option())
+                                .cloned()
                         });
                         (
                             event.actor.clone(),
                             event.actor_is_workload,
-                            event.actor_profile.clone(),
+                            event.actor_profile().cloned(),
                             connector,
                         )
                     } else {
-                        let (actor, details) = event
-                            .message
+                        let (actor, details) = message
                             .mentioned_profiles()
+                            .into_iter()
                             .find(|(actor, _)| row_key == event_actor_key(actor))
                             .context("actor index points to the wrong event")?;
                         (
