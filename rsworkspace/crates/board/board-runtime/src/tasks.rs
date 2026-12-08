@@ -488,6 +488,7 @@ impl<'a> TaskQueue<'a> {
                             Err(ThreadError::AlreadyApplied { .. }) => receipt.won = true,
                             Err(
                                 ThreadError::RevisionConflict
+                                | ThreadError::HistoricalRootConflict { .. }
                                 | ThreadError::Locked
                                 | ThreadError::WorkloadRequired
                                 | ThreadError::Deleted

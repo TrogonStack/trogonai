@@ -1397,6 +1397,24 @@ fn validate_reaction(
 
 impl ThreadState {
     pub fn decide(&self, cmd: &ThreadCommand) -> Result<Vec<ThreadEvent>, ThreadError> {
+        if let Some(conflict) = self.task_quarantine.as_option()
+            && matches!(
+                &cmd.action,
+                ThreadAction::ClaimReady { .. }
+                    | ThreadAction::Task {
+                        command: TaskCommand::Claim { .. } | TaskCommand::Renew { .. },
+                        ..
+                    }
+                    | ThreadAction::VercelTask {
+                        command: VercelTaskCommand::Claim { .. } | VercelTaskCommand::Renew { .. },
+                        ..
+                    }
+            )
+        {
+            return Err(ThreadError::HistoricalRootConflict {
+                prerequisite: conflict.prerequisite.clone(),
+            });
+        }
         if self.transfer_fence.is_some() {
             return Err(ThreadError::TransferFenced);
         }
@@ -2167,6 +2185,13 @@ impl Evolve<ThreadEvent> for ThreadState {
 
     fn evolve(mut self, event: &ThreadEvent) -> Result<Self, Self::Error> {
         match event.change.change.as_ref() {
+            Some(ThreadChangeCase::TaskQuarantined(conflict)) => {
+                if self.task().is_none() || self.task_quarantine.is_set() {
+                    return Err(ThreadError::Invalid("task quarantine"));
+                }
+                self.task_quarantine = (**conflict).clone().into();
+                return Ok(self);
+            }
             Some(ThreadChangeCase::TransferFenceAcquired(fence)) => {
                 if self.transfer_fence.is_some()
                     || self.task().is_some()

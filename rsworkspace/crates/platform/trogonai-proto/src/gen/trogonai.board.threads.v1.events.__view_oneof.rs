@@ -73,6 +73,11 @@ pub mod thread_change {
                 super::super::super::super::__buffa::view::TransferFenceDeclinedView<'a>,
             >,
         ),
+        TaskQuarantined(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TaskQuarantinedView<'a>,
+            >,
+        ),
     }
 }
 pub mod task_event {

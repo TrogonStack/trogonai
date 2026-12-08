@@ -126,6 +126,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
         }
         if let Some(e) = cause.downcast_ref::<th::ThreadError>() {
             let code = match e {
+                th::ThreadError::HistoricalRootConflict { .. } => ErrorCode::FailedPrecondition,
                 th::ThreadError::TransferFenced | th::ThreadError::Enrolled => ErrorCode::FailedPrecondition,
                 th::ThreadError::Locked | th::ThreadError::WorkloadRequired => ErrorCode::PermissionDenied,
                 th::ThreadError::NoMessage | th::ThreadError::NoTask | th::ThreadError::NoThread => ErrorCode::NotFound,

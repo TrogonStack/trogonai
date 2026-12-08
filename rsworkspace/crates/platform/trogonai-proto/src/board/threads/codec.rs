@@ -269,6 +269,7 @@ pub fn thread_change_kind(change: &super::ThreadChangeCase) -> &'static str {
         super::ThreadChangeCase::Collaboration(change) => {
             change.action.as_option().map_or("", v1::ConversationAction::kind)
         }
+        super::ThreadChangeCase::TaskQuarantined(_) => "task.quarantined",
         super::ThreadChangeCase::TransferFenceAcquired(_) => "issue.thread_fenced",
         super::ThreadChangeCase::TransferFenceReleased(_) => "issue.thread_unfenced",
         super::ThreadChangeCase::TransferFenceDeclined(_) => "issue.thread_fence_declined",
@@ -289,6 +290,7 @@ impl EventEncode for v1::ThreadEvent {
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         self.event_type()?;
         match self.change.change.as_ref() {
+            Some(super::ThreadChangeCase::TaskQuarantined(fence)) => Ok(fence.encode_to_vec()),
             Some(super::ThreadChangeCase::TransferFenceAcquired(fence)) => Ok(fence.encode_to_vec()),
             Some(super::ThreadChangeCase::TransferFenceReleased(fence)) => Ok(fence.encode_to_vec()),
             Some(super::ThreadChangeCase::TransferFenceDeclined(fence)) => Ok(fence.encode_to_vec()),
@@ -346,6 +348,9 @@ impl EventDecode for v1::ThreadEvent {
             return Ok(EventDecodeOutcome::Skipped);
         }
         let fence = match event.event_type {
+            <v1::TaskQuarantined as buffa::MessageName>::FULL_NAME => {
+                Some(v1::TaskQuarantined::decode_from_slice(event.payload)?.into())
+            }
             <v1::TransferFenceAcquired as buffa::MessageName>::FULL_NAME => {
                 Some(v1::TransferFenceAcquired::decode_from_slice(event.payload)?.into())
             }
@@ -422,6 +427,7 @@ fn thread_event_type(change: &v1::ThreadChange) -> Option<&'static str> {
             change.delivery.as_option().and_then(connector_delivery_event_type)
         }
         super::ThreadChangeCase::Collaboration(change) => change.action.as_option().and_then(conversation_event_type),
+        super::ThreadChangeCase::TaskQuarantined(_) => Some(event_type::<v1::TaskQuarantined>()),
         super::ThreadChangeCase::TransferFenceAcquired(_) => Some(event_type::<v1::TransferFenceAcquired>()),
         super::ThreadChangeCase::TransferFenceReleased(_) => Some(event_type::<v1::TransferFenceReleased>()),
         super::ThreadChangeCase::TransferFenceDeclined(_) => Some(event_type::<v1::TransferFenceDeclined>()),
@@ -493,6 +499,7 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::ConversationUnpin as buffa::MessageName>::FULL_NAME
             | <v1::ConversationAddReaction as buffa::MessageName>::FULL_NAME
             | <v1::ConversationRemoveReaction as buffa::MessageName>::FULL_NAME
+            | <v1::TaskQuarantined as buffa::MessageName>::FULL_NAME
             | <v1::TransferFenceAcquired as buffa::MessageName>::FULL_NAME
             | <v1::TransferFenceReleased as buffa::MessageName>::FULL_NAME
             | <v1::TransferFenceDeclined as buffa::MessageName>::FULL_NAME

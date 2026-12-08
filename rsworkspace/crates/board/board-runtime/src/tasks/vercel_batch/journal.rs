@@ -99,6 +99,9 @@ impl Store {
                 }
                 self.backfill_batch_root(board, thread).await?;
             }
+            let lost_roots = decision.manifest.quarantined_item_indexes.clone();
+            self.quarantine_batch_dependents(board, subject, &mut decision.manifest, &events)
+                .await?;
             for group in events.chunk_by(|a, b| a.thread_id == b.thread_id) {
                 if !decision
                     .manifest
@@ -109,7 +112,8 @@ impl Store {
                     self.create_batch_thread(board, &decision.actor, group).await?;
                 }
             }
-            self.finalize_batch_claims(board, subject, &decision).await?;
+            self.finalize_batch_claims(board, subject, &decision, &lost_roots)
+                .await?;
             let complete = SubjectEvent::encoded(CREATED, decision.manifest.encode_to_vec());
             if !self
                 .append_after_subject_sequence(subject, decision.sequence, &decision.actor, vec![complete])
@@ -133,7 +137,13 @@ impl Store {
         }))
     }
 
-    async fn finalize_batch_claims(&self, board: &str, subject: &str, decision: &BatchDecision) -> Result<()> {
+    async fn finalize_batch_claims(
+        &self,
+        board: &str,
+        subject: &str,
+        decision: &BatchDecision,
+        lost_roots: &[u32],
+    ) -> Result<()> {
         let mut next = 1;
         let mut pending = None;
         while next < decision.sequence {
@@ -157,11 +167,7 @@ impl Store {
         } else {
             let batch = format!("{subject}/accepted/{}", decision.sequence);
             for (index, thread) in decision.manifest.thread_ids.iter().enumerate() {
-                if decision
-                    .manifest
-                    .quarantined_item_indexes
-                    .contains(&u32::try_from(index)?)
-                {
+                if lost_roots.contains(&u32::try_from(index)?) {
                     continue;
                 }
                 for (identity, owner) in [

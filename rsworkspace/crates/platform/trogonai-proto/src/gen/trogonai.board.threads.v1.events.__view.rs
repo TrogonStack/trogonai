@@ -4084,6 +4084,318 @@ impl ::serde::Serialize for TransferFenceDeclinedOwnedView {
     }
 }
 #[derive(Clone, Debug, Default)]
+pub struct TaskQuarantinedView<'a> {
+    /// Field 1: `prerequisite`
+    pub prerequisite: &'a str,
+    /// Field 2: `batch`
+    pub batch: &'a str,
+    /// Field 3: `item_index`
+    pub item_index: u32,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> TaskQuarantinedView<'a> {
+    /**Whether required field `prerequisite` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_prerequisite(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `batch` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_batch(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `item_index` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_item_index(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for TaskQuarantinedView<'a> {
+    type Owned = super::super::TaskQuarantined;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.prerequisite = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.batch = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.item_index = ::buffa::types::decode_uint32(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::TaskQuarantined, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::TaskQuarantined, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::TaskQuarantined {
+            prerequisite: self.prerequisite.to_string(),
+            batch: self.batch.to_string(),
+            item_index: self.item_index,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for TaskQuarantinedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.prerequisite) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.batch) as u64;
+        size += 1u64 + ::buffa::types::uint32_encoded_len(self.item_index) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.prerequisite, buf);
+        ::buffa::types::put_string_field(2u32, &self.batch, buf);
+        ::buffa::types::put_uint32_field(3u32, self.item_index, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for TaskQuarantinedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("prerequisite", self.prerequisite)?;
+        }
+        {
+            __map.serialize_entry("batch", self.batch)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "itemIndex",
+                    &::buffa::json_helpers::ProtoJson(&self.item_index),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for TaskQuarantinedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TaskQuarantined";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TaskQuarantined";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskQuarantined";
+}
+::buffa::impl_default_view_instance!(TaskQuarantinedView);
+::buffa::impl_view_reborrow!(TaskQuarantinedView);
+/** Self-contained, `'static` owned view of a `TaskQuarantined` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`TaskQuarantinedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`TaskQuarantinedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct TaskQuarantinedOwnedView(::buffa::OwnedView<TaskQuarantinedView<'static>>);
+impl TaskQuarantinedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskQuarantinedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskQuarantinedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::TaskQuarantined,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskQuarantinedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`TaskQuarantinedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &TaskQuarantinedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::TaskQuarantined {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `prerequisite`
+    #[must_use]
+    pub fn prerequisite(&self) -> &'_ str {
+        self.0.reborrow().prerequisite
+    }
+    /// Field 2: `batch`
+    #[must_use]
+    pub fn batch(&self) -> &'_ str {
+        self.0.reborrow().batch
+    }
+    /// Field 3: `item_index`
+    #[must_use]
+    pub fn item_index(&self) -> u32 {
+        self.0.reborrow().item_index
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<TaskQuarantinedView<'static>>>
+for TaskQuarantinedOwnedView {
+    fn from(inner: ::buffa::OwnedView<TaskQuarantinedView<'static>>) -> Self {
+        TaskQuarantinedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<TaskQuarantinedOwnedView>
+for ::buffa::OwnedView<TaskQuarantinedView<'static>> {
+    fn from(wrapper: TaskQuarantinedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<TaskQuarantinedView<'static>>>
+for TaskQuarantinedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<TaskQuarantinedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::TaskQuarantined {
+    type View<'a> = TaskQuarantinedView<'a>;
+    type ViewHandle = TaskQuarantinedOwnedView;
+}
+impl ::serde::Serialize for TaskQuarantinedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
 pub struct ThreadChangeView<'a> {
     pub change: ::core::option::Option<
         super::super::__buffa::view::oneof::thread_change::Change<'a>,
@@ -4522,6 +4834,37 @@ impl<'a> ::buffa::MessageView<'a> for ThreadChangeView<'a> {
                     );
                 }
             }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::thread_change::Change::TaskQuarantined(
+                        ref mut existing,
+                    ),
+                ) = view.change
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.change = Some(
+                        super::super::__buffa::view::oneof::thread_change::Change::TaskQuarantined(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::TaskQuarantinedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -4663,6 +5006,15 @@ impl<'a> ::buffa::MessageView<'a> for ThreadChangeView<'a> {
                                     ),
                                 )
                             }
+                            super::super::__buffa::view::oneof::thread_change::Change::TaskQuarantined(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::thread_change::Change::TaskQuarantined(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -4793,6 +5145,16 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadChangeView<'a> {
                             + inner as u64;
                 }
                 super::super::__buffa::view::oneof::thread_change::Change::TransferFenceDeclined(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::TaskQuarantined(
                     x,
                 ) => {
                     let __slot = __cache.reserve();
@@ -4938,6 +5300,16 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadChangeView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
+                super::super::__buffa::view::oneof::thread_change::Change::TaskQuarantined(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        14u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
             }
         }
     }
@@ -5018,6 +5390,11 @@ impl<'__a> ::serde::Serialize for ThreadChangeView<'__a> {
                     v,
                 ) => {
                     __map.serialize_entry("transferFenceDeclined", v)?;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::TaskQuarantined(
+                    v,
+                ) => {
+                    __map.serialize_entry("taskQuarantined", v)?;
                 }
             }
         }

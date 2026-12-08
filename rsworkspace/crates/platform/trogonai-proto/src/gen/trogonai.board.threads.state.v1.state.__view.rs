@@ -42,6 +42,10 @@ pub struct ThreadStateSnapshotView<'a> {
         'a,
         super::super::super::super::v1::__buffa::view::TransferFenceDeclinedView<'a>,
     >,
+    /// Field 12: `task_quarantine`
+    pub task_quarantine: ::buffa::MessageFieldView<
+        super::super::super::super::v1::__buffa::view::TaskQuarantinedView<'a>,
+    >,
 }
 impl<'a> ThreadStateSnapshotView<'a> {
     /**Whether required field `connector_delivery` is set.
@@ -174,6 +178,27 @@ impl<'a> ::buffa::MessageView<'a> for ThreadStateSnapshotView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.transfer_fence = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.task_quarantine.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.task_quarantine = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::v1::__buffa::view::TaskQuarantinedView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
             }
             5u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -336,6 +361,15 @@ impl<'a> ::buffa::MessageView<'a> for ThreadStateSnapshotView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            task_quarantine: match self.task_quarantine.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::v1::TaskQuarantined,
+                        ::buffa::Inline<super::super::super::super::v1::TaskQuarantined>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -404,6 +438,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadStateSnapshotView<'a> {
         for v in &self.declined_transfer_fences {
             let __slot = __cache.reserve();
             let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.task_quarantine.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.task_quarantine.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -482,6 +524,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadStateSnapshotView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if self.task_quarantine.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                12u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.task_quarantine.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -548,6 +598,11 @@ impl<'__a> ::serde::Serialize for ThreadStateSnapshotView<'__a> {
                     "declinedTransferFences",
                     &*self.declined_transfer_fences,
                 )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.task_quarantine.as_option() {
+                __map.serialize_entry("taskQuarantine", __v)?;
+            }
         }
         __map.end()
     }
@@ -719,6 +774,15 @@ impl ThreadStateSnapshotOwnedView {
         super::super::super::super::v1::__buffa::view::TransferFenceDeclinedView<'_>,
     > {
         &self.0.reborrow().declined_transfer_fences
+    }
+    /// Field 12: `task_quarantine`
+    #[must_use]
+    pub fn task_quarantine(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::v1::__buffa::view::TaskQuarantinedView<'_>,
+    > {
+        &self.0.reborrow().task_quarantine
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ThreadStateSnapshotView<'static>>>

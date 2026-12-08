@@ -635,6 +635,7 @@ fn change(change: Option<&v1::ThreadChange>) -> Value {
         )]),
         Some(
             ThreadChangeCase::TransferFenceAcquired(_)
+            | ThreadChangeCase::TaskQuarantined(_)
             | ThreadChangeCase::TransferFenceReleased(_)
             | ThreadChangeCase::TransferFenceDeclined(_),
         )

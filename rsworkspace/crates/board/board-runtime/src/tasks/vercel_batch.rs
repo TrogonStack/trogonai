@@ -68,6 +68,8 @@ fn receipt_subject(board: &str, actor: &str, id: Option<&str>) -> Result<String>
     ))
 }
 
+mod quarantine;
+
 impl Store {
     pub async fn vercel_batch_receipt(
         &self,

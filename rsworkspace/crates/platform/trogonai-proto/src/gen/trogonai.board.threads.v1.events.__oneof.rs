@@ -33,6 +33,9 @@ pub mod thread_change {
         TransferFenceDeclined(
             ::buffa::alloc::boxed::Box<super::super::super::TransferFenceDeclined>,
         ),
+        TaskQuarantined(
+            ::buffa::alloc::boxed::Box<super::super::super::TaskQuarantined>,
+        ),
     }
     impl ::buffa::Oneof for Change {}
     impl From<super::super::super::ConnectorDeliveryChange> for Change {
@@ -173,6 +176,16 @@ pub mod thread_change {
             Self::Some(Change::from(v))
         }
     }
+    impl From<super::super::super::TaskQuarantined> for Change {
+        fn from(v: super::super::super::TaskQuarantined) -> Self {
+            Self::TaskQuarantined(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TaskQuarantined> for ::core::option::Option<Change> {
+        fn from(v: super::super::super::TaskQuarantined) -> Self {
+            Self::Some(Change::from(v))
+        }
+    }
     impl ::serde::Serialize for Change {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -219,6 +232,9 @@ pub mod thread_change {
                 }
                 Self::TransferFenceDeclined(v) => {
                     map.serialize_entry("transferFenceDeclined", &**v)?;
+                }
+                Self::TaskQuarantined(v) => {
+                    map.serialize_entry("taskQuarantined", &**v)?;
                 }
             }
             map.end()

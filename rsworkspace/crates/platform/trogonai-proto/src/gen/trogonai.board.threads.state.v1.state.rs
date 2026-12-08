@@ -85,6 +85,16 @@ pub struct ThreadStateSnapshot {
     pub declined_transfer_fences: ::buffa::alloc::vec::Vec<
         super::super::v1::TransferFenceDeclined,
     >,
+    /// Field 12: `task_quarantine`
+    #[serde(
+        rename = "taskQuarantine",
+        alias = "task_quarantine",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub task_quarantine: ::buffa::MessageField<
+        super::super::v1::TaskQuarantined,
+        ::buffa::Inline<super::super::v1::TaskQuarantined>,
+    >,
 }
 impl ::core::fmt::Debug for ThreadStateSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -100,6 +110,7 @@ impl ::core::fmt::Debug for ThreadStateSnapshot {
             .field("transfer_fence", &self.transfer_fence)
             .field("closed_transfer_fences", &self.closed_transfer_fences)
             .field("declined_transfer_fences", &self.declined_transfer_fences)
+            .field("task_quarantine", &self.task_quarantine)
             .finish()
     }
 }
@@ -225,6 +236,14 @@ impl ::buffa::Message for ThreadStateSnapshot {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.task_quarantine.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.task_quarantine.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -296,6 +315,14 @@ impl ::buffa::Message for ThreadStateSnapshot {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if self.task_quarantine.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                12u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.task_quarantine.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -434,6 +461,17 @@ impl ::buffa::Message for ThreadStateSnapshot {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.declined_transfer_fences.push(elem);
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.task_quarantine.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -452,6 +490,7 @@ impl ::buffa::Message for ThreadStateSnapshot {
         self.transfer_fence = ::core::option::Option::None;
         self.closed_transfer_fences.clear();
         self.declined_transfer_fences.clear();
+        self.task_quarantine = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ThreadStateSnapshot {

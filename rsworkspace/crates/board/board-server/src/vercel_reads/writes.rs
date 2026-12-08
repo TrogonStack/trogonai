@@ -438,6 +438,13 @@ pub(super) fn write_error(error: anyhow::Error) -> ReadError {
     }
     for cause in error.chain() {
         match cause.downcast_ref::<ThreadError>() {
+            Some(ThreadError::HistoricalRootConflict { .. }) => {
+                return ReadError(
+                    StatusCode::CONFLICT,
+                    "historical_root_conflict",
+                    "task quarantined because of conflicting historical root ownership",
+                );
+            }
             Some(ThreadError::ReplyConflict) => {
                 return ReadError(
                     StatusCode::CONFLICT,
