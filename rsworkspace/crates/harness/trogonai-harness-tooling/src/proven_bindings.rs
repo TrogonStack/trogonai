@@ -33,6 +33,10 @@ pub async fn proven_bindings_for_action(
     let targets = git_targets(command.command, cwd);
     let label = targets.dirs.len() > 1;
     for dir in &targets.dirs {
+        // Git looks for its repository from the directory it is really in,
+        // so a link on the way there leads it to the repository the link
+        // points into, not the one around the link.
+        let dir = &files.canonicalize(dir).await.unwrap_or_else(|_| dir.clone());
         let found = repository_git_programs(files, dir).await;
         bindings.repository_git_programs_incomplete |= !found.complete;
         bindings
@@ -128,13 +132,13 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
                 }
                 if let Some(attached) = option.value.strip_prefix("-C").filter(|rest| !rest.is_empty()) {
                     match literal_shell_token(option.raw) {
-                        true => git_dir = join(&git_dir, attached),
+                        true => git_dir = git_directory(&git_dir, attached, targets),
                         false => targets.certain = false,
                     }
                 } else if GIT_OPTIONS_WITH_VALUE.contains(&option.value.as_str()) {
                     match argv.get(index + 1) {
                         Some(next) if option.value == "-C" && literal_shell_token(next.raw) => {
-                            git_dir = join(&git_dir, &next.value);
+                            git_dir = git_directory(&git_dir, &next.value, targets);
                         }
                         Some(_) if option.value == "-C" => targets.certain = false,
                         _ => {}
@@ -196,6 +200,21 @@ fn is_operator(token: &command_lex::ArgvToken<'_>) -> bool {
 fn mentions_git(text: &str) -> bool {
     text.split(|c: char| c.is_whitespace() || SHELL_WORD_BREAKS.contains(c))
         .any(is_git)
+}
+
+/// Where `git -C path` moves git from `base`.
+///
+/// Git changes directory the way the system does, so a `..` after a link
+/// leaves the directory the link points into, not the one the text names.
+/// Read without asking the disk, such a path is only a guess.
+fn git_directory(base: &Path, path: &str, targets: &mut GitTargets) -> PathBuf {
+    if Path::new(path)
+        .components()
+        .any(|component| component == Component::ParentDir)
+    {
+        targets.certain = false;
+    }
+    join(base, path)
 }
 
 /// `base` joined with `path` the way `cd` would, without asking the disk.

@@ -166,6 +166,28 @@ fn a_directory_change_git_may_not_run_after_leaves_the_list_incomplete() {
 }
 
 #[test]
+fn a_link_on_the_way_leads_to_the_repository_it_points_into() {
+    let files = two_repositories()
+        .with_directory("/b/sub")
+        .with_link("/w/link", "/b/sub");
+    for command in ["git -C /w/link fetch", "cd /w/link && git fetch"] {
+        let bindings = fetch_in(&files, command);
+        assert_eq!(
+            bindings.repository_git_programs,
+            vec!["core.sshcommand = /b-ssh".to_owned()],
+            "{command}"
+        );
+        assert!(!bindings.repository_git_programs_incomplete, "{command}");
+    }
+    for command in ["git -C /w/link/.. fetch", "git -C.. fetch", "git -C / -C w/.. fetch"] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "git leaves a link by `..` where the link points, so {command} is a guess"
+        );
+    }
+}
+
+#[test]
 fn a_scan_that_left_something_out_leaves_the_list_incomplete() {
     let files = two_repositories().with_file("/w/.git/config", "#".repeat(70 * 1024));
     assert!(fetch_in(&files, "git fetch origin").repository_git_programs_incomplete);
