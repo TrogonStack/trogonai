@@ -230,9 +230,56 @@ async fn task_rows_advance_when_the_work_link_checkpoint_is_unreadable() -> Resu
         .state
         .last_sequence;
     TaskQueue::open(&store).await?.tick(BOARD).await?;
-    let needs = js.get_key_value("board-task-needs").await?;
-    let cursor = needs.get(format!("v2.reactor.{BOARD}")).await?.unwrap();
-    assert!(serde_json::from_slice::<u64>(&cursor)? >= high);
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let mut last_thread_event = 0;
+    loop {
+        match stream
+            .raw_message_builder()
+            .sequence(last_thread_event + 1)
+            .next_by_subject("trogonai.board.v1.events.*.thread.*")
+            .send()
+            .await
+        {
+            Ok(raw) if raw.sequence <= high => last_thread_event = raw.sequence,
+            Ok(_) => break,
+            Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    assert!(last_thread_event > 0);
+    let reactor = format!("trogonai.board.v1.events.{BOARD}.task_reactor.reactor");
+    let mut settled = 0;
+    let mut next = 1;
+    loop {
+        let raw = match stream
+            .raw_message_builder()
+            .sequence(next)
+            .next_by_subject(reactor.as_str())
+            .send()
+            .await
+        {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => break,
+            Err(e) => return Err(e.into()),
+        };
+        let kind = raw.headers.get("Trogon-Event-Type").map(|v| v.as_str().to_owned());
+        let source_sequence = match kind.as_deref() {
+            Some("trogonai.board.tasks.v1.ReactionCheckpoint") => Some(
+                <trogonai_proto::board::tasks::v1::ReactionCheckpoint as buffa::Message>::decode_from_slice(
+                    &raw.payload,
+                )?
+                .source_sequence,
+            ),
+            Some("trogonai.board.tasks.v1.ReactionSettled") => Some(
+                <trogonai_proto::board::tasks::v1::ReactionSettled as buffa::Message>::decode_from_slice(&raw.payload)?
+                    .source_sequence,
+            ),
+            _ => None,
+        };
+        settled = settled.max(source_sequence.unwrap_or_default());
+        next = raw.sequence + 1;
+    }
+    assert!(settled >= last_thread_event);
     assert_eq!(checkpoints.get(&key).await?.unwrap().as_ref(), &[0xff]);
     Ok(())
 }
