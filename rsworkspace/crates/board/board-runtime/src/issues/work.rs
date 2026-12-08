@@ -43,6 +43,11 @@ fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link
 }
 
 impl Store {
+    #[cfg(feature = "test-support")]
+    pub fn interrupt_after_link_commit(&mut self) {
+        self.skip_link_reconcile = true;
+    }
+
     pub async fn list_issue_work(&self, board: &str, caller: &Caller, id: &str) -> Result<Vec<LinkedWork>> {
         let grants = self.board_state(board).await?;
         let book = self.issue_book(board).await?;
@@ -162,6 +167,10 @@ impl Store {
             let ledger = event.ledger_event().map_err(IssueError::from)?;
             let prepared = Prepared { event: ledger };
             if self.commit_at(board, &prepared, &event.actor, at).await? {
+                #[cfg(feature = "test-support")]
+                if self.skip_link_reconcile {
+                    anyhow::bail!("interrupted after link commit");
+                }
                 // The guard covers the ledger, not the task's thread. A task that finished after the
                 // read above saw no link to reconcile, so settle the new link against the task now.
                 // Reconciling is guarded by the ledger, so a concurrent reconcile lands only once.

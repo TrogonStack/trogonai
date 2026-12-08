@@ -15,6 +15,7 @@ pub mod suggestions;
 pub mod transfers;
 pub mod work;
 mod work_artifacts;
+mod work_link_reactor;
 use crate::{
     Family, Store,
     access::{AccessError, Caller},

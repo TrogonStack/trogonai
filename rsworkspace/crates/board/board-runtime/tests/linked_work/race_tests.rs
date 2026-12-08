@@ -111,3 +111,53 @@ async fn a_link_racing_task_completion_is_reconciled_exactly_once_in_every_inter
     }
     Ok(())
 }
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn interrupted_link_commit_is_repaired_once_after_restart() -> Result<()> {
+    let broker = common::Server::start().await;
+    let mut store = Store::open(broker.jetstream().await).await?;
+    let owner = caller(false);
+    let issue = setup(&store, &owner).await?;
+    write(&store, &owner, TaskCommand::Claim { lease_ms: 60000 }, "claim").await?;
+    store.interrupt_after_link_commit();
+    let result = store
+        .link_issue_work(
+            BOARD,
+            &owner,
+            LinkRequest {
+                issue_id: &issue.id,
+                task_id: TASK,
+                kind: WorkKind::Execution,
+                closes_issue: true,
+                if_revision: issue.revision,
+            },
+            |_, _, _| async {
+                write(&store, &owner, TaskCommand::Complete { epoch: 1 }, "finish").await?;
+                TaskQueue::open(&store).await?.tick(BOARD).await?;
+                Ok(caller(false))
+            },
+        )
+        .await;
+    assert!(result.is_err());
+    let links = store.list_issue_work(BOARD, &owner, &issue.id).await?;
+    assert_eq!(links[0].state, WorkState::Active);
+    drop(store);
+    for replay in [false, true] {
+        if replay {
+            // Replay the link as if the repair committed just before checkpoint persistence.
+            let checkpoints = broker.jetstream().await.get_key_value("board-snapshots").await?;
+            let key = format!("board.work-links.v1.{BOARD}");
+            assert!(checkpoints.get(&key).await?.is_some());
+            checkpoints.delete(key).await?;
+        }
+        let reopened = Store::open(broker.jetstream().await).await?;
+        TaskQueue::open(&reopened).await?.tick(BOARD).await?;
+        let repaired = reopened.list_issue_work(BOARD, &owner, &issue.id).await?;
+        assert_eq!(repaired[0].state, WorkState::Completed);
+        let settled = reopened.get_issue(BOARD, &owner, &issue.id).await?;
+        assert_eq!(settled.data.status, IssueStatus::Done);
+        assert_eq!(settled.revision, links[0].issue_revision + 1);
+    }
+    Ok(())
+}
