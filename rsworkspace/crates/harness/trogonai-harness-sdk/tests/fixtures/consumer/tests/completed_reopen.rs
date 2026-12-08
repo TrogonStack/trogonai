@@ -1320,6 +1320,7 @@ fn denied_profile_drive(session: &trogonai::Session, provider: &ProfileProvider)
                 call_id,
                 tool_name,
                 arguments_json,
+                ..
             } => {
                 questions += 1;
                 assert_eq!(questions, 1);

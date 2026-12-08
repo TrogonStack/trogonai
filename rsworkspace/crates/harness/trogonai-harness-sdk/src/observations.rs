@@ -69,6 +69,7 @@ impl Observations {
                 call_id,
                 tool_name,
                 arguments_json,
+                ..
             } = &envelope.event
                 && *request_id == answer.request_id
             {

@@ -73,6 +73,9 @@ fn event(value: wit::Observation) -> Result<SessionEvent, UnreadableEventError> 
             call_id: ToolCallId::new(request.call_id)?,
             tool_name: ToolName::new(request.tool_name)?,
             arguments_json: request.arguments_json,
+            command: request.command,
+            repository_git_programs: request.repository_git_programs,
+            repository_git_programs_incomplete: request.repository_git_programs_incomplete,
         },
         wit::Observation::TokenUsage(usage) => SessionEvent::TokenUsage {
             tokens: TurnTokens {

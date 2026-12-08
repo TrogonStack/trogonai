@@ -113,6 +113,9 @@ impl<Transport> AcpPrompter<Transport> {
                 call_id: call.id.clone(),
                 tool_name: call.name.clone(),
                 arguments_json: call.arguments_json.clone(),
+                command: None,
+                repository_git_programs: Vec::new(),
+                repository_git_programs_incomplete: false,
             },
         );
         turn.handles()
