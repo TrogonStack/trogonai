@@ -22,7 +22,7 @@ use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::trace_event;
 use trogonai_harness_session::project_transcripts::{ProjectTranscript, Speaker, TranscriptTurn};
 use trogonai_harness_text::boundary::forward_boundary;
-use trogonai_harness_types::{FinishReason, Message, ModelId, ReasoningEffort};
+use trogonai_harness_types::{FinishReason, Message, ModelId, ReasoningEffort, hex};
 
 use crate::constants::AGENT_TRACE_SCOPE;
 use crate::gateway_step::{GatewayStep, Watching, stream_gateway_completion};
@@ -36,25 +36,39 @@ use constants::{
     USER_WORDS_LIMIT_BYTES,
 };
 
-/// How far each earlier session has been checked against the notes: a digest
-/// of the last turn checked, by session id.
+/// How far each earlier session has been checked against the notes, by
+/// session id.
 ///
-/// A digest rather than a count, because compaction replaces a session's early
-/// turns with a summary and a count would then point past turns never shown.
-/// When the turn is gone, the whole session is checked again: a review shown
-/// something twice costs a call, one that skips it keeps a wrong note.
+/// Compaction replaces a session's early turns with a summary, so a count
+/// alone would point past turns never shown, and a digest of the last turn
+/// alone matches a later turn that repeats it. The checked turns are named by
+/// their count and a digest of all of them: when those no longer match, the
+/// whole session is checked again. A review shown something twice costs a
+/// call; one that skips it keeps a wrong note.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Reviewed(BTreeMap<String, String>);
+struct Reviewed(BTreeMap<String, Checked>);
+
+/// The first `turns` turns of a session, and a digest of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Checked {
+    turns: usize,
+    digest: String,
+}
 
 impl Reviewed {
     /// The record as written in the file; lines it cannot read are skipped.
     fn parse(text: &str) -> Self {
         Self(
             text.lines()
-                .filter_map(|line| {
-                    let (id, digest) = line.trim().split_once(' ')?;
-                    let digest = digest.trim();
-                    (!digest.is_empty() && !digest.contains(' ')).then(|| (id.to_owned(), digest.to_owned()))
+                .filter_map(|line| match *line.split_whitespace().collect::<Vec<_>>() {
+                    [id, turns, digest] => {
+                        let checked = Checked {
+                            turns: turns.parse().ok()?,
+                            digest: digest.to_owned(),
+                        };
+                        Some((id.to_owned(), checked))
+                    }
+                    _ => None,
                 })
                 .collect(),
         )
@@ -62,8 +76,8 @@ impl Reviewed {
 
     /// The record as the file holds it.
     fn render(&self) -> String {
-        self.0.iter().fold(String::new(), |mut text, (id, digest)| {
-            let _ = writeln!(text, "{id} {digest}");
+        self.0.iter().fold(String::new(), |mut text, (id, checked)| {
+            let _ = writeln!(text, "{id} {} {}", checked.turns, checked.digest);
             text
         })
     }
@@ -73,13 +87,16 @@ impl Reviewed {
         earlier
             .iter()
             .filter_map(|session| {
-                let from = self.0.get(session.id.as_str()).map_or(0, |checked| {
-                    session
-                        .turns
-                        .iter()
-                        .rposition(|turn| turn_digest(turn) == *checked)
-                        .map_or(0, |last| last + 1)
-                });
+                let from = self
+                    .0
+                    .get(session.id.as_str())
+                    .filter(|checked| {
+                        session
+                            .turns
+                            .get(..checked.turns)
+                            .is_some_and(|turns| turns_digest(turns) == checked.digest)
+                    })
+                    .map_or(0, |checked| checked.turns);
                 (session.turns.len() > from).then_some(Pending { session, from })
             })
             .collect()
@@ -88,26 +105,32 @@ impl Reviewed {
     /// Records `pending` as checked.
     fn record(&mut self, pending: &[Pending<'_>]) {
         for checked in pending {
-            if let Some(last) = checked.session.turns.last() {
-                self.0.insert(checked.session.id.as_str().to_owned(), turn_digest(last));
-            }
+            let turns = &checked.session.turns;
+            let digest = turns_digest(turns);
+            self.0.insert(
+                checked.session.id.as_str().to_owned(),
+                Checked {
+                    turns: turns.len(),
+                    digest,
+                },
+            );
         }
     }
 }
 
-/// What a turn said and did, reduced to a short stable name for it.
-fn turn_digest(turn: &TranscriptTurn) -> String {
+/// What a run of turns said and did, reduced to a short stable name for it.
+fn turns_digest(turns: &[TranscriptTurn]) -> String {
     let mut hasher = Sha256::new();
-    for entry in &turn.entries {
-        hasher.update(format!("{:?}", entry.speaker).as_bytes());
-        hasher.update([0]);
-        hasher.update(entry.text.as_bytes());
-        hasher.update([0]);
+    for turn in turns {
+        for entry in &turn.entries {
+            hasher.update(format!("{:?}", entry.speaker).as_bytes());
+            hasher.update([0]);
+            hasher.update(entry.text.as_bytes());
+            hasher.update([0]);
+        }
+        hasher.update([1]);
     }
-    hasher.finalize()[..8].iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
+    hex::encode(&hasher.finalize()[..8])
 }
 
 /// An earlier session with turns not yet checked against the notes.

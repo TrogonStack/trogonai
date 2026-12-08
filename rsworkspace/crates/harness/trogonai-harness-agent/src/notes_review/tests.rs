@@ -38,9 +38,9 @@ fn pending_ids<'a>(pending: &[Pending<'a>]) -> Vec<(&'a str, usize)> {
 
 #[test]
 fn the_record_of_checked_sessions_reads_back_what_it_wrote_and_skips_lines_it_cannot_read() {
-    let record = Reviewed::parse("a 0f1e\nnot-a-record\nb two words\n\nc 9a\n");
+    let record = Reviewed::parse("a 2 0f1e\nnot-a-record\nb x 9a\nd 1 9a extra\n\nc 1 9a\n");
 
-    assert_eq!(record.render(), "a 0f1e\nc 9a\n");
+    assert_eq!(record.render(), "a 2 0f1e\nc 1 9a\n");
     assert_eq!(Reviewed::parse(&record.render()), record);
 }
 
@@ -51,8 +51,8 @@ fn only_sessions_with_turns_not_yet_checked_are_reviewed_from_their_first_unchec
         session("grew", vec![said("one"), said("two"), said("three")]),
         session("new", vec![said("one")]),
     ];
-    let one = turn_digest(&said("one"));
-    let reviewed = Reviewed::parse(&format!("checked {one}\ngrew {one}\n"));
+    let one = turns_digest(&[said("one")]);
+    let reviewed = Reviewed::parse(&format!("checked 1 {one}\ngrew 1 {one}\n"));
 
     assert_eq!(pending_ids(&reviewed.pending(&earlier)), [("grew", 1), ("new", 0)]);
 }
@@ -68,6 +68,16 @@ fn a_session_whose_checked_turns_were_compacted_away_is_checked_again_in_full() 
     )];
 
     assert_eq!(pending_ids(&reviewed.pending(&compacted)), [("a", 0)]);
+}
+
+#[test]
+fn a_later_turn_repeating_the_last_checked_one_does_not_hide_the_turns_between() {
+    let mut reviewed = Reviewed::default();
+    let before = [session("a", vec![said("ok")])];
+    reviewed.record(&reviewed.pending(&before));
+    let grown = [session("a", vec![said("ok"), said("never use legacy/"), said("ok")])];
+
+    assert_eq!(pending_ids(&reviewed.pending(&grown)), [("a", 1)]);
 }
 
 #[test]
