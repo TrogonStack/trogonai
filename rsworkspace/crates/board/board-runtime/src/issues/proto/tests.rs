@@ -326,3 +326,124 @@ fn catalog_changes_that_would_invalidate_a_locked_suggestion_are_fenced() {
         Err(IssueError::TransferLocked { .. })
     ));
 }
+
+#[test]
+fn deployed_ledger_events_decode_to_the_complete_domain_record() {
+    let expected_issue = issue("issue-1", 1, 2);
+    let source = IssueLocation {
+        board: "source".into(),
+        id: "issue-1".into(),
+        number: 1,
+    };
+    let identity = TransferIdentity::new(source.clone(), "dest", "owner", "request-1", Some(1)).unwrap();
+    let transfer = Transfer {
+        receipt: TransferReceipt {
+            transfer_id: identity.id(),
+            source,
+            destination: IssueLocation {
+                board: "dest".into(),
+                id: "issue-1".into(),
+                number: 1,
+            },
+            revision: 2,
+        },
+        home: "source".into(),
+        home_number: 1,
+        channel: "dev".parse().unwrap(),
+        actor: "owner".into(),
+        key: "request-1".into(),
+        expected: Some(1),
+    };
+    let suggestion = Suggestion {
+        id: "suggestion-1".into(),
+        issue_id: "issue-1".into(),
+        actor_id: "owner".into(),
+        proposal: Proposal {
+            action: Action::AddLabel("urgent".into()),
+            confidence: Some(Confidence::High),
+            rationale: Some("triage".into()),
+        },
+        created_at_ms: 10,
+        state: State::Pending,
+        resolved_by: None,
+        resolved_at_ms: None,
+        issue_event_revision: None,
+    };
+    let tombstone = DeletedIssue {
+        id: "issue-1".into(),
+        number: 1,
+        revision: 3,
+        channel: "dev".parse().unwrap(),
+        actor: "owner".into(),
+        principal: board_domain::board::Principal::Person("owner".to_owned().try_into().unwrap()),
+        deleted_at_ms: 30,
+    };
+    let mut expected = vec![
+        tombstone.ledger_event(),
+        TransferEvent::Arrived {
+            transfer: transfer.clone(),
+            issue: Box::new(expected_issue.clone()),
+        }
+        .ledger_event(),
+        TransferEvent::Departed(transfer).ledger_event(),
+        TransferEvent::Suggestion(Box::new(TransferredSuggestion {
+            item: suggestion.clone(),
+            retry: None,
+        }))
+        .ledger_event(),
+        SuggestionEvent {
+            suggestion,
+            receipt: None,
+        }
+        .ledger_event(),
+        CatalogEvent {
+            actor: Some("owner".into()),
+            id: "priority".into(),
+            revision: 2,
+            entry: None,
+            at_ms: 20,
+        }
+        .ledger_event(),
+    ];
+    for kind in [
+        Kind::Created,
+        Kind::Updated,
+        Kind::Closed,
+        Kind::Reopened,
+        Kind::StatusChanged,
+    ] {
+        expected.push(
+            IssueEvent {
+                issue: expected_issue.clone(),
+                actor: "owner".into(),
+                kind,
+                receipt: Some(Receipt {
+                    key: "request-1".into(),
+                    fingerprint: std::array::from_fn(|index| index as u8),
+                }),
+                status_change: None,
+                work: None,
+                approval: None,
+                duplicate_change: None,
+                uploads: vec![],
+            }
+            .ledger_event()
+            .unwrap(),
+        );
+    }
+    for mut event in expected {
+        if let Some(IssueBookEventCase::TransferredOut(value)) = &mut event.event {
+            value.legacy_atomic = true;
+        }
+        let tag = event.kind();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../platform/trogonai-proto/src/issues/codec/fixtures")
+            .join(format!("{tag}.json"));
+        let bytes = std::fs::read(file).unwrap();
+        let decoded = <LedgerEvent as EventDecode>::decode(EventData::new(tag, &bytes))
+            .unwrap()
+            .into_decoded()
+            .unwrap();
+        assert_eq!(decoded, event, "{tag}");
+    }
+}

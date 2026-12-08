@@ -2315,10 +2315,23 @@ pub struct IssueTransferredOut {
     /// Field 1: `transfer`
     #[serde(rename = "transfer")]
     pub transfer: ::buffa::MessageField<Transfer, ::buffa::Inline<Transfer>>,
+    /// The original atomic transfer journal committed departure without a preceding lock.
+    ///
+    /// Field 2: `legacy_atomic`
+    #[serde(
+        rename = "legacyAtomic",
+        alias = "legacy_atomic",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub legacy_atomic: bool,
 }
 impl ::core::fmt::Debug for IssueTransferredOut {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("IssueTransferredOut").field("transfer", &self.transfer).finish()
+        f.debug_struct("IssueTransferredOut")
+            .field("transfer", &self.transfer)
+            .field("legacy_atomic", &self.legacy_atomic)
+            .finish()
     }
 }
 impl IssueTransferredOut {
@@ -2356,6 +2369,9 @@ impl ::buffa::Message for IssueTransferredOut {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.legacy_atomic {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2372,6 +2388,9 @@ impl ::buffa::Message for IssueTransferredOut {
                 buf,
             );
             self.transfer.write_to(__cache, buf);
+        }
+        if self.legacy_atomic {
+            ::buffa::types::put_bool_field(2u32, self.legacy_atomic, buf);
         }
     }
     fn merge_field(
@@ -2396,6 +2415,13 @@ impl ::buffa::Message for IssueTransferredOut {
                     ctx,
                 )?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.legacy_atomic = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2404,6 +2430,7 @@ impl ::buffa::Message for IssueTransferredOut {
     }
     fn clear(&mut self) {
         self.transfer = ::buffa::MessageField::none();
+        self.legacy_atomic = false;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for IssueTransferredOut {

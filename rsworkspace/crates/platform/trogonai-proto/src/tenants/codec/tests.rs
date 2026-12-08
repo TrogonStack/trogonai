@@ -201,3 +201,39 @@ fn state_snapshot_rejects_type_mismatch() {
         Err(trogon_decider_runtime::snapshot::SnapshotDecodeError::UnexpectedType { .. })
     ));
 }
+
+#[test]
+fn deployed_tenant_catalog_and_starter_decode() {
+    let definition = v1::Definition {
+        id: "kind".into(),
+        name: "Kind".into(),
+        description: "Issue kind".into(),
+        revision: 2,
+        retired: false,
+        kind: Some(v1::__buffa::oneof::definition::Kind::IssueType(Box::new(
+            v1::IssueType { color: "aabbcc".into() },
+        ))),
+    };
+    for (tag, bytes, expected) in [
+        (
+            "tenant.issue_definition_changed",
+            include_bytes!("fixtures/tenant.issue_definition_changed.json").as_slice(),
+            TenantDefinitionsEventCase::DefinitionChanged(Box::new(v1::DefinitionChanged {
+                id: "kind".into(),
+                revision: 2,
+                definition: definition.into(),
+            })),
+        ),
+        (
+            "tenant.issue_defaults_initialized",
+            include_bytes!("fixtures/tenant.issue_defaults_initialized.json").as_slice(),
+            TenantDefinitionsEventCase::StarterInitialized(Box::default()),
+        ),
+    ] {
+        let decoded = <v1::TenantDefinitionsEvent as EventDecode>::decode(EventData::new(tag, bytes))
+            .unwrap()
+            .into_decoded()
+            .unwrap();
+        assert_eq!(decoded.event, Some(expected));
+    }
+}

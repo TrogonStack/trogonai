@@ -25,7 +25,7 @@ use trogon_decider_runtime::{
 use trogonai_proto::tenants::{TenantDefinitionsEventCase, v1};
 
 mod constants;
-use constants::SUBJECT;
+use constants::{LEGACY_CATALOG_KEY, LEGACY_STARTER_SUBJECT, SUBJECT};
 
 fn tenant_access(caller: &Caller, permission: Permission) -> Result<()> {
     ensure!(
@@ -107,6 +107,27 @@ impl Store {
     }
 
     async fn initialize_starter_catalog(&self, actor: &str) -> Result<()> {
+        match self
+            .stream
+            .get_last_raw_message_by_subject(LEGACY_STARTER_SUBJECT)
+            .await
+        {
+            Ok(record) => {
+                let record = record_stream_message(record, TENANT_DEFINITIONS_STREAM_ID)?;
+                let event =
+                    v1::TenantDefinitionsEvent::decode(EventData::new(&record.event.r#type, &record.event.content))?;
+                ensure!(
+                    matches!(
+                        event.into_decoded().and_then(|event| event.event),
+                        Some(TenantDefinitionsEventCase::StarterInitialized(_))
+                    ),
+                    IssueError::Invalid("invalid starter marker")
+                );
+                return Ok(());
+            }
+            Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => {}
+            Err(error) => return Err(error.into()),
+        }
         let store = self.tenant_decider_store()?;
         let command = InitializeTenantDefinitions;
         let result = Box::pin(
@@ -139,7 +160,17 @@ impl Store {
             };
         let (mut position, mut state) = match snapshot {
             Some(snapshot) if snapshot.position.as_u64() <= head => (snapshot.position.as_u64(), snapshot.payload),
-            _ => (0, TenantDefinitionsState::default()),
+            _ => self
+                .snapshots
+                .get(LEGACY_CATALOG_KEY)
+                .await?
+                .and_then(|bytes| {
+                    let legacy: crate::issues::projection::LegacyProjection<Catalog> =
+                        serde_json::from_slice(&bytes).ok()?;
+                    (legacy.cursor <= head)
+                        .then(|| (legacy.cursor, TenantDefinitionsState::from_catalog(&legacy.state)))
+                })
+                .unwrap_or_default(),
         };
         while position < head {
             let record = match self

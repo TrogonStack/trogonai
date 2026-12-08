@@ -230,9 +230,13 @@ impl TaskQueue<'_> {
                         .as_str();
                     let owner = raw.headers.get("Trogon-Header-board").map_or(home, |v| v.as_str());
                     if kind == "issue.deletion_fence" {
-                        let deleted = crate::issues::proto::deleted_thread_from_proto(
-                            &v1::IssueLocation::decode_from_slice(&raw.payload)?,
-                        )?;
+                        let deleted = if raw.payload.first() == Some(&b'{') {
+                            serde_json::from_slice(&raw.payload)?
+                        } else {
+                            crate::issues::proto::deleted_thread_from_proto(&v1::IssueLocation::decode_from_slice(
+                                &raw.payload,
+                            )?)?
+                        };
                         if !react && deleted.board == board {
                             self.forget_deleted_issue(board, deleted.channel.as_str(), id, raw.sequence)
                                 .await?;

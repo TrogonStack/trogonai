@@ -3,7 +3,6 @@ use crate::{
     issue::{Issue, IssueError},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -95,22 +94,15 @@ impl TransferIdentity {
     }
 
     pub fn id(&self) -> TransferId {
-        let mut digest = Sha256::new();
-        digest.update(b"trogonai.board.issues.transfer.v1");
-        hash_field(&mut digest, self.source.board.as_bytes());
-        hash_field(&mut digest, self.source.id.as_bytes());
-        digest.update(self.source.number.to_be_bytes());
-        hash_field(&mut digest, self.destination_board.as_bytes());
-        hash_field(&mut digest, self.actor.as_bytes());
-        hash_field(&mut digest, self.key.as_bytes());
-        match self.expected {
-            Some(expected) => {
-                digest.update([1]);
-                digest.update(expected.to_be_bytes());
-            }
-            None => digest.update([0]),
-        }
-        TransferId(hex::encode(digest.finalize()))
+        TransferId(trogonai_proto::issues::transfer_identity_digest(
+            &self.source.board,
+            &self.source.id,
+            self.source.number,
+            &self.destination_board,
+            &self.actor,
+            &self.key,
+            self.expected,
+        ))
     }
 
     pub fn request_key(&self) -> TransferRequestKey {
@@ -119,11 +111,6 @@ impl TransferIdentity {
             key: self.key.clone(),
         }
     }
-}
-
-fn hash_field(digest: &mut Sha256, value: &[u8]) {
-    digest.update((value.len() as u64).to_be_bytes());
-    digest.update(value);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

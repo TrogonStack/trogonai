@@ -9,6 +9,15 @@ use board_domain::{
 };
 use trogonai_proto::board::threads::v1::TaskOutputIntent;
 
+use async_nats::jetstream::stream::RawMessageErrorKind;
+#[derive(Deserialize)]
+struct CompletedOutputs {
+    issue: String,
+    principal: Principal,
+    digest: [u8; 32],
+    numbers: Vec<u64>,
+}
+
 mod materialize;
 use materialize::output_intent;
 
@@ -77,6 +86,24 @@ impl Store {
             let claimed_epoch = task
                 .task()
                 .is_some_and(|t| t.status().is_claimed() && t.attempts() == epoch);
+            if !claimed_epoch {
+                let subject = format!("trogonai.board.v1.events.{board}.task_outputs.{task_id}-{epoch}");
+                match self.stream.get_last_raw_message_by_subject(&subject).await {
+                    Ok(record) => {
+                        let prior: CompletedOutputs = serde_json::from_slice(&record.payload)?;
+                        ensure!(
+                            prior.issue == issue.id
+                                && prior.principal == caller.access.principal
+                                && prior.digest == artifact::legacy_json::outputs_digest(&outputs)?,
+                            IssueError::RevisionConflict
+                        );
+                        self.reconcile_task_work(board, task_id, &actor).await?;
+                        return Ok(prior.numbers);
+                    }
+                    Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
             if !claimed_epoch && let Some(prior) = self.accepted_output_event(board, task_id, epoch).await? {
                 let intent = output_intent(&prior).context("missing task output intent")?;
                 ensure!(
@@ -179,3 +206,6 @@ impl Store {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

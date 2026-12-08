@@ -163,6 +163,11 @@ impl DeletionProjection {
 }
 
 fn decode_tombstone(payload: &[u8]) -> Result<DeletedIssue> {
+    if payload.first() == Some(&b'{') {
+        return Ok(proto::deleted_issue_from_proto(
+            &trogonai_proto::issues::decode_legacy_tombstone(payload)?,
+        )?);
+    }
     let event = v1::IssueDeleted::decode_from_slice(payload)?;
     Ok(proto::deleted_issue_from_proto(
         event.deleted.as_option().context("missing deletion record")?,

@@ -4164,6 +4164,10 @@ pub struct IssueTransferredOutView<'a> {
     pub transfer: ::buffa::MessageFieldView<
         super::super::__buffa::view::TransferView<'a>,
     >,
+    /// The original atomic transfer journal committed departure without a preceding lock.
+    ///
+    /// Field 2: `legacy_atomic`
+    pub legacy_atomic: bool,
 }
 impl<'a> IssueTransferredOutView<'a> {
     /**Whether required field `transfer` is set.
@@ -4226,6 +4230,13 @@ impl<'a> ::buffa::MessageView<'a> for IssueTransferredOutView<'a> {
                     }
                 }
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.legacy_atomic = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -4261,6 +4272,7 @@ impl<'a> ::buffa::MessageView<'a> for IssueTransferredOutView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            legacy_atomic: self.legacy_atomic,
             ..::core::default::Default::default()
         })
     }
@@ -4279,6 +4291,9 @@ impl<'a> ::buffa::ViewEncode<'a> for IssueTransferredOutView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.legacy_atomic {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -4296,6 +4311,9 @@ impl<'a> ::buffa::ViewEncode<'a> for IssueTransferredOutView<'a> {
                 buf,
             );
             self.transfer.write_to(__cache, buf);
+        }
+        if self.legacy_atomic {
+            ::buffa::types::put_bool_field(2u32, self.legacy_atomic, buf);
         }
     }
 }
@@ -4321,6 +4339,9 @@ impl<'__a> ::serde::Serialize for IssueTransferredOutView<'__a> {
             if let ::core::option::Option::Some(__v) = self.transfer.as_option() {
                 __map.serialize_entry("transfer", __v)?;
             }
+        }
+        if self.legacy_atomic {
+            __map.serialize_entry("legacyAtomic", &self.legacy_atomic)?;
         }
         __map.end()
     }
@@ -4423,6 +4444,13 @@ impl IssueTransferredOutOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::TransferView<'_>> {
         &self.0.reborrow().transfer
+    }
+    /// The original atomic transfer journal committed departure without a preceding lock.
+    ///
+    /// Field 2: `legacy_atomic`
+    #[must_use]
+    pub fn legacy_atomic(&self) -> bool {
+        self.0.reborrow().legacy_atomic
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<IssueTransferredOutView<'static>>>

@@ -393,6 +393,19 @@ impl Store {
         if let Some(retry) = source_book.transfers.saga.retry(&actor, key) {
             return self.resume_request(source, target, callers, &request, retry).await;
         }
+        if let Some(transfer) = source_book
+            .transfers
+            .receipts
+            .get(&actor)
+            .and_then(|receipts| receipts.get(key))
+        {
+            ensure!(
+                request_matches(&transfer.identity(), input, destination, expected),
+                IssueError::KeyConflict
+            );
+            self.ensure_transfer_readable(source, target, callers, transfer).await?;
+            return Ok(transfer.receipt.clone());
+        }
         let target_book = target.issue_book(destination).await?;
         if let Some(retry) = target_book.transfers.saga.retry(&actor, key) {
             ensure!(retry_source_board(&retry) == board, IssueError::KeyConflict);

@@ -1,5 +1,7 @@
 mod accessors;
 mod codec;
+mod legacy_json;
+pub use legacy_json::from_legacy_event;
 
 pub use crate::r#gen::trogonai::board::threads::state::v1 as state_v1;
 pub use crate::r#gen::trogonai::board::threads::v1;

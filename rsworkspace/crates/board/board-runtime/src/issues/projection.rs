@@ -9,11 +9,18 @@ use trogon_decider_runtime::{
 
 use crate::Store;
 
+#[derive(serde::Deserialize)]
+pub(crate) struct LegacyProjection<S> {
+    pub(crate) cursor: u64,
+    pub(crate) state: S,
+}
+
 pub(super) trait IssueProjection: Default {
     const FILTER: &'static str;
     const KEY: &'static str;
     type Payload: SnapshotPayloadEncode + SnapshotPayloadDecode + SnapshotType;
 
+    fn restore_legacy(state: serde_json::Value) -> Result<Self>;
     fn restore(payload: Self::Payload) -> Result<Self>;
     fn snapshot(&self) -> Self::Payload;
     fn apply(&mut self, board: &str, record: EventData<'_>) -> Result<()>;
@@ -24,10 +31,20 @@ impl Store {
         let cached = self.snapshots.entry(P::KEY).await?;
         let expected = cached.as_ref().map_or(0, |entry| entry.revision);
         let (mut cursor, mut state) = cached
-            .and_then(|entry| EncodedSnapshot::from_bytes(&entry.value).ok())
-            .filter(|snapshot| snapshot.position.as_u64() <= head)
-            .and_then(|encoded| decode_snapshot::<P::Payload>(encoded).ok())
-            .and_then(|snapshot| Some((snapshot.position.as_u64(), P::restore(snapshot.payload).ok()?)))
+            .and_then(|entry| {
+                let Ok(encoded) = EncodedSnapshot::from_bytes(&entry.value) else {
+                    let legacy: LegacyProjection<serde_json::Value> = serde_json::from_slice(&entry.value).ok()?;
+                    if legacy.cursor > head {
+                        return None;
+                    }
+                    return Some((legacy.cursor, P::restore_legacy(legacy.state).ok()?));
+                };
+                if encoded.position.as_u64() > head {
+                    return None;
+                }
+                let snapshot = decode_snapshot::<P::Payload>(encoded).ok()?;
+                Some((snapshot.position.as_u64(), P::restore(snapshot.payload).ok()?))
+            })
             .unwrap_or_default();
         let mut replayed = 0_u64;
         while cursor < head {
