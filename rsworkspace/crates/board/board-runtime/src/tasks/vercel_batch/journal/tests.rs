@@ -913,3 +913,52 @@ async fn differing_partial_batch_plan_after_expiry_uses_new_chunks() -> Result<(
     assert!(accepted.chunk_count.is_some_and(|count| count > 1));
     Ok(())
 }
+
+#[tokio::test]
+async fn invalid_staged_batch_leaves_channel_uncreated() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("invalid-staged"))?;
+    let manifest = TaskBatchManifest {
+        channel: "unused".into(),
+        thread_ids: vec!["thr-01jd0000000000000000000001".into()],
+        ..Default::default()
+    };
+    let channel = manifest.channel.parse()?;
+    seed_staged_journal(
+        &store,
+        &subject,
+        &caller.actor(),
+        vec![
+            (super::STAGED_THREAD_EVENT, vec![0xff]),
+            (ACCEPTED, manifest.encode_to_vec()),
+        ],
+    )
+    .await?;
+    let result = store.finish_batch(BOARD, &subject).await;
+    assert!(result.is_err());
+    assert!(!store.board_state(BOARD).await?.channels().contains(&channel));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ready_prefix_rejects_a_gap_before_materialization() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = store
+        .accept_vercel_batch(BOARD, &caller, batch(None, "ready-gap")?)
+        .await?;
+    let decision = store.batch_decision(&subject).await?.context("accepted batch")?;
+    let ready = trogonai_proto::board::threads::v1::BatchThreadReady {
+        index: 1,
+        thread: decision.manifest.thread_ids[1].clone(),
+    };
+    seed_staged_journal(
+        &store,
+        &subject,
+        &caller.actor(),
+        vec![(super::READY, ready.encode_to_vec())],
+    )
+    .await?;
+    let decision = store.batch_decision(&subject).await;
+    assert!(matches!(decision, Err(ref error) if error.is::<super::InvalidBatchJournalError>()));
+    Ok(())
+}

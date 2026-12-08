@@ -141,18 +141,16 @@ impl Store {
         if matches!(kind, CHUNK | RESERVATIONS_STARTED | RESERVATIONS_CANCELLED) {
             return Ok(None);
         }
-        let ready = if kind == READY {
-            trogonai_proto::board::threads::v1::BatchThreadReady::decode_from_slice(&record.payload)
-                .context(InvalidBatchJournalError("invalid batch event payload"))?
-                .index as usize
-                + 1
-        } else {
-            0
-        };
+        let has_ready = kind == READY;
+        let last_sequence = record.sequence;
         let mut record = record;
-        if ready > 0 {
+        if has_ready {
             let mut next = 1;
             loop {
+                ensure!(
+                    next <= last_sequence,
+                    InvalidBatchJournalError("missing batch acceptance")
+                );
                 record = self.stream().get_first_raw_message_by_subject(subject, next).await?;
                 if record
                     .headers
@@ -175,6 +173,28 @@ impl Store {
         );
         let manifest =
             decode_manifest(kind, &record.payload).context(InvalidBatchJournalError("invalid batch event payload"))?;
+        let mut ready = 0;
+        let mut sequence = record.sequence;
+        while sequence < last_sequence {
+            let next = self
+                .stream()
+                .get_first_raw_message_by_subject(subject, sequence + 1)
+                .await?;
+            ensure!(
+                next.headers
+                    .get(TROGON_EVENT_TYPE)
+                    .is_some_and(|value| value.as_str() == READY),
+                InvalidBatchJournalError("unexpected event after acceptance")
+            );
+            let item = trogonai_proto::board::threads::v1::BatchThreadReady::decode_from_slice(&next.payload)
+                .context(InvalidBatchJournalError("invalid readiness payload"))?;
+            ensure!(
+                item.index as usize == ready && manifest.thread_ids.get(ready) == Some(&item.thread),
+                InvalidBatchJournalError("invalid readiness prefix")
+            );
+            ready += 1;
+            sequence = next.sequence;
+        }
         let actor = manifest
             .items
             .first()
@@ -200,9 +220,12 @@ impl Store {
             .parse()
             .context(InvalidBatchJournalError("invalid batch channel"))?;
         if !decision.complete {
-            if !self.board_state(board).await?.channels().contains(&channel) {
-                self.record_channel(board, channel.clone(), &decision.actor).await?;
-            }
+            let ensure_channel = async {
+                if !self.board_state(board).await?.channels().contains(&channel) {
+                    self.record_channel(board, channel.clone(), &decision.actor).await?;
+                }
+                anyhow::Ok(())
+            };
             if !decision.manifest.items.is_empty() || decision.manifest.chunk_count.is_some() {
                 let mut fragments = Vec::new();
                 if decision.manifest.chunk_count.is_some() {
@@ -231,6 +254,7 @@ impl Store {
                     }
                 }
                 let plan = super::admission::resolve_plan(&decision.manifest, &fragments)?;
+                ensure_channel.await?;
                 let hash = subject
                     .rsplit_once('.')
                     .context(InvalidBatchJournalError("invalid batch subject"))?
@@ -291,6 +315,7 @@ impl Store {
                     .await?;
             } else {
                 let events = self.batch_thread_events(subject, &decision).await?;
+                ensure_channel.await?;
                 let mut conflicts = Vec::new();
                 for (index, thread) in decision.manifest.thread_ids.iter().enumerate() {
                     if decision.manifest.reservation_attempt_id.is_none()
