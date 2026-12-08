@@ -535,8 +535,8 @@ async fn different_claim_keys_race_one_ready_task() {
 #[tokio::test]
 async fn retry_recovers_a_claim_interrupted_after_pin_or_after_grant() {
     for point in [
-        board_runtime::tasks::ClaimInterruption::AfterPin,
-        board_runtime::tasks::ClaimInterruption::AfterThreadAppend,
+        board_runtime::tasks::TaskInterruption::AfterPin,
+        board_runtime::tasks::TaskInterruption::AfterThreadAppend,
     ] {
         let server = common::Server::start().await;
         let store = Store::open(server.jetstream().await).await.unwrap();
@@ -557,7 +557,7 @@ async fn retry_recovers_a_claim_interrupted_after_pin_or_after_grant() {
             idempotency_key: "retry".into(),
         };
         let mut before = TaskQueue::open(&store).await.unwrap();
-        before.interrupt_claim_at(point);
+        before.interrupt_at(point);
         assert!(
             before
                 .claim_next(BOARD, &req)
@@ -625,8 +625,8 @@ async fn imports_legacy_claim_slots_and_requires_a_receipt_for_a_winner() {
 #[tokio::test]
 async fn tick_finishes_graph_proposals_interrupted_before_or_after_the_thread_effect() {
     for point in [
-        board_runtime::tasks::ClaimInterruption::AfterProposal,
-        board_runtime::tasks::ClaimInterruption::AfterGraphThreadAppend,
+        board_runtime::tasks::TaskInterruption::AfterProposal,
+        board_runtime::tasks::TaskInterruption::AfterGraphThreadAppend,
     ] {
         let server = common::Server::start().await;
         let store = Store::open(server.jetstream().await).await.unwrap();
@@ -640,7 +640,7 @@ async fn tick_finishes_graph_proposals_interrupted_before_or_after_the_thread_ef
         store.thread(BOARD, &create(WORK)).await.unwrap();
         store.thread(BOARD, &create(REVIEW)).await.unwrap();
         let mut before = TaskQueue::open(&store).await.unwrap();
-        before.interrupt_claim_at(point);
+        before.interrupt_at(point);
         let edit = set_needs(WORK, REVIEW);
         assert!(
             before
@@ -661,4 +661,201 @@ async fn tick_finishes_graph_proposals_interrupted_before_or_after_the_thread_ef
             revision
         );
     }
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn two_reactors_resume_a_plan_after_the_target_append() {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "reactor".into() },
+        })
+        .await
+        .unwrap();
+    store.thread(BOARD, &create(WORK)).await.unwrap();
+    let queue = TaskQueue::open(&store).await.unwrap();
+    queue.tick(BOARD).await.unwrap();
+    let mut dependent = create(REVIEW);
+    if let ThreadAction::CreateTask { needs, .. } = &mut dependent.action {
+        needs.insert(WORK.into());
+    }
+    store.thread(BOARD, &dependent).await.unwrap();
+    let mut interrupted = TaskQueue::open(&store).await.unwrap();
+    interrupted.interrupt_at(board_runtime::tasks::TaskInterruption::BeforeReactionSettle);
+    assert!(
+        interrupted
+            .tick(BOARD)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("interrupted before reaction settle")
+    );
+    let position = store
+        .thread_state(BOARD, REVIEW)
+        .await
+        .unwrap()
+        .root()
+        .unwrap()
+        .revision;
+    let gate = tokio::sync::Barrier::new(2);
+    let worker = async || {
+        let q = TaskQueue::open(&store).await.unwrap();
+        gate.wait().await;
+        q.tick(BOARD).await.unwrap();
+    };
+    tokio::join!(worker(), worker());
+    assert_eq!(
+        store
+            .thread_state(BOARD, REVIEW)
+            .await
+            .unwrap()
+            .root()
+            .unwrap()
+            .revision,
+        position
+    );
+    let stream = js.get_stream("BOARD_EVENTS").await.unwrap();
+    let subject = format!("trogonai.board.v1.events.{BOARD}.task_reactor.reactor");
+    let mut seen = BTreeSet::new();
+    let mut next = 1;
+    loop {
+        let raw = match stream
+            .raw_message_builder()
+            .sequence(next)
+            .next_by_subject(subject.as_str())
+            .send()
+            .await
+        {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == stream::RawMessageErrorKind::NoMessageFound => break,
+            Err(e) => panic!("{e}"),
+        };
+        if raw
+            .headers
+            .get("Trogon-Event-Type")
+            .is_some_and(|v| v.as_str() == "trogonai.board.tasks.v1.ReactionPlanned")
+        {
+            let plan =
+                <trogonai_proto::board::tasks::v1::ReactionPlanned as buffa::Message>::decode_from_slice(&raw.payload)
+                    .unwrap();
+            assert!(seen.insert(plan.source_sequence));
+        }
+        next = raw.sequence + 1;
+    }
+    assert!(!seen.is_empty());
+}
+
+#[tokio::test]
+async fn renewal_racing_expiry_never_expires_the_extended_lease() {
+    let server = common::Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "lease".into() },
+        })
+        .await
+        .unwrap();
+    store.thread(BOARD, &create(WORK)).await.unwrap();
+    let action = |command, now_ms| ThreadCommand {
+        actor: "worker".into(),
+        idempotency_key: None,
+        action: ThreadAction::Task { command, now_ms },
+        ..create(WORK)
+    };
+    store
+        .thread(BOARD, &action(TaskCommand::Claim { lease_ms: 100 }, 10))
+        .await
+        .unwrap();
+    let renew = action(
+        TaskCommand::Renew {
+            epoch: 1,
+            lease_ms: 1000,
+        },
+        109,
+    );
+    let expire = action(TaskCommand::Expire { epoch: 1 }, 110);
+    let barrier = tokio::sync::Barrier::new(2);
+    let run = async |cmd: &ThreadCommand| {
+        barrier.wait().await;
+        store.thread(BOARD, cmd).await
+    };
+    let (renewed, expired) = tokio::join!(run(&renew), run(&expire));
+    assert!(renewed.is_ok() || expired.is_ok());
+    let state = store.thread_state(BOARD, WORK).await.unwrap();
+    assert_eq!(
+        state.task().unwrap().status().as_str(),
+        if renewed.is_ok() { "claimed" } else { "ready" }
+    );
+}
+
+#[tokio::test]
+async fn imports_an_idle_slot_and_recovers_a_legacy_winner_from_its_thread_receipt() {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "legacy".into() },
+        })
+        .await
+        .unwrap();
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let kv = js.get_key_value("board-task-needs").await.unwrap();
+    let first = ClaimNext {
+        actor: "a".into(),
+        channel: "dev".into(),
+        labels: Default::default(),
+        lease_ms: 1000,
+        wait_ms: 0,
+        idempotency_key: "i".into(),
+    };
+    let idle = format!("claim.{BOARD}.YQ.aQ");
+    kv.put(
+        &idle,
+        serde_json::to_vec(&serde_json::json!({"request":first,"candidate":null,"won":false}))
+            .unwrap()
+            .into(),
+    )
+    .await
+    .unwrap();
+    assert!(queue.claim_next(BOARD, &first).await.unwrap().is_none());
+    assert!(kv.get(&idle).await.unwrap().is_none());
+    let req = ClaimNext {
+        idempotency_key: "w".into(),
+        ..first
+    };
+    let created = store.thread(BOARD, &create(WORK)).await.unwrap();
+    let revision = created.state.root().unwrap().revision;
+    let grant = ThreadCommand {
+        actor: "a".into(),
+        idempotency_key: Some("board.claim-next.w".into()),
+        action: ThreadAction::ClaimReady {
+            if_revision: revision,
+            lease_ms: req.lease_ms,
+            now_ms: 1,
+        },
+        ..create(WORK)
+    };
+    store.thread(BOARD, &grant).await.unwrap();
+    let won = format!("claim.{BOARD}.YQ.dw");
+    kv.put(
+        &won,
+        serde_json::to_vec(
+            &serde_json::json!({"request":req,"candidate":{"thread":WORK,"revision":revision},"won":true}),
+        )
+        .unwrap()
+        .into(),
+    )
+    .await
+    .unwrap();
+    let (id, state) = queue.claim_next(BOARD, &req).await.unwrap().unwrap();
+    assert_eq!(id, WORK);
+    assert_eq!(state.task().unwrap().attempts(), 1);
+    assert!(kv.get(&won).await.unwrap().is_none());
 }

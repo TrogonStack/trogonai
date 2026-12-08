@@ -4127,6 +4127,10 @@ pub struct ReactionPlannedView<'a> {
         'a,
         super::super::__buffa::view::ReactionTargetView<'a>,
     >,
+    /// Field 4: `timer`
+    pub timer: ::core::option::Option<bool>,
+    /// Field 5: `now_ms`
+    pub now_ms: ::core::option::Option<u64>,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -4194,6 +4198,20 @@ impl<'a> ::buffa::MessageView<'a> for ReactionPlannedView<'a> {
                 view.source_sequence = ::buffa::types::decode_uint64(&mut cur)?;
                 view.__buffa_required_seen_0 |= 2u64;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.timer = Some(::buffa::types::decode_bool(&mut cur)?);
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.now_ms = Some(::buffa::types::decode_uint64(&mut cur)?);
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -4241,6 +4259,8 @@ impl<'a> ::buffa::MessageView<'a> for ReactionPlannedView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            timer: self.timer,
+            now_ms: self.now_ms,
             ..::core::default::Default::default()
         })
     }
@@ -4261,6 +4281,12 @@ impl<'a> ::buffa::ViewEncode<'a> for ReactionPlannedView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.timer.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if let Some(v) = self.now_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -4280,6 +4306,12 @@ impl<'a> ::buffa::ViewEncode<'a> for ReactionPlannedView<'a> {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if let Some(v) = self.timer {
+            ::buffa::types::put_bool_field(4u32, v, buf);
+        }
+        if let Some(v) = self.now_ms {
+            ::buffa::types::put_uint64_field(5u32, v, buf);
         }
     }
 }
@@ -4313,6 +4345,12 @@ impl<'__a> ::serde::Serialize for ReactionPlannedView<'__a> {
         }
         if !self.targets.is_empty() {
             __map.serialize_entry("targets", &*self.targets)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.timer {
+            __map.serialize_entry("timer", &__v)?;
+        }
+        if let ::core::option::Option::Some(__v) = self.now_ms {
+            __map.serialize_entry("nowMs", &::buffa::json_helpers::ProtoJson(&__v))?;
         }
         __map.end()
     }
@@ -4426,6 +4464,16 @@ impl ReactionPlannedOwnedView {
         super::super::__buffa::view::ReactionTargetView<'_>,
     > {
         &self.0.reborrow().targets
+    }
+    /// Field 4: `timer`
+    #[must_use]
+    pub fn timer(&self) -> ::core::option::Option<bool> {
+        self.0.reborrow().timer
+    }
+    /// Field 5: `now_ms`
+    #[must_use]
+    pub fn now_ms(&self) -> ::core::option::Option<u64> {
+        self.0.reborrow().now_ms
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ReactionPlannedView<'static>>>

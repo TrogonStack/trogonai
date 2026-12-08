@@ -379,6 +379,7 @@ fn task() -> v1::Task {
         assignee: Some("worker".to_owned()),
         needs: string_set(&["thr-2"]).into(),
         completed_needs: string_set(&["thr-2"]).into(),
+        observed_positions: Default::default(),
     }
 }
 

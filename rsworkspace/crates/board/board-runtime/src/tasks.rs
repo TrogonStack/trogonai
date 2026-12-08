@@ -7,9 +7,8 @@ use async_nats::jetstream::kv;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{AccessContext, ChannelPath},
-    task::TaskCommand,
     task_claim::TaskClaimState,
-    thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
+    thread::{ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -24,12 +23,13 @@ use crate::{Store, board_id, thread_id};
 
 mod claims;
 mod constants;
-pub use claims::LegacyClaimCorrupt;
+pub use claims::LegacyClaimCorruptError as LegacyClaimCorrupt;
 mod graph;
 mod index;
 mod legacy_graph;
 mod plan;
 mod projection;
+mod reactor;
 mod vercel_batch;
 pub use plan::{PlanNeed, PlanTask};
 pub use vercel_batch::{VercelBatch, VercelBatchReceipt, VercelBatchTask};
@@ -67,16 +67,17 @@ struct GraphIntent {
 
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClaimInterruption {
+pub enum TaskInterruption {
     AfterPin,
     AfterThreadAppend,
     AfterProposal,
     AfterGraphThreadAppend,
+    BeforeReactionSettle,
 }
 
 pub struct TaskQueue<'a> {
     #[cfg(feature = "test-support")]
-    interrupt_at: Option<ClaimInterruption>,
+    interrupt_at: Option<TaskInterruption>,
     store: &'a Store,
     ready: kv::Store,
     needs: kv::Store,
@@ -126,7 +127,7 @@ impl<'a> TaskQueue<'a> {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn interrupt_claim_at(&mut self, point: ClaimInterruption) {
+    pub fn interrupt_at(&mut self, point: TaskInterruption) {
         self.interrupt_at = Some(point);
     }
 
@@ -143,27 +144,6 @@ impl<'a> TaskQueue<'a> {
         self.recover_vercel_batches(board).await?;
         self.recover_graph(board).await?;
         self.tick_rows(board).await
-    }
-
-    async fn react(&self, board: &str, thread: &str, command: TaskCommand, now_ms: u64) -> Result<()> {
-        let cmd = ThreadCommand {
-            actor_profile: None,
-            actor_is_workload: false,
-            can_write_locked: true,
-            thread_id: thread.into(),
-            actor: "board.reactor".into(),
-            idempotency_key: None,
-            action: ThreadAction::Task { command, now_ms },
-        };
-        if let Err(err) = self.store.thread(board, &cmd).await {
-            let state = self.store.thread_state(board, thread).await?;
-            match state.decide(&cmd) {
-                Err(ThreadError::NoChange | ThreadError::Deleted) => {}
-                Ok(events) if events.is_empty() => {}
-                _ => return Err(err),
-            }
-        }
-        Ok(())
     }
 
     pub async fn validate_needs(&self, board: &str, thread: &str, needs: &BTreeSet<String>) -> Result<()> {
@@ -339,7 +319,7 @@ impl<'a> TaskQueue<'a> {
                         .await?;
                         #[cfg(feature = "test-support")]
                         ensure!(
-                            self.interrupt_at != Some(ClaimInterruption::AfterPin),
+                            self.interrupt_at != Some(TaskInterruption::AfterPin),
                             "interrupted after claim pin"
                         );
                         continue;

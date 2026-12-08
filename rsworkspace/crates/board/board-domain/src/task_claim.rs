@@ -81,7 +81,13 @@ impl Decider for TaskClaimCommand {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ClaimError> {
-        match (state, &command.transition) {
+        Ok(Decision::event(state.transition(&command.transition)?))
+    }
+}
+
+impl TaskClaimState {
+    fn transition(&self, transition: &Event) -> Result<TaskClaimEvent, ClaimError> {
+        match (self, transition) {
             (
                 TaskClaimState::Idle { request, .. }
                 | TaskClaimState::Pinned { request, .. }
@@ -105,10 +111,10 @@ impl Decider for TaskClaimCommand {
             _ => {}
         }
         let event = TaskClaimEvent {
-            event: Some(command.transition.clone()),
+            event: Some(transition.clone()),
         };
-        state.clone().evolve(&event)?;
-        Ok(Decision::event(event))
+        self.clone().evolve(&event)?;
+        Ok(event)
     }
 }
 
@@ -134,18 +140,12 @@ impl Decider for OpenTaskClaim {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ClaimError> {
-        let opening = TaskClaimCommand {
-            subject_id: command.subject_id.clone(),
-            transition: command.request.clone().into(),
-        };
-        TaskClaimCommand::decide(state, &opening)?;
+        let opening = state.transition(&command.request.clone().into())?;
         let Some(pin) = &command.candidate else {
             return if command.won {
                 Err(ClaimError::InvalidTransition)
             } else {
-                Ok(Decision::event(TaskClaimEvent {
-                    event: Some(opening.transition),
-                }))
+                Ok(Decision::event(opening))
             };
         };
         if pin.attempt != 1 {
@@ -165,11 +165,6 @@ impl Decider for OpenTaskClaim {
                 ),
             });
         }
-        Ok(Decision::events(Events::from_first(
-            TaskClaimEvent {
-                event: Some(opening.transition),
-            },
-            events,
-        )))
+        Ok(Decision::events(Events::from_first(opening, events)))
     }
 }

@@ -84,6 +84,8 @@ message ReactionPlanned {
   string source_subject = 1 [features.field_presence = LEGACY_REQUIRED];
   uint64 source_sequence = 2 [features.field_presence = LEGACY_REQUIRED];
   repeated ReactionTarget targets = 3;
+  bool timer = 4;
+  uint64 now_ms = 5;
 }
 
 message ReactionTarget {

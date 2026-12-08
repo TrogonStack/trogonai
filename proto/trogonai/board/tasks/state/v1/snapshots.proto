@@ -10,3 +10,8 @@ message TaskGraphStateSnapshot {
   repeated string committed = 3;
   repeated string abandoned = 4;
 }
+
+message TaskReactorStateSnapshot {
+  uint64 settled = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.tasks.v1.ReactionPlanned pending = 2;
+}

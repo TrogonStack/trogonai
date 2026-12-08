@@ -168,6 +168,8 @@ pub enum TaskCommand {
     DependencyChanged {
         dependency: String,
         completed: bool,
+        #[serde(default)]
+        observed_position: u64,
     },
     Expire {
         epoch: u64,
@@ -260,6 +262,7 @@ impl TaskExt for Task {
             assignee: None,
             needs: string_set(needs).into(),
             completed_needs: string_set(BTreeSet::new()).into(),
+            observed_positions: Default::default(),
         }
     }
 
@@ -674,7 +677,14 @@ impl TaskExt for Task {
                 self.assignee.clone_from(&assigned.assignee);
             }
             Some(TaskEventCase::DependencyChanged(change)) => {
-                if self.needs().contains(&change.dependency) {
+                if self.needs().contains(&change.dependency)
+                    && self
+                        .observed_positions
+                        .get(&change.dependency)
+                        .is_none_or(|pos| *pos < change.observed_position)
+                {
+                    self.observed_positions
+                        .insert(change.dependency.clone(), change.observed_position);
                     let mut completed: BTreeSet<_> = self.completed_needs().iter().cloned().collect();
                     if change.completed {
                         completed.insert(change.dependency.clone());
@@ -790,7 +800,30 @@ impl TaskExt for Task {
                 }
                 needs_changed_event(needs.clone(), completed.clone())
             }
-            TaskCommand::DependencyChanged { dependency, completed } => {
+            TaskCommand::DependencyChanged {
+                dependency,
+                completed,
+                observed_position,
+            } if *observed_position != 0 => {
+                if !self.needs().contains(dependency)
+                    || self
+                        .observed_positions
+                        .get(dependency)
+                        .is_some_and(|pos| pos >= observed_position)
+                {
+                    return Ok(vec![]);
+                }
+                task_event(TaskEventCase::DependencyChanged(Box::new(
+                    v1::TaskDependencyChangedEvent {
+                        dependency: dependency.clone(),
+                        completed: *completed,
+                        observed_position: *observed_position,
+                    },
+                )))
+            }
+            TaskCommand::DependencyChanged {
+                dependency, completed, ..
+            } => {
                 if !self.needs().iter().any(|need| need == dependency)
                     || self.completed_needs().iter().any(|need| need == dependency) == *completed
                 {

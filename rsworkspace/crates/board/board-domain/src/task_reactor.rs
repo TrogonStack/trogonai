@@ -1,0 +1,71 @@
+use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogonai_proto::board::tasks::{
+    state_v1::TaskReactorStateSnapshot,
+    v1::{__buffa::oneof::task_reactor_event::Event, TaskReactorEvent},
+};
+
+#[derive(Default, Clone, Debug)]
+pub struct TaskReactor(pub TaskReactorStateSnapshot);
+impl StateSnapshot for TaskReactor {
+    type Payload = TaskReactorStateSnapshot;
+}
+impl From<TaskReactorStateSnapshot> for TaskReactor {
+    fn from(value: TaskReactorStateSnapshot) -> Self {
+        Self(value)
+    }
+}
+impl AsRef<TaskReactorStateSnapshot> for TaskReactor {
+    fn as_ref(&self) -> &TaskReactorStateSnapshot {
+        &self.0
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("reaction already settled or another plan is pending")]
+pub struct StaleReactionError;
+
+impl Evolve<TaskReactorEvent> for TaskReactor {
+    type Error = StaleReactionError;
+    fn evolve(mut self, event: &TaskReactorEvent) -> Result<Self, StaleReactionError> {
+        match event.event.as_ref() {
+            Some(Event::Planned(plan))
+                if !self.0.pending.is_set() && (plan.timer == Some(true) || plan.source_sequence > self.0.settled) =>
+            {
+                self.0.pending = plan.as_ref().clone().into();
+            }
+            Some(Event::Settled(done))
+                if self
+                    .0
+                    .pending
+                    .as_option()
+                    .is_some_and(|p| p.source_sequence == done.source_sequence) =>
+            {
+                if self.0.pending.as_option().is_some_and(|p| p.timer != Some(true)) {
+                    self.0.settled = done.source_sequence;
+                }
+                self.0.pending = Default::default();
+            }
+            _ => return Err(StaleReactionError),
+        }
+        Ok(self)
+    }
+}
+
+pub struct React(pub Event);
+impl Decider for React {
+    type StreamId = str;
+    type State = TaskReactor;
+    type Event = TaskReactorEvent;
+    type DecideError = StaleReactionError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+    fn stream_id(&self) -> &str {
+        "reactor"
+    }
+    fn decide(state: &TaskReactor, command: &Self) -> Result<Decision<Self>, StaleReactionError> {
+        let event = TaskReactorEvent {
+            event: Some(command.0.clone()),
+        };
+        state.clone().evolve(&event)?;
+        Ok(Decision::event(event))
+    }
+}

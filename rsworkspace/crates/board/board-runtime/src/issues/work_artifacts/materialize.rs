@@ -16,21 +16,37 @@ pub(super) fn output_intent(event: &ThreadEvent) -> Option<&TaskOutputIntent> {
 
 impl Store {
     pub(crate) async fn materialize_task_outputs(&self, board: &str, event: &ThreadEvent) -> Result<Option<Vec<u64>>> {
+        let numbers = self.materialize_output_records(board, event).await?;
+        self.reconcile_output_work(board, event).await?;
+        Ok(numbers)
+    }
+
+    pub(crate) async fn materialize_output_records(
+        &self,
+        board: &str,
+        event: &ThreadEvent,
+    ) -> Result<Option<Vec<u64>>> {
         let Some(intent) = output_intent(event) else {
             return Ok(None);
         };
         let task = event.task().context("missing completed task")?;
         let proof = task.completion.as_option().context("missing task completion proof")?;
-        let numbers = if self.deletions.deleted(board, &intent.issue_id).await? {
-            None
-        } else {
-            Some(self.save_task_outputs(board, event, intent, proof.epoch).await?)
+        if self.deletions.deleted(board, &intent.issue_id).await? {
+            return Ok(None);
+        }
+        Ok(Some(self.save_task_outputs(board, event, intent, proof.epoch).await?))
+    }
+
+    pub(crate) async fn reconcile_output_work(&self, board: &str, event: &ThreadEvent) -> Result<()> {
+        let Some(intent) = output_intent(event) else {
+            return Ok(());
         };
+        let task = event.task().context("missing completed task")?;
         for issue in &intent.linked_issue_ids {
             self.reconcile_work_link(board, issue, &event.thread_id, &event.actor, Some(task))
                 .await?;
         }
-        Ok(numbers)
+        Ok(())
     }
 
     async fn save_task_outputs(

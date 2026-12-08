@@ -24,6 +24,7 @@ pub mod task;
 pub mod task_claim;
 pub mod task_completion;
 pub mod task_graph;
+pub mod task_reactor;
 pub mod tenant_definitions;
 pub mod thread;
 pub mod view_catalog;

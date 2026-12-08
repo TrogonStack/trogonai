@@ -10,6 +10,10 @@ use std::collections::BTreeSet;
 use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult, Headers, StreamPosition};
 use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_graph_event::Event};
 
+fn graph_error(error: &anyhow::Error) -> Option<&GraphError> {
+    error.chain().find_map(|cause| cause.downcast_ref::<GraphError>())
+}
+
 type ThreadResult = ExecutionResult<ThreadState, ThreadEvent>;
 
 impl TaskQueue<'_> {
@@ -65,7 +69,12 @@ impl TaskQueue<'_> {
                         match self.store.append_thread(board, &intent.command, expected).await {
                             Ok(value) => result = Some(value),
                             Err(error) if is_revision_conflict(&error) => (),
-                            Err(error) => return Err(error),
+                            Err(error) => {
+                                result = self.recovered_graph_result(board, &intent).await?;
+                                if result.is_none() {
+                                    return Err(error);
+                                }
+                            }
                         }
                     }
                     _ => {
@@ -78,6 +87,12 @@ impl TaskQueue<'_> {
                         };
                         if let Err(error) = self.store.append_thread(board, &close, expected).await
                             && !is_revision_conflict(&error)
+                            && !error.chain().any(|cause| {
+                                matches!(
+                                    cause.downcast_ref::<ThreadError>(),
+                                    Some(ThreadError::AlreadyApplied { .. })
+                                )
+                            })
                         {
                             return Err(error);
                         }
@@ -91,7 +106,7 @@ impl TaskQueue<'_> {
         }
         #[cfg(feature = "test-support")]
         ensure!(
-            result.is_none() || self.interrupt_at != Some(super::ClaimInterruption::AfterGraphThreadAppend),
+            result.is_none() || self.interrupt_at != Some(super::TaskInterruption::AfterGraphThreadAppend),
             "interrupted after graph thread append"
         );
         if let Some(applied) = &result {
@@ -132,7 +147,8 @@ impl TaskQueue<'_> {
             .idempotency_key
             .get_or_insert_with(|| format!("board.graph.{}", ulid::Ulid::new()))
             .clone();
-        for _ in 0..super::constants::GRAPH_RETRIES {
+        let mut conflicts = 0;
+        while conflicts < super::constants::GRAPH_RETRIES {
             self.project_rows(board).await?;
             let seen = self.store.observe_thread(board, &command.thread_id).await?;
             let vercel = matches!(
@@ -171,21 +187,22 @@ impl TaskQueue<'_> {
                 key: key.clone(),
                 expected_position: seen.position.context("missing task position")?.as_u64(),
                 now_ms,
-                frozen_command: serde_json::to_vec(&command)?.into(),
+                frozen_command: serde_json::to_vec(&command)?,
             };
             match self.record_graph(board, proposal.clone()).await {
                 Ok(()) => {
                     #[cfg(feature = "test-support")]
                     ensure!(
-                        self.interrupt_at != Some(super::ClaimInterruption::AfterProposal),
+                        self.interrupt_at != Some(super::TaskInterruption::AfterProposal),
                         "interrupted after graph proposal"
                     );
                     if let Some(result) = self.finish_proposal(board, &proposal).await? {
                         return Ok(result);
                     }
                 }
-                Err(error) => match error.chain().find_map(|c| c.downcast_ref::<GraphError>()) {
+                Err(error) => match graph_error(&error) {
                     Some(GraphError::NotIndexed(ids)) => {
+                        let mut registered = false;
                         for id in ids {
                             let source = self.store.observe_thread(board, id).await?;
                             let task = source.state.task().ok_or(TaskError::InvalidDependencies)?;
@@ -194,19 +211,25 @@ impl TaskQueue<'_> {
                                 needs: task.needs().to_vec(),
                                 thread_position: source.position.context("missing task position")?.as_u64(),
                             };
-                            if let Err(error) = self.record_graph(board, register).await
-                                && !is_revision_conflict(&error)
-                            {
-                                return Err(error);
+                            match self.record_graph(board, register).await {
+                                Ok(()) => registered = true,
+                                Err(error)
+                                    if is_revision_conflict(&error)
+                                        || graph_error(&error) == Some(&GraphError::Pending) => {}
+                                Err(error) => return Err(error),
                             }
+                        }
+                        if registered {
+                            continue;
                         }
                     }
                     Some(GraphError::Pending) => self.recover_graph(board).await?,
                     Some(GraphError::Cycle) => return Err(TaskError::InvalidDependencies.into()),
-                    _ if is_revision_conflict(&error) => continue,
+                    _ if is_revision_conflict(&error) => (),
                     _ => return Err(error),
                 },
             }
+            conflicts += 1;
         }
         anyhow::bail!("dependency proposal conflict retry limit exceeded")
     }
@@ -221,3 +244,6 @@ impl TaskQueue<'_> {
         Ok(satisfied)
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests;

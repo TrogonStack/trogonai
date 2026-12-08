@@ -215,3 +215,143 @@ pub const __TASK_GRAPH_STATE_SNAPSHOT_JSON_ANY: ::buffa::type_registry::JsonAnyE
     from_json: ::buffa::type_registry::any_from_json::<TaskGraphStateSnapshot>,
     is_wkt: false,
 };
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TaskReactorStateSnapshot {
+    /// Field 1: `settled`
+    #[serde(rename = "settled", with = "::buffa::json_helpers::uint64")]
+    pub settled: u64,
+    /// Field 2: `pending`
+    #[serde(
+        rename = "pending",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub pending: ::buffa::MessageField<
+        super::super::v1::ReactionPlanned,
+        ::buffa::Inline<super::super::v1::ReactionPlanned>,
+    >,
+}
+impl ::core::fmt::Debug for TaskReactorStateSnapshot {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TaskReactorStateSnapshot")
+            .field("settled", &self.settled)
+            .field("pending", &self.pending)
+            .finish()
+    }
+}
+impl TaskReactorStateSnapshot {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.tasks.state.v1.TaskReactorStateSnapshot";
+}
+::buffa::impl_default_instance!(TaskReactorStateSnapshot);
+impl ::buffa::MessageName for TaskReactorStateSnapshot {
+    const PACKAGE: &'static str = "trogonai.board.tasks.state.v1";
+    const NAME: &'static str = "TaskReactorStateSnapshot";
+    const FULL_NAME: &'static str = "trogonai.board.tasks.state.v1.TaskReactorStateSnapshot";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.tasks.state.v1.TaskReactorStateSnapshot";
+}
+impl ::buffa::Message for TaskReactorStateSnapshot {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.settled) as u64;
+        if self.pending.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.pending.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_uint64_field(1u32, self.settled, buf);
+        if self.pending.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.pending.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.settled = ::buffa::types::decode_uint64(buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.pending.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.settled = 0u64;
+        self.pending = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TaskReactorStateSnapshot {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TASK_REACTOR_STATE_SNAPSHOT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.tasks.state.v1.TaskReactorStateSnapshot",
+    to_json: ::buffa::type_registry::any_to_json::<TaskReactorStateSnapshot>,
+    from_json: ::buffa::type_registry::any_from_json::<TaskReactorStateSnapshot>,
+    is_wkt: false,
+};

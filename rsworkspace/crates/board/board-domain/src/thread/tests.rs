@@ -158,6 +158,7 @@ fn dependency_reaction_reports_deleted_when_the_task_root_was_tombstoned() {
     .unwrap();
     let reactor = command(ThreadAction::Task {
         command: TaskCommand::DependencyChanged {
+            observed_position: 0,
             dependency: "required-task".into(),
             completed: true,
         },

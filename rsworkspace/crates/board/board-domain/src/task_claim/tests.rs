@@ -2,14 +2,8 @@ use super::*;
 use trogonai_proto::board::tasks::v1::{ClaimMissed, ClaimWon};
 
 fn apply(state: &TaskClaimState, transition: impl Into<Event>) -> Result<TaskClaimState, ClaimError> {
-    let command = TaskClaimCommand {
-        subject_id: "claim".into(),
-        transition: transition.into(),
-    };
-    TaskClaimCommand::decide(state, &command)?;
-    state.clone().evolve(&TaskClaimEvent {
-        event: Some(command.transition),
-    })
+    let event = state.transition(&transition.into())?;
+    state.clone().evolve(&event)
 }
 
 #[test]

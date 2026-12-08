@@ -15,7 +15,7 @@ use crate::{Family, thread_revision::is_revision_conflict};
 
 #[derive(Debug, thiserror::Error)]
 #[error("legacy claim winner has no matching thread grant")]
-pub struct LegacyClaimCorrupt;
+pub struct LegacyClaimCorruptError;
 
 pub(super) fn claim_id(req: &ClaimNext) -> Result<String> {
     let mut hash = Sha256::new();
@@ -109,7 +109,7 @@ impl TaskQueue<'_> {
                     .is_some_and(|r| r.fingerprint.as_slice() == expected);
                 command.candidate = Some(pin);
             }
-            ensure!(!record.won || command.won, LegacyClaimCorrupt);
+            ensure!(!record.won || command.won, LegacyClaimCorruptError);
         }
         let adapter = self.store.aggregate(board, Family::TaskClaim)?;
         match CommandExecution::new(&adapter, &command)
@@ -234,12 +234,23 @@ impl TaskQueue<'_> {
             };
             if let Err(error) = self.store.commit_thread(board, target, &seen).await
                 && !is_revision_conflict(&error)
+                && !error.chain().any(|cause| {
+                    matches!(
+                        cause.downcast_ref::<ThreadError>(),
+                        Some(
+                            ThreadError::AlreadyApplied { .. }
+                                | ThreadError::KeyConflict
+                                | ThreadError::Locked
+                                | ThreadError::WorkloadRequired
+                        )
+                    )
+                })
             {
                 return Err(error);
             }
             #[cfg(feature = "test-support")]
             ensure!(
-                self.interrupt_at != Some(super::ClaimInterruption::AfterThreadAppend),
+                self.interrupt_at != Some(super::TaskInterruption::AfterThreadAppend),
                 "interrupted after claim thread append"
             );
             None
@@ -250,3 +261,6 @@ impl TaskQueue<'_> {
         Ok(())
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests;

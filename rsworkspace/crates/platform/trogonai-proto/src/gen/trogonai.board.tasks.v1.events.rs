@@ -2234,6 +2234,17 @@ pub struct ReactionPlanned {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub targets: ::buffa::alloc::vec::Vec<ReactionTarget>,
+    /// Field 4: `timer`
+    #[serde(rename = "timer", skip_serializing_if = "::core::option::Option::is_none")]
+    pub timer: ::core::option::Option<bool>,
+    /// Field 5: `now_ms`
+    #[serde(
+        rename = "nowMs",
+        alias = "now_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub now_ms: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for ReactionPlanned {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2241,6 +2252,8 @@ impl ::core::fmt::Debug for ReactionPlanned {
             .field("source_subject", &self.source_subject)
             .field("source_sequence", &self.source_sequence)
             .field("targets", &self.targets)
+            .field("timer", &self.timer)
+            .field("now_ms", &self.now_ms)
             .finish()
     }
 }
@@ -2250,6 +2263,22 @@ impl ReactionPlanned {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.tasks.v1.ReactionPlanned";
+}
+impl ReactionPlanned {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::timer`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_timer(mut self, value: bool) -> Self {
+        self.timer = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::now_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_now_ms(mut self, value: u64) -> Self {
+        self.now_ms = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(ReactionPlanned);
 impl ::buffa::MessageName for ReactionPlanned {
@@ -2281,6 +2310,12 @@ impl ::buffa::Message for ReactionPlanned {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.timer.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if let Some(v) = self.now_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2299,6 +2334,12 @@ impl ::buffa::Message for ReactionPlanned {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if let Some(v) = self.timer {
+            ::buffa::types::put_bool_field(4u32, v, buf);
+        }
+        if let Some(v) = self.now_ms {
+            ::buffa::types::put_uint64_field(5u32, v, buf);
         }
     }
     fn merge_field(
@@ -2338,6 +2379,24 @@ impl ::buffa::Message for ReactionPlanned {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.targets.push(elem);
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.timer = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.now_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2348,6 +2407,8 @@ impl ::buffa::Message for ReactionPlanned {
         self.source_subject.clear();
         self.source_sequence = 0u64;
         self.targets.clear();
+        self.timer = ::core::option::Option::None;
+        self.now_ms = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ReactionPlanned {
