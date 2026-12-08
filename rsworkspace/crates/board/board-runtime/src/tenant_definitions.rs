@@ -22,7 +22,7 @@ use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot, Headers,
     Snapshots, TokioSnapshotTaskScheduler,
 };
-use trogonai_proto::tenants::{TenantDefinitionsEventCase, state_v1, v1};
+use trogonai_proto::tenants::{TenantDefinitionsEventCase, v1};
 
 mod constants;
 use constants::SUBJECT;
@@ -131,21 +131,14 @@ impl Store {
         // Command snapshots use the tenant definitions stream id, and their
         // position is the tenant subject's global stream sequence, so they can
         // seed a bounded replay through the requested global head.
-        let snapshot = match read_snapshot::<state_v1::TenantDefinitionsStateSnapshot, _>(
-            &self.snapshots,
-            TENANT_DEFINITIONS_STREAM_ID,
-        )
-        .await
-        {
-            Ok(snapshot) => snapshot,
-            Err(SnapshotStoreError::Codec(_)) => None,
-            Err(error) => return Err(error.into()),
-        };
+        let snapshot =
+            match read_snapshot::<TenantDefinitionsState, _>(&self.snapshots, TENANT_DEFINITIONS_STREAM_ID).await {
+                Ok(snapshot) => snapshot,
+                Err(SnapshotStoreError::Codec(_)) => None,
+                Err(error) => return Err(error.into()),
+            };
         let (mut position, mut state) = match snapshot {
-            Some(snapshot) if snapshot.position.as_u64() <= head => (
-                snapshot.position.as_u64(),
-                TenantDefinitionsState::from(snapshot.payload),
-            ),
+            Some(snapshot) if snapshot.position.as_u64() <= head => (snapshot.position.as_u64(), snapshot.payload),
             _ => (0, TenantDefinitionsState::default()),
         };
         while position < head {

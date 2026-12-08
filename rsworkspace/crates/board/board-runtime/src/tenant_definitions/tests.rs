@@ -76,7 +76,7 @@ async fn put_snapshot(
     state: &TenantDefinitionsState,
 ) -> Result<()> {
     let snapshot_type = state_v1::TenantDefinitionsStateSnapshot::snapshot_type()?;
-    let payload = SnapshotPayloadEncode::encode(state.as_ref())?;
+    let payload = SnapshotPayloadEncode::encode(&state.0)?;
     let bytes =
         EncodedSnapshot::new(snapshot_type.as_str(), StreamPosition::try_new(position)?, payload).into_bytes()?;
     bucket.put(snapshot_key()?, bytes.into()).await?;

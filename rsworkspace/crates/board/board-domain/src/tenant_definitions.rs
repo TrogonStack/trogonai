@@ -7,7 +7,10 @@ use crate::issue::{FieldValue, IssueError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
-use trogon_decider_runtime::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
+use trogon_decider_runtime::{
+    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
+    SnapshotTypeName,
+};
 use trogonai_proto::tenants::{TenantDefinitionsEventCase, state_v1, v1};
 use v1::__buffa::oneof::definition::Kind as DefinitionKindProto;
 use v1::__buffa::oneof::field_kind::Kind as FieldKindProto;
@@ -137,7 +140,39 @@ impl AsRef<state_v1::TenantDefinitionsStateSnapshot> for TenantDefinitionsState 
 }
 
 impl trogon_decider::StateSnapshot for TenantDefinitionsState {
-    type Payload = state_v1::TenantDefinitionsStateSnapshot;
+    type Payload = Self;
+}
+
+impl AsRef<Self> for TenantDefinitionsState {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+impl SnapshotPayloadEncode for TenantDefinitionsState {
+    type Error = std::convert::Infallible;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        self.0.encode()
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TenantSnapshotDecodeError {
+    #[error(transparent)]
+    Protobuf(#[from] trogonai_proto::tenants::TenantDefinitionsStateSnapshotPayloadError),
+    #[error(transparent)]
+    Catalog(#[from] IssueError),
+}
+
+impl SnapshotPayloadDecode for TenantDefinitionsState {
+    type Error = TenantSnapshotDecodeError;
+
+    fn decode(data: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        let state = Self(state_v1::TenantDefinitionsStateSnapshot::decode(data)?);
+        state.catalog()?;
+        Ok(state)
+    }
 }
 
 impl SnapshotType for TenantDefinitionsState {
