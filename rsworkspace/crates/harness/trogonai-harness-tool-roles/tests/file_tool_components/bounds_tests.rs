@@ -122,7 +122,10 @@ fn a_tracked_file_under_an_ignore_rule_is_still_found_and_counted_exactly() {
         ),
         ("count", "[grep] count 1 matching lines in 1 files for literal[0-9]+\n"),
     ] {
-        let Some(grep) = Fixture::new(files()).run("grep_files", json!({"pattern":"literal[0-9]+","mode":mode})) else {
+        let Some(grep) = Fixture::new(files()).run(
+            "grep_files",
+            json!({"pattern":"literal[0-9]+","regex":false,"mode":mode}),
+        ) else {
             return;
         };
         assert_eq!(grep.content, expected, "{mode}");
