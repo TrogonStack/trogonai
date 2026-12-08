@@ -15,6 +15,12 @@ the counting rules and the data needed for the other measures.
    backend that serves the [TraceQL metrics range query API](https://grafana.com/docs/tempo/latest/api_docs/#traceql-metrics).
    The dashboard defaults to six hours. Keep the selected range within the
    backend's metrics query limit and retained trace window.
+1. If Tempo serves recent TraceQL metrics from the metrics-generator
+   `local-blocks` processor, enable that processor and set
+   `metrics_generator.processor.local_blocks.filter_server_spans: false`.
+   The harness emits skill tool calls as internal child spans. The default
+   `true` keeps only server and root spans, so recent skill reads never reach
+   the dashboard queries.
 1. To try the dashboard in Grafana, import the JSON and select the **Tempo**
    datasource. Set **Service** to the exported `service.name` if you override
    the harness default `trogonai`.
