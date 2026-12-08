@@ -1352,11 +1352,12 @@ impl Store {
         } else if matches!(cmd.request, Request::Clone { .. }) || cmd.request.writes_tenant_values() {
             Box::pin(self.guarded_shared_issue(board, callers, cmd)).await
         } else {
-            self.snapshot(board)
+            let snapshots = self.snapshot(board);
+            let execution = snapshots
                 .command(&adapter, &cmd)
                 .with_headers(Headers::from_entries([("actor", caller.actor())])?)
-                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
-                .execute()
+                .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
+            Box::pin(execution.execute())
                 .await
                 .map_err(anyhow::Error::from)
                 .and_then(|written| {

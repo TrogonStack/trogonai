@@ -390,7 +390,9 @@ impl Store {
 
     pub async fn board(&self, cmd: &BoardCommand) -> Result<ExecutionResult<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board_id, Family::Board)?;
-        Ok(self.snapshot(&cmd.board_id).command(&adapter, cmd).execute().await?)
+        let snapshots = self.snapshot(&cmd.board_id);
+        let execution = snapshots.command(&adapter, cmd);
+        Ok(Box::pin(execution.execute()).await?)
     }
 
     pub async fn thread(&self, board: &str, cmd: &ThreadCommand) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
