@@ -17,6 +17,16 @@ use trogonai_proto::board::tasks::v1::{
 use super::{TaskQueue, clock_ms};
 use crate::{Family, thread_revision::is_revision_conflict};
 
+pub(super) fn target_order(target: &ReactionTarget) -> (bool, bool, &str, &str, &str) {
+    (
+        target.kind == "dependency",
+        target.kind != "outputs",
+        &target.thread,
+        &target.kind,
+        &target.dependency,
+    )
+}
+
 impl TaskQueue<'_> {
     pub(super) async fn tick_rows(&self, board: &str) -> Result<()> {
         let high = self.project_rows(board).await?;
@@ -25,7 +35,13 @@ impl TaskQueue<'_> {
         Ok(())
     }
 
-    async fn next_reaction(&self, board: &str, start: u64, high: u64) -> Result<Option<Event>> {
+    async fn next_reaction(
+        &self,
+        board: &str,
+        start: u64,
+        high: u64,
+        resume_after: Option<&ReactionTarget>,
+    ) -> Result<Option<Event>> {
         let mut cursor = start;
         while cursor < high {
             let raw = match self
@@ -62,20 +78,37 @@ impl TaskQueue<'_> {
                 .into_decoded()
                 .context("invalid thread event")?;
             ensure!(event.thread_id == id, "wrong task event id");
-            let targets = self.reaction_targets(board, &event).await?;
+            let after = resume_after.filter(|_| cursor == start + 1);
+            let targets = self.reaction_targets(board, &event, after).await?;
             if targets.is_empty() {
                 continue;
             }
-            return Ok(Some(
-                ReactionPlanned {
-                    source_subject: raw.subject.to_string(),
-                    source_sequence: cursor,
-                    targets,
-                    timer: None,
-                    now_ms: Some(clock_ms()?),
+            let mut plan = ReactionPlanned {
+                source_subject: raw.subject.to_string(),
+                source_sequence: cursor,
+                now_ms: Some(clock_ms()?),
+                ..Default::default()
+            };
+            // Leave room for JetStream headers and the continuation flag.
+            let mut budget = self
+                .store
+                .js
+                .client()
+                .server_info()
+                .max_payload
+                .saturating_sub(1024 + buffa::Message::encoded_len(&plan) as usize);
+            for target in targets {
+                // One field tag and up to five bytes for the protobuf length prefix.
+                let bytes = buffa::Message::encoded_len(&target) as usize + 6;
+                if plan.targets.len() == super::constants::REACTION_PAGE_TARGETS || bytes > budget {
+                    ensure!(!plan.targets.is_empty(), "reaction target exceeds broker payload limit");
+                    plan.has_more_targets = Some(true);
+                    break;
                 }
-                .into(),
-            ));
+                budget -= bytes;
+                plan.targets.push(target);
+            }
+            return Ok(Some(plan.into()));
         }
         if cursor > start {
             return Ok(Some(
@@ -148,7 +181,10 @@ impl TaskQueue<'_> {
                     },
                 )
                 .await?;
-            } else if let Some(plan) = self.next_reaction(board, state.0.settled, high).await? {
+            } else if let Some(plan) = self
+                .next_reaction(board, state.0.settled, high, state.0.resume_after.as_option())
+                .await?
+            {
                 #[cfg(feature = "test-support")]
                 let timer = matches!(&plan,Event::Planned(p) if p.timer==Some(true));
                 self.reaction_transition(board, position, plan).await?;

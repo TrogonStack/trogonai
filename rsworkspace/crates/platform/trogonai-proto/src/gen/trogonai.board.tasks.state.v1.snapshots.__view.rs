@@ -410,6 +410,10 @@ pub struct TaskReactorStateSnapshotView<'a> {
     >,
     /// Field 3: `initialized`
     pub initialized: ::core::option::Option<bool>,
+    /// Field 4: `resume_after`
+    pub resume_after: ::buffa::MessageFieldView<
+        super::super::super::super::v1::__buffa::view::ReactionTargetView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -489,6 +493,27 @@ impl<'a> ::buffa::MessageView<'a> for TaskReactorStateSnapshotView<'a> {
                 )?;
                 view.initialized = Some(::buffa::types::decode_bool(&mut cur)?);
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.resume_after.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.resume_after = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::v1::__buffa::view::ReactionTargetView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -526,6 +551,15 @@ impl<'a> ::buffa::MessageView<'a> for TaskReactorStateSnapshotView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             initialized: self.initialized,
+            resume_after: match self.resume_after.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::v1::ReactionTarget,
+                        ::buffa::Inline<super::super::super::super::v1::ReactionTarget>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -548,6 +582,14 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskReactorStateSnapshotView<'a> {
         if self.initialized.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.resume_after.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.resume_after.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -569,6 +611,14 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskReactorStateSnapshotView<'a> {
         }
         if let Some(v) = self.initialized {
             ::buffa::types::put_bool_field(3u32, v, buf);
+        }
+        if self.resume_after.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.resume_after.write_to(__cache, buf);
         }
     }
 }
@@ -604,6 +654,11 @@ impl<'__a> ::serde::Serialize for TaskReactorStateSnapshotView<'__a> {
         }
         if let ::core::option::Option::Some(__v) = self.initialized {
             __map.serialize_entry("initialized", &__v)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.resume_after.as_option() {
+                __map.serialize_entry("resumeAfter", __v)?;
+            }
         }
         __map.end()
     }
@@ -718,6 +773,15 @@ impl TaskReactorStateSnapshotOwnedView {
     #[must_use]
     pub fn initialized(&self) -> ::core::option::Option<bool> {
         self.0.reborrow().initialized
+    }
+    /// Field 4: `resume_after`
+    #[must_use]
+    pub fn resume_after(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::v1::__buffa::view::ReactionTargetView<'_>,
+    > {
+        &self.0.reborrow().resume_after
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TaskReactorStateSnapshotView<'static>>>

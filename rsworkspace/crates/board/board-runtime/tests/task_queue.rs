@@ -1312,3 +1312,87 @@ async fn claim_poll_leaves_an_empty_queue_without_claim_subjects() -> anyhow::Re
     assert!(matches!(message, Err(ref e) if e.kind() == stream::RawMessageErrorKind::NoMessageFound));
     Ok(())
 }
+
+#[tokio::test]
+async fn fanout_plans_settle_every_dependent_across_pages() -> anyhow::Result<()> {
+    use buffa::Message;
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "fanout".into() },
+        })
+        .await?;
+    store.thread(BOARD, &create(WORK)).await?;
+    let mut dependents = BTreeSet::new();
+    for n in 0..65 {
+        let id = format!("thr-{:026}", n + 20);
+        let mut cmd = create(&id);
+        if let ThreadAction::CreateTask { needs, .. } = &mut cmd.action {
+            needs.insert(WORK.into());
+        }
+        store.thread(BOARD, &cmd).await?;
+        dependents.insert(id);
+    }
+    let queue = TaskQueue::open(&store).await?;
+    queue.tick(BOARD).await?;
+    let mut source = 0;
+    for command in [
+        TaskCommand::Claim { lease_ms: 60000 },
+        TaskCommand::Complete { epoch: 1 },
+    ] {
+        source = store
+            .thread(
+                BOARD,
+                &ThreadCommand {
+                    idempotency_key: None,
+                    action: ThreadAction::Task {
+                        command,
+                        now_ms: crate_time(),
+                    },
+                    ..create(WORK)
+                },
+            )
+            .await?
+            .stream_position
+            .as_u64();
+    }
+    queue.tick(BOARD).await?;
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let subject = format!("trogonai.board.v1.events.{BOARD}.task_reactor.reactor");
+    let mut next = 1;
+    let mut pages = 0;
+    let mut delivered = BTreeSet::new();
+    loop {
+        let raw = match stream
+            .raw_message_builder()
+            .sequence(next)
+            .next_by_subject(subject.as_str())
+            .send()
+            .await
+        {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == stream::RawMessageErrorKind::NoMessageFound => break,
+            Err(e) => return Err(e.into()),
+        };
+        next = raw.sequence + 1;
+        if raw
+            .headers
+            .get("Trogon-Event-Type")
+            .is_some_and(|v| v.as_str() == "trogonai.board.tasks.v1.ReactionPlanned")
+        {
+            let plan = trogonai_proto::board::tasks::v1::ReactionPlanned::decode_from_slice(&raw.payload)?;
+            if plan.source_sequence == source {
+                pages += 1;
+                for target in plan.targets.into_iter().filter(|t| t.kind == "dependency") {
+                    assert!(delivered.insert(target.thread));
+                }
+            }
+        }
+    }
+    assert!(pages > 1, "completion used a single fanout plan");
+    assert_eq!(delivered, dependents);
+    Ok(())
+}

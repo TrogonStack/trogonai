@@ -237,6 +237,16 @@ pub struct TaskReactorStateSnapshot {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub initialized: ::core::option::Option<bool>,
+    /// Field 4: `resume_after`
+    #[serde(
+        rename = "resumeAfter",
+        alias = "resume_after",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub resume_after: ::buffa::MessageField<
+        super::super::v1::ReactionTarget,
+        ::buffa::Inline<super::super::v1::ReactionTarget>,
+    >,
 }
 impl ::core::fmt::Debug for TaskReactorStateSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -244,6 +254,7 @@ impl ::core::fmt::Debug for TaskReactorStateSnapshot {
             .field("settled", &self.settled)
             .field("pending", &self.pending)
             .field("initialized", &self.initialized)
+            .field("resume_after", &self.resume_after)
             .finish()
     }
 }
@@ -295,6 +306,14 @@ impl ::buffa::Message for TaskReactorStateSnapshot {
         if self.initialized.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.resume_after.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.resume_after.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -315,6 +334,14 @@ impl ::buffa::Message for TaskReactorStateSnapshot {
         }
         if let Some(v) = self.initialized {
             ::buffa::types::put_bool_field(3u32, v, buf);
+        }
+        if self.resume_after.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.resume_after.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -355,6 +382,17 @@ impl ::buffa::Message for TaskReactorStateSnapshot {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.resume_after.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -365,6 +403,7 @@ impl ::buffa::Message for TaskReactorStateSnapshot {
         self.settled = 0u64;
         self.pending = ::buffa::MessageField::none();
         self.initialized = ::core::option::Option::None;
+        self.resume_after = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskReactorStateSnapshot {
