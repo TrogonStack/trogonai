@@ -97,3 +97,47 @@ fn state_snapshot_round_trips_and_names_its_type() {
         <state_v1::ReactorStateSnapshot as buffa::MessageName>::FULL_NAME
     );
 }
+
+/// Encodes the length-delimited and varint fields of a message, the way a writer that predates
+/// later fields left them.
+fn wire(strings: &[(u8, &str)], varints: &[(u8, u8)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (field, value) in strings {
+        bytes.extend_from_slice(&[field << 3 | 2, u8::try_from(value.len()).unwrap()]);
+        bytes.extend_from_slice(value.as_bytes());
+    }
+    for (field, value) in varints {
+        bytes.extend_from_slice(&[field << 3, *value]);
+    }
+    bytes
+}
+
+#[test]
+fn a_command_issued_before_attempts_existed_decodes_with_an_empty_lapsed_attempt() {
+    let issued = wire(&[(1, "hook.7"), (2, "c1"), (3, "c2"), (5, "c2")], &[(4, 1), (6, 2)]);
+    let name = <v1::CommandIssued as buffa::MessageName>::FULL_NAME;
+    let decoded = <v1::ReactorEvent as EventDecode>::decode(EventData::new(name, &issued))
+        .unwrap()
+        .into_decoded()
+        .unwrap();
+    let Some(ReactorEventCase::Issued(issued)) = decoded.event else {
+        panic!("expected a command issued event");
+    };
+    assert_eq!((issued.step.as_str(), issued.failures), ("c2", 2));
+    assert_eq!((issued.attempt.as_str(), issued.lease_until_ms), ("", 0));
+
+    let failed = wire(&[(1, "hook.7"), (2, "c2")], &[(3, 1), (4, 9)]);
+    let name = <v1::StepFailed as buffa::MessageName>::FULL_NAME;
+    let decoded = <v1::ReactorEvent as EventDecode>::decode(EventData::new(name, &failed))
+        .unwrap()
+        .into_decoded()
+        .unwrap();
+    let Some(ReactorEventCase::Failed(failed)) = decoded.event else {
+        panic!("expected a step failed event");
+    };
+    assert_eq!((failed.next_at_ms, failed.attempt.as_str()), (9, ""));
+
+    let pending = wire(&[(1, "c2"), (3, "c2")], &[(2, 1), (4, 0)]);
+    let pending = <state_v1::PendingCommand as buffa::Message>::decode_from_slice(&pending).unwrap();
+    assert_eq!((pending.attempt.as_str(), pending.lease_until_ms), ("", 0));
+}
