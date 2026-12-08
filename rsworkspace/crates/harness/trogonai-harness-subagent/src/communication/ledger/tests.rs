@@ -114,6 +114,7 @@ fn tool_subject(work: &str, command: Option<&str>, grants: &[(&str, &str)]) -> A
     ApprovalSubject::Tool {
         work_id: operation(work),
         command: command.map(projection),
+        repository_git_programs: None,
         file: None,
         grants: AdmissionGrants::new(
             grants
@@ -1435,6 +1436,7 @@ fn approval_response_is_exact_once_and_always_grants_precede_wake_effect() {
         subject: ApprovalSubject::Tool {
             work_id: operation("22222222222222222222222222222222"),
             command: None,
+            repository_git_programs: None,
             file: None,
             grants: grants.clone(),
         },
@@ -1708,6 +1710,7 @@ fn near_limit_captured_commands_persist_subagent_approvals_across_profiles() {
                     subject: ApprovalSubject::Tool {
                         work_id: operation("work"),
                         command: Some(projection(&approval_command)),
+                        repository_git_programs: None,
                         file: None,
                         grants: grants.clone(),
                     },
@@ -1736,6 +1739,7 @@ fn file_approval_projection_is_owned_validated_and_replay_bound() {
         subject: ApprovalSubject::Tool {
             work_id: operation("work"),
             command: None,
+            repository_git_programs: None,
             file: Some(file_request(FileApprovalScope::ExternalTree("/tmp/project".to_owned()))),
             grants: AdmissionGrants::new(vec![SessionGrant::new("edit_file", "/tmp/project/**")])
                 .expect("the test names an admissible grant set"),
@@ -1765,6 +1769,7 @@ fn file_approval_projection_is_owned_validated_and_replay_bound() {
             subject: ApprovalSubject::Tool {
                 work_id: operation("work"),
                 command: None,
+                repository_git_programs: None,
                 file: Some(file_request(FileApprovalScope::ExternalTree("/tmp/other".to_owned()))),
                 grants: AdmissionGrants::empty(),
             },

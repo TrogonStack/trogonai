@@ -84,6 +84,7 @@ fn tool_subject(command: Option<&str>, grants: AdmissionGrants) -> ApprovalSubje
     ApprovalSubject::Tool {
         work_id: operation("work"),
         command: command.map(projection),
+        repository_git_programs: None,
         file: None,
         grants,
     }
@@ -93,6 +94,7 @@ fn file_subject(file: FileApprovalRequest, grants: AdmissionGrants) -> ApprovalS
     ApprovalSubject::Tool {
         work_id: operation("work"),
         command: None,
+        repository_git_programs: None,
         file: Some(file),
         grants,
     }

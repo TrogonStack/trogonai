@@ -289,6 +289,9 @@ pub enum ApprovalSubject {
         work_id: OperationId,
         /// The command, as a person would be shown it.
         command: Option<ApprovalProjection>,
+        /// What the repository's git config would make the command run, as
+        /// the text a person reads under it.
+        repository_git_programs: Option<ApprovalProjection>,
         /// The file change, as a person would be shown it.
         file: Option<FileApprovalRequest>,
         /// What answering "always" would hand out.
@@ -322,6 +325,19 @@ impl ApprovalSubject {
     pub const fn command(&self) -> Option<&ApprovalProjection> {
         match self {
             Self::Tool { command, .. } => command.as_ref(),
+            Self::Relationship(_) => None,
+        }
+    }
+
+    /// What the repository's git config would make the command run, when
+    /// the child was asked about a command it would make run something.
+    #[must_use]
+    pub const fn repository_git_programs(&self) -> Option<&ApprovalProjection> {
+        match self {
+            Self::Tool {
+                repository_git_programs,
+                ..
+            } => repository_git_programs.as_ref(),
             Self::Relationship(_) => None,
         }
     }

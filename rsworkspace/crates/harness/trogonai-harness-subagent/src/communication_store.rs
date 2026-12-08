@@ -730,6 +730,7 @@ fn decode_approval(value: &Value, form: WireForm, backfill_revision: Option<u64>
         None => None,
         Some(raw) => Some(ApprovalProjection::new(decode_text(raw, form.grant_text)?).map_err(|_| LoadError::Invalid)?),
     };
+    let repository_git_programs: Option<ApprovalProjection> = None;
     let file = match defaulted_value(object, "file") {
         None => None,
         Some(raw) => Some(decode_file(raw)?),
@@ -747,12 +748,18 @@ fn decode_approval(value: &Value, form: WireForm, backfill_revision: Option<u64>
             ApprovalSubject::Tool {
                 work_id: work_id.ok_or(LoadError::Invalid)?,
                 command,
+                repository_git_programs,
                 file,
                 grants: AdmissionGrants::new(grants).map_err(|_| LoadError::Invalid)?,
             }
         }
         "relationship" => {
-            if work_id.is_some() || command.is_some() || file.is_some() || !grants.is_empty() {
+            if work_id.is_some()
+                || command.is_some()
+                || repository_git_programs.is_some()
+                || file.is_some()
+                || !grants.is_empty()
+            {
                 return Err(LoadError::Invalid);
             }
             ApprovalSubject::Relationship(relationship.ok_or(LoadError::Invalid)?)
