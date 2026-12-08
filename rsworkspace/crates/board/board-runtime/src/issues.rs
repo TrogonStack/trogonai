@@ -15,10 +15,12 @@ pub mod suggestions;
 pub mod transfers;
 pub mod work;
 mod work_artifacts;
+mod work_link_reactor;
 use crate::{
     Family, Store,
     access::{AccessError, Caller},
     issue_relationships::{BoardCallers, IssueRef, OneBoard},
+    on_empty::OnEmpty,
 };
 use anyhow::{Context, Result, ensure};
 pub use board_domain::issue_book::{
@@ -517,6 +519,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    num::NonZeroU64,
     time::{SystemTime, UNIX_EPOCH},
 };
 use trogon_decider::{Decider, Decision, EventDecode, EventEncode, EventType, WritePrecondition};
@@ -757,6 +760,30 @@ impl Decider for Prepared {
     }
 }
 
+type LedgerAppendError = <crate::aggregate::Aggregate as StreamAppend<str>>::Error;
+type LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE> =
+    Result<T, CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>>;
+
+/// Reads a guarded ledger write's outcome: `false` when the ledger moved, so the caller gathers again.
+fn ledger_written<T, D, EV, RS, RD, ET, EE, DE>(
+    adapter: &crate::aggregate::Aggregate,
+    outcome: LedgerOutcome<T, D, EV, RS, RD, ET, EE, DE>,
+) -> Result<bool>
+where
+    CommandError<D, EV, RS, RD, LedgerAppendError, ET, EE, DE>: std::error::Error + Send + Sync + 'static,
+{
+    match outcome {
+        Ok(_) => Ok(true),
+        Err(CommandError::Append(error))
+            if StreamAppend::<str>::classify_append_failure(adapter, &error) == AppendFailure::WriteConflict =>
+        {
+            Ok(false)
+        }
+        Err(CommandError::PreconditionConflict(_)) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 impl Mutation {
     fn issue_event(book: &Book, cmd: &Self) -> Result<Box<IssueEvent>, MutationError> {
         let actor = cmd.caller.actor();
@@ -957,6 +984,8 @@ impl Store {
     ///
     /// Returns `false` when the ledger subject moved since `at`, so the caller gathers again.
     /// Writes to other subjects of the events stream never move this guard.
+    /// An `at` of 0 means the inputs were gathered from an empty ledger, so the write runs under
+    /// [`OnEmpty`] and conflicts with any event on the subject.
     async fn commit_at<C>(&self, board: &str, command: &C, actor: &str, at: u64) -> Result<bool>
     where
         C: Decider<StreamId = str, State = Book, Event = LedgerEvent> + Sync,
@@ -964,22 +993,25 @@ impl Store {
     {
         let adapter = self.aggregate(board, Family::Issues)?;
         let snapshots = self.snapshot(board);
-        let execution = snapshots
-            .command(&adapter, command)
-            .with_headers(Headers::from_entries([("actor", actor)])?);
-        let execution = match StreamPosition::try_new(at) {
-            Ok(position) => execution.with_expected_revision(position),
-            Err(_) => execution,
-        };
-        match execution.execute().await {
-            Ok(_) => Ok(true),
-            Err(CommandError::Append(error))
-                if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
-            {
-                Ok(false)
-            }
-            Err(CommandError::PreconditionConflict(_)) => Ok(false),
-            Err(error) => Err(error.into()),
+        let headers = Headers::from_entries([("actor", actor)])?;
+        match NonZeroU64::new(at) {
+            Some(at) => ledger_written(
+                &adapter,
+                snapshots
+                    .command(&adapter, command)
+                    .with_headers(headers)
+                    .with_expected_revision(StreamPosition::new(at))
+                    .execute()
+                    .await,
+            ),
+            None => ledger_written(
+                &adapter,
+                snapshots
+                    .command(&adapter, &OnEmpty(command))
+                    .with_headers(headers)
+                    .execute()
+                    .await,
+            ),
         }
     }
 

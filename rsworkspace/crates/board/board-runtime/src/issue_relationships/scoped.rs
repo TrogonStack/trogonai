@@ -10,9 +10,8 @@ use board_domain::{
     },
 };
 use trogon_decider::Evolve;
-use trogon_decider_runtime::{CommandError, Headers, StreamPosition};
 
-use crate::relationship_graph::FeedError;
+use crate::relationship_graph::Guarded;
 use crate::{InvalidRequest, Store, access::AccessError};
 
 use crate::relationship_scope::{BoardCallers, IssueRef};
@@ -81,6 +80,21 @@ impl Store {
         .qualified())
     }
 
+    async fn require_removable_parent(&self, local: &str, callers: &impl BoardCallers, parent: &str) -> Result<()> {
+        let at = IssueRef::parse(local, parent)?;
+        if self
+            .for_board(at.board)
+            .await?
+            .deletions
+            .deleted(at.board, at.id)
+            .await?
+        {
+            return Ok(());
+        }
+        self.relationship_issue(local, callers, parent, true).await?;
+        Ok(())
+    }
+
     async fn scoped_change_event(
         &self,
         local: &str,
@@ -101,7 +115,7 @@ impl Store {
                 if let Some(previous) = &previous_parent
                     && previous != &parent
                 {
-                    self.relationship_issue(local, callers, previous, true).await?;
+                    self.require_removable_parent(local, callers, previous).await?;
                 }
                 child_placed(source.into(), parent, anchor(before).await?, previous_parent)
             }
@@ -113,7 +127,8 @@ impl Store {
             ),
             A::RemoveParent => {
                 let parent = graph.parent(source).ok_or(RelationshipError::Missing)?;
-                child_removed(source.into(), edit(parent).await?)
+                self.require_removable_parent(local, callers, parent).await?;
+                child_removed(source.into(), parent.into())
             }
             A::AddBlockedBy { blocker } => dependency_added(source.into(), edit(&blocker).await?),
             A::RemoveBlockedBy { blocker } => dependency_removed(source.into(), edit(&blocker).await?),
@@ -171,7 +186,6 @@ impl Store {
             .await?;
             return self.scoped_relationships(board, callers, &issue.id).await;
         }
-        let feed = self.relationship_feed(board);
         for _ in 0..8 {
             let head = self.stream.get_info().await?.state.last_sequence;
             let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
@@ -181,20 +195,13 @@ impl Store {
             let event = Box::pin(self.scoped_change_event(board, callers, &source_key, &graph, action.clone())).await?;
             graph.evolve(&event)?;
             let command = RelationshipCommand { event };
-            let execution = feed
-                .command(&command)
-                .with_headers(Headers::from_entries([("actor", caller.actor())])?);
-            let execution = match StreamPosition::try_new(cursor) {
-                Ok(position) => execution.with_expected_revision(position),
-                Err(_) => execution,
-            };
-            match execution.execute().await {
-                Ok(_) => return self.scoped_relationships(board, callers, id).await,
-                Err(CommandError::Append(FeedError::Conflict))
-                | Err(CommandError::Decide(RelationshipError::ParentChanged))
-                | Err(CommandError::PreconditionConflict(_)) => {}
-                Err(CommandError::Decide(error)) => return Err(error.into()),
-                Err(error) => return Err(error.into()),
+            match self
+                .commit_relationship_at(board, &caller.actor(), &command, cursor)
+                .await?
+            {
+                Guarded::Committed => return self.scoped_relationships(board, callers, id).await,
+                Guarded::Moved | Guarded::Rejected(RelationshipError::ParentChanged) => {}
+                Guarded::Rejected(error) => return Err(error.into()),
             }
         }
         Err(RelationshipError::ParentChanged.into())
