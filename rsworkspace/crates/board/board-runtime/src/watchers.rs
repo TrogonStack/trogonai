@@ -5,6 +5,7 @@ use crate::{
     Store,
     feed::{Cursor, Feed, FeedEvent},
     legacy_journal::{Journal, LegacyEvent, LegacyRecord, legacy_event},
+    reactors::{self, FaultPoint, ProcessManager, ReactorKind},
 };
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
@@ -14,18 +15,19 @@ use async_nats::{
 };
 use board_domain::{
     board::{AccessContext, BoardEvent, BoardEventCase},
+    reactor::{Pending, ReactorDecideError, Retry as LaneRetry, StepCommand, StepOutcome},
     watcher::{Owner, Target, Watcher},
     watcher_dead_letter::{DeadLetter, DeadLetterDecideError, DeadLetterDelivery, LegacyDeadLetter},
 };
-use constants::{DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM};
+use constants::{DEAD_LETTER_PREFIX, DEAD_LETTER_RETRIES, DEAD_LETTER_STREAM, LEGACY_STATE_BUCKET};
 pub use egress::Egress;
 use futures_util::StreamExt;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 use trogon_decider::{EventData, EventDecode};
-use trogon_decider_nats::{ensure_bucket, ensure_stream};
+use trogon_decider_nats::ensure_stream;
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 
 /// Dead letters recorded before the decider runtime are JSON [`LegacyDeadLetter`] records.
@@ -37,17 +39,41 @@ fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
     )
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// The JSON delivery state watchers kept in KV before their lanes moved into the reactor stream.
+#[derive(Clone, Debug, Deserialize)]
 struct DeliveryState {
     after: Cursor,
     retry: Option<Retry>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct Retry {
     cursor: Cursor,
     failures: u32,
     next_at_ms: u64,
+}
+
+/// One watcher lane step and what it needs to run its command.
+struct Delivery<'a> {
+    board: &'a str,
+    id: &'a str,
+    registration: u64,
+    lane: &'a str,
+    after: &'a str,
+    target: &'a Target,
+    retry_limit: u32,
+    initial_backoff: Duration,
+    now: u64,
+}
+
+/// The outcome a settled step reports. A lane that only observed a step has nothing to report.
+fn settled(outcome: Option<StepOutcome>) -> DeliveryOutcome {
+    match outcome {
+        Some(StepOutcome::Delivered) => DeliveryOutcome::Delivered,
+        Some(StepOutcome::Skipped) => DeliveryOutcome::Skipped,
+        Some(StepOutcome::DeadLettered) => DeliveryOutcome::DeadLettered,
+        Some(StepOutcome::Revoked | StepOutcome::Canceled) | None => DeliveryOutcome::Idle,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +88,9 @@ pub enum DeliveryOutcome {
 #[derive(Clone)]
 pub struct Watchers {
     store: Store,
-    state: kv::Store,
+    reactor: ProcessManager,
+    /// The delivery cursors an older release kept in KV, read once to seed a new lane.
+    legacy_cursors: Option<kv::Store>,
     dead_letters: Journal,
     egress: Egress,
     audit: Option<Arc<audit::WatcherAudit>>,
@@ -80,15 +108,7 @@ impl Watchers {
         Self::with_egress(store, Egress::from_environment()?).await
     }
     pub async fn with_egress(store: &Store, egress: Egress) -> Result<Self> {
-        let state = ensure_bucket(
-            &store.js,
-            kv::Config {
-                bucket: "board-watcher-state".into(),
-                history: 1,
-                ..Default::default()
-            },
-        )
-        .await?;
+        let legacy_cursors = store.js.get_key_value(LEGACY_STATE_BUCKET).await.ok();
         let dead_letters = ensure_stream(
             &store.js,
             jetstream::stream::Config {
@@ -100,7 +120,8 @@ impl Watchers {
         .await?;
         Ok(Self {
             store: store.clone(),
-            state,
+            reactor: ProcessManager::open(store, ReactorKind::Watchers).await?,
+            legacy_cursors,
             dead_letters: Journal::new(store.js.clone(), dead_letters, DEAD_LETTER_STREAM, legacy),
             egress,
             audit: None,
@@ -247,85 +268,191 @@ impl Watchers {
         let Some(access) = current_access().await? else {
             return Ok(DeliveryOutcome::Idle);
         };
-        let key = format!("{board}.{id}.{registration}");
-        let entry = self.state.entry(&key).await?;
-        let revision = entry.as_ref().map_or(0, |e| e.revision);
-        let mut state: DeliveryState = match entry {
-            Some(entry) if entry.operation == kv::Operation::Put => serde_json::from_slice(&entry.value)?,
-            _ => DeliveryState {
-                after: Cursor::at(board, registration),
-                retry: None,
-            },
+        let lane_id = format!("{id}.{registration}");
+        let lane = self.reactor.lane(board, &lane_id).await?;
+        let legacy = if lane.is_new() {
+            self.legacy_state(board, id, registration).await?
+        } else {
+            None
         };
+        let after = lane
+            .after
+            .clone()
+            .map(Cursor)
+            .or_else(|| legacy.as_ref().map(|state| state.after.clone()))
+            .unwrap_or_else(|| Cursor::at(board, registration));
+        let retry = lane.retry.clone().or_else(|| {
+            legacy
+                .as_ref()
+                .and_then(|state| state.retry.as_ref())
+                .map(|retry| LaneRetry {
+                    step: retry.cursor.0.clone(),
+                    failures: retry.failures,
+                    next_at_ms: retry.next_at_ms,
+                })
+        });
         let now: u64 = now.as_millis().try_into()?;
-        if state.retry.as_ref().is_some_and(|r| r.next_at_ms > now) {
+        if lane.pending.is_none() && retry.as_ref().is_some_and(|r| r.next_at_ms > now) {
             return Ok(DeliveryOutcome::Idle);
         }
         let (scanned, visible) = Feed::new(&self.store)
-            .scan_for_watcher(board, &access, &state.after, &watcher.filter, current_access)
+            .scan_for_watcher(board, &access, &after, &watcher.filter, current_access)
             .await?;
+        let delivery = Delivery {
+            board,
+            id,
+            registration,
+            lane: &lane_id,
+            after: &after.0,
+            target: &watcher.target,
+            retry_limit,
+            initial_backoff,
+            now,
+        };
+        if let Some(pending) = lane.pending {
+            let event =
+                visible.filter(|event| event.cursor.0 == pending.step && event.watcher_origin.as_deref() != Some(id));
+            return self.resume(&delivery, pending, event).await;
+        }
         let Some(cursor) = scanned else {
             return Ok(DeliveryOutcome::Idle);
         };
-        let mut outcome = DeliveryOutcome::Skipped;
-        if let Some(event) = visible
-            && event.watcher_origin.as_deref() != Some(id)
-        {
-            if !self
-                .registration(board, id)
-                .await?
-                .is_some_and(|(_, seq)| seq == registration)
-            {
-                return Ok(DeliveryOutcome::Idle);
-            }
-            match self.deliver(&watcher.target, id, &event).await {
-                Ok(()) => outcome = DeliveryOutcome::Delivered,
-                Err(_) => {
-                    let failures = state
-                        .retry
-                        .as_ref()
-                        .filter(|r| r.cursor == cursor)
-                        .map_or(0, |r| r.failures)
-                        .saturating_add(1);
-                    if failures > retry_limit {
-                        self.dead_letter(DeadLetterDelivery {
-                            subject: format!("{DEAD_LETTER_PREFIX}.{id}"),
-                            dead_letter: DeadLetter {
-                                delivery_id: format!("{key}.{}", cursor.0),
-                                board: board.to_owned(),
-                                watcher: id.to_owned(),
-                                cursor: cursor.0.clone(),
-                                attempts: failures,
-                            },
-                        })
-                        .await?;
-                        outcome = DeliveryOutcome::DeadLettered;
-                    } else {
-                        let base = u64::try_from(initial_backoff.as_millis()).unwrap_or(u64::MAX);
-                        let delay = base.saturating_mul(1u64 << failures.saturating_sub(1).min(62));
-                        state.retry = Some(Retry {
-                            cursor: cursor.clone(),
-                            failures,
-                            next_at_ms: now.saturating_add(delay),
-                        });
-                        outcome = DeliveryOutcome::Retry;
-                    }
-                }
-            }
-        }
-        if outcome != DeliveryOutcome::Retry {
-            state.after = cursor;
-            state.retry = None;
-        }
+        let Some(event) = visible.filter(|event| event.watcher_origin.as_deref() != Some(id)) else {
+            reactors::fault(board, FaultPoint::Observed).await?;
+            return self.settle(&delivery, &cursor.0, StepOutcome::Skipped).await;
+        };
+        let failures = retry
+            .as_ref()
+            .filter(|retry| retry.step == event.cursor.0)
+            .map_or(0, |retry| retry.failures);
+        let pending = Pending {
+            step: event.cursor.0.clone(),
+            command: StepCommand::DeliverEvent,
+            command_id: event.cursor.0.clone(),
+            failures,
+        };
+        reactors::fault(board, FaultPoint::Observed).await?;
         match self
-            .state
-            .update(&key, serde_json::to_vec(&state)?.into(), revision)
-            .await
+            .reactor
+            .issue(board, &lane_id, Some(&after.0), pending.clone())
+            .await?
         {
-            Ok(_) => Ok(outcome),
-            Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(outcome),
-            Err(error) => Err(error.into()),
+            Ok(()) => {}
+            Err(ReactorDecideError::InFlight(recorded)) => {
+                let event = (recorded.step == event.cursor.0).then_some(event);
+                return self.resume(&delivery, recorded, event).await;
+            }
+            Err(ReactorDecideError::Settled(outcome)) => return Ok(settled(outcome)),
+            Err(ReactorDecideError::Stale) => return Ok(DeliveryOutcome::Idle),
         }
+        reactors::fault(board, FaultPoint::Issued).await?;
+        self.resume(&delivery, pending, Some(event)).await
+    }
+
+    /// Reads the delivery state a watcher kept before its lane moved into the reactor stream.
+    /// The record is only read, never written, and stops mattering once the lane records a step.
+    async fn legacy_state(&self, board: &str, id: &str, registration: u64) -> Result<Option<DeliveryState>> {
+        let Some(bucket) = &self.legacy_cursors else {
+            return Ok(None);
+        };
+        match bucket.entry(format!("{board}.{id}.{registration}")).await? {
+            Some(entry) if entry.operation == kv::Operation::Put => Ok(Some(serde_json::from_slice(&entry.value)?)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Runs the command a lane recorded. `event` is the feed event at the recorded step when the
+    /// owner can still see it.
+    async fn resume(
+        &self,
+        delivery: &Delivery<'_>,
+        pending: Pending,
+        event: Option<FeedEvent>,
+    ) -> Result<DeliveryOutcome> {
+        let board = delivery.board;
+        if pending.command == StepCommand::DeadLetterEvent {
+            return self.dead_letter_step(delivery, &pending).await;
+        }
+        let Some(event) = event else {
+            return self.settle(delivery, &pending.step, StepOutcome::Skipped).await;
+        };
+        if !self
+            .registration(board, delivery.id)
+            .await?
+            .is_some_and(|(_, seq)| seq == delivery.registration)
+        {
+            return Ok(DeliveryOutcome::Idle);
+        }
+        let delivered = self.deliver(delivery.target, delivery.id, &event).await;
+        reactors::fault(board, FaultPoint::Ran).await?;
+        if delivered.is_ok() {
+            return self.settle(delivery, &pending.step, StepOutcome::Delivered).await;
+        }
+        let failures = pending.failures.saturating_add(1);
+        if failures > delivery.retry_limit {
+            let dead = Pending {
+                command: StepCommand::DeadLetterEvent,
+                failures,
+                ..pending
+            };
+            return match self
+                .reactor
+                .issue(board, delivery.lane, Some(delivery.after), dead.clone())
+                .await?
+            {
+                Ok(()) => self.dead_letter_step(delivery, &dead).await,
+                Err(ReactorDecideError::InFlight(recorded)) if recorded.command == StepCommand::DeadLetterEvent => {
+                    self.dead_letter_step(delivery, &recorded).await
+                }
+                Err(ReactorDecideError::Settled(outcome)) => Ok(settled(outcome)),
+                Err(_) => Ok(DeliveryOutcome::Idle),
+            };
+        }
+        let base = u64::try_from(delivery.initial_backoff.as_millis()).unwrap_or(u64::MAX);
+        let delay = base.saturating_mul(1u64 << failures.saturating_sub(1).min(62));
+        let retry = LaneRetry {
+            step: pending.step,
+            failures,
+            next_at_ms: delivery.now.saturating_add(delay),
+        };
+        Ok(match self.reactor.fail(board, delivery.lane, retry).await? {
+            Ok(()) => DeliveryOutcome::Retry,
+            Err(ReactorDecideError::Settled(outcome)) => settled(outcome),
+            Err(_) => DeliveryOutcome::Idle,
+        })
+    }
+
+    async fn dead_letter_step(&self, delivery: &Delivery<'_>, pending: &Pending) -> Result<DeliveryOutcome> {
+        self.dead_letter(DeadLetterDelivery {
+            subject: format!("{DEAD_LETTER_PREFIX}.{}", delivery.id),
+            dead_letter: DeadLetter {
+                delivery_id: format!(
+                    "{}.{}.{}.{}",
+                    delivery.board, delivery.id, delivery.registration, pending.step
+                ),
+                board: delivery.board.to_owned(),
+                watcher: delivery.id.to_owned(),
+                cursor: pending.step.clone(),
+                attempts: pending.failures,
+            },
+        })
+        .await?;
+        reactors::fault(delivery.board, FaultPoint::Ran).await?;
+        self.settle(delivery, &pending.step, StepOutcome::DeadLettered).await
+    }
+
+    async fn settle(&self, delivery: &Delivery<'_>, step: &str, outcome: StepOutcome) -> Result<DeliveryOutcome> {
+        Ok(
+            match self
+                .reactor
+                .settle(delivery.board, delivery.lane, Some(delivery.after), step, outcome)
+                .await?
+            {
+                Ok(()) => settled(Some(outcome)),
+                Err(ReactorDecideError::Settled(recorded)) => settled(recorded),
+                Err(_) => DeliveryOutcome::Idle,
+            },
+        )
     }
 
     /// Records a dead letter once per delivery id, however often a step retries it.

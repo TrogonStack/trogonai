@@ -1,0 +1,43 @@
+edition = "2024";
+
+package trogonai.board.reactors.state.v1;
+
+import "trogonai/board/reactors/v1/events.proto";
+
+// ReactorStateSnapshot is the complete rebuildable state of one board
+// reactor's process manager.
+message ReactorStateSnapshot {
+  repeated LaneState lanes = 1;
+}
+
+// LaneState is where one lane stands.
+message LaneState {
+  string lane = 1 [features.field_presence = LEGACY_REQUIRED];
+  // The last settled step and how it settled. Absent before the first.
+  SettledStep settled = 2;
+  // The command issued for a step that has not settled yet.
+  PendingCommand pending = 3;
+  // The failed step the lane waits to retry.
+  RetryStep retry = 4;
+}
+
+// SettledStep is the last step a lane finished.
+message SettledStep {
+  string step = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.reactors.v1.StepOutcome outcome = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// PendingCommand is a command a lane issued and has not settled.
+message PendingCommand {
+  string step = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.reactors.v1.ReactorCommand command = 2 [features.field_presence = LEGACY_REQUIRED];
+  string command_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint32 failures = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// RetryStep is a failed step and when a lane may try it again.
+message RetryStep {
+  string step = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint32 failures = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 next_at_ms = 3 [features.field_presence = LEGACY_REQUIRED];
+}

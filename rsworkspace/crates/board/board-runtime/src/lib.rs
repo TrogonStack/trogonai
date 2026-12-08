@@ -46,6 +46,7 @@ mod legacy_projection;
 pub mod lookup;
 mod lookup_index;
 pub mod pull_watchers;
+mod reactors;
 mod requests;
 pub mod schedules;
 pub mod schema;

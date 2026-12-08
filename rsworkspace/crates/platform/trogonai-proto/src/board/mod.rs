@@ -3,6 +3,7 @@ mod codec;
 pub mod forms;
 pub mod handles;
 pub mod pull_watchers;
+pub mod reactors;
 pub mod relationships;
 pub mod requests;
 pub mod reservations;
