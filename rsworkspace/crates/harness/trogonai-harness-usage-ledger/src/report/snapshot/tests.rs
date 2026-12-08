@@ -136,7 +136,7 @@ fn every_way_a_total_falls_short_is_said_before_the_numbers() {
             "a caveat under the numbers is a caveat nobody reads"
         );
         let json = parsed(&UsageSnapshot::new(&report).render_json());
-        assert_eq!(json["completeness"], completeness_status(completeness));
+        assert_eq!(json["completeness"], completeness.label());
     }
 }
 

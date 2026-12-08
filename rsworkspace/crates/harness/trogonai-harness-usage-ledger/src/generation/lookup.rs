@@ -3,6 +3,8 @@
 //! What a failed lookup means to a caller is here too, because whether to ask
 //! again is decided by the status and nothing else.
 
+pub use crate::generation::constants::{LOOKUP_TIMEOUT, MAX_RESPONSE_BYTES};
+use crate::generation::constants::{TEAM_HEADER, TRACE_SCOPE, USER_AGENT};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::Value;
@@ -13,12 +15,9 @@ use trogonai_harness_types::{
 };
 
 use crate::generation::provider::{GenerationUsageProvider, LookupError, LookupRequest};
+use crate::report::is_reportable_model;
 use trogonai_harness_gateway::GatewayEndpoint;
 use trogonai_harness_types::HttpStatus;
-
-mod constants;
-pub use constants::{LOOKUP_TIMEOUT, MAX_MODEL_BYTES, MAX_RESPONSE_BYTES};
-use constants::{TEAM_HEADER, TRACE_SCOPE, USER_AGENT};
 
 /// What a usage lookup concluded.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +71,11 @@ pub fn classify_status(status: HttpStatus) -> LookupOutcome {
 ///
 /// Here that is unreachable: a [`GenerationId`] cannot be built from something the gateway
 /// would not recognize.
+///
+/// # Errors
+///
+/// [`RecordError`] when the body is not a record, accounts for another generation, or names a
+/// model the runtime will not repeat.
 pub fn parse_generation_record(body: &str, asked: &GenerationId) -> Result<GenerationRecord, RecordError> {
     let parsed: Value = serde_json::from_str(body).map_err(|_| RecordError::NotARecord)?;
     let data = parsed.get("data").ok_or(RecordError::NotARecord)?;
@@ -245,13 +249,10 @@ const fn outcome_label(outcome: &LookupOutcome) -> &'static str {
 /// response could otherwise smuggle into a terminal, and excludes a space so the
 /// name cannot be read as two names.
 fn safe_model(raw: &str) -> Result<ModelId, RecordError> {
-    if raw.is_empty() || raw.len() > MAX_MODEL_BYTES {
-        return Err(RecordError::UnsafeModel);
-    }
-    if !raw.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
-        return Err(RecordError::UnsafeModel);
-    }
-    ModelId::new(raw).map_err(|_| RecordError::UnsafeModel)
+    ModelId::new(raw)
+        .ok()
+        .filter(is_reportable_model)
+        .ok_or(RecordError::UnsafeModel)
 }
 
 fn string_field<'a>(data: &'a Value, key: &str) -> Result<&'a str, RecordError> {

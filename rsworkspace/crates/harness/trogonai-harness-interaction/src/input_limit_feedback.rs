@@ -1,5 +1,6 @@
 //! One visible response to a run of edits rejected by an input limit.
 
+use crate::constants::DECISION_LIMIT;
 use trogonai_harness_host::{Tracer, trace_log};
 use trogonai_harness_input::{Owner, RejectionNotice};
 use trogonai_harness_types::{NoticeTone, SemanticNotice};
@@ -45,55 +46,42 @@ pub fn report<S: InputLimitFeedbackSink>(
     owner: Owner,
     attempted_bytes: usize,
 ) -> Result<(), S::Error> {
+    let (owner_name, boundary, surface, body) = match owner {
+        Owner::Composer => (
+            "composer",
+            "prompt_resource",
+            InputLimitSurface::Footer,
+            "That edit exceeds the local prompt safety limit and was not applied.",
+        ),
+        Owner::QuestionFreeform => (
+            "question_freeform",
+            "decision_input",
+            InputLimitSurface::Modal,
+            DECISION_LIMIT,
+        ),
+        Owner::ApprovalAmendment => (
+            "approval_amendment",
+            "decision_input",
+            InputLimitSurface::Modal,
+            DECISION_LIMIT,
+        ),
+    };
     trace_log!(
         tracer,
         "input",
-        "edit rejected owner={} bytes={} boundary={} reason=input_limit",
-        owner_name(owner),
-        attempted_bytes,
-        boundary_name(owner),
+        "edit rejected owner={owner_name} bytes={attempted_bytes} boundary={boundary} reason=input_limit",
     );
 
     if !rejection.begin(owner) {
         return Ok(());
     }
 
-    sink.request_render(surface(owner));
-    if let Err(error) = sink.write_domain_notice(notice(owner)) {
+    sink.request_render(surface);
+    if let Err(error) = sink.write_domain_notice(SemanticNotice::new("input", NoticeTone::Error, body)) {
         rejection.clear();
         return Err(error);
     }
     Ok(())
-}
-
-const fn owner_name(owner: Owner) -> &'static str {
-    match owner {
-        Owner::Composer => "composer",
-        Owner::QuestionFreeform => "question_freeform",
-        Owner::ApprovalAmendment => "approval_amendment",
-    }
-}
-
-const fn boundary_name(owner: Owner) -> &'static str {
-    match owner {
-        Owner::Composer => "prompt_resource",
-        Owner::QuestionFreeform | Owner::ApprovalAmendment => "decision_input",
-    }
-}
-
-const fn surface(owner: Owner) -> InputLimitSurface {
-    match owner {
-        Owner::Composer => InputLimitSurface::Footer,
-        Owner::QuestionFreeform | Owner::ApprovalAmendment => InputLimitSurface::Modal,
-    }
-}
-
-fn notice(owner: Owner) -> SemanticNotice {
-    let body = match owner {
-        Owner::Composer => "That edit exceeds the local prompt safety limit and was not applied.",
-        Owner::QuestionFreeform | Owner::ApprovalAmendment => "That edit exceeds the input limit and was not applied.",
-    };
-    SemanticNotice::new("input", NoticeTone::Error, body)
 }
 
 #[cfg(test)]

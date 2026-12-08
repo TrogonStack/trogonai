@@ -1796,8 +1796,7 @@ fn opening_the_statusline_menu_flushes_a_frame_showing_its_header() {
     let mut menu = trogonai_harness_config::menu::statusline_menu();
     menu.open();
     assert!(menu.is_open(), "open must leave the menu open");
-    let statusline_menu =
-        statusline_menu_projection(&menu, settings_catalog_snapshot(&SettingsCatalogState::default()));
+    let statusline_menu = statusline_menu_projection(&menu, SettingsCatalogState::default());
     transcript.render_requests.request(Reason::Footer);
 
     flush_native_frame(

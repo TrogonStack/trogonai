@@ -8,6 +8,9 @@
     )
 )]
 
+mod constants;
+use constants::TRACE_SCOPE;
+
 pub mod checkpoint;
 pub mod ledger;
 pub mod live_context;

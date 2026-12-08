@@ -1,14 +1,13 @@
+//! Fixed numbers and names this part of the ledger is built around.
+
 use std::time::Duration;
 
-pub(super) const USER_AGENT: &str = concat!("trogonai/", env!("CARGO_PKG_VERSION"));
+pub(crate) const USER_AGENT: &str = concat!("trogonai/", env!("CARGO_PKG_VERSION"));
 
-pub(super) const TEAM_HEADER: &str = "x-vercel-ai-gateway-team";
+pub(crate) const TEAM_HEADER: &str = "x-vercel-ai-gateway-team";
 
 /// What a trace line from this module is filed under.
-pub(super) const TRACE_SCOPE: &str = "gateway";
-
-/// The ceiling on a model name from a response.
-pub const MAX_MODEL_BYTES: usize = 1024;
+pub(crate) const TRACE_SCOPE: &str = "gateway";
 
 /// The ceiling on a whole response.
 ///
