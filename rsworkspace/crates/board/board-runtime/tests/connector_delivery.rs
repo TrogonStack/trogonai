@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use anyhow::Context;
-use futures_util::StreamExt;
+use buffa::Message as _;
 use std::collections::BTreeSet;
 
 use board_domain::{
@@ -23,6 +23,7 @@ use board_runtime::{
     pull_watchers::{InboxAck, InboxDisposition, InboxLease, InboxPushInput, SyncRegistration},
     test_support::Server,
 };
+use trogonai_proto::board::requests;
 use ulid::Ulid;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -212,11 +213,16 @@ struct JournalRefusal {
 
 impl JournalRefusal {
     async fn start(fixture: &Fixture) -> anyhow::Result<Self> {
+        Self::admitting(fixture, 0).await
+    }
+    /// Refuses journal appends after `admitted` more events, such as the request binding a keyed
+    /// reply records before its thread append.
+    async fn admitting(fixture: &Fixture, admitted: u64) -> anyhow::Result<Self> {
         let js = fixture.broker.jetstream().await;
         let stream = js.get_stream("BOARD_EVENTS").await?;
         let info = stream.get_info().await?;
         let mut restricted = info.config.clone();
-        restricted.max_messages = info.state.messages.try_into()?;
+        restricted.max_messages = (info.state.messages + admitted).try_into()?;
         restricted.discard = async_nats::jetstream::stream::DiscardPolicy::New;
         let guard = Self {
             js,
@@ -363,12 +369,19 @@ impl Fixture {
         Ok((key, pending, claims))
     }
     async fn bound_reply_id(&self) -> anyhow::Result<String> {
-        let requests = self.broker.jetstream().await.get_key_value("board-requests").await?;
-        let mut keys = requests.keys().await?;
-        while let Some(key) = keys.next().await {
-            let binding: serde_json::Value = serde_json::from_slice(&requests.get(&key?).await?.context("binding")?)?;
-            if let Some(reply) = binding["reply"].as_str() {
-                return Ok(reply.to_owned());
+        let stream = self.broker.jetstream().await.get_stream("BOARD_EVENTS").await?;
+        let last = stream.get_info().await?.state.last_sequence;
+        for sequence in 1..=last {
+            let Ok(message) = stream.get_raw_message(sequence).await else {
+                continue;
+            };
+            if !message.subject.starts_with("trogonai.board.v1.events.tenant.requests.") {
+                continue;
+            }
+            // Each event payload is the oneof case message; its type travels in the headers.
+            let binding = requests::v1::RequestBound::decode_from_slice(&message.payload)?;
+            if let Some(reply) = binding.reply {
+                return Ok(reply);
             }
         }
         anyhow::bail!("the refused import bound no reply id")
@@ -430,7 +443,7 @@ async fn pending_connector_reply_requires_current_authority_and_recovers_with_it
     let fixture = Fixture::start().await?;
     let root = fixture.imported().await?;
     let before = fixture.store.read_thread(BOARD, &fixture.manager, &root).await?;
-    let mut refusal = JournalRefusal::start(&fixture).await?;
+    let mut refusal = JournalRefusal::admitting(&fixture, 1).await?;
     let interrupted = fixture.external_reply(&root).await;
     refusal.restore().await?;
     assert!(interrupted.is_err());
@@ -578,7 +591,7 @@ async fn pending_intake_reply_needs_a_current_lease_for_its_original_inbox_event
     let leased = fixture.lease_reply_event(1).await?;
     let intake = fixture.intake(&leased).await?;
     let before = fixture.store.read_thread(BOARD, &fixture.manager, &root).await?;
-    let mut refusal = JournalRefusal::start(&fixture).await?;
+    let mut refusal = JournalRefusal::admitting(&fixture, 1).await?;
     let interrupted = Box::pin(fixture.external_reply_scoped(&root, &intake)).await;
     refusal.restore().await?;
     assert!(interrupted.is_err());
@@ -672,7 +685,7 @@ async fn another_valid_inbox_event_cannot_finish_a_pending_intake_reply() -> any
     let leased = fixture.lease_reply_event(2).await?;
     let intake = fixture.intake(&leased).await?;
     let before = fixture.store.read_thread(BOARD, &fixture.manager, &root).await?;
-    let mut refusal = JournalRefusal::start(&fixture).await?;
+    let mut refusal = JournalRefusal::admitting(&fixture, 1).await?;
     let interrupted = Box::pin(fixture.external_reply_scoped(&root, &intake)).await;
     refusal.restore().await?;
     assert!(interrupted.is_err());
@@ -1060,17 +1073,24 @@ async fn import_and_delivery_commit_only_the_native_thread_subject() -> anyhow::
     let reservations = format!("trogonai.board.v1.events.{BOARD}.reservation.res-");
     assert!(after >= before + 2);
     let mut reserved = 0;
+    let mut thread_events = 0;
     for sequence in before + 1..=after {
         let landed = stream.get_raw_message(sequence).await?.subject.to_string();
+        // Request bindings are their own idempotency aggregate; skip them.
+        if landed.starts_with("trogonai.board.v1.events.tenant.requests.") {
+            continue;
+        }
         // Each append targets exactly one subject: the thread being written or the reservation guarding
         // the location it claims.
         if landed.starts_with(&reservations) {
             reserved += 1;
         } else {
             assert!(landed == subject || landed == competitor_subject, "{landed}");
+            thread_events += 1;
         }
     }
     assert!(reserved >= 2);
+    assert!(thread_events >= 2);
 
     fixture.broker = fixture.broker.restart().await;
     fixture.store = Store::open(fixture.broker.jetstream().await).await?;

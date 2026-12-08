@@ -1,0 +1,50 @@
+edition = "2024";
+
+package trogonai.board.views.v1;
+
+// SavedView is one saved issue view inside a catalog.
+message SavedView {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string scope = 2 [features.field_presence = LEGACY_REQUIRED];
+  // Catalog sequence of the latest change to this view.
+  uint64 revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Catalog sequence that created this incarnation of the view.
+  uint64 created_revision = 4 [features.field_presence = LEGACY_REQUIRED];
+  ViewSpec spec = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ViewSpec is the user-authored definition of a saved view.
+message ViewSpec {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  string query = 2 [features.field_presence = LEGACY_REQUIRED];
+  string layout = 3 [features.field_presence = LEGACY_REQUIRED];
+  string description = 4;
+  string icon = 5;
+  // JSON documents kept verbatim because the board API owns their shape.
+  string presentation_json = 6;
+  string filter_json = 7;
+  ViewInbox inbox = 8;
+}
+
+enum ViewInbox {
+  VIEW_INBOX_UNSPECIFIED = 0;
+  VIEW_INBOX_ALL = 1;
+  VIEW_INBOX_ASSIGNED = 2;
+  VIEW_INBOX_CREATED = 3;
+  VIEW_INBOX_MENTIONED = 4;
+  VIEW_INBOX_SUBSCRIBED = 5;
+}
+
+// ViewPin marks the view at coordinate "scope/id" pinned for the incarnation it
+// was pinned at.
+message ViewPin {
+  string coordinate = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 incarnation = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ViewCatalog is a complete catalog, used for snapshots and the one-time import.
+message ViewCatalog {
+  uint64 sequence = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated SavedView views = 2;
+  repeated ViewPin pins = 3;
+}

@@ -126,7 +126,7 @@ pub enum IssueChange {
     },
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum IssueError {
     #[error("invalid {0}")]
     Invalid(&'static str),

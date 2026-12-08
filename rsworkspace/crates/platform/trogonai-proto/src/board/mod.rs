@@ -1,12 +1,17 @@
 pub mod artifacts;
 mod codec;
+pub mod forms;
+pub mod handles;
 pub mod pull_watchers;
 pub mod relationships;
+pub mod requests;
 pub mod reservations;
 pub mod schedules;
 pub mod schemas;
 pub mod slack_inbound;
+pub mod subscriptions;
 pub mod threads;
+pub mod views;
 pub mod watchers;
 
 pub use crate::r#gen::trogonai::board::board::state::v1 as state_v1;
