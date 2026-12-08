@@ -199,6 +199,12 @@ pub enum ThreadAction {
     HandoffTask {
         assignee: String,
     },
+    #[serde(skip)]
+    CloseClaimAttempt {
+        request: String,
+        attempt: u64,
+        if_revision: u64,
+    },
     ClaimReady {
         if_revision: u64,
         lease_ms: u64,
@@ -250,6 +256,11 @@ impl ThreadAction {
             ThreadAction::ClaimReady {
                 if_revision, lease_ms, ..
             } => serde_json::to_vec(&("claim_ready", if_revision, lease_ms)),
+            ThreadAction::CloseClaimAttempt {
+                request,
+                attempt,
+                if_revision,
+            } => serde_json::to_vec(&("close_claim_attempt", request, attempt, if_revision)),
             action => serde_json::to_vec(action),
         }
         .map_err(|_| ThreadError::Invalid("command serialization"))?;
@@ -1437,7 +1448,10 @@ impl ThreadState {
             [0; 32]
         };
         self.prior_receipt(cmd, fingerprint)?;
-        if !cmd.can_write_locked && self.conversation().locked {
+        if !cmd.can_write_locked
+            && self.conversation().locked
+            && !matches!(cmd.action, ThreadAction::CloseClaimAttempt { .. })
+        {
             return Err(ThreadError::Locked);
         }
         if let ThreadAction::ImportConnectorChange {
@@ -1487,6 +1501,24 @@ impl ThreadState {
         let mut channel = self.channel.as_deref().unwrap_or("");
         let mut snapshots = Vec::new();
         match &cmd.action {
+            ThreadAction::CloseClaimAttempt {
+                request,
+                attempt,
+                if_revision,
+            } => {
+                if cmd.idempotency_key.as_deref() != Some(request.as_str()) || *attempt == 0 {
+                    return Err(ThreadError::Invalid("claim fence"));
+                }
+                let root = self.writable(&cmd.thread_id, Some(*if_revision))?;
+                snapshots.push((
+                    thread_change(ThreadChangeCase::ClaimAttemptClosed(Box::new(v1::ClaimAttemptClosed {
+                        request: request.clone(),
+                        attempt: *attempt,
+                    }))),
+                    root,
+                    None,
+                ));
+            }
             ThreadAction::RecordConnectorDelivery { message, delivery } => {
                 if !cmd.actor_is_workload || cmd.actor != delivery.owner().value.replace('%', "%25").replace('+', "%2B")
                 {

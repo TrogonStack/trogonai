@@ -21,6 +21,7 @@ pub mod schema_registry;
 pub mod slack_inbound;
 pub mod subscription;
 pub mod task;
+pub mod task_claim;
 pub mod task_completion;
 pub mod tenant_definitions;
 pub mod thread;

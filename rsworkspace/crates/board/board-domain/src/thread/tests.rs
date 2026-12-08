@@ -377,3 +377,38 @@ fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
         );
     }
 }
+
+#[test]
+fn closing_a_claim_attempt_preserves_a_receiver_receipt_that_rejects_a_delayed_grant() {
+    let mut state = ThreadState::default();
+    execute(
+        &mut state,
+        &command(ThreadAction::CreateTask {
+            assignee: None,
+            channel: "dev".into(),
+            content: content("build"),
+            labels: Labels::new(),
+            needs: BTreeSet::new(),
+        }),
+    )
+    .unwrap();
+    let revision = state.root().unwrap().revision;
+    let key = "board.claim-next.test";
+    let mut close = command(ThreadAction::CloseClaimAttempt {
+        request: key.into(),
+        attempt: 1,
+        if_revision: revision,
+    });
+    close.idempotency_key = Some(key.into());
+    execute(&mut state, &close).unwrap();
+    assert!(matches!(state.decide(&close), Err(ThreadError::AlreadyApplied { .. })));
+    let grant = ThreadCommand {
+        action: ThreadAction::ClaimReady {
+            if_revision: revision,
+            lease_ms: 200,
+            now_ms: 10,
+        },
+        ..close
+    };
+    assert_eq!(state.decide(&grant), Err(ThreadError::KeyConflict));
+}

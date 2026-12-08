@@ -673,6 +673,20 @@ impl TaskExt for Task {
                 self.workload_only = false;
                 self.assignee.clone_from(&assigned.assignee);
             }
+            Some(TaskEventCase::DependencyChanged(change)) => {
+                if self.needs().contains(&change.dependency) {
+                    let mut completed: BTreeSet<_> = self.completed_needs().iter().cloned().collect();
+                    if change.completed {
+                        completed.insert(change.dependency.clone());
+                    } else {
+                        completed.remove(&change.dependency);
+                    }
+                    self.completed_needs = string_set(completed).into();
+                    if !change.completed && matches!(status_case(self.status()), Some(TaskStatusCase::Ready(_))) {
+                        self.status = created_status().into();
+                    }
+                }
+            }
             Some(TaskEventCase::NeedsChanged(changed)) => {
                 self.needs = changed.needs.clone();
                 self.completed_needs = changed.completed.clone();
