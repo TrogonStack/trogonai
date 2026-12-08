@@ -304,5 +304,8 @@ impl Store {
 
 /// Fingerprint stored in an artifact receipt so a retried request can be recognized.
 fn request_fingerprint(request: &ArtifactRequest) -> Result<[u8; 32]> {
-    Ok(<sha2::Sha256 as sha2::Digest>::digest(serde_json::to_vec(request)?).into())
+    Ok(board_domain::artifact::legacy_json::request_fingerprint(request)?)
 }
+
+#[cfg(test)]
+mod tests;

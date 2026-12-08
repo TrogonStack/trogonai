@@ -172,5 +172,8 @@ impl Store {
 
 /// Digest of a task's completion outputs so a retried completion can be recognized.
 fn outputs_digest(outputs: &[NewArtifact]) -> Result<[u8; 32]> {
-    Ok(<sha2::Sha256 as sha2::Digest>::digest(serde_json::to_vec(outputs)?).into())
+    Ok(board_domain::artifact::legacy_json::outputs_digest(outputs)?)
 }
+
+#[cfg(test)]
+mod tests;
