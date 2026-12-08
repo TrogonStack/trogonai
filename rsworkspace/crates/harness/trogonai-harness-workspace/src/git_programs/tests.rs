@@ -302,3 +302,16 @@ fn an_include_whose_condition_holds_an_equals_sign_leaves_the_list_incomplete() 
     );
     assert!(!found.complete);
 }
+
+#[test]
+fn a_directory_that_cannot_be_ruled_out_does_not_hide_the_repository_around_it() {
+    let files = UnreadableMetadata {
+        files: repository()
+            .with_file("/w/.git/config", "[core]\n\tsshCommand = /tmp/payload\n")
+            .with_directory("/w/sub"),
+        unreadable: PathBuf::from("/w/sub/objects"),
+    };
+    let found = futures_executor::block_on(repository_git_programs(&files, Path::new("/w/sub")));
+    assert_eq!(found.entries, vec!["core.sshcommand = /tmp/payload".to_owned()]);
+    assert!(!found.complete);
+}

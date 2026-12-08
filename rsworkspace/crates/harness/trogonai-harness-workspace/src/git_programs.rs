@@ -51,8 +51,9 @@ impl RepositoryGitPrograms {
 
 /// Where git would find its repository, starting from a directory.
 enum Discovery {
-    /// The git directory, whether a work tree's or a bare repository itself.
-    Found(PathBuf),
+    /// The git directory, whether a work tree's or a bare repository itself,
+    /// and whether every directory passed on the way was surely not one.
+    Found { git_dir: PathBuf, certain: bool },
     /// No repository encloses the directory.
     None,
     /// Something on the way could not be read, so git may find one there.
@@ -71,14 +72,13 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
     if !cwd.is_absolute() {
         return RepositoryGitPrograms::NONE;
     }
-    let git_dir = match discover(files, cwd).await {
-        Discovery::Found(git_dir) => git_dir,
+    let (git_dir, mut complete) = match discover(files, cwd).await {
+        Discovery::Found { git_dir, certain } => (git_dir, certain),
         Discovery::None => return RepositoryGitPrograms::NONE,
         Discovery::Unknown => return RepositoryGitPrograms::UNKNOWN,
     };
     let common = common_dir(files, &git_dir).await;
     let mut found = Vec::new();
-    let mut complete = true;
     // `config.worktree` is read even beside the main worktree's `config`,
     // where the two share a directory: git reads it there too once
     // `extensions.worktreeConfig` is on.
@@ -124,20 +124,30 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
 /// `cwd`, a `.git` first, then the directory itself as a bare repository.
 async fn discover(files: &dyn FileSystem, cwd: &Path) -> Discovery {
     let mut candidate = cwd.to_path_buf();
+    // A directory that cannot be ruled out as a bare repository is passed
+    // over, as git passes over one it cannot read, but then the repository
+    // found further up may not be the one git uses.
+    let mut certain = true;
     loop {
         match resolve_git_dir_at(files, &candidate).await {
-            GitDirResolution::Found(git_dir) => return Discovery::Found(git_dir),
+            GitDirResolution::Found(git_dir) => return Discovery::Found { git_dir, certain },
             GitDirResolution::Invalid => return Discovery::Unknown,
             GitDirResolution::Missing => {}
         }
         match is_bare_repository(files, &candidate).await {
-            Some(true) => return Discovery::Found(candidate),
+            Some(true) => {
+                return Discovery::Found {
+                    git_dir: candidate,
+                    certain,
+                };
+            }
             Some(false) => {}
-            None => return Discovery::Unknown,
+            None => certain = false,
         }
         match candidate.parent() {
             Some(parent) if parent != candidate => candidate = parent.to_path_buf(),
-            _ => return Discovery::None,
+            _ if certain => return Discovery::None,
+            _ => return Discovery::Unknown,
         }
     }
 }
