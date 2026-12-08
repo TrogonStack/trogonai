@@ -304,6 +304,7 @@ pub async fn compact_context_transaction(
             observation: request.observation,
             telemetry: None,
             network: None,
+            cached_prefix: None,
         },
     )
     .await?;
