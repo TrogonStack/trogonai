@@ -362,6 +362,7 @@ impl Store {
                     | board_domain::thread::ThreadAction::ImportConnectorReply { .. }
                     | board_domain::thread::ThreadAction::ImportConnectorChange { .. }
                     | board_domain::thread::ThreadAction::ConnectorLinks { .. }
+                    | board_domain::thread::ThreadAction::CloseGraphEffect { .. }
                     | board_domain::thread::ThreadAction::CloseClaimAttempt { .. }
                     | board_domain::thread::ThreadAction::RecordConnectorDelivery { .. }
             ),

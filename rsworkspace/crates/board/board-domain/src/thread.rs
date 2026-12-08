@@ -200,6 +200,10 @@ pub enum ThreadAction {
         assignee: String,
     },
     #[serde(skip)]
+    CloseGraphEffect {
+        proposal: String,
+    },
+    #[serde(skip)]
     CloseClaimAttempt {
         request: String,
         attempt: u64,
@@ -261,6 +265,7 @@ impl ThreadAction {
                 attempt,
                 if_revision,
             } => serde_json::to_vec(&("close_claim_attempt", request, attempt, if_revision)),
+            ThreadAction::CloseGraphEffect { proposal } => serde_json::to_vec(&("close_graph_effect", proposal)),
             action => serde_json::to_vec(action),
         }
         .map_err(|_| ThreadError::Invalid("command serialization"))?;
@@ -1450,7 +1455,10 @@ impl ThreadState {
         self.prior_receipt(cmd, fingerprint)?;
         if !cmd.can_write_locked
             && self.conversation().locked
-            && !matches!(cmd.action, ThreadAction::CloseClaimAttempt { .. })
+            && !matches!(
+                cmd.action,
+                ThreadAction::CloseClaimAttempt { .. } | ThreadAction::CloseGraphEffect { .. }
+            )
         {
             return Err(ThreadError::Locked);
         }
@@ -1501,6 +1509,22 @@ impl ThreadState {
         let mut channel = self.channel.as_deref().unwrap_or("");
         let mut snapshots = Vec::new();
         match &cmd.action {
+            ThreadAction::CloseGraphEffect { proposal } => {
+                if proposal.is_empty()
+                    || cmd.idempotency_key.as_deref() != Some(format!("board.graph.close.{proposal}").as_str())
+                {
+                    return Err(ThreadError::Invalid("graph fence"));
+                }
+                let root = self.writable(&cmd.thread_id, None)?;
+                snapshots.push((
+                    thread_change(ThreadChangeCase::GraphEffectClosed(Box::new(v1::GraphEffectClosed {
+                        proposal: proposal.clone(),
+                    }))),
+                    root,
+                    None,
+                ));
+            }
+
             ThreadAction::CloseClaimAttempt {
                 request,
                 attempt,
