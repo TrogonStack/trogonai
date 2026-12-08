@@ -2,6 +2,7 @@
 //! Aggregates for the agent coordination board.
 
 pub mod artifact;
+pub mod attachment_upload;
 pub mod board;
 pub mod conversation;
 pub mod emoji;

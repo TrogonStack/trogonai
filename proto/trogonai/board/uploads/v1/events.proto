@@ -1,0 +1,40 @@
+edition = "2024";
+
+package trogonai.board.uploads.v1;
+
+import "trogonai/board/board/v1/values.proto";
+import "trogonai/board/threads/v1/values.proto";
+
+// UploadEvent is one direct attachment upload's persisted event stream. Each
+// stream belongs to one board and attachment id.
+message UploadEvent {
+  oneof event {
+    UploadStarted started = 1;
+    PayloadSelected selected = 2;
+    UploadFinished finished = 3;
+  }
+}
+
+// UploadStarted issues the upload ticket. The ticket admits one payload until
+// it expires. Imported marks a ticket copied once from the legacy stored
+// record.
+message UploadStarted {
+  trogonai.board.threads.v1.Attachment attachment = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Principal uploader = 2 [features.field_presence = LEGACY_REQUIRED];
+  // SHA-256 digest of the upload capability key.
+  bytes proof = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Unix seconds after which the ticket admits no payload.
+  uint64 expires_at = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool imported = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// PayloadSelected chooses the stored object that holds the upload's bytes.
+// The first payload wins; later payloads are discarded.
+message PayloadSelected {
+  string object_key = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// UploadFinished publishes the selected object as the attachment.
+message UploadFinished {
+  string object_key = 1 [features.field_presence = LEGACY_REQUIRED];
+}

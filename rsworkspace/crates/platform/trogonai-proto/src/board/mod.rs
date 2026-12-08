@@ -12,6 +12,7 @@ pub mod schemas;
 pub mod slack_inbound;
 pub mod subscriptions;
 pub mod threads;
+pub mod uploads;
 pub mod views;
 pub mod watchers;
 
