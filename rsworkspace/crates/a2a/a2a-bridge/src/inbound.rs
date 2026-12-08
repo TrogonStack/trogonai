@@ -10,6 +10,7 @@ use axum::{
     Router,
     extract::{OriginalUri, State},
     http::{HeaderMap, Method, StatusCode, header::WWW_AUTHENTICATE},
+    middleware::from_fn_with_state,
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
@@ -35,6 +36,8 @@ use a2a_nats::jetstream::consumers::{PullConfig, resubscribe_consumer, stream_ev
 use a2a_nats::jetstream::streams::events_stream_name;
 use a2a_nats::nats::subjects::gateway::GatewayIngressSubject;
 use a2a_nats::{A2aMethod, A2aPrefix, A2aTaskId, ReqId};
+use a2a_nats_http::constants::JSONRPC_PATH;
+use a2a_nats_http::headers::{default_config, negotiate};
 
 use a2a_auth_callout::{CALLER_JWT_HEADER_NAME, CallerJwtHeaderValue, MintedUserJwt};
 
@@ -810,8 +813,14 @@ fn gateway_reply_is_jsonrpc_error(slice: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// The bridge's JSON-RPC front door. It negotiates `A2A-Version` and
+/// `A2A-Extensions` with the same middleware as `a2a-nats-http`, so both
+/// edges refuse the same requests in the same shape.
 pub fn gateway_router(state: AppState) -> Router {
-    Router::new().route("/", post(a2a_post)).with_state(state)
+    Router::new()
+        .route(JSONRPC_PATH, post(a2a_post))
+        .route_layer(from_fn_with_state(default_config(), negotiate))
+        .with_state(state)
 }
 
 async fn a2a_post(
