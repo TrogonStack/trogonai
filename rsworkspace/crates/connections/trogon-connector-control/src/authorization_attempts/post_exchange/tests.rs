@@ -111,7 +111,7 @@ fn request() -> attempts_v1::AuthorizationRequest {
 }
 
 fn own_grant_release(actor_required: bool) -> ConnectorRelease {
-    let actor = actor_required.then(|| catalog_v1::ExchangeActorProfile::default());
+    let actor = actor_required.then(catalog_v1::ExchangeActorProfile::default);
     let definition = catalog_v1::ConnectorDefinition {
         authentication_methods: vec![
             catalog_v1::AuthenticationMethod::OauthAuthorizationCode.into(),

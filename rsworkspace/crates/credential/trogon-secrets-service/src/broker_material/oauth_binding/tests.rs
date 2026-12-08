@@ -644,9 +644,11 @@ fn a_non_oauth_acquisition_method_is_denied_before_any_authority_read() {
     assert!(store_refs.requests().is_empty());
 }
 
+type ConnectionCase = (fn(&mut ConnectionObservation), BindingError);
+
 #[test]
 fn connection_identity_configuration_and_role_binding_mismatches_fail_closed() {
-    let cases: [(fn(&mut ConnectionObservation), BindingError); 13] = [
+    let cases: [ConnectionCase; 13] = [
         (
             |connection| {
                 connection.connection_ref.connection_id = MessageField::some(ConnectionId {
@@ -765,9 +767,11 @@ fn release_and_provider_app_standing_are_required() {
     );
 }
 
+type CredentialCase = (fn(&mut OAuthCredentialState), BindingError);
+
 #[test]
 fn protected_credential_mismatches_are_denied_or_stale() {
-    let cases: [(fn(&mut OAuthCredentialState), BindingError); 12] = [
+    let cases: [CredentialCase; 12] = [
         (
             |credential| {
                 credential.secret_ref = SecretRef { id: "b".repeat(43) };

@@ -110,7 +110,7 @@ impl LoopbackRefreshProvider {
             .query_pairs()
             .find(|(key, _)| key == "code")
             .expect("authorization code");
-        let code = SecretString::new(code.into_owned()).expect("nonempty code");
+        let code = SecretString::new(&code).expect("nonempty code");
         callback.set_query(None);
         assert_eq!(&callback, redirect);
         code

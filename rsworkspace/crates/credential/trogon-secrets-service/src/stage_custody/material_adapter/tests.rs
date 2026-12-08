@@ -576,19 +576,20 @@ async fn stage_seals_and_creates_before_the_durable_metadata_ack() {
     assert_eq!(staged.staged_secret_ref, staged_ref());
     assert!(staged.is_consistent());
     assert_eq!(lifecycle.calls(), vec!["metadata".to_owned()]);
-    let state = store.state.lock().unwrap_or_else(PoisonError::into_inner);
-    assert_eq!(
-        state.creates,
-        vec![(context.staged_store_ref.clone(), TokenSetCreatePolicy::Staged)]
-    );
-    let stored = state
-        .entries
-        .get(&store_key(&context.staged_store_ref))
-        .and_then(SecretMaterial::as_plaintext)
-        .cloned()
-        .expect("stored staged value");
+    let stored = {
+        let state = store.state.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(
+            state.creates,
+            vec![(context.staged_store_ref.clone(), TokenSetCreatePolicy::Staged)]
+        );
+        state
+            .entries
+            .get(&store_key(&context.staged_store_ref))
+            .and_then(SecretMaterial::as_plaintext)
+            .cloned()
+            .expect("stored staged value")
+    };
     assert!(!stored.as_str().contains("access-token"));
-    drop(state);
 
     let opened = envelope()
         .open(
@@ -926,9 +927,10 @@ async fn reconnect_promotion_uses_cas_and_keeps_store_version_separate_from_bund
         .expect("reconnect promote");
 
     assert_eq!(promoted.live_bundle_ref.version, 4);
-    let state = store.state.lock().unwrap_or_else(PoisonError::into_inner);
-    assert_eq!(state.cas_calls, vec![live_store_ref(3)]);
-    drop(state);
+    {
+        let state = store.state.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(state.cas_calls, vec![live_store_ref(3)]);
+    }
     let entries = store.entries();
     let live = entries
         .get(&store_key(&live_store_ref(4)))

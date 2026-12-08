@@ -188,12 +188,14 @@ impl CallbackExchangeRoutes for FixedRoutes {
     }
 }
 
+type PlaintextLog = Arc<Mutex<Vec<(Vec<u8>, Vec<u8>)>>>;
+
 #[derive(Clone)]
 struct RecordingExchanger {
     store: AuthorizationAttemptStore,
     calls: Arc<Mutex<Vec<exchange_v1::ExchangeAuthorizationCodeRequest>>>,
     phases: Arc<Mutex<Vec<Option<attempts_v1::AuthorizationAttemptPhase>>>>,
-    plaintext: Arc<Mutex<Vec<(Vec<u8>, Vec<u8>)>>>,
+    plaintext: PlaintextLog,
     recipient: XKey,
     sender_public: XKey,
 }
@@ -234,7 +236,7 @@ struct Fixture {
     cookie: BrowserCookie,
     calls: Arc<Mutex<Vec<exchange_v1::ExchangeAuthorizationCodeRequest>>>,
     phases: Arc<Mutex<Vec<Option<attempts_v1::AuthorizationAttemptPhase>>>>,
-    plaintext: Arc<Mutex<Vec<(Vec<u8>, Vec<u8>)>>>,
+    plaintext: PlaintextLog,
     recipient: XKey,
 }
 
