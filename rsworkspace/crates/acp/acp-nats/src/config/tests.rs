@@ -54,7 +54,7 @@ fn config_nats_returns_nats_config() {
 
 #[test]
 fn config_with_prefix_accepts_validated_prefix() {
-    let config = Config::with_prefix(AcpPrefix::new("acp").unwrap(), default_nats());
+    let config = Config::new(AcpPrefix::new("acp").unwrap(), default_nats());
     assert_eq!(config.acp_prefix(), "acp");
 }
 

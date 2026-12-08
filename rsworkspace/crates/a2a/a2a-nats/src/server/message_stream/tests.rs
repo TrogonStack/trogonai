@@ -25,11 +25,15 @@ fn stream_params() -> serde_json::Value {
 }
 
 fn stream_payload(req_id: &str) -> (async_nats::HeaderMap, Vec<u8>) {
-    wire_request("message/stream", RequestId::String(req_id.to_string()), stream_params())
+    wire_request(
+        "SendStreamingMessage",
+        RequestId::String(req_id.to_string()),
+        stream_params(),
+    )
 }
 
 fn stream_payload_numeric_id(req_id: i64) -> (async_nats::HeaderMap, Vec<u8>) {
-    wire_request("message/stream", RequestId::Number(req_id), stream_params())
+    wire_request("SendStreamingMessage", RequestId::Number(req_id), stream_params())
 }
 
 fn task(task_id: &str) -> a2a::types::Task {
@@ -259,7 +263,7 @@ async fn missing_params_returns_invalid_params_error() {
     let js = MockJetStreamPublisher::new();
     let handler = stub();
     let (headers, payload) = wire_request(
-        "message/stream",
+        "SendStreamingMessage",
         RequestId::String("call-4".into()),
         serde_json::Value::Null,
     );
@@ -284,7 +288,7 @@ async fn invalid_params_shape_returns_invalid_params_code() {
     let js = MockJetStreamPublisher::new();
     let handler = stub();
     let (headers, payload) = wire_request(
-        "message/stream",
+        "SendStreamingMessage",
         RequestId::String("call-5".into()),
         serde_json::json!({"message": 42}),
     );
@@ -332,7 +336,7 @@ async fn notification_without_id_is_dropped() {
     let nats = AdvancedMockNatsClient::new();
     let js = MockJetStreamPublisher::new();
     let handler = stub();
-    let (headers, payload) = wire_notification("message/stream", stream_params());
+    let (headers, payload) = wire_notification("SendStreamingMessage", stream_params());
     handle(&handler, &headers, &payload, None, &nats, &js, &prefix(), &caller()).await;
     assert!(nats.published_messages().is_empty());
 }

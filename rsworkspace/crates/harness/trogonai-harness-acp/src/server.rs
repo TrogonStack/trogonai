@@ -1300,6 +1300,8 @@ pub struct Connection {
     pub project_notes: bool,
     /// Whether the agent searches the transcripts of the project's earlier sessions.
     pub session_history: bool,
+    /// Whether the notes are checked against earlier sessions before a new session's first turn.
+    pub notes_review: bool,
     /// How much of a tool's result the model is shown.
     pub max_tool_result_bytes: OutputLimit,
     /// How much context the model is given.
@@ -1399,6 +1401,7 @@ impl Connection {
             subagent_worktrees: true,
             project_notes: false,
             session_history: false,
+            notes_review: false,
             max_tool_result_bytes: OutputLimit::DEFAULT,
             context_limits: Limits::default(),
             fast_mode: false,
@@ -2273,6 +2276,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         connection.subagent_worktrees = startup.subagent_worktrees;
         connection.project_notes = startup.project_notes;
         connection.session_history = startup.session_history;
+        connection.notes_review = startup.notes_review;
         connection.max_tool_result_bytes = startup.max_tool_result_bytes;
         connection.context_limits = startup.context_limits;
         connection

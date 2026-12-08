@@ -43,6 +43,9 @@ interface types {
     /// The agent definition the turn ran under, as `sha256:` and the hex
     /// of its digest. Absent when it ran under no served definition.
     agent-version: option<string>,
+    /// The model profile the turn ran under, such as `family/anthropic`
+    /// or `model/zai/glm-5.2`.
+    model-profile: option<string>,
   }
 
   enum turn-outcome {
@@ -60,6 +63,8 @@ interface types {
     outcome: turn-outcome,
     /// The agent definition the turn ran under, as its opening reported it.
     agent-version: option<string>,
+    /// The model profile the turn ran under, as its opening reported it.
+    model-profile: option<string>,
   }
 
   enum model-purpose {

@@ -36,6 +36,32 @@ fn reserved_round_trips_with_its_public_kind() {
 }
 
 #[test]
+fn released_round_trips_with_its_public_kind() {
+    let event = v1::ReservationEvent {
+        event: Some(
+            v1::Released {
+                owner: "thr-1".to_owned(),
+            }
+            .into(),
+        ),
+    };
+
+    assert_eq!(event.kind(), "reservation.released");
+    assert_eq!(
+        event.event_type().unwrap(),
+        <v1::Released as buffa::MessageName>::FULL_NAME
+    );
+
+    let encoded = EventEncode::encode(&event).unwrap();
+    let decoded = <v1::ReservationEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
+        .unwrap()
+        .into_decoded()
+        .unwrap();
+
+    assert_eq!(decoded, event);
+}
+
+#[test]
 fn event_codec_rejects_missing_case() {
     let event = v1::ReservationEvent::default();
 

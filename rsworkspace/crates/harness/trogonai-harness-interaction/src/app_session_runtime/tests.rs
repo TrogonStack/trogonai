@@ -1573,3 +1573,76 @@ fn upgrade_notice_body_identifies_stable_notes_and_dev_changes() {
         assert_eq!(body, expected);
     }
 }
+
+#[test]
+fn a_cancelled_healthy_append_clears_an_earlier_degraded_warning() {
+    let harness = NativeHarness::new();
+    let host = harness.host();
+    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
+    home.put_dir(Profile::DIR_NAME, Mode::PRIVATE_DIR)
+        .put_dir(Profile::SESSIONS_DIR, Mode::PRIVATE_DIR);
+    let root = futures_executor::block_on(SessionsRoot::from_home(home.as_ref(), "/home/test", OpenMode::Writable))
+        .expect("sessions root");
+    let mut persistence = Persistence::default();
+    let mut live = SessionRuntime::new(20);
+    persistence.install_store(SessionStore::new(
+        root,
+        WorkspaceRoot::new("/workspace").expect("workspace root"),
+        Arc::new(NativeSettings),
+    ));
+    start_native(&mut persistence, durable_session("old"), &host);
+    let turn = || HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(UserTurn::new("prompt"), "reply")));
+    let stopping = SessionLogOptions {
+        crash_points: Arc::new(StopsAt(Boundary::AfterEventSync)),
+        ..Default::default()
+    };
+    assert!(
+        futures_executor::block_on(persistence.append_history_turn(
+            &mut live,
+            turn(),
+            0,
+            0,
+            None,
+            UnixMillis::new(2),
+            HistoryAppendMode::Strict,
+            &stopping,
+            &host,
+        ))
+        .is_err()
+    );
+    assert!(persistence.degraded_warning_emitted());
+    start_native(&mut persistence, durable_session("new"), &host);
+    assert!(
+        persistence
+            .writable()
+            .expect("healthy writer")
+            .degraded_tail()
+            .is_none()
+    );
+
+    let gate = home.faults().hold_file_sync();
+    let options = SessionLogOptions::default();
+    let mut append = Box::pin(persistence.append_history_turn(
+        &mut live,
+        turn(),
+        0,
+        0,
+        None,
+        UnixMillis::new(3),
+        HistoryAppendMode::Strict,
+        &options,
+        &host,
+    ));
+    assert!(
+        append
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+    );
+    assert!(gate.entered());
+    drop(append);
+    gate.release();
+
+    assert!(live.history().is_empty());
+    assert!(!persistence.degraded_warning_emitted());
+}

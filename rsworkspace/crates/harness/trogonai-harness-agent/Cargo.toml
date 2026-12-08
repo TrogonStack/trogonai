@@ -12,6 +12,7 @@ async-trait = { workspace = true }
 futures-channel = { workspace = true }
 futures-core = { workspace = true }
 futures-util = { workspace = true }
+trogonai-harness-agent-definition = { workspace = true }
 trogonai-harness-auth = { workspace = true }
 trogonai-harness-background = { workspace = true }
 trogonai-harness-config = { workspace = true }

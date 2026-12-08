@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! `contract-approver` guest: a reference policy for contracts the model
 //! proposes.
 //!

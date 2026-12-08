@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! Nothing reaches the model through dispatch without being sanitized first.
 
 use std::sync::Arc;

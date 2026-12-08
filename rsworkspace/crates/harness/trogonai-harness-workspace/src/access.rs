@@ -410,7 +410,7 @@ impl DirectoryIdentities {
                 }
                 let identity = self
                     .resolver
-                    .resolve_create_target(&filesystem_root(), &normalized)
+                    .resolve_create_target(&WorkspaceRoot::filesystem_root(), &normalized)
                     .await
                     .map_err(|_| AccessError::InvalidPath {
                         path: normalized,
@@ -800,12 +800,6 @@ impl WorkspaceAccess {
         });
         Ok(())
     }
-}
-
-/// The root every path is inside, used when resolving a directory that is not
-/// there and so has no workspace of its own to be bounded by.
-fn filesystem_root() -> WorkspaceRoot {
-    WorkspaceRoot::new(Path::new("/")).expect("the filesystem root is absolute")
 }
 
 /// Refuses inputs no directory can be named with.

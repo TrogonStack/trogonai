@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What a call has to pass before it runs, and in which order.
 //!
 //! The order is the whole test. A tool this host cannot run, or a call whose

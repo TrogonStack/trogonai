@@ -133,3 +133,9 @@ world artifact-services {
 world oauth-storage {
   import oauth-store;
 }
+
+/// A component that serves the agent definition the harness ships, so it
+/// can be composed into an agent component in place of a host source.
+world builtin-definitions {
+  export definitions;
+}

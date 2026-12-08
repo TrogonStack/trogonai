@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a mutation would leave behind, and what it refuses to leave behind.
 
 use trogonai_harness_contracts::mutation::{MutationInput, Preimage};

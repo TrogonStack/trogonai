@@ -16,7 +16,7 @@ fn prefix() -> A2aPrefix {
 fn ok_envelope() -> AuditEnvelope {
     AuditEnvelope::new(
         &agent(),
-        "message/send",
+        "SendMessage",
         Some("req-1".to_owned()),
         0,
         0,
@@ -29,7 +29,7 @@ fn ok_envelope() -> AuditEnvelope {
 fn err_envelope() -> AuditEnvelope {
     AuditEnvelope::new(
         &agent(),
-        "tasks/get",
+        "GetTask",
         Some("req-2".to_owned()),
         0,
         0,
@@ -95,7 +95,7 @@ async fn enabled_publish_serializes_envelope_as_json_payload() {
     wait_for_publish(&nats, 1).await;
     let payload = nats.published_payloads().pop().expect("one payload");
     let json: serde_json::Value = serde_json::from_slice(&payload).expect("payload is json");
-    assert_eq!(json["method"], "message/send");
+    assert_eq!(json["method"], "SendMessage");
     assert_eq!(json["req_id"], "req-1");
     assert_eq!(json["agent_id"], "planner");
 }

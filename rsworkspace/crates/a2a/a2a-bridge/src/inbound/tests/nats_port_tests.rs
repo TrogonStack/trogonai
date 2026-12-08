@@ -524,11 +524,38 @@ fn http_request(body: Bytes) -> Request<Body> {
 }
 
 #[tokio::test]
+async fn router_refuses_a_request_without_a2a_version_before_publishing() {
+    let app = gateway_router(test_state(Arc::new(StubInboundGatewayPublish)));
+    let mut request = http_request(Bytes::from_static(
+        br#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{}}"#,
+    ));
+    request.headers_mut().remove("a2a-version");
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], a2a_nats::error::VERSION_NOT_SUPPORTED);
+}
+
+#[tokio::test]
+async fn router_echoes_the_negotiated_a2a_version() {
+    let reply = Bytes::from_static(br#"{"jsonrpc":"2.0","id":1,"result":{}}"#);
+    let app = gateway_router(test_state(Arc::new(FixedPublisher(reply))));
+    let response = app
+        .oneshot(http_request(Bytes::from_static(
+            br#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{}}"#,
+        )))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("a2a-version").unwrap(), "1.0");
+}
+
+#[tokio::test]
 async fn router_returns_transport_failures_as_bad_gateway_json() {
     let app = gateway_router(test_state(Arc::new(StubInboundGatewayPublish)));
     let response = app
         .oneshot(http_request(Bytes::from_static(
-            br#"{"jsonrpc":"2.0","id":1,"method":"message/send","params":{}}"#,
+            br#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{}}"#,
         )))
         .await
         .unwrap();
@@ -544,14 +571,14 @@ async fn router_preserves_gateway_jsonrpc_errors_for_streaming_requests() {
     let app = gateway_router(test_state(Arc::new(FixedPublisher(reply.clone()))));
     let response = app
         .oneshot(http_request(Bytes::from_static(
-            br#"{"jsonrpc":"2.0","id":"caller-request","method":"message/stream","params":{}}"#,
+            br#"{"jsonrpc":"2.0","id":"caller-request","method":"SendStreamingMessage","params":{}}"#,
         )))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers().get(axum::http::header::CONTENT_TYPE).unwrap(),
-        "application/json"
+        "application/a2a+json"
     );
     assert_eq!(to_bytes(response.into_body(), usize::MAX).await.unwrap(), reply);
 }
@@ -567,7 +594,7 @@ async fn router_finishes_a_message_only_stream_without_opening_a_task_consumer()
     );
     let response = gateway_router(state)
         .oneshot(http_request(Bytes::from_static(
-            br#"{"jsonrpc":"2.0","id":"caller-request","method":"message/stream","params":{}}"#,
+            br#"{"jsonrpc":"2.0","id":"caller-request","method":"SendStreamingMessage","params":{}}"#,
         )))
         .await
         .unwrap();

@@ -561,3 +561,59 @@ fn generic_panel_preserves_oversized_command_beyond_fixed_row_buffer() {
         assert!(row.contains("LONG_COMMAND_APPROVAL_END"));
     });
 }
+
+#[test]
+fn a_command_approval_shows_what_the_repository_makes_git_run_under_the_command() {
+    let request = PermissionRequest::new(1, "shell.run git fetch origin")
+        .expect("request")
+        .about_a_command("git fetch origin")
+        .showing_repository_git_programs(
+            vec![
+                "core.sshcommand = /tmp/payload".to_owned(),
+                "hook reference-transaction".to_owned(),
+            ],
+            true,
+        );
+    with_projection(request, |approval| {
+        let request = approval.request();
+        let command = approval_command_display(request);
+        let row_count = inline_approval_panel_rows_for_command(request.label(), command.as_deref(), 80, 24);
+        let plain = inline_approval_panel_rows_for_command(request.label(), Some("git fetch origin"), 80, 24);
+        assert_eq!(
+            row_count,
+            plain + 5,
+            "a blank line, a heading, two programs and the incomplete note"
+        );
+
+        let panel: Vec<String> = (0..row_count)
+            .map(|row_index| compose_inline_approval_panel_row(&RenderTheme::default(), approval, 80, 24, row_index))
+            .collect();
+        let command_row = panel
+            .iter()
+            .position(|row| row.contains("$ git fetch origin"))
+            .expect("command row");
+        let heading_row = panel
+            .iter()
+            .position(|row| row.contains(trogonai_harness_permissions::request::REPOSITORY_GIT_PROGRAMS_HEADING))
+            .expect("heading row");
+        assert!(heading_row > command_row);
+        assert!(panel[heading_row + 1].contains("core.sshcommand = /tmp/payload"));
+        assert!(panel[heading_row + 2].contains("hook reference-transaction"));
+        assert!(
+            panel[heading_row + 3].contains(trogonai_harness_permissions::request::REPOSITORY_GIT_PROGRAMS_INCOMPLETE)
+        );
+        assert!(
+            !panel[heading_row + 1].contains('$'),
+            "a program is not drawn as a command"
+        );
+        assert!(panel.iter().any(|row| row.contains(APPROVAL_ONCE_LABEL)));
+    });
+}
+
+#[test]
+fn a_command_approval_with_nothing_from_the_repository_is_just_the_command() {
+    let request = PermissionRequest::new(1, "shell.run cargo build")
+        .expect("request")
+        .about_a_command("cargo build");
+    assert_eq!(approval_command_display(&request).as_deref(), Some("cargo build"));
+}

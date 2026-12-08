@@ -71,12 +71,12 @@ async fn a_saturated_connection_queue_expires_without_forwarding_the_request() -
     let denial = fixture.denied(-32800, json!("request-7")).await?;
     assert_eq!(
         denial["error"]["message"],
-        "gateway publish deadline exceeded for message/send"
+        "gateway publish deadline exceeded for SendMessage"
     );
     let audit = fixture.audit("err").await?;
     assert_eq!(audit["code"], -32800);
     assert_eq!(audit["caller_id"], "person.alice");
-    assert_eq!(audit["method"], "message/send");
+    assert_eq!(audit["method"], "SendMessage");
     assert_eq!(audit["req_id"], "request-7");
     fixture
         .dispatch(request("message.send", json!({"message": "recovered"})))

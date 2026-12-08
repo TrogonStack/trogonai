@@ -7,6 +7,7 @@ pub mod reservation_event {
     #[derive(Clone, PartialEq, Debug)]
     pub enum Event {
         Reserved(::buffa::alloc::boxed::Box<super::super::super::Reserved>),
+        Released(::buffa::alloc::boxed::Box<super::super::super::Released>),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::Reserved> for Event {
@@ -16,6 +17,16 @@ pub mod reservation_event {
     }
     impl From<super::super::super::Reserved> for ::core::option::Option<Event> {
         fn from(v: super::super::super::Reserved) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::Released> for Event {
+        fn from(v: super::super::super::Released) -> Self {
+            Self::Released(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::Released> for ::core::option::Option<Event> {
+        fn from(v: super::super::super::Released) -> Self {
             Self::Some(Event::from(v))
         }
     }
@@ -29,6 +40,9 @@ pub mod reservation_event {
             match self {
                 Self::Reserved(v) => {
                     map.serialize_entry("reserved", &**v)?;
+                }
+                Self::Released(v) => {
+                    map.serialize_entry("released", &**v)?;
                 }
             }
             map.end()

@@ -102,7 +102,7 @@ impl CompletionSurface {
 
 /// One selectable root slash-completion row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CompletionCandidate<'a> {
+enum CompletionCandidate<'a> {
     /// A registered slash command.
     Slash(&'static str),
     /// A skill invocation, ranked after matching commands.
@@ -174,7 +174,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
 
     /// Whether a model-completion query currently owns the composer.
     #[must_use]
-    pub fn has_model_query(&self, editor: &Editor) -> bool {
+    fn has_model_query(&self, editor: &Editor) -> bool {
         editor.pickers().active_model_picker_query(editor.composer()).is_some()
     }
 
@@ -190,7 +190,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
     /// prefix/substring/metadata and source-group ranking used by the skills
     /// menu. Argument completion never admits skills.
     #[must_use]
-    pub fn slash_completion_candidates(&self, editor: &Editor) -> Vec<CompletionCandidate<'catalog>> {
+    fn slash_completion_candidates(&self, editor: &Editor) -> Vec<CompletionCandidate<'catalog>> {
         let Some(prefix) = slash_completion_prefix(self.slash_registry, editor.composer().text()) else {
             return Vec::new();
         };
@@ -214,7 +214,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
 
     /// Number of candidates for the active root slash query.
     #[must_use]
-    pub fn slash_completion_candidate_count(&self, editor: &Editor) -> usize {
+    fn slash_completion_candidate_count(&self, editor: &Editor) -> usize {
         self.slash_completion_candidates(editor).len()
     }
 
@@ -230,7 +230,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
 
     /// Number of root slash candidates that may currently be selected.
     #[must_use]
-    pub fn visible_slash_completion_count(&self, editor: &Editor) -> usize {
+    fn visible_slash_completion_count(&self, editor: &Editor) -> usize {
         if !self.visible_slash_query_active(editor) {
             return 0;
         }
@@ -255,7 +255,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
 
     /// The visible skill-name suffix after the cursor.
     #[must_use]
-    pub fn visible_inline_skill_completion(&self, editor: &Editor) -> Option<InlineSkillCompletion<'catalog>> {
+    fn visible_inline_skill_completion(&self, editor: &Editor) -> Option<InlineSkillCompletion<'catalog>> {
         if !self.inline_completion_surface_available()
             || editor.pickers().inline_picker_trigger_kind(editor.composer()) != Some(InlinePickerKind::Skill)
         {
@@ -276,7 +276,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
 
     /// The visible inline slash-command suffix after the cursor.
     #[must_use]
-    pub fn visible_inline_slash_completion(&self, editor: &Editor) -> Option<InlineSlashCompletion<'static>> {
+    fn visible_inline_slash_completion(&self, editor: &Editor) -> Option<InlineSlashCompletion<'static>> {
         if !self.inline_completion_surface_available()
             || editor.pickers().inline_picker_trigger_kind(editor.composer()) != Some(InlinePickerKind::Slash)
         {
@@ -291,7 +291,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
 
     /// The inline completion currently visible after the cursor.
     #[must_use]
-    pub fn visible_inline_completion(&self, editor: &Editor) -> Option<InlineCompletion<'_>> {
+    fn visible_inline_completion(&self, editor: &Editor) -> Option<InlineCompletion<'_>> {
         self.visible_inline_skill_completion(editor)
             .map(InlineCompletion::Skill)
             .or_else(|| {
@@ -404,7 +404,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
     ///
     /// The candidate is revalidated after collection. A stale indexed answer
     /// resets the selection and refreshes the index before returning inactive.
-    pub async fn autocomplete_file_picker_selection(
+    async fn autocomplete_file_picker_selection(
         &self,
         editor: &mut Editor,
         workspace: &mut WorkspaceRuntime,
@@ -517,7 +517,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
     /// An empty picker opened through "current model" keeps that model
     /// selectable even when the catalog's ordinary first page omitted it.
     #[must_use]
-    pub fn model_picker_completions<C: ModelPickerCatalog>(
+    fn model_picker_completions<C: ModelPickerCatalog>(
         &self,
         editor: &Editor,
         catalog: &C,
@@ -546,7 +546,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
 
     /// Effective selected model row, including current-model anchoring.
     #[must_use]
-    pub fn model_picker_index<C: ModelPickerCatalog>(
+    fn model_picker_index<C: ModelPickerCatalog>(
         &self,
         editor: &Editor,
         catalog: &C,
@@ -566,7 +566,7 @@ impl<'catalog> CompletionRuntime<'catalog> {
 
     /// Effective first visible model row.
     #[must_use]
-    pub fn model_picker_window_start(&self, editor: &Editor, count: usize, index: usize) -> usize {
+    fn model_picker_window_start(&self, editor: &Editor, count: usize, index: usize) -> usize {
         if editor.pickers().model_anchor_current() {
             return Window::scrolled_to(0, count, index, Window::DEFAULT_MAX_PICKER_ROWS).start();
         }
@@ -1110,12 +1110,12 @@ pub fn sync_session_picker_window_start(picker: &mut impl SessionPicker, visible
 ///
 /// This is `navigatePickerOptions` with the signed delta replaced by the two
 /// directions its callers actually pass.
-pub fn navigate_picker_options(highlight: &mut Highlight, count: usize, step: MenuStep) {
+pub(crate) fn navigate_picker_options(highlight: &mut Highlight, count: usize, step: MenuStep) {
     navigate_picker_options_within(highlight, count, step, Window::DEFAULT_MAX_PICKER_ROWS);
 }
 
 /// Moves a completion highlight, scrolling within the rows the picker paints.
-pub fn navigate_picker_options_within(highlight: &mut Highlight, count: usize, step: MenuStep, visible_rows: u16) {
+fn navigate_picker_options_within(highlight: &mut Highlight, count: usize, step: MenuStep, visible_rows: u16) {
     let Some(next) = step.wrapping_from(highlight.row(), count) else {
         return;
     };

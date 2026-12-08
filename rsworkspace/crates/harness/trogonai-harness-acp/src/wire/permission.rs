@@ -64,6 +64,9 @@ pub struct PermissionPrompt<'prompt> {
     pub kind: ToolCallKind,
     /// The call's arguments, exactly as the model wrote them.
     pub raw_input_json: &'prompt str,
+    /// What else a person should read before answering, such as the programs
+    /// the repository's git config makes a command run.
+    pub content_text: Option<&'prompt str>,
     /// The delegating call, when a child session is the one asking.
     pub parent_tool_call_id: Option<&'prompt ToolCallId>,
 }

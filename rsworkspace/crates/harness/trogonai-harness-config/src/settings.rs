@@ -126,6 +126,11 @@ pub struct Settings {
     /// Whether the agent searches the transcripts of the project's earlier
     /// sessions, and is told to at the start of each turn. Unset means off.
     pub session_history: Option<bool>,
+    /// Whether, before the first turn of a new session, a model call checks the
+    /// project notes against what the user said in the sessions since they were
+    /// last checked, and rewrites them. Only meaningful with `project_notes`.
+    /// Unset means off.
+    pub notes_review: Option<bool>,
     /// How much of a tool result reaches the model.
     pub max_tool_result_bytes: Option<usize>,
     /// What this file said about the limits on text a session did not write.
@@ -294,6 +299,7 @@ impl Settings {
             subagent_worktrees,
             project_notes,
             session_history,
+            notes_review,
             max_tool_result_bytes,
             context_limits,
             first_call_tool_choice,
@@ -342,6 +348,7 @@ impl Settings {
         self.subagent_worktrees = subagent_worktrees.or(self.subagent_worktrees);
         self.project_notes = project_notes.or(self.project_notes);
         self.session_history = session_history.or(self.session_history);
+        self.notes_review = notes_review.or(self.notes_review);
         self.max_tool_result_bytes = max_tool_result_bytes.or(self.max_tool_result_bytes);
         self.context_limits.merge(&context_limits);
         self.first_call_tool_choice = first_call_tool_choice.or(self.first_call_tool_choice.take());

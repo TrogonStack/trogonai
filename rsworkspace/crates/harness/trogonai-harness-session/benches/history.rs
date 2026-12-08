@@ -71,6 +71,7 @@ fn log() -> String {
                 standalone_response: false,
             }),
             ConversationEvent::TurnCompleted(ConversationTurnCompleted {
+                definition: None,
                 files: Vec::new(),
                 turn_summary: None,
             }),
