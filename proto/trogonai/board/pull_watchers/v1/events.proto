@@ -1,0 +1,140 @@
+edition = "2024";
+
+package trogonai.board.pull_watchers.v1;
+
+import "trogonai/board/board/v1/values.proto";
+
+// PullWatcherEvent is one change to a watcher owner's pull journal on a board.
+message PullWatcherEvent {
+  oneof event {
+    Registered registered = 1;
+    Scanned scanned = 2;
+    MatchesChanged matches_changed = 3;
+    WakeReserved wake_reserved = 4;
+    InboxReceived inbox_received = 5;
+    InboxChanged inbox_changed = 6;
+  }
+}
+
+// Registered records a new or refreshed watcher registration.
+message Registered {
+  Registration registration = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Registration is the watch set an owner pulls matches for.
+message Registration {
+  trogonai.board.board.v1.Principal owner = 1 [features.field_presence = LEGACY_REQUIRED];
+  string workflow_repository_id = 2;
+  VercelWakeTarget wake = 3;
+  uint64 activation = 4 [features.field_presence = LEGACY_REQUIRED];
+  repeated WatchDefinition watch = 5;
+  repeated SyncRegistration sync = 6;
+  uint64 sync_activation = 7;
+  string hash = 8 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// WatchDefinition is one named watcher and its filter tail.
+message WatchDefinition {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string tail = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// SyncRegistration subscribes the owner to an external inbox.
+message SyncRegistration {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  string platform = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// VercelWakeTarget is the deployment woken when matches are pending.
+message VercelWakeTarget {
+  string team_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string project_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string environment = 3 [features.field_presence = LEGACY_REQUIRED];
+  string path = 4 [features.field_presence = LEGACY_REQUIRED];
+  string branch = 5;
+}
+
+// Scanned advances the checkpoint and records the matches found.
+message Scanned {
+  uint64 through = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated PendingMatch matches = 2;
+}
+
+// MatchSource locates the board event a watcher matched.
+message MatchSource {
+  uint64 position = 1 [features.field_presence = LEGACY_REQUIRED];
+  string watcher = 2 [features.field_presence = LEGACY_REQUIRED];
+  string thread = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Lease grants one consumer exclusive delivery until it expires.
+message Lease {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 until_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// PendingMatch is a match awaiting delivery.
+message PendingMatch {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  MatchSource source = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempts = 3 [features.field_presence = LEGACY_REQUIRED];
+  Lease lease = 4;
+  uint64 retry_at_ms = 5;
+}
+
+// MatchesChanged replaces or removes pending matches.
+message MatchesChanged {
+  repeated MatchChange changes = 1;
+}
+
+// MatchChange replaces one pending match or removes it by ID.
+message MatchChange {
+  oneof change {
+    PendingMatch set = 1;
+    string remove = 2;
+  }
+}
+
+// WakeReserved defers the next wake attempt.
+message WakeReserved {
+  uint64 next_ms = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// InboxReceived records external events pushed into the owner's inbox.
+message InboxReceived {
+  repeated InboxEvent events = 1;
+}
+
+// InboxEvent is one external event as received.
+message InboxEvent {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string key = 2 [features.field_presence = LEGACY_REQUIRED];
+  string channel = 3 [features.field_presence = LEGACY_REQUIRED];
+  string thread = 4 [features.field_presence = LEGACY_REQUIRED];
+  // event_json is the normalized event as a JSON document.
+  string event_json = 5 [features.field_presence = LEGACY_REQUIRED];
+  string raw_json = 6;
+  uint64 received_at_ms = 7 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// PendingInbox is an inbox event awaiting delivery.
+message PendingInbox {
+  InboxEvent event = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 position = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 attempts = 3 [features.field_presence = LEGACY_REQUIRED];
+  Lease lease = 4;
+  uint64 retry_at_ms = 5;
+}
+
+// InboxChanged replaces or removes pending inbox events.
+message InboxChanged {
+  repeated InboxChange changes = 1;
+}
+
+// InboxChange replaces one pending inbox event or removes it by ID.
+message InboxChange {
+  oneof change {
+    PendingInbox set = 1;
+    string remove = 2;
+  }
+}

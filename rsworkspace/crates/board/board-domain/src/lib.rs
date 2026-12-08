@@ -12,6 +12,7 @@ pub mod issue_catalog;
 pub mod issue_form;
 pub mod issue_relationships;
 pub mod issue_status;
+pub mod pull_watcher;
 pub mod reservation;
 pub mod schedule;
 pub mod task;

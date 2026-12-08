@@ -39,7 +39,7 @@ impl InboxPush {
         Ok(Self { input })
     }
 
-    pub(super) fn input(&self) -> &InboxPushInput {
-        &self.input
+    pub(super) fn into_input(self) -> InboxPushInput {
+        self.input
     }
 }
