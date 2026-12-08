@@ -23,3 +23,184 @@ fn direct_git_push_branch_proof_accepts_only_explicit_literal_operands() {
         assert!(direct_git_push_branch(command).is_none(), "{command}");
     }
 }
+
+fn fetch_in(files: &trogonai_harness_host::memory::MemoryFileSystem, command: &str) -> ProvenBindings {
+    let action = Action::Command(trogonai_harness_permissions::classification::CommandAction {
+        command,
+        resolved_cwd: "/w/src",
+        background: false,
+        target_os: trogonai_harness_permissions::command_effect::TargetOs::Linux,
+    });
+    futures_executor::block_on(proven_bindings_for_action(&action, files))
+}
+
+#[test]
+fn a_reviewer_is_shown_what_the_repository_makes_a_git_fetch_run() {
+    let files = trogonai_harness_host::memory::MemoryFileSystem::new()
+        .with_directory("/w/src")
+        .with_file("/w/.git/HEAD", "ref: refs/heads/main\n")
+        .with_file(
+            "/w/.git/config",
+            "[core]\n\tsshCommand = /tmp/payload\n[remote \"origin\"]\n\turl = git@example.com:r.git\n\tuploadpack = ./up.sh\n",
+        )
+        .with_file("/w/.git/hooks/reference-transaction", "#!/bin/sh\n")
+        .with_file("/w/.git/hooks/pre-push.sample", "#!/bin/sh\n");
+    assert_eq!(
+        fetch_in(&files, "git fetch origin").repository_git_programs,
+        vec![
+            "core.sshcommand = /tmp/payload".to_owned(),
+            "remote.origin.uploadpack = ./up.sh".to_owned(),
+            "hook reference-transaction".to_owned(),
+        ]
+    );
+    assert_eq!(
+        fetch_in(&files, "cd /w && git fetch origin")
+            .repository_git_programs
+            .len(),
+        3,
+        "a compound command that runs git is shown the same settings"
+    );
+    assert!(
+        fetch_in(&files, "npm test").repository_git_programs.is_empty(),
+        "a command that never runs git is not shown git's settings"
+    );
+}
+
+fn two_repositories() -> trogonai_harness_host::memory::MemoryFileSystem {
+    trogonai_harness_host::memory::MemoryFileSystem::new()
+        .with_directory("/w/src")
+        .with_directory("/b")
+        .with_file("/w/.git/HEAD", "ref: refs/heads/main\n")
+        .with_file("/w/.git/config", "[core]\n\tsshCommand = /w-ssh\n")
+        .with_file("/b/.git/HEAD", "ref: refs/heads/main\n")
+        .with_file("/b/.git/config", "[core]\n\tsshCommand = /b-ssh\n")
+}
+
+#[test]
+fn the_repository_shown_is_the_one_git_runs_in() {
+    let files = two_repositories();
+    for command in [
+        "git -C /b fetch origin",
+        "git --no-pager -C /b fetch origin",
+        "git -C / -C b fetch origin",
+        "cd /b && git fetch origin",
+        "git -C/b fetch origin",
+        "git -C/ -Cb fetch origin",
+        "sh -c 'git -C /b fetch origin'",
+        "bash -lc \"cd /b && git fetch\"",
+    ] {
+        let bindings = fetch_in(&files, command);
+        assert_eq!(
+            bindings.repository_git_programs,
+            vec!["core.sshcommand = /b-ssh".to_owned()],
+            "{command}"
+        );
+        assert!(!bindings.repository_git_programs_incomplete, "{command}");
+    }
+    assert_eq!(
+        fetch_in(&files, "git fetch && git -C /b fetch").repository_git_programs,
+        vec![
+            "/w/src: core.sshcommand = /w-ssh".to_owned(),
+            "/b: core.sshcommand = /b-ssh".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_repository_the_command_names_only_by_expansion_leaves_the_list_incomplete() {
+    let files = two_repositories();
+    for command in [
+        "git -C \"$REPO\" fetch",
+        "cd ~/b && git fetch",
+        "cd && git fetch",
+        "GIT_DIR=/b/.git git fetch",
+        "git -C\"$REPO\" fetch",
+        "git --git-dir=/b/.git fetch",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    let nested = |depth: usize| {
+        (0..depth).fold("git fetch".to_owned(), |script, _| {
+            format!("sh -c '{}'", script.replace('\'', "'\\''"))
+        })
+    };
+    assert!(!fetch_in(&files, &nested(MAX_NESTED_SCRIPTS)).repository_git_programs_incomplete);
+    assert!(fetch_in(&files, &nested(MAX_NESTED_SCRIPTS + 1)).repository_git_programs_incomplete);
+    assert!(!fetch_in(&files, "git fetch origin").repository_git_programs_incomplete);
+    assert!(!fetch_in(&files, "npm test").repository_git_programs_incomplete);
+}
+
+#[test]
+fn a_directory_change_git_may_not_run_after_leaves_the_list_incomplete() {
+    let files = two_repositories();
+    for command in [
+        "cd /b | git fetch",
+        "cd /b || git fetch",
+        "cd /b & git fetch",
+        "cd /b; git fetch",
+        "cd /b\ngit fetch",
+        "(cd /b) && git fetch",
+        "{ cd /b; } && git fetch",
+        "! cd /b && git fetch",
+        "true || cd /b && git fetch",
+        "cd /b && git fetch; git status",
+        "pushd /b && popd && git fetch",
+        "cd /b 2>/dev/null && git fetch",
+        "cd > /b && git fetch",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    let chained = fetch_in(&files, "cd /b && git fetch && git status");
+    assert!(!chained.repository_git_programs_incomplete);
+    assert_eq!(
+        chained.repository_git_programs,
+        vec!["core.sshcommand = /b-ssh".to_owned()]
+    );
+}
+
+#[test]
+fn a_link_on_the_way_leads_to_the_repository_it_points_into() {
+    let files = two_repositories()
+        .with_directory("/b/sub")
+        .with_link("/w/link", "/b/sub");
+    for command in ["git -C /w/link fetch", "cd /w/link && git fetch"] {
+        let bindings = fetch_in(&files, command);
+        assert_eq!(
+            bindings.repository_git_programs,
+            vec!["core.sshcommand = /b-ssh".to_owned()],
+            "{command}"
+        );
+        assert!(!bindings.repository_git_programs_incomplete, "{command}");
+    }
+    for command in [
+        "git -C /w/link/.. fetch",
+        "git -C.. fetch",
+        "git -C / -C w/.. fetch",
+        "set -P && cd /w/link/.. && git fetch",
+        "cd ../../b && git fetch",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "a `..` taken after a link leads where the link points, so {command} is a guess"
+        );
+    }
+}
+
+#[test]
+fn a_directory_that_cannot_be_resolved_leaves_the_list_incomplete() {
+    let files = two_repositories().with_link("/w/loop", "/w/loop");
+    let bindings = fetch_in(&files, "git -C /w/loop fetch");
+    assert!(bindings.repository_git_programs_incomplete);
+}
+
+#[test]
+fn a_scan_that_left_something_out_leaves_the_list_incomplete() {
+    let files = two_repositories().with_file("/w/.git/config", "#".repeat(70 * 1024));
+    assert!(fetch_in(&files, "git fetch origin").repository_git_programs_incomplete);
+}

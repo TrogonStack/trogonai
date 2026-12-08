@@ -176,3 +176,49 @@ fn a_subagent_is_who_the_question_is_asked_on_behalf_of() {
     assert!(!narrowed.amendment_allowed());
     assert!(narrowed.confirmation_only());
 }
+
+#[test]
+fn a_command_question_carries_what_the_repository_makes_git_run() {
+    let request = PermissionRequest::new(1, "shell.run git fetch")
+        .expect("a label")
+        .showing_repository_git_programs(
+            vec![
+                "core.sshcommand = /tmp/pay\u{1b}[2Kload".to_owned(),
+                "alias.up = !curl https://u:hunter2secret@example.com".to_owned(),
+            ],
+            false,
+        );
+    let shown = request.repository_git_programs();
+    assert_eq!(shown[0], "core.sshcommand = /tmp/pay\\x1b[2Kload");
+    assert!(!shown[1].contains("hunter2secret"), "{}", shown[1]);
+    assert!(!request.repository_git_programs_incomplete());
+}
+
+#[test]
+fn a_list_too_long_to_show_says_so() {
+    let long = format!("alias.boom = !{}", "a".repeat(MAX_REPOSITORY_GIT_PROGRAM_BYTES));
+    let cut = PermissionRequest::new(1, "shell.run git fetch")
+        .expect("a label")
+        .showing_repository_git_programs(vec![long], false);
+    assert!(cut.repository_git_programs()[0].len() <= MAX_REPOSITORY_GIT_PROGRAM_BYTES);
+    assert!(cut.repository_git_programs_incomplete());
+
+    let many = vec!["x".repeat(MAX_REPOSITORY_GIT_PROGRAM_BYTES - 1); 40];
+    let capped = PermissionRequest::new(1, "shell.run git fetch")
+        .expect("a label")
+        .showing_repository_git_programs(many, false);
+    assert!(capped.repository_git_programs_incomplete());
+    assert!(
+        capped
+            .repository_git_programs()
+            .last()
+            .is_some_and(|line| line.ends_with("more not shown"))
+    );
+    let total: usize = capped.repository_git_programs().iter().map(String::len).sum();
+    assert!(total <= MAX_REPOSITORY_GIT_PROGRAMS_BYTES + 32);
+
+    let scanned_partly = PermissionRequest::new(1, "shell.run git fetch")
+        .expect("a label")
+        .showing_repository_git_programs(Vec::new(), true);
+    assert!(scanned_partly.repository_git_programs_incomplete());
+}

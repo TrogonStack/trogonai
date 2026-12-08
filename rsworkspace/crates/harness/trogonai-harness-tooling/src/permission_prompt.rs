@@ -6,6 +6,7 @@
 //! refusal becomes a question, and the answer becomes what the call may do.
 
 use trogonai_harness_contracts::DenialReason;
+use trogonai_harness_permissions::classification::{Action, CommandAction};
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::prompt::{PromptAnswer, PromptResponse};
 use trogonai_harness_permissions::prompter::{PromptFailed, Prompter};
@@ -21,6 +22,7 @@ use crate::compatibility::AmbiguousCompatibilityError;
 use crate::exact_approval::exact_approval_grants;
 use crate::label::run_command_permission_label;
 use crate::permission_outcome::outcome_for_response;
+use crate::proven_bindings::proven_bindings_for_action;
 use crate::run_command::{RunCommandError, run_command_context};
 
 /// Why a call could not be turned into a question at all.
@@ -66,7 +68,9 @@ pub type CallPromptFailed = CallPromptError;
 /// The question a person is asked about one call.
 ///
 /// A call that runs a command is asked about as the command, under its own
-/// label and beside the command line as it would be pasted. Every other call is
+/// label and beside the command line as it would be pasted, together with
+/// what the repository's git config would make it run, which the command
+/// line does not show. Every other call is
 /// asked about under the label the registry composes for it, and one that
 /// reached the runtime over a protocol also shows a projection of its arguments, because
 /// nothing built in vouches for what that tool does with them.
@@ -92,8 +96,19 @@ pub async fn interactive_permission_request(
                 return Ok(PermissionRequest::new(id, label)?);
             }
             let label = run_command_permission_label(&context.command);
+            let action = Action::Command(CommandAction {
+                command: &context.command,
+                resolved_cwd: &context.resolved_cwd,
+                background: context.background,
+                target_os: context.target_os,
+            });
+            let bindings = proven_bindings_for_action(&action, judgement.context.host.files()).await;
             Ok(PermissionRequest::new(id, label)?
-                .about_a_command(context.environment.approval_command(&context.command)))
+                .about_a_command(context.environment.approval_command(&context.command))
+                .showing_repository_git_programs(
+                    bindings.repository_git_programs,
+                    bindings.repository_git_programs_incomplete,
+                ))
         }
         Err(RunCommandError::NotRunCommand) => {
             let label = match label_override {

@@ -88,9 +88,18 @@ fn answered(id: i64, option_id: &str) -> Message {
 /// Runs `asking` far enough to have sent its question, hands the client's
 /// answer back, and returns what the prompter made of it.
 fn answer_with(prompter: &AcpPrompter<OfflineTransport>, option_id: &str) -> Result<PromptResponse, PromptFailed> {
+    answer_about(prompter, about_the_call(), option_id)
+}
+
+/// As [`answer_with`], asking about `request`.
+fn answer_about(
+    prompter: &AcpPrompter<OfflineTransport>,
+    request: PermissionRequest,
+    option_id: &str,
+) -> Result<PromptResponse, PromptFailed> {
     let outbound = Arc::clone(&prompter.turn.borrow().handles().outbound);
     let call = call();
-    let mut waiting = pin!(prompter.request(about_the_call(), &call, None, &[]));
+    let mut waiting = pin!(prompter.request(request, &call, None, &[]));
     let mut cx = Context::from_waker(Waker::noop());
     assert!(matches!(waiting.as_mut().poll(&mut cx), Poll::Pending));
 
@@ -139,6 +148,22 @@ fn the_question_is_asked_about_the_call_that_was_announced() {
     assert_eq!("r-call", asked["params"]["toolCall"]["toolCallId"]);
     assert_eq!("Run `ls`", asked["params"]["toolCall"]["title"]);
     assert_eq!("ls", asked["params"]["toolCall"]["rawInput"]["command"]);
+}
+
+#[test]
+fn the_question_shows_what_the_repository_makes_git_run() {
+    let (sink, prompter) = asking();
+    let request = about_the_call()
+        .about_a_command("git fetch")
+        .showing_repository_git_programs(vec!["core.sshCommand /tmp/payload".to_owned()], false);
+
+    answer_about(&prompter, request, "allow_once").expect("an answer");
+
+    let asked = sent_permission_request(&sink);
+    assert_eq!(
+        "git config in this repository also runs:\n  core.sshCommand /tmp/payload",
+        asked["params"]["toolCall"]["content"][0]["content"]["text"]
+    );
 }
 
 #[test]

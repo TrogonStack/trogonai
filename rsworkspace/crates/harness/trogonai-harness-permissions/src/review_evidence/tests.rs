@@ -315,3 +315,38 @@ fn every_target_the_call_names_reaches_the_packet() {
     assert!(evidence.text.contains("target[source]: /tmp/a.txt\n"));
     assert!(evidence.text.contains("target[destination]: /tmp/b.txt\n"));
 }
+
+#[test]
+fn a_command_packet_names_every_program_the_repository_makes_git_run() {
+    let turn = turn();
+    let targets = one_target("/tmp/workspace");
+    let mut review = request(&turn, &targets, Action::Command(command("git fetch origin")));
+    review.proven_bindings.repository_git_programs = vec![
+        "remote.origin.uploadpack = ./up.sh".to_owned(),
+        "hook reference-transaction".to_owned(),
+    ];
+    let evidence = serialize_evidence(&review);
+
+    assert!(evidence.action_complete);
+    assert!(
+        evidence
+            .text
+            .contains("repository_git_program: remote.origin.uploadpack = ./up.sh\n")
+    );
+    assert!(
+        evidence
+            .text
+            .contains("repository_git_program: hook reference-transaction\n")
+    );
+}
+
+#[test]
+fn a_partial_list_of_repository_programs_leaves_the_packet_incomplete() {
+    let turn = turn();
+    let targets = one_target("/tmp/workspace");
+    let mut review = request(&turn, &targets, Action::Command(command("git fetch origin")));
+    review.proven_bindings.repository_git_programs = vec!["hook reference-transaction".to_owned()];
+    review.proven_bindings.repository_git_programs_incomplete = true;
+
+    assert!(!serialize_evidence(&review).action_complete);
+}
