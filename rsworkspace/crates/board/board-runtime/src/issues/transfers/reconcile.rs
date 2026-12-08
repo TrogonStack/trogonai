@@ -1,4 +1,5 @@
-use super::saga::{Rejection, abandon_destination, key_conflict_rejection, prepare_content};
+use super::errors::Rejection;
+use super::saga::{abandon_destination, key_conflict_rejection, prepare_content};
 use super::*;
 use board_domain::issue_book::TransferCompletion;
 

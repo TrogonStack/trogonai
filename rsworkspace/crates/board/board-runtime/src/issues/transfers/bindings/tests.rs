@@ -79,7 +79,7 @@ fn owner(revision: u64, destination: &str) -> Binding {
         ..Default::default()
     }
     .into();
-    Binding::Owner(transfer)
+    Binding::Owner(Box::new(transfer))
 }
 
 #[tokio::test]

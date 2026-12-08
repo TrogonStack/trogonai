@@ -18,16 +18,13 @@
 
 use std::future::Future;
 
-use anyhow::{Result, anyhow, ensure};
-use board_domain::{
-    reservation::{ReservationCommand, ReservationError, ReservationState},
-    thread::ThreadError,
-};
+use anyhow::{Result, anyhow};
+use board_domain::reservation::{ReservationCommand, ReservationError, ReservationState};
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandExecution, Headers};
 use trogonai_proto::board::reservations::v1::ReservationEvent;
 
-use crate::{Family, Store, lookup::Lookups, thread_revision::is_revision_conflict};
+use crate::{Family, Store, thread_revision::is_revision_conflict};
 
 mod constants;
 mod transfer;
@@ -62,36 +59,6 @@ pub(crate) fn thread_identity(id: &str) -> Result<String> {
 }
 
 impl Store {
-    pub(crate) async fn legacy_message_owner(&self, board: &str, id: &str) -> Result<Option<String>> {
-        let index = Box::pin(Lookups::open(self)).await?;
-        let homes = index.message_homes(board).await?;
-        Ok(index
-            .posted_message(board, &homes, id)
-            .await?
-            .map(|(_, prior)| prior.thread_id))
-    }
-
-    /// Reserves an explicit message id for `thread`, failing with `MessageExists` when another thread
-    /// holds it. History that predates reservations is read from the message index once.
-    pub(crate) async fn reserve_message_id(
-        &self,
-        board: &str,
-        thread: &str,
-        id: &str,
-        fingerprint: Option<[u8; 32]>,
-    ) -> Result<()> {
-        self.backfill_batch_root(board, id).await?;
-        let identity = message_identity(id)?;
-        let legacy = || self.legacy_message_owner(board, id);
-        ensure!(
-            self.reserve_fingerprinted(board, &identity, thread, fingerprint, legacy)
-                .await?
-                == Reserved::Held,
-            ThreadError::MessageExists
-        );
-        Ok(())
-    }
-
     /// The current holder of `identity`: its reservation, else what pre-reservation history recorded.
     /// Reads only; it never reserves.
     pub(crate) async fn reservation_holder<F, Fut>(

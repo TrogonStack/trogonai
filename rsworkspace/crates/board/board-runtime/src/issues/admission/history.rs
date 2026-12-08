@@ -1,3 +1,4 @@
+use crate::lookup::Lookups;
 use std::num::NonZeroU64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,17 +26,22 @@ impl Materialization {
 }
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("historical root conflict for {root} between issue {issue} and batch {batch} item {item_index}")]
-pub struct HistoricalRootConflict {
+pub struct HistoricalRootConflictError {
     pub root: String,
     pub issue: String,
     pub batch: String,
     pub item_index: usize,
 }
 
-use crate::Store;
+use crate::{
+    Store,
+    reservation::{Reserved, message_identity, thread_identity},
+};
+use anyhow::ensure;
 use anyhow::{Context, Result};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::thread::ThreadEvent;
+use board_domain::{reservation::ClaimAction, thread::ThreadError};
 use buffa::Message;
 use futures_util::StreamExt;
 use trogon_decider::{EventData, EventDecode};
@@ -44,6 +50,115 @@ use trogonai_proto::board::threads::v1::TaskBatchManifest;
 use trogonai_proto::issues::{IssueBookEventCase, LedgerEvent};
 
 impl Store {
+    pub(crate) async fn legacy_message_owner(&self, board: &str, id: &str) -> Result<Option<String>> {
+        let index = Box::pin(Lookups::open(self)).await?;
+        let homes = index.message_homes(board).await?;
+        Ok(index
+            .posted_message(board, &homes, id)
+            .await?
+            .map(|(_, prior)| prior.thread_id))
+    }
+
+    pub(crate) async fn reserve_native_root(&self, board: &str, thread: &str, fingerprint: [u8; 32]) -> Result<()> {
+        self.backfill_batch_root(board, thread).await?;
+        let identity = thread_identity(thread)?;
+        let home = self.issue_storage_home(board, thread).await?;
+        let owner = format!("{home}/{thread}");
+        anyhow::ensure!(
+            self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint), || async { Ok(None) })
+                .await?
+                == Reserved::Held,
+            board_domain::thread::ThreadError::ThreadExists
+        );
+        self.reserve_message_id(board, thread, thread, Some(fingerprint)).await
+    }
+
+    pub(crate) async fn backfill_batch_root(&self, board: &str, thread: &str) -> Result<()> {
+        if !crate::valid_id(thread, "thr-") {
+            return Ok(());
+        }
+        let legacy_issue = self.historical_issue_creation(board, thread).await?;
+        let mut accepted_batch = false;
+        let filter = format!("trogonai.board.v1.events.{board}.task_batch.*");
+        let mut subjects = self.stream.info_with_subjects(filter).await?;
+        while let Some(record) = subjects.next().await {
+            let (subject, _) = record?;
+            let latest = self.stream.get_last_raw_message_by_subject(&subject).await?;
+            if legacy_issue.is_none()
+                && latest
+                    .headers
+                    .get(TROGON_EVENT_TYPE)
+                    .is_none_or(|kind| kind.as_str() != "task.batch_accepted")
+            {
+                continue;
+            }
+            let Some((accepted, index)) = self.historical_batch_acceptance(&subject, thread).await? else {
+                continue;
+            };
+            if legacy_issue.is_some()
+                && let Some((winner, _)) = self
+                    .historical_root_decision(board, &subject, index, thread, accepted)
+                    .await?
+            {
+                match winner {
+                    Some(RootOwner::Batch) => {}
+                    Some(RootOwner::Issue) => continue,
+                    None => return Ok(()),
+                }
+            }
+            accepted_batch = true;
+            let batch = format!("{subject}/accepted/{accepted}");
+            for (identity, owner) in [
+                (thread_identity(thread)?, format!("{board}/{thread}")),
+                (message_identity(thread)?, thread.to_owned()),
+            ] {
+                let claimed = self
+                    .transfer_claim(board, &identity, &owner, &batch, ClaimAction::Adopt, None)
+                    .await?;
+                anyhow::ensure!(
+                    claimed == Reserved::Held,
+                    "legacy accepted batch collides with a reservation"
+                );
+            }
+        }
+        if !accepted_batch && let Some((_, issue)) = legacy_issue {
+            let fingerprint = crate::issues::issue_root_command(&issue, issue.number).fingerprint()?;
+            for (identity, owner) in [
+                (thread_identity(thread)?, format!("{board}/{thread}")),
+                (message_identity(thread)?, thread.to_owned()),
+            ] {
+                anyhow::ensure!(
+                    self.reserve_fingerprinted(board, &identity, &owner, Some(fingerprint), || async { Ok(None) })
+                        .await?
+                        == Reserved::Held,
+                    board_domain::thread::ThreadError::ThreadExists
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Reserves an explicit message id for `thread`, failing with `MessageExists` when another thread
+    /// holds it. History that predates reservations is read from the message index once.
+    pub(crate) async fn reserve_message_id(
+        &self,
+        board: &str,
+        thread: &str,
+        id: &str,
+        fingerprint: Option<[u8; 32]>,
+    ) -> Result<()> {
+        self.backfill_batch_root(board, id).await?;
+        let identity = message_identity(id)?;
+        let legacy = || self.legacy_message_owner(board, id);
+        ensure!(
+            self.reserve_fingerprinted(board, &identity, thread, fingerprint, legacy)
+                .await?
+                == Reserved::Held,
+            ThreadError::MessageExists
+        );
+        Ok(())
+    }
+
     #[cfg(all(test, feature = "test-support"))]
     pub(crate) async fn seed_legacy_issue(
         &self,
@@ -78,7 +193,7 @@ impl Store {
         index: usize,
         root: &str,
         accepted: u64,
-    ) -> Result<Option<(Option<RootOwner>, HistoricalRootConflict)>> {
+    ) -> Result<Option<(Option<RootOwner>, HistoricalRootConflictError)>> {
         let Some((created, issue)) = self.historical_issue_creation(board, root).await? else {
             return Ok(None);
         };
@@ -158,7 +273,7 @@ impl Store {
         );
         Ok(Some((
             winner,
-            HistoricalRootConflict {
+            HistoricalRootConflictError {
                 root: root.to_owned(),
                 issue: issue.id,
                 batch: batch.to_owned(),
@@ -210,7 +325,7 @@ impl Store {
         &self,
         board: &str,
         root: &str,
-    ) -> Result<Option<HistoricalRootConflict>> {
+    ) -> Result<Option<HistoricalRootConflictError>> {
         if self.historical_issue_creation(board, root).await?.is_none() {
             return Ok(None);
         }

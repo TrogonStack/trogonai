@@ -188,26 +188,3 @@ impl Store {
         self.record_root_attempt(board, attempt, Action::Finish).await
     }
 }
-
-impl Book {
-    pub(super) fn apply_root_phase(
-        &mut self,
-        attempt: &v1::IssueRootAttempt,
-        allowed: &[Phase],
-        phase: Phase,
-    ) -> Result<(), board_domain::issue::IssueError> {
-        let entry = self
-            .root_attempts
-            .get_mut(&attempt.attempt_id)
-            .ok_or(board_domain::issue::IssueError::Invalid("unknown root admission"))?;
-        if entry.attempt.as_option() != Some(attempt)
-            || !entry.phase.as_known().is_some_and(|current| allowed.contains(&current))
-        {
-            return Err(board_domain::issue::IssueError::Invalid(
-                "issue root admission transition",
-            ));
-        }
-        entry.phase = phase.into();
-        Ok(())
-    }
-}

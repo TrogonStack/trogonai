@@ -1,5 +1,6 @@
 use super::arrival::{AcceptArrival, ArrivalError};
 use super::driver::Effects;
+use super::errors::Rejection;
 use super::thread_fence::FenceAction;
 use super::*;
 use board_domain::board::source_admission::Outcome;
@@ -14,33 +15,6 @@ struct TransferRequest<'a> {
     input: &'a str,
     expected: Option<u64>,
     key: &'a str,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Rejection {
-    MessageConflict,
-    Enrolled,
-    IssueCollision,
-    ThreadCollision,
-    AccessDenied,
-    Unreadable,
-    Abandoned,
-    KeyConflict,
-}
-
-impl Rejection {
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::Enrolled => "enrolled",
-            Self::MessageConflict => "message_conflict",
-            Self::IssueCollision => "issue_collision",
-            Self::ThreadCollision => "thread_collision",
-            Self::Unreadable => "unreadable",
-            Self::AccessDenied => "access_denied",
-            Self::Abandoned => "abandoned",
-            Self::KeyConflict => "key_conflict",
-        }
-    }
 }
 
 pub(super) fn rejection_error(rejection: &TransferRejection) -> anyhow::Error {

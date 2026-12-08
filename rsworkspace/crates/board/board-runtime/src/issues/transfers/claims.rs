@@ -8,7 +8,7 @@ use trogon_decider::Evolve;
 use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::issues::v1::{TransferProcessEvent, TransferReservationManifest, TransferReservationsCancelled};
 
-use super::saga::Rejection;
+use super::errors::Rejection;
 use crate::{
     Family, Store,
     issues::proto::transfer_rejection_to_proto,

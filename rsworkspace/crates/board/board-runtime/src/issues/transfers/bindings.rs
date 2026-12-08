@@ -15,7 +15,7 @@ use crate::{Family, Store, issues::StoredIssueRecord};
 #[derive(Clone, Debug, PartialEq)]
 enum Binding {
     Home(v1::IssueLocation),
-    Owner(v1::Transfer),
+    Owner(Box<v1::Transfer>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -59,7 +59,9 @@ impl EventDecode for Binding {
             "issue.home" => {
                 Self::Home(v1::IssueLocation::read_record(data.payload).map_err(|_| BindingError::Invalid)?)
             }
-            "issue.owner" => Self::Owner(v1::Transfer::read_record(data.payload).map_err(|_| BindingError::Invalid)?),
+            "issue.owner" => Self::Owner(Box::new(
+                v1::Transfer::read_record(data.payload).map_err(|_| BindingError::Invalid)?,
+            )),
             _ => return Err(BindingError::Invalid),
         };
         Ok(EventDecodeOutcome::Decoded(event))
@@ -149,7 +151,7 @@ impl Store {
         transfer: &super::Transfer,
         effects: &Effects,
     ) -> Result<()> {
-        let owner = crate::issues::proto::transfer_to_proto(transfer);
+        let owner = Box::new(crate::issues::proto::transfer_to_proto(transfer));
         let id = &transfer.receipt.source.id;
         let home = v1::IssueLocation {
             board: transfer.home.clone(),

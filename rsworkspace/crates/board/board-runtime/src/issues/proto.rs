@@ -12,6 +12,7 @@ use trogon_decider_runtime::{
     SnapshotTypeName,
 };
 use trogonai_proto::board::v1 as board_v1;
+use trogonai_proto::issues::state_v1::issue_root_attempt_entry::Phase;
 use trogonai_proto::issues::{IssueBookEventCase, IssueBookStateSnapshotPayloadError, state_v1, v1};
 use v1::__buffa::oneof::close_reason::Reason as CloseReasonKind;
 use v1::__buffa::oneof::definition::Definition as ProtoDefinition;
@@ -1867,23 +1868,15 @@ impl Evolve<LedgerEvent> for Book {
                     attempt.attempt_id.clone(),
                     state_v1::IssueRootAttemptEntry {
                         attempt: attempt.clone().into(),
-                        phase: super::admission::Phase::Started.into(),
+                        phase: Phase::Started.into(),
                     },
                 );
             }
             Some(IssueBookEventCase::RootAttemptCancelled(event)) => {
-                self.apply_root_phase(
-                    &event.attempt,
-                    &[super::admission::Phase::Started],
-                    super::admission::Phase::Cancelled,
-                )?;
+                self.apply_root_phase(&event.attempt, &[Phase::Started], Phase::Cancelled)?;
             }
             Some(IssueBookEventCase::RootAttemptFinished(event)) => {
-                self.apply_root_phase(
-                    &event.attempt,
-                    &[super::admission::Phase::Created, super::admission::Phase::Cancelled],
-                    super::admission::Phase::Finished,
-                )?;
+                self.apply_root_phase(&event.attempt, &[Phase::Created, Phase::Cancelled], Phase::Finished)?;
             }
             Some(IssueBookEventCase::Created(event)) => {
                 if let Some(id) = &event.root_attempt_id {
@@ -1891,10 +1884,10 @@ impl Evolve<LedgerEvent> for Book {
                         .root_attempts
                         .get_mut(id)
                         .ok_or(IssueError::Invalid("issue root attempt missing"))?;
-                    if entry.phase != super::admission::Phase::Started || entry.attempt.root != event.event.issue.id {
+                    if entry.phase != Phase::Started || entry.attempt.root != event.event.issue.id {
                         return Err(IssueError::AdmissionCancelled);
                     }
-                    entry.phase = super::admission::Phase::Created.into();
+                    entry.phase = Phase::Created.into();
                 }
                 apply_issue(
                     &mut self,
@@ -1931,3 +1924,26 @@ impl Evolve<LedgerEvent> for Book {
 
 #[cfg(test)]
 mod tests;
+
+impl Book {
+    fn apply_root_phase(
+        &mut self,
+        attempt: &v1::IssueRootAttempt,
+        allowed: &[Phase],
+        phase: Phase,
+    ) -> Result<(), board_domain::issue::IssueError> {
+        let entry = self
+            .root_attempts
+            .get_mut(&attempt.attempt_id)
+            .ok_or(board_domain::issue::IssueError::Invalid("unknown root admission"))?;
+        if entry.attempt.as_option() != Some(attempt)
+            || !entry.phase.as_known().is_some_and(|current| allowed.contains(&current))
+        {
+            return Err(board_domain::issue::IssueError::Invalid(
+                "issue root admission transition",
+            ));
+        }
+        entry.phase = phase.into();
+        Ok(())
+    }
+}

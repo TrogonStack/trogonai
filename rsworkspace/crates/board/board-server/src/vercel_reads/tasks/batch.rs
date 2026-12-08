@@ -36,6 +36,15 @@ use crate::vercel_reads::{
     },
 };
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuarantinedBatchItem {
+    id: String,
+    status: &'static str,
+    error: &'static str,
+    item_index: usize,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Create {
@@ -271,7 +280,12 @@ async fn view(
     let mut blocks = None;
     for (index, thread) in receipt.threads.into_iter().enumerate() {
         if receipt.quarantined_item_indexes.contains(&(index as u32)) {
-            tasks.push(serde_json::json!({"id": thread, "status": "quarantined", "error": "historical_root_conflict", "itemIndex": index}));
+            tasks.push(super::super::wire::encode(QuarantinedBatchItem {
+                id: thread,
+                status: "quarantined",
+                error: "historical_root_conflict",
+                item_index: index,
+            })?);
             continue;
         }
         let history = store

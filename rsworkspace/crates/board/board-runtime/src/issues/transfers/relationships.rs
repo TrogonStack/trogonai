@@ -659,19 +659,16 @@ impl Decider for CopyTransferEdges<'_> {
             left != right
         });
         if should_reorder {
-            loop {
-                let Some(event) = next_child_reconciliation(
-                    &staged,
-                    cmd.issue,
-                    &desired,
-                    &empty,
-                    false,
-                    &staged.relationships(cmd.issue).children,
-                )
-                .map_err(|_| TransferGraphError::Conflict)?
-                else {
-                    break;
-                };
+            while let Some(event) = next_child_reconciliation(
+                &staged,
+                cmd.issue,
+                &desired,
+                &empty,
+                false,
+                &staged.relationships(cmd.issue).children,
+            )
+            .map_err(|_| TransferGraphError::Conflict)?
+            {
                 staged = staged.evolve(&event)?;
                 receipt.applied.push(event);
             }

@@ -698,4 +698,4 @@ impl Store {
 mod tests;
 
 #[cfg(all(test, feature = "test-support"))]
-mod artifact_races;
+mod artifact_races_tests;

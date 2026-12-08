@@ -1,6 +1,6 @@
 use crate::lookup_index::{Lookups, component, posted, sequence};
 pub(crate) mod admission;
-pub use admission::{RootError, history::HistoricalRootConflict};
+pub use admission::{RootError, history::HistoricalRootConflictError};
 pub mod artifacts;
 pub mod catalog;
 pub mod cloning;
