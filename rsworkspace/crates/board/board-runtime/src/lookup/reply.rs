@@ -281,9 +281,10 @@ async fn execute(
     for _ in 0..16 {
         // A message id is unique across threads, which no one Thread subject decides. Reserve it
         // for this thread only once the decider would accept the reply, so a reply that fails its
-        // own validation never holds the id.
+        // own validation never holds the id. A drained claim's append is pinned to a revision that
+        // may be stale, so it reserves only after `finish` proves the reply landed.
         let seen = store.observe_thread(board, &cmd.thread_id).await?;
-        if seen.state.decide(cmd).is_ok() {
+        if expected.is_none() && seen.state.decide(cmd).is_ok() {
             store.reserve_message_id(board, &cmd.thread_id, id).await?;
         }
         #[cfg(test)]

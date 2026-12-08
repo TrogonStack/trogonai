@@ -206,3 +206,54 @@ async fn a_committed_legacy_claim_becomes_a_reservation_and_is_drained() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_stale_pending_claim_never_keeps_its_message_id() {
+    let (server, store) = started().await;
+    let id = "msg-01jd0000000000000000000008";
+    let claims = server
+        .jetstream()
+        .await
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: "board-message-claims".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let key = format!("{BOARD}.{}", component(id));
+    let expected = store.observe_thread(BOARD, LEFT).await.unwrap().position.unwrap();
+    claims
+        .create(
+            &key,
+            serde_json::to_vec(&serde_json::json!({
+                "Pending": { "expected": expected, "command": reply(LEFT, "pending", id) }
+            }))
+            .unwrap()
+            .into(),
+        )
+        .await
+        .unwrap();
+    // The thread moves past the claim's revision, so the claimed reply can never land.
+    Box::pin(Lookups::reply(
+        &store,
+        BOARD,
+        &reply(LEFT, "unrelated", "msg-01jd0000000000000000000009"),
+    ))
+    .await
+    .unwrap();
+
+    // Draining the stale claim must leave the id free for a retry.
+    Box::pin(Lookups::reply(&store, BOARD, &reply(RIGHT, "fresh", id)))
+        .await
+        .unwrap();
+    assert!(claims.get(&key).await.unwrap().is_none(), "the claim is drained");
+    let error = Box::pin(Lookups::reply(&store, BOARD, &reply(LEFT, "late", id)))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref::<ThreadError>(), Some(ThreadError::MessageExists))),
+        "{error:#}"
+    );
+}
