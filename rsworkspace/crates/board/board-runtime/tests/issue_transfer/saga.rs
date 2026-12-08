@@ -769,3 +769,36 @@ async fn interrupted_deletion_recovers_each_fence_before_content_is_available() 
     assert!(stale.is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn poisoned_ledger_does_not_stop_transfer_discovery() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let who = owner();
+    boards(&store, &who).await?;
+    let ids = store.tenant_board_ids().await?;
+    let poisoned = &ids[0];
+    let healthy = &ids[1];
+    store.create_issue(healthy, &who, data("healthy"), None).await?;
+    let subject = format!("trogonai.board.v1.events.{poisoned}.issue.issues");
+    let bad = js.publish(subject.clone(), vec![0xff].into()).await?.await?.sequence;
+    let later = js.publish(subject, vec![0xfe].into()).await?.await?.sequence;
+    let result = store.reconcile_issue_transfers().await;
+    assert!(result.is_ok(), "one poisoned board stopped recovery: {result:?}");
+    let snapshots = js.get_key_value("board-snapshots").await?;
+    assert!(snapshots.get(format!("transfer_scanner.{healthy}")).await?.is_some());
+    assert_eq!(
+        snapshots.get(format!("transfer_scanner.{poisoned}")).await?.as_deref(),
+        Some(later.to_be_bytes().as_slice())
+    );
+    let marker = format!("transfer_scanner_poison.{poisoned}.{bad}");
+    let before = snapshots.entry(&marker).await?;
+    assert!(before.is_some(), "poison record needs durable evidence");
+    store.reconcile_issue_transfers().await?;
+    assert_eq!(
+        before.map(|e| e.revision),
+        snapshots.entry(&marker).await?.map(|e| e.revision)
+    );
+    Ok(())
+}

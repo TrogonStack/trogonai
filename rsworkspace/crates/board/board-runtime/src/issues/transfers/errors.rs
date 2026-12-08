@@ -38,3 +38,7 @@ impl Rejection {
         }
     }
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("invalid transfer discovery evidence: {0}")]
+pub(super) struct InvalidDiscoveryRecordError(pub(super) String);

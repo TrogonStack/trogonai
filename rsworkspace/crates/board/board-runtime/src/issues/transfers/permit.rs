@@ -83,43 +83,9 @@ impl Store {
     pub(super) async fn reconcile_transfer_permits(&self, board: &str, now: u64) -> Result<()> {
         let state = self.board_state(board).await?;
         for permit in state.outstanding_transfer_permits() {
-            let identity = TransferIdentity::new(
-                IssueLocation {
-                    board: permit.source_board.clone(),
-                    id: permit.issue_id.clone(),
-                    number: permit.source_number,
-                },
-                board,
-                &permit.actor,
-                &permit.request_key,
-                permit.expected,
-            )?;
-            let id = identity.id();
-            ensure!(
-                id.as_str() == permit.transfer_id && permit.destination_board == board,
-                "invalid destination transfer permit"
-            );
-            let (book, position) = self.issue_book_at(board).await?;
-            match book.transfers.saga.decision(&id) {
-                Some(TransferDecision::Accepted(_) | TransferDecision::Rejected(_)) => {}
-                None if now < permit.deadline_ms => continue,
-                None => {
-                    let collision = book
-                        .transfers
-                        .saga
-                        .retry(&permit.actor, &permit.request_key)
-                        .is_some_and(|retry| retry.id() != &id);
-                    let command = if collision {
-                        TransferCommand::RejectKeyConflict(TransferRejection::new(identity, "key_conflict")?)
-                    } else {
-                        TransferCommand::Reject(TransferRejection::abandoned(identity, permit.deadline_ms, now)?)
-                    };
-                    if commit_transfer_at(self, board, &permit.actor, command, position).await? == Some(false) {
-                        continue;
-                    }
-                }
+            if let Err(error) = self.reconcile_permit(board, now, permit).await {
+                tracing::error!(board,transfer_id=%permit.transfer_id,%error,"transfer permit recovery failed");
             }
-            self.release_decided_permit(board, permit).await?;
         }
         for change_id in state.pending_changes() {
             if let Err(error) = self
@@ -131,6 +97,46 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    async fn reconcile_permit(&self, board: &str, now: u64, permit: &TransferPermit) -> Result<()> {
+        let identity = TransferIdentity::new(
+            IssueLocation {
+                board: permit.source_board.clone(),
+                id: permit.issue_id.clone(),
+                number: permit.source_number,
+            },
+            board,
+            &permit.actor,
+            &permit.request_key,
+            permit.expected,
+        )?;
+        let id = identity.id();
+        ensure!(
+            id.as_str() == permit.transfer_id && permit.destination_board == board,
+            "invalid destination transfer permit"
+        );
+        let (book, position) = self.issue_book_at(board).await?;
+        match book.transfers.saga.decision(&id) {
+            Some(TransferDecision::Accepted(_) | TransferDecision::Rejected(_)) => {}
+            None if now < permit.deadline_ms => return Ok(()),
+            None => {
+                let collision = book
+                    .transfers
+                    .saga
+                    .retry(&permit.actor, &permit.request_key)
+                    .is_some_and(|retry| retry.id() != &id);
+                let command = if collision {
+                    TransferCommand::RejectKeyConflict(TransferRejection::new(identity, "key_conflict")?)
+                } else {
+                    TransferCommand::Reject(TransferRejection::abandoned(identity, permit.deadline_ms, now)?)
+                };
+                if commit_transfer_at(self, board, &permit.actor, command, position).await? == Some(false) {
+                    return Ok(());
+                }
+            }
+        }
+        self.release_decided_permit(board, permit).await
     }
 }
 

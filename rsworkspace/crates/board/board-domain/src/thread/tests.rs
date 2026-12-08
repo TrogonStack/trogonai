@@ -556,3 +556,20 @@ fn expired_quarantined_task_cannot_be_claimed_again() {
         }
     );
 }
+
+#[test]
+fn fence_preserves_an_applied_receipt() {
+    let mut state = ThreadState::default();
+    let mut create = post();
+    create.idempotency_key = Some("before-fence".into());
+    execute(&mut state, &create).unwrap();
+    state.0.transfer_fence = Some("transfer".into());
+    assert_eq!(
+        state.decide(&create),
+        Err(ThreadError::AlreadyApplied {
+            message_id: "thr-1".into(),
+            revision: 1
+        })
+    );
+    assert_eq!(state.decide(&reply("msg-2", "thr-1")), Err(ThreadError::TransferFenced));
+}
