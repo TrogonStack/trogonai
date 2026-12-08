@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What one call is called, to somebody watching and to somebody asked.
 
 use std::borrow::Cow;

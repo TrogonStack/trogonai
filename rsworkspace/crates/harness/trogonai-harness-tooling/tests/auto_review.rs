@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Which changes may be judged by a reviewer, and which by nobody at all.
 
 use std::path::Path;

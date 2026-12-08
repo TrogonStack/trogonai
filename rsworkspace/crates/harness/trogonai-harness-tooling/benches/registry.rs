@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! Registry lookup and MCP catalog resolution for a large tool list.
 #![allow(missing_docs)]
 

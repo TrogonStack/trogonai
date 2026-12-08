@@ -54,6 +54,7 @@ pub enum RevalidationError {
 /// Returns [`RevalidationError`] when the call cannot be put down the ladder,
 /// when its targets cannot be judged, or when a vision call's arguments no
 /// longer describe the files it was authorized to read.
+#[expect(clippy::expect_used, reason = "canonical arguments are JSON built here")]
 pub async fn revalidate_live_action<'mutation>(
     admission: &ResolvedAdmission<'_>,
     call: &ToolCall,

@@ -56,7 +56,7 @@ impl VisionPathCaptureError {
 #[must_use]
 pub fn vision_path_failure(error: VisionPathCaptureError) -> VisionPathFailureResult {
     let body = ExecutionFailure::new(
-        ToolName::new("vision").expect("a static tool name"),
+        const { ToolName::from_static("vision") },
         "Vision could not load an approved image path.",
     )
     .with_detail(Detail::text("error", error.label()))
@@ -72,7 +72,7 @@ pub fn vision_path_failure(error: VisionPathCaptureError) -> VisionPathFailureRe
 #[must_use]
 pub fn vision_path_image_preparation_failure() -> VisionPathFailureResult {
     let body = ExecutionFailure::new(
-        ToolName::new("vision").expect("a static tool name"),
+        const { ToolName::from_static("vision") },
         "Vision could not prepare an approved image path.",
     )
     .with_detail(Detail::text("error", "ImagePreparationFailed"))

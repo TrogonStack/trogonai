@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Approved file actions retain their caller and execution context.
 
 #[path = "support/workspace_write.rs"]
