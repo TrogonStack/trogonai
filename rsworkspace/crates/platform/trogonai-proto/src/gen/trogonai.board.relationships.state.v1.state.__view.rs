@@ -24,6 +24,13 @@ pub struct IssueGraphSnapshotView<'a> {
         'a,
         super::super::__buffa::view::RelatedEntryView<'a>,
     >,
+    /// Field 5: `transfers`
+    pub transfers: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::v1::__buffa::view::TransferRelationshipDecisionView<
+            'a,
+        >,
+    >,
 }
 impl<'a> ::buffa::MessageView<'a> for IssueGraphSnapshotView<'a> {
     type Owned = super::super::IssueGraphSnapshot;
@@ -135,6 +142,26 @@ impl<'a> ::buffa::MessageView<'a> for IssueGraphSnapshotView<'a> {
                         )?,
                     );
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::v1::__buffa::view::TransferRelationshipDecisionView,
+                    >(),
+                )?;
+                view.transfers
+                    .push(
+                        <super::super::super::super::v1::__buffa::view::TransferRelationshipDecisionView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -175,6 +202,11 @@ impl<'a> ::buffa::MessageView<'a> for IssueGraphSnapshotView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            transfers: self
+                .transfers
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             ..::core::default::Default::default()
         })
     }
@@ -210,6 +242,14 @@ impl<'a> ::buffa::ViewEncode<'a> for IssueGraphSnapshotView<'a> {
                     + inner_size as u64;
         }
         for v in &self.related {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.transfers {
             let __slot = __cache.reserve();
             let inner_size = v.compute_size(__cache);
             __cache.set(__slot, inner_size);
@@ -259,6 +299,14 @@ impl<'a> ::buffa::ViewEncode<'a> for IssueGraphSnapshotView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        for v in &self.transfers {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -290,6 +338,9 @@ impl<'__a> ::serde::Serialize for IssueGraphSnapshotView<'__a> {
         }
         if !self.related.is_empty() {
             __map.serialize_entry("related", &*self.related)?;
+        }
+        if !self.transfers.is_empty() {
+            __map.serialize_entry("transfers", &*self.transfers)?;
         }
         __map.end()
     }
@@ -413,6 +464,18 @@ impl IssueGraphSnapshotOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::RelatedEntryView<'_>> {
         &self.0.reborrow().related
+    }
+    /// Field 5: `transfers`
+    #[must_use]
+    pub fn transfers(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::v1::__buffa::view::TransferRelationshipDecisionView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().transfers
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<IssueGraphSnapshotView<'static>>>

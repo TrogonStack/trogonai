@@ -7,6 +7,9 @@ pub enum CrashAfter {
     ThreadFence,
     Permit,
     DestinationDecision,
+    GraphCopy,
+    SourceLock,
+    SourceRejected,
     StagesSealed,
     ContentCopied,
 }

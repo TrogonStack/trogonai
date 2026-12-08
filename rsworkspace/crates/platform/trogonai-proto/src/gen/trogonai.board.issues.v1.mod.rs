@@ -129,6 +129,8 @@ pub mod __buffa {
         reg.register_json_any(super::__TRANSFER_RESERVATION_MANIFEST_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_RESERVATIONS_CANCELLED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_PROCESS_EVENT_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_RELATIONSHIP_INTENT_JSON_ANY);
+        reg.register_json_any(super::transfer_relationship_intent::__EDGES_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -455,5 +457,9 @@ pub use self::__buffa::view::TransferReservationsCancelledOwnedView;
 pub use self::__buffa::view::TransferProcessEventView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferProcessEventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferRelationshipIntentView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferRelationshipIntentOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

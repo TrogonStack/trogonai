@@ -17,6 +17,13 @@ use crate::{
 
 impl Store {
     async fn reservation_plan(&self, board: &str, id: &TransferId) -> Result<Option<TransferReservationManifest>> {
+        Ok(self
+            .transfer_process_state(board, id)
+            .await?
+            .reservation_manifest()
+            .cloned())
+    }
+    pub(super) async fn transfer_process_state(&self, board: &str, id: &TransferId) -> Result<TransferProcess> {
         let history = self
             .aggregate(board, Family::IssueTransfer)?
             .read_stream(ReadStreamRequest {
@@ -32,7 +39,7 @@ impl Store {
                 .context("unexpected transfer process event")?;
             state = state.evolve(&event)?;
         }
-        Ok(state.reservation_manifest().cloned())
+        Ok(state)
     }
 
     pub(super) async fn acquire_transfer_claims(

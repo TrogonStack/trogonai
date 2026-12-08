@@ -17,6 +17,7 @@ mod bindings;
 mod claims;
 pub(crate) mod constants;
 pub mod content;
+mod driver;
 pub(crate) mod errors;
 pub(crate) mod feed;
 mod incoming;
@@ -27,6 +28,7 @@ mod process;
 mod reconcile;
 mod relationships;
 mod saga;
+mod scanner;
 mod stage;
 #[cfg(feature = "test-support")]
 pub mod test_hook;

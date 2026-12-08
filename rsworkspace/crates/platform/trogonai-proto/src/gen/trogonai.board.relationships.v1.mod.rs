@@ -40,6 +40,8 @@ pub mod __buffa {
         reg.register_json_any(super::__CHILD_REMOVED_JSON_ANY);
         reg.register_json_any(super::__DEPENDENCY_ADDED_JSON_ANY);
         reg.register_json_any(super::__DEPENDENCY_REMOVED_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_RELATIONSHIP_DECISION_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_EDGE_QUARANTINED_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -74,5 +76,13 @@ pub use self::__buffa::view::DependencyAddedOwnedView;
 pub use self::__buffa::view::DependencyRemovedView;
 #[doc(inline)]
 pub use self::__buffa::view::DependencyRemovedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferRelationshipDecisionView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferRelationshipDecisionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferEdgeQuarantinedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferEdgeQuarantinedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

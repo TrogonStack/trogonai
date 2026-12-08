@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.board.issues.v1;
 
 import "trogonai/board/issues/v1/values.proto";
+import "trogonai/board/relationships/v1/events.proto";
 
 enum TransferStep {
   option features.enum_type = CLOSED;
@@ -62,5 +63,22 @@ message TransferProcessEvent {
     TransferEffectConfirmed thread_fenced = 6;
     TransferReservationManifest reservations_planned = 7;
     TransferReservationsCancelled reservations_cancelled = 8;
+    trogonai.board.relationships.v1.TransferEdgeQuarantined edge_quarantined = 10;
+    TransferRelationshipIntent relationships_planned = 11;
   }
+}
+
+message TransferRelationshipIntent {
+  message Edges {
+    string parent = 1;
+    repeated string parent_after = 2;
+    repeated string children = 3;
+    repeated string blocked_by = 4;
+    repeated string blocks = 5;
+    repeated string related = 6;
+  }
+  Edges source = 1 [features.field_presence = LEGACY_REQUIRED];
+  Edges baseline = 2;
+  string previous_coordinate = 3;
+  bytes input_digest = 4 [features.field_presence = LEGACY_REQUIRED];
 }

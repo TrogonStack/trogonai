@@ -1,7 +1,9 @@
 use super::arrival::{AcceptArrival, ArrivalError};
+use super::driver::Effects;
 use super::thread_fence::FenceAction;
 use super::*;
 use board_domain::board::source_admission::Outcome;
+use trogonai_proto::issues::v1::TransferStep;
 
 use super::constants::TRANSFER_LOCK_TIMEOUT_MS;
 
@@ -358,6 +360,9 @@ impl Store {
             }
         }
         let lock = committed.ok_or(IssueError::RevisionConflict)?;
+        #[cfg(feature = "test-support")]
+        super::test_hook::checkpoint(super::test_hook::CrashAfter::SourceLock)?;
+        source.start_transfer_process(&lock).await?;
         self.resume_request(source, target, callers, &request, TransferRetry::Pending(lock))
             .await
     }
@@ -801,35 +806,10 @@ impl Store {
             transfer.receipt.revision == revision && arrival.issue.revision == revision,
             IssueError::Invalid("transfer decision")
         );
-        source.finalize_transfer_claims(target, lock).await?;
-        let activate = retry_content(|| {
-            self.activate_transfer_content(
-                &transfer.receipt.destination.board,
-                &transfer.receipt.destination.id,
-                transfer.receipt.transfer_id.as_str(),
-                transfer.receipt.revision,
-            )
-        })
-        .await;
-        if let Err(error) = activate {
-            if !matches!(
-                error.downcast_ref::<super::content::ContentError>(),
-                Some(super::content::ContentError::NotPrepared)
-            ) {
-                return Err(error);
-            }
-            prepare_content(|| {
-                self.prepare_transfer_content(
-                    source,
-                    board,
-                    &transfer.receipt.destination.board,
-                    &transfer.receipt.destination.id,
-                    transfer.receipt.transfer_id.as_str(),
-                    transfer.receipt.revision,
-                )
-            })
-            .await?;
-            retry_content(|| {
+        let effects = Effects::begin(source, &TransferDecision::Accepted(arrival.clone())).await?;
+        if !effects.done(source, TransferStep::ContentActivated).await? {
+            source.finalize_transfer_claims(target, lock).await?;
+            let activate = retry_content(|| {
                 self.activate_transfer_content(
                     &transfer.receipt.destination.board,
                     &transfer.receipt.destination.id,
@@ -837,35 +817,78 @@ impl Store {
                     transfer.receipt.revision,
                 )
             })
-            .await?;
+            .await;
+            if let Err(error) = activate {
+                if !matches!(
+                    error.downcast_ref::<super::content::ContentError>(),
+                    Some(super::content::ContentError::NotPrepared)
+                ) {
+                    return Err(error);
+                }
+                prepare_content(|| {
+                    self.prepare_transfer_content(
+                        source,
+                        board,
+                        &transfer.receipt.destination.board,
+                        &transfer.receipt.destination.id,
+                        transfer.receipt.transfer_id.as_str(),
+                        transfer.receipt.revision,
+                    )
+                })
+                .await?;
+                retry_content(|| {
+                    self.activate_transfer_content(
+                        &transfer.receipt.destination.board,
+                        &transfer.receipt.destination.id,
+                        transfer.receipt.transfer_id.as_str(),
+                        transfer.receipt.revision,
+                    )
+                })
+                .await?;
+            }
+            effects.confirm_step(source, TransferStep::ContentActivated).await?;
         }
-        self.record_transfer_ownership(source, target, transfer).await?;
-        self.relocate_relationships(source, target, transfer).await?;
-        append_source_command(
-            source,
-            board,
-            &lock.identity.actor,
-            TransferCommand::Depart(transfer.clone()),
-        )
-        .await?;
-        source
-            .transfer_thread_fence(board, &lock.issue.id, &lock.id, FenceAction::Release)
-            .await?;
-        retry_content(|| {
-            self.retire_transfer_content(
+        if !effects.done(source, TransferStep::HomeRecorded).await? {
+            self.record_transfer_ownership(source, target, transfer,&effects).await?;
+        }
+        if !effects.done(source, TransferStep::RelationshipsRelocated).await? {
+            self.relocate_relationships(source, target, transfer).await?;
+            effects
+                .confirm_step(source, TransferStep::RelationshipsRelocated)
+                .await?;
+        }
+        if !effects.done(source, TransferStep::SourceDeparted).await? {
+            append_source_command(
+                source,
                 board,
-                &transfer.receipt.source.id,
-                transfer.receipt.transfer_id.as_str(),
-                transfer.receipt.revision,
+                &lock.identity.actor,
+                TransferCommand::Depart(transfer.clone()),
             )
-        })
-        .await?;
-        Ok(())
+            .await?;
+            effects.confirm_step(source, TransferStep::SourceDeparted).await?;
+        }
+        if !effects.done(source, TransferStep::SourceRetired).await? {
+            source
+                .transfer_thread_fence(board, &lock.issue.id, &lock.id, FenceAction::Release)
+                .await?;
+            retry_content(|| {
+                self.retire_transfer_content(
+                    board,
+                    &transfer.receipt.source.id,
+                    transfer.receipt.transfer_id.as_str(),
+                    transfer.receipt.revision,
+                )
+            })
+            .await?;
+            effects.confirm_step(source, TransferStep::SourceRetired).await?;
+        }
+        effects.finish(source).await
     }
 
     pub(super) async fn finish_rejected(&self, source: &Store, rejection: &TransferRejection) -> Result<()> {
         let board = rejection.identity.source.board.as_str();
         let destination = self.for_board(&rejection.identity.destination_board).await?;
+        let effects = Effects::begin(source, &TransferDecision::Rejected(rejection.clone())).await?;
         source.cancel_transfer_claims(destination, rejection).await?;
         append_source_command(
             source,
@@ -874,6 +897,9 @@ impl Store {
             TransferCommand::Reject(rejection.clone()),
         )
         .await?;
+        #[cfg(feature = "test-support")]
+        super::test_hook::checkpoint(super::test_hook::CrashAfter::SourceRejected)?;
+        effects.confirm_step(source, TransferStep::SourceRejected).await?;
         append_source_command(
             source,
             board,
@@ -881,6 +907,7 @@ impl Store {
             TransferCommand::Unlock(rejection.clone()),
         )
         .await?;
+        effects.confirm_step(source, TransferStep::SourceUnlocked).await?;
         source
             .transfer_thread_fence(
                 board,
@@ -897,7 +924,8 @@ impl Store {
             )
         })
         .await?;
-        Ok(())
+        effects.confirm_step(source, TransferStep::ContentDiscarded).await?;
+        effects.finish(source).await
     }
 
     async fn relocate_relationships(&self, source: &Store, target: &Store, transfer: &Transfer) -> Result<()> {

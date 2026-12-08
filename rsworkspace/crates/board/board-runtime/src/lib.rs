@@ -13,6 +13,7 @@ mod cursor;
 mod dependency_action;
 mod family_guard;
 mod legacy_journal;
+#[cfg(test)]
 mod projection;
 mod relationship_graph;
 mod relationship_scope;
@@ -173,9 +174,7 @@ impl StreamSubjectResolver<str> for Resolver {
         }
         let physical = match self.family {
             Family::Thread => Some((id, "thread")),
-            Family::Artifacts => {
-                id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts"))
-            }
+            Family::Artifacts => id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts")),
             _ => None,
         };
         let subject = if let Some((thread, family)) = physical {

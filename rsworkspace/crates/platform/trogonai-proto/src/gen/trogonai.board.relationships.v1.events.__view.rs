@@ -255,6 +255,37 @@ impl<'a> ::buffa::MessageView<'a> for RelationshipEventView<'a> {
                     );
                 }
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::relationship_event::Event::TransferDecided(
+                        ref mut existing,
+                    ),
+                ) = view.event
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.event = Some(
+                        super::super::__buffa::view::oneof::relationship_event::Event::TransferDecided(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::TransferRelationshipDecisionView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -342,6 +373,15 @@ impl<'a> ::buffa::MessageView<'a> for RelationshipEventView<'a> {
                                     ),
                                 )
                             }
+                            super::super::__buffa::view::oneof::relationship_event::Event::TransferDecided(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::relationship_event::Event::TransferDecided(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -420,6 +460,16 @@ impl<'a> ::buffa::ViewEncode<'a> for RelationshipEventView<'a> {
                             + inner as u64;
                 }
                 super::super::__buffa::view::oneof::relationship_event::Event::DependencyRemoved(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::relationship_event::Event::TransferDecided(
                     x,
                 ) => {
                     let __slot = __cache.reserve();
@@ -513,6 +563,16 @@ impl<'a> ::buffa::ViewEncode<'a> for RelationshipEventView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
+                super::super::__buffa::view::oneof::relationship_event::Event::TransferDecided(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        8u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
             }
         }
     }
@@ -571,6 +631,11 @@ impl<'__a> ::serde::Serialize for RelationshipEventView<'__a> {
                     v,
                 ) => {
                     __map.serialize_entry("dependencyRemoved", v)?;
+                }
+                super::super::__buffa::view::oneof::relationship_event::Event::TransferDecided(
+                    v,
+                ) => {
+                    __map.serialize_entry("transferDecided", v)?;
                 }
             }
         }
@@ -2697,6 +2762,836 @@ impl ::buffa::HasMessageView for super::super::DependencyRemoved {
     type ViewHandle = DependencyRemovedOwnedView;
 }
 impl ::serde::Serialize for DependencyRemovedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct TransferRelationshipDecisionView<'a> {
+    /// Field 1: `transfer_id`
+    pub transfer_id: &'a str,
+    /// Field 2: `step`
+    pub step: &'a str,
+    /// Field 3: `input_digest`
+    pub input_digest: &'a [u8],
+    /// Field 4: `applied`
+    pub applied: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::RelationshipEventView<'a>,
+    >,
+    /// Field 5: `quarantined`
+    pub quarantined: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::TransferEdgeQuarantinedView<'a>,
+    >,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> TransferRelationshipDecisionView<'a> {
+    /**Whether required field `transfer_id` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_transfer_id(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `step` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_step(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `input_digest` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_input_digest(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for TransferRelationshipDecisionView<'a> {
+    type Owned = super::super::TransferRelationshipDecision;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.transfer_id = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.step = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.input_digest = ::buffa::types::borrow_bytes(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::RelationshipEventView,
+                    >(),
+                )?;
+                view.applied
+                    .push(
+                        <super::super::__buffa::view::RelationshipEventView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::TransferEdgeQuarantinedView,
+                    >(),
+                )?;
+                view.quarantined
+                    .push(
+                        <super::super::__buffa::view::TransferEdgeQuarantinedView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::TransferRelationshipDecision,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::TransferRelationshipDecision,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::TransferRelationshipDecision {
+            transfer_id: self.transfer_id.to_string(),
+            step: self.step.to_string(),
+            input_digest: (self.input_digest).to_vec(),
+            applied: self
+                .applied
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            quarantined: self
+                .quarantined
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for TransferRelationshipDecisionView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.transfer_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.step) as u64;
+        size += 1u64 + ::buffa::types::bytes_encoded_len(&self.input_digest) as u64;
+        for v in &self.applied {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.quarantined {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.transfer_id, buf);
+        ::buffa::types::put_string_field(2u32, &self.step, buf);
+        ::buffa::types::put_shared_bytes_field(3u32, &self.input_digest, buf);
+        for v in &self.applied {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.quarantined {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for TransferRelationshipDecisionView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("transferId", self.transfer_id)?;
+        }
+        {
+            __map.serialize_entry("step", self.step)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "inputDigest",
+                    &::buffa::json_helpers::BytesJson(self.input_digest),
+                )?;
+        }
+        if !self.applied.is_empty() {
+            __map.serialize_entry("applied", &*self.applied)?;
+        }
+        if !self.quarantined.is_empty() {
+            __map.serialize_entry("quarantined", &*self.quarantined)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for TransferRelationshipDecisionView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.relationships.v1";
+    const NAME: &'static str = "TransferRelationshipDecision";
+    const FULL_NAME: &'static str = "trogonai.board.relationships.v1.TransferRelationshipDecision";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.relationships.v1.TransferRelationshipDecision";
+}
+::buffa::impl_default_view_instance!(TransferRelationshipDecisionView);
+::buffa::impl_view_reborrow!(TransferRelationshipDecisionView);
+/** Self-contained, `'static` owned view of a `TransferRelationshipDecision` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`TransferRelationshipDecisionView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`TransferRelationshipDecisionView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct TransferRelationshipDecisionOwnedView(
+    ::buffa::OwnedView<TransferRelationshipDecisionView<'static>>,
+);
+impl TransferRelationshipDecisionOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferRelationshipDecisionOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferRelationshipDecisionOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::TransferRelationshipDecision,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferRelationshipDecisionOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`TransferRelationshipDecisionView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &TransferRelationshipDecisionView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::TransferRelationshipDecision {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `transfer_id`
+    #[must_use]
+    pub fn transfer_id(&self) -> &'_ str {
+        self.0.reborrow().transfer_id
+    }
+    /// Field 2: `step`
+    #[must_use]
+    pub fn step(&self) -> &'_ str {
+        self.0.reborrow().step
+    }
+    /// Field 3: `input_digest`
+    #[must_use]
+    pub fn input_digest(&self) -> &'_ [u8] {
+        self.0.reborrow().input_digest
+    }
+    /// Field 4: `applied`
+    #[must_use]
+    pub fn applied(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::__buffa::view::RelationshipEventView<'_>,
+    > {
+        &self.0.reborrow().applied
+    }
+    /// Field 5: `quarantined`
+    #[must_use]
+    pub fn quarantined(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::__buffa::view::TransferEdgeQuarantinedView<'_>,
+    > {
+        &self.0.reborrow().quarantined
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<TransferRelationshipDecisionView<'static>>>
+for TransferRelationshipDecisionOwnedView {
+    fn from(
+        inner: ::buffa::OwnedView<TransferRelationshipDecisionView<'static>>,
+    ) -> Self {
+        TransferRelationshipDecisionOwnedView(inner)
+    }
+}
+impl ::core::convert::From<TransferRelationshipDecisionOwnedView>
+for ::buffa::OwnedView<TransferRelationshipDecisionView<'static>> {
+    fn from(wrapper: TransferRelationshipDecisionOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<
+    ::buffa::OwnedView<TransferRelationshipDecisionView<'static>>,
+> for TransferRelationshipDecisionOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<TransferRelationshipDecisionView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::TransferRelationshipDecision {
+    type View<'a> = TransferRelationshipDecisionView<'a>;
+    type ViewHandle = TransferRelationshipDecisionOwnedView;
+}
+impl ::serde::Serialize for TransferRelationshipDecisionOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct TransferEdgeQuarantinedView<'a> {
+    /// Field 1: `edge_kind`
+    pub edge_kind: &'a str,
+    /// Field 2: `from_id`
+    pub from_id: &'a str,
+    /// Field 3: `to_id`
+    pub to_id: &'a str,
+    /// Field 4: `reason`
+    pub reason: super::super::transfer_edge_quarantined::Reason,
+    /// Field 5: `conflicting_path`
+    pub conflicting_path: ::buffa::RepeatedView<'a, &'a str>,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> TransferEdgeQuarantinedView<'a> {
+    /**Whether required field `edge_kind` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_edge_kind(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `from_id` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_from_id(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `to_id` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_to_id(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+    /**Whether required field `reason` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_reason(&self) -> bool {
+        self.__buffa_required_seen_0 & 8u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for TransferEdgeQuarantinedView<'a> {
+    type Owned = super::super::TransferEdgeQuarantined;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.edge_kind = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.from_id = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.to_id = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                let __raw = ::buffa::types::decode_int32(&mut cur)?;
+                if let ::core::option::Option::Some(__v) = ::buffa::Enumeration::from_i32(
+                    __raw,
+                ) {
+                    view.reason = __v;
+                    view.__buffa_required_seen_0 |= 8u64;
+                }
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.conflicting_path.push(__elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::TransferEdgeQuarantined,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::TransferEdgeQuarantined,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::TransferEdgeQuarantined {
+            edge_kind: self.edge_kind.to_string(),
+            from_id: self.from_id.to_string(),
+            to_id: self.to_id.to_string(),
+            reason: self.reason,
+            conflicting_path: self
+                .conflicting_path
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for TransferEdgeQuarantinedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.edge_kind) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.from_id) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.to_id) as u64;
+        {
+            let val = self.reason.to_i32();
+            size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+        }
+        for v in &self.conflicting_path {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.edge_kind, buf);
+        ::buffa::types::put_string_field(2u32, &self.from_id, buf);
+        ::buffa::types::put_string_field(3u32, &self.to_id, buf);
+        ::buffa::types::put_int32_field(4u32, self.reason.to_i32(), buf);
+        for v in &self.conflicting_path {
+            ::buffa::types::put_string_field(5u32, v, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for TransferEdgeQuarantinedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("edgeKind", self.edge_kind)?;
+        }
+        {
+            __map.serialize_entry("fromId", self.from_id)?;
+        }
+        {
+            __map.serialize_entry("toId", self.to_id)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "reason",
+                    &::buffa::json_helpers::ClosedEnumJson(&self.reason),
+                )?;
+        }
+        if !self.conflicting_path.is_empty() {
+            __map.serialize_entry("conflictingPath", &*self.conflicting_path)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for TransferEdgeQuarantinedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.relationships.v1";
+    const NAME: &'static str = "TransferEdgeQuarantined";
+    const FULL_NAME: &'static str = "trogonai.board.relationships.v1.TransferEdgeQuarantined";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.relationships.v1.TransferEdgeQuarantined";
+}
+::buffa::impl_default_view_instance!(TransferEdgeQuarantinedView);
+::buffa::impl_view_reborrow!(TransferEdgeQuarantinedView);
+/** Self-contained, `'static` owned view of a `TransferEdgeQuarantined` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`TransferEdgeQuarantinedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`TransferEdgeQuarantinedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct TransferEdgeQuarantinedOwnedView(
+    ::buffa::OwnedView<TransferEdgeQuarantinedView<'static>>,
+);
+impl TransferEdgeQuarantinedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferEdgeQuarantinedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferEdgeQuarantinedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::TransferEdgeQuarantined,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TransferEdgeQuarantinedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`TransferEdgeQuarantinedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &TransferEdgeQuarantinedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::TransferEdgeQuarantined {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `edge_kind`
+    #[must_use]
+    pub fn edge_kind(&self) -> &'_ str {
+        self.0.reborrow().edge_kind
+    }
+    /// Field 2: `from_id`
+    #[must_use]
+    pub fn from_id(&self) -> &'_ str {
+        self.0.reborrow().from_id
+    }
+    /// Field 3: `to_id`
+    #[must_use]
+    pub fn to_id(&self) -> &'_ str {
+        self.0.reborrow().to_id
+    }
+    /// Field 4: `reason`
+    #[must_use]
+    pub fn reason(&self) -> super::super::transfer_edge_quarantined::Reason {
+        self.0.reborrow().reason
+    }
+    /// Field 5: `conflicting_path`
+    #[must_use]
+    pub fn conflicting_path(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().conflicting_path
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<TransferEdgeQuarantinedView<'static>>>
+for TransferEdgeQuarantinedOwnedView {
+    fn from(inner: ::buffa::OwnedView<TransferEdgeQuarantinedView<'static>>) -> Self {
+        TransferEdgeQuarantinedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<TransferEdgeQuarantinedOwnedView>
+for ::buffa::OwnedView<TransferEdgeQuarantinedView<'static>> {
+    fn from(wrapper: TransferEdgeQuarantinedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<TransferEdgeQuarantinedView<'static>>>
+for TransferEdgeQuarantinedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<TransferEdgeQuarantinedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::TransferEdgeQuarantined {
+    type View<'a> = TransferEdgeQuarantinedView<'a>;
+    type ViewHandle = TransferEdgeQuarantinedOwnedView;
+}
+impl ::serde::Serialize for TransferEdgeQuarantinedOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

@@ -381,7 +381,23 @@ impl Gateway {
         ))
         .await
         .map_err(service_error)?;
+        let quarantined_edges = self
+            .store
+            .readable_transfer_quarantines(&super::issue_relationships::RequestCallers(self, &ctx), &receipt)
+            .await
+            .map_err(service_error)?
+            .into_iter()
+            .map(|edge| api::QuarantinedIssueTransferEdge {
+                edge_kind: edge.edge_kind,
+                from_id: edge.from_id,
+                to_id: edge.to_id,
+                reason: buffa::Enumeration::proto_name(&edge.reason).into(),
+                conflicting_path: edge.conflicting_path,
+                ..Default::default()
+            })
+            .collect();
         Response::ok(api::IssueTransfer {
+            quarantined_edges,
             source: Some(location(receipt.source)).into(),
             destination: Some(location(receipt.destination)).into(),
             revision: receipt.revision,

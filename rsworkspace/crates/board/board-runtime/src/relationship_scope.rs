@@ -54,6 +54,8 @@ pub(crate) fn map_references(
         anyhow::bail!("relationship event is missing its payload");
     };
     let (left, right) = match event {
+        TransferDecided(_) => return Ok(()),
+
         Relocated(event) => (&mut event.previous, &mut event.current),
         RelatedAdded(event) => (&mut event.issue, &mut event.other),
         RelatedRemoved(event) => (&mut event.issue, &mut event.other),

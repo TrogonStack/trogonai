@@ -28,6 +28,14 @@ pub mod transfer_process_event {
                 super::super::super::TransferReservationsCancelled,
             >,
         ),
+        EdgeQuarantined(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::super::relationships::v1::TransferEdgeQuarantined,
+            >,
+        ),
+        RelationshipsPlanned(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferRelationshipIntent>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::TransferLock> for Event {
@@ -94,6 +102,35 @@ pub mod transfer_process_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<
+        super::super::super::super::super::relationships::v1::TransferEdgeQuarantined,
+    > for Event {
+        fn from(
+            v: super::super::super::super::super::relationships::v1::TransferEdgeQuarantined,
+        ) -> Self {
+            Self::EdgeQuarantined(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<
+        super::super::super::super::super::relationships::v1::TransferEdgeQuarantined,
+    > for ::core::option::Option<Event> {
+        fn from(
+            v: super::super::super::super::super::relationships::v1::TransferEdgeQuarantined,
+        ) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TransferRelationshipIntent> for Event {
+        fn from(v: super::super::super::TransferRelationshipIntent) -> Self {
+            Self::RelationshipsPlanned(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferRelationshipIntent>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferRelationshipIntent) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -125,6 +162,12 @@ pub mod transfer_process_event {
                 }
                 Self::ReservationsCancelled(v) => {
                     map.serialize_entry("reservationsCancelled", &**v)?;
+                }
+                Self::EdgeQuarantined(v) => {
+                    map.serialize_entry("edgeQuarantined", &**v)?;
+                }
+                Self::RelationshipsPlanned(v) => {
+                    map.serialize_entry("relationshipsPlanned", &**v)?;
                 }
             }
             map.end()

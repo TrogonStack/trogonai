@@ -515,7 +515,7 @@ pub(super) fn transfer_lock_to_proto(value: &TransferLock) -> v1::TransferLock {
     }
 }
 
-fn transfer_lock_from_proto(value: &v1::TransferLock) -> Result<TransferLock, IssueCodecError> {
+pub(super) fn transfer_lock_from_proto(value: &v1::TransferLock) -> Result<TransferLock, IssueCodecError> {
     let id = transfer_id_from_proto(&value.transfer_id)?;
     let lock = TransferLock::new(
         transfer_identity_from_proto(required(value.identity.as_option(), "transfer lock identity")?)?,
@@ -586,7 +586,7 @@ fn transfer_rejection_from_proto(value: &v1::TransferRejection) -> Result<Transf
     Ok(rejection)
 }
 
-fn transfer_decision_to_proto(value: &TransferDecision) -> v1::TransferDecision {
+pub(super) fn transfer_decision_to_proto(value: &TransferDecision) -> v1::TransferDecision {
     let decision = match value {
         TransferDecision::Accepted(arrival) => {
             v1::__buffa::oneof::transfer_decision::Decision::Accepted(Box::new(transfer_arrival_to_proto(arrival)))
@@ -600,7 +600,7 @@ fn transfer_decision_to_proto(value: &TransferDecision) -> v1::TransferDecision 
     }
 }
 
-fn transfer_decision_from_proto(value: &v1::TransferDecision) -> Result<TransferDecision, IssueCodecError> {
+pub(super) fn transfer_decision_from_proto(value: &v1::TransferDecision) -> Result<TransferDecision, IssueCodecError> {
     match required(value.decision.as_ref(), "transfer decision")? {
         v1::__buffa::oneof::transfer_decision::Decision::Accepted(arrival) => {
             Ok(TransferDecision::Accepted(transfer_arrival_from_proto(arrival)?))

@@ -1,4 +1,4 @@
-use super::saga::{Rejection, abandon_destination, key_conflict_rejection, prepare_content, retry_content};
+use super::saga::{Rejection, abandon_destination, key_conflict_rejection, prepare_content};
 use super::*;
 use board_domain::issue_book::TransferCompletion;
 
@@ -13,6 +13,7 @@ pub(super) async fn reconcile_issue_transfers(root: &Store) -> Result<()> {
             }
         };
         source.reconcile_transfer_permits(&board, now).await?;
+        source.discover_transfer_processes(&board).await?;
         let book = match source.issue_book(&board).await {
             Ok(book) => book,
             Err(_) => {
@@ -32,51 +33,25 @@ pub(super) async fn reconcile_issue_transfers(root: &Store) -> Result<()> {
         for completion in completions {
             match completion {
                 TransferCompletion::Departed(transfer) => {
-                    if source
-                        .transfer_thread_fence(
-                            &board,
-                            &transfer.receipt.source.id,
-                            &transfer.receipt.transfer_id,
-                            super::thread_fence::FenceAction::Release,
-                        )
-                        .await
-                        .is_err()
-                    {
+                    let state = source.transfer_process_state(&board, &transfer.id()).await?;
+                    if state.is_complete() {
                         continue;
                     }
-
-                    let _ = retry_content(|| {
-                        root.retire_transfer_content(
-                            &board,
-                            &transfer.receipt.source.id,
-                            transfer.receipt.transfer_id.as_str(),
-                            transfer.receipt.revision,
-                        )
-                    })
-                    .await;
+                    if let (Some(lock), Some(plan)) = (state.lock(), state.plan()) {
+                        let lock = crate::issues::proto::transfer_lock_from_proto(lock)?;
+                        let decision = crate::issues::proto::transfer_decision_from_proto(&plan.decision)?;
+                        if let TransferDecision::Accepted(arrival) = decision
+                            && let Ok(target) = root.for_board(&transfer.receipt.destination.board).await
+                        {
+                            let _ = root.finish_accepted(source, target, &lock, &arrival).await;
+                        }
+                    }
                 }
                 TransferCompletion::Unlocked(rejection) => {
-                    if source
-                        .transfer_thread_fence(
-                            &board,
-                            &rejection.identity.source.id,
-                            &rejection.id,
-                            super::thread_fence::FenceAction::Release,
-                        )
-                        .await
-                        .is_err()
-                    {
-                        continue;
+                    let state = source.transfer_process_state(&board, &rejection.id).await?;
+                    if !state.is_complete() && state.lock().is_some() {
+                        let _ = root.finish_rejected(source, &rejection).await;
                     }
-
-                    let _ = retry_content(|| {
-                        root.discard_transfer_content(
-                            &rejection.identity.destination_board,
-                            &rejection.identity.source.id,
-                            rejection.id.as_str(),
-                        )
-                    })
-                    .await;
                 }
             }
         }

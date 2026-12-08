@@ -27,11 +27,13 @@ pub struct TransferProcess {
     lock: Option<TransferLock>,
     plan: Option<TransferProcessDecision>,
     confirmed: usize,
+    relationships: Option<trogonai_proto::issues::v1::TransferRelationshipIntent>,
     admission: Option<TransferEffectConfirmed>,
     fence: Option<TransferEffectConfirmed>,
     manifest: Option<TransferReservationManifest>,
     reservation_rejection: Option<TransferRejection>,
     completed: bool,
+    quarantined_edges: Vec<trogonai_proto::board::relationships::v1::TransferEdgeQuarantined>,
 }
 
 pub struct RecordTransferProgress {
@@ -97,12 +99,77 @@ pub fn reservation_digest(manifest: &TransferReservationManifest) -> Vec<u8> {
 }
 
 impl TransferProcess {
+    pub fn relationship_intent(&self) -> Option<&trogonai_proto::issues::v1::TransferRelationshipIntent> {
+        self.relationships.as_ref()
+    }
+    pub fn lock(&self) -> Option<&TransferLock> {
+        self.lock.as_ref()
+    }
+    pub fn plan(&self) -> Option<&TransferProcessDecision> {
+        self.plan.as_ref()
+    }
+    pub fn confirmed_count(&self) -> usize {
+        self.confirmed
+    }
+    pub fn is_complete(&self) -> bool {
+        self.completed
+    }
+    pub fn quarantined_edges(&self) -> &[trogonai_proto::board::relationships::v1::TransferEdgeQuarantined] {
+        &self.quarantined_edges
+    }
+
     pub fn reservation_manifest(&self) -> Option<&TransferReservationManifest> {
         self.manifest.as_ref()
     }
 
     fn validate(&self, event: &Event) -> Result<(), ProcessError> {
         match event {
+            Event::RelationshipsPlanned(intent) => {
+                if let Some(prior) = &self.relationships {
+                    return Err(if prior == intent.as_ref() {
+                        ProcessError::AlreadyRecorded
+                    } else {
+                        ProcessError::Conflict
+                    });
+                }
+                if self.lock.is_none() || self.completed || intent.source.is_unset() {
+                    return Err(ProcessError::OutOfOrder);
+                }
+                let mut input = (**intent).clone();
+                input.input_digest.clear();
+                if Sha256::digest(input.encode_to_vec()).as_slice() != intent.input_digest {
+                    return Err(ProcessError::Conflict);
+                }
+            }
+            Event::EdgeQuarantined(edge) => {
+                if let Some(prior) = self
+                    .quarantined_edges
+                    .iter()
+                    .find(|e| e.edge_kind == edge.edge_kind && e.from_id == edge.from_id && e.to_id == edge.to_id)
+                {
+                    return Err(if prior == edge.as_ref() {
+                        ProcessError::AlreadyRecorded
+                    } else {
+                        ProcessError::Conflict
+                    });
+                }
+                let plan = self.plan.as_ref().ok_or(ProcessError::OutOfOrder)?;
+                if plan
+                    .required_effects
+                    .get(self.confirmed)
+                    .is_none_or(|effect| effect.step != TransferStep::RelationshipsRelocated)
+                {
+                    return Err(ProcessError::OutOfOrder);
+                }
+                if edge.from_id.is_empty()
+                    || edge.to_id.is_empty()
+                    || edge.edge_kind.is_empty()
+                    || edge.reason
+                        == trogonai_proto::board::relationships::v1::transfer_edge_quarantined::Reason::Unspecified
+                {
+                    return Err(ProcessError::Conflict);
+                }
+            }
             Event::Started(lock) => {
                 TransferId::parse(&lock.transfer_id).map_err(|_| ProcessError::Conflict)?;
                 if let Some(stored) = &self.lock {
@@ -288,6 +355,8 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
                 self.reservation_rejection = cancellation.decision.clone().into_option()
             }
             Event::ThreadFenced(effect) => self.fence = Some(*effect.clone()),
+            Event::RelationshipsPlanned(intent) => self.relationships = Some((**intent).clone()),
+            Event::EdgeQuarantined(edge) => self.quarantined_edges.push((**edge).clone()),
             Event::Completed(_) => self.completed = true,
         }
         Ok(self)

@@ -1,3 +1,5 @@
+use super::driver::Effects;
+use trogonai_proto::issues::v1::TransferStep;
 use std::convert::Infallible;
 
 use anyhow::Result;
@@ -145,6 +147,7 @@ impl Store {
         source: &Store,
         target: &Store,
         transfer: &super::Transfer,
+        effects: &Effects,
     ) -> Result<()> {
         let owner = crate::issues::proto::transfer_to_proto(transfer);
         let id = &transfer.receipt.source.id;
@@ -153,22 +156,20 @@ impl Store {
             id: id.clone(),
             number: transfer.home_number,
         };
+        let owner_subject=format!("trogonai.board.v1.events.{}.issue_owner.{id}",transfer.home);
         let canonical = self.for_board(&transfer.home).await?;
-        canonical
-            .bind_issue_record(&transfer.home, &transfer.actor, id, Binding::Owner(owner.clone()))
-            .await?;
-        for (store, board) in [
-            (source, &transfer.receipt.source.board),
-            (target, &transfer.receipt.destination.board),
-        ] {
+        canonical.bind_issue_record(&transfer.home,&transfer.actor,id,Binding::Owner(owner.clone())).await?;
+        effects.confirm(source,TransferStep::OwnerRecorded,&transfer.home,&owner_subject).await?;
+        let replicas=[(source,&transfer.receipt.source.board),(target,&transfer.receipt.destination.board)];
+        for (store,board) in replicas {
             if board != &transfer.home {
-                store
-                    .bind_issue_record(&transfer.home, &transfer.actor, id, Binding::Owner(owner.clone()))
-                    .await?;
+                store.bind_issue_record(&transfer.home,&transfer.actor,id,Binding::Owner(owner.clone())).await?;
+                effects.confirm(source,TransferStep::OwnerRecorded,board,&owner_subject).await?;
             }
-            store
-                .bind_issue_record(board, &transfer.actor, id, Binding::Home(home.clone()))
-                .await?;
+        }
+        for (store,board) in replicas {
+            store.bind_issue_record(board,&transfer.actor,id,Binding::Home(home.clone())).await?;
+            effects.confirm(source,TransferStep::HomeRecorded,board,&format!("trogonai.board.v1.events.{board}.issue_home.{id}")).await?;
         }
         Ok(())
     }

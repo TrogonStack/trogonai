@@ -34,6 +34,15 @@ pub struct IssueGraphSnapshot {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub related: ::buffa::alloc::vec::Vec<RelatedEntry>,
+    /// Field 5: `transfers`
+    #[serde(
+        rename = "transfers",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub transfers: ::buffa::alloc::vec::Vec<
+        super::super::v1::TransferRelationshipDecision,
+    >,
 }
 impl ::core::fmt::Debug for IssueGraphSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -42,6 +51,7 @@ impl ::core::fmt::Debug for IssueGraphSnapshot {
             .field("children", &self.children)
             .field("blockers", &self.blockers)
             .field("related", &self.related)
+            .field("transfers", &self.transfers)
             .finish()
     }
 }
@@ -104,6 +114,14 @@ impl ::buffa::Message for IssueGraphSnapshot {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        for v in &self.transfers {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -140,6 +158,14 @@ impl ::buffa::Message for IssueGraphSnapshot {
         for v in &self.related {
             ::buffa::types::put_len_delimited_header(
                 4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.transfers {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -205,6 +231,18 @@ impl ::buffa::Message for IssueGraphSnapshot {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.related.push(elem);
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.transfers.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -216,6 +254,7 @@ impl ::buffa::Message for IssueGraphSnapshot {
         self.children.clear();
         self.blockers.clear();
         self.related.clear();
+        self.transfers.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for IssueGraphSnapshot {

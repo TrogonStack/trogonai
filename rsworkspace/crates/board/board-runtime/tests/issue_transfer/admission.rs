@@ -216,6 +216,7 @@ async fn simultaneous_resumes_replay_admission_fence_and_durable_acceptance() ->
     boards(&store, &who).await?;
     let credentials = Credentials(who.clone(), None);
     for (key, point) in [
+        ("lock", CrashAfter::SourceLock),
         ("admission", CrashAfter::SourceAdmission),
         ("fence", CrashAfter::ThreadFence),
         ("decision", CrashAfter::DestinationDecision),
@@ -231,6 +232,9 @@ async fn simultaneous_resumes_replay_admission_fence_and_durable_acceptance() ->
         );
         let first = Store::open(js.clone()).await?;
         let second = Store::open(js.clone()).await?;
+        if point == CrashAfter::SourceLock {
+            first.reconcile_issue_transfers().await?;
+        }
         let barrier = Barrier::new(2);
         if point == CrashAfter::DestinationDecision {
             assert_eq!(first.board_state(B).await?.outstanding_transfer_permits().count(), 1);

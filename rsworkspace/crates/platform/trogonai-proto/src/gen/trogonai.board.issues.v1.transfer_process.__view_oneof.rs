@@ -58,5 +58,19 @@ pub mod transfer_process_event {
                 >,
             >,
         ),
+        EdgeQuarantined(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::super::super::relationships::v1::__buffa::view::TransferEdgeQuarantinedView<
+                    'a,
+                >,
+            >,
+        ),
+        RelationshipsPlanned(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferRelationshipIntentView<
+                    'a,
+                >,
+            >,
+        ),
     }
 }
