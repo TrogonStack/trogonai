@@ -123,9 +123,14 @@ impl State {
         }
     }
 
+    /// The lane lease `id` runs in, from its request as fitted.
+    fn lane_of_lease(&self, id: LeaseId) -> Option<usize> {
+        Some(self.ledger.lane_of(self.ledger.get(id)?))
+    }
+
     /// The jobserver of the lane lease `id` runs in, when that lane is a pool.
     fn pool_of(&mut self, id: LeaseId) -> Option<&mut Pool> {
-        let lane = self.ledger.lane_of(self.ledger.get(id)?);
+        let lane = self.lane_of_lease(id)?;
         self.pools.get_mut(lane)?.as_mut()
     }
 
@@ -225,6 +230,17 @@ impl Lease {
     fn request<T>(&self, f: impl FnOnce(&Request) -> T) -> Option<T> {
         let st = lock(&self.state);
         st.ledger.get(self.id).map(f)
+    }
+    /// What the grant tells the client: the CPU it may use and, when the lease runs in
+    /// a pool lane, that pool's jobserver.
+    fn grant_terms(&self) -> (u32, Option<String>) {
+        let st = lock(&self.state);
+        let cpu = st.ledger.get(self.id).map_or(1, |r| r.cpu);
+        let jobserver = st
+            .lane_of_lease(self.id)
+            .and_then(|lane| st.pools.get(lane)?.as_ref())
+            .map(Pool::makeflags);
+        (cpu, jobserver)
     }
     pub(crate) fn isolation(&self) -> Isolation {
         lock(&self.state).isolation
@@ -421,7 +437,6 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
     let (tx, rx) = oneshot::channel();
     let admitted = {
         let mut st = lock(&state);
-        let lane = st.ledger.lane_of(&req);
         match st.ledger.submit(req) {
             Admit::Refused(reason) => Err(reason),
             Admit::Queued { id, position } => {
@@ -435,12 +450,11 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
                     },
                 );
                 st.pump();
-                let jobserver = st.pools.get(lane).and_then(Option::as_ref).map(Pool::makeflags);
-                Ok((id, position, st.ledger.is_leased(id), jobserver))
+                Ok((id, position, st.ledger.is_leased(id)))
             }
         }
     };
-    let (id, position, granted_now, jobserver) = match admitted {
+    let (id, position, granted_now) = match admitted {
         Ok(admitted) => admitted,
         Err(reason) => return protocol::send(&mut w, &ServerMsg::Refused { reason }).await,
     };
@@ -457,7 +471,7 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
             _ = lines.next_line() => return Ok(()),
         }
     }
-    let cpu = lease.request(|r| r.cpu).unwrap_or(1);
+    let (cpu, jobserver) = lease.grant_terms();
     protocol::send(
         &mut w,
         &ServerMsg::Granted {

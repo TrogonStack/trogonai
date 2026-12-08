@@ -2,13 +2,17 @@ use super::*;
 use tokio::io::AsyncWriteExt;
 
 fn state(cpu: u32) -> Shared {
+    state_with(vec![crate::lane::lane(&format!("slots=slots:{cpu}"))], vec![None])
+}
+
+fn state_with(lanes: Vec<Lane>, pools: Vec<Option<Pool>>) -> Shared {
     Arc::new(Mutex::new(State {
-        ledger: Ledger::new(vec![crate::lane::lane(&format!("slots=slots:{cpu}"))], 32_000, 0).unwrap(),
+        ledger: Ledger::new(lanes, 32_000, 0).unwrap(),
         track: HashMap::new(),
         available_mb: Some(5_000),
         pressure: None,
         max_pressure: 10.0,
-        pools: vec![None],
+        pools,
         isolation: Isolation::default(),
         memory_high: false,
         log: None,
@@ -29,6 +33,38 @@ async fn request(socket: &mut UnixStream, key: &str, mem_mb: u64) {
     )
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn a_request_fitted_into_a_pool_lane_gets_its_jobserver() {
+    let lanes = ["big=slots:2,min-cpu=4", "small=pool:2"]
+        .map(crate::lane::lane)
+        .to_vec();
+    let state = state_with(lanes, vec![None, Some(Pool::new(2).unwrap())]);
+    let (mut client, server) = UnixStream::pair().unwrap();
+    let req = Request {
+        cpu: 8,
+        mem_mb: 0,
+        key: None,
+        cwd: std::env::current_dir().unwrap(),
+        label: "cold build".into(),
+        fit: true,
+    };
+    protocol::send(&mut client, &ClientMsg::Acquire(req)).await.unwrap();
+    let task = tokio::spawn(handle(server, state.clone()));
+    let (mut read, write) = protocol::split(client);
+    let reply: ServerMsg = protocol::recv(&mut read).await.unwrap().unwrap();
+    let ServerMsg::Granted { cpu, jobserver, .. } = reply else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(cpu, 2);
+    let pool = lock(&state).pools[1].as_ref().map(Pool::makeflags);
+    assert_eq!(
+        jobserver, pool,
+        "a lease charged to the pool runs without its jobserver"
+    );
+    drop((read, write));
+    task.await.unwrap().unwrap();
 }
 
 #[tokio::test]

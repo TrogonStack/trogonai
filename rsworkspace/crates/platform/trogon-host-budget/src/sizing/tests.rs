@@ -87,6 +87,18 @@ fn the_target_dir_is_found_where_cargo_looks() {
         Kind::Rebuild,
         "--manifest-path"
     );
+    std::fs::create_dir(project.join("own-target")).unwrap();
+    std::fs::write(project.join("own-target/CACHEDIR.TAG"), "").unwrap();
+    assert_eq!(
+        sized("cargo -C ../project check --target-dir own-target", &elsewhere).kind,
+        Kind::Rebuild,
+        "--target-dir after -C"
+    );
+    assert_eq!(
+        sized("cargo -C ../project check --manifest-path Cargo.toml", &elsewhere).kind,
+        Kind::Rebuild,
+        "--manifest-path after -C"
+    );
     let env = CargoEnv {
         target_dir: Some(shared),
         home: None,

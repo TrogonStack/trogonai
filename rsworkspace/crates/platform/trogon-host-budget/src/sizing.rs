@@ -141,20 +141,17 @@ fn configured_target(cargo_dir: &Path) -> Option<PathBuf> {
 /// then the Cargo home, and last the `target/` beside the workspace root.
 fn warm_target(argv: &[String], cwd: &Path, env: &CargoEnv) -> bool {
     let args = own_args(argv);
+    // Cargo enters `-C` first; every relative path after that is relative to it.
+    let cwd = &flag_value(args, "-C").map_or_else(|| cwd.to_owned(), |dir| cwd.join(dir));
     if let Some(dir) = flag_value(args, "--target-dir") {
         return holds_cargo_build(&cwd.join(dir));
     }
     if let Some(dir) = &env.target_dir {
         return holds_cargo_build(&cwd.join(dir));
     }
-    let project = match (flag_value(args, "-C"), flag_value(args, "--manifest-path")) {
-        (_, Some(manifest)) => cwd
-            .join(manifest)
-            .parent()
-            .map_or_else(|| cwd.to_owned(), Path::to_owned),
-        (Some(dir), None) => cwd.join(dir),
-        (None, None) => cwd.to_owned(),
-    };
+    let project = flag_value(args, "--manifest-path")
+        .and_then(|manifest| cwd.join(manifest).parent().map(Path::to_owned))
+        .unwrap_or_else(|| cwd.to_owned());
     let configured = project
         .ancestors()
         .find_map(|dir| configured_target(&dir.join(".cargo")))
