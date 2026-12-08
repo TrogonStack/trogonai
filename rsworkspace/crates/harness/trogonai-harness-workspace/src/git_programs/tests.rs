@@ -291,3 +291,14 @@ fn a_directory_whose_head_names_no_commit_is_not_taken_for_a_bare_repository() {
         .with_directory("/w/sub/refs");
     assert!(scan_sub(&linked).entries.is_empty());
 }
+
+#[test]
+fn an_include_whose_condition_holds_an_equals_sign_leaves_the_list_incomplete() {
+    let files = repository().with_file("/w/.git/config", "[includeIf \"gitdir:/w = x/\"]\n\tpath = ../more\n");
+    let found = scan(&files);
+    assert_eq!(
+        found.entries,
+        vec!["includeif.gitdir:/w = x/.path = ../more".to_owned()]
+    );
+    assert!(!found.complete);
+}

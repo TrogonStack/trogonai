@@ -101,11 +101,11 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
             complete = false;
             continue;
         };
-        let settings = program_settings(&text);
+        let settings = read_settings(&text);
         // Git reads the files an include names; this does not, so their
         // settings are not among these.
-        complete &= !settings.iter().any(|setting| is_include(setting));
-        found.extend(settings);
+        complete &= !settings.includes;
+        found.extend(settings.programs);
     }
     // The default hooks are listed even when a `core.hooksPath` is: that
     // setting may sit in a file git does not read, and the setting itself is
@@ -180,18 +180,6 @@ async fn head_names_a_commit(files: &dyn FileSystem, head: &Path) -> Option<bool
     Some(text.len() >= OBJECT_ID_HEX_DIGITS && text[..OBJECT_ID_HEX_DIGITS].iter().all(u8::is_ascii_hexdigit))
 }
 
-/// Whether a listed setting is an include: `include.path`, or
-/// `includeif.<condition>.path`.
-fn is_include(setting: &str) -> bool {
-    let key = setting.split_once(" = ").map_or(setting, |(key, _)| key);
-    INCLUDE_KEYS.iter().any(|include| {
-        let (section, name) = include.split_once('.').unwrap_or((include, ""));
-        key.strip_prefix(section)
-            .and_then(|rest| rest.strip_prefix('.'))
-            .is_some_and(|rest| rest == name || rest.ends_with(&format!(".{name}")))
-    })
-}
-
 async fn common_dir(files: &dyn FileSystem, git_dir: &Path) -> PathBuf {
     let Some(text) = read_small_text(files, &git_dir.join("commondir"), GIT_METADATA_FILE_BYTES).await else {
         return git_dir.to_path_buf();
@@ -235,14 +223,34 @@ fn bounded(mut entries: Vec<String>, mut complete: bool) -> RepositoryGitProgram
 }
 
 /// The settings in one config file that make git run something.
+#[cfg(test)]
+fn program_settings(text: &str) -> Vec<String> {
+    read_settings(text).programs
+}
+
+/// What one config file says that matters here.
+struct ConfigSettings {
+    /// Each setting that makes git run something, as `key = value`.
+    programs: Vec<String>,
+    /// Whether the file includes another, which this does not read.
+    includes: bool,
+}
+
+/// The settings in one config file that make git run something, and whether
+/// it includes others.
 ///
 /// Section and key names are compared without case, as git does; a
 /// subsection keeps its case. A line this does not understand is skipped: it
 /// is listed only if it plainly names a program.
-fn program_settings(text: &str) -> Vec<String> {
+///
+/// An include is told by its section and key as read, not from the listed
+/// line: an `includeIf` condition may itself hold ` = `, which would make
+/// the line split in the wrong place.
+fn read_settings(text: &str) -> ConfigSettings {
     let mut section = String::new();
     let mut subsection: Option<String> = None;
     let mut found = Vec::new();
+    let mut includes = false;
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
         let line = line.trim();
@@ -264,11 +272,15 @@ fn program_settings(text: &str) -> Vec<String> {
         };
         let key = key.trim().to_ascii_lowercase();
         let value = config_value(raw, &mut lines);
+        includes |= INCLUDE_KEYS.contains(&format!("{section}.{key}").as_str());
         if let Some(setting) = program_setting(&section, subsection.as_deref(), &key, &value) {
             found.push(setting);
         }
     }
-    found
+    ConfigSettings {
+        programs: found,
+        includes,
+    }
 }
 
 /// A value as git reads it, from just after its `=`.
