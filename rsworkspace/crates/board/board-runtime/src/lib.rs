@@ -303,7 +303,7 @@ impl Store {
                 },
             )
             .await?,
-            handles: handles::Handles::open(&js).await?,
+            handles: handles::Handles::new(js.clone(), stream.clone(), snapshots.clone()),
             schemas,
             board_schemas: board_schemas::BoardSchemas::new(js.clone()),
             js,
