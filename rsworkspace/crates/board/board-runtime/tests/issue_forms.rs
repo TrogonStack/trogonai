@@ -296,3 +296,76 @@ async fn submitted_artifact_references_require_live_same_channel_evidence() {
     );
     assert!(!filed.data.body.contains("https://example.org"));
 }
+
+#[tokio::test]
+async fn legacy_stored_forms_import_once_into_their_form_stream() {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let owner = caller("owner");
+    let legacy = js
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: "board-issue-forms".into(),
+            history: 1,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let mut first = questionnaire();
+    first.revision = 1;
+    let mut current = first.clone();
+    current.revision = 2;
+    current.body = "Current template".into();
+    let head = |form: &IssueForm| {
+        serde_json::to_vec(&serde_json::json!({
+            "revision": form.revision,
+            "channel": form.channel,
+            "form": form,
+        }))
+        .unwrap()
+    };
+    legacy
+        .put(format!("archive.{BOARD}.bug.1"), head(&first).into())
+        .await
+        .unwrap();
+    legacy
+        .put(format!("head.{BOARD}.bug"), head(&current).into())
+        .await
+        .unwrap();
+    let store = Store::open(js.clone()).await.unwrap();
+    store
+        .mutate_board(
+            BOARD,
+            &owner,
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let (listed, fetched) = tokio::join!(
+        store.list_issue_forms(BOARD, &owner),
+        store.get_issue_form(BOARD, &owner, "bug")
+    );
+    assert_eq!(listed.unwrap(), std::slice::from_ref(&current));
+    assert_eq!(fetched.unwrap(), current);
+    assert!(store.save_issue_form(BOARD, &owner, 1, current.clone()).await.is_err());
+    let mut edited = current.clone();
+    edited.body = "Edited after import".into();
+    let saved = store.save_issue_form(BOARD, &owner, 2, edited).await.unwrap();
+    assert_eq!(saved.revision, 3);
+
+    let stream = js.get_stream("BOARD_EVENTS").await.unwrap();
+    let subject = format!("trogonai.board.v1.events.{BOARD}.issue_form.bug");
+    let mut subjects = stream.info_with_subjects(subject).await.unwrap();
+    let (_, count) = futures_util::TryStreamExt::try_next(&mut subjects)
+        .await
+        .unwrap()
+        .expect("form stream subject");
+    assert_eq!(count, 2, "one import and one save on the form subject");
+    assert_eq!(
+        legacy.get(format!("head.{BOARD}.bug")).await.unwrap().unwrap().as_ref(),
+        head(&current).as_slice(),
+        "the legacy record is read, never written"
+    );
+}

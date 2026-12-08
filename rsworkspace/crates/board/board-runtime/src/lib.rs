@@ -41,6 +41,7 @@ pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
 mod legacy_projection;
+mod legacy_bucket;
 pub mod lookup;
 mod lookup_index;
 pub mod pull_watchers;
@@ -106,6 +107,7 @@ enum Family {
     Schedule,
     Issues,
     Reservation,
+    IssueForm,
 }
 
 #[derive(Clone)]
@@ -147,6 +149,7 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
             Family::Reservation => valid_id(id, "res-"),
+            Family::IssueForm => board_domain::issue_form::valid_id(id),
         };
         if !valid {
             return Err(ResolveError::InvalidId);
@@ -322,6 +325,7 @@ impl Store {
             Family::Schedule => "schedule",
             Family::Issues => "issue",
             Family::Reservation => "reservation",
+            Family::IssueForm => "issue_form",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
             SubjectScope::new("trogonai.board.v1.events")?
@@ -337,6 +341,14 @@ impl Store {
                     family,
                 }),
         ))
+    }
+
+    /// Form IDs share no prefix with other aggregate IDs, so their snapshots get a separate key space.
+    fn family_snapshot(&self, board: &str, family: Family) -> snapshot::AggregateSnapshot {
+        match family {
+            Family::IssueForm => self.snapshot(&format!("{board}.issue_form")),
+            _ => self.snapshot(board),
+        }
     }
 
     pub async fn board(&self, cmd: &BoardCommand) -> Result<ExecutionResult<Board, BoardEvent>> {
@@ -482,7 +494,7 @@ impl Store {
         E::Error: std::error::Error + Send + Sync + 'static,
     {
         let adapter = self.aggregate(board, family)?;
-        let snapshots = self.snapshot(board);
+        let snapshots = self.family_snapshot(board, family);
         let cached = snapshots.load::<S>(id).await;
         let rebuild_snapshot = cached.is_err();
         let (mut position, mut state) = cached
