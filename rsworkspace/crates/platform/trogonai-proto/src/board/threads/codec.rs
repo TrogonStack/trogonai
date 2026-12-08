@@ -257,6 +257,7 @@ pub const fn task_event_kind(event: &super::TaskEventCase) -> &'static str {
         super::TaskEventCase::Reopened(_) => "task.reopened",
         super::TaskEventCase::Assigned(_) => "task.assigned",
         super::TaskEventCase::NeedsChanged(_) => "task.needs_changed",
+        super::TaskEventCase::DependencyChanged(_) => "task.dependency_changed",
         super::TaskEventCase::Expired(_) => "task.expired",
     }
 }
@@ -269,6 +270,8 @@ pub fn thread_change_kind(change: &super::ThreadChangeCase) -> &'static str {
         super::ThreadChangeCase::Collaboration(change) => {
             change.action.as_option().map_or("", v1::ConversationAction::kind)
         }
+        super::ThreadChangeCase::ClaimAttemptClosed(_) => "task.claim_attempt_closed",
+        super::ThreadChangeCase::GraphEffectClosed(_) => "task.graph_effect_closed",
         super::ThreadChangeCase::Posted(_) => "message.posted",
         super::ThreadChangeCase::Edited(_) => "message.edited",
         super::ThreadChangeCase::Linked(_) => "message.linked",
@@ -396,6 +399,8 @@ fn thread_event_type(change: &v1::ThreadChange) -> Option<&'static str> {
             change.delivery.as_option().and_then(connector_delivery_event_type)
         }
         super::ThreadChangeCase::Collaboration(change) => change.action.as_option().and_then(conversation_event_type),
+        super::ThreadChangeCase::ClaimAttemptClosed(_) => Some(event_type::<v1::ClaimAttemptClosed>()),
+        super::ThreadChangeCase::GraphEffectClosed(_) => Some(event_type::<v1::GraphEffectClosed>()),
         super::ThreadChangeCase::Posted(_) => Some(event_type::<v1::PostedChange>()),
         super::ThreadChangeCase::Edited(_) => Some(event_type::<v1::EditedChange>()),
         super::ThreadChangeCase::Linked(_) => Some(event_type::<v1::LinkedChange>()),
@@ -447,6 +452,7 @@ fn task_event_type(event: &v1::TaskEvent) -> Option<&'static str> {
         super::TaskEventCase::Reopened(_) => Some(event_type::<v1::TaskReopenedEvent>()),
         super::TaskEventCase::Assigned(_) => Some(event_type::<v1::TaskAssignedEvent>()),
         super::TaskEventCase::NeedsChanged(_) => Some(event_type::<v1::TaskNeedsChangedEvent>()),
+        super::TaskEventCase::DependencyChanged(_) => Some(event_type::<v1::TaskDependencyChangedEvent>()),
         super::TaskEventCase::Expired(_) => Some(event_type::<v1::TaskExpiredEvent>()),
     }
 }
@@ -464,6 +470,8 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::ConversationUnpin as buffa::MessageName>::FULL_NAME
             | <v1::ConversationAddReaction as buffa::MessageName>::FULL_NAME
             | <v1::ConversationRemoveReaction as buffa::MessageName>::FULL_NAME
+            | <v1::ClaimAttemptClosed as buffa::MessageName>::FULL_NAME
+            | <v1::GraphEffectClosed as buffa::MessageName>::FULL_NAME
             | <v1::PostedChange as buffa::MessageName>::FULL_NAME
             | <v1::EditedChange as buffa::MessageName>::FULL_NAME
             | <v1::LinkedChange as buffa::MessageName>::FULL_NAME
@@ -483,6 +491,7 @@ fn is_known_event_type(event_type: &str) -> bool {
             | <v1::TaskReopenedEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskAssignedEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskNeedsChangedEvent as buffa::MessageName>::FULL_NAME
+            | <v1::TaskDependencyChangedEvent as buffa::MessageName>::FULL_NAME
             | <v1::TaskExpiredEvent as buffa::MessageName>::FULL_NAME
     )
 }
@@ -579,6 +588,8 @@ impl_eq!(
     v1::ThreadEvent,
     v1::ConnectorDeliveryChange,
     v1::CollaborationChange,
+    v1::ClaimAttemptClosed,
+    v1::GraphEffectClosed,
     v1::PostedChange,
     v1::EditedChange,
     v1::LinkedChange,
@@ -600,6 +611,7 @@ impl_eq!(
     v1::TaskReopenedEvent,
     v1::TaskAssignedEvent,
     v1::TaskNeedsChangedEvent,
+    v1::TaskDependencyChangedEvent,
     v1::TaskExpiredEvent,
     v1::TaskEvent,
     state_v1::ThreadStateSnapshot,

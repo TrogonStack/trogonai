@@ -3269,6 +3269,543 @@ impl ::serde::Serialize for TaskChangeOwnedView {
     }
 }
 #[derive(Clone, Debug, Default)]
+pub struct ClaimAttemptClosedView<'a> {
+    /// Field 1: `request`
+    pub request: &'a str,
+    /// Field 2: `attempt`
+    pub attempt: u64,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> ClaimAttemptClosedView<'a> {
+    /**Whether required field `request` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_request(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `attempt` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_attempt(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for ClaimAttemptClosedView<'a> {
+    type Owned = super::super::ClaimAttemptClosed;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.request = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.attempt = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::ClaimAttemptClosed, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::ClaimAttemptClosed, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::ClaimAttemptClosed {
+            request: self.request.to_string(),
+            attempt: self.attempt,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ClaimAttemptClosedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.request) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.attempt) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.request, buf);
+        ::buffa::types::put_uint64_field(2u32, self.attempt, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ClaimAttemptClosedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("request", self.request)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "attempt",
+                    &::buffa::json_helpers::ProtoJson(&self.attempt),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ClaimAttemptClosedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "ClaimAttemptClosed";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.ClaimAttemptClosed";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.ClaimAttemptClosed";
+}
+::buffa::impl_default_view_instance!(ClaimAttemptClosedView);
+::buffa::impl_view_reborrow!(ClaimAttemptClosedView);
+/** Self-contained, `'static` owned view of a `ClaimAttemptClosed` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ClaimAttemptClosedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ClaimAttemptClosedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ClaimAttemptClosedOwnedView(
+    ::buffa::OwnedView<ClaimAttemptClosedView<'static>>,
+);
+impl ClaimAttemptClosedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ClaimAttemptClosedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ClaimAttemptClosedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::ClaimAttemptClosed,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ClaimAttemptClosedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ClaimAttemptClosedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ClaimAttemptClosedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::ClaimAttemptClosed {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `request`
+    #[must_use]
+    pub fn request(&self) -> &'_ str {
+        self.0.reborrow().request
+    }
+    /// Field 2: `attempt`
+    #[must_use]
+    pub fn attempt(&self) -> u64 {
+        self.0.reborrow().attempt
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ClaimAttemptClosedView<'static>>>
+for ClaimAttemptClosedOwnedView {
+    fn from(inner: ::buffa::OwnedView<ClaimAttemptClosedView<'static>>) -> Self {
+        ClaimAttemptClosedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ClaimAttemptClosedOwnedView>
+for ::buffa::OwnedView<ClaimAttemptClosedView<'static>> {
+    fn from(wrapper: ClaimAttemptClosedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ClaimAttemptClosedView<'static>>>
+for ClaimAttemptClosedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ClaimAttemptClosedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::ClaimAttemptClosed {
+    type View<'a> = ClaimAttemptClosedView<'a>;
+    type ViewHandle = ClaimAttemptClosedOwnedView;
+}
+impl ::serde::Serialize for ClaimAttemptClosedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct GraphEffectClosedView<'a> {
+    /// Field 1: `proposal`
+    pub proposal: &'a str,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> GraphEffectClosedView<'a> {
+    /**Whether required field `proposal` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_proposal(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for GraphEffectClosedView<'a> {
+    type Owned = super::super::GraphEffectClosed;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.proposal = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::GraphEffectClosed, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::GraphEffectClosed, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::GraphEffectClosed {
+            proposal: self.proposal.to_string(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for GraphEffectClosedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.proposal) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.proposal, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for GraphEffectClosedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("proposal", self.proposal)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for GraphEffectClosedView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "GraphEffectClosed";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.GraphEffectClosed";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.GraphEffectClosed";
+}
+::buffa::impl_default_view_instance!(GraphEffectClosedView);
+::buffa::impl_view_reborrow!(GraphEffectClosedView);
+/** Self-contained, `'static` owned view of a `GraphEffectClosed` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`GraphEffectClosedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`GraphEffectClosedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct GraphEffectClosedOwnedView(
+    ::buffa::OwnedView<GraphEffectClosedView<'static>>,
+);
+impl GraphEffectClosedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GraphEffectClosedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GraphEffectClosedOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::GraphEffectClosed,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            GraphEffectClosedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`GraphEffectClosedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &GraphEffectClosedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::GraphEffectClosed {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `proposal`
+    #[must_use]
+    pub fn proposal(&self) -> &'_ str {
+        self.0.reborrow().proposal
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<GraphEffectClosedView<'static>>>
+for GraphEffectClosedOwnedView {
+    fn from(inner: ::buffa::OwnedView<GraphEffectClosedView<'static>>) -> Self {
+        GraphEffectClosedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<GraphEffectClosedOwnedView>
+for ::buffa::OwnedView<GraphEffectClosedView<'static>> {
+    fn from(wrapper: GraphEffectClosedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<GraphEffectClosedView<'static>>>
+for GraphEffectClosedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<GraphEffectClosedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::GraphEffectClosed {
+    type View<'a> = GraphEffectClosedView<'a>;
+    type ViewHandle = GraphEffectClosedOwnedView;
+}
+impl ::serde::Serialize for GraphEffectClosedOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
 pub struct ThreadChangeView<'a> {
     pub change: ::core::option::Option<
         super::super::__buffa::view::oneof::thread_change::Change<'a>,
@@ -3614,6 +4151,68 @@ impl<'a> ::buffa::MessageView<'a> for ThreadChangeView<'a> {
                     );
                 }
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::thread_change::Change::ClaimAttemptClosed(
+                        ref mut existing,
+                    ),
+                ) = view.change
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.change = Some(
+                        super::super::__buffa::view::oneof::thread_change::Change::ClaimAttemptClosed(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::ClaimAttemptClosedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::thread_change::Change::GraphEffectClosed(
+                        ref mut existing,
+                    ),
+                ) = view.change
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.change = Some(
+                        super::super::__buffa::view::oneof::thread_change::Change::GraphEffectClosed(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::GraphEffectClosedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -3728,6 +4327,24 @@ impl<'a> ::buffa::MessageView<'a> for ThreadChangeView<'a> {
                                     ),
                                 )
                             }
+                            super::super::__buffa::view::oneof::thread_change::Change::ClaimAttemptClosed(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::thread_change::Change::ClaimAttemptClosed(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::thread_change::Change::GraphEffectClosed(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::thread_change::Change::GraphEffectClosed(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -3830,6 +4447,26 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadChangeView<'a> {
                             + inner as u64;
                 }
                 super::super::__buffa::view::oneof::thread_change::Change::Task(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::ClaimAttemptClosed(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::GraphEffectClosed(
+                    x,
+                ) => {
                     let __slot = __cache.reserve();
                     let inner = x.compute_size(__cache);
                     __cache.set(__slot, inner);
@@ -3943,6 +4580,26 @@ impl<'a> ::buffa::ViewEncode<'a> for ThreadChangeView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
+                super::super::__buffa::view::oneof::thread_change::Change::ClaimAttemptClosed(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        11u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::GraphEffectClosed(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        12u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
             }
         }
     }
@@ -4008,6 +4665,16 @@ impl<'__a> ::serde::Serialize for ThreadChangeView<'__a> {
                 }
                 super::super::__buffa::view::oneof::thread_change::Change::Task(v) => {
                     __map.serialize_entry("task", v)?;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::ClaimAttemptClosed(
+                    v,
+                ) => {
+                    __map.serialize_entry("claimAttemptClosed", v)?;
+                }
+                super::super::__buffa::view::oneof::thread_change::Change::GraphEffectClosed(
+                    v,
+                ) => {
+                    __map.serialize_entry("graphEffectClosed", v)?;
                 }
             }
         }
@@ -7555,6 +8222,326 @@ impl ::serde::Serialize for TaskNeedsChangedEventOwnedView {
     }
 }
 #[derive(Clone, Debug, Default)]
+pub struct TaskDependencyChangedEventView<'a> {
+    /// Field 1: `dependency`
+    pub dependency: &'a str,
+    /// Field 2: `completed`
+    pub completed: bool,
+    /// Field 3: `observed_position`
+    pub observed_position: u64,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> TaskDependencyChangedEventView<'a> {
+    /**Whether required field `dependency` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_dependency(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `completed` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_completed(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `observed_position` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_observed_position(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for TaskDependencyChangedEventView<'a> {
+    type Owned = super::super::TaskDependencyChangedEvent;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.dependency = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.completed = ::buffa::types::decode_bool(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.observed_position = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::TaskDependencyChangedEvent,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::TaskDependencyChangedEvent,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::TaskDependencyChangedEvent {
+            dependency: self.dependency.to_string(),
+            completed: self.completed,
+            observed_position: self.observed_position,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for TaskDependencyChangedEventView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.dependency) as u64;
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.observed_position) as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.dependency, buf);
+        ::buffa::types::put_bool_field(2u32, self.completed, buf);
+        ::buffa::types::put_uint64_field(3u32, self.observed_position, buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for TaskDependencyChangedEventView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("dependency", self.dependency)?;
+        }
+        {
+            __map.serialize_entry("completed", &self.completed)?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "observedPosition",
+                    &::buffa::json_helpers::ProtoJson(&self.observed_position),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for TaskDependencyChangedEventView<'a> {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TaskDependencyChangedEvent";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TaskDependencyChangedEvent";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskDependencyChangedEvent";
+}
+::buffa::impl_default_view_instance!(TaskDependencyChangedEventView);
+::buffa::impl_view_reborrow!(TaskDependencyChangedEventView);
+/** Self-contained, `'static` owned view of a `TaskDependencyChangedEvent` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`TaskDependencyChangedEventView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`TaskDependencyChangedEventView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct TaskDependencyChangedEventOwnedView(
+    ::buffa::OwnedView<TaskDependencyChangedEventView<'static>>,
+);
+impl TaskDependencyChangedEventOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskDependencyChangedEventOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskDependencyChangedEventOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::TaskDependencyChangedEvent,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            TaskDependencyChangedEventOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`TaskDependencyChangedEventView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &TaskDependencyChangedEventView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::TaskDependencyChangedEvent {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `dependency`
+    #[must_use]
+    pub fn dependency(&self) -> &'_ str {
+        self.0.reborrow().dependency
+    }
+    /// Field 2: `completed`
+    #[must_use]
+    pub fn completed(&self) -> bool {
+        self.0.reborrow().completed
+    }
+    /// Field 3: `observed_position`
+    #[must_use]
+    pub fn observed_position(&self) -> u64 {
+        self.0.reborrow().observed_position
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<TaskDependencyChangedEventView<'static>>>
+for TaskDependencyChangedEventOwnedView {
+    fn from(inner: ::buffa::OwnedView<TaskDependencyChangedEventView<'static>>) -> Self {
+        TaskDependencyChangedEventOwnedView(inner)
+    }
+}
+impl ::core::convert::From<TaskDependencyChangedEventOwnedView>
+for ::buffa::OwnedView<TaskDependencyChangedEventView<'static>> {
+    fn from(wrapper: TaskDependencyChangedEventOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<TaskDependencyChangedEventView<'static>>>
+for TaskDependencyChangedEventOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<TaskDependencyChangedEventView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::TaskDependencyChangedEvent {
+    type View<'a> = TaskDependencyChangedEventView<'a>;
+    type ViewHandle = TaskDependencyChangedEventOwnedView;
+}
+impl ::serde::Serialize for TaskDependencyChangedEventOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
 pub struct TaskExpiredEventView<'a> {
     #[doc(hidden)]
     pub __buffa_phantom: ::core::marker::PhantomData<&'a ()>,
@@ -8212,6 +9199,37 @@ impl<'a> ::buffa::MessageView<'a> for TaskEventView<'a> {
                     );
                 }
             }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::task_event::Event::DependencyChanged(
+                        ref mut existing,
+                    ),
+                ) = view.event
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.event = Some(
+                        super::super::__buffa::view::oneof::task_event::Event::DependencyChanged(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::TaskDependencyChangedEventView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -8353,6 +9371,15 @@ impl<'a> ::buffa::MessageView<'a> for TaskEventView<'a> {
                                     ),
                                 )
                             }
+                            super::super::__buffa::view::oneof::task_event::Event::DependencyChanged(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::task_event::Event::DependencyChanged(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -8469,6 +9496,16 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskEventView<'a> {
                             + inner as u64;
                 }
                 super::super::__buffa::view::oneof::task_event::Event::Expired(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::task_event::Event::DependencyChanged(
+                    x,
+                ) => {
                     let __slot = __cache.reserve();
                     let inner = x.compute_size(__cache);
                     __cache.set(__slot, inner);
@@ -8596,6 +9633,16 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskEventView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
+                super::super::__buffa::view::oneof::task_event::Event::DependencyChanged(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        14u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
             }
         }
     }
@@ -8660,6 +9707,11 @@ impl<'__a> ::serde::Serialize for TaskEventView<'__a> {
                 }
                 super::super::__buffa::view::oneof::task_event::Event::Expired(v) => {
                     __map.serialize_entry("expired", v)?;
+                }
+                super::super::__buffa::view::oneof::task_event::Event::DependencyChanged(
+                    v,
+                ) => {
+                    __map.serialize_entry("dependencyChanged", v)?;
                 }
             }
         }

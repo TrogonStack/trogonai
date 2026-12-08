@@ -1,0 +1,12 @@
+edition = "2024";
+
+package trogonai.board.tasks.state.v1;
+
+import "trogonai/board/tasks/v1/events.proto";
+
+message TaskGraphStateSnapshot {
+  repeated trogonai.board.tasks.v1.TaskRegistered tasks = 1;
+  repeated trogonai.board.tasks.v1.TaskNeedsProposed pending = 2;
+  repeated string committed = 3;
+  repeated string abandoned = 4;
+}

@@ -1,0 +1,100 @@
+edition = "2024";
+
+package trogonai.board.tasks.v1;
+
+message TaskClaimEvent {
+  oneof event {
+    ClaimOpened opened = 1;
+    ClaimPinned pinned = 2;
+    ClaimMissed missed = 3;
+    ClaimWon won = 4;
+  }
+}
+
+message ClaimOpened {
+  string actor = 1 [features.field_presence = LEGACY_REQUIRED];
+  string key = 2 [features.field_presence = LEGACY_REQUIRED];
+  string channel = 3 [features.field_presence = LEGACY_REQUIRED];
+  map<string, string> labels = 4;
+  uint64 lease_ms = 5 [features.field_presence = LEGACY_REQUIRED];
+  uint64 wait_ms = 6 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ClaimPinned {
+  uint64 attempt = 1 [features.field_presence = LEGACY_REQUIRED];
+  string thread = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 root_revision = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 now_ms = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ClaimMissed {
+  uint64 attempt = 1 [features.field_presence = LEGACY_REQUIRED];
+  string reason = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ClaimWon {
+  uint64 attempt = 1 [features.field_presence = LEGACY_REQUIRED];
+  string thread = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskGraphEvent {
+  oneof event {
+    TaskRegistered registered = 1;
+    TaskNeedsProposed proposed = 2;
+    TaskNeedsCommitted committed = 3;
+    TaskNeedsAbandoned abandoned = 4;
+  }
+}
+
+message TaskRegistered {
+  string task = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated string needs = 2;
+  uint64 thread_position = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskNeedsProposed {
+  string proposal = 1 [features.field_presence = LEGACY_REQUIRED];
+  string task = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated string needs = 3;
+  string actor = 4 [features.field_presence = LEGACY_REQUIRED];
+  string key = 5 [features.field_presence = LEGACY_REQUIRED];
+  uint64 expected_position = 6 [features.field_presence = LEGACY_REQUIRED];
+  uint64 now_ms = 7 [features.field_presence = LEGACY_REQUIRED];
+  bytes frozen_command = 8 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskNeedsCommitted {
+  string proposal = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 thread_position = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskNeedsAbandoned {
+  string proposal = 1 [features.field_presence = LEGACY_REQUIRED];
+  string reason = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskReactorEvent {
+  oneof event {
+    ReactionPlanned planned = 1;
+    ReactionSettled settled = 2;
+  }
+}
+
+message ReactionPlanned {
+  string source_subject = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 source_sequence = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated ReactionTarget targets = 3;
+}
+
+message ReactionTarget {
+  string thread = 1 [features.field_presence = LEGACY_REQUIRED];
+  string kind = 2 [features.field_presence = LEGACY_REQUIRED];
+  string dependency = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 observed_position = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 epoch = 5 [features.field_presence = LEGACY_REQUIRED];
+  bool completed = 6 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ReactionSettled {
+  uint64 source_sequence = 1 [features.field_presence = LEGACY_REQUIRED];
+}

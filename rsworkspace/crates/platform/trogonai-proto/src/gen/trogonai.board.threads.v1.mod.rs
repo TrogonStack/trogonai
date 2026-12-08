@@ -106,6 +106,8 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_CREATED_CHANGE_JSON_ANY);
         reg.register_json_any(super::__TASK_ATTACHED_CHANGE_JSON_ANY);
         reg.register_json_any(super::__TASK_CHANGE_JSON_ANY);
+        reg.register_json_any(super::__CLAIM_ATTEMPT_CLOSED_JSON_ANY);
+        reg.register_json_any(super::__GRAPH_EFFECT_CLOSED_JSON_ANY);
         reg.register_json_any(super::__THREAD_CHANGE_JSON_ANY);
         reg.register_json_any(super::__TASK_READY_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_CLAIMED_EVENT_JSON_ANY);
@@ -120,6 +122,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_REOPENED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_ASSIGNED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_NEEDS_CHANGED_EVENT_JSON_ANY);
+        reg.register_json_any(super::__TASK_DEPENDENCY_CHANGED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EXPIRED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_BATCH_MANIFEST_JSON_ANY);
@@ -406,6 +409,14 @@ pub use self::__buffa::view::TaskChangeView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskChangeOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::ClaimAttemptClosedView;
+#[doc(inline)]
+pub use self::__buffa::view::ClaimAttemptClosedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GraphEffectClosedView;
+#[doc(inline)]
+pub use self::__buffa::view::GraphEffectClosedOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::ThreadChangeView;
 #[doc(inline)]
 pub use self::__buffa::view::ThreadChangeOwnedView;
@@ -461,6 +472,10 @@ pub use self::__buffa::view::TaskAssignedEventOwnedView;
 pub use self::__buffa::view::TaskNeedsChangedEventView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskNeedsChangedEventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskDependencyChangedEventView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskDependencyChangedEventOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskExpiredEventView;
 #[doc(inline)]

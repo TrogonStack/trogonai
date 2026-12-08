@@ -1407,6 +1407,222 @@ pub const __TASK_CHANGE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ClaimAttemptClosed {
+    /// Field 1: `request`
+    #[serde(rename = "request", with = "::buffa::json_helpers::proto_string")]
+    pub request: ::buffa::alloc::string::String,
+    /// Field 2: `attempt`
+    #[serde(rename = "attempt", with = "::buffa::json_helpers::uint64")]
+    pub attempt: u64,
+}
+impl ::core::fmt::Debug for ClaimAttemptClosed {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ClaimAttemptClosed")
+            .field("request", &self.request)
+            .field("attempt", &self.attempt)
+            .finish()
+    }
+}
+impl ClaimAttemptClosed {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.ClaimAttemptClosed";
+}
+::buffa::impl_default_instance!(ClaimAttemptClosed);
+impl ::buffa::MessageName for ClaimAttemptClosed {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "ClaimAttemptClosed";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.ClaimAttemptClosed";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.ClaimAttemptClosed";
+}
+impl ::buffa::Message for ClaimAttemptClosed {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.request) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.attempt) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.request, buf);
+        ::buffa::types::put_uint64_field(2u32, self.attempt, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.request, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.attempt = ::buffa::types::decode_uint64(buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.request.clear();
+        self.attempt = 0u64;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ClaimAttemptClosed {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __CLAIM_ATTEMPT_CLOSED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.ClaimAttemptClosed",
+    to_json: ::buffa::type_registry::any_to_json::<ClaimAttemptClosed>,
+    from_json: ::buffa::type_registry::any_from_json::<ClaimAttemptClosed>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GraphEffectClosed {
+    /// Field 1: `proposal`
+    #[serde(rename = "proposal", with = "::buffa::json_helpers::proto_string")]
+    pub proposal: ::buffa::alloc::string::String,
+}
+impl ::core::fmt::Debug for GraphEffectClosed {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GraphEffectClosed").field("proposal", &self.proposal).finish()
+    }
+}
+impl GraphEffectClosed {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.GraphEffectClosed";
+}
+::buffa::impl_default_instance!(GraphEffectClosed);
+impl ::buffa::MessageName for GraphEffectClosed {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "GraphEffectClosed";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.GraphEffectClosed";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.GraphEffectClosed";
+}
+impl ::buffa::Message for GraphEffectClosed {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.proposal) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.proposal, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.proposal, buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.proposal.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GraphEffectClosed {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GRAPH_EFFECT_CLOSED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.GraphEffectClosed",
+    to_json: ::buffa::type_registry::any_to_json::<GraphEffectClosed>,
+    from_json: ::buffa::type_registry::any_from_json::<GraphEffectClosed>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
 #[serde(default)]
 pub struct ThreadChange {
@@ -1527,6 +1743,22 @@ impl ::buffa::Message for ThreadChange {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::thread_change::Change::ClaimAttemptClosed(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::thread_change::Change::GraphEffectClosed(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -1615,6 +1847,22 @@ impl ::buffa::Message for ThreadChange {
                 __buffa::oneof::thread_change::Change::Task(x) => {
                     ::buffa::types::put_len_delimited_header(
                         10u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::thread_change::Change::ClaimAttemptClosed(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        11u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::thread_change::Change::GraphEffectClosed(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        12u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -1835,6 +2083,50 @@ impl ::buffa::Message for ThreadChange {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.change = ::core::option::Option::Some(
                         __buffa::oneof::thread_change::Change::Task(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::thread_change::Change::ClaimAttemptClosed(
+                        ref mut existing,
+                    ),
+                ) = self.change
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.change = ::core::option::Option::Some(
+                        __buffa::oneof::thread_change::Change::ClaimAttemptClosed(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::thread_change::Change::GraphEffectClosed(
+                        ref mut existing,
+                    ),
+                ) = self.change
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.change = ::core::option::Option::Some(
+                        __buffa::oneof::thread_change::Change::GraphEffectClosed(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -2108,6 +2400,54 @@ impl<'de> ::serde::Deserialize<'de> for ThreadChange {
                                 }
                                 __oneof_change = Some(
                                     __buffa::oneof::thread_change::Change::Task(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "claimAttemptClosed" | "claim_attempt_closed" => {
+                            let v: ::core::option::Option<ClaimAttemptClosed> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ClaimAttemptClosed,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_change.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'change'",
+                                        ),
+                                    );
+                                }
+                                __oneof_change = Some(
+                                    __buffa::oneof::thread_change::Change::ClaimAttemptClosed(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "graphEffectClosed" | "graph_effect_closed" => {
+                            let v: ::core::option::Option<GraphEffectClosed> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            GraphEffectClosed,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_change.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'change'",
+                                        ),
+                                    );
+                                }
+                                __oneof_change = Some(
+                                    __buffa::oneof::thread_change::Change::GraphEffectClosed(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
@@ -3595,6 +3935,140 @@ pub const __TASK_NEEDS_CHANGED_EVENT_JSON_ANY: ::buffa::type_registry::JsonAnyEn
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
+pub struct TaskDependencyChangedEvent {
+    /// Field 1: `dependency`
+    #[serde(rename = "dependency", with = "::buffa::json_helpers::proto_string")]
+    pub dependency: ::buffa::alloc::string::String,
+    /// Field 2: `completed`
+    #[serde(rename = "completed", with = "::buffa::json_helpers::proto_bool")]
+    pub completed: bool,
+    /// Field 3: `observed_position`
+    #[serde(
+        rename = "observedPosition",
+        alias = "observed_position",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub observed_position: u64,
+}
+impl ::core::fmt::Debug for TaskDependencyChangedEvent {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TaskDependencyChangedEvent")
+            .field("dependency", &self.dependency)
+            .field("completed", &self.completed)
+            .field("observed_position", &self.observed_position)
+            .finish()
+    }
+}
+impl TaskDependencyChangedEvent {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskDependencyChangedEvent";
+}
+::buffa::impl_default_instance!(TaskDependencyChangedEvent);
+impl ::buffa::MessageName for TaskDependencyChangedEvent {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TaskDependencyChangedEvent";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TaskDependencyChangedEvent";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskDependencyChangedEvent";
+}
+impl ::buffa::Message for TaskDependencyChangedEvent {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.dependency) as u64;
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.observed_position) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.dependency, buf);
+        ::buffa::types::put_bool_field(2u32, self.completed, buf);
+        ::buffa::types::put_uint64_field(3u32, self.observed_position, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.dependency, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.completed = ::buffa::types::decode_bool(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.observed_position = ::buffa::types::decode_uint64(buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.dependency.clear();
+        self.completed = false;
+        self.observed_position = 0u64;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TaskDependencyChangedEvent {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TASK_DEPENDENCY_CHANGED_EVENT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.TaskDependencyChangedEvent",
+    to_json: ::buffa::type_registry::any_to_json::<TaskDependencyChangedEvent>,
+    from_json: ::buffa::type_registry::any_from_json::<TaskDependencyChangedEvent>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
 pub struct TaskExpiredEvent {}
 impl ::core::fmt::Debug for TaskExpiredEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3822,6 +4296,14 @@ impl ::buffa::Message for TaskEvent {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::task_event::Event::DependencyChanged(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -3934,6 +4416,14 @@ impl ::buffa::Message for TaskEvent {
                 __buffa::oneof::task_event::Event::Expired(x) => {
                     ::buffa::types::put_len_delimited_header(
                         13u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::task_event::Event::DependencyChanged(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        14u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -4208,6 +4698,28 @@ impl ::buffa::Message for TaskEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::task_event::Event::Expired(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::task_event::Event::DependencyChanged(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::task_event::Event::DependencyChanged(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -4553,6 +5065,30 @@ impl<'de> ::serde::Deserialize<'de> for TaskEvent {
                                 }
                                 __oneof_event = Some(
                                     __buffa::oneof::task_event::Event::Expired(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "dependencyChanged" | "dependency_changed" => {
+                            let v: ::core::option::Option<TaskDependencyChangedEvent> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            TaskDependencyChangedEvent,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::task_event::Event::DependencyChanged(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
