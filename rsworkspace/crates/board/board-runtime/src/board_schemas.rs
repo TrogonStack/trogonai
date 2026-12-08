@@ -22,7 +22,7 @@ use tokio::sync::OnceCell;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 
-use crate::legacy_journal::{Journal, JournalError, LegacyEvent, legacy_event};
+use crate::legacy_journal::{Journal, JournalError, LegacyEvent, LegacyRecord, legacy_event};
 
 mod constants;
 use constants::{
@@ -116,9 +116,9 @@ impl From<RegisteredBoardSchema> for DataSchema {
 }
 
 /// Registrations recorded before the decider runtime are JSON [`LegacyBoardSchema`] records.
-fn legacy(payload: &[u8]) -> Result<LegacyEvent, String> {
+fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
     legacy_event(
-        &LegacyBoardSchema::decode(payload)
+        &LegacyBoardSchema::decode(record.payload)
             .map_err(|error| error.to_string())?
             .into_event(),
     )

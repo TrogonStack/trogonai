@@ -30,8 +30,14 @@ pub(crate) struct LegacyEvent {
     pub(crate) content: Vec<u8>,
 }
 
+/// One stored legacy record: its payload and the `Nats-Msg-Id` it was published with.
+pub(crate) struct LegacyRecord<'a> {
+    pub(crate) payload: &'a [u8],
+    pub(crate) message_id: Option<&'a str>,
+}
+
 /// Turns one stored legacy JSON record into its current event.
-pub(crate) type LegacyDecoder = fn(&[u8]) -> Result<LegacyEvent, String>;
+pub(crate) type LegacyDecoder = fn(LegacyRecord<'_>) -> Result<LegacyEvent, String>;
 
 /// Encodes a current event so a [`LegacyDecoder`] can return it.
 pub(crate) fn legacy_event<E: EventEncode + EventType>(event: &E) -> Result<LegacyEvent, String> {
@@ -138,7 +144,14 @@ fn subject(stream_id: &str) -> Result<StreamSubject, JournalError> {
 
 /// Records written before the stream moved onto the decider runtime are JSON without a type header.
 fn legacy(decode: LegacyDecoder, message: StreamMessage, stream_id: &str) -> Result<StreamEvent, JournalError> {
-    let LegacyEvent { r#type, content } = decode(&message.payload).map_err(JournalError::Legacy)?;
+    let record = LegacyRecord {
+        payload: &message.payload,
+        message_id: message
+            .headers
+            .get(async_nats::header::NATS_MESSAGE_ID)
+            .map(async_nats::HeaderValue::as_str),
+    };
+    let LegacyEvent { r#type, content } = decode(record).map_err(JournalError::Legacy)?;
     let recorded_at = DateTime::<Utc>::from_timestamp(message.time.unix_timestamp(), message.time.nanosecond())
         .ok_or(JournalError::Timestamp)?;
     Ok(StreamEvent {

@@ -10,7 +10,7 @@ use serde_json::Value;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 
-use crate::legacy_journal::{Journal, JournalError, LegacyEvent, legacy_event};
+use crate::legacy_journal::{Journal, JournalError, LegacyEvent, LegacyRecord, legacy_event};
 
 mod constants;
 
@@ -63,9 +63,9 @@ impl<'a> Reference<'a> {
 }
 
 /// Versions registered before the decider runtime are JSON [`LegacySchemaVersion`] records.
-fn legacy(payload: &[u8]) -> Result<LegacyEvent, String> {
+fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
     legacy_event(
-        &LegacySchemaVersion::decode(payload)
+        &LegacySchemaVersion::decode(record.payload)
             .map_err(|error| error.to_string())?
             .into_event(),
     )

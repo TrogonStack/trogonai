@@ -21,6 +21,7 @@ pub mod task_completion;
 pub mod tenant_definitions;
 pub mod thread;
 pub mod watcher;
+pub mod watcher_dead_letter;
 
 mod assignments;
 pub use assignments::Assignments;

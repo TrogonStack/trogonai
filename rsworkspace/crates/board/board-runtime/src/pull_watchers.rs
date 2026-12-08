@@ -15,7 +15,7 @@ use trogon_decider_runtime::{
     ReplayChunkSize, Snapshots, StreamPosition, TokioSnapshotTaskScheduler,
 };
 
-use crate::legacy_journal::{Journal, JournalError, LegacyEvent, legacy_event};
+use crate::legacy_journal::{Journal, JournalError, LegacyEvent, LegacyRecord, legacy_event};
 use crate::snapshot::PAGE;
 use crate::{Store, board_id};
 
@@ -132,9 +132,9 @@ fn lease_tokens(count: usize) -> Result<Vec<String>, getrandom::Error> {
 }
 
 /// Journal entries written before the decider runtime are JSON [`LegacyEntry`] records.
-fn legacy(payload: &[u8]) -> Result<LegacyEvent, String> {
+fn legacy(record: LegacyRecord<'_>) -> Result<LegacyEvent, String> {
     legacy_event(
-        &LegacyEntry::decode(payload)
+        &LegacyEntry::decode(record.payload)
             .map_err(|error| error.to_string())?
             .into_event(),
     )
