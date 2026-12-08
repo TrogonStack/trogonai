@@ -10,7 +10,9 @@ use board_domain::{
     thread::{Content, ThreadAction, ThreadError},
 };
 use board_runtime::{Store, access::Caller};
+use buffa::Message as _;
 use std::collections::BTreeSet;
+use trogonai_proto::board::requests;
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
 const OTHER: &str = "brd-01jd0000000000000000000001";
@@ -117,7 +119,7 @@ async fn binds_requests_across_threads_and_recovers_server_assigned_ids() {
         .write_message(BOARD, &owner, "", key("task"), task.clone())
         .await
         .unwrap();
-    // Reject the append after the request slot is durable, then reconnect a fresh writer.
+    // Admit only the request binding, reject the thread append after it, then reconnect a fresh writer.
     let info = js
         .get_stream("BOARD_EVENTS")
         .await
@@ -127,7 +129,7 @@ async fn binds_requests_across_threads_and_recovers_server_assigned_ids() {
         .unwrap()
         .clone();
     let mut full = info.config.clone();
-    full.max_messages = info.state.messages.try_into().unwrap();
+    full.max_messages = (info.state.messages + 1).try_into().unwrap();
     full.discard = async_nats::jetstream::stream::DiscardPolicy::New;
     js.update_stream(&full).await.unwrap();
     assert!(
@@ -139,10 +141,16 @@ async fn binds_requests_across_threads_and_recovers_server_assigned_ids() {
     let slot = URL_SAFE_NO_PAD.encode(Sha256::digest(
         serde_json::to_vec(&(BOARD, owner.actor(), "interrupted")).unwrap(),
     ));
-    let requests = js.get_key_value("board-requests").await.unwrap();
-    let bytes = requests.get(slot).await.unwrap().unwrap();
-    let binding: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let reserved = binding["thread"].as_str().unwrap();
+    let bound = js
+        .get_stream("BOARD_EVENTS")
+        .await
+        .unwrap()
+        .get_last_raw_message_by_subject(&format!("trogonai.board.v1.events.tenant.requests.{slot}"))
+        .await
+        .unwrap();
+    // Each event payload is the oneof case message; its type travels in the headers.
+    let binding = requests::v1::RequestBound::decode_from_slice(&bound.payload).unwrap();
+    let reserved = binding.thread.as_str();
     assert!(store.thread_state(BOARD, reserved).await.unwrap().root().is_none());
     js.update_stream(&info.config).await.unwrap();
     drop(store);

@@ -2,6 +2,7 @@ use super::{Request, Store};
 use crate::{
     Family,
     access::{AccessError, Caller},
+    constants::LEGACY_FORMS_BUCKET,
     legacy_bucket,
 };
 use anyhow::{Context, Result, ensure};
@@ -24,7 +25,6 @@ use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
 use trogonai_proto::board::forms::v1;
 
 /// Retired KV bucket that held forms before the form stream. Read only for one-time backfill.
-const LEGACY_BUCKET: &str = "board-issue-forms";
 
 /// Legacy KV record shape, decoded only to import it into the form stream.
 #[derive(Deserialize)]
@@ -98,7 +98,7 @@ impl Store {
     }
 
     async fn legacy_form(&self, board: &str, id: &str) -> Result<Option<ImportIssueForm>> {
-        let Some(kv) = legacy_bucket::open(&self.js, LEGACY_BUCKET).await? else {
+        let Some(kv) = legacy_bucket::open(&self.js, LEGACY_FORMS_BUCKET).await? else {
             return Ok(None);
         };
         let Some(bytes) = kv.get(format!("head.{board}.{id}")).await? else {
@@ -186,7 +186,7 @@ impl Store {
                 ids.insert(id.to_owned());
             }
         }
-        if let Some(kv) = legacy_bucket::open(&self.js, LEGACY_BUCKET).await? {
+        if let Some(kv) = legacy_bucket::open(&self.js, LEGACY_FORMS_BUCKET).await? {
             let legacy = format!("head.{board}.");
             let mut keys = kv.keys().await?;
             while let Some(key) = keys.try_next().await? {

@@ -41,6 +41,7 @@ pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
 mod legacy_projection;
+mod keyed_streams;
 mod legacy_bucket;
 pub mod lookup;
 mod lookup_index;
@@ -223,9 +224,9 @@ pub struct Store {
     stream: jetstream::stream::Stream,
     snapshots: kv::Store,
     access_cache: kv::Store,
-    requests: kv::Store,
-    views: kv::Store,
-    subscriptions: kv::Store,
+    requests: keyed_streams::KeyedStreams,
+    views: keyed_streams::KeyedStreams,
+    subscriptions: keyed_streams::KeyedStreams,
     pub schemas: schema::Schemas,
     pub board_schemas: board_schemas::BoardSchemas,
 }
@@ -276,33 +277,24 @@ impl Store {
                 },
             )
             .await?,
-            requests: ensure_bucket(
-                &js,
-                kv::Config {
-                    bucket: "board-requests".into(),
-                    history: 1,
-                    ..Default::default()
-                },
-            )
-            .await?,
-            subscriptions: ensure_bucket(
-                &js,
-                kv::Config {
-                    bucket: "board-subscriptions".into(),
-                    history: 1,
-                    ..Default::default()
-                },
-            )
-            .await?,
-            views: ensure_bucket(
-                &js,
-                kv::Config {
-                    bucket: "board-issue-views".into(),
-                    history: 1,
-                    ..Default::default()
-                },
-            )
-            .await?,
+            requests: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::REQUESTS_SCOPE,
+            ),
+            subscriptions: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::SUBSCRIPTIONS_SCOPE,
+            ),
+            views: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::VIEWS_SCOPE,
+            ),
             handles: handles::Handles::new(js.clone(), stream.clone(), snapshots.clone()),
             schemas,
             board_schemas: board_schemas::BoardSchemas::new(js.clone()),

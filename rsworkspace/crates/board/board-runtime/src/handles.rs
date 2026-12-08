@@ -1,8 +1,8 @@
 //! Delegated credential handles. Each handle is a reservation aggregate on its own subject, so a
 //! handle binds to exactly one owner and every write is a single-subject command.
 
-use crate::legacy_bucket;
-use anyhow::{Result, anyhow, bail};
+use crate::{keyed_streams::KeyedStreams, legacy_bucket};
+use anyhow::{Result, anyhow};
 use async_nats::jetstream::{self, kv};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
@@ -12,14 +12,8 @@ use board_domain::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
-use trogon_decider::{Decider, Evolve};
-use trogon_decider_nats::{
-    JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
-    SubjectState, subject_current_position,
-};
-use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead,
-};
+use trogon_decider::Decider;
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::board::handles::v1;
 
 mod constants;
@@ -35,52 +29,6 @@ fn handle_key(token: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
 
-fn valid_key(key: &str) -> bool {
-    key.len() == 43
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
-
-#[derive(Clone)]
-struct HandleResolver {
-    scope: SubjectScope,
-}
-
-#[derive(Debug, thiserror::Error)]
-enum HandleResolveError {
-    #[error("invalid handle key")]
-    InvalidId,
-    #[error(transparent)]
-    Subject(#[from] async_nats::SubjectError),
-    #[error(transparent)]
-    Store(#[from] StreamStoreError),
-}
-
-impl StreamSubjectResolver<str> for HandleResolver {
-    type Error = HandleResolveError;
-
-    fn subject_scope(&self) -> Option<&SubjectScope> {
-        Some(&self.scope)
-    }
-
-    async fn resolve_subject_state(
-        &self,
-        stream: &jetstream::stream::Stream,
-        id: &str,
-    ) -> Result<SubjectState, Self::Error> {
-        if !valid_key(id) {
-            return Err(HandleResolveError::InvalidId);
-        }
-        let subject = StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?;
-        let current_position = subject_current_position(stream, &subject).await?;
-        Ok(SubjectState {
-            subject,
-            current_position,
-        })
-    }
-}
-
 /// Legacy stored record shape, decoded only to import it into the reservation stream.
 #[derive(Deserialize)]
 struct LegacyHandle {
@@ -90,23 +38,14 @@ struct LegacyHandle {
 
 #[derive(Clone)]
 pub struct Handles {
-    js: jetstream::Context,
-    stream: jetstream::stream::Stream,
-    snapshots: kv::Store,
+    streams: KeyedStreams,
 }
 
 impl Handles {
     pub(crate) fn new(js: jetstream::Context, stream: jetstream::stream::Stream, snapshots: kv::Store) -> Self {
-        Self { js, stream, snapshots }
-    }
-
-    fn decider_store(&self) -> Result<JetStreamStore<HandleResolver>, SubjectScopeError> {
-        Ok(
-            JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())
-                .with_subject_resolver(HandleResolver {
-                    scope: SubjectScope::new(SCOPE)?,
-                }),
-        )
+        Self {
+            streams: KeyedStreams::new(js, stream, snapshots, SCOPE),
+        }
     }
 
     /// Runs one command on a single handle subject. Domain rejections come back in the inner result.
@@ -114,7 +53,7 @@ impl Handles {
     where
         C: Decider<StreamId = str, State = HandleState, Event = v1::HandleEvent, DecideError = HandleError> + Sync,
     {
-        let store = self.decider_store()?;
+        let store = self.streams.store()?;
         let result = Box::pin(
             CommandExecution::new(&store, command)
                 .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
@@ -126,25 +65,6 @@ impl Handles {
             Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
-    }
-
-    /// Rebuilds one handle from its stream. The flag is true when the stream has no events yet.
-    async fn state(&self, key: &str) -> Result<(HandleState, bool)> {
-        let store = self.decider_store()?;
-        let page = store
-            .read_stream(ReadStreamRequest {
-                stream_id: key,
-                from: ReadFrom::Beginning,
-            })
-            .await?;
-        let mut state = HandleState::default();
-        for event in &page.events {
-            let EventDecodeOutcome::Decoded(decoded) = event.decode::<v1::HandleEvent>()? else {
-                bail!("unexpected event type in handle stream");
-            };
-            state = state.evolve(&decoded)?;
-        }
-        Ok((state, page.events.is_empty()))
     }
 
     /// Reserves `key` for `holder`. Reserving again for the same holder is a no-op; a handle held
@@ -171,12 +91,16 @@ impl Handles {
     }
 
     /// Imports a legacy stored handle once, when its reservation stream is still empty.
+    async fn state(&self, key: &str) -> Result<HandleState> {
+        self.streams.state::<HandleState, v1::HandleEvent>(key).await
+    }
+
     async fn backfill(&self, key: &str) -> Result<HandleState> {
-        let (state, empty) = self.state(key).await?;
-        if !empty {
+        let state = self.state(key).await?;
+        if state.initialized() {
             return Ok(state);
         }
-        let Some(kv) = legacy_bucket::open(&self.js, LEGACY_BUCKET).await? else {
+        let Some(kv) = legacy_bucket::open(self.streams.js(), LEGACY_BUCKET).await? else {
             return Ok(state);
         };
         let Some(bytes) = kv.get(key).await? else {
@@ -194,7 +118,9 @@ impl Handles {
         match self.run(&command).await? {
             Ok(state) => Ok(state),
             // A concurrent import or reservation already wrote the stream.
-            Err(HandleError::AlreadyHeld | HandleError::AlreadyReserved) => Ok(self.state(key).await?.0),
+            Err(HandleError::AlreadyHeld | HandleError::AlreadyReserved | HandleError::AlreadyImported) => {
+                self.state(key).await
+            }
             Err(error) => Err(error.into()),
         }
     }
