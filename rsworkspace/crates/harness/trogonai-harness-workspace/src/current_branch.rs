@@ -10,7 +10,7 @@ use crate::git::{GIT_METADATA_FILE_BYTES, HeadRef};
 mod constants;
 use constants::{LINK_METADATA, MAX_BRANCH_BYTES};
 
-enum GitDirResolution {
+pub(crate) enum GitDirResolution {
     Missing,
     Invalid,
     Found(PathBuf),
@@ -60,7 +60,7 @@ pub(crate) async fn resolve_git_dir(files: &dyn FileSystem, cwd: &Path) -> Optio
     }
 }
 
-async fn resolve_git_dir_at(files: &dyn FileSystem, candidate: &Path) -> GitDirResolution {
+pub(crate) async fn resolve_git_dir_at(files: &dyn FileSystem, candidate: &Path) -> GitDirResolution {
     let dot_git = candidate.join(".git");
     let metadata = match entry(files, &dot_git).await {
         Entry::Present(metadata) => metadata,

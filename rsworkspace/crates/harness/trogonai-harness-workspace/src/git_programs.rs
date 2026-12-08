@@ -13,10 +13,10 @@
 
 use std::path::{Path, PathBuf};
 
-use trogonai_harness_host::FileSystem;
+use trogonai_harness_host::{FileSystem, FsError};
 use trogonai_harness_text::TerminalSafe;
 
-use crate::current_branch::{read_small_text, resolve_git_dir};
+use crate::current_branch::{GitDirResolution, read_small_text, resolve_git_dir_at};
 use crate::git::GIT_METADATA_FILE_BYTES;
 
 mod constants;
@@ -30,9 +30,10 @@ use constants::{
 pub struct RepositoryGitPrograms {
     /// One setting or hook per line.
     pub entries: Vec<String>,
-    /// False when something was left out: a config file too large or not
-    /// text to read, or more entries than are listed. A reviewer shown only
-    /// part of what runs has not been shown what runs.
+    /// False when something was left out: a config file or hooks directory
+    /// that could not be read, an include this does not follow, a repository
+    /// that could not be found for certain, or more entries than are listed.
+    /// A reviewer shown only part of what runs has not been shown what runs.
     pub complete: bool,
 }
 
@@ -43,19 +44,32 @@ impl RepositoryGitPrograms {
     };
 }
 
+/// Where git would find its repository, starting from a directory.
+enum Discovery {
+    /// The git directory, whether a work tree's or a bare repository itself.
+    Found(PathBuf),
+    /// No repository encloses the directory.
+    None,
+    /// Something on the way could not be read, so git may find one there.
+    Unknown,
+}
+
 /// What the repository around `cwd` configures git to run, one line each.
 ///
 /// Empty when `cwd` is not in a repository, or when the repository configures
 /// nothing that runs. A config file that cannot be read whole is named rather
 /// than skipped, because an unread file is one the reviewer was not shown.
-/// A setting is listed whole: it is masked and cut later, with the rest of
-/// the evidence, and cutting it first could leave half a secret unmasked.
+/// A setting is listed whole and as written: it is masked, escaped and cut
+/// later, with the rest of the evidence. Escaping or cutting it first could
+/// hide a secret from the masking, or leave half of one unmasked.
 pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> RepositoryGitPrograms {
     if !cwd.is_absolute() {
         return RepositoryGitPrograms::NONE;
     }
-    let Some(git_dir) = resolve_git_dir(files, cwd).await else {
-        return RepositoryGitPrograms::NONE;
+    let git_dir = match discover(files, cwd).await {
+        Discovery::Found(git_dir) => git_dir,
+        Discovery::None => return RepositoryGitPrograms::NONE,
+        Discovery::Unknown => return RepositoryGitPrograms::NONE,
     };
     let common = common_dir(files, &git_dir).await;
     let mut found = Vec::new();
@@ -67,7 +81,8 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
     for config in configs {
         match files.metadata(&config).await {
             Ok(metadata) if metadata.is_file => {}
-            _ => continue,
+            Err(FsError::NotFound(_)) => continue,
+            Ok(_) | Err(_) => continue,
         }
         let Some(text) = read_small_text(files, &config, MAX_CONFIG_BYTES).await else {
             found.push(format!(
@@ -77,13 +92,31 @@ pub async fn repository_git_programs(files: &dyn FileSystem, cwd: &Path) -> Repo
             complete = false;
             continue;
         };
-        found.extend(program_settings(&text));
+        let settings = program_settings(&text);
+        found.extend(settings);
     }
     // The default hooks are listed even when a `core.hooksPath` is: that
     // setting may sit in a file git does not read, and the setting itself is
     // already listed, so listing both costs at most a few hooks that won't run.
-    found.extend(installed_hooks(files, &common.join("hooks")).await);
+    found.extend(installed_hooks(files, &common.join("hooks")).await.unwrap_or_default());
     bounded(found, complete)
+}
+
+/// Looks for the repository the way git does: at each directory up from
+/// `cwd`, a `.git` first, then the directory itself as a bare repository.
+async fn discover(files: &dyn FileSystem, cwd: &Path) -> Discovery {
+    let mut candidate = cwd.to_path_buf();
+    loop {
+        match resolve_git_dir_at(files, &candidate).await {
+            GitDirResolution::Found(git_dir) => return Discovery::Found(git_dir),
+            GitDirResolution::Invalid => return Discovery::Unknown,
+            GitDirResolution::Missing => {}
+        }
+        match candidate.parent() {
+            Some(parent) if parent != candidate => candidate = parent.to_path_buf(),
+            _ => return Discovery::None,
+        }
+    }
 }
 
 async fn common_dir(files: &dyn FileSystem, git_dir: &Path) -> PathBuf {
@@ -101,9 +134,12 @@ async fn common_dir(files: &dyn FileSystem, git_dir: &Path) -> PathBuf {
     }
 }
 
-async fn installed_hooks(files: &dyn FileSystem, hooks: &Path) -> Vec<String> {
-    let Ok(entries) = files.read_dir(hooks).await else {
-        return Vec::new();
+/// The hooks installed in `hooks`, or `None` when the directory is there but
+/// cannot be listed: git can still run a hook it knows the name of.
+async fn installed_hooks(files: &dyn FileSystem, hooks: &Path) -> Option<Vec<String>> {
+    let entries = match files.read_dir(hooks).await {
+        Ok(entries) => entries,
+        Err(_) => return Some(Vec::new()),
     };
     let mut names: Vec<String> = entries
         .iter()
@@ -111,7 +147,7 @@ async fn installed_hooks(files: &dyn FileSystem, hooks: &Path) -> Vec<String> {
         .filter(|name| !name.ends_with(SAMPLE_HOOK_SUFFIX))
         .collect();
     names.sort();
-    names.into_iter().map(|name| format!("hook {name}")).collect()
+    Some(names.into_iter().map(|name| format!("hook {name}")).collect())
 }
 
 fn bounded(mut entries: Vec<String>, mut complete: bool) -> RepositoryGitPrograms {
