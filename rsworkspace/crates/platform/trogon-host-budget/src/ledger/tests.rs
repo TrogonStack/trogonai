@@ -7,6 +7,7 @@ fn req(cpu: u32, mem_mb: u64) -> Request {
         mem_mb,
         key: None,
         cwd: "/w".into(),
+        target_dir: None,
         label: "t".into(),
         fit: false,
     }

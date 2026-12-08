@@ -136,3 +136,26 @@ fn asked_jobs_set_the_cpu() {
     );
     assert_eq!(sized("git log -j 9", dir.path()).cpu, 1, "light work stays light");
 }
+
+#[test]
+fn a_named_target_dir_is_reported_and_the_default_is_not() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("project");
+    std::fs::create_dir_all(project.join(".cargo")).unwrap();
+    std::fs::create_dir(project.join(".git")).unwrap();
+    assert_eq!(sized("cargo build", &project).target_dir, None, "default target/");
+    assert_eq!(sized("make", &project).target_dir, None, "not Cargo");
+    assert_eq!(
+        sized("cargo -C sub build --target-dir t", &project).target_dir,
+        Some(project.join("sub").join("t"))
+    );
+    std::fs::write(
+        project.join(".cargo/config.toml"),
+        "[build]\ntarget-dir = \"../shared-target\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        sized("cargo build", &project).target_dir,
+        Some(project.join("../shared-target"))
+    );
+}

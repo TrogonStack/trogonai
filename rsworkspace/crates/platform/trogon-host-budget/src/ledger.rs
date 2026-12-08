@@ -20,11 +20,30 @@ pub struct Request {
     /// Work key ("issue-123", "pr-2049-tests"). Two live holders of one key are refused.
     pub key: Option<String>,
     pub cwd: PathBuf,
+    /// The build's target dir when it is not the `target/` of the checkout in `cwd`.
+    /// `gc` keeps it like the checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_dir: Option<PathBuf>,
     pub label: String,
     /// The size is a default, not a demand: cut the CPU to what the lane that takes
     /// the request holds, and the memory to the host budget, instead of refusing it.
     #[serde(default)]
     pub fit: bool,
+}
+
+impl Request {
+    /// The directories whose owners this lease keeps from `gc`: where it runs and,
+    /// when its build writes elsewhere, the directory holding that target dir. Compared
+    /// by owner, as `gc` does for the target dirs it finds.
+    pub fn work_dirs(&self) -> Vec<PathBuf> {
+        std::iter::once(self.cwd.clone())
+            .chain(
+                self.target_dir
+                    .as_ref()
+                    .and_then(|t| Some(self.cwd.join(t).parent()?.to_owned())),
+            )
+            .collect()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -65,6 +65,7 @@ pub fn run(name: &str, socket: &Path, mask: libc::mode_t) -> anyhow::Result<i32>
         key: None,
         label: format!("{} {}", size.kind.name(), argv.join(" ")),
         cwd,
+        target_dir: size.target_dir,
         fit: true,
     };
     argv[0] = real.to_string_lossy().into_owned();

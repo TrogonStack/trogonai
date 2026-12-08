@@ -229,11 +229,10 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             argv,
         } => {
             let cwd = std::env::current_dir()?;
+            // Sized either way: an explicit size still needs the build's target dir.
+            let size = sizing::size(&argv, &cwd);
             let (cpu, mem_mb, fit, kind) = match (cpu, mem_mb) {
-                (None, None) => {
-                    let size = sizing::size(&argv, &cwd);
-                    (size.cpu, size.mem_mb, true, format!("{} ", size.kind.name()))
-                }
+                (None, None) => (size.cpu, size.mem_mb, true, format!("{} ", size.kind.name())),
                 (cpu, mem_mb) => (cpu.unwrap_or(1), mem_mb.unwrap_or(0), false, String::new()),
             };
             let req = ledger::Request {
@@ -243,6 +242,7 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
                 key,
                 label: label.unwrap_or_else(|| format!("{kind}{}", argv.join(" "))),
                 cwd,
+                target_dir: size.target_dir,
             };
             let code = client::run(&cli.socket, req, &argv, mask).await?;
             std::process::exit(code);
@@ -267,7 +267,11 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
                 Vec::new()
             } else {
                 let s = client::status(&cli.socket).await?;
-                s.leases.into_iter().chain(s.queued).map(|l| l.request.cwd).collect()
+                s.leases
+                    .into_iter()
+                    .chain(s.queued)
+                    .flat_map(|l| l.request.work_dirs())
+                    .collect()
             };
             let targets: Vec<_> = root
                 .iter()
