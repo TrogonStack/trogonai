@@ -12,6 +12,9 @@ use crate::{
     thread_revision::is_revision_conflict,
 };
 
+#[cfg(test)]
+mod append_fault_test_hook;
+
 impl Store {
     pub(crate) async fn append_connector_import(
         &self,
@@ -77,6 +80,10 @@ impl Store {
             if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
                 self.reserve_message_id(board, &command.thread_id, id).await?;
             }
+            #[cfg(test)]
+            if append_fault_test_hook::take(&command.thread_id) {
+                anyhow::bail!("injected failure between reservation and append");
+            }
             match Box::pin(self.commit_thread(board, command, &seen)).await {
                 Err(error) if is_revision_conflict(&error) => {}
                 result => return result,
@@ -85,3 +92,6 @@ impl Store {
         Err(ThreadError::RevisionConflict.into())
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests;
