@@ -26,6 +26,36 @@ mod tests;
 pub use constants::DIRECT_ATTACHMENT_LIMIT;
 use constants::{IMPORT_ROUNDS, TICKET_LIFETIME};
 
+/// A payload request the upload ticket admitted. The ticket's expiry is judged once, when the
+/// request is admitted, so bytes that were still streaming when the ticket expired land.
+pub struct UploadAdmission {
+    board: String,
+    id: String,
+    key: String,
+    content_type: String,
+    limit: usize,
+}
+
+impl std::fmt::Debug for UploadAdmission {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The upload key is a bearer capability, so it never reaches a log.
+        formatter
+            .debug_struct("UploadAdmission")
+            .field("board", &self.board)
+            .field("id", &self.id)
+            .field("content_type", &self.content_type)
+            .field("limit", &self.limit)
+            .finish_non_exhaustive()
+    }
+}
+
+impl UploadAdmission {
+    /// The most bytes the admitted payload may carry.
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+}
+
 pub struct DirectUpload {
     pub id: String,
     pub content_type: String,
@@ -213,7 +243,6 @@ impl Store {
         };
         let proof: [u8; 32] = Sha256::digest(key.as_bytes()).into();
         ensure!(bool::from(ticket.proof.ct_eq(&proof)), DirectUploadError::Missing);
-        ensure!(now()? < ticket.expires_at, DirectUploadError::Missing);
         ensure!(*stage == UploadStage::Pending, DirectUploadError::AlreadyUploaded);
         ensure!(
             content_type == ticket.attachment.content_type,
@@ -222,23 +251,39 @@ impl Store {
         Ok(ticket.clone())
     }
 
-    pub async fn attachment_upload_limit(&self, board: &str, id: &str, key: &str, content_type: &str) -> Result<usize> {
-        self.pending_upload(board, id, key, content_type)
-            .await?
-            .attachment
-            .size
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("attachment size is outside the supported range"))
-    }
-
-    pub async fn upload_attachment_payload(
+    /// Admits a payload request for a pending upload whose ticket has not expired.
+    pub async fn admit_attachment_upload(
         &self,
         board: &str,
         id: &str,
         key: &str,
         content_type: &str,
-        file: &mut File,
-    ) -> Result<()> {
+    ) -> Result<UploadAdmission> {
+        let ticket = self.pending_upload(board, id, key, content_type).await?;
+        ensure!(now()? < ticket.expires_at, DirectUploadError::Missing);
+        Ok(UploadAdmission {
+            board: board.to_owned(),
+            id: id.to_owned(),
+            key: key.to_owned(),
+            content_type: content_type.to_owned(),
+            limit: ticket
+                .attachment
+                .size
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("attachment size is outside the supported range"))?,
+        })
+    }
+
+    /// Stores the payload of an admitted request and selects it for the upload.
+    pub async fn upload_attachment_payload(&self, admission: &UploadAdmission, file: &mut File) -> Result<()> {
+        let UploadAdmission {
+            board,
+            id,
+            key,
+            content_type,
+            ..
+        } = admission;
+        let (board, id) = (board.as_str(), id.as_str());
         let ticket = self.pending_upload(board, id, key, content_type).await?;
         let size = file.metadata().await?.len();
         ensure!(size <= ticket.attachment.size, AttachmentError::TooLarge);

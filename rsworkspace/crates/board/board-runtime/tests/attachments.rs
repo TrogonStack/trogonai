@@ -204,14 +204,15 @@ async fn publish_and_expire() -> anyhow::Result<()> {
     let started = store.start_attachment_upload(BOARD, &owner, None, None, 4).await?;
     assert_eq!(
         store
-            .attachment_upload_limit(BOARD, &started.id, &started.key, &started.content_type)
-            .await?,
+            .admit_attachment_upload(BOARD, &started.id, &started.key, &started.content_type)
+            .await?
+            .limit(),
         4
     );
     let expired = legacy_ticket(&server.jetstream().await, &owner, 0).await?;
     assert!(matches!(
         store
-            .attachment_upload_limit(BOARD, &expired.id, &expired.key, &expired.content_type)
+            .admit_attachment_upload(BOARD, &expired.id, &expired.key, &expired.content_type)
             .await
             .unwrap_err()
             .downcast_ref(),
@@ -225,7 +226,12 @@ async fn publish_and_expire() -> anyhow::Result<()> {
     file.write_all(b"test").await?;
     file.flush().await?;
     store
-        .upload_attachment_payload(BOARD, &pending.id, &pending.key, &pending.content_type, &mut file)
+        .upload_attachment_payload(
+            &store
+                .admit_attachment_upload(BOARD, &pending.id, &pending.key, &pending.content_type)
+                .await?,
+            &mut file,
+        )
         .await?;
 
     let server = server.restart().await;
@@ -348,15 +354,17 @@ async fn race_payloads() -> anyhow::Result<()> {
         let (left, right) = tokio::join!(
             tokio::spawn(async move {
                 let (id, key, content_type) = left_upload;
-                left_store
-                    .upload_attachment_payload(BOARD, &id, &key, &content_type, &mut left)
-                    .await
+                let admission = left_store
+                    .admit_attachment_upload(BOARD, &id, &key, &content_type)
+                    .await?;
+                left_store.upload_attachment_payload(&admission, &mut left).await
             }),
             tokio::spawn(async move {
                 let (id, key, content_type) = right_upload;
-                right_store
-                    .upload_attachment_payload(BOARD, &id, &key, &content_type, &mut right)
-                    .await
+                let admission = right_store
+                    .admit_attachment_upload(BOARD, &id, &key, &content_type)
+                    .await?;
+                right_store.upload_attachment_payload(&admission, &mut right).await
             }),
         );
         let outcomes = [left?, right?];
@@ -403,10 +411,9 @@ async fn race_finishes() -> anyhow::Result<()> {
             .await?;
         store
             .upload_attachment_payload(
-                BOARD,
-                &upload.id,
-                &upload.key,
-                &upload.content_type,
+                &store
+                    .admit_attachment_upload(BOARD, &upload.id, &upload.key, &upload.content_type)
+                    .await?,
                 &mut payload(b"done").await?,
             )
             .await?;
@@ -426,6 +433,49 @@ async fn race_finishes() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_payload_admitted_before_its_ticket_expired_lands() -> anyhow::Result<()> {
+    within_deadline(land_after_expiry()).await
+}
+
+async fn land_after_expiry() -> anyhow::Result<()> {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let owner = person("owner");
+    store
+        .mutate_board(BOARD, &owner, BoardAction::Create { name: "Files".into() })
+        .await?;
+    let expires_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs()
+        + 2;
+    let legacy = legacy_ticket(&js, &owner, expires_at).await?;
+    let admission = store
+        .admit_attachment_upload(BOARD, LEGACY_ID, &legacy.key, "text/plain")
+        .await?;
+    // The body was still streaming when the ticket expired.
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    // A request that arrives now is refused, while the admitted one still lands.
+    assert!(matches!(
+        store
+            .admit_attachment_upload(BOARD, LEGACY_ID, &legacy.key, "text/plain")
+            .await
+            .unwrap_err()
+            .downcast_ref(),
+        Some(DirectUploadError::Missing),
+    ));
+    store
+        .upload_attachment_payload(&admission, &mut payload(b"late").await?)
+        .await?;
+    let finished = store.finish_attachment_upload(BOARD, &owner, LEGACY_ID).await?;
+    assert_eq!(
+        store.download_attachment(BOARD, &owner, LEGACY_ID).await?,
+        (finished, b"late".to_vec())
+    );
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_legacy_ticket_is_imported_once_and_keeps_working() -> anyhow::Result<()> {
     within_deadline(import_legacy_ticket()).await
@@ -442,7 +492,12 @@ async fn import_legacy_ticket() -> anyhow::Result<()> {
     let legacy = legacy_ticket(&js, &owner, u64::MAX).await?;
     let reads = (0..4).map(|_| {
         let (store, id, key) = (store.clone(), legacy.id.clone(), legacy.key.clone());
-        tokio::spawn(async move { store.attachment_upload_limit(BOARD, &id, &key, "text/plain").await })
+        tokio::spawn(async move {
+            store
+                .admit_attachment_upload(BOARD, &id, &key, "text/plain")
+                .await
+                .map(|admission| admission.limit())
+        })
     });
     for read in futures_util::future::join_all(reads).await {
         assert_eq!(read??, 4);
@@ -450,10 +505,9 @@ async fn import_legacy_ticket() -> anyhow::Result<()> {
     assert_eq!(upload_events(&js, LEGACY_ID).await?, 1);
     store
         .upload_attachment_payload(
-            BOARD,
-            LEGACY_ID,
-            &legacy.key,
-            "text/plain",
+            &store
+                .admit_attachment_upload(BOARD, LEGACY_ID, &legacy.key, "text/plain")
+                .await?,
             &mut payload(b"old!").await?,
         )
         .await?;
