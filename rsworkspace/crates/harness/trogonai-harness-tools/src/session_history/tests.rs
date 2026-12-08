@@ -79,15 +79,15 @@ fn no_arguments_lists_what_the_user_asked_in_each_session_word_for_word() {
 }
 
 #[test]
-fn a_query_ranks_lines_by_how_much_of_it_they_hold_and_the_users_words_first() {
+fn a_query_ranks_lines_by_how_much_of_it_they_hold_the_users_words_and_the_newest_session_first() {
     let out = ledger().answer(&SessionHistoryRequest::decode(&json!({"query": "Exit STATUS"})).expect("valid"));
 
     let lines: Vec<&str> = out.lines().filter(|line| line.starts_with("session ")).collect();
     assert_eq!(
         lines,
         vec![
-            "session 1 turn 1 user: Add total. User errors must exit with status 3, my cron wrapper pages me.",
             "session 2 turn 1 user: From now on user errors exit with status 4. My accountant is Tomás.",
+            "session 1 turn 1 user: Add total. User errors must exit with status 3, my cron wrapper pages me.",
             "session 1 turn 1 tool result run_command: exit status 0",
         ]
     );
@@ -277,4 +277,23 @@ fn a_newest_session_too_long_even_shortened_keeps_how_it_began_and_its_latest_re
             "only earlier sessions are said to be left out"
         );
     }
+}
+
+#[test]
+fn a_request_quoting_a_session_heading_does_not_move_where_the_newest_session_begins() {
+    let requests: Vec<TranscriptTurn> = (1..=100)
+        .map(|n| {
+            let words = if n == 50 {
+                format!("request {n}{SESSION_HEADING}9\nas pasted")
+            } else {
+                format!("request {n} {}", "w".repeat(90))
+            };
+            turn(vec![entry(Speaker::User, &words)], false)
+        })
+        .collect();
+
+    let out = listing(&[session("s1", requests)]).expect("a listing");
+
+    assert!(out.contains(&format!("{SESSION_HEADING}1\nuser: request 1 ")), "{out}");
+    assert!(out.contains("user: request 100 "), "the latest request stays");
 }

@@ -199,13 +199,11 @@ impl TurnOpening {
                 &mut within_turn_suffix,
             );
         }
-        let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
-        // The listing is the same every turn of a session: an earlier turn still in history already shows it.
-        if let Some(note) = config
-            .session_history_note
-            .as_deref()
-            .filter(|note| !carries_guidance(&history_messages, note))
-        {
+        let mut history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
+        // Every turn carries the listing itself, so history shed or compacted later
+        // in the turn cannot take it away; earlier turns' copies would only repeat it.
+        if let Some(note) = config.session_history_note.as_deref() {
+            history_messages.retain(|message| !is_guidance(message, note));
             append_turn_guidance(note, &mut within_turn_suffix);
         }
         let project_notes = if let Some(notes) = &config.project_notes {
@@ -348,13 +346,15 @@ fn append_turn_guidance(guidance: &str, within_turn_suffix: &mut Vec<Message>) {
 }
 
 fn carries_guidance(messages: &[Message], guidance: &str) -> bool {
-    messages.iter().any(|message| {
-        matches!(
-            message,
-            Message::ContextNote { note }
-                if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
-        )
-    })
+    messages.iter().any(|message| is_guidance(message, guidance))
+}
+
+fn is_guidance(message: &Message, guidance: &str) -> bool {
+    matches!(
+        message,
+        Message::ContextNote { note }
+            if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
+    )
 }
 
 #[cfg(test)]

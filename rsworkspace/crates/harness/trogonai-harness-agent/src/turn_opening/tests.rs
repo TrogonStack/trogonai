@@ -213,7 +213,7 @@ fn a_turn_that_names_its_skill_is_not_reminded_of_others() {
 }
 
 #[test]
-fn the_session_history_listing_is_sent_once_while_an_earlier_turn_still_shows_it() {
+fn every_turn_carries_the_session_history_listing_once_however_many_earlier_turns_showed_it() {
     let mut config = a_config();
     config.session_history_note = Some("2 earlier sessions in this project".to_owned());
     let first = open(&Catalog::new(), &Surface("the machine"), &config, &a_job()).expect("a turn nobody stopped");
@@ -232,9 +232,9 @@ fn the_session_history_listing_is_sent_once_while_an_earlier_turn_still_shows_it
     later.history = vec![answered.into()];
     let second = open(&Catalog::new(), &Surface("the machine"), &config, &later).expect("a turn nobody stopped");
 
-    assert!(guidance_notes(&second).is_empty(), "the earlier turn already shows it");
-    assert!(carries_guidance(
-        &second.history_messages,
-        "2 earlier sessions in this project"
-    ));
+    assert_eq!(guidance_notes(&second), ["2 earlier sessions in this project"]);
+    assert!(
+        !carries_guidance(&second.history_messages, "2 earlier sessions in this project"),
+        "the earlier turn's copy would only repeat it"
+    );
 }
