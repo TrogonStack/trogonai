@@ -245,3 +245,36 @@ fn a_listing_that_cannot_fit_even_shortened_cuts_the_oldest_sessions() {
     assert!(out.contains(EARLIER_CUT));
     assert!(out.ends_with("read a whole session with `session`.\n"));
 }
+
+#[test]
+fn a_newest_session_too_long_even_shortened_keeps_how_it_began_and_its_latest_requests() {
+    let requests: Vec<TranscriptTurn> = (1..=100)
+        .map(|n| {
+            turn(
+                vec![entry(Speaker::User, &format!("request {n} {}", "w".repeat(90)))],
+                false,
+            )
+        })
+        .collect();
+    let older = session("s0", vec![turn(vec![entry(Speaker::User, "an older rule")], false)]);
+
+    for transcripts in [
+        vec![session("s1", requests.clone())],
+        vec![older, session("s1", requests)],
+    ] {
+        let out = listing(&transcripts).expect("a listing");
+
+        assert!(out.len() <= OUTPUT_BYTES, "{}", out.len());
+        let newest = transcripts.len();
+        assert!(
+            out.contains(&format!("{SESSION_HEADING}{newest}\nuser: request 1 ")),
+            "{out}"
+        );
+        assert!(out.contains("user: request 100 "), "the latest request stays");
+        assert_eq!(
+            out.contains(EARLIER_CUT),
+            newest > 1,
+            "only earlier sessions are said to be left out"
+        );
+    }
+}

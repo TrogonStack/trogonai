@@ -199,7 +199,13 @@ impl TurnOpening {
                 &mut within_turn_suffix,
             );
         }
-        if let Some(note) = &config.session_history_note {
+        let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
+        // The listing is the same every turn of a session: an earlier turn still in history already shows it.
+        if let Some(note) = config
+            .session_history_note
+            .as_deref()
+            .filter(|note| !carries_guidance(&history_messages, note))
+        {
             append_turn_guidance(note, &mut within_turn_suffix);
         }
         let project_notes = if let Some(notes) = &config.project_notes {
@@ -209,8 +215,6 @@ impl TurnOpening {
         } else {
             None
         };
-
-        let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
 
         let recovered_skill_text = job.recovery.as_ref().and_then(|recovery| {
             recovery
@@ -332,14 +336,7 @@ fn append_turn_guidance(guidance: &str, within_turn_suffix: &mut Vec<Message>) {
     if guidance.is_empty() {
         return;
     }
-    let present = within_turn_suffix.iter().any(|message| {
-        matches!(
-            message,
-            Message::ContextNote { note }
-                if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
-        )
-    });
-    if !present {
+    if !carries_guidance(within_turn_suffix, guidance) {
         within_turn_suffix.push(Message::ContextNote {
             note: ContextNote {
                 kind: ContextNoteKind::RuntimeGuidance,
@@ -348,6 +345,16 @@ fn append_turn_guidance(guidance: &str, within_turn_suffix: &mut Vec<Message>) {
             },
         });
     }
+}
+
+fn carries_guidance(messages: &[Message], guidance: &str) -> bool {
+    messages.iter().any(|message| {
+        matches!(
+            message,
+            Message::ContextNote { note }
+                if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
+        )
+    })
 }
 
 #[cfg(test)]

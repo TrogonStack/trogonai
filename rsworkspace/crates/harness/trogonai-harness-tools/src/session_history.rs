@@ -20,8 +20,8 @@ use trogonai_harness_types::ToolActivityKind;
 mod constants;
 use constants::{
     CUT_OFF, DATA_NOT_INSTRUCTIONS, DESCRIPTION, EARLIER_CUT, FAIR_MIN_BYTES, LINE_SHOWN_BYTES, MAX_MATCHES,
-    MAX_QUERY_TERMS, NO_EARLIER_SESSIONS, OUTPUT_BYTES, RESULT_SHOWN_BYTES, SHORTENED, TOOL, USER_WORDS_SHOWN_BYTES,
-    WRITE_CANNOT_FAIL,
+    MAX_QUERY_TERMS, NO_EARLIER_SESSIONS, OUTPUT_BYTES, RESULT_SHOWN_BYTES, SESSION_HEADING, SHORTENED, TOOL,
+    USER_WORDS_SHOWN_BYTES, WRITE_CANNOT_FAIL,
 };
 
 /// What one call asks for.
@@ -33,7 +33,7 @@ pub enum SessionHistoryRequest {
     Search(Vec<String>),
     /// One whole session, from a byte offset of its rendering.
     Read {
-        /// Which session, counting the oldest as one.
+        /// Which session, numbered as in the listing: least recently used first.
         session: usize,
         /// Where in its rendering to start.
         offset: usize,
@@ -97,7 +97,8 @@ impl SessionHistoryTool {
                         ),
                         (
                             "session",
-                            Property::integer("Read this whole session instead, counting the oldest as 1.").minimum(1),
+                            Property::integer("Read this whole session instead, by its number in the listing.")
+                                .minimum(1),
                         ),
                         (
                             "offset",
@@ -247,18 +248,32 @@ pub fn listing(transcripts: &[ProjectTranscript]) -> Option<String> {
     Some(format!("{header}{body}{footer}"))
 }
 
-/// The end of `body` that fits in `room`, starting at a session.
+/// The end of `body` that fits in `room`, starting at a session. When even the
+/// newest session alone does not fit, it is kept at both ends: how it began and
+/// its latest requests.
 fn newest_that_fit(body: &str, room: usize) -> String {
     let room = room.saturating_sub(EARLIER_CUT.len());
     let from = backward_boundary(body, body.len().saturating_sub(room));
-    let start = body[from..].find("\n## Session ").map_or(body.len(), |at| from + at);
-    format!("{EARLIER_CUT}{}", &body[start..])
+    let (start, kept) = match body[from..].find(SESSION_HEADING) {
+        Some(at) => (from + at, body[from + at..].to_owned()),
+        None => {
+            let newest = body.rfind(SESSION_HEADING).unwrap_or(0);
+            (
+                newest,
+                clip_head_tail(&body[newest..], room, |_| SHORTENED.to_owned())
+                    .text
+                    .into_owned(),
+            )
+        }
+    };
+    let cut = if start > 0 { EARLIER_CUT } else { "" };
+    format!("{cut}{kept}")
 }
 
 /// One session's part of the listing: the user's words, each long one kept at
 /// both ends, since what a request ends with matters as much as how it starts.
 fn session_block(number: usize, transcript: &ProjectTranscript, cap: usize) -> String {
-    let mut block = format!("\n## Session {number}\n");
+    let mut block = format!("{SESSION_HEADING}{number}\n");
     for turn in &transcript.turns {
         for words in turn.user_words() {
             let clipped = clip_head_tail(words, cap, |_| SHORTENED.to_owned());

@@ -42,3 +42,6 @@ pub(super) const EARLIER_CUT: &str = "\n[The oldest sessions are left out for le
 
 /// Marks where a listing shortened a long request.
 pub(super) const SHORTENED: &str = " [...] ";
+
+/// How each session's part of the listing begins, before its number.
+pub(super) const SESSION_HEADING: &str = "\n## Session ";
