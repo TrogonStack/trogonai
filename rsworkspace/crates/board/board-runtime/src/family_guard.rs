@@ -6,7 +6,9 @@ use trogon_decider_runtime::{
 use crate::aggregate::{Aggregate, ReadError};
 use crate::relationship_graph::{FeedError, publish_guarded};
 
-pub(crate) const ISSUE_LEDGERS: &str = "trogonai.board.v1.events.*.issue.issues";
+pub(crate) use constants::ISSUE_LEDGERS;
+
+mod constants;
 
 /// One board's issue ledger whose appends are guarded by every board's issue ledger.
 ///
