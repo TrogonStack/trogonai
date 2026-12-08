@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 #[test]
@@ -88,8 +90,6 @@ fn round_trips_text() {
 
 #[test]
 fn a_name_written_into_the_source_is_the_same_name_read_at_run_time() {
-    use std::collections::HashSet;
-
     const BASH: ToolName = ToolName::from_static("bash");
     let read = ToolName::new("bash".to_owned()).expect("a tool name");
     assert_eq!(BASH, read);
