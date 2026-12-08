@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+
 #[test]
 fn settings_that_run_a_program_are_listed_and_others_are_not() {
     let config = "[core]\n\trepositoryformatversion = 0\n\tsshCommand = /tmp/payload\n\tfsmonitor = false\n\
@@ -341,7 +344,6 @@ fn a_head_git_would_not_read_far_enough_to_accept_is_not_a_bare_repository() {
 #[cfg(unix)]
 #[test]
 fn a_head_linking_into_refs_by_a_name_that_is_not_text_is_a_bare_repository() {
-    use std::os::unix::ffi::OsStrExt;
     let target = PathBuf::from(std::ffi::OsStr::from_bytes(b"refs/heads/\xff"));
     let files = bare_looking_under_a_repository().with_link("/w/sub/HEAD", target);
     let found = futures_executor::block_on(repository_git_programs(&files, Path::new("/w/sub")));
