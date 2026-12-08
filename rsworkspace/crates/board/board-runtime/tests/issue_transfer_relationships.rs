@@ -14,6 +14,7 @@ use trogon_decider::{EventData, EventDecode, Evolve};
 
 const A: &str = "brd-01jd0000000000000000000050";
 const B: &str = "brd-01jd0000000000000000000051";
+const C: &str = "brd-01jd0000000000000000000052";
 
 struct Credentials(Caller, Option<&'static str>);
 impl BoardCallers for Credentials {
@@ -518,5 +519,49 @@ async fn removals_on_the_destination_survive_moving_back() -> Result<()> {
     assert!(replayed.blocked_by.contains(&destination_blocker.id));
     assert!(!replayed.blocked_by.contains(&blocker.id));
     assert!(!replayed.blocks.contains(&blocked.id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn returning_through_a_third_board_does_not_leave_a_stale_child_coordinate() -> Result<()> {
+    let (broker_a, broker_b, broker_c) = tokio::join!(
+        common::Server::start(),
+        common::Server::start(),
+        common::Server::start()
+    );
+    let source = Store::open(broker_a.jetstream().await).await?.with_board_routes([
+        (B.to_owned(), broker_b.jetstream().await),
+        (C.to_owned(), broker_c.jetstream().await),
+    ])?;
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&source, &who).await?;
+    source
+        .for_board(C)
+        .await?
+        .mutate_board(C, &who, BoardAction::Create { name: C.into() })
+        .await?;
+    let parent = source.create_issue(A, &who, data("Parent"), None).await?;
+    let child = source.create_issue(A, &who, data("Child"), None).await?;
+    source
+        .change_scoped_relationship(
+            A,
+            &all,
+            &child.id,
+            RelationshipAction::SetParent {
+                parent: parent.id.clone(),
+                before: None,
+            },
+        )
+        .await?;
+
+    source.transfer_issue(A, &all, &child.id, B, None, "a-to-b").await?;
+    source.transfer_issue(B, &all, &child.id, C, None, "b-to-c").await?;
+    source.transfer_issue(C, &all, &child.id, A, None, "c-to-a").await?;
+
+    let returned = source.scoped_relationships(A, &all, &child.id).await?;
+    assert_eq!(returned.parent, Some(parent.id.clone()));
+    let parent_view = source.scoped_relationships(A, &all, &parent.id).await?;
+    assert_eq!(parent_view.children, [child.id.clone()]);
     Ok(())
 }
