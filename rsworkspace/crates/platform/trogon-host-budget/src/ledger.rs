@@ -21,8 +21,8 @@ pub struct Request {
     pub key: Option<String>,
     pub cwd: PathBuf,
     pub label: String,
-    /// The CPU is a default, not a demand: cut it to what the lane that takes the
-    /// request holds instead of refusing it.
+    /// The size is a default, not a demand: cut the CPU to what the lane that takes
+    /// the request holds, and the memory to the host budget, instead of refusing it.
     #[serde(default)]
     pub fit: bool,
 }
@@ -136,6 +136,9 @@ impl Ledger {
                 break;
             }
             req.cpu = lane.size;
+        }
+        if req.fit {
+            req.mem_mb = req.mem_mb.min(self.mem_total_mb);
         }
         let lane = &self.lanes[self.lane_of(&req)];
         if lane.cost(req.cpu) > lane.size {
@@ -401,9 +404,19 @@ mod tests {
         ];
         let mut l = Ledger::new(lanes, 1000, 0).unwrap();
         assert!(matches!(l.submit(req(8, 0)), Admit::Refused(_)), "a demand is refused");
-        let fit = Request { fit: true, ..req(8, 0) };
+        assert!(
+            matches!(l.submit(req(1, 3000)), Admit::Refused(_)),
+            "so is too much memory"
+        );
+        let fit = Request {
+            fit: true,
+            ..req(8, 3000)
+        };
         assert!(admit(&mut l, fit, ANY));
-        assert_eq!(l.leases().map(|(_, r)| r.cpu).collect::<Vec<_>>(), [4]);
+        assert_eq!(
+            l.leases().map(|(_, r)| (r.cpu, r.mem_mb)).collect::<Vec<_>>(),
+            [(4, 1000)]
+        );
     }
 
     #[test]

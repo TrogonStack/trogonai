@@ -77,9 +77,10 @@ enum Cmd {
     },
     /// Wait for budget, then run a command with it.
     ///
-    /// Without --cpu or --mem-mb the command's kind picks them: a build or test with
-    /// no Cargo target dir yet asks for 8 CPUs and 3000 MB, one over an existing
-    /// target dir 2 CPUs and 1000 MB, anything else 1 CPU and 500 MB.
+    /// With neither --cpu nor --mem-mb the command's kind picks both: a build or test
+    /// with no Cargo target dir yet asks for 8 CPUs and 3000 MB, one over an existing
+    /// target dir 2 CPUs and 1000 MB, anything else 1 CPU and 500 MB. Given one of
+    /// them, the other is 1 CPU or 0 MB.
     Run {
         #[arg(long)]
         cpu: Option<u32>,
@@ -124,6 +125,14 @@ fn gb(v: f64) -> u64 {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Read and restore the mask before starting any runtime threads.
+    let mask = unsafe { libc::umask(0o077) };
+    unsafe { libc::umask(mask) };
+    // Before the internal flags: a shimmed tool's own arguments are not ours.
+    if let Some(name) = shim::invoked_as() {
+        let socket = std::env::var_os("HOSTBUDGET_SOCKET").map_or_else(default_socket, PathBuf::from);
+        std::process::exit(shim::run(&name, &socket, mask)?);
+    }
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         #[cfg(target_os = "linux")]
@@ -134,13 +143,6 @@ fn main() -> anyhow::Result<()> {
             ));
         }
         _ => {}
-    }
-    // Read and restore the mask before starting any runtime threads.
-    let mask = unsafe { libc::umask(0o077) };
-    unsafe { libc::umask(mask) };
-    if let Some(name) = shim::invoked_as() {
-        let socket = std::env::var_os("HOSTBUDGET_SOCKET").map_or_else(default_socket, PathBuf::from);
-        std::process::exit(shim::run(&name, &socket, mask)?);
     }
     cli(mask)
 }
@@ -191,15 +193,20 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             argv,
         } => {
             let cwd = std::env::current_dir()?;
-            let size = sizing::size(&argv, &cwd, host::cpu_count());
-            let label = label.unwrap_or_else(|| format!("{} {}", size.kind.name(), argv.join(" ")));
+            let (cpu, mem_mb, fit, kind) = match (cpu, mem_mb) {
+                (None, None) => {
+                    let size = sizing::size(&argv, &cwd);
+                    (size.cpu, size.mem_mb, true, format!("{} ", size.kind.name()))
+                }
+                (cpu, mem_mb) => (cpu.unwrap_or(1), mem_mb.unwrap_or(0), false, String::new()),
+            };
             let req = ledger::Request {
-                cpu: cpu.unwrap_or(size.cpu),
-                mem_mb: mem_mb.unwrap_or(size.mem_mb),
-                fit: cpu.is_none(),
+                cpu,
+                mem_mb,
+                fit,
                 key,
+                label: label.unwrap_or_else(|| format!("{kind}{}", argv.join(" "))),
                 cwd,
-                label,
             };
             let code = client::run(&cli.socket, req, &argv, mask).await?;
             std::process::exit(code);

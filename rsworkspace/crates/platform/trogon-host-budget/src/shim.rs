@@ -7,11 +7,12 @@
 //! command runs unmanaged rather than failing the session.
 
 use std::ffi::OsString;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{client, host, ledger, sizing};
+use crate::{client, ledger, sizing};
 
 /// The program this binary was invoked as, when it is one it stands in for.
 pub fn invoked_as() -> Option<String> {
@@ -20,13 +21,16 @@ pub fn invoked_as() -> Option<String> {
     sizing::PROGRAMS.contains(&name).then(|| name.to_owned())
 }
 
-/// The real `name` on `PATH`, skipping this binary.
+/// The real `name` on `PATH`: the first executable file that is not this binary.
 fn real_program(name: &str) -> anyhow::Result<PathBuf> {
-    let me = std::env::current_exe()?.canonicalize()?;
+    let me = std::env::current_exe()?.metadata()?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .map(|dir| dir.join(name))
-        .find(|p| p.is_file() && p.canonicalize().is_ok_and(|c| c != me))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0 && (m.dev(), m.ino()) != (me.dev(), me.ino()))
+        })
         .ok_or_else(|| anyhow::anyhow!("host-budget: no {name} on PATH besides this shim"))
 }
 
@@ -43,15 +47,16 @@ pub fn run(name: &str, socket: &Path, mask: libc::mode_t) -> anyhow::Result<i32>
     let Some(mut argv) = build else {
         return exec_real();
     };
-    if std::os::unix::net::UnixStream::connect(socket).is_err() {
-        eprintln!(
-            "host-budget: no daemon on {}; running {name} unmanaged",
-            socket.display()
-        );
-        return exec_real();
-    }
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let daemon = match runtime.block_on(client::connect(socket)) {
+        Ok(daemon) => daemon,
+        Err(e) => {
+            eprintln!("host-budget: {e:#}; running {name} unmanaged");
+            return exec_real();
+        }
+    };
     let cwd = std::env::current_dir()?;
-    let size = sizing::size(&argv, &cwd, host::cpu_count());
+    let size = sizing::size(&argv, &cwd);
     let req = ledger::Request {
         cpu: size.cpu,
         mem_mb: size.mem_mb,
@@ -61,5 +66,5 @@ pub fn run(name: &str, socket: &Path, mask: libc::mode_t) -> anyhow::Result<i32>
         fit: true,
     };
     argv[0] = real.to_string_lossy().into_owned();
-    tokio::runtime::Runtime::new()?.block_on(client::run(socket, req, &argv, mask))
+    runtime.block_on(client::run_on(daemon, req, &argv, mask))
 }

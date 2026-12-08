@@ -12,7 +12,10 @@ use crate::attachment;
 use crate::ledger::Request;
 use crate::protocol::{self, ClientMsg, Reader, ServerMsg, Status};
 
-async fn connect(socket: &Path) -> anyhow::Result<(Reader, OwnedWriteHalf)> {
+/// A connection to the daemon, checked to belong to this user.
+pub struct Daemon(Reader, OwnedWriteHalf);
+
+pub async fn connect(socket: &Path) -> anyhow::Result<Daemon> {
     let stream = UnixStream::connect(socket).await.with_context(|| {
         format!(
             "no host-budget daemon on {} (start one with `host-budget serve`)",
@@ -23,7 +26,8 @@ async fn connect(socket: &Path) -> anyhow::Result<(Reader, OwnedWriteHalf)> {
         stream.peer_cred()?.uid() == rustix::process::getuid().as_raw(),
         "unexpected daemon owner"
     );
-    Ok(protocol::split(stream))
+    let (lines, w) = protocol::split(stream);
+    Ok(Daemon(lines, w))
 }
 
 async fn reply(lines: &mut Reader) -> anyhow::Result<ServerMsg> {
@@ -31,7 +35,7 @@ async fn reply(lines: &mut Reader) -> anyhow::Result<ServerMsg> {
 }
 
 pub async fn force_release(socket: &Path, lease: u64) -> anyhow::Result<()> {
-    let (mut lines, mut w) = connect(socket).await?;
+    let Daemon(mut lines, mut w) = connect(socket).await?;
     protocol::send(&mut w, &ClientMsg::ForceRelease { lease }).await?;
     match reply(&mut lines).await? {
         ServerMsg::Released => Ok(()),
@@ -41,7 +45,7 @@ pub async fn force_release(socket: &Path, lease: u64) -> anyhow::Result<()> {
 }
 
 pub async fn status(socket: &Path) -> anyhow::Result<Status> {
-    let (mut lines, mut w) = connect(socket).await?;
+    let Daemon(mut lines, mut w) = connect(socket).await?;
     protocol::send(&mut w, &ClientMsg::Status).await?;
     match reply(&mut lines).await? {
         ServerMsg::Status(s) => Ok(s),
@@ -51,8 +55,13 @@ pub async fn status(socket: &Path) -> anyhow::Result<Status> {
 
 /// Runs `argv` once the daemon grants `req`; returns the command's exit code.
 pub async fn run(socket: &Path, req: Request, argv: &[String], mask: libc::mode_t) -> anyhow::Result<i32> {
+    run_on(connect(socket).await?, req, argv, mask).await
+}
+
+/// [`run`] over a connection already made.
+pub async fn run_on(daemon: Daemon, req: Request, argv: &[String], mask: libc::mode_t) -> anyhow::Result<i32> {
     let label = req.label.clone();
-    let (mut lines, mut w) = connect(socket).await?;
+    let Daemon(mut lines, mut w) = daemon;
     protocol::send(&mut w, &ClientMsg::Acquire(req)).await?;
     let (lease, cpu, jobserver) = loop {
         match reply(&mut lines).await? {

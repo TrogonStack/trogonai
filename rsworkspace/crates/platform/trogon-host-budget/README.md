@@ -46,18 +46,19 @@ count.
 
 ## Sizes by command kind
 
-`run` without `--cpu` or `--mem-mb` sizes the lease from the command, using the
-numbers the benchmark declared:
+`run` with neither `--cpu` nor `--mem-mb` sizes the lease from the command, using the
+numbers the benchmark declared (given one of them, the other is 1 CPU or 0 MB):
 
 | Kind | Commands | CPU | Memory |
 | --- | --- | --- | --- |
-| cold | a build or test (`cargo build/check/clippy/test/nextest/…`, `bazel build/test/run/coverage`, `make`, `ninja`) with no Cargo target dir yet | 8 | 3000 MB |
-| rebuild | a Cargo build or test over an existing target dir (`--target-dir`, `CARGO_TARGET_DIR`, else the nearest `target/` up to the checkout root) | 2 | 1000 MB |
+| cold | a build or test (`cargo build/check/clippy/test/nextest/…`, `bazel build/test/run/coverage`, `make`, `ninja`, except their `--version`/`-n`-style info runs) with no Cargo target dir yet | 8 | 3000 MB |
+| rebuild | a Cargo build or test over an existing target dir, found as Cargo finds it: `--target-dir`, `CARGO_TARGET_DIR`, `build.target-dir` in `.cargo/config.toml`, else the nearest `target/` up to the checkout root (from `-C` or `--manifest-path` when given) | 2 | 1000 MB |
 | light | anything else | 1 | 500 MB |
 
-An explicit `-j N` or `--jobs N` sets the CPU. The daemon cuts a default CPU to the
-size of the lane that takes it, where an explicit `--cpu` too big for its lane is
-refused. With the default lanes a rebuild shares the small
+An explicit `-j N` or `--jobs N` sets the CPU; arguments after `--` belong to the
+program and are not read. The daemon cuts a default CPU to the size of the lane that
+takes it and default memory to the host budget, where an explicit `--cpu` or
+`--mem-mb` too big is refused. With the default lanes a rebuild shares the small
 pool, so an edit-and-check loop does not wait behind cold builds. The kind starts the
 lease's label, so the lease log shows how each was sized.
 
@@ -76,8 +77,8 @@ export PATH=~/.local/host-budget/bin:$PATH   # first on the agent session's PATH
 A build or test waits for a lease sized by its kind and runs the next program of
 that name on `PATH`. Everything else runs that program at once. A command inside a
 lease (`HOSTBUDGET_LEASE` set, such as a build script calling `cargo`) runs
-directly, so it never waits on budget its own lease holds. With no daemon on the
-socket (`HOSTBUDGET_SOCKET`, else the default), the shim prints one line and runs
+directly, so it never waits on budget its own lease holds. With no daemon it can reach on the
+socket (`HOSTBUDGET_SOCKET`, else the default), or one owned by another user, the shim prints one line and runs
 the command unmanaged. Tools that put their own directories ahead of the shims on
 `PATH` (`mise exec`, for one) bypass it; call `trogon-host-budget run` there
 instead.
