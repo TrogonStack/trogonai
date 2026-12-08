@@ -16,7 +16,7 @@ struct DummyResult {
 
 #[test]
 fn encode_client_request_puts_id_in_header_and_params_in_body() {
-    let encoded = encode_client_request("tasks/get", RequestId::Number(1), &DummyParams { value: "x".into() }).unwrap();
+    let encoded = encode_client_request("GetTask", RequestId::Number(1), &DummyParams { value: "x".into() }).unwrap();
     assert!(encoded.headers.get(jsonrpc_nats::HEADER_ID).is_some());
     let body: serde_json::Value = serde_json::from_slice(&encoded.body).unwrap();
     let params: DummyParams = serde_json::from_value(body["params"].clone()).unwrap();
@@ -54,15 +54,15 @@ fn decode_client_error_response() {
 #[test]
 fn roundtrip_reconstructs_canonical_json_at_edge() {
     let encoded = encode_client_request(
-        "tasks/get",
+        "GetTask",
         RequestId::String("abc".into()),
         &DummyParams { value: "x".into() },
     )
     .unwrap();
-    let message = decode(Direction::Request, Some("tasks/get"), &encoded.headers, &encoded.body).unwrap();
+    let message = decode(Direction::Request, Some("GetTask"), &encoded.headers, &encoded.body).unwrap();
     let value = to_json_value(&message);
     assert_eq!(value["id"], "abc");
-    assert_eq!(value["method"], "tasks/get");
+    assert_eq!(value["method"], "GetTask");
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn merge_headers_overlays_jsonrpc_fields() {
     base.insert("Trogon-Req-Id", "transport");
     let encoded = encode(&Message::Request {
         id: RequestId::String("abc".into()),
-        method: "tasks/get".into(),
+        method: "GetTask".into(),
         params: serde_json::json!({}),
     })
     .unwrap();

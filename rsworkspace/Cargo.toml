@@ -205,7 +205,7 @@ trogonai-harness-tui-app = { path = "crates/harness/trogonai-harness-tui-app" }
 trogonai-harness-wasmtime-host = { path = "crates/harness/trogonai-harness-wasmtime-host" }
 
 # A2A
-a2a = { package = "a2a-lf", version = "=0.3.0" }
+a2a = { package = "a2a-lf", version = "=0.4.3" }
 
 # CEL interpreter for Tier-2 declarative policy rules
 cel-interpreter = "=0.10.0"

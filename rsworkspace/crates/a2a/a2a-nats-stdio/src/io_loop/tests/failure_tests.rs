@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 use super::*;
 
 const REQUEST: &[u8] =
-    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tasks/get\",\"params\":{\"id\":\"task\",\"tenant\":\"\"}}\n";
+    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\"task\",\"tenant\":\"\"}}\n";
 
 struct ObservedLines {
     lines: VecDeque<Vec<u8>>,

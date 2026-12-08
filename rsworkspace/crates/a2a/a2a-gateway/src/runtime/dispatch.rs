@@ -186,7 +186,7 @@ async fn dispatch_routed<E: ReadEnv>(
     tracing::Span::current().record(ATTR_CALLER_ID, tracing::field::display(&caller));
     let agent_id = ingress.agent_id().clone();
     let method = ingress.method().clone();
-    let method_dots = method.as_dotted_suffix().to_owned();
+    let method_dots = method.as_dotted_suffix();
     let agent_subject = ingress.agent_delivery().to_string();
     let inbound_headers = msg.headers.clone().unwrap_or_default();
     tracing::Span::current().record(ATTR_AGENT_SUBJECT, tracing::field::display(&agent_subject));
@@ -196,8 +196,8 @@ async fn dispatch_routed<E: ReadEnv>(
     let started_wall_ms = unix_epoch_ms();
     let trace_id = Uuid::now_v7().to_string();
     let audit_enabled = gateway_audit_publish_enabled(env);
-    let method_slashes = method_dots.replace('.', "/");
-    let _unary_deadline_guard = unary_deadline_for_method(env, method_dots.as_str());
+    let method_name = method.as_str();
+    let _unary_deadline_guard = unary_deadline_for_method(env, method_dots);
     let site = DecisionSite {
         audit: platform_audit,
         caller: &caller,
@@ -230,7 +230,7 @@ async fn dispatch_routed<E: ReadEnv>(
             agent_id.clone(),
             AuditEnvelope::new(
                 &agent_id,
-                method_slashes.clone(),
+                method_name,
                 json_rpc_audit_req_id(payload.as_ref()),
                 started_wall_ms,
                 elapsed_ms(started_mono),
@@ -268,7 +268,7 @@ async fn dispatch_routed<E: ReadEnv>(
             tier1_owner,
             &agent_id,
             &method,
-            method_slashes.as_str(),
+            method_name,
             &headers_owned,
             payload.as_ref(),
             &caller,
@@ -296,7 +296,7 @@ async fn dispatch_routed<E: ReadEnv>(
     let mut _tier1_declarative_audit: Option<String> = None;
     if tier1_declarative.is_enabled()
         && let Some(declarative_ctx) =
-            tier1_declarative_context_from_ingress(method_dots.as_str(), &agent_id, &caller_spicedb, ingress_subject)
+            tier1_declarative_context_from_ingress(method_dots, &agent_id, &caller_spicedb, ingress_subject)
     {
         let decision = tier1_declarative.evaluate(&declarative_ctx);
         _tier1_declarative_audit = Some(tier1_declarative_audit_rule_fired(&decision));
@@ -322,7 +322,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -387,7 +387,7 @@ async fn dispatch_routed<E: ReadEnv>(
                     agent_id.clone(),
                     AuditEnvelope::new(
                         &agent_id,
-                        method_slashes.clone(),
+                        method_name,
                         json_rpc_audit_req_id(payload.as_ref()),
                         started_wall_ms,
                         elapsed_ms(started_mono),
@@ -415,7 +415,7 @@ async fn dispatch_routed<E: ReadEnv>(
 
     let mut tier3_rewrites = Vec::new();
     let mut tier3_ctx = match Tier3EvaluationContext::from_json_rpc_payload(
-        method_slashes.clone(),
+        method_name,
         Some(caller.to_string()),
         payload.as_ref(),
         policy.tier3_manifests.clone(),
@@ -446,7 +446,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 info!(
                     count = tier3_rewrites.len(),
                     caller_id = %caller,
-                    method = %method_slashes,
+                    method = %method_name,
                     "gateway tier-3 redaction applied before forward",
                 );
             }
@@ -457,7 +457,7 @@ async fn dispatch_routed<E: ReadEnv>(
             warn!(
                 skill_id = %rule,
                 caller_id = %caller,
-                method = %method_slashes,
+                method = %method_name,
                 reason = %reason.as_str(),
                 routing_outcome = "tier3_refused",
                 "gateway tier-3 skill refused part redaction",
@@ -476,7 +476,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -509,7 +509,7 @@ async fn dispatch_routed<E: ReadEnv>(
             error!(
                 skill_id = %rule,
                 caller_id = %caller,
-                method = %method_slashes,
+                method = %method_name,
                 kind = %kind.as_str(),
                 routing_outcome = "tier3_engine_error",
                 "gateway tier-3 redaction engine failed closed",
@@ -527,7 +527,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -592,7 +592,7 @@ async fn dispatch_routed<E: ReadEnv>(
             agent_id.clone(),
             AuditEnvelope::new(
                 &agent_id,
-                method_slashes.clone(),
+                method_name,
                 json_rpc_audit_req_id(payload.as_ref()),
                 started_wall_ms,
                 elapsed_ms(started_mono),
@@ -630,19 +630,14 @@ async fn dispatch_routed<E: ReadEnv>(
     // Anchor the streaming pump before the agent can publish anything: the pump is
     // spawned after the forward and creates its consumer asynchronously, so the
     // start position has to be read from this side of the publish.
-    let events_last_seq = if streaming_ingress_enabled && method_dots.as_str() == MESSAGE_STREAM_METHOD_DOTS {
+    let events_last_seq = if streaming_ingress_enabled && method_dots == MESSAGE_STREAM_METHOD_DOTS {
         events_stream_last_seq(client, &config.a2a_prefix).await
     } else {
         None
     };
 
-    let (rewrites, stream_consumer) = merge_forward_audit_rewrites(
-        &tier3_rewrites,
-        ingress_subject,
-        &agent_subject,
-        &agent_id,
-        method_dots.as_str(),
-    );
+    let (rewrites, stream_consumer) =
+        merge_forward_audit_rewrites(&tier3_rewrites, ingress_subject, &agent_subject, &agent_id, method_dots);
 
     let stream_shutdown = shutdown.child_token();
     let disposition = if reply.as_str().starts_with("_R_.") {
@@ -658,7 +653,7 @@ async fn dispatch_routed<E: ReadEnv>(
         let completion_agent = agent_id.clone();
         let mut completion_audit = AuditEnvelope::new(
             &agent_id,
-            method_slashes.clone(),
+            method_name,
             json_rpc_audit_req_id(payload.as_ref()),
             started_wall_ms,
             0,
@@ -684,7 +679,7 @@ async fn dispatch_routed<E: ReadEnv>(
             agent_subject.clone().into(),
             reply.clone(),
             request,
-            unary_deadline_for_method(env, method_dots.as_str()).unwrap_or(config.non_unary_relay_timeout.duration()),
+            unary_deadline_for_method(env, method_dots).unwrap_or(config.non_unary_relay_timeout.duration()),
             shutdown.clone(),
             move |outcome| async move {
                 completion_audit.latency_ms = elapsed_ms(started_mono);
@@ -726,7 +721,7 @@ async fn dispatch_routed<E: ReadEnv>(
             client,
             env,
             &agent_subject,
-            method_dots.as_str(),
+            method_dots,
             reply.clone(),
             headers_owned.clone(),
             payload.clone(),
@@ -745,7 +740,7 @@ async fn dispatch_routed<E: ReadEnv>(
                     streaming_ingress_config,
                     streaming_ingress_gate,
                     stream_shutdown,
-                    method_dots.as_str(),
+                    method_dots,
                     &headers_owned,
                     payload.as_ref(),
                     reply.clone(),
@@ -763,7 +758,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -814,7 +809,7 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
@@ -849,7 +844,7 @@ async fn dispatch_routed<E: ReadEnv>(
             let body = ingress_gateway_deadline_exceeded_response_bytes(
                 &headers_owned,
                 payload.as_ref(),
-                "gateway publish deadline exceeded for message/send",
+                "gateway publish deadline exceeded for SendMessage",
             );
             reply_error(client, reply, HeaderMap::new(), body).await;
             spawn_gateway_audit_publish(
@@ -859,13 +854,13 @@ async fn dispatch_routed<E: ReadEnv>(
                 agent_id.clone(),
                 AuditEnvelope::new(
                     &agent_id,
-                    method_slashes.clone(),
+                    method_name,
                     json_rpc_audit_req_id(payload.as_ref()),
                     started_wall_ms,
                     elapsed_ms(started_mono),
                     AuditOutcome::Err {
                         code: -32_800,
-                        message: "gateway publish deadline exceeded for message/send".into(),
+                        message: "gateway publish deadline exceeded for SendMessage".into(),
                     },
                     Some(payload.as_ref()),
                     enrich_audit_caller(
@@ -910,7 +905,7 @@ async fn handle_ingress_routing_failure(
 enum Tier1SpiceDbStepOutcome {
     Allow {
         zed_token: Option<String>,
-        /// The ownership tuple a `message/send` creates. It is a policy change, so it
+        /// The ownership tuple a `SendMessage` creates. It is a policy change, so it
         /// is emitted only once the allow record is stored.
         owner: Option<Tier1OwnerTuple>,
     },
@@ -926,7 +921,7 @@ async fn run_tier1_spicedb<'a, E: ReadEnv>(
     tier1_owner: Option<&Arc<dyn OwnerTupleEmitter>>,
     agent_id: &'a a2a_nats::A2aAgentId,
     method: &A2aMethod,
-    method_slashes: &'a str,
+    method_name: &'a str,
     _headers_owned: &HeaderMap,
     payload: &'a [u8],
     caller: &'a SubjectPrincipal,
@@ -953,7 +948,7 @@ async fn run_tier1_spicedb<'a, E: ReadEnv>(
                 reply,
                 config,
                 agent_id,
-                method_slashes,
+                method_name,
                 &payload_bytes,
                 trace_id,
                 audit_enabled,
@@ -982,7 +977,7 @@ async fn run_tier1_spicedb<'a, E: ReadEnv>(
                 reply,
                 config,
                 agent_id,
-                method_slashes,
+                method_name,
                 &payload_bytes,
                 trace_id,
                 audit_enabled,
@@ -1001,7 +996,7 @@ async fn run_tier1_spicedb<'a, E: ReadEnv>(
                 reply,
                 config,
                 agent_id,
-                method_slashes,
+                method_name,
                 &payload_bytes,
                 trace_id,
                 audit_enabled,
@@ -1023,7 +1018,7 @@ async fn run_tier1_deny<'a>(
     reply: async_nats::Subject,
     config: &'a Config,
     agent_id: &'a a2a_nats::A2aAgentId,
-    method_slashes: &'a str,
+    method_name: &'a str,
     payload: &'a Bytes,
     trace_id: &'a str,
     audit_enabled: bool,
@@ -1037,7 +1032,7 @@ async fn run_tier1_deny<'a>(
     let ctx = Tier1DenialCtx {
         a2a_prefix: &config.a2a_prefix,
         agent_id,
-        method_slashes,
+        method_name,
         payload,
         trace_id,
         audit_enabled,

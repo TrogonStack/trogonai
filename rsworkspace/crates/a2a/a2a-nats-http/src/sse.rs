@@ -6,14 +6,19 @@ use axum::response::sse::Event;
 use futures::Stream;
 use futures::StreamExt;
 use jsonrpc_nats::{INTERNAL_ERROR, ResponseId};
+use serde::Serialize;
 
-use crate::wire;
+use crate::wire::{self, RestError};
 
+/// JSON-RPC stream: `first` (an already-encoded response envelope) then each
+/// event wrapped in a success or error envelope.
 pub fn typed_event_stream_to_sse(
+    first: &[u8],
     stream: TypedEventStream,
     jsonrpc_id: ResponseId,
-) -> impl Stream<Item = Result<Event, Infallible>> {
-    stream.map(move |item| {
+) -> impl Stream<Item = Result<Event, Infallible>> + use<> {
+    let first = Event::default().data(String::from_utf8_lossy(first));
+    futures::stream::once(async move { Ok(first) }).chain(stream.map(move |item| {
         let envelope = match item {
             // The A2A spec streams every chunk as a JSON-RPC success response
             // repeating the request id, terminated by the one whose result is
@@ -32,7 +37,38 @@ pub fn typed_event_stream_to_sse(
             }
         };
         Ok(Event::default().data(envelope.to_string()))
-    })
+    }))
+}
+
+/// HTTP+JSON stream (§11.7): `first` then each event, every `data` the bare
+/// `StreamResponse` JSON. A failure ends the stream as one `error` event whose
+/// data is the same `google.rpc.Status` body a unary REST failure carries.
+pub fn rest_event_stream_to_sse<T: Serialize>(
+    first: &T,
+    stream: TypedEventStream,
+) -> impl Stream<Item = Result<Event, Infallible>> + use<T> {
+    let first = rest_event(first);
+    futures::stream::once(async move { Ok(first) }).chain(stream.map(|item| {
+        Ok(match item {
+            Ok(response) => rest_event(&response),
+            Err(e) => {
+                let (code, message) = client_error_to_jsonrpc_code(&e);
+                rest_error_event(code, message)
+            }
+        })
+    }))
+}
+
+fn rest_event<T: Serialize>(response: &T) -> Event {
+    match serde_json::to_string(response) {
+        Ok(json) => Event::default().data(json),
+        Err(e) => rest_error_event(INTERNAL_ERROR, format!("serialize error: {e}")),
+    }
+}
+
+fn rest_error_event(code: i32, message: String) -> Event {
+    let body = serde_json::to_string(&RestError::new(code, message)).unwrap_or_default();
+    Event::default().event("error").data(body)
 }
 
 pub fn client_error_to_jsonrpc_code(err: &ClientError) -> (i32, String) {

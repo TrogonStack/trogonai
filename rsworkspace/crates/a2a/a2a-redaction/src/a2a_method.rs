@@ -1,52 +1,42 @@
 use std::fmt;
 use std::str::FromStr;
 
+use a2a::jsonrpc::methods;
 use serde::{Deserialize, Serialize};
 
-/// A2A wire methods. The serde wire form is the canonical slash-delimited
-/// string (e.g. `message/send`), matching `as_str` / `Display` / `FromStr`
-/// so the same value round-trips across JSON and string parsing without
-/// silently switching representation.
+/// A2A wire methods. The serde wire form is the A2A v1.0 JSON-RPC method
+/// name (e.g. `SendMessage`) from `as_str`, so JSON, `Display` and
+/// `FromStr` share one representation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(into = "&'static str", try_from = "String")]
 pub enum A2aMethod {
-    #[serde(rename = "message/send")]
     MessageSend,
-    #[serde(rename = "message/stream")]
     MessageStream,
-    #[serde(rename = "tasks/get")]
     TasksGet,
-    #[serde(rename = "tasks/list")]
     TasksList,
-    #[serde(rename = "tasks/cancel")]
     TasksCancel,
-    #[serde(rename = "tasks/resubscribe")]
     TasksResubscribe,
-    #[serde(rename = "tasks/pushNotificationConfig/set")]
     PushNotificationSet,
-    #[serde(rename = "tasks/pushNotificationConfig/get")]
     PushNotificationGet,
-    #[serde(rename = "tasks/pushNotificationConfig/list")]
     PushNotificationList,
-    #[serde(rename = "tasks/pushNotificationConfig/delete")]
     PushNotificationDelete,
-    #[serde(rename = "agent/getAuthenticatedExtendedCard")]
     AgentCard,
 }
 
 impl A2aMethod {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::MessageSend => "message/send",
-            Self::MessageStream => "message/stream",
-            Self::TasksGet => "tasks/get",
-            Self::TasksList => "tasks/list",
-            Self::TasksCancel => "tasks/cancel",
-            Self::TasksResubscribe => "tasks/resubscribe",
-            Self::PushNotificationSet => "tasks/pushNotificationConfig/set",
-            Self::PushNotificationGet => "tasks/pushNotificationConfig/get",
-            Self::PushNotificationList => "tasks/pushNotificationConfig/list",
-            Self::PushNotificationDelete => "tasks/pushNotificationConfig/delete",
-            Self::AgentCard => "agent/getAuthenticatedExtendedCard",
+            Self::MessageSend => methods::SEND_MESSAGE,
+            Self::MessageStream => methods::SEND_STREAMING_MESSAGE,
+            Self::TasksGet => methods::GET_TASK,
+            Self::TasksList => methods::LIST_TASKS,
+            Self::TasksCancel => methods::CANCEL_TASK,
+            Self::TasksResubscribe => methods::SUBSCRIBE_TO_TASK,
+            Self::PushNotificationSet => methods::CREATE_PUSH_CONFIG,
+            Self::PushNotificationGet => methods::GET_PUSH_CONFIG,
+            Self::PushNotificationList => methods::LIST_PUSH_CONFIGS,
+            Self::PushNotificationDelete => methods::DELETE_PUSH_CONFIG,
+            Self::AgentCard => methods::GET_EXTENDED_AGENT_CARD,
         }
     }
 
@@ -64,6 +54,20 @@ impl A2aMethod {
             Self::PushNotificationDelete,
             Self::AgentCard,
         ]
+    }
+}
+
+impl From<A2aMethod> for &'static str {
+    fn from(method: A2aMethod) -> Self {
+        method.as_str()
+    }
+}
+
+impl TryFrom<String> for A2aMethod {
+    type Error = ParseA2aMethodError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 

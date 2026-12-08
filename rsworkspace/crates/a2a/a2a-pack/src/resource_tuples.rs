@@ -1,3 +1,4 @@
+use a2a::jsonrpc::methods;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -138,29 +139,17 @@ pub struct Tier1ResourceTupleTable {
 impl Tier1ResourceTupleTable {
     pub fn bundled() -> Self {
         let rows = [
-            ("agent/card", Tier1TupleResourceShape::AgentCardView),
-            ("message/send", Tier1TupleResourceShape::AgentInvoke),
-            ("message/stream", Tier1TupleResourceShape::AgentInvoke),
-            ("tasks/list", Tier1TupleResourceShape::AgentDiscover),
-            ("tasks/get", Tier1TupleResourceShape::TaskRead),
-            ("tasks/resubscribe", Tier1TupleResourceShape::TaskRead),
-            ("tasks/cancel", Tier1TupleResourceShape::TaskCancel),
-            (
-                "tasks/pushNotificationConfig/set",
-                Tier1TupleResourceShape::TaskConfigurePush,
-            ),
-            (
-                "tasks/pushNotificationConfig/get",
-                Tier1TupleResourceShape::TaskConfigurePush,
-            ),
-            (
-                "tasks/pushNotificationConfig/list",
-                Tier1TupleResourceShape::TaskConfigurePush,
-            ),
-            (
-                "tasks/pushNotificationConfig/delete",
-                Tier1TupleResourceShape::TaskConfigurePush,
-            ),
+            (methods::GET_EXTENDED_AGENT_CARD, Tier1TupleResourceShape::AgentCardView),
+            (methods::SEND_MESSAGE, Tier1TupleResourceShape::AgentInvoke),
+            (methods::SEND_STREAMING_MESSAGE, Tier1TupleResourceShape::AgentInvoke),
+            (methods::LIST_TASKS, Tier1TupleResourceShape::AgentDiscover),
+            (methods::GET_TASK, Tier1TupleResourceShape::TaskRead),
+            (methods::SUBSCRIBE_TO_TASK, Tier1TupleResourceShape::TaskRead),
+            (methods::CANCEL_TASK, Tier1TupleResourceShape::TaskCancel),
+            (methods::CREATE_PUSH_CONFIG, Tier1TupleResourceShape::TaskConfigurePush),
+            (methods::GET_PUSH_CONFIG, Tier1TupleResourceShape::TaskConfigurePush),
+            (methods::LIST_PUSH_CONFIGS, Tier1TupleResourceShape::TaskConfigurePush),
+            (methods::DELETE_PUSH_CONFIG, Tier1TupleResourceShape::TaskConfigurePush),
         ];
 
         Self {
@@ -264,11 +253,11 @@ impl Tier1DeriveInputs {
     /// Parse the task id from a JSON-RPC `params` object using the
     /// per-shape precedence the A2A spec mandates:
     ///
-    /// - `tasks/pushNotificationConfig/{get,delete}` params carry
+    /// - `GetTaskPushNotificationConfig` / `DeleteTaskPushNotificationConfig` params carry
     ///   `taskId` for the task and `id` for the push config — reading
     ///   `id` first would target the wrong resource at SpiceDb.
-    /// - The plain task methods (`tasks/get`, `tasks/cancel`,
-    ///   `tasks/resubscribe`) use the top-level `id` for the task.
+    /// - The plain task methods (`GetTask`, `CancelTask`,
+    ///   `SubscribeToTask`) use the top-level `id` for the task.
     pub fn from_jsonrpc_params(
         method: Tier1A2aMethodSlug,
         agent_id: impl Into<String>,
@@ -314,7 +303,13 @@ pub fn task_id_from_params(method: &str, params: &Value) -> Option<String> {
 }
 
 fn is_push_notification_config_method(method: &str) -> bool {
-    method.starts_with("tasks/pushNotificationConfig/")
+    matches!(
+        method,
+        methods::CREATE_PUSH_CONFIG
+            | methods::GET_PUSH_CONFIG
+            | methods::LIST_PUSH_CONFIGS
+            | methods::DELETE_PUSH_CONFIG
+    )
 }
 
 #[cfg(test)]

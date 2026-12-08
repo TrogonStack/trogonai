@@ -13,6 +13,8 @@
 use std::time::Duration;
 
 use a2a::agent_card::AgentCard;
+use a2a::event::StreamResponse;
+use a2a::jsonrpc::methods;
 use a2a::types::{
     CancelTaskRequest, DeleteTaskPushNotificationConfigRequest, GetExtendedAgentCardRequest,
     GetTaskPushNotificationConfigRequest, GetTaskRequest, ListTaskPushNotificationConfigsRequest,
@@ -152,7 +154,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "tasks/cancel",
+            methods::CANCEL_TASK,
             req,
             &req_id,
             self.operation_timeout(),
@@ -175,7 +177,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "tasks/list",
+            methods::LIST_TASKS,
             req,
             &req_id,
             self.operation_timeout(),
@@ -195,7 +197,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "tasks/get",
+            methods::GET_TASK,
             req,
             &req_id,
             self.operation_timeout(),
@@ -218,7 +220,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "message/send",
+            methods::SEND_MESSAGE,
             req,
             &req_id,
             self.operation_timeout(),
@@ -241,7 +243,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "tasks/pushNotificationConfig/delete",
+            methods::DELETE_PUSH_CONFIG,
             req,
             &req_id,
             self.operation_timeout(),
@@ -265,7 +267,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "tasks/pushNotificationConfig/list",
+            methods::LIST_PUSH_CONFIGS,
             req,
             &req_id,
             self.operation_timeout(),
@@ -291,7 +293,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "tasks/pushNotificationConfig/get",
+            methods::GET_PUSH_CONFIG,
             req,
             &req_id,
             self.operation_timeout(),
@@ -317,7 +319,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "tasks/pushNotificationConfig/set",
+            methods::CREATE_PUSH_CONFIG,
             req,
             &req_id,
             self.operation_timeout(),
@@ -338,7 +340,7 @@ where
         send_unary_validated(
             &self.nats,
             &subject,
-            "agent/getAuthenticatedExtendedCard",
+            methods::GET_EXTENDED_AGENT_CARD,
             &req,
             &req_id,
             self.operation_timeout(),
@@ -367,7 +369,7 @@ where
         &self,
         task_id: &A2aTaskId,
         last_seq: u64,
-    ) -> Result<(ValidatedRpc<Task>, TypedEventStream), ClientError> {
+    ) -> Result<(ValidatedRpc<StreamResponse>, TypedEventStream), ClientError> {
         let subject =
             self.outbound_rpc_subject(TasksResubscribeSubject::new(self.prefix(), &self.agent_id, &self.caller).to_string())?;
         let req_id = ReqId::new();
@@ -378,7 +380,7 @@ where
         let snapshot = send_unary_validated(
             &self.nats,
             &subject,
-            "tasks/resubscribe",
+            methods::SUBSCRIBE_TO_TASK,
             &req,
             &req_id,
             self.operation_timeout(),
@@ -393,7 +395,7 @@ where
         &self,
         task_id: &A2aTaskId,
         last_seq: u64,
-    ) -> Result<(Task, TypedEventStream), ClientError> {
+    ) -> Result<(StreamResponse, TypedEventStream), ClientError> {
         let (snapshot, stream) = self.tasks_resubscribe_validated(task_id, last_seq).await?;
         Ok((snapshot.value, stream))
     }
@@ -408,7 +410,7 @@ where
             nats: &self.nats,
             js: &self.js,
             subject: subject.as_str(),
-            method: "message/stream",
+            method: methods::SEND_STREAMING_MESSAGE,
             req_id: &req_id,
             prefix: self.prefix(),
             caller: &self.caller,

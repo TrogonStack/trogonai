@@ -7,8 +7,8 @@ use crate::jetstream::stream_options::EventsStreamMaxAge;
 /// The JetStream stream that captures a subject's messages.
 ///
 /// A2A only persists task event streams and push DLQ envelopes — request/reply over
-/// Core NATS doesn't need JetStream replay. The `Events` stream backs `message/stream`
-/// delivery and `tasks/resubscribe` reconnect-after-disconnect. The `PushDlq` stream
+/// Core NATS doesn't need JetStream replay. The `Events` stream backs `SendStreamingMessage`
+/// delivery and `SubscribeToTask` reconnect-after-disconnect. The `PushDlq` stream
 /// captures terminal push delivery failures for operator remediation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum A2aStream {
@@ -43,12 +43,12 @@ impl A2aStream {
 
     /// `Limits`, not `Interest`.
     ///
-    /// A subscriber only learns the `task_id` from the `message/stream` bootstrap
+    /// A subscriber only learns the `task_id` from the `SendStreamingMessage` bootstrap
     /// reply, so it cannot open its consumer until after the agent has started
     /// publishing events. Under `Interest` an event published while no consumer
     /// yet matches it is discarded immediately, which would lose the head of every
     /// stream. `Limits` plus `max_age` retains it, which is also what makes
-    /// `tasks/resubscribe` able to resume after every earlier consumer has gone.
+    /// `SubscribeToTask` able to resume after every earlier consumer has gone.
     pub fn events_config(prefix: &A2aPrefix, max_age: EventsStreamMaxAge) -> Config {
         Config {
             name: Self::Events.stream_name(prefix),

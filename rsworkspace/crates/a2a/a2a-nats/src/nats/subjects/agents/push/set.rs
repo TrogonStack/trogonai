@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `tasks/pushNotificationConfig/set` — register a webhook for task lifecycle events.
+/// `CreateTaskPushNotificationConfig` — register a webhook for task lifecycle events.
 #[derive(Debug)]
 pub struct PushSetSubject {
     prefix: A2aPrefix,

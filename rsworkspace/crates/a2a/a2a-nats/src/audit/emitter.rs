@@ -23,7 +23,7 @@ pub trait AuditEmitter: Send + Sync {
     ) -> BoxFuture<'a, ()>;
 
     /// Published on `{prefix}.v1.audit.{agent_id}.lifecycle` for each
-    /// [`TaskLifecycleEnvelope`] emitted from the streaming task pump (`message/stream`).
+    /// [`TaskLifecycleEnvelope`] emitted from the streaming task pump (`SendStreamingMessage`).
     fn publish_task_lifecycle<'a>(
         &'a self,
         prefix: &'a A2aPrefix,

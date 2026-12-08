@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `message/stream` — bootstrap subject. The agent responds with the task envelope
+/// `SendStreamingMessage` — bootstrap subject. The agent responds with the task envelope
 /// (containing `task_id`) and then publishes events to
 /// `{prefix}.v1.tasks.{task_id}.{kind}.{id}.events`, each stamped with the caller's `Trogon-Req-Id`.
 #[derive(Debug)]

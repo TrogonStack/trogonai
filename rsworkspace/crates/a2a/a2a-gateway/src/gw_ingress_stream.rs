@@ -1,5 +1,5 @@
 //! Gateway-owned JetStream pull pipe for streaming ingress
-//! (`message/stream`, `tasks/resubscribe`).
+//! (`SendStreamingMessage`, `SubscribeToTask`).
 //!
 //! Operator guide:
 //! [`../../../../../docs/a2a/how-to/operators/streaming-backpressure.md`](../../../../../docs/a2a/how-to/operators/streaming-backpressure.md).
@@ -306,7 +306,7 @@ async fn publish_to_caller_reply<C: trogon_nats::PublishClient>(
         .await
 }
 
-/// Read the events stream head so a `message/stream` pump can start just past it.
+/// Read the events stream head so a `SendStreamingMessage` pump can start just past it.
 ///
 /// Must be called before the request is forwarded to the agent: the pump is
 /// spawned after the forward and creates its consumer asynchronously, so an
@@ -465,11 +465,11 @@ async fn forward_stream_deliveries<C, M, E>(
             }
         };
 
-        // A `message/stream` consumer cannot filter by task, because the agent
+        // A `SendStreamingMessage` consumer cannot filter by task, because the agent
         // answers the caller's inbox directly and the gateway never sees the
         // bootstrap reply that names it. So it sees every task's events and
         // drops what `Trogon-Req-Id` says belongs to another request.
-        // `tasks/resubscribe` is exempt: its consumer is already task-filtered, and
+        // `SubscribeToTask` is exempt: its consumer is already task-filtered, and
         // the events carry the `req_id` of the original subscription, not of the
         // resubscribe request.
         if let Some(req_id) = demux_req_id
@@ -517,7 +517,7 @@ async fn forward_stream_deliveries<C, M, E>(
     debug!(reply = %spawn.reply, "gateway streaming ingress pump stopped");
 }
 
-/// Wire shape of the `tasks/resubscribe` request params. Parsing through a
+/// Wire shape of the `SubscribeToTask` request params. Parsing through a
 /// dedicated struct surfaces "missing" vs. "malformed" vs. "invalid value"
 /// as distinct typed errors instead of collapsing every failure into
 /// `Option::None`.
@@ -542,15 +542,15 @@ pub struct ResubscribeMetadata {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ResubscribeParamsError {
-    #[error("tasks/resubscribe params: failed to deserialize")]
+    #[error("SubscribeToTask params: failed to deserialize")]
     Deserialize(#[source] serde_json::Error),
-    #[error("tasks/resubscribe params: missing task id (expected `id`, `task_id`, or `taskId`)")]
+    #[error("SubscribeToTask params: missing task id (expected `id`, `task_id`, or `taskId`)")]
     MissingTaskId,
-    #[error("tasks/resubscribe params: task id failed validation")]
+    #[error("SubscribeToTask params: task id failed validation")]
     InvalidTaskId(#[source] a2a_nats::TaskIdError),
 }
 
-/// Parse `tasks/resubscribe` params into a typed shape. Returns the
+/// Parse `SubscribeToTask` params into a typed shape. Returns the
 /// resolved task id plus the optional `last_seq` resume cursor (`0` when
 /// absent — the consumer starts from the beginning).
 ///

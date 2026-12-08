@@ -39,3 +39,30 @@ fn codes_in_jsonrpc_server_range() {
         assert!((-32099..=-32000).contains(&code), "{code} out of server range");
     }
 }
+
+#[test]
+fn a2a_errors_carry_an_error_info_detail() {
+    assert_eq!(
+        jsonrpc_error_data(TASK_NOT_FOUND),
+        Some(serde_json::json!([{
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            "reason": "TASK_NOT_FOUND",
+            "domain": "a2a-protocol.org",
+        }]))
+    );
+    assert_eq!(
+        error_info(EXTENDED_AGENT_CARD_NOT_CONFIGURED).unwrap()["reason"],
+        "EXTENDED_AGENT_CARD_NOT_CONFIGURED"
+    );
+    assert_eq!(
+        error_info(VERSION_NOT_SUPPORTED).unwrap()["reason"],
+        "VERSION_NOT_SUPPORTED"
+    );
+}
+
+#[test]
+fn binding_and_jsonrpc_errors_carry_no_error_info() {
+    assert_eq!(jsonrpc_error_data(AGENT_UNAVAILABLE), None);
+    assert_eq!(jsonrpc_error_data(-32602), None);
+    assert_eq!(jsonrpc_error_data(-32000), None);
+}

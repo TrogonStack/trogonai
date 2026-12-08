@@ -125,7 +125,7 @@ fn valid_manifest_executes_the_real_gate_only_when_enabled() -> Result<(), Box<d
         let stack = gateway_policy_stack_from_env(&env)?;
         assert_eq!(stack.tier3_manifests.keys().collect::<Vec<_>>(), vec![&skill]);
         let payload = serde_json::json!({"message":"private"});
-        let mut context = Tier3EvaluationContext::new("message/send", None, payload.clone(), stack.tier3_manifests);
+        let mut context = Tier3EvaluationContext::new("SendMessage", None, payload.clone(), stack.tier3_manifests);
         let decision = stack.tier3_gate.redact(&mut context);
         if enabled == "true" {
             assert!(matches!(decision, Tier3RedactionDecision::Refuse { rule, .. } if rule == skill));

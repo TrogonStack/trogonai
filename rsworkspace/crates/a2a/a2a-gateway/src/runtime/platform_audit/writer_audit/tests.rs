@@ -103,13 +103,13 @@ async fn recorded(
 #[tokio::test]
 async fn an_allow_that_acts_is_stored_before_it_returns_and_logged() {
     let (audit, sink) = audit();
-    let (outcome, line) = recorded(&audit, "message/send", ReadOnly::Undeclared, allow()).await;
+    let (outcome, line) = recorded(&audit, "SendMessage", ReadOnly::Undeclared, allow()).await;
     assert_eq!(outcome, Ok(()));
     let stored = decisions(&sink);
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].subject(), "platform.v1.audit.decision.payments.allow");
     assert_eq!(line.field("agent"), Some("planner"));
-    assert_eq!(line.field("method"), Some("message/send"));
+    assert_eq!(line.field("method"), Some("SendMessage"));
     assert_eq!(line.field("decision"), Some("allow"));
     assert_eq!(line.field("audit"), Some("stored"));
     assert_eq!(line.field("audit_failure"), Some("-"));
@@ -119,7 +119,7 @@ async fn an_allow_that_acts_is_stored_before_it_returns_and_logged() {
 async fn an_allow_that_acts_and_cannot_be_stored_fails() {
     let (audit, sink) = audit();
     sink.fail_all(SinkError::Unreachable);
-    let (outcome, line) = recorded(&audit, "message/send", ReadOnly::Undeclared, allow()).await;
+    let (outcome, line) = recorded(&audit, "SendMessage", ReadOnly::Undeclared, allow()).await;
     assert!(matches!(outcome, Err(AuditError::Unavailable(_))), "{outcome:?}");
     assert!(decisions(&sink).is_empty());
     assert_eq!(line.field("audit"), Some("unavailable"));
@@ -132,7 +132,7 @@ async fn a_deny_stands_when_the_stream_is_down_and_is_stored_once_it_returns() {
     sink.fail_all(SinkError::Unreachable);
     let (outcome, line) = recorded(
         &audit,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         Verdict::Denied(DenyReason::Tier2),
     )
@@ -153,7 +153,7 @@ async fn a_deny_stands_when_the_stream_is_down_and_is_stored_once_it_returns() {
 async fn a_read_only_allow_never_fails_even_when_the_stream_is_down() {
     let (audit, sink) = audit();
     sink.fail_all(SinkError::Unreachable);
-    let (outcome, line) = recorded(&audit, "tasks/get", ReadOnly::Declared, allow()).await;
+    let (outcome, line) = recorded(&audit, "GetTask", ReadOnly::Declared, allow()).await;
     assert_eq!(outcome, Ok(()));
     assert_eq!(line.field("audit"), Some("queued"));
 }
@@ -162,7 +162,7 @@ async fn a_read_only_allow_never_fails_even_when_the_stream_is_down() {
 async fn a_read_only_allow_is_stored_by_the_drain_once_the_stream_returns() {
     let (audit, sink) = audit();
     sink.fail_all(SinkError::Unreachable);
-    let (outcome, _) = recorded(&audit, "tasks/get", ReadOnly::Declared, allow()).await;
+    let (outcome, _) = recorded(&audit, "GetTask", ReadOnly::Declared, allow()).await;
     assert_eq!(outcome, Ok(()));
     sink.recover();
     audit.writer().drain_once().await;
@@ -175,7 +175,7 @@ async fn run_flushes_what_was_buffered_when_the_gateway_stops() {
     sink.fail_all(SinkError::Unreachable);
     let (outcome, _) = recorded(
         &audit,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         Verdict::Denied(DenyReason::Tier1Spicedb),
     )
@@ -197,7 +197,7 @@ fn a_record_that_cannot_be_built_is_logged_as_unrecordable() {
     let _guard = events.install(LevelFilter::INFO);
     let name = AuditName::new("has space").expect_err("invalid");
     log(
-        &event(&caller, &agent, "message/send", ReadOnly::Undeclared, allow()),
+        &event(&caller, &agent, "SendMessage", ReadOnly::Undeclared, allow()),
         &Err(AuditError::Name(name)),
     );
     let lines = events.events();

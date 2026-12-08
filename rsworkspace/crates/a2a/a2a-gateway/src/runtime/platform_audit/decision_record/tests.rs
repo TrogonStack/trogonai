@@ -79,7 +79,7 @@ fn an_allow_of_a_method_that_acts_is_an_enforced_must_audit_allow() {
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &rules,
         allowed(None),
@@ -104,7 +104,7 @@ fn an_allow_of_a_method_that_acts_is_an_enforced_must_audit_allow() {
     );
 
     let decision = gateway(&record);
-    assert_eq!(decision.target, "message/send@planner");
+    assert_eq!(decision.target, "SendMessage@planner");
     assert_eq!(
         decision.surface,
         EnumValue::from(GatewaySurface::GATEWAY_SURFACE_A2A_INGRESS)
@@ -119,7 +119,7 @@ fn an_allow_of_a_method_declared_read_only_is_best_effort() {
     let record = build(&event(
         &caller,
         &agent,
-        "tasks/get",
+        "GetTask",
         ReadOnly::Declared,
         &[],
         allowed(None),
@@ -136,7 +136,7 @@ fn a_deny_stands_whether_or_not_the_method_is_read_only() {
         let record = build(&event(
             &caller,
             &agent,
-            "tasks/get",
+            "GetTask",
             read_only,
             &[],
             Verdict::Denied(DenyReason::Tier2),
@@ -158,7 +158,7 @@ fn a_deny_carries_its_reason_code_and_the_layer_that_refused() {
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &rules,
         Verdict::Denied(DenyReason::Tier2),
@@ -182,7 +182,7 @@ fn an_allow_names_the_layers_that_evaluated_it_and_the_token_tier_one_decided_at
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &[],
         allowed(Some("GhUKEzE2MzI1")),
@@ -201,7 +201,7 @@ fn a_layer_that_was_off_is_not_reported_as_having_allowed() {
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &[],
         Verdict::Allowed(AllowedLayers::default()),
@@ -216,7 +216,7 @@ fn a_token_a_record_cannot_carry_is_left_off_and_the_allow_still_records() {
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &[],
         allowed(Some("")),
@@ -231,7 +231,7 @@ fn the_gateways_trace_id_and_the_request_id_correlate_the_record() {
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &[],
         allowed(None),
@@ -247,14 +247,7 @@ fn the_gateways_trace_id_and_the_request_id_correlate_the_record() {
 fn a_trace_id_or_request_id_a_record_cannot_carry_is_left_off() {
     let caller = person("alice");
     let agent = agent();
-    let mut event = event(
-        &caller,
-        &agent,
-        "message/send",
-        ReadOnly::Undeclared,
-        &[],
-        allowed(None),
-    );
+    let mut event = event(&caller, &agent, "SendMessage", ReadOnly::Undeclared, &[], allowed(None));
     event.trace_id = "not-a-uuid";
     event.request_id = Some("has space");
     let record = build(&event);
@@ -269,7 +262,7 @@ fn a_person_is_a_human_session_issued_by_the_tenant() {
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &[],
         allowed(None),
@@ -286,7 +279,7 @@ fn an_agent_is_an_agent_actor() {
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &[],
         allowed(None),
@@ -303,7 +296,7 @@ fn a_service_has_no_actor_arm_and_is_unattributed() {
     let record = build(&event(
         &caller,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &[],
         allowed(None),
@@ -324,7 +317,7 @@ fn a_hashed_principal_id_is_recorded_under_the_token_the_bus_carries() {
     let record = build(&event(
         &hashed,
         &agent,
-        "message/send",
+        "SendMessage",
         ReadOnly::Undeclared,
         &[],
         allowed(None),

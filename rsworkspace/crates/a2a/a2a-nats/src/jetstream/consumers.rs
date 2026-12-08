@@ -7,7 +7,7 @@
 //!
 //! Three flavors:
 //! - `stream_events_consumer`: filters on one `{task_id}` of one caller and delivers
-//!   everything from sequence 0. Used by `message/stream` once the bootstrap reply
+//!   everything from sequence 0. Used by `SendStreamingMessage` once the bootstrap reply
 //!   has named the task.
 //! - `gateway_stream_events_consumer`: the gateway never sees the bootstrap reply,
 //!   because the agent answers the caller's inbox directly, so it cannot narrow by
@@ -16,7 +16,7 @@
 //!   admitted, because a filter that wide cannot afford to replay.
 //! - `resubscribe_consumer`: filters on one `{task_id}` of one caller and uses
 //!   `ByStartSequence` from a client-supplied `last_seq + 1`. Used by
-//!   `tasks/resubscribe` for reconnect-after-disconnect, skipping already-seen
+//!   `SubscribeToTask` for reconnect-after-disconnect, skipping already-seen
 //!   events without replaying.
 
 use async_nats::jetstream::consumer::pull::Config;
@@ -49,7 +49,7 @@ pub fn gateway_events_consumer(prefix: &A2aPrefix, durable_name: &str, max_ack_p
     }
 }
 
-/// Caller-side `message/stream` consumer, opened once the bootstrap reply names the task.
+/// Caller-side `SendStreamingMessage` consumer, opened once the bootstrap reply names the task.
 ///
 /// Delivery starts at the beginning of the task's history rather than at the head,
 /// because the consumer can only be created after the reply and the agent may already
@@ -68,7 +68,7 @@ pub fn stream_events_consumer(prefix: &A2aPrefix, task_id: &A2aTaskId, caller: &
     }
 }
 
-/// Gateway-side `message/stream` consumer.
+/// Gateway-side `SendStreamingMessage` consumer.
 ///
 /// Unlike [`stream_events_consumer`] this one has no `task_id` to filter on, so it
 /// sees every task of the caller and the pump drops what is not its request.

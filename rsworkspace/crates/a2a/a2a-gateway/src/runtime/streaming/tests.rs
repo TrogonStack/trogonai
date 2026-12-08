@@ -32,7 +32,7 @@ fn headers_with_req_id(req_id: &str) -> HeaderMap {
 }
 
 fn payload_without_id() -> &'static [u8] {
-    br#"{"jsonrpc":"2.0","method":"tasks/resubscribe","params":{}}"#
+    br#"{"jsonrpc":"2.0","method":"SubscribeToTask","params":{}}"#
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn classify_returns_not_streaming_when_the_events_stream_head_is_unknown() {
 fn classify_spawns_tasks_resubscribe_without_an_events_stream_head() {
     // Resubscribe carries its own cursor in the params, so it never needs the head.
     let headers = headers_with_req_id("r-6");
-    let payload = br#"{"jsonrpc":"2.0","id":"r-6","method":"tasks/resubscribe","params":{"id":"t-1","last_seq":5}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"r-6","method":"SubscribeToTask","params":{"id":"t-1","last_seq":5}}"#;
     let intent = classify_streaming_spawn("tasks.resubscribe", &headers, payload, None);
     match intent {
         StreamingSpawnIntent::Spawn(StreamingIngressKind::TasksResubscribe { last_seq, .. }) => {
@@ -157,7 +157,7 @@ fn classify_spawns_tasks_resubscribe_without_an_events_stream_head() {
 #[test]
 fn classify_spawns_tasks_resubscribe_kind_with_resume_cursor() {
     let headers = headers_with_req_id("r-3");
-    let payload = br#"{"jsonrpc":"2.0","id":"r-3","method":"tasks/resubscribe","params":{"id":"t-1","last_seq":5}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"r-3","method":"SubscribeToTask","params":{"id":"t-1","last_seq":5}}"#;
     let intent = classify_streaming_spawn("tasks.resubscribe", &headers, payload, Some(0));
     match intent {
         StreamingSpawnIntent::Spawn(StreamingIngressKind::TasksResubscribe { task_id, last_seq, .. }) => {
@@ -174,7 +174,7 @@ fn classify_tasks_resubscribe_without_task_id_falls_through() {
     // spawn the pump -- the unary error path will surface
     // -32600/invalid_request to the caller.
     let headers = headers_with_req_id("r-4");
-    let payload = br#"{"jsonrpc":"2.0","id":"r-4","method":"tasks/resubscribe","params":{}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"r-4","method":"SubscribeToTask","params":{}}"#;
     let intent = classify_streaming_spawn("tasks.resubscribe", &headers, payload, Some(0));
     assert!(matches!(intent, StreamingSpawnIntent::NotStreaming));
 }
@@ -182,7 +182,7 @@ fn classify_tasks_resubscribe_without_task_id_falls_through() {
 #[test]
 fn classify_tasks_resubscribe_defaults_last_seq_to_zero_when_absent() {
     let headers = headers_with_req_id("r-5");
-    let payload = br#"{"jsonrpc":"2.0","id":"r-5","method":"tasks/resubscribe","params":{"id":"t-1"}}"#;
+    let payload = br#"{"jsonrpc":"2.0","id":"r-5","method":"SubscribeToTask","params":{"id":"t-1"}}"#;
     let intent = classify_streaming_spawn("tasks.resubscribe", &headers, payload, Some(0));
     match intent {
         StreamingSpawnIntent::Spawn(StreamingIngressKind::TasksResubscribe { last_seq, .. }) => {

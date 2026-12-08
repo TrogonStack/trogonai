@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `tasks/pushNotificationConfig/list` — list configured push notification webhooks.
+/// `ListTaskPushNotificationConfigs` — list configured push notification webhooks.
 #[derive(Debug)]
 pub struct PushListSubject {
     prefix: A2aPrefix,

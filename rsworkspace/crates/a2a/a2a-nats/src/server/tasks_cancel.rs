@@ -1,11 +1,11 @@
 use tracing::{instrument, warn};
 use trogon_semconv::span::A2A_SERVER_TASKS_CANCEL;
 
-use crate::constants::TASKS_CANCEL_METHOD as METHOD;
 use crate::server::handler::{A2aError, A2aExecutor};
 use crate::server::wire::{
     encode_error_reply, encode_success_reply, is_notification, parse_request_params, publish_reply,
 };
+use a2a::jsonrpc::methods::CANCEL_TASK as METHOD;
 
 #[instrument(
     name = A2A_SERVER_TASKS_CANCEL,
@@ -26,7 +26,7 @@ pub async fn handle<H, N>(
     }
 
     let Some(reply) = reply_subject else {
-        warn!("tasks/cancel received without reply subject; dropping");
+        warn!("CancelTask received without reply subject; dropping");
         return;
     };
 
@@ -42,7 +42,7 @@ pub async fn handle<H, N>(
         Ok(resp) => encode_success_reply(headers, &resp),
         Err(e) => encode_error_reply(headers, e.code, e.message, None),
     };
-    publish_reply(nats, &reply, encoded, "tasks/cancel reply").await;
+    publish_reply(nats, &reply, encoded, "CancelTask reply").await;
 }
 
 #[cfg(test)]
