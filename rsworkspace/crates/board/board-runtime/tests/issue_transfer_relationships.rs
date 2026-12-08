@@ -565,3 +565,107 @@ async fn returning_through_a_third_board_does_not_leave_a_stale_child_coordinate
     assert_eq!(parent_view.children, [child.id]);
     Ok(())
 }
+
+/// Holds a parent edit after it passed every check, right before it commits.
+struct HeldEdit {
+    caller: Caller,
+    calls: std::sync::atomic::AtomicUsize,
+    gate: std::sync::Arc<tokio::sync::Barrier>,
+    resume_after_transfer: bool,
+}
+
+impl BoardCallers for HeldEdit {
+    async fn caller(&self, _board: &str) -> Result<Option<Caller>> {
+        // The edit asks for the source, the new parent, and then the old parent; the third
+        // ask is its last check before the commit.
+        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
+            self.gate.wait().await;
+            if self.resume_after_transfer {
+                self.gate.wait().await;
+            }
+        }
+        Ok(Some(self.caller.clone()))
+    }
+}
+
+#[tokio::test]
+async fn a_parent_edit_racing_the_transfer_lock_is_rejected_or_survives_the_move() -> Result<()> {
+    let broker = common::Server::start().await;
+    let store = std::sync::Arc::new(Store::open(broker.jetstream().await).await?);
+    let who = owner();
+    let all = Credentials(who.clone(), None);
+    boards(&store, &who).await?;
+    for (round, resume_after_transfer) in [true, false, false, false, false].into_iter().enumerate() {
+        let child = store.create_issue(A, &who, data("Child"), None).await?;
+        let old = store.create_issue(A, &who, data("Old parent"), None).await?;
+        let new = store.create_issue(A, &who, data("New parent"), None).await?;
+        store
+            .change_scoped_relationship(
+                A,
+                &all,
+                &child.id,
+                RelationshipAction::SetParent {
+                    parent: old.id.clone(),
+                    before: None,
+                },
+            )
+            .await?;
+        let gate = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let held = HeldEdit {
+            caller: who.clone(),
+            calls: Default::default(),
+            gate: gate.clone(),
+            resume_after_transfer,
+        };
+        let transfer = tokio::spawn({
+            let (store, who, id) = (store.clone(), who.clone(), child.id.clone());
+            async move {
+                gate.wait().await;
+                let receipt = store
+                    .transfer_issue(A, &Credentials(who, None), &id, B, None, &format!("race-{round}"))
+                    .await;
+                if resume_after_transfer {
+                    gate.wait().await;
+                }
+                receipt
+            }
+        });
+        let edit = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            store.change_scoped_relationship(
+                A,
+                &held,
+                &child.id,
+                RelationshipAction::SetParent {
+                    parent: new.id.clone(),
+                    before: None,
+                },
+            ),
+        )
+        .await
+        .expect("the held edit finished");
+        transfer.await??;
+        store.reconcile_issue_transfers().await?;
+
+        let moved = store.scoped_relationships(B, &all, &child.id).await?.parent;
+        match edit {
+            Ok(_) => assert_eq!(
+                moved,
+                Some(format!("{A}/{}", new.id)),
+                "round {round}: the edit was overwritten"
+            ),
+            Err(_) => assert_eq!(
+                moved,
+                Some(format!("{A}/{}", old.id)),
+                "round {round}: a rejected edit moved"
+            ),
+        }
+        if resume_after_transfer {
+            assert!(
+                edit.is_err(),
+                "an edit resumed after the move must find the issue locked"
+            );
+        }
+    }
+    Ok(())
+}

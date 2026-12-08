@@ -14,8 +14,10 @@ use crate::relationship_scope::{IssueRef, map_references};
 
 mod constants;
 mod feed;
+mod guarded;
 use constants::{FILTER, SNAPSHOT};
 pub(crate) use feed::{FeedError, publish_guarded};
+pub(crate) use guarded::Guarded;
 
 fn cached_graph(value: &[u8], head: u64) -> Option<(u64, IssueGraph)> {
     let (cursor, state) = match EncodedSnapshot::from_bytes(value) {
