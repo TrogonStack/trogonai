@@ -22,6 +22,16 @@ use super::{
 };
 use crate::{board_id, thread_id};
 
+fn target_order(target: &ReactionTarget) -> (bool, bool, &str, &str, &str) {
+    (
+        target.kind == "dependency",
+        target.kind != "outputs",
+        &target.thread,
+        &target.kind,
+        &target.dependency,
+    )
+}
+
 #[derive(Serialize, Deserialize)]
 struct Stamped<T> {
     seq: u64,
@@ -340,7 +350,7 @@ impl TaskQueue<'_> {
             });
         }
         if let Some(last) = resume_after {
-            targets.retain(|target| super::reactor::target_order(target) > super::reactor::target_order(last));
+            targets.retain(|target| target_order(target) > target_order(last));
         }
         let mut edges = BTreeMap::new();
         if (matches!(

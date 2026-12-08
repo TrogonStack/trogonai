@@ -17,16 +17,6 @@ use trogonai_proto::board::tasks::v1::{
 use super::{TaskQueue, clock_ms};
 use crate::{Family, thread_revision::is_revision_conflict};
 
-pub(super) fn target_order(target: &ReactionTarget) -> (bool, bool, &str, &str, &str) {
-    (
-        target.kind == "dependency",
-        target.kind != "outputs",
-        &target.thread,
-        &target.kind,
-        &target.dependency,
-    )
-}
-
 impl TaskQueue<'_> {
     pub(super) async fn tick_rows(&self, board: &str) -> Result<()> {
         let high = self.project_rows(board).await?;

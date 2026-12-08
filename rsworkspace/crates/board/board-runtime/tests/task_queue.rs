@@ -8,6 +8,7 @@ use board_runtime::{
     access::Caller,
     tasks::{PlanNeed, PlanTask},
 };
+use buffa::Message;
 use futures_util::TryStreamExt;
 
 use board_domain::{
@@ -1315,7 +1316,6 @@ async fn claim_poll_leaves_an_empty_queue_without_claim_subjects() -> anyhow::Re
 
 #[tokio::test]
 async fn fanout_plans_settle_every_dependent_across_pages() -> anyhow::Result<()> {
-    use buffa::Message;
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await?;

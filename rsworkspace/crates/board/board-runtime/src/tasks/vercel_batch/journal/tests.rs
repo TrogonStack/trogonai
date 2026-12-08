@@ -1,7 +1,7 @@
 use super::super::{
     admission::{BatchAdmissionError, Cancellation},
     receipt_subject,
-    test_hook::{AT, CRASH_AFTER_CLAIM, Point},
+    test_hook::{AT, CRASH_AFTER_CLAIM, Point, READY_EVOLUTIONS},
 };
 use crate::reservation::{Reserved, message_identity, thread_identity};
 use crate::{
@@ -13,7 +13,8 @@ use crate::{
 };
 use board_domain::issue::{IssueStatus, NewIssue};
 use board_domain::reservation::ClaimAction;
-use board_domain::thread::ThreadState;
+use board_domain::task::TaskCommand;
+use board_domain::thread::{ThreadAction, ThreadState};
 use buffa::Message;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Barrier;
@@ -1005,7 +1006,6 @@ async fn prerequisite(store: &Store, caller: &Caller) -> Result<String> {
 }
 
 async fn complete_prerequisite(store: &Store, caller: &Caller, thread: &str) -> Result<()> {
-    use board_domain::{task::TaskCommand, thread::ThreadAction};
     for command in [
         TaskCommand::Claim { lease_ms: 60_000 },
         TaskCommand::Complete { epoch: 1 },
@@ -1073,7 +1073,6 @@ async fn attached_batch_task_observes_already_processed_completion() -> Result<(
 
 #[tokio::test]
 async fn materialization_folds_ready_events_linearly() -> Result<()> {
-    use super::super::test_hook::READY_EVOLUTIONS;
     let (_server, store, caller) = start().await?;
     let mut input = batch(None, "progress")?;
     input.tasks.clear();
