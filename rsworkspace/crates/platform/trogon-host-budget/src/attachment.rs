@@ -10,10 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, ensure};
-use rustix::net::{
-    self, RecvAncillaryBuffer, RecvAncillaryMessage, SendAncillaryBuffer, SendAncillaryMessage,
-};
+use rustix::net::{self, RecvAncillaryBuffer, RecvAncillaryMessage, SendAncillaryBuffer, SendAncillaryMessage};
 use serde::{Deserialize, Serialize};
+use trogon_std::env::{EnumerateEnv as _, SystemEnv};
 
 #[derive(Deserialize, Serialize)]
 pub struct CommandSpec {
@@ -38,7 +37,9 @@ impl CommandSpec {
             argv: argv.to_vec(),
             cwd: std::env::current_dir()?,
             mask,
-            env: std::env::vars_os()
+            env: SystemEnv
+                .vars_os()
+                .into_iter()
                 .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
                 .collect(),
             lease,
@@ -57,12 +58,7 @@ pub fn send(stream: UnixStream, spec: CommandSpec) -> anyhow::Result<()> {
         control.push(SendAncillaryMessage::ScmRights(&fds)),
         "stdio control frame too small"
     );
-    net::sendmsg(
-        &stream,
-        &[IoSlice::new(b"I")],
-        &mut control,
-        net::SendFlags::empty(),
-    )?;
+    net::sendmsg(&stream, &[IoSlice::new(b"I")], &mut control, net::SendFlags::empty())?;
     let mut writer = std::io::BufWriter::new(&stream);
     serde_json::to_writer(&mut writer, &spec)?;
     writer.flush()?;
@@ -108,12 +104,18 @@ pub fn exec(endpoint: &Path) -> anyhow::Result<()> {
     match &spec.jobserver {
         // Cargo prefers an inherited jobserver over -j, and hands it to rustc and build
         // scripts. Plain MAKEFLAGS stays as the caller set it: make < 4.4 rejects `fifo:`.
-        Some(flags) => command
-            .env("CARGO_MAKEFLAGS", flags)
-            .env_remove("CARGO_BUILD_JOBS"),
+        // Ninja (1.13+) reads the jobserver only from MAKEFLAGS, so a direct Ninja run gets it there.
+        Some(flags) => {
+            if std::path::Path::new(program).file_name().is_some_and(|n| n == "ninja") {
+                command.env("MAKEFLAGS", flags);
+            }
+            command.env("CARGO_MAKEFLAGS", flags).env_remove("CARGO_BUILD_JOBS")
+        }
+        // The lease's job count, not a jobserver the caller inherited.
         None => command
             .env("CARGO_BUILD_JOBS", spec.cpu.to_string())
-            .env("MAKEFLAGS", format!("-j{}", spec.cpu)),
+            .env("MAKEFLAGS", format!("-j{}", spec.cpu))
+            .env_remove("CARGO_MAKEFLAGS"),
     };
     command
         .stdin(Stdio::from(stdin))

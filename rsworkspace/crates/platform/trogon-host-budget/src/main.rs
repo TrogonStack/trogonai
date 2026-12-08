@@ -1,17 +1,31 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "the server hands each granted Lease to lifecycle, which runs its command and reports back through it"
+    )
+)]
+
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 mod attachment;
 mod client;
+mod constants;
 mod gc;
 mod host;
 mod jobserver;
+mod lane;
 mod ledger;
 mod lifecycle;
 mod protocol;
 mod server;
+mod shim;
+mod sizing;
 
 #[derive(Parser)]
 #[command(about = "One CPU and memory budget for every agent run on this host")]
@@ -45,23 +59,12 @@ enum Cmd {
         /// Read the PSI percentage from this file instead of /proc/pressure/memory. For tests.
         #[arg(long)]
         pressure_from: Option<PathBuf>,
-        /// How many times later work may start ahead of a queue head that does not fit.
-        #[arg(long, default_value_t = 0)]
-        max_bypass: u32,
-        /// Share CPU through one host jobserver (--cpu tokens) instead of reserving slots.
-        #[arg(long)]
-        jobserver: bool,
-        /// At most this many large leases (see --large-cpu) run at once; smaller work
-        /// is not held behind them.
-        #[arg(long)]
-        max_large: Option<u32>,
-        /// Leases smaller than --large-cpu share a jobserver of this many tokens on top
-        /// of --cpu; larger leases reserve slots. Small work never waits for big builds.
-        #[arg(long, conflicts_with = "jobserver")]
-        small_pool: Option<u32>,
-        /// A lease asking for at least this many CPUs counts as large.
-        #[arg(long, default_value_t = 4)]
-        large_cpu: u32,
+        /// A CPU lane (repeatable): NAME=slots[:SIZE] or NAME=pool[:SIZE], then
+        /// ,min-cpu=N (default 1) and ,max=N. A lane with no SIZE gets --cpu. A request
+        /// goes to the lane with the highest min-cpu at or below what it asks for.
+        /// Slots only: --lane all=slots
+        #[arg(long = "lane", default_values_t = constants::DEFAULT_LANES.map(String::from))]
+        lanes: Vec<String>,
         #[arg(long, value_enum, default_value_t = lifecycle::Isolation::Auto)]
         isolation: lifecycle::Isolation,
         /// Linux cgroup leases: throttle each lease at its declared memory (memory.high).
@@ -82,11 +85,16 @@ enum Cmd {
         force: bool,
     },
     /// Wait for budget, then run a command with it.
+    ///
+    /// With neither --cpu nor --mem-mb the command's kind picks both: a build or test
+    /// with no Cargo target dir yet asks for 8 CPUs and 3000 MB, one over an existing
+    /// target dir 2 CPUs and 1000 MB, anything else 1 CPU and 500 MB. Given one of
+    /// them, the other is 1 CPU or 0 MB.
     Run {
-        #[arg(long, default_value_t = 1)]
-        cpu: u32,
-        #[arg(long, default_value_t = 0)]
-        mem_mb: u64,
+        #[arg(long)]
+        cpu: Option<u32>,
+        #[arg(long)]
+        mem_mb: Option<u64>,
         /// Work key: refuse to start while another run holds it.
         #[arg(long)]
         key: Option<String>,
@@ -101,10 +109,10 @@ enum Cmd {
     Gc {
         #[arg(long, required = true)]
         root: Vec<PathBuf>,
-        #[arg(long)]
+        #[arg(long, value_parser = gb_limit)]
         max_total_gb: Option<f64>,
         /// Free space to reach on the filesystem of the first --root.
-        #[arg(long)]
+        #[arg(long, value_parser = gb_limit)]
         min_free_gb: Option<f64>,
         #[arg(long, default_value_t = 4)]
         depth: usize,
@@ -117,8 +125,26 @@ enum Cmd {
     },
 }
 
+/// One path per user, the same whatever a process's `TMPDIR` or session.
 fn default_socket() -> PathBuf {
-    std::env::temp_dir().join(format!("host-budget-{}.sock", unsafe { libc::getuid() }))
+    PathBuf::from(format!("/tmp/host-budget-{}.sock", rustix::process::getuid().as_raw()))
+}
+
+/// A GC limit: a negative one would become 0 and delete every target dir.
+fn gb_limit(s: &str) -> Result<f64, String> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .ok_or_else(|| format!("{s:?} is not a finite, not negative number of GB"))
+}
+
+/// A command's result, written to stdout for the caller to read or pipe.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "status and gc print their results as the command's output")
+)]
+fn output(line: std::fmt::Arguments<'_>) {
+    println!("{line}");
 }
 
 fn gb(v: f64) -> u64 {
@@ -126,21 +152,27 @@ fn gb(v: f64) -> u64 {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Read and restore the mask before starting any runtime threads.
+    let mask = unsafe { libc::umask(0o077) };
+    unsafe { libc::umask(mask) };
+    // Before the internal flags: a shimmed tool's own arguments are not ours.
+    if let Some(name) = shim::invoked_as() {
+        let socket = SystemEnv
+            .var_os("HOSTBUDGET_SOCKET")
+            .map_or_else(default_socket, PathBuf::from);
+        std::process::exit(shim::run(&name, &socket, mask)?);
+    }
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         #[cfg(target_os = "linux")]
         Some("--execution-id") => std::process::exit(sandbox_command_supervisor::run()),
         Some("--attach-stdio") => {
             return attachment::exec(&PathBuf::from(
-                args.next()
-                    .ok_or_else(|| anyhow::anyhow!("missing endpoint"))?,
+                args.next().ok_or_else(|| anyhow::anyhow!("missing endpoint"))?,
             ));
         }
         _ => {}
     }
-    // Read and restore the mask before starting any runtime threads.
-    let mask = unsafe { libc::umask(0o077) };
-    unsafe { libc::umask(mask) };
     cli(mask)
 }
 
@@ -155,33 +187,33 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             available_from,
             max_memory_pressure,
             pressure_from,
-            max_bypass,
-            jobserver,
-            max_large,
-            small_pool,
-            large_cpu,
+            lanes,
             isolation,
             memory_high,
             log,
             tick_ms,
         } => {
+            tracing_subscriber::fmt()
+                .with_writer(std::io::stderr)
+                .with_env_filter(
+                    tracing_subscriber::EnvFilter::try_from_default_env()
+                        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+                )
+                .init();
             let cpu = cpu.unwrap_or_else(host::cpu_count);
+            let lanes = lanes
+                .iter()
+                .map(|s| s.parse::<lane::LaneSpec>().map(|spec| spec.resolve(cpu)))
+                .collect::<Result<_, _>>()
+                .map_err(anyhow::Error::msg)?;
             server::serve(server::Config {
                 socket: cli.socket,
-                cpu,
+                lanes,
                 mem_mb: mem_mb.unwrap_or_else(|| host::total_mb() * 8 / 10),
                 reserve_mb,
                 memory: available_from.map_or(host::MemorySource::Os, host::MemorySource::File),
-                pressure: pressure_from
-                    .map_or(host::PressureSource::Os, host::PressureSource::File),
+                pressure: pressure_from.map_or(host::PressureSource::Os, host::PressureSource::File),
                 max_memory_pressure,
-                max_bypass,
-                max_large: max_large.map(|n| (n, large_cpu)),
-                small_pool: if jobserver {
-                    Some((cpu, u32::MAX))
-                } else {
-                    small_pool.map(|n| (n, large_cpu))
-                },
                 isolation: isolation.resolve()?,
                 memory_high,
                 log,
@@ -197,23 +229,30 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
             argv,
         } => {
             let cwd = std::env::current_dir()?;
-            let label = label.unwrap_or_else(|| argv.join(" "));
+            let (cpu, mem_mb, fit, kind) = match (cpu, mem_mb) {
+                (None, None) => {
+                    let size = sizing::size(&argv, &cwd);
+                    (size.cpu, size.mem_mb, true, format!("{} ", size.kind.name()))
+                }
+                (cpu, mem_mb) => (cpu.unwrap_or(1), mem_mb.unwrap_or(0), false, String::new()),
+            };
             let req = ledger::Request {
                 cpu,
                 mem_mb,
+                fit,
                 key,
+                label: label.unwrap_or_else(|| format!("{kind}{}", argv.join(" "))),
                 cwd,
-                label,
             };
             let code = client::run(&cli.socket, req, &argv, mask).await?;
             std::process::exit(code);
         }
         Cmd::Release { lease, force: _ } => client::force_release(&cli.socket, lease).await,
         Cmd::Status => {
-            println!(
+            output(format_args!(
                 "{}",
                 serde_json::to_string_pretty(&client::status(&cli.socket).await?)?
-            );
+            ));
             Ok(())
         }
         Cmd::Gc {
@@ -228,11 +267,7 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
                 Vec::new()
             } else {
                 let s = client::status(&cli.socket).await?;
-                s.leases
-                    .into_iter()
-                    .chain(s.queued)
-                    .map(|l| l.request.cwd)
-                    .collect()
+                s.leases.into_iter().chain(s.queued).map(|l| l.request.cwd).collect()
             };
             let targets: Vec<_> = root
                 .iter()
@@ -243,18 +278,13 @@ async fn cli(mask: libc::mode_t) -> anyhow::Result<()> {
                 max_total_bytes: max_total_gb.map(gb),
                 min_free_bytes: min_free_gb.map(gb),
             };
-            let plan = gc::plan(
-                targets,
-                &busy,
-                host::free_bytes(&root[0]).unwrap_or(u64::MAX),
-                &limits,
-            );
+            let plan = gc::plan(targets, &busy, host::free_bytes(&root[0]).unwrap_or(u64::MAX), &limits);
             let show = |verb: &str, t: &gc::TargetDir| {
-                println!(
+                output(format_args!(
                     "{verb:9} {:8.2} GB  {}",
                     t.bytes as f64 / (1u64 << 30) as f64,
                     t.path.display()
-                )
+                ))
             };
             plan.protected.iter().for_each(|t| show("protected", t));
             plan.kept.iter().for_each(|t| show("keep", t));

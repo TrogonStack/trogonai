@@ -1,6 +1,7 @@
 //! What the operating system says about memory, processes and disk.
 
 use std::collections::HashMap;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -52,11 +53,7 @@ fn parse_psi_some_avg10(text: &str) -> Option<f64> {
 
 /// Bytes in a cgroup v2 file such as `memory.current` or `memory.peak`, in MB.
 pub fn cgroup_mb(cgroup: &Path, file: &str) -> Option<u64> {
-    let bytes: u64 = std::fs::read_to_string(cgroup.join(file))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
+    let bytes: u64 = std::fs::read_to_string(cgroup.join(file)).ok()?.trim().parse().ok()?;
     Some(bytes / (1024 * 1024))
 }
 
@@ -89,10 +86,7 @@ fn os_available_mb() -> Option<u64> {
             .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
             .unwrap_or(0)
     };
-    let free = pages("Pages free")
-        + pages("Pages inactive")
-        + pages("Pages speculative")
-        + pages("Pages purgeable");
+    let free = pages("Pages free") + pages("Pages inactive") + pages("Pages speculative") + pages("Pages purgeable");
     Some(free * page / (1024 * 1024))
 }
 
@@ -104,12 +98,7 @@ fn os_available_mb() -> Option<u64> {
 /// Total memory in MB.
 pub fn total_mb() -> u64 {
     // SAFETY: sysconf has no preconditions.
-    let (pages, size) = unsafe {
-        (
-            libc::sysconf(libc::_SC_PHYS_PAGES),
-            libc::sysconf(libc::_SC_PAGESIZE),
-        )
-    };
+    let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
     (pages.max(0) as u64) * (size.max(0) as u64) / (1024 * 1024)
 }
 
@@ -153,7 +142,6 @@ pub fn kill_group(pgid: u32, sig: libc::c_int) {
 
 /// Free bytes on the filesystem holding `path`.
 pub fn free_bytes(path: &Path) -> std::io::Result<u64> {
-    use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: `c` is a valid NUL-terminated path and `st` is a writable statvfs.
@@ -164,10 +152,4 @@ pub fn free_bytes(path: &Path) -> std::io::Result<u64> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn reads_psi_some_avg10() {
-        let text = "some avg10=12.50 avg60=3.00 avg300=1.00 total=1\nfull avg10=1.00 avg60=0 avg300=0 total=1\n";
-        assert_eq!(super::parse_psi_some_avg10(text), Some(12.5));
-    }
-}
+mod tests;

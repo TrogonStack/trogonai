@@ -1,0 +1,222 @@
+//! The host's budget, with no I/O: who holds what, who waits, and who goes next.
+//!
+//! CPU is split into lanes ([`Lane`]). Each lane keeps its own first-in, first-out
+//! queue, so a full lane never holds up another: a waiting big build cannot delay a
+//! small check. Memory is one budget for the whole host.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::lane::{self, Lane};
+
+pub type LeaseId = u64;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Request {
+    pub cpu: u32,
+    pub mem_mb: u64,
+    /// Work key ("issue-123", "pr-2049-tests"). Two live holders of one key are refused.
+    pub key: Option<String>,
+    pub cwd: PathBuf,
+    pub label: String,
+    /// The size is a default, not a demand: cut the CPU to what the lane that takes
+    /// the request holds, and the memory to the host budget, instead of refusing it.
+    #[serde(default)]
+    pub fit: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Admit {
+    Queued { id: LeaseId, position: usize },
+    Refused(String),
+}
+
+/// What the OS says right now. `available_mb: None` skips the free-memory check.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HostSignal {
+    pub available_mb: Option<u64>,
+    /// Memory pressure (PSI) is above the configured limit.
+    pub pressured: bool,
+}
+
+/// A lane's load right now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaneUse {
+    /// Slots reserved, or tokens charged (one per lease).
+    pub used: u32,
+    pub running: u32,
+}
+
+#[derive(Debug)]
+struct Waiting {
+    id: LeaseId,
+    req: Request,
+}
+
+#[derive(Debug)]
+pub struct Ledger {
+    /// Highest `min_cpu` first, so the first lane that takes a request is its lane.
+    lanes: Vec<Lane>,
+    mem_total_mb: u64,
+    reserve_mb: u64,
+    next_id: LeaseId,
+    leases: BTreeMap<LeaseId, Request>,
+    queue: VecDeque<Waiting>,
+}
+
+impl Ledger {
+    pub fn new(lanes: Vec<Lane>, mem_total_mb: u64, reserve_mb: u64) -> Result<Self, String> {
+        Ok(Self {
+            lanes: lane::validate(lanes)?,
+            mem_total_mb,
+            reserve_mb,
+            next_id: 1,
+            leases: BTreeMap::new(),
+            queue: VecDeque::new(),
+        })
+    }
+
+    pub fn lanes(&self) -> &[Lane] {
+        &self.lanes
+    }
+
+    /// Index into [`Ledger::lanes`] of the lane that serves `req`.
+    pub fn lane_of(&self, req: &Request) -> usize {
+        let cpu = req.cpu.max(1);
+        // `validate` guarantees the last lane takes 1 cpu, so the fallback is never used.
+        self.lanes
+            .iter()
+            .position(|l| l.min_cpu <= cpu)
+            .unwrap_or(self.lanes.len().saturating_sub(1))
+    }
+
+    pub fn lane_use(&self, lane: usize) -> LaneUse {
+        self.leases
+            .values()
+            .filter(|r| self.lane_of(r) == lane)
+            .fold(LaneUse::default(), |u, r| LaneUse {
+                used: u.used + self.lanes[lane].cost(r.cpu),
+                running: u.running + 1,
+            })
+    }
+
+    pub fn mem_total_mb(&self) -> u64 {
+        self.mem_total_mb
+    }
+
+    pub fn get(&self, id: LeaseId) -> Option<&Request> {
+        self.leases.get(&id)
+    }
+
+    pub fn is_leased(&self, id: LeaseId) -> bool {
+        self.leases.contains_key(&id)
+    }
+
+    pub fn leases(&self) -> impl Iterator<Item = (LeaseId, &Request)> {
+        self.leases.iter().map(|(id, r)| (*id, r))
+    }
+
+    pub fn queued(&self) -> impl Iterator<Item = (LeaseId, &Request)> {
+        self.queue.iter().map(|w| (w.id, &w.req))
+    }
+
+    pub fn mem_used_mb(&self) -> u64 {
+        self.leases.values().map(|r| r.mem_mb).sum()
+    }
+
+    /// Queues `req`; the caller runs [`Ledger::pump`] to grant it, so there is one grant path.
+    pub fn submit(&mut self, mut req: Request) -> Admit {
+        req.cpu = req.cpu.max(1);
+        // Each pass lowers the CPU, so this ends at a lane the request fits.
+        while req.fit {
+            let lane = &self.lanes[self.lane_of(&req)];
+            if lane.cost(req.cpu) <= lane.size {
+                break;
+            }
+            req.cpu = lane.size;
+        }
+        if req.fit {
+            req.mem_mb = req.mem_mb.min(self.mem_total_mb);
+        }
+        let lane = &self.lanes[self.lane_of(&req)];
+        if lane.cost(req.cpu) > lane.size {
+            return Admit::Refused(format!(
+                "asks for {} cpu but lane {} has {} slots",
+                req.cpu, lane.name, lane.size
+            ));
+        }
+        if req.mem_mb > self.mem_total_mb {
+            return Admit::Refused(format!(
+                "asks for {} MB but the host budget is {} MB",
+                req.mem_mb, self.mem_total_mb
+            ));
+        }
+        if let Some(key) = &req.key {
+            let holder = self
+                .leases()
+                .chain(self.queued())
+                .find(|(_, r)| r.key.as_ref() == Some(key));
+            if let Some((id, r)) = holder {
+                return Admit::Refused(format!(
+                    "key {key:?} is held by lease {id} ({}) in {}",
+                    r.label,
+                    r.cwd.display()
+                ));
+            }
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.queue.push_back(Waiting { id, req });
+        Admit::Queued {
+            id,
+            position: self.queue.len(),
+        }
+    }
+
+    /// Drops a lease or a queued request and returns it. Unknown ids are ignored, so a
+    /// double release is harmless.
+    pub fn release(&mut self, id: LeaseId) -> Option<Request> {
+        self.leases.remove(&id).or_else(|| {
+            let at = self.queue.iter().position(|w| w.id == id)?;
+            self.queue.remove(at).map(|w| w.req)
+        })
+    }
+
+    /// Grants each lane's head while it fits. Nothing passes the head of its own lane.
+    pub fn pump(&mut self, host: HostSignal) -> Vec<LeaseId> {
+        let mut granted = Vec::new();
+        // Memory the OS reported free has not yet been touched by leases granted in this pass.
+        let mut avail = host.available_mb;
+        loop {
+            let mut seen = vec![false; self.lanes.len()];
+            let pick = (0..self.queue.len()).find(|&i| {
+                let lane = self.lane_of(&self.queue[i].req);
+                !std::mem::replace(&mut seen[lane], true) && self.fits(&self.queue[i].req, avail, host.pressured)
+            });
+            let Some(w) = pick.and_then(|at| self.queue.remove(at)) else {
+                break;
+            };
+            avail = avail.map(|a| a.saturating_sub(w.req.mem_mb));
+            self.leases.insert(w.id, w.req);
+            granted.push(w.id);
+        }
+        granted
+    }
+
+    fn fits(&self, req: &Request, available_mb: Option<u64>, pressured: bool) -> bool {
+        let index = self.lane_of(req);
+        let lane = &self.lanes[index];
+        let now = self.lane_use(index);
+        let cpu_ok = now.used + lane.cost(req.cpu) <= lane.size && lane.max_running.is_none_or(|m| now.running < m);
+        let declared = cpu_ok && self.mem_used_mb() + req.mem_mb <= self.mem_total_mb;
+        // With nothing running, waiting on the OS can only wait forever, so admit anyway.
+        let real = self.leases.is_empty()
+            || (!pressured && available_mb.is_none_or(|a| a.saturating_sub(self.reserve_mb) >= req.mem_mb));
+        declared && real
+    }
+}
+
+#[cfg(test)]
+mod tests;

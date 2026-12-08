@@ -10,7 +10,18 @@
 use crate::protocol::{self, ClientMsg, Reader};
 use crate::server::Lease;
 use anyhow::Context;
+#[cfg(not(target_os = "linux"))]
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+#[cfg(target_os = "linux")]
+use sandbox_command_supervisor::protocol::{self as supervisor, CommandWire, EventWire, ExecutionId};
+#[cfg(target_os = "linux")]
+use std::io::Write as _;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::time::{Duration, Instant};
+#[cfg(target_os = "linux")]
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Isolation {
@@ -52,17 +63,10 @@ fn systemd_scopes_work() -> bool {
 
 /// A shell's view of how the command ended: its code, or 128 + the signal.
 fn exit_code(status: std::process::ExitStatus) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
-    status
-        .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+    status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
 }
 
-pub async fn run(
-    lease: &mut Lease,
-    endpoint: &Path,
-    client: &mut Reader,
-) -> anyhow::Result<(i32, bool)> {
+pub async fn run(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
     match lease.isolation() {
         #[cfg(target_os = "linux")]
         Isolation::Cgroup => run_cgroup(lease, endpoint, client).await,
@@ -95,12 +99,7 @@ fn cgroup_gone(cgroup: &Path) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-async fn run_cgroup(
-    lease: &mut Lease,
-    endpoint: &Path,
-    client: &mut Reader,
-) -> anyhow::Result<(i32, bool)> {
-    use std::time::{Duration, Instant};
+async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
     let unit = format!("host-budget-{}-{}", std::process::id(), lease.id);
     let mut cmd = tokio::process::Command::new("systemd-run");
     cmd.args(["--user", "--scope", "--quiet", "--collect"])
@@ -140,8 +139,12 @@ async fn run_cgroup(
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
     lease.in_cgroup(cgroup.clone());
+    // A failed write leaves the family running, so the root's group is killed instead:
+    // otherwise a long command would hold its lease with no client and no deadline.
     let kill_all = || {
-        let _ = std::fs::write(cgroup.join("cgroup.kill"), "1");
+        if std::fs::write(cgroup.join("cgroup.kill"), "1").is_err() && !cgroup_gone(&cgroup) {
+            crate::host::kill_group(pid, libc::SIGKILL);
+        }
     };
 
     let mut connected = true;
@@ -162,10 +165,7 @@ async fn run_cgroup(
     kill_all();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !cgroup_gone(&cgroup) {
-        anyhow::ensure!(
-            Instant::now() < deadline,
-            "scope {unit} still populated after 30 s"
-        );
+        anyhow::ensure!(Instant::now() < deadline, "scope {unit} still populated after 30 s");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     lease.confirm_absent();
@@ -174,27 +174,13 @@ async fn run_cgroup(
 
 async fn client_signal(client: &mut Reader) -> Option<i32> {
     match protocol::recv(client).await {
-        Ok(Some(ClientMsg::Signal { signal }))
-            if matches!(signal, libc::SIGINT | libc::SIGTERM) =>
-        {
-            Some(signal)
-        }
+        Ok(Some(ClientMsg::Signal { signal })) if matches!(signal, libc::SIGINT | libc::SIGTERM) => Some(signal),
         _ => None,
     }
 }
 
 #[cfg(target_os = "linux")]
-async fn run_supervisor(
-    lease: &mut Lease,
-    endpoint: &Path,
-    client: &mut Reader,
-) -> anyhow::Result<(i32, bool)> {
-    use sandbox_command_supervisor::protocol::{
-        self as supervisor, CommandWire, EventWire, ExecutionId,
-    };
-    use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, BufReader};
-    use tokio::process::Command;
+async fn run_supervisor(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
     let execution = ExecutionId::new(lease.id.to_string())?;
     let exe = self_exe()?;
     let argv = vec![
@@ -202,15 +188,14 @@ async fn run_supervisor(
         "--attach-stdio".into(),
         endpoint.to_str().context("non-UTF8 endpoint")?.to_owned(),
     ];
-    let mut helper = Command::new(exe)
+    let mut helper = tokio::process::Command::new(exe)
         .args(["--execution-id", execution.as_str()])
         .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
         .spawn()?;
     let mut input = helper.stdin.take();
-    let mut events =
-        BufReader::new(helper.stdout.take().context("missing supervisor output")?).lines();
+    let mut events = BufReader::new(helper.stdout.take().context("missing supervisor output")?).lines();
     let mut sequence = 0;
     let mut connected = true;
     let mut released = false;
@@ -301,12 +286,11 @@ async fn run_supervisor(
                 }
                 EventWire::Error { code, .. } => {
                     failure = Some(code.to_string());
-                    eprintln!("host-budget: supervisor: {code}");
+                    tracing::warn!(%code, "supervisor error");
                     continue;
                 }
                 EventWire::Output { data, .. } => {
                     // Attached workloads write directly to the caller. This is helper output.
-                    use std::io::Write;
                     std::io::stderr().write_all(&data)?;
                     continue;
                 }
@@ -331,7 +315,6 @@ async fn write_control(
     input: &mut Option<tokio::process::ChildStdin>,
     command: &sandbox_command_supervisor::CommandWire,
 ) -> anyhow::Result<()> {
-    use tokio::io::AsyncWriteExt;
     let mut bytes = Vec::new();
     sandbox_command_supervisor::protocol::write_command(&mut bytes, command)?;
     input
@@ -343,11 +326,7 @@ async fn write_control(
 }
 
 #[cfg(not(target_os = "linux"))]
-async fn run_process_group(
-    lease: &mut Lease,
-    endpoint: &Path,
-    client: &mut Reader,
-) -> anyhow::Result<(i32, bool)> {
+async fn run_process_group(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
     let mut child = tokio::process::Command::new(self_exe()?)
         .arg("--attach-stdio")
         .arg(endpoint)
@@ -360,14 +339,8 @@ async fn run_process_group(
     // Keep the exited leader waitable until the final signal. Its pid cannot be
     // recycled into an unrelated process group while it is still our child.
     let mut exited = tokio::task::spawn_blocking(move || {
-        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
         let leader = Pid::from_raw(pid as i32).context("invalid child pid")?;
-        rustix::io::retry_on_intr(|| {
-            waitid(
-                WaitId::Pid(leader),
-                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-            )
-        })?;
+        rustix::io::retry_on_intr(|| waitid(WaitId::Pid(leader), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT))?;
         anyhow::Ok(())
     });
     loop {
