@@ -269,3 +269,77 @@ fn state_snapshot_payload_round_trips_the_decider_state() {
 
     assert_eq!(Artifacts::from(decoded), state);
 }
+
+fn replay(records: &[(&str, Vec<u8>)]) -> Artifacts {
+    records
+        .iter()
+        .fold(Artifacts::default(), |state, (event_type, payload)| {
+            let event = ArtifactEvent::decode(trogon_decider::EventData::new(event_type, payload))
+                .unwrap()
+                .into_decoded()
+                .expect("artifact record should decode");
+            state.evolve(&event).unwrap()
+        })
+}
+
+fn encoded(event: &ArtifactEvent) -> (&'static str, Vec<u8>) {
+    (event.event_type().unwrap(), EventEncode::encode(event).unwrap())
+}
+
+#[test]
+fn replay_rebuilds_state_from_legacy_json_and_protobuf_records() {
+    let mut records: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "issue.artifact_created",
+            br#"{"issue_id":"issue-1","actor":"actor","receipt":{"key":"key-1","fingerprint":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7]},"outcome":{"Saved":{"id":"art-1","number":1,"issue_id":"issue-1","revision":1,"creator":"actor","updated_by":"actor","created_at_ms":10,"updated_at_ms":10,"kind":"generic","name":"Notes","body":"Body"}}}"#.to_vec(),
+        ),
+        (
+            "issue.artifact_created",
+            br#"{"issue_id":"issue-1","actor":"actor","receipt":null,"outcome":{"Saved":{"id":"art-2","number":2,"issue_id":"issue-1","revision":1,"creator":"actor","updated_by":"actor","created_at_ms":30,"updated_at_ms":30,"kind":"plan","name":"Second","body":"Steps"}}}"#.to_vec(),
+        ),
+        (
+            "issue.artifact_moved",
+            br#"{"issue_id":"issue-1","actor":"actor","receipt":null,"outcome":{"Moved":{"number":2,"revision":1,"before":1,"order_token":"token"}}}"#.to_vec(),
+        ),
+    ];
+    let legacy = replay(&records);
+    assert_eq!(legacy.order(), vec![2, 1]);
+
+    let (legacy, updated) = apply(
+        legacy,
+        &command(ArtifactRequest::Update {
+            number: 1,
+            expected: Some(1),
+            patch: ArtifactPatch {
+                name: Some("Notes v2".to_owned()),
+                body: None,
+            },
+        }),
+    );
+    let (_, created) = apply(legacy, &command(create("Third")));
+    records.push(encoded(&updated));
+    records.push(encoded(&created));
+
+    let state = replay(&records);
+    assert_eq!(state.last_number, 3);
+    assert_eq!(state.order(), vec![2, 1, 3]);
+    let first = state.get(1).unwrap();
+    assert_eq!((first.revision, first.content.name.as_str()), (2, "Notes v2"));
+    assert_eq!((first.creator.as_str(), first.created_at_ms), ("actor", 10));
+    let second = state.get(2).unwrap();
+    assert_eq!(
+        (second.content.kind, second.content.body.as_str()),
+        (ArtifactKind::Plan, "Steps")
+    );
+    assert_eq!(state.get(3).unwrap().content.name, "Third");
+
+    let mut retry = command(create("Notes"));
+    retry.receipt = Some(ArtifactReceipt {
+        key: "key-1".to_owned(),
+        fingerprint: [7; 32],
+    });
+    assert!(matches!(
+        ArtifactCommand::decide(&state, &retry),
+        Err(ArtifactError::Applied { number: 1, revision: 1 })
+    ));
+}
