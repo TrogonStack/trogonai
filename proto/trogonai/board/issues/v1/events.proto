@@ -21,6 +21,9 @@ message IssueBookEvent {
     IssueTransferLocked transfer_locked = 12;
     IssueTransferRejected transfer_rejected = 13;
     IssueTransferUnlocked transfer_unlocked = 14;
+    IssueRootAttemptStarted root_attempt_started = 15;
+    IssueRootAttemptCancelled root_attempt_cancelled = 16;
+    IssueRootAttemptFinished root_attempt_finished = 17;
   }
 }
 
@@ -36,6 +39,7 @@ message IssueMutation {
 }
 
 message IssueCreated {
+  string root_attempt_id = 2;
   IssueMutation event = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
@@ -94,4 +98,16 @@ message IssueTransferUnlocked {
 
 message IssueMetadataChanged {
   CatalogEvent event = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueRootAttemptStarted {
+  IssueRootAttempt attempt = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueRootAttemptCancelled {
+  IssueRootAttempt attempt = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message IssueRootAttemptFinished {
+  IssueRootAttempt attempt = 1 [features.field_presence = LEGACY_REQUIRED];
 }

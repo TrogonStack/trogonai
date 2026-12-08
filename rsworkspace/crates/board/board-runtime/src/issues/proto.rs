@@ -1102,7 +1102,10 @@ impl IssueEvent {
     pub(crate) fn ledger_event(&self) -> Result<LedgerEvent, IssueCodecError> {
         let event = issue_mutation_to_proto(self);
         let case = match self.kind {
-            Kind::Created => IssueBookEventCase::Created(Box::new(v1::IssueCreated { event: event.into() })),
+            Kind::Created => IssueBookEventCase::Created(Box::new(v1::IssueCreated {
+                event: event.into(),
+                root_attempt_id: None,
+            })),
             Kind::Updated => IssueBookEventCase::Updated(Box::new(v1::IssueUpdated { event: event.into() })),
             Kind::Closed => IssueBookEventCase::Closed(Box::new(v1::IssueClosed { event: event.into() })),
             Kind::Reopened => IssueBookEventCase::Reopened(Box::new(v1::IssueReopened { event: event.into() })),
@@ -1327,12 +1330,18 @@ impl Book {
                     ))
                 })
                 .collect::<Result<_, IssueCodecError>>()?,
+            root_attempts: state
+                .root_attempts
+                .iter()
+                .map(|entry| (entry.attempt.attempt_id.clone(), entry.clone()))
+                .collect(),
             state,
         })
     }
 
     fn to_state(&self) -> state_v1::IssueBookState {
         state_v1::IssueBookState {
+            root_attempts: self.root_attempts.values().cloned().collect(),
             issues: self
                 .issues
                 .iter()
@@ -1849,11 +1858,50 @@ impl Evolve<LedgerEvent> for Book {
                 }
                 .apply(&mut self)?;
             }
-            Some(IssueBookEventCase::Created(event)) => apply_issue(
-                &mut self,
-                required(event.event.as_option(), "created event")?,
-                Kind::Created,
-            )?,
+            Some(IssueBookEventCase::RootAttemptStarted(event)) => {
+                let attempt = required(event.attempt.as_option(), "issue root attempt")?;
+                if self.root_attempts.contains_key(&attempt.attempt_id) {
+                    return Err(IssueError::Invalid("duplicate issue root admission"));
+                }
+                self.root_attempts.insert(
+                    attempt.attempt_id.clone(),
+                    state_v1::IssueRootAttemptEntry {
+                        attempt: attempt.clone().into(),
+                        phase: super::admission::Phase::Started.into(),
+                    },
+                );
+            }
+            Some(IssueBookEventCase::RootAttemptCancelled(event)) => {
+                self.apply_root_phase(
+                    &event.attempt,
+                    &[super::admission::Phase::Started],
+                    super::admission::Phase::Cancelled,
+                )?;
+            }
+            Some(IssueBookEventCase::RootAttemptFinished(event)) => {
+                self.apply_root_phase(
+                    &event.attempt,
+                    &[super::admission::Phase::Created, super::admission::Phase::Cancelled],
+                    super::admission::Phase::Finished,
+                )?;
+            }
+            Some(IssueBookEventCase::Created(event)) => {
+                if let Some(id) = &event.root_attempt_id {
+                    let entry = self
+                        .root_attempts
+                        .get_mut(id)
+                        .ok_or(IssueError::Invalid("issue root attempt missing"))?;
+                    if entry.phase != super::admission::Phase::Started || entry.attempt.root != event.event.issue.id {
+                        return Err(IssueError::AdmissionCancelled);
+                    }
+                    entry.phase = super::admission::Phase::Created.into();
+                }
+                apply_issue(
+                    &mut self,
+                    required(event.event.as_option(), "created event")?,
+                    Kind::Created,
+                )?;
+            }
             Some(IssueBookEventCase::Updated(event)) => apply_issue(
                 &mut self,
                 required(event.event.as_option(), "updated event")?,

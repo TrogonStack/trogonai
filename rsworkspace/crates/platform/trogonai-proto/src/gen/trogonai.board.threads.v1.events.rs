@@ -5463,6 +5463,14 @@ pub struct TaskBatchManifest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub reservation_attempt_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 6: `quarantined_item_indexes`
+    #[serde(
+        rename = "quarantinedItemIndexes",
+        alias = "quarantined_item_indexes",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub quarantined_item_indexes: ::buffa::alloc::vec::Vec<u32>,
 }
 impl ::core::fmt::Debug for TaskBatchManifest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -5471,6 +5479,7 @@ impl ::core::fmt::Debug for TaskBatchManifest {
             .field("request", &self.request)
             .field("thread_ids", &self.thread_ids)
             .field("reservation_attempt_id", &self.reservation_attempt_id)
+            .field("quarantined_item_indexes", &self.quarantined_item_indexes)
             .finish()
     }
 }
@@ -5521,6 +5530,14 @@ impl ::buffa::Message for TaskBatchManifest {
         if let Some(ref v) = self.reservation_attempt_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if !self.quarantined_item_indexes.is_empty() {
+            let payload: u64 = self
+                .quarantined_item_indexes
+                .iter()
+                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -5537,6 +5554,17 @@ impl ::buffa::Message for TaskBatchManifest {
         }
         if let Some(ref v) = self.reservation_attempt_id {
             ::buffa::types::put_string_field(5u32, v, buf);
+        }
+        if !self.quarantined_item_indexes.is_empty() {
+            let payload: u64 = self
+                .quarantined_item_indexes
+                .iter()
+                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(6u32, payload, buf);
+            for &v in &self.quarantined_item_indexes {
+                ::buffa::types::encode_uint32(v, buf);
+            }
         }
     }
     fn merge_field(
@@ -5587,6 +5615,47 @@ impl ::buffa::Message for TaskBatchManifest {
                     buf,
                 )?;
             }
+            6u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let len = ::buffa::encoding::decode_varint(buf)?;
+                    let len = usize::try_from(len)
+                        .map_err(|_| ::buffa::DecodeError::MessageTooLarge)?;
+                    if buf.remaining() < len {
+                        return ::core::result::Result::Err(
+                            ::buffa::DecodeError::UnexpectedEof,
+                        );
+                    }
+                    if buf.chunk().len() >= len {
+                        ::buffa::types::extend_packed_uint32(
+                            &buf.chunk()[..len],
+                            &mut self.quarantined_item_indexes,
+                            len,
+                        )?;
+                        buf.advance(len);
+                    } else {
+                        self.quarantined_item_indexes.reserve(len);
+                        let mut limited = buf.take(len);
+                        while limited.has_remaining() {
+                            self.quarantined_item_indexes
+                                .push(::buffa::types::decode_uint32_packed(&mut limited)?);
+                        }
+                        let leftover = limited.remaining();
+                        if leftover > 0 {
+                            limited.advance(leftover);
+                        }
+                    }
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    self.quarantined_item_indexes
+                        .push(::buffa::types::decode_uint32(buf)?);
+                } else {
+                    return ::core::result::Result::Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -5598,6 +5667,7 @@ impl ::buffa::Message for TaskBatchManifest {
         self.request.clear();
         self.thread_ids.clear();
         self.reservation_attempt_id = ::core::option::Option::None;
+        self.quarantined_item_indexes.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskBatchManifest {

@@ -69,6 +69,9 @@ impl_transfer_content_codec!(v1::TransferContentUploads, "issue.attachment_conte
 
 pub const fn ledger_event_type(event: &IssueBookEventCase) -> &'static str {
     match event {
+        IssueBookEventCase::RootAttemptStarted(_) => "issue.root_attempt_started",
+        IssueBookEventCase::RootAttemptCancelled(_) => "issue.root_attempt_cancelled",
+        IssueBookEventCase::RootAttemptFinished(_) => "issue.root_attempt_finished",
         IssueBookEventCase::Created(_) => "issue.created",
         IssueBookEventCase::Updated(_) => "issue.updated",
         IssueBookEventCase::Closed(_) => "issue.closed",
@@ -124,6 +127,15 @@ impl EventDecode for v1::IssueBookEvent {
             return Ok(EventDecodeOutcome::Decoded(legacy));
         }
         let event = match event.event_type {
+            "issue.root_attempt_started" => {
+                decode_case::<v1::IssueRootAttemptStarted>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.root_attempt_cancelled" => {
+                decode_case::<v1::IssueRootAttemptCancelled>(event.payload).map(IssueBookEventCase::from)
+            }
+            "issue.root_attempt_finished" => {
+                decode_case::<v1::IssueRootAttemptFinished>(event.payload).map(IssueBookEventCase::from)
+            }
             "issue.created" => decode_case::<v1::IssueCreated>(event.payload).map(IssueBookEventCase::from),
             "issue.updated" => decode_case::<v1::IssueUpdated>(event.payload).map(IssueBookEventCase::from),
             "issue.closed" => decode_case::<v1::IssueClosed>(event.payload).map(IssueBookEventCase::from),
@@ -241,6 +253,9 @@ where
 
 fn encode_ledger_event_case(event: &IssueBookEventCase) -> Vec<u8> {
     match event {
+        IssueBookEventCase::RootAttemptStarted(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::RootAttemptCancelled(inner) => inner.encode_to_vec(),
+        IssueBookEventCase::RootAttemptFinished(inner) => inner.encode_to_vec(),
         IssueBookEventCase::Created(inner) => inner.encode_to_vec(),
         IssueBookEventCase::Updated(inner) => inner.encode_to_vec(),
         IssueBookEventCase::Closed(inner) => inner.encode_to_vec(),

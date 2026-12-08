@@ -1,3 +1,4 @@
+use crate::issues::admission::history::RootOwner;
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, ensure};
@@ -72,7 +73,7 @@ impl Store {
     }
 
     pub(super) async fn finish_batch(&self, board: &str, subject: &str) -> Result<Option<VercelBatchReceipt>> {
-        let Some(decision) = self.batch_decision(subject).await? else {
+        let Some(mut decision) = self.batch_decision(subject).await? else {
             return Ok(None);
         };
         let channel: ChannelPath = decision.manifest.channel.parse()?;
@@ -81,11 +82,32 @@ impl Store {
             if !self.board_state(board).await?.channels().contains(&channel) {
                 self.record_channel(board, channel.clone(), &decision.actor).await?;
             }
-            for thread in &decision.manifest.thread_ids {
+            let mut conflicts = Vec::new();
+            for (index, thread) in decision.manifest.thread_ids.iter().enumerate() {
+                if decision.manifest.reservation_attempt_id.is_none()
+                    && let Some((winner, conflict)) = self
+                        .historical_root_decision(board, subject, index, thread, decision.sequence)
+                        .await?
+                {
+                    if winner != Some(RootOwner::Batch) {
+                        decision.manifest.quarantined_item_indexes.push(index.try_into()?);
+                        if winner == Some(RootOwner::Issue) {
+                            self.materialize_historical_issue(board, thread).await?;
+                        }
+                    }
+                    conflicts.push((winner, conflict));
+                }
                 self.backfill_batch_root(board, thread).await?;
             }
             for group in events.chunk_by(|a, b| a.thread_id == b.thread_id) {
-                self.create_batch_thread(board, &decision.actor, group).await?;
+                if !decision
+                    .manifest
+                    .quarantined_item_indexes
+                    .iter()
+                    .any(|&index| decision.manifest.thread_ids.get(index as usize) == Some(&group[0].thread_id))
+                {
+                    self.create_batch_thread(board, &decision.actor, group).await?;
+                }
             }
             self.finalize_batch_claims(board, subject, &decision).await?;
             let complete = SubjectEvent::encoded(CREATED, decision.manifest.encode_to_vec());
@@ -97,12 +119,17 @@ impl Store {
                     self.batch_decision(subject).await?.is_some_and(|d| d.complete),
                     "task batch completion conflict"
                 );
+            } else {
+                for (winner, conflict) in conflicts {
+                    tracing::error!(board, ?winner, %conflict, "Quarantined historical root conflict");
+                }
             }
         }
         Ok(Some(VercelBatchReceipt {
             channel,
             request: decision.manifest.request,
             threads: decision.manifest.thread_ids,
+            quarantined_item_indexes: decision.manifest.quarantined_item_indexes,
         }))
     }
 
@@ -129,7 +156,14 @@ impl Store {
                 .await?;
         } else {
             let batch = format!("{subject}/accepted/{}", decision.sequence);
-            for thread in &decision.manifest.thread_ids {
+            for (index, thread) in decision.manifest.thread_ids.iter().enumerate() {
+                if decision
+                    .manifest
+                    .quarantined_item_indexes
+                    .contains(&u32::try_from(index)?)
+                {
+                    continue;
+                }
                 for (identity, owner) in [
                     (
                         crate::reservation::thread_identity(thread)?,

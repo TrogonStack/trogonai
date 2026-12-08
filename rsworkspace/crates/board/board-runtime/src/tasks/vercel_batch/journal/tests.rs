@@ -4,6 +4,14 @@ use super::super::{
     test_hook::{AT, CRASH_AFTER_CLAIM, Point},
 };
 use crate::reservation::{Reserved, message_identity, thread_identity};
+use crate::{
+    issues::{
+        admission::TEST_ROOT,
+        cloning::{CloneAssignments, CloneSource},
+    },
+    relationship_scope::OneBoard,
+};
+use board_domain::issue::{IssueStatus, NewIssue};
 use board_domain::reservation::ClaimAction;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Barrier;
@@ -247,6 +255,7 @@ fn reservation_attempt() -> TaskBatchReservationAttempt {
         attempt_id: "first".into(),
         deadline_ms: 10,
         manifest: TaskBatchManifest {
+            quarantined_item_indexes: Vec::new(),
             request: "request".into(),
             channel: "dev/batch".into(),
             thread_ids: vec![
@@ -392,5 +401,175 @@ async fn recovery_after_first_claim_cancels_late_claims_without_touching_foreign
             .await?,
         Reserved::Held
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn issue_or_clone_admission_racing_batch_admission_materializes_one_root() -> Result<()> {
+    for cloning in [false, true] {
+        let (_server, store, caller) = start().await?;
+        let data = NewIssue {
+            tenant: Default::default(),
+            title: "source".into(),
+            channel: "dev/batch".parse()?,
+            status: IssueStatus::Backlog,
+            body: String::new(),
+            labels: Default::default(),
+            assignees: Default::default(),
+            issue_type: None,
+            milestone: None,
+            fields: Default::default(),
+        };
+        let source = store.create_issue(BOARD, &caller, data.clone(), None).await?;
+        let reference = CloneSource {
+            board: BOARD.into(),
+            id: source.id,
+            revision: source.revision,
+        };
+        let assignments = CloneAssignments {
+            default_status: false,
+            candidates: BTreeMap::new(),
+        };
+        let callers = OneBoard {
+            board: BOARD,
+            caller: &caller,
+        };
+        let mut input = batch(Some("root-race"), "root-race")?;
+        input.tasks.remove(0);
+        let barrier = Barrier::new(2);
+        let root = "thr-01jd000000brd0000000000000";
+        let (native, batch) = TEST_ROOT
+            .scope(root.into(), async {
+                tokio::join!(
+                    async {
+                        barrier.wait().await;
+                        if cloning {
+                            store
+                                .clone_issue(BOARD, &callers, reference, data, assignments, "clone")
+                                .await
+                        } else {
+                            store.create_issue(BOARD, &caller, data, Some("native")).await
+                        }
+                    },
+                    async {
+                        barrier.wait().await;
+                        store.create_vercel_batch(BOARD, &caller, input).await
+                    }
+                )
+            })
+            .await;
+        assert_ne!(
+            native.is_ok(),
+            batch.is_ok(),
+            "native {native:?}, batch {:?}",
+            batch.as_ref().err()
+        );
+        let state = store.thread_state(BOARD, root).await?;
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.task().is_some(), batch.is_ok());
+        match (native, batch) {
+            (Err(error), Ok(_)) => assert!(matches!(
+                error.downcast_ref::<crate::issues::admission::RootError>(),
+                Some(crate::issues::admission::RootError::Taken)
+            )),
+            (Ok(_), Err(error)) => assert!(matches!(
+                error.downcast_ref::<BatchAdmissionError>(),
+                Some(BatchAdmissionError::Taken)
+            )),
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_root_recovery_preserves_both_records_and_unrelated_items() -> Result<()> {
+    for issue_first in [false, true] {
+        for materialized in [None, Some(false), Some(true)] {
+            let (_server, store, caller) = start().await?;
+            let root = "thr-01jd000000brd0000000000000";
+            let other = "thr-01jd0000000000000000000077";
+            let subject = receipt_subject(BOARD, &caller.actor(), Some("historical"))?;
+            let mut input = batch(Some("historical"), "historical")?;
+            input.tasks[0].needs.clear();
+            let data = NewIssue {
+                tenant: Default::default(),
+                title: "prior issue".into(),
+                channel: input.channel.clone(),
+                status: IssueStatus::Backlog,
+                body: String::new(),
+                labels: Default::default(),
+                assignees: Default::default(),
+                issue_type: None,
+                milestone: None,
+                fields: Default::default(),
+            };
+            let manifest = TaskBatchManifest {
+                channel: input.channel.as_str().into(),
+                request: input.request.clone(),
+                thread_ids: vec![root.into(), other.into()],
+                reservation_attempt_id: None,
+                quarantined_item_indexes: Vec::new(),
+            };
+            let mut staged = store
+                .validated_batch_events(BOARD, &caller, &input, &BTreeMap::new(), &manifest)
+                .await?;
+            staged.push(crate::batch::SubjectEvent::encoded(
+                ACCEPTED,
+                buffa::Message::encode_to_vec(&manifest),
+            ));
+            if issue_first {
+                store.seed_legacy_issue(BOARD, &caller, root, data.clone()).await?;
+            }
+            assert!(
+                store
+                    .append_after_subject_sequence(&subject, 0, &caller.actor(), staged)
+                    .await?
+            );
+            if !issue_first {
+                store.seed_legacy_issue(BOARD, &caller, root, data).await?;
+            }
+            if let Some(issue_owned) = materialized {
+                if issue_owned {
+                    let cmd = board_domain::thread::ThreadCommand {
+                        actor_profile: None,
+                        actor_is_workload: false,
+                        can_write_locked: false,
+                        thread_id: root.into(),
+                        actor: caller.actor(),
+                        idempotency_key: Some(format!("board.issue.{root}")),
+                        action: board_domain::thread::ThreadAction::Post {
+                            channel: input.channel.as_str().into(),
+                            content: Content {
+                                markdown: "Conversation for issue #1".into(),
+                                ..Default::default()
+                            },
+                            labels: Default::default(),
+                        },
+                    };
+                    let events = board_domain::thread::ThreadState::default().decide(&cmd)?;
+                    store.create_batch_thread(BOARD, &caller.actor(), &events).await?;
+                } else {
+                    let decision = store.batch_decision(&subject).await?.unwrap();
+                    let events = store.batch_thread_events(&subject, &decision).await?;
+                    let group = events.chunk_by(|a, b| a.thread_id == b.thread_id).next().unwrap();
+                    store.create_batch_thread(BOARD, &caller.actor(), group).await?;
+                }
+            }
+            let receipt = store.finish_batch(BOARD, &subject).await?.unwrap();
+            let issue_won = materialized.unwrap_or(issue_first);
+            assert_eq!(receipt.quarantined_item_indexes.contains(&0), issue_won);
+            assert_eq!(receipt.threads, [root, other]);
+            let issue = store.get_issue(BOARD, &caller, root).await;
+            assert_eq!(issue.is_ok(), issue_won, "{issue:?}");
+            assert!(store.thread_state(BOARD, other).await?.task().is_some());
+            let state = store.thread_state(BOARD, root).await?;
+            assert_eq!(state.messages.len(), 1);
+            assert_eq!(state.task().is_some(), !issue_won);
+            let at = store.stream().get_info().await?.state.last_sequence;
+            store.finish_batch(BOARD, &subject).await?;
+            assert_eq!(store.stream().get_info().await?.state.last_sequence, at);
+        }
+    }
     Ok(())
 }

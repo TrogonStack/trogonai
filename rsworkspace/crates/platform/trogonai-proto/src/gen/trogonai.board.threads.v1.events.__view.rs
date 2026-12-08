@@ -10180,6 +10180,8 @@ pub struct TaskBatchManifestView<'a> {
     pub thread_ids: ::buffa::RepeatedView<'a, &'a str>,
     /// Field 5: `reservation_attempt_id`
     pub reservation_attempt_id: ::core::option::Option<&'a str>,
+    /// Field 6: `quarantined_item_indexes`
+    pub quarantined_item_indexes: ::buffa::RepeatedView<'a, u32>,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -10267,6 +10269,26 @@ impl<'a> ::buffa::MessageView<'a> for TaskBatchManifestView<'a> {
                 )?;
                 view.thread_ids.push(__elem);
             }
+            6u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let payload = ::buffa::types::borrow_bytes(&mut cur)?;
+                    ::buffa::types::extend_packed_uint32(
+                        payload,
+                        view.quarantined_item_indexes.as_mut_vec(),
+                        ::buffa::encoding::count_varints(payload),
+                    )?;
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    view.quarantined_item_indexes
+                        .push(::buffa::types::decode_uint32(&mut cur)?);
+                } else {
+                    return Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -10291,6 +10313,7 @@ impl<'a> ::buffa::MessageView<'a> for TaskBatchManifestView<'a> {
             request: self.request.to_string(),
             thread_ids: self.thread_ids.iter().map(|s| s.to_string()).collect(),
             reservation_attempt_id: self.reservation_attempt_id.map(|s| s.to_string()),
+            quarantined_item_indexes: self.quarantined_item_indexes.to_vec(),
             ..::core::default::Default::default()
         })
     }
@@ -10309,6 +10332,14 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskBatchManifestView<'a> {
         if let Some(ref v) = self.reservation_attempt_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if !self.quarantined_item_indexes.is_empty() {
+            let payload: u64 = self
+                .quarantined_item_indexes
+                .iter()
+                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -10326,6 +10357,17 @@ impl<'a> ::buffa::ViewEncode<'a> for TaskBatchManifestView<'a> {
         }
         if let Some(ref v) = self.reservation_attempt_id {
             ::buffa::types::put_string_field(5u32, v, buf);
+        }
+        if !self.quarantined_item_indexes.is_empty() {
+            let payload: u64 = self
+                .quarantined_item_indexes
+                .iter()
+                .map(|&v| ::buffa::types::uint32_encoded_len(v) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(6u32, payload, buf);
+            for &v in &self.quarantined_item_indexes {
+                ::buffa::types::encode_uint32(v, buf);
+            }
         }
     }
 }
@@ -10358,6 +10400,13 @@ impl<'__a> ::serde::Serialize for TaskBatchManifestView<'__a> {
         }
         if let ::core::option::Option::Some(__v) = self.reservation_attempt_id {
             __map.serialize_entry("reservationAttemptId", __v)?;
+        }
+        if !self.quarantined_item_indexes.is_empty() {
+            __map
+                .serialize_entry(
+                    "quarantinedItemIndexes",
+                    &::buffa::json_helpers::RepeatedJson(&self.quarantined_item_indexes),
+                )?;
         }
         __map.end()
     }
@@ -10473,6 +10522,11 @@ impl TaskBatchManifestOwnedView {
     #[must_use]
     pub fn reservation_attempt_id(&self) -> ::core::option::Option<&'_ str> {
         self.0.reborrow().reservation_attempt_id
+    }
+    /// Field 6: `quarantined_item_indexes`
+    #[must_use]
+    pub fn quarantined_item_indexes(&self) -> &::buffa::RepeatedView<'_, u32> {
+        &self.0.reborrow().quarantined_item_indexes
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<TaskBatchManifestView<'static>>>

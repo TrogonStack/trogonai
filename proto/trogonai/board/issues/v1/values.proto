@@ -408,3 +408,9 @@ message TransferredSuggestion {
   Suggestion suggestion = 1 [features.field_presence = LEGACY_REQUIRED];
   SuggestionRetry retry = 2;
 }
+
+message IssueRootAttempt {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string root = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 deadline_ms = 3 [features.field_presence = LEGACY_REQUIRED];
+}

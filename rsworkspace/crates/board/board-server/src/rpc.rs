@@ -67,6 +67,14 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             };
             return ConnectError::new(code, e.to_string());
         }
+        if let Some(error) = cause.downcast_ref::<board_runtime::issues::HistoricalRootConflict>() {
+            return ConnectError::new(ErrorCode::FailedPrecondition, error.to_string());
+        }
+        if let Some(error @ board_runtime::issues::RootError::Taken) =
+            cause.downcast_ref::<board_runtime::issues::RootError>()
+        {
+            return ConnectError::new(ErrorCode::AlreadyExists, error.to_string());
+        }
         if let Some(e) = cause.downcast_ref::<board_domain::issue::IssueError>() {
             let code = match e {
                 IssueError::Invalid(_) => ErrorCode::InvalidArgument,
@@ -75,7 +83,7 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 IssueError::TransferLocked { .. } => {
                     return ConnectError::new(ErrorCode::NotFound, IssueError::Missing.to_string());
                 }
-                IssueError::RevisionConflict => ErrorCode::Aborted,
+                IssueError::RevisionConflict | IssueError::AdmissionCancelled => ErrorCode::Aborted,
                 IssueError::KeyConflict => ErrorCode::AlreadyExists,
                 IssueError::DuplicateCycle => ErrorCode::FailedPrecondition,
             };

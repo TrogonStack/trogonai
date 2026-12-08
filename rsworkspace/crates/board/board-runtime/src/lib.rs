@@ -413,6 +413,16 @@ impl Store {
                 Box::pin(self.reserve_native_root(board, &cmd.thread_id, cmd.fingerprint()?)).await?;
             }
         }
+        self.execute_thread_command(board, cmd, expected, recorded_actor).await
+    }
+
+    async fn execute_thread_command(
+        &self,
+        board: &str,
+        cmd: &ThreadCommand,
+        expected: Option<trogon_decider_runtime::StreamPosition>,
+        recorded_actor: Option<&str>,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);

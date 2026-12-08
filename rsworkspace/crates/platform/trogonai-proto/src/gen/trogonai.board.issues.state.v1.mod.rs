@@ -47,6 +47,7 @@ pub mod __buffa {
         reg.register_json_any(super::__DUPLICATE_LINKS_SNAPSHOT_JSON_ANY);
         reg.register_json_any(super::__ISSUE_LINK_JSON_ANY);
         reg.register_json_any(super::__INCOMING_TRANSFERS_SNAPSHOT_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_ENTRY_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -149,5 +150,9 @@ pub use self::__buffa::view::IssueLinkOwnedView;
 pub use self::__buffa::view::IncomingTransfersSnapshotView;
 #[doc(inline)]
 pub use self::__buffa::view::IncomingTransfersSnapshotOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptEntryView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptEntryOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

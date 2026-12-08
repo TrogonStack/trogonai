@@ -1302,7 +1302,12 @@ impl Visibility {
             "issue"
                 if matches!(
                     event_type,
-                    "issue.transfer_locked" | "issue.transfer_rejected" | "issue.transfer_unlocked"
+                    "issue.transfer_locked"
+                        | "issue.transfer_rejected"
+                        | "issue.transfer_unlocked"
+                        | "issue.root_attempt_started"
+                        | "issue.root_attempt_cancelled"
+                        | "issue.root_attempt_finished"
                 ) =>
             {
                 return Ok(None);

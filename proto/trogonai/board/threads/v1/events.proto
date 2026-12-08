@@ -164,4 +164,5 @@ message TaskBatchManifest {
   string request = 2 [features.field_presence = LEGACY_REQUIRED];
   repeated string thread_ids = 3;
   string reservation_attempt_id = 5;
+  repeated uint32 quarantined_item_indexes = 6;
 }

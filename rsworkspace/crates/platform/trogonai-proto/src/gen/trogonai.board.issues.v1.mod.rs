@@ -98,6 +98,7 @@ pub mod __buffa {
         reg.register_json_any(super::__SUGGESTION_EVENT_JSON_ANY);
         reg.register_json_any(super::__SUGGESTION_RETRY_JSON_ANY);
         reg.register_json_any(super::__TRANSFERRED_SUGGESTION_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_JSON_ANY);
         reg.register_json_any(super::__ISSUE_BOOK_EVENT_JSON_ANY);
         reg.register_json_any(super::__ISSUE_MUTATION_JSON_ANY);
         reg.register_json_any(super::__ISSUE_CREATED_JSON_ANY);
@@ -114,6 +115,9 @@ pub mod __buffa {
         reg.register_json_any(super::__ISSUE_TRANSFER_REJECTED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_TRANSFER_UNLOCKED_JSON_ANY);
         reg.register_json_any(super::__ISSUE_METADATA_CHANGED_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_STARTED_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_CANCELLED_JSON_ANY);
+        reg.register_json_any(super::__ISSUE_ROOT_ATTEMPT_FINISHED_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_STATE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_FENCE_JSON_ANY);
         reg.register_json_any(super::__TRANSFER_CONTENT_UPLOADS_JSON_ANY);
@@ -326,6 +330,10 @@ pub use self::__buffa::view::TransferredSuggestionView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferredSuggestionOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::IssueBookEventView;
 #[doc(inline)]
 pub use self::__buffa::view::IssueBookEventOwnedView;
@@ -389,6 +397,18 @@ pub use self::__buffa::view::IssueTransferUnlockedOwnedView;
 pub use self::__buffa::view::IssueMetadataChangedView;
 #[doc(inline)]
 pub use self::__buffa::view::IssueMetadataChangedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptStartedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptStartedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptCancelledView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptCancelledOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptFinishedView;
+#[doc(inline)]
+pub use self::__buffa::view::IssueRootAttemptFinishedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TransferContentStateView;
 #[doc(inline)]

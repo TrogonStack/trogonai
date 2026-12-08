@@ -54,6 +54,8 @@ pub struct VercelBatchReceipt {
     pub channel: ChannelPath,
     pub request: String,
     pub threads: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quarantined_item_indexes: Vec<u32>,
 }
 
 fn receipt_subject(board: &str, actor: &str, id: Option<&str>) -> Result<String> {
@@ -110,13 +112,20 @@ impl Store {
 
         let attempt_id = Ulid::new().to_string().to_lowercase();
         let mut manifest = TaskBatchManifest {
+            quarantined_item_indexes: Vec::new(),
             reservation_attempt_id: Some(attempt_id.clone()),
             channel: input.channel.as_str().to_owned(),
             request: input.request.clone(),
             thread_ids: input
                 .tasks
                 .iter()
-                .map(|_| format!("thr-{}", Ulid::new().to_string().to_lowercase()))
+                .map(|_| {
+                    #[cfg(all(test, feature = "test-support"))]
+                    if let Ok(root) = crate::issues::admission::TEST_ROOT.try_with(Clone::clone) {
+                        return root;
+                    }
+                    format!("thr-{}", Ulid::new().to_string().to_lowercase())
+                })
                 .collect(),
         };
         let mut attempt = TaskBatchReservationAttempt {

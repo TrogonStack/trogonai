@@ -665,14 +665,17 @@ async fn interrupted_deletion_recovers_each_fence_before_content_is_available() 
             body: format!("Version {index}"),
         })
     };
-    for index in 0..5 {
+    // Leave room for the deletion decision while filling the artifacts subject so its fence fails.
+    let ledger = format!("trogonai.board.v1.events.{A}.issue.issues");
+    let capacity = i64::try_from(event_types(&stream, &ledger).await?.len())? + 1;
+    for index in 0..capacity {
         store
             .mutate_issue_artifact(A, &who, &issue.id, artifact(index), None)
             .await?;
     }
     let original = stream.get_info().await?.config;
     let mut limited = original.clone();
-    limited.max_messages_per_subject = 5;
+    limited.max_messages_per_subject = capacity;
     js.update_stream(limited).await?;
     assert!(store.delete_issue(A, &who, &issue.id, issue.revision).await.is_err());
     let decided = store.deleted_issue(A, &who, &issue.id).await?;

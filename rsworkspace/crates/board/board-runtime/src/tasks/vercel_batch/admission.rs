@@ -256,6 +256,9 @@ impl Store {
     ) -> Result<()> {
         let owner = format!("{subject}/{}", attempt.attempt_id);
         for thread in &attempt.manifest.thread_ids {
+            if action == ClaimAction::Acquire {
+                self.backfill_batch_root(board, thread).await?;
+            }
             for (identity, native_owner) in [
                 (thread_identity(thread)?, format!("{board}/{thread}")),
                 (message_identity(thread)?, thread.clone()),

@@ -15,6 +15,7 @@ message IssueBookState {
   SuggestionState suggestions = 6;
   trogonai.board.issues.v1.Catalog catalog = 7;
   repeated ActorReceiptsEntry receipts = 8;
+  repeated IssueRootAttemptEntry root_attempts = 9;
 }
 
 message IssueEntry {
@@ -143,4 +144,16 @@ message IssueLink {
 // home board and issue ID, including transfers that returned home.
 message IncomingTransfersSnapshot {
   repeated trogonai.board.issues.v1.Transfer owners = 1;
+}
+
+message IssueRootAttemptEntry {
+  enum Phase {
+    PHASE_UNSPECIFIED = 0;
+    PHASE_STARTED = 1;
+    PHASE_CREATED = 2;
+    PHASE_CANCELLED = 3;
+    PHASE_FINISHED = 4;
+  }
+  trogonai.board.issues.v1.IssueRootAttempt attempt = 1 [features.field_presence = LEGACY_REQUIRED];
+  Phase phase = 2 [features.field_presence = LEGACY_REQUIRED];
 }

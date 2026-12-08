@@ -39,6 +39,7 @@ fn new_issue(title: &str) -> NewIssue {
 async fn prepared(store: &Store, caller: &Caller, id: &str, title: &str) -> (Prepared, u64) {
     let (book, at) = store.issue_book_at(BOARD).await.unwrap();
     let cmd = Mutation {
+        root_attempt: None,
         validated_canonical: None,
         request: Request::Update {
             id: id.to_owned(),
@@ -128,5 +129,84 @@ async fn family_guarded_write_conflicts_with_any_board_ledger() {
             .commit_in_family(BOARD, &command, &caller.actor(), family)
             .await
             .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn durable_creation_resumes_after_the_ledger_append() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    let caller = author();
+    store
+        .mutate_board(BOARD, &caller, BoardAction::Create { name: "Issues".into() })
+        .await
+        .unwrap();
+    let key = "resume";
+    let error = admission::TEST_STOP_AFTER_CREATE
+        .scope(
+            (),
+            store.create_issue(BOARD, &caller, new_issue("recovered"), Some(key)),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "stopped after issue creation");
+    let root = store
+        .issue_book(BOARD)
+        .await
+        .unwrap()
+        .issues
+        .into_keys()
+        .next()
+        .unwrap();
+    assert!(store.thread_state(BOARD, &root).await.unwrap().messages.is_empty());
+    let resumed = Store::open(server.jetstream().await).await.unwrap();
+    let retry = resumed.create_issue(BOARD, &caller, new_issue("recovered"), Some(key));
+    let (maintenance, caller) = tokio::join!(resumed.recover_issue_roots(BOARD), retry);
+    maintenance.unwrap();
+    assert_eq!(caller.unwrap().id, root);
+    assert_eq!(resumed.thread_state(BOARD, &root).await.unwrap().messages.len(), 1);
+}
+
+#[tokio::test]
+async fn abandoned_issue_reservation_is_cancelled_after_deadline() {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    let caller = author();
+    store
+        .mutate_board(BOARD, &caller, BoardAction::Create { name: "Issues".into() })
+        .await
+        .unwrap();
+    let err = admission::TEST_STOP_AFTER_ROOT
+        .scope((), store.create_issue(BOARD, &caller, new_issue("abandoned"), None))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "stopped after root reservation");
+    let book = store.issue_book(BOARD).await.unwrap();
+    assert!(book.issues.is_empty());
+    let attempt = &book.root_attempts.values().next().unwrap().attempt;
+    let resumed = Store::open(server.jetstream().await).await.unwrap();
+    let (left, right) = tokio::join!(
+        resumed.recover_issue_root_at(BOARD, attempt, attempt.deadline_ms),
+        resumed.recover_issue_root_at(BOARD, attempt, attempt.deadline_ms)
+    );
+    left.unwrap();
+    right.unwrap();
+    assert_eq!(
+        resumed.issue_book(BOARD).await.unwrap().root_attempts[&attempt.attempt_id]
+            .phase
+            .as_known(),
+        Some(admission::Phase::Finished)
+    );
+    let replacement = admission::TEST_ROOT
+        .scope(
+            attempt.root.clone(),
+            resumed.create_issue(BOARD, &caller, new_issue("replacement"), None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replacement.id, attempt.root);
+    assert_eq!(
+        resumed.thread_state(BOARD, &attempt.root).await.unwrap().messages.len(),
+        1
     );
 }
