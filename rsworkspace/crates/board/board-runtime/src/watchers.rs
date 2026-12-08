@@ -334,18 +334,22 @@ impl Watchers {
             .as_ref()
             .filter(|retry| retry.step == event.cursor.0)
             .map_or(0, |retry| retry.failures);
+        reactors::fault(board, FaultPoint::Observed).await?;
+        // The lease and the takeover check run on the clock at issue time, not at observation
+        // time: a worker that stalled after observing must not record a lease that already lapsed
+        // or judge a newer attempt's lease by a reading taken before that attempt existed.
+        let issued_at = clock_ms()?;
         let pending = Pending {
             step: event.cursor.0.clone(),
             command: StepCommand::DeliverEvent,
             command_id: event.cursor.0.clone(),
             failures,
             attempt: ulid::Ulid::new().to_string(),
-            lease_until_ms: self.lease_until(now),
+            lease_until_ms: self.lease_until(issued_at),
         };
-        reactors::fault(board, FaultPoint::Observed).await?;
         match self
             .reactor
-            .issue(board, &lane_id, Some(&after.0), pending.clone(), None, now)
+            .issue(board, &lane_id, Some(&after.0), pending.clone(), None, issued_at)
             .await?
         {
             Ok(()) => {}
@@ -377,9 +381,10 @@ impl Watchers {
         event: Option<FeedEvent>,
     ) -> Result<DeliveryOutcome> {
         reactors::fault(delivery.board, FaultPoint::Resumed).await?;
+        let taken_at = clock_ms()?;
         let held = Pending {
             attempt: ulid::Ulid::new().to_string(),
-            lease_until_ms: self.lease_until(delivery.now),
+            lease_until_ms: self.lease_until(taken_at),
             ..recorded.clone()
         };
         match self
@@ -390,7 +395,7 @@ impl Watchers {
                 None,
                 held.clone(),
                 Some(&recorded.attempt),
-                delivery.now,
+                taken_at,
             )
             .await?
         {
@@ -597,4 +602,9 @@ impl Watchers {
 /// holds every board event, so it also fixes the source subject.
 pub fn delivery_id(board: &str, id: &str, cursor: &Cursor) -> Result<String> {
     Ok(format!("{board}.{id}.{}", cursor.position(board)?))
+}
+
+/// Milliseconds since the Unix epoch on the wall clock.
+fn clock_ms() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?)
 }
