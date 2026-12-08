@@ -12,6 +12,7 @@ use trogon_decider_runtime::{
     SnapshotTypeName,
 };
 use trogonai_proto::board::v1 as board_v1;
+use trogonai_proto::issues::state_v1::issue_root_attempt_entry::Phase;
 use trogonai_proto::issues::{IssueBookEventCase, IssueBookStateSnapshotPayloadError, state_v1, v1};
 use v1::__buffa::oneof::close_reason::Reason as CloseReasonKind;
 use v1::__buffa::oneof::definition::Definition as ProtoDefinition;
@@ -504,7 +505,7 @@ fn transfer_identity_from_proto(value: &v1::TransferIdentity) -> Result<Transfer
     .map_err(|_| IssueCodecError::Invalid("transfer identity"))
 }
 
-fn transfer_lock_to_proto(value: &TransferLock) -> v1::TransferLock {
+pub(super) fn transfer_lock_to_proto(value: &TransferLock) -> v1::TransferLock {
     v1::TransferLock {
         transfer_id: value.id.to_string(),
         identity: transfer_identity_to_proto(&value.identity).into(),
@@ -515,7 +516,7 @@ fn transfer_lock_to_proto(value: &TransferLock) -> v1::TransferLock {
     }
 }
 
-fn transfer_lock_from_proto(value: &v1::TransferLock) -> Result<TransferLock, IssueCodecError> {
+pub(super) fn transfer_lock_from_proto(value: &v1::TransferLock) -> Result<TransferLock, IssueCodecError> {
     let id = transfer_id_from_proto(&value.transfer_id)?;
     let lock = TransferLock::new(
         transfer_identity_from_proto(required(value.identity.as_option(), "transfer lock identity")?)?,
@@ -546,28 +547,47 @@ fn transfer_arrival_from_proto(value: &v1::TransferArrival) -> Result<TransferAr
     .map_err(|_| IssueCodecError::Invalid("transfer arrival"))
 }
 
-fn transfer_rejection_to_proto(value: &TransferRejection) -> v1::TransferRejection {
+pub(super) fn transfer_rejection_to_proto(value: &TransferRejection) -> v1::TransferRejection {
     v1::TransferRejection {
         transfer_id: value.id.to_string(),
         identity: transfer_identity_to_proto(&value.identity).into(),
         reason: value.reason.clone(),
+        deadline_evidence: value
+            .deadline_evidence
+            .as_ref()
+            .map(|e| v1::TransferDeadlineEvidence {
+                deadline_ms: e.deadline_ms,
+                observed_at_ms: e.observed_at_ms,
+            })
+            .into(),
     }
 }
 
 fn transfer_rejection_from_proto(value: &v1::TransferRejection) -> Result<TransferRejection, IssueCodecError> {
     let id = transfer_id_from_proto(&value.transfer_id)?;
-    let rejection = TransferRejection::new(
+    let mut rejection = TransferRejection::new(
         transfer_identity_from_proto(required(value.identity.as_option(), "transfer rejection identity")?)?,
         value.reason.clone(),
     )
     .map_err(|_| IssueCodecError::Invalid("transfer rejection"))?;
+    rejection.deadline_evidence =
+        value
+            .deadline_evidence
+            .as_option()
+            .map(|e| board_domain::issue_book::TransferDeadlineEvidence {
+                deadline_ms: e.deadline_ms,
+                observed_at_ms: e.observed_at_ms,
+            });
+    rejection
+        .validate()
+        .map_err(|_| IssueCodecError::Invalid("transfer rejection deadline evidence"))?;
     if rejection.id != id {
         return Err(IssueCodecError::Invalid("transfer rejection id"));
     }
     Ok(rejection)
 }
 
-fn transfer_decision_to_proto(value: &TransferDecision) -> v1::TransferDecision {
+pub(super) fn transfer_decision_to_proto(value: &TransferDecision) -> v1::TransferDecision {
     let decision = match value {
         TransferDecision::Accepted(arrival) => {
             v1::__buffa::oneof::transfer_decision::Decision::Accepted(Box::new(transfer_arrival_to_proto(arrival)))
@@ -581,7 +601,7 @@ fn transfer_decision_to_proto(value: &TransferDecision) -> v1::TransferDecision 
     }
 }
 
-fn transfer_decision_from_proto(value: &v1::TransferDecision) -> Result<TransferDecision, IssueCodecError> {
+pub(super) fn transfer_decision_from_proto(value: &v1::TransferDecision) -> Result<TransferDecision, IssueCodecError> {
     match required(value.decision.as_ref(), "transfer decision")? {
         v1::__buffa::oneof::transfer_decision::Decision::Accepted(arrival) => {
             Ok(TransferDecision::Accepted(transfer_arrival_from_proto(arrival)?))
@@ -1083,7 +1103,10 @@ impl IssueEvent {
     pub(crate) fn ledger_event(&self) -> Result<LedgerEvent, IssueCodecError> {
         let event = issue_mutation_to_proto(self);
         let case = match self.kind {
-            Kind::Created => IssueBookEventCase::Created(Box::new(v1::IssueCreated { event: event.into() })),
+            Kind::Created => IssueBookEventCase::Created(Box::new(v1::IssueCreated {
+                event: event.into(),
+                root_attempt_id: None,
+            })),
             Kind::Updated => IssueBookEventCase::Updated(Box::new(v1::IssueUpdated { event: event.into() })),
             Kind::Closed => IssueBookEventCase::Closed(Box::new(v1::IssueClosed { event: event.into() })),
             Kind::Reopened => IssueBookEventCase::Reopened(Box::new(v1::IssueReopened { event: event.into() })),
@@ -1308,12 +1331,18 @@ impl Book {
                     ))
                 })
                 .collect::<Result<_, IssueCodecError>>()?,
+            root_attempts: state
+                .root_attempts
+                .iter()
+                .map(|entry| (entry.attempt.attempt_id.clone(), entry.clone()))
+                .collect(),
             state,
         })
     }
 
     fn to_state(&self) -> state_v1::IssueBookState {
         state_v1::IssueBookState {
+            root_attempts: self.root_attempts.values().cloned().collect(),
             issues: self
                 .issues
                 .iter()
@@ -1830,11 +1859,42 @@ impl Evolve<LedgerEvent> for Book {
                 }
                 .apply(&mut self)?;
             }
-            Some(IssueBookEventCase::Created(event)) => apply_issue(
-                &mut self,
-                required(event.event.as_option(), "created event")?,
-                Kind::Created,
-            )?,
+            Some(IssueBookEventCase::RootAttemptStarted(event)) => {
+                let attempt = required(event.attempt.as_option(), "issue root attempt")?;
+                if self.root_attempts.contains_key(&attempt.attempt_id) {
+                    return Err(IssueError::Invalid("duplicate issue root admission"));
+                }
+                self.root_attempts.insert(
+                    attempt.attempt_id.clone(),
+                    state_v1::IssueRootAttemptEntry {
+                        attempt: attempt.clone().into(),
+                        phase: Phase::Started.into(),
+                    },
+                );
+            }
+            Some(IssueBookEventCase::RootAttemptCancelled(event)) => {
+                self.apply_root_phase(&event.attempt, &[Phase::Started], Phase::Cancelled)?;
+            }
+            Some(IssueBookEventCase::RootAttemptFinished(event)) => {
+                self.apply_root_phase(&event.attempt, &[Phase::Created, Phase::Cancelled], Phase::Finished)?;
+            }
+            Some(IssueBookEventCase::Created(event)) => {
+                if let Some(id) = &event.root_attempt_id {
+                    let entry = self
+                        .root_attempts
+                        .get_mut(id)
+                        .ok_or(IssueError::Invalid("issue root attempt missing"))?;
+                    if entry.phase != Phase::Started || entry.attempt.root != event.event.issue.id {
+                        return Err(IssueError::AdmissionCancelled);
+                    }
+                    entry.phase = Phase::Created.into();
+                }
+                apply_issue(
+                    &mut self,
+                    required(event.event.as_option(), "created event")?,
+                    Kind::Created,
+                )?;
+            }
             Some(IssueBookEventCase::Updated(event)) => apply_issue(
                 &mut self,
                 required(event.event.as_option(), "updated event")?,
@@ -1864,3 +1924,26 @@ impl Evolve<LedgerEvent> for Book {
 
 #[cfg(test)]
 mod tests;
+
+impl Book {
+    fn apply_root_phase(
+        &mut self,
+        attempt: &v1::IssueRootAttempt,
+        allowed: &[Phase],
+        phase: Phase,
+    ) -> Result<(), board_domain::issue::IssueError> {
+        let entry = self
+            .root_attempts
+            .get_mut(&attempt.attempt_id)
+            .ok_or(board_domain::issue::IssueError::Invalid("unknown root admission"))?;
+        if entry.attempt.as_option() != Some(attempt)
+            || !entry.phase.as_known().is_some_and(|current| allowed.contains(&current))
+        {
+            return Err(board_domain::issue::IssueError::Invalid(
+                "issue root admission transition",
+            ));
+        }
+        entry.phase = phase.into();
+        Ok(())
+    }
+}

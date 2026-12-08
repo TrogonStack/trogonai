@@ -79,7 +79,9 @@ impl Store {
             }
             let acquired = Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
             if let ThreadAction::ImportConnectorReply { id, .. } = &command.action
-                && let Err(error) = self.reserve_message_id(board, &command.thread_id, id).await
+                && let Err(error) = self
+                    .reserve_message_id(board, &command.thread_id, id, Some(command.fingerprint()?))
+                    .await
             {
                 // Another thread holds the id, so this append cannot happen: give back the locations
                 // it would have claimed.

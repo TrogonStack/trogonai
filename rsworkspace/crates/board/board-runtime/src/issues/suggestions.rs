@@ -270,6 +270,7 @@ impl Store {
                             false
                         };
                         let mutation = Mutation {
+                            root_attempt: None,
                             validated_canonical: canonical,
                             request: Request::Update {
                                 id: issue.id.clone(),

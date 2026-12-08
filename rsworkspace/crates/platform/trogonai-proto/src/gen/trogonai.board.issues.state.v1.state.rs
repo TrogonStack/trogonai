@@ -66,6 +66,14 @@ pub struct IssueBookState {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub receipts: ::buffa::alloc::vec::Vec<ActorReceiptsEntry>,
+    /// Field 9: `root_attempts`
+    #[serde(
+        rename = "rootAttempts",
+        alias = "root_attempts",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub root_attempts: ::buffa::alloc::vec::Vec<IssueRootAttemptEntry>,
 }
 impl ::core::fmt::Debug for IssueBookState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -78,6 +86,7 @@ impl ::core::fmt::Debug for IssueBookState {
             .field("suggestions", &self.suggestions)
             .field("catalog", &self.catalog)
             .field("receipts", &self.receipts)
+            .field("root_attempts", &self.root_attempts)
             .finish()
     }
 }
@@ -172,6 +181,14 @@ impl ::buffa::Message for IssueBookState {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        for v in &self.root_attempts {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -240,6 +257,14 @@ impl ::buffa::Message for IssueBookState {
         for v in &self.receipts {
             ::buffa::types::put_len_delimited_header(
                 8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.root_attempts {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -350,6 +375,18 @@ impl ::buffa::Message for IssueBookState {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.receipts.push(elem);
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.root_attempts.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -365,6 +402,7 @@ impl ::buffa::Message for IssueBookState {
         self.suggestions = ::buffa::MessageField::none();
         self.catalog = ::buffa::MessageField::none();
         self.receipts.clear();
+        self.root_attempts.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for IssueBookState {
@@ -3914,3 +3952,312 @@ pub const __INCOMING_TRANSFERS_SNAPSHOT_JSON_ANY: ::buffa::type_registry::JsonAn
     from_json: ::buffa::type_registry::any_from_json::<IncomingTransfersSnapshot>,
     is_wkt: false,
 };
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct IssueRootAttemptEntry {
+    /// Field 1: `attempt`
+    #[serde(rename = "attempt")]
+    pub attempt: ::buffa::MessageField<
+        super::super::v1::IssueRootAttempt,
+        ::buffa::Inline<super::super::v1::IssueRootAttempt>,
+    >,
+    /// Field 2: `phase`
+    #[serde(rename = "phase", with = "::buffa::json_helpers::proto_enum")]
+    pub phase: ::buffa::EnumValue<issue_root_attempt_entry::Phase>,
+}
+impl ::core::fmt::Debug for IssueRootAttemptEntry {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("IssueRootAttemptEntry")
+            .field("attempt", &self.attempt)
+            .field("phase", &self.phase)
+            .finish()
+    }
+}
+impl IssueRootAttemptEntry {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.state.v1.IssueRootAttemptEntry";
+}
+::buffa::impl_default_instance!(IssueRootAttemptEntry);
+impl ::buffa::MessageName for IssueRootAttemptEntry {
+    const PACKAGE: &'static str = "trogonai.board.issues.state.v1";
+    const NAME: &'static str = "IssueRootAttemptEntry";
+    const FULL_NAME: &'static str = "trogonai.board.issues.state.v1.IssueRootAttemptEntry";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.state.v1.IssueRootAttemptEntry";
+}
+impl ::buffa::Message for IssueRootAttemptEntry {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.attempt.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.attempt.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        {
+            let val = self.phase.to_i32();
+            size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.attempt.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.attempt.write_to(__cache, buf);
+        }
+        ::buffa::types::put_int32_field(2u32, self.phase.to_i32(), buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.attempt.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.phase = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.attempt = ::buffa::MessageField::none();
+        self.phase = ::buffa::EnumValue::from(0);
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for IssueRootAttemptEntry {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ISSUE_ROOT_ATTEMPT_ENTRY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.state.v1.IssueRootAttemptEntry",
+    to_json: ::buffa::type_registry::any_to_json::<IssueRootAttemptEntry>,
+    from_json: ::buffa::type_registry::any_from_json::<IssueRootAttemptEntry>,
+    is_wkt: false,
+};
+pub mod issue_root_attempt_entry {
+    #[allow(unused_imports)]
+    use super::*;
+    #[allow(non_camel_case_types)]
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    #[repr(i32)]
+    pub enum Phase {
+        PHASE_UNSPECIFIED = 0i32,
+        PHASE_STARTED = 1i32,
+        PHASE_CREATED = 2i32,
+        PHASE_CANCELLED = 3i32,
+        PHASE_FINISHED = 4i32,
+    }
+    impl Phase {
+        ///Idiomatic alias for [`Self::PHASE_UNSPECIFIED`]; `Debug` prints the variant name.
+        #[allow(non_upper_case_globals)]
+        pub const Unspecified: Self = Self::PHASE_UNSPECIFIED;
+        ///Idiomatic alias for [`Self::PHASE_STARTED`]; `Debug` prints the variant name.
+        #[allow(non_upper_case_globals)]
+        pub const Started: Self = Self::PHASE_STARTED;
+        ///Idiomatic alias for [`Self::PHASE_CREATED`]; `Debug` prints the variant name.
+        #[allow(non_upper_case_globals)]
+        pub const Created: Self = Self::PHASE_CREATED;
+        ///Idiomatic alias for [`Self::PHASE_CANCELLED`]; `Debug` prints the variant name.
+        #[allow(non_upper_case_globals)]
+        pub const Cancelled: Self = Self::PHASE_CANCELLED;
+        ///Idiomatic alias for [`Self::PHASE_FINISHED`]; `Debug` prints the variant name.
+        #[allow(non_upper_case_globals)]
+        pub const Finished: Self = Self::PHASE_FINISHED;
+    }
+    impl ::core::default::Default for Phase {
+        fn default() -> Self {
+            Self::PHASE_UNSPECIFIED
+        }
+    }
+    impl ::serde::Serialize for Phase {
+        fn serialize<S: ::serde::Serializer>(
+            &self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            s.serialize_str(::buffa::Enumeration::proto_name(self))
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for Phase {
+        fn deserialize<D: ::serde::Deserializer<'de>>(
+            d: D,
+        ) -> ::core::result::Result<Self, D::Error> {
+            struct _V;
+            impl ::serde::de::Visitor<'_> for _V {
+                type Value = Phase;
+                fn expecting(
+                    &self,
+                    f: &mut ::core::fmt::Formatter<'_>,
+                ) -> ::core::fmt::Result {
+                    f.write_str(
+                        concat!("a string, integer, or null for ", stringify!(Phase)),
+                    )
+                }
+                fn visit_str<E: ::serde::de::Error>(
+                    self,
+                    v: &str,
+                ) -> ::core::result::Result<Phase, E> {
+                    <Phase as ::buffa::Enumeration>::from_proto_name(v)
+                        .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+                }
+                fn visit_i64<E: ::serde::de::Error>(
+                    self,
+                    v: i64,
+                ) -> ::core::result::Result<Phase, E> {
+                    let v32 = i32::try_from(v)
+                        .map_err(|_| {
+                            ::serde::de::Error::custom(
+                                ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                            )
+                        })?;
+                    <Phase as ::buffa::Enumeration>::from_i32(v32)
+                        .ok_or_else(|| {
+                            ::serde::de::Error::custom(
+                                ::buffa::alloc::format!("unknown enum value {v32}"),
+                            )
+                        })
+                }
+                fn visit_u64<E: ::serde::de::Error>(
+                    self,
+                    v: u64,
+                ) -> ::core::result::Result<Phase, E> {
+                    let v32 = i32::try_from(v)
+                        .map_err(|_| {
+                            ::serde::de::Error::custom(
+                                ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                            )
+                        })?;
+                    <Phase as ::buffa::Enumeration>::from_i32(v32)
+                        .ok_or_else(|| {
+                            ::serde::de::Error::custom(
+                                ::buffa::alloc::format!("unknown enum value {v32}"),
+                            )
+                        })
+                }
+                fn visit_unit<E: ::serde::de::Error>(
+                    self,
+                ) -> ::core::result::Result<Phase, E> {
+                    ::core::result::Result::Ok(::core::default::Default::default())
+                }
+            }
+            d.deserialize_any(_V)
+        }
+    }
+    impl ::buffa::json_helpers::ProtoElemJson for Phase {
+        fn serialize_proto_json<S: ::serde::Serializer>(
+            v: &Self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            ::serde::Serialize::serialize(v, s)
+        }
+        fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+            d: D,
+        ) -> ::core::result::Result<Self, D::Error> {
+            <Self as ::serde::Deserialize>::deserialize(d)
+        }
+    }
+    impl ::buffa::Enumeration for Phase {
+        fn from_i32(value: i32) -> ::core::option::Option<Self> {
+            match value {
+                0i32 => ::core::option::Option::Some(Self::PHASE_UNSPECIFIED),
+                1i32 => ::core::option::Option::Some(Self::PHASE_STARTED),
+                2i32 => ::core::option::Option::Some(Self::PHASE_CREATED),
+                3i32 => ::core::option::Option::Some(Self::PHASE_CANCELLED),
+                4i32 => ::core::option::Option::Some(Self::PHASE_FINISHED),
+                _ => ::core::option::Option::None,
+            }
+        }
+        fn to_i32(&self) -> i32 {
+            *self as i32
+        }
+        fn proto_name(&self) -> &'static str {
+            match self {
+                Self::PHASE_UNSPECIFIED => "PHASE_UNSPECIFIED",
+                Self::PHASE_STARTED => "PHASE_STARTED",
+                Self::PHASE_CREATED => "PHASE_CREATED",
+                Self::PHASE_CANCELLED => "PHASE_CANCELLED",
+                Self::PHASE_FINISHED => "PHASE_FINISHED",
+            }
+        }
+        fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+            match name {
+                "PHASE_UNSPECIFIED" => {
+                    ::core::option::Option::Some(Self::PHASE_UNSPECIFIED)
+                }
+                "PHASE_STARTED" => ::core::option::Option::Some(Self::PHASE_STARTED),
+                "PHASE_CREATED" => ::core::option::Option::Some(Self::PHASE_CREATED),
+                "PHASE_CANCELLED" => ::core::option::Option::Some(Self::PHASE_CANCELLED),
+                "PHASE_FINISHED" => ::core::option::Option::Some(Self::PHASE_FINISHED),
+                _ => ::core::option::Option::None,
+            }
+        }
+        fn values() -> &'static [Self] {
+            &[
+                Self::PHASE_UNSPECIFIED,
+                Self::PHASE_STARTED,
+                Self::PHASE_CREATED,
+                Self::PHASE_CANCELLED,
+                Self::PHASE_FINISHED,
+            ]
+        }
+    }
+}

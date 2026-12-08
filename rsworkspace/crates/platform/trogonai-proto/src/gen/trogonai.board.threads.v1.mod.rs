@@ -108,6 +108,10 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_CHANGE_JSON_ANY);
         reg.register_json_any(super::__CLAIM_ATTEMPT_CLOSED_JSON_ANY);
         reg.register_json_any(super::__GRAPH_EFFECT_CLOSED_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_FENCE_ACQUIRED_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_FENCE_RELEASED_JSON_ANY);
+        reg.register_json_any(super::__TRANSFER_FENCE_DECLINED_JSON_ANY);
+        reg.register_json_any(super::__TASK_QUARANTINED_JSON_ANY);
         reg.register_json_any(super::__THREAD_CHANGE_JSON_ANY);
         reg.register_json_any(super::__TASK_READY_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_CLAIMED_EVENT_JSON_ANY);
@@ -125,6 +129,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_DEPENDENCY_CHANGED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EXPIRED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EVENT_JSON_ANY);
+        reg.register_json_any(super::__TASK_BATCH_RESERVATION_ATTEMPT_JSON_ANY);
         reg.register_json_any(super::__TASK_BATCH_MANIFEST_JSON_ANY);
     }
 }
@@ -417,6 +422,22 @@ pub use self::__buffa::view::GraphEffectClosedView;
 #[doc(inline)]
 pub use self::__buffa::view::GraphEffectClosedOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::TransferFenceAcquiredView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferFenceAcquiredOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferFenceReleasedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferFenceReleasedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferFenceDeclinedView;
+#[doc(inline)]
+pub use self::__buffa::view::TransferFenceDeclinedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskQuarantinedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskQuarantinedOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::ThreadChangeView;
 #[doc(inline)]
 pub use self::__buffa::view::ThreadChangeOwnedView;
@@ -484,6 +505,10 @@ pub use self::__buffa::view::TaskExpiredEventOwnedView;
 pub use self::__buffa::view::TaskEventView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskEventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskBatchReservationAttemptView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskBatchReservationAttemptOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskBatchManifestView;
 #[doc(inline)]

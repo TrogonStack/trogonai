@@ -27,6 +27,11 @@ pub const fn board_event_kind(event: &BoardEventCase) -> &'static str {
         BoardEventCase::ChannelCreated(_) => "channel.created",
         BoardEventCase::Granted(_) | BoardEventCase::GrantBundleCreated(_) => "grant.created",
         BoardEventCase::GrantBundleUpdated(_) => "grant.updated",
+        BoardEventCase::TransferPermitAcquired(_) => "issue.transfer_permit_acquired",
+        BoardEventCase::TransferPermitReleased(_) => "issue.transfer_permit_released",
+        BoardEventCase::AuthorizationChangePending(_) => "grant.authorization_change_pending",
+        BoardEventCase::SourceTransferAdmissionRecorded(_) => "issue.source_transfer_admission_recorded",
+        BoardEventCase::AuthorizationChangeCompleted(_) => "grant.authorization_change_completed",
         BoardEventCase::Revoked(_) => "grant.revoked",
         BoardEventCase::ConnectorSyncChanged(_) => "connector.sync_changed",
         BoardEventCase::ConnectorSourceChanged(_) => "connector.source_changed",
@@ -130,6 +135,11 @@ fn encode_board_event_case(event: &BoardEventCase) -> Vec<u8> {
         BoardEventCase::GrantBundleUpdated(inner) => inner.encode_to_vec(),
         BoardEventCase::ConnectorSyncChanged(inner) => inner.encode_to_vec(),
         BoardEventCase::ConnectorSourceChanged(inner) => inner.encode_to_vec(),
+        BoardEventCase::TransferPermitAcquired(inner) => inner.encode_to_vec(),
+        BoardEventCase::TransferPermitReleased(inner) => inner.encode_to_vec(),
+        BoardEventCase::AuthorizationChangePending(inner) => inner.encode_to_vec(),
+        BoardEventCase::SourceTransferAdmissionRecorded(inner) => inner.encode_to_vec(),
+        BoardEventCase::AuthorizationChangeCompleted(inner) => inner.encode_to_vec(),
         BoardEventCase::Revoked(inner) => inner.encode_to_vec(),
         BoardEventCase::WatcherRegistered(inner) => inner.encode_to_vec(),
         BoardEventCase::WatcherRevoked(inner) => inner.encode_to_vec(),
@@ -144,6 +154,11 @@ fn decode_board_event_case(event: EventData<'_>) -> Result<Option<BoardEventCase
         .or_else(|| decode_event_case::<v1::GrantBundleUpdated, BoardEventCase>(&event))
         .or_else(|| decode_event_case::<v1::ConnectorSyncChanged, BoardEventCase>(&event))
         .or_else(|| decode_event_case::<v1::ConnectorSourceChanged, BoardEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::TransferPermitAcquired, BoardEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::TransferPermitReleased, BoardEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::AuthorizationChangePending, BoardEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::SourceTransferAdmissionRecorded, BoardEventCase>(&event))
+        .or_else(|| decode_event_case::<v1::AuthorizationChangeCompleted, BoardEventCase>(&event))
         .or_else(|| decode_event_case::<v1::Revoked, BoardEventCase>(&event))
         .or_else(|| decode_event_case::<v1::WatcherRegistered, BoardEventCase>(&event))
         .or_else(|| decode_event_case::<v1::WatcherRevoked, BoardEventCase>(&event))
@@ -163,6 +178,11 @@ fn board_event_case_type(event: &BoardEventCase) -> &'static str {
         BoardEventCase::GrantBundleUpdated(_) => event_type::<v1::GrantBundleUpdated>(),
         BoardEventCase::ConnectorSyncChanged(_) => event_type::<v1::ConnectorSyncChanged>(),
         BoardEventCase::ConnectorSourceChanged(_) => event_type::<v1::ConnectorSourceChanged>(),
+        BoardEventCase::TransferPermitAcquired(_) => event_type::<v1::TransferPermitAcquired>(),
+        BoardEventCase::TransferPermitReleased(_) => event_type::<v1::TransferPermitReleased>(),
+        BoardEventCase::AuthorizationChangePending(_) => event_type::<v1::AuthorizationChangePending>(),
+        BoardEventCase::SourceTransferAdmissionRecorded(_) => event_type::<v1::SourceTransferAdmissionRecorded>(),
+        BoardEventCase::AuthorizationChangeCompleted(_) => event_type::<v1::AuthorizationChangeCompleted>(),
         BoardEventCase::Revoked(_) => event_type::<v1::Revoked>(),
         BoardEventCase::WatcherRegistered(_) => event_type::<v1::WatcherRegistered>(),
         BoardEventCase::WatcherRevoked(_) => event_type::<v1::WatcherRevoked>(),

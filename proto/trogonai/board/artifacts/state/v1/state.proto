@@ -11,6 +11,8 @@ message ArtifactsStateSnapshot {
   repeated trogonai.board.artifacts.v1.Artifact active = 3;
   repeated AppliedActor applied = 4;
   repeated trogonai.board.artifacts.v1.TaskOutputReceipt task_outputs = 5;
+  string transfer_fence = 6;
+  repeated string released_transfers = 7;
 }
 
 // ArtifactOrder preserves whether custom ordering has been established.

@@ -143,6 +143,12 @@ impl<'a> TaskQueue<'a> {
 
     pub async fn tick(&self, board: &str) -> Result<()> {
         self.store.reconcile_issue_deletions(board).await?;
+        if let Err(error) = self.store.recover_issue_roots(board).await {
+            if !error.is::<trogonai_proto::issues::IssueBookEventPayloadError>() {
+                return Err(error);
+            }
+            tracing::warn!(board, reason = %error, "issue root recovery could not replay the issue ledger");
+        }
         self.recover_vercel_batches(board).await?;
         self.recover_graph(board).await?;
         if let Err(error) = self.store.reconcile_recorded_work_links(board).await {

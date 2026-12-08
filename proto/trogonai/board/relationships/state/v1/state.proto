@@ -2,12 +2,15 @@ edition = "2024";
 
 package trogonai.board.relationships.state.v1;
 
+import "trogonai/board/relationships/v1/events.proto";
+
 // IssueGraphSnapshot is the complete rebuildable tenant-wide issue graph.
 message IssueGraphSnapshot {
   repeated ParentEntry parents = 1;
   repeated ChildrenEntry children = 2;
   repeated BlockerEntry blockers = 3;
   repeated RelatedEntry related = 4;
+  repeated trogonai.board.relationships.v1.TransferRelationshipDecision transfers = 5;
 }
 
 // ParentEntry preserves one child-to-parent edge.

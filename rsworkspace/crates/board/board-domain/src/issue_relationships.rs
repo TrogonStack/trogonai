@@ -141,6 +141,7 @@ impl From<&IssueGraph> for GraphIndex {
 impl From<GraphIndex> for IssueGraph {
     fn from(index: GraphIndex) -> Self {
         Self(state_v1::IssueGraphSnapshot {
+            transfers: Vec::new(),
             parents: index
                 .parents
                 .into_iter()
@@ -252,6 +253,7 @@ impl GraphIndex {
 
     fn validate(&self, event: &RelationshipEventCase) -> Result<(), RelationshipError> {
         match event {
+            RelationshipEventCase::TransferDecided(_) => return Err(RelationshipError::InvalidEvent),
             RelationshipEventCase::Relocated(event) => {
                 if event.previous == event.current {
                     return Err(RelationshipError::AlreadyExists);
@@ -345,6 +347,7 @@ impl GraphIndex {
 
     fn apply(&mut self, event: &RelationshipEventCase) {
         match event {
+            RelationshipEventCase::TransferDecided(_) => unreachable!(),
             RelationshipEventCase::Relocated(event) => {
                 let relocate = |id: String| {
                     if id == event.previous {
@@ -467,9 +470,98 @@ impl Evolve<RelationshipEvent> for IssueGraph {
     fn evolve(self, event: &RelationshipEvent) -> Result<Self, Self::Error> {
         let event = event.event.as_ref().ok_or(RelationshipError::InvalidEvent)?;
         let mut index = GraphIndex::from(&self);
-        index.validate(event)?;
-        index.apply(event);
-        Ok(index.into())
+        let mut receipts = self.0.transfers;
+        if let RelationshipEventCase::TransferDecided(receipt) = event {
+            if receipts
+                .iter()
+                .any(|r| r.transfer_id == receipt.transfer_id && r.step == receipt.step)
+            {
+                return Err(RelationshipError::InvalidEvent);
+            }
+            for mutation in &receipt.applied {
+                let change = mutation.event.as_ref().ok_or(RelationshipError::InvalidEvent)?;
+                index.validate(change)?;
+                index.apply(change);
+            }
+            receipts.push((**receipt).clone());
+        } else {
+            index.validate(event)?;
+            index.apply(event);
+        }
+        let mut next = IssueGraph::from(index);
+        next.0.transfers = receipts;
+        Ok(next)
+    }
+}
+
+pub mod edge_copy;
+
+pub struct TransferGraphCommand {
+    pub transfer_id: String,
+    pub step: String,
+    pub input_digest: Vec<u8>,
+    pub changes: Vec<RelationshipEvent>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TransferGraphError {
+    #[error("transfer graph step already recorded")]
+    Recorded(v1::TransferRelationshipDecision),
+    #[error("conflicting transfer graph input")]
+    Conflict,
+    #[error(transparent)]
+    Graph(#[from] RelationshipError),
+}
+
+impl Decider for TransferGraphCommand {
+    type StreamId = str;
+    type State = IssueGraph;
+    type Event = RelationshipEvent;
+    type DecideError = TransferGraphError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+    fn stream_id(&self) -> &str {
+        GRAPH_ID
+    }
+    fn decide(graph: &IssueGraph, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+        Ok(Decision::event(RelationshipEvent {
+            event: Some(cmd.receipt(graph)?.into()),
+        }))
+    }
+}
+
+impl TransferGraphCommand {
+    pub fn receipt(&self, graph: &IssueGraph) -> Result<v1::TransferRelationshipDecision, TransferGraphError> {
+        let cmd = self;
+        if let Some(prior) = graph
+            .transfers
+            .iter()
+            .find(|r| r.transfer_id == cmd.transfer_id && r.step == cmd.step)
+        {
+            return Err(if prior.input_digest == cmd.input_digest {
+                TransferGraphError::Recorded(prior.clone())
+            } else {
+                TransferGraphError::Conflict
+            });
+        }
+        let copy = edge_copy::copy_edges(graph, cmd.changes.clone())?;
+        let receipt = v1::TransferRelationshipDecision {
+            transfer_id: cmd.transfer_id.clone(),
+            step: cmd.step.clone(),
+            input_digest: cmd.input_digest.clone(),
+            applied: copy.applied,
+            quarantined: copy
+                .quarantined
+                .into_iter()
+                .map(|r| v1::TransferEdgeQuarantined {
+                    edge_kind: r.edge.kind,
+                    from_id: r.edge.from,
+                    to_id: r.edge.to,
+                    conflicting_path: r.conflicting_path,
+                    reason: v1::transfer_edge_quarantined::Reason::Cycle,
+                })
+                .collect(),
+        };
+        Ok(receipt)
     }
 }
 

@@ -12,9 +12,10 @@ mod constants;
 mod cursor;
 mod dependency_action;
 mod family_guard;
+#[cfg(test)]
+mod fixture_events;
 mod legacy_journal;
 mod on_empty;
-mod projection;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;
@@ -38,6 +39,7 @@ mod connector_import_journal;
 mod connector_intake;
 mod connector_lookup;
 pub mod feed;
+mod fences;
 pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
@@ -109,10 +111,17 @@ enum Family {
     Schedule,
     Issues,
     Reservation,
+    IssueForm,
+    IssueHome,
+    IssueOwner,
+    IssueTransfer,
+    TransferThread,
+    TransferArtifacts,
+    TransferContent,
+    TaskBatch,
     TaskClaim,
     TaskGraph,
     TaskReactor,
-    IssueForm,
 }
 
 #[derive(Clone)]
@@ -148,16 +157,24 @@ impl StreamSubjectResolver<str> for Resolver {
         id: &str,
     ) -> Result<SubjectState, ResolveError> {
         let valid = match self.family {
-            Family::Artifacts => id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-")),
+            Family::Artifacts | Family::TransferArtifacts => {
+                id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-"))
+            }
             Family::Board => id == self.board,
-            Family::Thread => valid_id(id, "thr-"),
+            Family::TransferContent
+            | Family::Thread
+            | Family::TransferThread
+            | Family::IssueHome
+            | Family::IssueOwner => valid_id(id, "thr-"),
+            Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
             Family::TaskClaim => id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
             Family::Reservation => valid_id(id, "res-"),
+            Family::IssueTransfer => board_domain::issue_book::TransferId::parse(id).is_ok(),
+            Family::IssueForm => board_domain::issue_form::valid_id(id),
             Family::TaskReactor => id == "reactor",
             Family::TaskGraph => id == "graph",
-            Family::IssueForm => board_domain::issue_form::valid_id(id),
         };
         if !valid {
             return Err(ResolveError::InvalidId);
@@ -181,7 +198,8 @@ impl StreamSubjectResolver<str> for Resolver {
             if let Some(state) = &content
                 && matches!(
                     state.phase,
-                    issues::transfers::content::ContentPhase::Prepared
+                    issues::transfers::content::ContentPhase::Staging
+                        | issues::transfers::content::ContentPhase::Prepared
                         | issues::transfers::content::ContentPhase::Activating
                         | issues::transfers::content::ContentPhase::Inactive
                 )
@@ -322,16 +340,21 @@ impl Store {
     fn aggregate(&self, board: &str, family: Family) -> Result<aggregate::Aggregate> {
         board_id(board)?;
         let kind = match family {
-            Family::Artifacts => "artifacts",
+            Family::Artifacts | Family::TransferArtifacts => "artifacts",
+            Family::TransferContent => "transfer_content",
             Family::Board => "board",
-            Family::Thread => "thread",
+            Family::Thread | Family::TransferThread => "thread",
+            Family::TaskBatch => "task_batch",
             Family::Schedule => "schedule",
             Family::Issues => "issue",
             Family::Reservation => "reservation",
+            Family::IssueForm => "issue_form",
+            Family::IssueTransfer => "issue_transfer",
+            Family::IssueHome => "issue_home",
+            Family::IssueOwner => "issue_owner",
             Family::TaskClaim => "task_claim",
             Family::TaskGraph => "task_graph",
             Family::TaskReactor => "task_reactor",
-            Family::IssueForm => "issue_form",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
             SubjectScope::new("trogonai.board.v1.events")?
@@ -403,6 +426,30 @@ impl Store {
     /// Appends a Thread command, stamping the acting principal on each event when the projections
     /// attribute the event to it (connector locations match their claimant by this header).
     pub(crate) async fn append_thread_recorded(
+        &self,
+        board: &str,
+        cmd: &ThreadCommand,
+        expected: Option<trogon_decider_runtime::StreamPosition>,
+        recorded_actor: Option<&str>,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        if matches!(
+            &cmd.action,
+            board_domain::thread::ThreadAction::Post { .. }
+                | board_domain::thread::ThreadAction::PostWithSync { .. }
+                | board_domain::thread::ThreadAction::ImportSlackRoot { .. }
+                | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
+                | board_domain::thread::ThreadAction::CreateTask { .. }
+                | board_domain::thread::ThreadAction::StartVercelTask { root: Some(_), .. }
+        ) {
+            let state = self.thread_state(board, &cmd.thread_id).await?;
+            if state.decide(cmd).is_ok() {
+                Box::pin(self.reserve_native_root(board, &cmd.thread_id, cmd.fingerprint()?)).await?;
+            }
+        }
+        self.execute_thread_command(board, cmd, expected, recorded_actor).await
+    }
+
+    async fn execute_thread_command(
         &self,
         board: &str,
         cmd: &ThreadCommand,
@@ -538,8 +585,10 @@ impl Store {
                 if event.stream_position.as_u64() > end {
                     break;
                 }
-                if issues::deletion::is_issue_fence(&event.event.r#type)
-                    && matches!(family, Family::Artifacts | Family::Thread)
+                if matches!(
+                    event.event.r#type.as_str(),
+                    "issue.transfer_fence" | "issue.deletion_fence"
+                ) && matches!(family, Family::Artifacts | Family::Thread)
                 {
                     position = event.stream_position.as_u64();
                     continue;

@@ -21,5 +21,17 @@ pub mod artifact_outcome {
                 super::super::super::super::__buffa::view::MovedArtifactView<'a>,
             >,
         ),
+        TransferFenced(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ArtifactTransferFencedView<'a>,
+            >,
+        ),
+        TransferReleased(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ArtifactTransferReleasedView<
+                    'a,
+                >,
+            >,
+        ),
     }
 }

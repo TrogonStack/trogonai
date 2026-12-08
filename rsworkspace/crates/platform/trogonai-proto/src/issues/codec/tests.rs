@@ -297,6 +297,7 @@ fn transfer_arrival() -> v1::TransferArrival {
 
 fn transfer_rejection() -> v1::TransferRejection {
     v1::TransferRejection {
+        deadline_evidence: Default::default(),
         transfer_id: TRANSFER_ID.to_owned(),
         identity: transfer_identity().into(),
         reason: "destination conflict".to_owned(),
@@ -331,6 +332,7 @@ fn catalog() -> v1::Catalog {
 
 fn full_state() -> state_v1::IssueBookState {
     state_v1::IssueBookState {
+        root_attempts: Vec::new(),
         issues: vec![state_v1::IssueEntry {
             id: issue().id.clone(),
             issue: issue().into(),
@@ -450,6 +452,7 @@ fn assert_case(case: IssueBookEventCase, public_kind: &str) {
 fn every_issue_book_event_case_round_trips_with_its_public_kind() {
     assert_case(
         v1::IssueCreated {
+            root_attempt_id: None,
             event: mutation().into(),
         }
         .into(),

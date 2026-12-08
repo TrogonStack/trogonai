@@ -36,6 +36,30 @@ pub struct BoardStateSnapshotView<'a> {
         'a,
         super::super::__buffa::view::ConnectorSourceEntryView<'a>,
     >,
+    /// Field 8: `transfer_permits`
+    pub transfer_permits: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::v1::__buffa::view::TransferPermitView<'a>,
+    >,
+    /// Field 9: `pending_changes`
+    pub pending_changes: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::v1::__buffa::view::AuthorizationChangePendingView<'a>,
+    >,
+    /// Field 10: `released_transfer_permits`
+    pub released_transfer_permits: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::v1::__buffa::view::TransferPermitView<'a>,
+    >,
+    /// Field 11: `last_change_id`
+    pub last_change_id: u64,
+    /// Field 12: `source_admissions`
+    pub source_admissions: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::v1::__buffa::view::SourceTransferAdmissionRecordedView<
+            'a,
+        >,
+    >,
 }
 impl<'a> ::buffa::MessageView<'a> for BoardStateSnapshotView<'a> {
     type Owned = super::super::BoardStateSnapshot;
@@ -73,6 +97,13 @@ impl<'a> ::buffa::MessageView<'a> for BoardStateSnapshotView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.name = Some(::buffa::types::borrow_str(&mut cur)?);
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.last_change_id = ::buffa::types::decode_uint64(&mut cur)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -192,6 +223,86 @@ impl<'a> ::buffa::MessageView<'a> for BoardStateSnapshotView<'a> {
                         )?,
                     );
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::v1::__buffa::view::TransferPermitView,
+                    >(),
+                )?;
+                view.transfer_permits
+                    .push(
+                        <super::super::super::super::v1::__buffa::view::TransferPermitView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::v1::__buffa::view::AuthorizationChangePendingView,
+                    >(),
+                )?;
+                view.pending_changes
+                    .push(
+                        <super::super::super::super::v1::__buffa::view::AuthorizationChangePendingView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::v1::__buffa::view::TransferPermitView,
+                    >(),
+                )?;
+                view.released_transfer_permits
+                    .push(
+                        <super::super::super::super::v1::__buffa::view::TransferPermitView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::v1::__buffa::view::SourceTransferAdmissionRecordedView,
+                    >(),
+                )?;
+                view.source_admissions
+                    .push(
+                        <super::super::super::super::v1::__buffa::view::SourceTransferAdmissionRecordedView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -240,6 +351,27 @@ impl<'a> ::buffa::MessageView<'a> for BoardStateSnapshotView<'a> {
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             connector_sources: self
                 .connector_sources
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            transfer_permits: self
+                .transfer_permits
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            pending_changes: self
+                .pending_changes
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            released_transfer_permits: self
+                .released_transfer_permits
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            last_change_id: self.last_change_id,
+            source_admissions: self
+                .source_admissions
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
@@ -297,6 +429,42 @@ impl<'a> ::buffa::ViewEncode<'a> for BoardStateSnapshotView<'a> {
                     + inner_size as u64;
         }
         for v in &self.connector_sources {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.transfer_permits {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.pending_changes {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.released_transfer_permits {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.last_change_id != 0u64 {
+            size
+                += 1u64 + ::buffa::types::uint64_encoded_len(self.last_change_id) as u64;
+        }
+        for v in &self.source_admissions {
             let __slot = __cache.reserve();
             let inner_size = v.compute_size(__cache);
             __cache.set(__slot, inner_size);
@@ -365,6 +533,41 @@ impl<'a> ::buffa::ViewEncode<'a> for BoardStateSnapshotView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        for v in &self.transfer_permits {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.pending_changes {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.released_transfer_permits {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        if self.last_change_id != 0u64 {
+            ::buffa::types::put_uint64_field(11u32, self.last_change_id, buf);
+        }
+        for v in &self.source_admissions {
+            ::buffa::types::put_len_delimited_header(
+                12u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -405,6 +608,29 @@ impl<'__a> ::serde::Serialize for BoardStateSnapshotView<'__a> {
         }
         if !self.connector_sources.is_empty() {
             __map.serialize_entry("connectorSources", &*self.connector_sources)?;
+        }
+        if !self.transfer_permits.is_empty() {
+            __map.serialize_entry("transferPermits", &*self.transfer_permits)?;
+        }
+        if !self.pending_changes.is_empty() {
+            __map.serialize_entry("pendingChanges", &*self.pending_changes)?;
+        }
+        if !self.released_transfer_permits.is_empty() {
+            __map
+                .serialize_entry(
+                    "releasedTransferPermits",
+                    &*self.released_transfer_permits,
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.last_change_id) {
+            __map
+                .serialize_entry(
+                    "lastChangeId",
+                    &::buffa::json_helpers::ProtoJson(&self.last_change_id),
+                )?;
+        }
+        if !self.source_admissions.is_empty() {
+            __map.serialize_entry("sourceAdmissions", &*self.source_admissions)?;
         }
         __map.end()
     }
@@ -559,6 +785,53 @@ impl BoardStateSnapshotOwnedView {
         super::super::__buffa::view::ConnectorSourceEntryView<'_>,
     > {
         &self.0.reborrow().connector_sources
+    }
+    /// Field 8: `transfer_permits`
+    #[must_use]
+    pub fn transfer_permits(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::v1::__buffa::view::TransferPermitView<'_>,
+    > {
+        &self.0.reborrow().transfer_permits
+    }
+    /// Field 9: `pending_changes`
+    #[must_use]
+    pub fn pending_changes(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::v1::__buffa::view::AuthorizationChangePendingView<'_>,
+    > {
+        &self.0.reborrow().pending_changes
+    }
+    /// Field 10: `released_transfer_permits`
+    #[must_use]
+    pub fn released_transfer_permits(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::v1::__buffa::view::TransferPermitView<'_>,
+    > {
+        &self.0.reborrow().released_transfer_permits
+    }
+    /// Field 11: `last_change_id`
+    #[must_use]
+    pub fn last_change_id(&self) -> u64 {
+        self.0.reborrow().last_change_id
+    }
+    /// Field 12: `source_admissions`
+    #[must_use]
+    pub fn source_admissions(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::v1::__buffa::view::SourceTransferAdmissionRecordedView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().source_admissions
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<BoardStateSnapshotView<'static>>>

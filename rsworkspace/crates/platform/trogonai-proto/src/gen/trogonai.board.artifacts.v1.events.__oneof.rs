@@ -9,6 +9,12 @@ pub mod artifact_outcome {
         Saved(::buffa::alloc::boxed::Box<super::super::super::Artifact>),
         Deleted(::buffa::alloc::boxed::Box<super::super::super::DeletedArtifact>),
         Moved(::buffa::alloc::boxed::Box<super::super::super::MovedArtifact>),
+        TransferFenced(
+            ::buffa::alloc::boxed::Box<super::super::super::ArtifactTransferFenced>,
+        ),
+        TransferReleased(
+            ::buffa::alloc::boxed::Box<super::super::super::ArtifactTransferReleased>,
+        ),
     }
     impl ::buffa::Oneof for Outcome {}
     impl From<super::super::super::Artifact> for Outcome {
@@ -41,6 +47,28 @@ pub mod artifact_outcome {
             Self::Some(Outcome::from(v))
         }
     }
+    impl From<super::super::super::ArtifactTransferFenced> for Outcome {
+        fn from(v: super::super::super::ArtifactTransferFenced) -> Self {
+            Self::TransferFenced(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ArtifactTransferFenced>
+    for ::core::option::Option<Outcome> {
+        fn from(v: super::super::super::ArtifactTransferFenced) -> Self {
+            Self::Some(Outcome::from(v))
+        }
+    }
+    impl From<super::super::super::ArtifactTransferReleased> for Outcome {
+        fn from(v: super::super::super::ArtifactTransferReleased) -> Self {
+            Self::TransferReleased(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ArtifactTransferReleased>
+    for ::core::option::Option<Outcome> {
+        fn from(v: super::super::super::ArtifactTransferReleased) -> Self {
+            Self::Some(Outcome::from(v))
+        }
+    }
     impl ::serde::Serialize for Outcome {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -57,6 +85,12 @@ pub mod artifact_outcome {
                 }
                 Self::Moved(v) => {
                     map.serialize_entry("moved", &**v)?;
+                }
+                Self::TransferFenced(v) => {
+                    map.serialize_entry("transferFenced", &**v)?;
+                }
+                Self::TransferReleased(v) => {
+                    map.serialize_entry("transferReleased", &**v)?;
                 }
             }
             map.end()
