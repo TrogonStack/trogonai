@@ -729,6 +729,7 @@ refused, including a key that belongs to another protocol.
 | `fallback_models` | `openai-chat-completions` | One to eight distinct model ids, in the order to try them. See [fallback models](#fallback-models). |
 | `anthropic_version` | `anthropic-messages` | A `YYYY-MM-DD` API version. Default `2026-10-21`. |
 | `thinking_binding` | `anthropic-messages` | `drop` (default) or `off`. See [saved thinking](/reference/harness/protocols#saved-thinking). |
+| `cache_ttl` | `anthropic-messages` | `5m` (default) or `1h`: how long a prompt cache entry lives after the last request that read or wrote it. Writes cost twice the input price on `1h` and 1.25 times on `5m`, so `1h` pays off when your requests are often more than five minutes apart. |
 
 A `model_metadata` row may hold `context_window`, `max_output_tokens` and
 `supports_tool_use`.

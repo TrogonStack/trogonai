@@ -74,7 +74,7 @@ pub mod xai_grok_models;
 
 pub use agent_request::{AgentRequestError, agent_request_body, agent_tools_json};
 pub use anthropic_messages_protocol::{
-    AnthropicMessagesOptions, AnthropicMessagesProtocolError, AnthropicVersion, InvalidAnthropicVersion,
+    AnthropicMessagesOptions, AnthropicMessagesProtocolError, AnthropicVersion, CacheTtl, InvalidAnthropicVersion,
     InvalidAnthropicVersionError, ThinkingBinding, ThinkingMode,
 };
 pub use anthropic_messages_reducer::{AnthropicReducer, AnthropicReducerError};
