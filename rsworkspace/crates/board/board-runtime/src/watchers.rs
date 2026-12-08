@@ -442,6 +442,18 @@ impl Watchers {
         {
             return Ok(DeliveryOutcome::Idle);
         }
+        // A worker that took the command over after this attempt's lease lapsed sends it under
+        // the same delivery id. Checking right before the send keeps a late attempt from resending
+        // a delivery another attempt already settled.
+        if self
+            .reactor
+            .lane(board, delivery.lane)
+            .await?
+            .pending
+            .is_none_or(|current| current.attempt != pending.attempt)
+        {
+            return Ok(DeliveryOutcome::Idle);
+        }
         let delivered = self.deliver(delivery.target, delivery.board, delivery.id, &event).await;
         reactors::fault(board, FaultPoint::Ran).await?;
         let failed_at = clock_ms()?;

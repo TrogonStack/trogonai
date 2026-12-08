@@ -717,6 +717,36 @@ async fn a_stale_observation_never_skips_a_newer_delivery() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_attempt_never_resends_a_delivery_a_takeover_settled() {
+    let board = "brd-01jd0000000000000000000a15";
+    let (server, store, who) = started(board).await;
+    watched(&server, &store, board, &who).await;
+    let mut sends = sends(&server).await;
+    let late = Watchers::with_egress(&store, egress())
+        .await
+        .unwrap()
+        .with_attempt_lease(Duration::ZERO);
+    let other = Watchers::with_egress(&store, egress()).await.unwrap();
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Issued,
+        action: Action::Pause(pause.clone()),
+    });
+    // The late attempt recorded the delivery and stalled past its lease, so another worker took
+    // it over and delivered it before the late attempt reached its send.
+    let (stalled, taken) = tokio::join!(watcher_step(&late, board, &who), async {
+        pause.reached().await;
+        let taken = watcher_step(&other, board, &who).await;
+        pause.resume().await;
+        taken
+    });
+    assert_eq!(taken.unwrap(), DeliveryOutcome::Delivered);
+    assert_eq!(stalled.unwrap(), DeliveryOutcome::Idle);
+    assert_eq!(sent(&mut sends).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_delivery_backs_off_from_when_it_failed() {
     let board = "brd-01jd0000000000000000000a16";
     let (server, store, who) = started(board).await;
