@@ -353,14 +353,21 @@ impl Store {
                     "issue.owner",
                     &transfer,
                 )?,
-                Append::new(
-                    format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
-                    "issue.relocated",
-                    &board_domain::issue_relationships::RelationshipEvent::Relocated {
-                        previous: id.to_owned(),
-                        current: format!("{destination}/{id}"),
-                    },
-                )?,
+                {
+                    let event = board_domain::issue_relationships::RelationshipEvent {
+                        event: Some(board_domain::issue_relationships::RelationshipEventCase::Relocated(
+                            Box::new(board_domain::issue_relationships::v1::Relocated {
+                                previous: id.to_owned(),
+                                current: format!("{destination}/{id}"),
+                            }),
+                        )),
+                    };
+                    Append::encoded(
+                        format!("trogonai.board.v1.events.{board}.issue_relationships.relationships"),
+                        event.event_type()?,
+                        event.encode()?,
+                    )
+                },
                 Append::new(
                     format!("trogonai.board.v1.events.{home}.thread.{id}"),
                     "issue.transfer_fence",

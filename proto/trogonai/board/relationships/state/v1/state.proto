@@ -1,0 +1,35 @@
+edition = "2024";
+
+package trogonai.board.relationships.state.v1;
+
+// IssueGraphSnapshot is the complete rebuildable tenant-wide issue graph.
+message IssueGraphSnapshot {
+  repeated ParentEntry parents = 1;
+  repeated ChildrenEntry children = 2;
+  repeated BlockerEntry blockers = 3;
+  repeated RelatedEntry related = 4;
+}
+
+// ParentEntry preserves one child-to-parent edge.
+message ParentEntry {
+  string child = 1 [features.field_presence = LEGACY_REQUIRED];
+  string parent = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ChildrenEntry preserves direct-child insertion order.
+message ChildrenEntry {
+  string parent = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated string children = 2;
+}
+
+// BlockerEntry preserves the sorted blocker set for one blocked issue.
+message BlockerEntry {
+  string blocked = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated string blockers = 2;
+}
+
+// RelatedEntry stores one canonically ordered related-issue pair.
+message RelatedEntry {
+  string issue = 1 [features.field_presence = LEGACY_REQUIRED];
+  string other = 2 [features.field_presence = LEGACY_REQUIRED];
+}

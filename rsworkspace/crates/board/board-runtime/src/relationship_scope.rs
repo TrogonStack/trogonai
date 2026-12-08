@@ -1,5 +1,4 @@
-use board_domain::issue_relationships::RelationshipEvent;
-use board_domain::issue_relationships::RelationshipEvent::*;
+use board_domain::issue_relationships::{RelationshipEvent, RelationshipEventCase::*};
 
 use crate::{InvalidRequest, board_id, caller::Caller};
 use anyhow::{Result, ensure};
@@ -51,22 +50,22 @@ pub(crate) fn map_references(
     event: &mut RelationshipEvent,
     mut convert: impl FnMut(&str) -> Result<String>,
 ) -> Result<()> {
+    let Some(event) = event.event.as_mut() else {
+        anyhow::bail!("relationship event is missing its payload");
+    };
     let (left, right) = match event {
-        Relocated { previous, current } => (previous, current),
-        RelatedAdded { issue, other } | RelatedRemoved { issue, other } => (issue, other),
-        ChildPlaced {
-            child,
-            parent,
-            before,
-            previous_parent,
-        } => {
-            for id in before.iter_mut().chain(previous_parent.iter_mut()) {
+        Relocated(event) => (&mut event.previous, &mut event.current),
+        RelatedAdded(event) => (&mut event.issue, &mut event.other),
+        RelatedRemoved(event) => (&mut event.issue, &mut event.other),
+        ChildPlaced(event) => {
+            for id in event.before.iter_mut().chain(event.previous_parent.iter_mut()) {
                 *id = convert(id)?;
             }
-            (child, parent)
+            (&mut event.child, &mut event.parent)
         }
-        ChildRemoved { child, parent } => (child, parent),
-        DependencyAdded { blocked, blocker } | DependencyRemoved { blocked, blocker } => (blocked, blocker),
+        ChildRemoved(event) => (&mut event.child, &mut event.parent),
+        DependencyAdded(event) => (&mut event.blocked, &mut event.blocker),
+        DependencyRemoved(event) => (&mut event.blocked, &mut event.blocker),
     };
     *left = convert(left)?;
     *right = convert(right)?;
