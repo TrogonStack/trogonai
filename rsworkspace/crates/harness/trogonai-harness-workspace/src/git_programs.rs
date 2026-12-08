@@ -20,8 +20,9 @@ use crate::git::GIT_METADATA_FILE_BYTES;
 
 mod constants;
 use constants::{
-    BARE_REPOSITORY_DIRS, BARE_REPOSITORY_FILES, BUILT_IN_URL_SCHEMES, FSMONITOR_OFF, INCLUDE_KEYS, MAX_CONFIG_BYTES,
-    MAX_ENTRIES, PROGRAM_KEYS, SAMPLE_HOOK_SUFFIX, SUBSECTION_PROGRAM_KEYS, URL_KEYS,
+    BARE_REPOSITORY_DIRS, BUILT_IN_URL_SCHEMES, FSMONITOR_OFF, HEAD_FILE, INCLUDE_KEYS, MAX_CONFIG_BYTES, MAX_ENTRIES,
+    OBJECT_ID_HEX_DIGITS, PROGRAM_KEYS, REFS_PREFIX, SAMPLE_HOOK_SUFFIX, SUBSECTION_PROGRAM_KEYS, SYMBOLIC_REF_PREFIX,
+    URL_KEYS,
 };
 
 /// What a repository configures git to run, and whether that is all of it.
@@ -142,20 +143,41 @@ async fn discover(files: &dyn FileSystem, cwd: &Path) -> Discovery {
 }
 
 /// Whether `dir` is itself a bare repository, or `None` when a part of one
-/// cannot be described: only a part that is not there rules it out.
+/// cannot be read: only a part that is not there, or is not what git asks
+/// for, rules it out.
+///
+/// Git takes a directory for one only when its `HEAD` names a branch or a
+/// commit; otherwise it keeps looking further up. Stopping at any directory
+/// that merely holds a `HEAD` would let one hide the repository around it.
 async fn is_bare_repository(files: &dyn FileSystem, dir: &Path) -> Option<bool> {
-    let wanted = BARE_REPOSITORY_FILES
-        .iter()
-        .map(|name| (name, true))
-        .chain(BARE_REPOSITORY_DIRS.iter().map(|name| (name, false)));
-    for (name, is_file) in wanted {
+    for name in BARE_REPOSITORY_DIRS {
         match files.metadata(&dir.join(name)).await {
-            Ok(metadata) if metadata.is_file == is_file && metadata.is_dir != is_file => {}
+            Ok(metadata) if metadata.is_dir => {}
             Ok(_) | Err(FsError::NotFound(_)) => return Some(false),
             Err(_) => return None,
         }
     }
-    Some(true)
+    head_names_a_commit(files, &dir.join(HEAD_FILE)).await
+}
+
+/// Whether `head` is a `HEAD` git accepts: a link into `refs/`, a `ref:` line
+/// naming something under `refs/`, or a commit id.
+async fn head_names_a_commit(files: &dyn FileSystem, head: &Path) -> Option<bool> {
+    match files.read_link(head).await {
+        Ok(Some(target)) => return Some(target.to_str().is_some_and(|target| target.starts_with(REFS_PREFIX))),
+        Ok(None) => {}
+        Err(FsError::NotFound(_)) => return Some(false),
+        Err(_) => return None,
+    }
+    let text = match files.read_prefix(head, GIT_METADATA_FILE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(FsError::NotFound(_) | FsError::WrongKind(_)) => return Some(false),
+        Err(_) => return None,
+    };
+    if let Some(target) = text.strip_prefix(SYMBOLIC_REF_PREFIX.as_bytes()) {
+        return Some(target.trim_ascii_start().starts_with(REFS_PREFIX.as_bytes()));
+    }
+    Some(text.len() >= OBJECT_ID_HEX_DIGITS && text[..OBJECT_ID_HEX_DIGITS].iter().all(u8::is_ascii_hexdigit))
 }
 
 /// Whether a listed setting is an include: `include.path`, or

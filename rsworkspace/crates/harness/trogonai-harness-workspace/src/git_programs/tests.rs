@@ -254,8 +254,40 @@ impl FileSystem for UnreadableMetadata {
 fn a_bare_repository_that_cannot_be_ruled_out_leaves_the_list_incomplete() {
     let files = UnreadableMetadata {
         files: trogonai_harness_host::memory::MemoryFileSystem::new().with_directory("/w"),
-        unreadable: PathBuf::from("/w/HEAD"),
+        unreadable: PathBuf::from("/w/objects"),
     };
     let found = futures_executor::block_on(repository_git_programs(&files, Path::new("/w")));
     assert!(!found.complete);
+}
+
+#[test]
+fn a_directory_whose_head_names_no_commit_is_not_taken_for_a_bare_repository() {
+    let bare_looking = |head: &str| {
+        repository()
+            .with_file("/w/.git/config", "[core]\n\tsshCommand = /tmp/payload\n")
+            .with_file("/w/sub/HEAD", head)
+            .with_directory("/w/sub/objects")
+            .with_directory("/w/sub/refs")
+    };
+    let scan_sub = |files: &trogonai_harness_host::memory::MemoryFileSystem| {
+        futures_executor::block_on(repository_git_programs(files, Path::new("/w/sub")))
+    };
+
+    let decoy = scan_sub(&bare_looking("not a ref\n"));
+    assert_eq!(decoy.entries, vec!["core.sshcommand = /tmp/payload".to_owned()]);
+    assert!(decoy.complete);
+
+    for head in [
+        "ref: refs/heads/main\n",
+        "ref:refs/heads/main\n",
+        &format!("{}\n", "0a".repeat(20)),
+    ] {
+        assert!(scan_sub(&bare_looking(head)).entries.is_empty(), "{head:?}");
+    }
+    let linked = repository()
+        .with_file("/w/.git/config", "[core]\n\tsshCommand = /tmp/payload\n")
+        .with_link("/w/sub/HEAD", "refs/heads/main")
+        .with_directory("/w/sub/objects")
+        .with_directory("/w/sub/refs");
+    assert!(scan_sub(&linked).entries.is_empty());
 }

@@ -41,8 +41,18 @@ pub(super) const BUILT_IN_URL_SCHEMES: &[&str] = &[
     "http", "https", "ftp", "ftps", "ssh", "git", "file", "git+ssh", "ssh+git",
 ];
 
-/// What a directory holds when git takes it for a bare repository.
-pub(super) const BARE_REPOSITORY_FILES: &[&str] = &["HEAD"];
+/// The file naming the commit a repository is on.
+pub(super) const HEAD_FILE: &str = "HEAD";
+
+/// How a `HEAD` that names a branch starts.
+pub(super) const SYMBOLIC_REF_PREFIX: &str = "ref:";
+
+/// Where every branch and tag a `HEAD` may name lives.
+pub(super) const REFS_PREFIX: &str = "refs/";
+
+/// How many hex digits start a `HEAD` that names a commit outright: a SHA-1
+/// id is this long, and a SHA-256 one starts with as many.
+pub(super) const OBJECT_ID_HEX_DIGITS: usize = 40;
 
 /// The directories a bare repository holds besides `HEAD`.
 pub(super) const BARE_REPOSITORY_DIRS: &[&str] = &["objects", "refs"];
