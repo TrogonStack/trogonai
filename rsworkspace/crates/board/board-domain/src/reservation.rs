@@ -77,7 +77,7 @@ impl Decider for ReservationCommand {
     type State = ReservationState;
     type Event = v1::ReservationEvent;
     type DecideError = ReservationError;
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
         &self.key

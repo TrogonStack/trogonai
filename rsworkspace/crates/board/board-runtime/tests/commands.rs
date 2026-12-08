@@ -69,8 +69,7 @@ async fn reply_ids_reject_cross_thread_races_and_failed_validation_does_not_rese
     };
     let a = reply(THREAD, MESSAGE, None);
     let b = reply(SECOND, MESSAGE, None);
-    let one = store.thread(BOARD, &a).await;
-    let two = store.thread(BOARD, &b).await;
+    let (one, two) = tokio::join!(store.thread(BOARD, &a), store.thread(BOARD, &b));
     assert_ne!(one.is_ok(), two.is_ok());
     let x = store.thread_state(BOARD, THREAD).await.unwrap();
     let y = store.thread_state(BOARD, SECOND).await.unwrap();

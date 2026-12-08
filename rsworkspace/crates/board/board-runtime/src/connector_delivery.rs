@@ -658,9 +658,9 @@ impl Store {
                 Err(ThreadError::NoChange) => return Ok(ConnectorReceiptOutcome { attached }),
                 Err(error) => return Err(error.into()),
             };
-            Box::pin(self.validate_connector_locations(board, caller, &key, &events)).await?;
             self.authorize_connector(board, caller, &view.channel, key.as_str())
                 .await?;
+            Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
             match Box::pin(self.commit_thread(board, &command, &seen)).await {
                 Ok(_) => return Ok(ConnectorReceiptOutcome { attached }),
                 Err(error) if is_revision_conflict(&error) => {}

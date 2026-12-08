@@ -11,7 +11,16 @@ use crate::{
     caller::{AccessError, Caller},
     connector_authorization::owner,
     lookup_index::connector_locations::{Location, locations},
+    reservation::Reserved,
 };
+
+/// The owner a location reservation records: the root, plus the native message for message locations.
+fn location_owner(location: Location<'_>, root: &str, message: &str) -> String {
+    match location {
+        Location::Message(..) => format!("{root}/{message}"),
+        Location::Thread(_) | Location::GroupMessage(..) => root.to_owned(),
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectorDeliveryError {
@@ -74,7 +83,13 @@ impl Store {
         .await
     }
 
-    pub(crate) async fn validate_connector_locations(
+    /// Reserves every external location the events claim for the root that owns them.
+    ///
+    /// The reservation subject, not the lookup index, decides which root owns a location, so two
+    /// writers racing to claim one external location for different roots cannot both succeed. The
+    /// group-message alias is not reserved: it always shares its external thread with the `Thread`
+    /// location of the same event, which already pins the one root.
+    pub(crate) async fn reserve_connector_locations(
         &self,
         board: &str,
         caller: &Caller,
@@ -82,6 +97,7 @@ impl Store {
         events: &[ThreadEvent],
     ) -> Result<()> {
         owner(caller)?;
+        let actor = caller.actor();
         for event in events {
             let claims = locations(event);
             if claims.is_empty() {
@@ -93,16 +109,27 @@ impl Store {
             for location in claims {
                 let target: ConnectorTarget = location.thread().to_owned().try_into()?;
                 ensure!(target.key() == key.as_str(), AccessError::Denied);
-                if let Some((root, claimed_message)) = self.location_with_legacy(board, caller, location).await? {
-                    ensure!(
-                        root == event.thread_id
-                            && (!matches!(location, Location::Message(..)) || claimed_message == message.id),
-                        ConnectorDeliveryError::AlreadySynced
-                    );
-                } else if let Location::Thread(thread) = location {
+                if matches!(location, Location::GroupMessage(..)) {
+                    continue;
+                }
+                let owner = location_owner(location, &event.thread_id, &message.id);
+                let identity = serde_json::to_string(&("connector-location", actor.as_str(), &location))?;
+                let legacy = || async {
+                    Ok(self
+                        .location_with_legacy(board, caller, location)
+                        .await?
+                        .map(|(root, claimed)| location_owner(location, &root, &claimed)))
+                };
+                if let Location::Thread(thread) = location
+                    && self.reservation_holder(board, &identity, legacy).await?.is_none()
+                {
                     self.validate_unclaimed_connector_thread(board, caller, thread, &event.thread_id)
                         .await?;
                 }
+                ensure!(
+                    self.reserve(board, &identity, &owner, legacy).await? == Reserved::Held,
+                    ConnectorDeliveryError::AlreadySynced
+                );
             }
         }
         Ok(())

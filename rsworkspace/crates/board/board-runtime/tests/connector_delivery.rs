@@ -899,24 +899,27 @@ async fn channel_targets_span_roots_but_external_threads_have_one_durable_owner(
         },
         files: ConnectorFilesInput::Unspecified,
     };
-    let a = fixture
-        .store
-        .record_connector_receipt(BOARD, &fixture.connector, receipt(&left))
-        .await;
-    let b = fixture
-        .store
-        .record_connector_receipt(BOARD, &fixture.connector, receipt(&right))
-        .await;
+    let (a, b) = tokio::join!(
+        fixture
+            .store
+            .record_connector_receipt(BOARD, &fixture.connector, receipt(&left)),
+        fixture
+            .store
+            .record_connector_receipt(BOARD, &fixture.connector, receipt(&right))
+    );
     assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
     let (winner, loser, error) = if a.is_ok() {
         (&left, &right, b.unwrap_err())
     } else {
         (&right, &left, a.unwrap_err())
     };
-    assert!(matches!(
-        error.downcast_ref::<ConnectorDeliveryError>(),
-        Some(ConnectorDeliveryError::AlreadySynced)
-    ));
+    assert!(
+        matches!(
+            error.downcast_ref::<ConnectorDeliveryError>(),
+            Some(ConnectorDeliveryError::AlreadySynced)
+        ),
+        "{error:?}"
+    );
     fixture
         .store
         .write_message(
@@ -1023,25 +1026,51 @@ async fn import_and_delivery_commit_only_the_native_thread_subject() -> anyhow::
     let before = stream.get_info().await?.state.last_sequence;
     let root = fixture.imported().await?;
     let external = "delivery:destination:copied";
+    let interrupted = "delivery:destination:interrupted";
     let mut refusal = JournalRefusal::start(&fixture).await?;
-    let refused = fixture.attach(&competitor, external, ConnectorTargetKind::Thread).await;
+    let refused = fixture
+        .attach(&competitor, interrupted, ConnectorTargetKind::Thread)
+        .await;
     refusal.restore().await?;
     assert!(refused.is_err());
+    // The refused append left no Thread event, so the lookup index holds no claim.
     assert_eq!(
         fixture
             .store
-            .find_connector_root(BOARD, &fixture.connector, external, None)
+            .find_connector_root(BOARD, &fixture.connector, interrupted, None)
             .await?,
         None
+    );
+    // The reservation landed before the refused append; the same owner retrying completes it.
+    fixture
+        .attach(&competitor, interrupted, ConnectorTargetKind::Thread)
+        .await?;
+    assert_eq!(
+        fixture
+            .store
+            .find_connector_root(BOARD, &fixture.connector, interrupted, None)
+            .await?,
+        Some((competitor.clone(), competitor.clone()))
     );
 
     fixture.attach(&root, external, ConnectorTargetKind::Thread).await?;
     let after = stream.get_info().await?.state.last_sequence;
     let subject = format!("trogonai.board.v1.events.{BOARD}.thread.{root}");
+    let competitor_subject = format!("trogonai.board.v1.events.{BOARD}.thread.{competitor}");
+    let reservations = format!("trogonai.board.v1.events.{BOARD}.reservation.res-");
     assert!(after >= before + 2);
+    let mut reserved = 0;
     for sequence in before + 1..=after {
-        assert_eq!(stream.get_raw_message(sequence).await?.subject.as_str(), subject);
+        let landed = stream.get_raw_message(sequence).await?.subject.to_string();
+        // Each append targets exactly one subject: the thread being written or the reservation guarding
+        // the location it claims.
+        if landed.starts_with(&reservations) {
+            reserved += 1;
+        } else {
+            assert!(landed == subject || landed == competitor_subject, "{landed}");
+        }
     }
+    assert!(reserved >= 2);
 
     fixture.broker = fixture.broker.restart().await;
     fixture.store = Store::open(fixture.broker.jetstream().await).await?;
@@ -1070,8 +1099,10 @@ async fn import_and_receipt_share_one_atomic_external_thread_claim() -> anyhow::
     let fixture = Fixture::start().await?;
     let root = fixture.native().await?;
     let external = "delivery:room:racing";
-    let imported = fixture.imported_at(external, None, "racing-import").await;
-    let attached = fixture.attach(&root, external, ConnectorTargetKind::Thread).await;
+    let (imported, attached) = tokio::join!(
+        fixture.imported_at(external, None, "racing-import"),
+        fixture.attach(&root, external, ConnectorTargetKind::Thread)
+    );
     assert_eq!(
         usize::from(imported.is_ok()) + usize::from(attached.is_ok()),
         1,

@@ -116,7 +116,6 @@ impl Lookups {
             match claim {
                 Claim::Committed { thread } => {
                     ensure!(thread == cmd.thread_id, "message id belongs to another thread");
-                    ensure_not_posted_elsewhere(store, board, cmd, id).await?;
                     return Box::pin(execute(store, board, cmd, None, connector)).await;
                 }
                 Claim::Pending {
@@ -151,7 +150,6 @@ impl Lookups {
                     }
                 }
                 Claim::Vacant => {
-                    ensure_not_posted_elsewhere(store, board, cmd, id).await?;
                     return Box::pin(execute(store, board, cmd, None, connector)).await;
                 }
             }
@@ -202,21 +200,6 @@ async fn finish(
     };
     update(claims, key, revision, &next).await?;
     result
-}
-
-/// Rejects an explicit message id already posted by another thread.
-///
-/// The decider owns same-thread uniqueness and idempotent retries. A message id is unique across
-/// threads, which no single Thread subject can decide, so this reads the rebuildable message index as
-/// a pre-check only. Two first writes of one id to two threads racing past it are not closed here;
-/// closing that needs a decider-owned uniqueness subject.
-async fn ensure_not_posted_elsewhere(store: &Store, board: &str, cmd: &ThreadCommand, id: &str) -> Result<()> {
-    let index = Box::pin(Lookups::open(store)).await?;
-    let homes = index.message_homes(board).await?;
-    if let Some((_, prior)) = index.posted_message(board, &homes, id).await? {
-        ensure!(prior.thread_id == cmd.thread_id, ThreadError::MessageExists);
-    }
-    Ok(())
 }
 
 /// Looks for the reply a lost acknowledgement may have left behind, without folding the stream.
@@ -277,7 +260,17 @@ async fn execute(
         ))
         .await;
     }
+    let (ThreadAction::Reply { id, .. } | ThreadAction::ImportSlackReply { id, .. }) = &cmd.action else {
+        anyhow::bail!("expected reply command");
+    };
     for _ in 0..16 {
+        // A message id is unique across threads, which no one Thread subject decides. Reserve it
+        // for this thread only once the decider would accept the reply, so a reply that fails its
+        // own validation never holds the id.
+        let seen = store.observe_thread(board, &cmd.thread_id).await?;
+        if seen.state.decide(cmd).is_ok() {
+            store.reserve_message_id(board, &cmd.thread_id, id).await?;
+        }
         match Box::pin(store.append_thread(board, cmd, expected)).await {
             // An unpinned write lost a race: the decider decides again against the newer revision.
             Err(error) if expected.is_none() && is_revision_conflict(&error) => {}

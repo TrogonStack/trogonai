@@ -1,0 +1,205 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use anyhow::Result;
+use board_domain::{
+    board::{BoardAction, BoardCommand},
+    thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError},
+};
+
+use super::{Reserved, reservation_id};
+use crate::{Store, test_support::Server};
+
+const BOARD: &str = "brd-01jd0000000000000000000000";
+const LEFT: &str = "thr-01jd0000000000000000000001";
+const RIGHT: &str = "thr-01jd0000000000000000000002";
+const MESSAGE: &str = "msg-01jd0000000000000000000001";
+
+fn command(thread: &str, action: ThreadAction) -> ThreadCommand {
+    ThreadCommand {
+        actor_profile: None,
+        actor_is_workload: false,
+        can_write_locked: false,
+        thread_id: thread.into(),
+        actor: "ada".into(),
+        idempotency_key: None,
+        action,
+    }
+}
+
+fn post(thread: &str) -> ThreadCommand {
+    command(
+        thread,
+        ThreadAction::Post {
+            channel: "dev".into(),
+            content: Content::default(),
+            labels: Labels::new(),
+        },
+    )
+}
+
+fn reply(thread: &str, id: &str) -> ThreadCommand {
+    command(
+        thread,
+        ThreadAction::Reply {
+            no_sync: None,
+            reply_to: None,
+            id: id.into(),
+            after: None,
+            content: Content::default(),
+            labels: Labels::new(),
+        },
+    )
+}
+
+async fn started() -> (Server, Store) {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create {
+                name: "Reservations".into(),
+            },
+        })
+        .await
+        .unwrap();
+    for thread in [LEFT, RIGHT] {
+        store.thread(BOARD, &post(thread)).await.unwrap();
+    }
+    (server, store)
+}
+
+async fn none() -> Result<Option<String>> {
+    Ok(None)
+}
+
+async fn reservation_events(store: &Store, identity: &str) -> u64 {
+    let subject = format!(
+        "trogonai.board.v1.events.{BOARD}.reservation.{}",
+        reservation_id(identity)
+    );
+    match store.stream().get_last_raw_message_by_subject(&subject).await {
+        Ok(message) => message.sequence,
+        Err(_) => 0,
+    }
+}
+
+#[tokio::test]
+async fn the_same_owner_reserving_again_appends_nothing() {
+    let (_server, store) = started().await;
+
+    assert_eq!(store.reserve(BOARD, "key", LEFT, none).await.unwrap(), Reserved::Held);
+    let landed = reservation_events(&store, "key").await;
+    assert_ne!(landed, 0);
+
+    assert_eq!(store.reserve(BOARD, "key", LEFT, none).await.unwrap(), Reserved::Held);
+    assert_eq!(reservation_events(&store, "key").await, landed);
+}
+
+#[tokio::test]
+async fn a_different_owner_is_refused_and_told_the_holder() {
+    let (_server, store) = started().await;
+
+    assert_eq!(store.reserve(BOARD, "key", LEFT, none).await.unwrap(), Reserved::Held);
+    assert_eq!(
+        store.reserve(BOARD, "key", RIGHT, none).await.unwrap(),
+        Reserved::Taken { owner: LEFT.into() }
+    );
+}
+
+#[tokio::test]
+async fn concurrent_claims_by_different_owners_have_one_winner() {
+    let (_server, store) = started().await;
+
+    let (left, right) = tokio::join!(
+        store.reserve(BOARD, "key", LEFT, none),
+        store.reserve(BOARD, "key", RIGHT, none)
+    );
+    let outcomes = [left.unwrap(), right.unwrap()];
+
+    assert_eq!(outcomes.iter().filter(|outcome| **outcome == Reserved::Held).count(), 1);
+}
+
+#[tokio::test]
+async fn a_reservation_miss_adopts_the_owner_recorded_before_reservations_existed() {
+    let (_server, store) = started().await;
+    let consulted = AtomicUsize::new(0);
+    let legacy = || async {
+        consulted.fetch_add(1, Ordering::SeqCst);
+        Ok(Some(LEFT.to_owned()))
+    };
+
+    assert_eq!(
+        store.reserve(BOARD, "key", RIGHT, legacy).await.unwrap(),
+        Reserved::Taken { owner: LEFT.into() }
+    );
+    assert_eq!(consulted.load(Ordering::SeqCst), 1);
+
+    // The reservation is now the authority: the index is not consulted again and the recorded owner holds it.
+    assert_eq!(
+        store
+            .reserve(BOARD, "key", LEFT, || async {
+                panic!("the index must not be read again")
+            })
+            .await
+            .unwrap(),
+        Reserved::Held
+    );
+    assert_eq!(
+        store.reservation_holder(BOARD, "key", none).await.unwrap().as_deref(),
+        Some(LEFT)
+    );
+}
+
+#[tokio::test]
+async fn a_message_posted_before_reservations_existed_still_belongs_to_its_thread() {
+    let (_server, store) = started().await;
+    // The append goes straight to the Thread subject, as history written by an older release did.
+    store.append_thread(BOARD, &reply(LEFT, MESSAGE), None).await.unwrap();
+
+    let error = store.reserve_message_id(BOARD, RIGHT, MESSAGE).await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<ThreadError>(),
+        Some(ThreadError::MessageExists)
+    ));
+    store.reserve_message_id(BOARD, LEFT, MESSAGE).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reply_interrupted_after_reserving_its_id_completes_on_retry_and_excludes_other_threads() {
+    let (_server, store) = started().await;
+    // The crash: the id was reserved for LEFT, the Thread append never happened.
+    store.reserve_message_id(BOARD, LEFT, MESSAGE).await.unwrap();
+    assert!(
+        store
+            .thread_state(BOARD, LEFT)
+            .await
+            .unwrap()
+            .message(MESSAGE)
+            .is_none()
+    );
+
+    let error = store.thread(BOARD, &reply(RIGHT, MESSAGE)).await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<ThreadError>(),
+        Some(ThreadError::MessageExists)
+    ));
+
+    store.thread(BOARD, &reply(LEFT, MESSAGE)).await.unwrap();
+    assert!(
+        store
+            .thread_state(BOARD, LEFT)
+            .await
+            .unwrap()
+            .message(MESSAGE)
+            .is_some()
+    );
+    assert!(
+        store
+            .thread_state(BOARD, RIGHT)
+            .await
+            .unwrap()
+            .message(MESSAGE)
+            .is_none()
+    );
+}

@@ -15,6 +15,7 @@ mod family_guard;
 mod projection;
 mod relationship_graph;
 mod relationship_scope;
+mod reservation;
 mod schedule_occurrence;
 mod slack_import;
 mod slack_request;
@@ -103,6 +104,7 @@ enum Family {
     Thread,
     Schedule,
     Issues,
+    Reservation,
 }
 
 #[derive(Clone)]
@@ -143,6 +145,7 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Thread => valid_id(id, "thr-"),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
+            Family::Reservation => valid_id(id, "res-"),
         };
         if !valid {
             return Err(ResolveError::InvalidId);
@@ -317,6 +320,7 @@ impl Store {
             Family::Thread => "thread",
             Family::Schedule => "schedule",
             Family::Issues => "issue",
+            Family::Reservation => "reservation",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
             SubjectScope::new("trogonai.board.v1.events")?

@@ -68,11 +68,14 @@ impl Store {
             // The Thread stream is the authority for a duplicate message id: the decider rejects an
             // id its own history already holds, and the append below is pinned to this revision.
             let events = state.decide(command)?;
-            Box::pin(self.validate_connector_locations(board, caller, &key, &events)).await?;
             self.authorize_connector(board, caller, &channel, key.as_str()).await?;
             if let Some(intake) = intake {
                 self.verify_connector_intake_command(board, caller, intake, command)
                     .await?;
+            }
+            Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
+            if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
+                self.reserve_message_id(board, &command.thread_id, id).await?;
             }
             match Box::pin(self.commit_thread(board, command, &seen)).await {
                 Err(error) if is_revision_conflict(&error) => {}
