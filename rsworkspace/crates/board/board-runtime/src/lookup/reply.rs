@@ -263,7 +263,7 @@ async fn execute(
     let (ThreadAction::Reply { id, .. } | ThreadAction::ImportSlackReply { id, .. }) = &cmd.action else {
         anyhow::bail!("expected reply command");
     };
-    for _ in 0..16 {
+    for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
         // A message id is unique across threads, which no one Thread subject decides. Reserve it
         // for this thread only once the decider would accept the reply, so a reply that fails its
         // own validation never holds the id.

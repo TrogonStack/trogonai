@@ -39,7 +39,7 @@ impl Store {
             command.actor_is_workload && caller.authored_message(&command.actor),
             AccessError::Denied
         );
-        for _ in 0..16 {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let seen = self.observe_thread(board, &command.thread_id).await?;
             ensure!(
                 expected.is_none() || seen.position == expected,
