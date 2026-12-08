@@ -8,10 +8,26 @@ package trogonai.board.reservations.v1;
 message ReservationEvent {
   oneof event {
     Reserved reserved = 1;
+    TransferClaimAcquired transfer_claim_acquired = 2;
+    TransferClaimSettled transfer_claim_settled = 3;
   }
 }
 
 // Reserved records the thread that owns the reservation key.
 message Reserved {
   string owner = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferClaim {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string owner = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferClaimAcquired {
+  TransferClaim claim = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferClaimSettled {
+  TransferClaim claim = 1 [features.field_presence = LEGACY_REQUIRED];
+  bool accepted = 2 [features.field_presence = LEGACY_REQUIRED];
 }

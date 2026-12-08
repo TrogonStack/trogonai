@@ -10,10 +10,30 @@ pub struct ReservationStateSnapshot {
     /// Field 1: `owner`
     #[serde(rename = "owner", skip_serializing_if = "::core::option::Option::is_none")]
     pub owner: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 2: `provisional`
+    #[serde(
+        rename = "provisional",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub provisional: ::buffa::MessageField<
+        super::super::v1::TransferClaim,
+        ::buffa::Inline<super::super::v1::TransferClaim>,
+    >,
+    /// Field 3: `settled`
+    #[serde(
+        rename = "settled",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub settled: ::buffa::alloc::vec::Vec<super::super::v1::TransferClaimSettled>,
 }
 impl ::core::fmt::Debug for ReservationStateSnapshot {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("ReservationStateSnapshot").field("owner", &self.owner).finish()
+        f.debug_struct("ReservationStateSnapshot")
+            .field("owner", &self.owner)
+            .field("provisional", &self.provisional)
+            .field("settled", &self.settled)
+            .finish()
     }
 }
 impl ReservationStateSnapshot {
@@ -51,24 +71,56 @@ impl ::buffa::Message for ReservationStateSnapshot {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         if let Some(ref v) = self.owner {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.provisional.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.provisional.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.settled {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         if let Some(ref v) = self.owner {
             ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        if self.provisional.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.provisional.write_to(__cache, buf);
+        }
+        for v in &self.settled {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -92,6 +144,29 @@ impl ::buffa::Message for ReservationStateSnapshot {
                     buf,
                 )?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.provisional.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.settled.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -100,6 +175,8 @@ impl ::buffa::Message for ReservationStateSnapshot {
     }
     fn clear(&mut self) {
         self.owner = ::core::option::Option::None;
+        self.provisional = ::buffa::MessageField::none();
+        self.settled.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ReservationStateSnapshot {

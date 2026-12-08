@@ -71,6 +71,8 @@ fn event_decode_rejects_malformed_payload() {
 #[test]
 fn state_snapshot_round_trips_with_its_generated_type_name() {
     let state = state_v1::ReservationStateSnapshot {
+        provisional: Default::default(),
+        settled: Vec::new(),
         owner: Some("thr-1".to_owned()),
     };
 

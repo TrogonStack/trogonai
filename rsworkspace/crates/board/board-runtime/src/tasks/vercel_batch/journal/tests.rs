@@ -1,4 +1,13 @@
-use std::collections::BTreeMap;
+use super::super::{
+    admission::{BatchAdmissionError, Cancellation},
+    receipt_subject,
+    test_hook::{AT, CRASH_AFTER_CLAIM, Point},
+};
+use crate::reservation::{Reserved, message_identity, thread_identity};
+use board_domain::reservation::ClaimAction;
+use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::Barrier;
+use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
 
 use anyhow::{Context, Result};
 use board_domain::{
@@ -230,5 +239,158 @@ fn deployed_completed_batch_receipt_retains_its_thread_ids() -> Result<()> {
     assert_eq!(manifest.channel, "dev");
     assert_eq!(manifest.request, "request-1");
     assert_eq!(manifest.thread_ids, ["thr-1", "thr-2"]);
+    Ok(())
+}
+
+fn reservation_attempt() -> TaskBatchReservationAttempt {
+    TaskBatchReservationAttempt {
+        attempt_id: "first".into(),
+        deadline_ms: 10,
+        manifest: TaskBatchManifest {
+            request: "request".into(),
+            channel: "dev/batch".into(),
+            thread_ids: vec![
+                "thr-01jd0000000000000000000001".into(),
+                "thr-01jd0000000000000000000002".into(),
+            ],
+            reservation_attempt_id: Some("first".into()),
+        }
+        .into(),
+    }
+}
+
+#[tokio::test]
+async fn batch_acceptance_and_expiry_order_on_the_batch_subject() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("race"))?;
+    let attempt = reservation_attempt();
+    store.start_batch_attempt(BOARD, &subject, &attempt).await?;
+    let barrier = Arc::new(Barrier::new(2));
+    let (accepted, cancelled) = tokio::join!(
+        AT.scope(
+            (Point::Accept, barrier.clone()),
+            store.accept_vercel_batch(BOARD, &caller, batch(Some("race"), "request")?)
+        ),
+        async {
+            barrier.wait().await;
+            store
+                .cancel_batch_attempt(BOARD, &subject, &attempt, Cancellation::ExpiredAt(10))
+                .await
+        }
+    );
+    cancelled?;
+    if store.batch_decision(&subject).await?.is_some() {
+        assert_eq!(accepted?, subject);
+        assert_eq!(
+            store.finish_batch(BOARD, &subject).await?.unwrap().threads,
+            attempt.manifest.thread_ids
+        );
+    } else {
+        assert!(matches!(
+            accepted.unwrap_err().downcast_ref::<BatchAdmissionError>(),
+            Some(BatchAdmissionError::Cancelled)
+        ));
+        assert!(store.batch_attempt(&subject).await?.unwrap().1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn batch_admission_and_transfer_compete_for_the_same_root() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("race"))?;
+    let attempt = reservation_attempt();
+    store.start_batch_attempt(BOARD, &subject, &attempt).await?;
+    let root = &attempt.manifest.thread_ids[0];
+    let key = thread_identity(root)?;
+    let barrier = Arc::new(Barrier::new(2));
+    let (batch_result, transfer) = tokio::join!(
+        AT.scope(
+            (Point::Acquire, barrier.clone()),
+            store.accept_vercel_batch(BOARD, &caller, batch(Some("race"), "request")?)
+        ),
+        async {
+            barrier.wait().await;
+            store
+                .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire, None)
+                .await
+        }
+    );
+    match transfer? {
+        Reserved::Held => {
+            assert!(matches!(
+                batch_result.unwrap_err().downcast_ref::<BatchAdmissionError>(),
+                Some(BatchAdmissionError::Taken)
+            ));
+            assert_eq!(
+                store
+                    .transfer_claim(BOARD, &key, "source/root", "transfer", ClaimAction::Acquire, None)
+                    .await?,
+                Reserved::Held
+            );
+        }
+        Reserved::Taken { .. } => {
+            assert_eq!(batch_result?, subject);
+            assert_eq!(
+                store.finish_batch(BOARD, &subject).await?.unwrap().threads,
+                attempt.manifest.thread_ids
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_after_first_claim_cancels_late_claims_without_touching_foreign_owners() -> Result<()> {
+    let (server, store, caller) = start().await?;
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("restart"))?;
+    let attempt = reservation_attempt();
+    store.start_batch_attempt(BOARD, &subject, &attempt).await?;
+    let error = CRASH_AFTER_CLAIM
+        .scope((), store.batch_claims(BOARD, &subject, &attempt, ClaimAction::Acquire))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("simulated crash"));
+    drop(store);
+    let store = Store::open(server.jetstream().await).await?;
+    let barrier = Barrier::new(2);
+    let id = &attempt.manifest.thread_ids[0];
+    let key = message_identity(id)?;
+    let owner = format!("{subject}/{}", attempt.attempt_id);
+    let (recovered, _) = tokio::join!(
+        async {
+            barrier.wait().await;
+            TaskQueue::open(&store).await?.tick(BOARD).await
+        },
+        async {
+            barrier.wait().await;
+            store
+                .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire, None)
+                .await
+        }
+    );
+    recovered?;
+    assert!(store.batch_attempt(&subject).await?.unwrap().1);
+    assert!(
+        store
+            .transfer_claim(BOARD, &key, id, &owner, ClaimAction::Acquire, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire, None)
+            .await?,
+        Reserved::Held
+    );
+    store
+        .cancel_batch_attempt(BOARD, &subject, &attempt, Cancellation::ExpiredAt(10))
+        .await?;
+    assert_eq!(
+        store
+            .transfer_claim(BOARD, &key, "other", "later", ClaimAction::Acquire, None)
+            .await?,
+        Reserved::Held
+    );
     Ok(())
 }

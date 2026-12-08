@@ -153,8 +153,15 @@ message TaskEvent {
 }
 
 // Accepted task batches retain the caller's order while their threads are materialized.
+message TaskBatchReservationAttempt {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 deadline_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+  TaskBatchManifest manifest = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message TaskBatchManifest {
   string channel = 1 [features.field_presence = LEGACY_REQUIRED];
   string request = 2 [features.field_presence = LEGACY_REQUIRED];
   repeated string thread_ids = 3;
+  string reservation_attempt_id = 5;
 }

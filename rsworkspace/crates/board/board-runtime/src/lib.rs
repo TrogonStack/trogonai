@@ -112,6 +112,7 @@ enum Family {
     IssueForm,
     IssueTransfer,
     TransferThread,
+    TaskBatch,
 }
 
 #[derive(Clone)]
@@ -150,6 +151,7 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Artifacts => id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-")),
             Family::Board => id == self.board,
             Family::Thread | Family::TransferThread => valid_id(id, "thr-"),
+            Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
             Family::Reservation => valid_id(id, "res-"),
@@ -318,6 +320,7 @@ impl Store {
             Family::Artifacts => "artifacts",
             Family::Board => "board",
             Family::Thread | Family::TransferThread => "thread",
+            Family::TaskBatch => "task_batch",
             Family::Schedule => "schedule",
             Family::Issues => "issue",
             Family::Reservation => "reservation",
@@ -396,6 +399,20 @@ impl Store {
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        if matches!(
+            &cmd.action,
+            board_domain::thread::ThreadAction::Post { .. }
+                | board_domain::thread::ThreadAction::PostWithSync { .. }
+                | board_domain::thread::ThreadAction::ImportSlackRoot { .. }
+                | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
+                | board_domain::thread::ThreadAction::CreateTask { .. }
+                | board_domain::thread::ThreadAction::StartVercelTask { root: Some(_), .. }
+        ) {
+            let state = self.thread_state(board, &cmd.thread_id).await?;
+            if state.decide(cmd).is_ok() {
+                Box::pin(self.reserve_native_root(board, &cmd.thread_id)).await?;
+            }
+        }
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);

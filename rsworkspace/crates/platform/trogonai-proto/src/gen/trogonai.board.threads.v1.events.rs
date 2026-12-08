@@ -5282,6 +5282,165 @@ pub mod task_event {
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
+pub struct TaskBatchReservationAttempt {
+    /// Field 1: `attempt_id`
+    #[serde(
+        rename = "attemptId",
+        alias = "attempt_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub attempt_id: ::buffa::alloc::string::String,
+    /// Field 2: `deadline_ms`
+    #[serde(
+        rename = "deadlineMs",
+        alias = "deadline_ms",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub deadline_ms: u64,
+    /// Field 3: `manifest`
+    #[serde(rename = "manifest")]
+    pub manifest: ::buffa::MessageField<
+        TaskBatchManifest,
+        ::buffa::Inline<TaskBatchManifest>,
+    >,
+}
+impl ::core::fmt::Debug for TaskBatchReservationAttempt {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TaskBatchReservationAttempt")
+            .field("attempt_id", &self.attempt_id)
+            .field("deadline_ms", &self.deadline_ms)
+            .field("manifest", &self.manifest)
+            .finish()
+    }
+}
+impl TaskBatchReservationAttempt {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchReservationAttempt";
+}
+::buffa::impl_default_instance!(TaskBatchReservationAttempt);
+impl ::buffa::MessageName for TaskBatchReservationAttempt {
+    const PACKAGE: &'static str = "trogonai.board.threads.v1";
+    const NAME: &'static str = "TaskBatchReservationAttempt";
+    const FULL_NAME: &'static str = "trogonai.board.threads.v1.TaskBatchReservationAttempt";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchReservationAttempt";
+}
+impl ::buffa::Message for TaskBatchReservationAttempt {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.attempt_id) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.deadline_ms) as u64;
+        if self.manifest.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.manifest.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.attempt_id, buf);
+        ::buffa::types::put_uint64_field(2u32, self.deadline_ms, buf);
+        if self.manifest.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.manifest.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.attempt_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.deadline_ms = ::buffa::types::decode_uint64(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.manifest.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.attempt_id.clear();
+        self.deadline_ms = 0u64;
+        self.manifest = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TaskBatchReservationAttempt {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TASK_BATCH_RESERVATION_ATTEMPT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.threads.v1.TaskBatchReservationAttempt",
+    to_json: ::buffa::type_registry::any_to_json::<TaskBatchReservationAttempt>,
+    from_json: ::buffa::type_registry::any_from_json::<TaskBatchReservationAttempt>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
 pub struct TaskBatchManifest {
     /// Field 1: `channel`
     #[serde(rename = "channel", with = "::buffa::json_helpers::proto_string")]
@@ -5297,6 +5456,13 @@ pub struct TaskBatchManifest {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub thread_ids: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 5: `reservation_attempt_id`
+    #[serde(
+        rename = "reservationAttemptId",
+        alias = "reservation_attempt_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reservation_attempt_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for TaskBatchManifest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -5304,6 +5470,7 @@ impl ::core::fmt::Debug for TaskBatchManifest {
             .field("channel", &self.channel)
             .field("request", &self.request)
             .field("thread_ids", &self.thread_ids)
+            .field("reservation_attempt_id", &self.reservation_attempt_id)
             .finish()
     }
 }
@@ -5313,6 +5480,18 @@ impl TaskBatchManifest {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.threads.v1.TaskBatchManifest";
+}
+impl TaskBatchManifest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reservation_attempt_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reservation_attempt_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.reservation_attempt_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(TaskBatchManifest);
 impl ::buffa::MessageName for TaskBatchManifest {
@@ -5339,6 +5518,9 @@ impl ::buffa::Message for TaskBatchManifest {
         for v in &self.thread_ids {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.reservation_attempt_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -5352,6 +5534,9 @@ impl ::buffa::Message for TaskBatchManifest {
         ::buffa::types::put_string_field(2u32, &self.request, buf);
         for v in &self.thread_ids {
             ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        if let Some(ref v) = self.reservation_attempt_id {
+            ::buffa::types::put_string_field(5u32, v, buf);
         }
     }
     fn merge_field(
@@ -5390,6 +5575,18 @@ impl ::buffa::Message for TaskBatchManifest {
                 )?;
                 self.thread_ids.push(__elem);
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .reservation_attempt_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -5400,6 +5597,7 @@ impl ::buffa::Message for TaskBatchManifest {
         self.channel.clear();
         self.request.clear();
         self.thread_ids.clear();
+        self.reservation_attempt_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskBatchManifest {

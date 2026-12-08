@@ -7,6 +7,15 @@
 pub struct ReservationStateSnapshotView<'a> {
     /// Field 1: `owner`
     pub owner: ::core::option::Option<&'a str>,
+    /// Field 2: `provisional`
+    pub provisional: ::buffa::MessageFieldView<
+        super::super::super::super::v1::__buffa::view::TransferClaimView<'a>,
+    >,
+    /// Field 3: `settled`
+    pub settled: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::v1::__buffa::view::TransferClaimSettledView<'a>,
+    >,
 }
 impl<'a> ::buffa::MessageView<'a> for ReservationStateSnapshotView<'a> {
     type Owned = super::super::ReservationStateSnapshot;
@@ -45,6 +54,47 @@ impl<'a> ::buffa::MessageView<'a> for ReservationStateSnapshotView<'a> {
                 )?;
                 view.owner = Some(::buffa::types::borrow_str(&mut cur)?);
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.provisional.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.provisional = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::v1::__buffa::view::TransferClaimView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::v1::__buffa::view::TransferClaimSettledView,
+                    >(),
+                )?;
+                view.settled
+                    .push(
+                        <super::super::super::super::v1::__buffa::view::TransferClaimSettledView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -72,31 +122,77 @@ impl<'a> ::buffa::MessageView<'a> for ReservationStateSnapshotView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::ReservationStateSnapshot {
             owner: self.owner.map(|s| s.to_string()),
+            provisional: match self.provisional.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::v1::TransferClaim,
+                        ::buffa::Inline<super::super::super::super::v1::TransferClaim>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            settled: self
+                .settled
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             ..::core::default::Default::default()
         })
     }
 }
 impl<'a> ::buffa::ViewEncode<'a> for ReservationStateSnapshotView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         if let Some(ref v) = self.owner {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.provisional.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.provisional.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.settled {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         if let Some(ref v) = self.owner {
             ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        if self.provisional.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.provisional.write_to(__cache, buf);
+        }
+        for v in &self.settled {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
     }
 }
@@ -120,6 +216,14 @@ impl<'__a> ::serde::Serialize for ReservationStateSnapshotView<'__a> {
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
         if let ::core::option::Option::Some(__v) = self.owner {
             __map.serialize_entry("owner", __v)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.provisional.as_option() {
+                __map.serialize_entry("provisional", __v)?;
+            }
+        }
+        if !self.settled.is_empty() {
+            __map.serialize_entry("settled", &*self.settled)?;
         }
         __map.end()
     }
@@ -220,6 +324,25 @@ impl ReservationStateSnapshotOwnedView {
     #[must_use]
     pub fn owner(&self) -> ::core::option::Option<&'_ str> {
         self.0.reborrow().owner
+    }
+    /// Field 2: `provisional`
+    #[must_use]
+    pub fn provisional(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::v1::__buffa::view::TransferClaimView<'_>,
+    > {
+        &self.0.reborrow().provisional
+    }
+    /// Field 3: `settled`
+    #[must_use]
+    pub fn settled(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::v1::__buffa::view::TransferClaimSettledView<'_>,
+    > {
+        &self.0.reborrow().settled
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ReservationStateSnapshotView<'static>>>

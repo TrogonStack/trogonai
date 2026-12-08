@@ -30,6 +30,7 @@ use trogonai_proto::board::reservations::v1::ReservationEvent;
 use crate::{Family, Store, lookup::Lookups, thread_revision::is_revision_conflict};
 
 mod constants;
+mod transfer;
 
 /// Outcome of a reservation claim.
 #[derive(Debug, PartialEq, Eq)]
@@ -52,19 +53,30 @@ fn decided(error: &anyhow::Error) -> Option<&ReservationError> {
     error.chain().find_map(|cause| cause.downcast_ref::<ReservationError>())
 }
 
+pub(crate) fn message_identity(id: &str) -> Result<String> {
+    Ok(serde_json::to_string(&("message", id))?)
+}
+
+pub(crate) fn thread_identity(id: &str) -> Result<String> {
+    Ok(serde_json::to_string(&("thread", id))?)
+}
+
 impl Store {
+    pub(crate) async fn legacy_message_owner(&self, board: &str, id: &str) -> Result<Option<String>> {
+        let index = Box::pin(Lookups::open(self)).await?;
+        let homes = index.message_homes(board).await?;
+        Ok(index
+            .posted_message(board, &homes, id)
+            .await?
+            .map(|(_, prior)| prior.thread_id))
+    }
+
     /// Reserves an explicit message id for `thread`, failing with `MessageExists` when another thread
     /// holds it. History that predates reservations is read from the message index once.
     pub(crate) async fn reserve_message_id(&self, board: &str, thread: &str, id: &str) -> Result<()> {
-        let identity = serde_json::to_string(&("message", id))?;
-        let legacy = || async {
-            let index = Box::pin(Lookups::open(self)).await?;
-            let homes = index.message_homes(board).await?;
-            Ok(index
-                .posted_message(board, &homes, id)
-                .await?
-                .map(|(_, prior)| prior.thread_id))
-        };
+        self.backfill_batch_root(board, id).await?;
+        let identity = message_identity(id)?;
+        let legacy = || self.legacy_message_owner(board, id);
         ensure!(
             self.reserve(board, &identity, thread, legacy).await? == Reserved::Held,
             ThreadError::MessageExists

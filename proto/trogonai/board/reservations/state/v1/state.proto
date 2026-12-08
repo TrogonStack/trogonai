@@ -2,8 +2,12 @@ edition = "2024";
 
 package trogonai.board.reservations.state.v1;
 
+import "trogonai/board/reservations/v1/events.proto";
+
 // ReservationStateSnapshot is the complete rebuildable reservation state. An
 // empty owner is the initial state before a Reserved event.
 message ReservationStateSnapshot {
   string owner = 1;
+  trogonai.board.reservations.v1.TransferClaim provisional = 2;
+  repeated trogonai.board.reservations.v1.TransferClaimSettled settled = 3;
 }

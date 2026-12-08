@@ -125,6 +125,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TASK_NEEDS_CHANGED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EXPIRED_EVENT_JSON_ANY);
         reg.register_json_any(super::__TASK_EVENT_JSON_ANY);
+        reg.register_json_any(super::__TASK_BATCH_RESERVATION_ATTEMPT_JSON_ANY);
         reg.register_json_any(super::__TASK_BATCH_MANIFEST_JSON_ANY);
     }
 }
@@ -484,6 +485,10 @@ pub use self::__buffa::view::TaskExpiredEventOwnedView;
 pub use self::__buffa::view::TaskEventView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskEventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskBatchReservationAttemptView;
+#[doc(inline)]
+pub use self::__buffa::view::TaskBatchReservationAttemptOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::TaskBatchManifestView;
 #[doc(inline)]
