@@ -131,6 +131,10 @@ pub struct Settings {
     /// last checked, and rewrites them. Only meaningful with `project_notes`.
     /// Unset means off.
     pub notes_review: Option<bool>,
+    /// Whether an idle session re-sends its last request shortly before an
+    /// Anthropic provider's five-minute prompt cache expires, so the next turn
+    /// reads the conversation from the cache. Unset means off.
+    pub prompt_cache_keepalive: Option<bool>,
     /// How much of a tool result reaches the model.
     pub max_tool_result_bytes: Option<usize>,
     /// What this file said about the limits on text a session did not write.
@@ -300,6 +304,7 @@ impl Settings {
             project_notes,
             session_history,
             notes_review,
+            prompt_cache_keepalive,
             max_tool_result_bytes,
             context_limits,
             first_call_tool_choice,
@@ -349,6 +354,7 @@ impl Settings {
         self.project_notes = project_notes.or(self.project_notes);
         self.session_history = session_history.or(self.session_history);
         self.notes_review = notes_review.or(self.notes_review);
+        self.prompt_cache_keepalive = prompt_cache_keepalive.or(self.prompt_cache_keepalive);
         self.max_tool_result_bytes = max_tool_result_bytes.or(self.max_tool_result_bytes);
         self.context_limits.merge(&context_limits);
         self.first_call_tool_choice = first_call_tool_choice.or(self.first_call_tool_choice.take());

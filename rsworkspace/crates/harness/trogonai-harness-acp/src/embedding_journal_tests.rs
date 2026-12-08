@@ -1406,6 +1406,47 @@ fn compact_prompt_repeats_the_last_turn_request_so_the_provider_can_read_it_from
 }
 
 #[test]
+fn a_prompt_stops_the_cache_keepalive_and_a_gateway_session_never_starts_one() {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    let model = Model::new([Some(Vec::new())]);
+    let runtime = production_runtime(model.clone(), effect);
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    block_on(runtime.state.lock())
+        .connection
+        .borrow_mut()
+        .prompt_cache_keepalive = true;
+    let idle = ProviderRequest {
+        model: ModelId::new("m").unwrap(),
+        messages: vec![TranscriptMessage::user("earlier")],
+        tools: Vec::new(),
+        selected_dynamic: Vec::new(),
+        tool_choice: trogonai_harness_contracts::provider::ToolChoice::Auto,
+        options: Default::default(),
+        images: trogonai_harness_contracts::provider::VerifiedImages::none(),
+    };
+    runtime.active.cache_keepalive.start(
+        model.clone(),
+        idle,
+        std::time::Instant::now(),
+        crate::prompt::cache_keepalive::Schedule::FIVE_MINUTE_CACHE,
+    );
+    assert!(runtime.active.cache_keepalive.is_running());
+
+    let (_, task) = block_on(runtime.prompt("next", "next", &[]));
+    block_on(task.unwrap());
+
+    assert_eq!(runtime.result("next").disposition, Disposition::Accepted);
+    // The fixture's session is on the gateway, whose cache lifetime is its own.
+    assert!(!runtime.active.cache_keepalive.is_running());
+    assert_eq!(
+        model.requests.lock().unwrap().len(),
+        1,
+        "only the turn reached the model"
+    );
+}
+
+#[test]
 fn a_compaction_provider_tool_call_is_refused_without_dispatching_an_effect() {
     let store = IntentStore::new(false);
     let effect = Effect::new(store.clone());

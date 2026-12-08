@@ -876,6 +876,7 @@ fn default_state_for_test() -> StartupState {
         project_notes: false,
         session_history: false,
         notes_review: false,
+        prompt_cache_keepalive: false,
         max_tool_result_bytes: OutputLimit::DEFAULT,
         context_limits: Limits::default(),
         context_enabled: true,

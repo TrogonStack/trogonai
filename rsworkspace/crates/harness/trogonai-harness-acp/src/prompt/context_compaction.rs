@@ -211,6 +211,8 @@ pub(crate) async fn compact_prompt<T: trogonai_harness_host::http::HttpTransport
 async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: &crate::prompt_seam::PromptHandles<T>,
 ) -> Result<CompactedSummaryHistoryTurn, CompactionCommitError> {
+    // The compaction replaces the prefix the keep-alive re-sends.
+    crate::prompt::cache_keepalive::settle(&handles.session, &handles.host).await;
     let current = || {
         let runtime = handles.session.runtime.borrow();
         runtime.history()[runtime.context_history_start()..].to_vec()
@@ -304,19 +306,11 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
     .await
     .map_err(|error| CompactionCommitError::new(error.to_string()))?;
     let replies = std::mem::take(&mut *provider.usage.lock().expect("compaction usage lock"));
-    for usage in replies {
-        handles
-            .session
-            .persist_reply_usage(
-                &handles.host,
-                trogonai_harness_session::reply_usage::ReplyUsage {
-                    id: trogonai_harness_session::event_log::EventIdentifier::generate(handles.host.entropy.as_ref()),
-                    usage,
-                },
-            )
-            .await
-            .map_err(|error| CompactionCommitError::new(error.to_string()))?;
-    }
+    handles
+        .session
+        .persist_provider_usage(&handles.host, replies)
+        .await
+        .map_err(|error| CompactionCommitError::new(error.to_string()))?;
     commit_compaction(
         &handles.session,
         &handles.host,
@@ -335,15 +329,29 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
 /// The last request a session's turn sent, shared with the provider that
 /// records it.
 #[derive(Clone, Default)]
-pub struct LastTurnRequest(std::sync::Arc<std::sync::Mutex<Option<ProviderRequest>>>);
+pub struct LastTurnRequest(std::sync::Arc<std::sync::Mutex<Option<RecordedRequest>>>);
+
+struct RecordedRequest {
+    request: ProviderRequest,
+    /// When it was sent. A prompt cache entry's lifetime counts from the
+    /// start of the request that last wrote or read it. There is no clock to
+    /// read under `wasm32`, where nothing keeps the cache warm.
+    sent_at: Option<std::time::Instant>,
+}
 
 impl LastTurnRequest {
     pub(crate) fn record(&self, request: ProviderRequest) {
-        *self.0.lock().expect("last turn request lock") = Some(request);
+        let sent_at = (!cfg!(target_arch = "wasm32")).then(std::time::Instant::now);
+        *self.0.lock().expect("last turn request lock") = Some(RecordedRequest { request, sent_at });
     }
 
     pub(crate) fn clear(&self) {
         *self.0.lock().expect("last turn request lock") = None;
+    }
+
+    /// When the recorded request was sent.
+    pub(crate) fn sent_at(&self) -> Option<std::time::Instant> {
+        self.0.lock().expect("last turn request lock").as_ref()?.sent_at
     }
 
     /// The recorded request extended with the reply that ended its turn.
@@ -352,7 +360,7 @@ impl LastTurnRequest {
     /// is taken from `last_turn`, the last history turn's messages, unless the
     /// request already ends with it.
     pub(crate) fn prefix_for(&self, last_turn: &[trogonai_harness_types::chat::Message]) -> Option<ProviderRequest> {
-        let mut request = self.0.lock().expect("last turn request lock").clone()?;
+        let mut request = self.0.lock().expect("last turn request lock").as_ref()?.request.clone();
         let reply = last_turn
             .last()
             .filter(|message| matches!(message, trogonai_harness_types::chat::Message::Assistant { .. }));

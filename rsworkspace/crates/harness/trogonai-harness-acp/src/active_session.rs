@@ -301,6 +301,9 @@ pub struct ActiveSessionState {
     /// `/compact` can repeat it and let the provider read the conversation
     /// from its prompt cache. Cleared when a compaction replaces the history.
     pub last_turn_request: crate::prompt::context_compaction::LastTurnRequest,
+    /// Keeps the provider's prompt cache warm while the session is idle,
+    /// when the `prompt_cache_keepalive` setting asks for it.
+    pub cache_keepalive: crate::prompt::cache_keepalive::CacheKeepAlive,
 }
 
 impl std::fmt::Debug for ActiveSessionState {
@@ -613,6 +616,7 @@ impl ActiveSessionState {
             prompt_hooks: Rc::default(),
             earlier_sessions: Rc::default(),
             last_turn_request: Default::default(),
+            cache_keepalive: Default::default(),
         }
     }
 

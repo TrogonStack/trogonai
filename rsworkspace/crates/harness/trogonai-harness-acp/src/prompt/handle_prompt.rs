@@ -1389,6 +1389,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             offered_tools,
         };
 
+        // The turn reads the cache itself from here on.
+        super::cache_keepalive::settle(&handles.session, &handles.host).await;
+
         // The title is a model call of its own, made beside the turn, and a
         // count of the turn's calls has to include it.
         let title_provider = trogonai_harness_agent::journaled_provider::JournaledProvider::new(
@@ -1464,6 +1467,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
 
         parsed.borrow_mut().retain_image_snapshots();
+        super::cache_keepalive::maybe_start(&handles);
 
         Ok(ending)
     }
