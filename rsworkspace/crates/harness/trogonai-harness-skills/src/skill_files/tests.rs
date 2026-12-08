@@ -8,7 +8,7 @@ use super::*;
 const DIR: &str = "/work/.agents/skills/harbor";
 
 fn listing(files: &MemoryFileSystem) -> SkillFiles {
-    block_on(list_skill_files(files, Path::new(DIR), None))
+    block_on(list_skill_files(files, Path::new(DIR), None)).expect("nothing cancels this listing")
 }
 
 #[test]
@@ -43,6 +43,67 @@ fn hidden_entries_and_links_are_not_listed() {
         .with_file(format!("{DIR}/notes.md"), "notes");
 
     assert_eq!(listing(&files).listed, vec![String::from("notes.md")]);
+}
+
+#[test]
+fn vendored_trees_are_not_listed() {
+    let files = MemoryFileSystem::new()
+        .with_file(format!("{DIR}/SKILL.md"), "body")
+        .with_file(format!("{DIR}/node_modules/left-pad/index.js"), "x")
+        .with_file(format!("{DIR}/scripts/node_modules/a.js"), "x")
+        .with_file(format!("{DIR}/scripts/__pycache__/seal.pyc"), "x")
+        .with_file(format!("{DIR}/scripts/seal.py"), "print()");
+
+    assert_eq!(
+        listing(&files),
+        SkillFiles {
+            listed: vec![String::from("scripts/seal.py")],
+            rest: Unlisted::Nothing,
+        }
+    );
+}
+
+/// Lists a skill whose `references/` and `scripts/` sit beside enough
+/// `assets` files to fill the caps on their own.
+fn listing_beside_assets(asset: impl Fn(usize) -> String) -> SkillFiles {
+    let mut files = MemoryFileSystem::new()
+        .with_file(format!("{DIR}/SKILL.md"), "body")
+        .with_file(format!("{DIR}/references/rates.md"), "rates")
+        .with_file(format!("{DIR}/scripts/seal.py"), "print()");
+    for index in 0..MAX_LISTED_SKILL_FILES {
+        files = files.with_file(format!("{DIR}/{}", asset(index)), "x");
+    }
+    listing(&files)
+}
+
+fn assert_own_files_listed(found: &SkillFiles) {
+    assert!(found.listed.contains(&String::from("references/rates.md")), "{found:?}");
+    assert!(found.listed.contains(&String::from("scripts/seal.py")), "{found:?}");
+    assert_eq!(found.rest, Unlisted::Files(2));
+}
+
+#[test]
+fn a_deep_tree_does_not_crowd_out_the_skills_own_files() {
+    assert_own_files_listed(&listing_beside_assets(|index| format!("assets/data/{index:03}.csv")));
+}
+
+#[test]
+fn a_wide_directory_does_not_crowd_out_the_skills_own_files() {
+    assert_own_files_listed(&listing_beside_assets(|index| format!("assets/{index:03}.png")));
+}
+
+#[test]
+fn an_unreadable_directory_leaves_the_listing_incomplete() {
+    let files = MemoryFileSystem::new()
+        .with_file(format!("{DIR}/SKILL.md"), "body")
+        .with_file(format!("{DIR}/references/rates.md"), "rates")
+        .with_file(format!("{DIR}/scripts/seal.py"), "print()")
+        .with_refused(format!("{DIR}/scripts"));
+
+    let found = listing(&files);
+
+    assert_eq!(found.listed, vec![String::from("references/rates.md")]);
+    assert_eq!(found.rest, Unlisted::Unwalked);
 }
 
 #[test]
@@ -85,7 +146,7 @@ fn long_names_stop_the_listing_before_the_count_does() {
 }
 
 #[test]
-fn a_cancelled_listing_stops_and_says_it_is_incomplete() {
+fn a_cancelled_listing_is_cancelled() {
     let files = MemoryFileSystem::new()
         .with_file(format!("{DIR}/SKILL.md"), "body")
         .with_file(format!("{DIR}/notes.md"), "notes");
@@ -94,8 +155,7 @@ fn a_cancelled_listing_stops_and_says_it_is_incomplete() {
 
     let found = block_on(list_skill_files(&files, Path::new(DIR), Some(&cancel)));
 
-    assert_eq!(found.listed, Vec::<String>::new());
-    assert_eq!(found.rest, Unlisted::Unwalked);
+    assert!(matches!(found, Err(SkillResourceError::Cancelled)), "{found:?}");
 }
 
 #[test]

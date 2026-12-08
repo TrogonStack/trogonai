@@ -202,7 +202,7 @@ async fn load_by_identity(
         }
         let budget = max_tool_result_bytes.unwrap_or(OutputLimit { max_bytes: usize::MAX });
         let primary = crate::invocation::primary_budget(budget, target.discovery_notice.is_some());
-        let trailer = skill_files_note(files, &target, resource, offset, cancel).await;
+        let trailer = skill_files_note(files, &target, resource, offset, cancel).await?;
         let whole = |trailer: &str| {
             skill_whole_content(
                 target.skill.name().as_str(),
@@ -231,25 +231,32 @@ async fn load_by_identity(
         );
     }
 
-    let trailer = skill_files_note(files, &target, resource, offset, cancel).await;
+    let trailer = skill_files_note(files, &target, resource, offset, cancel).await?;
     let content = skill_content(target.skill.name().as_str(), resource, &read, offset, limits, &trailer);
     Ok(attach_discovery_notice(content, target.discovery_notice, max_tool_result_bytes).with_loaded_file(loaded_file))
 }
 
 /// Where the skill's other files are, for the start of its own file only: a
 /// resource read already knows, and a later chunk already said it.
+///
+/// A load cancelled while the files are listed is cancelled, not answered
+/// with the skill and a listing cut short by the cancellation.
 async fn skill_files_note(
     files: &dyn FileSystem,
     target: &SkillLoadTarget<'_>,
     resource: &str,
     offset: usize,
     cancel: Option<&CancelToken>,
-) -> String {
+) -> Result<String, SkillResourceError> {
     if !resource_is_skill_file(resource) || offset != 0 {
-        return String::new();
+        return Ok(String::new());
     }
-    let listing = list_skill_files(files, &target.directory, cancel).await;
-    skill_files_trailer(target.skill.name().as_str(), &target.directory, &listing)
+    let listing = list_skill_files(files, &target.directory, cancel).await?;
+    Ok(skill_files_trailer(
+        target.skill.name().as_str(),
+        &target.directory,
+        &listing,
+    ))
 }
 
 #[cfg(test)]
