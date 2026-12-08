@@ -64,7 +64,6 @@ struct Delivery<'a> {
     target: &'a Target,
     retry_limit: u32,
     initial_backoff: Duration,
-    now: u64,
 }
 
 /// The outcome a settled step reports. A lane that only observed a step has nothing to report.
@@ -317,7 +316,6 @@ impl Watchers {
             target: &watcher.target,
             retry_limit,
             initial_backoff,
-            now,
         };
         let visible = visible.filter(|event| event.watcher_origin.as_deref() != Some(id));
         if let Some(pending) = lane.pending {
@@ -446,6 +444,7 @@ impl Watchers {
         }
         let delivered = self.deliver(delivery.target, delivery.board, delivery.id, &event).await;
         reactors::fault(board, FaultPoint::Ran).await?;
+        let failed_at = clock_ms()?;
         if delivered.is_ok() {
             return self
                 .settle(delivery, &pending.step, StepOutcome::Delivered, Some(&pending.attempt))
@@ -461,7 +460,7 @@ impl Watchers {
             };
             return match self
                 .reactor
-                .issue(board, delivery.lane, None, dead.clone(), Some(&held), delivery.now)
+                .issue(board, delivery.lane, None, dead.clone(), Some(&held), failed_at)
                 .await?
             {
                 Ok(()) => self.dead_letter_step(delivery, &dead).await,
@@ -474,7 +473,7 @@ impl Watchers {
         let retry = LaneRetry {
             step: pending.step,
             failures,
-            next_at_ms: delivery.now.saturating_add(delay),
+            next_at_ms: failed_at.saturating_add(delay),
         };
         Ok(
             match self.reactor.fail(board, delivery.lane, retry, &pending.attempt).await? {

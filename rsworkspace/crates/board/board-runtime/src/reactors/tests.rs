@@ -716,6 +716,58 @@ async fn a_stale_observation_never_skips_a_newer_delivery() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_delivery_backs_off_from_when_it_failed() {
+    let board = "brd-01jd0000000000000000000a16";
+    let (server, store, who) = started(board).await;
+    watched(&server, &store, board, &who).await;
+    let denied = Watchers::with_egress(&store, Egress::new(["board.elsewhere"], []).unwrap())
+        .await
+        .unwrap();
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Issued,
+        action: Action::Pause(pause.clone()),
+    });
+    let backoff = Duration::from_secs(5);
+    let (failed, resumed_at) = tokio::join!(
+        Box::pin(denied.step(
+            board,
+            "notifications",
+            async |_| Ok(Some(who.access.clone())),
+            3,
+            backoff,
+        )),
+        async {
+            pause.reached().await;
+            // The step spent this long between reading its clock and sending.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let resumed_at: u64 = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+                .try_into()
+                .unwrap();
+            pause.resume().await;
+            resumed_at
+        }
+    );
+    assert_eq!(failed.unwrap(), DeliveryOutcome::Retry);
+    let events = reactor_events(&store, board, ReactorKind::Watchers).await;
+    let next_at = events
+        .iter()
+        .find_map(|event| match &event.event {
+            Some(ReactorEventCase::Failed(failed)) => Some(failed.next_at_ms),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        next_at >= resumed_at + 5000,
+        "the retry waits its full backoff after the failure"
+    );
+}
+
 #[tokio::test]
 async fn a_new_watcher_lane_resumes_from_its_legacy_delivery_cursor() {
     let board = "brd-01jd0000000000000000000a06";
