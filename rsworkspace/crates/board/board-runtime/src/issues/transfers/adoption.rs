@@ -9,78 +9,56 @@ use super::{Transfer, errors::InvalidDiscoveryRecordError};
 use crate::Store;
 
 impl Store {
-    async fn historical_transfer_record(
-        &self,
-        subject: &str,
-        transfer: &v1::Transfer,
-        kind: &str,
-    ) -> Result<Option<v1::HistoricalTransferRecord>> {
-        let mut from = 1;
-        loop {
-            let record = match self.stream().get_first_raw_message_by_subject(subject, from).await {
-                Ok(record) => record,
-                Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => return Ok(None),
-                Err(error) => return Err(error.into()),
-            };
-            from = record.sequence + 1;
-            if record
-                .headers
-                .get(TROGON_EVENT_TYPE)
-                .is_none_or(|tag| tag.as_str() != kind)
-            {
-                continue;
-            }
-            let decoded = LedgerEvent::decode(EventData::new(kind, &record.payload))
-                .map_err(|err| InvalidDiscoveryRecordError(err.to_string()))?
-                .into_decoded()
-                .ok_or_else(|| InvalidDiscoveryRecordError("invalid historical transfer record".into()))?;
-            let observed = match decoded.event.as_ref() {
-                Some(IssueBookEventCase::TransferredOut(departure)) if departure.legacy_atomic => {
-                    departure.transfer.as_option()
-                }
-                Some(IssueBookEventCase::TransferredIn(arrival)) if arrival.legacy_atomic => {
-                    arrival.transfer.as_option()
-                }
-                _ => None,
-            };
-            if let Some(observed) = observed
-                && observed.receipt.transfer_id == transfer.receipt.transfer_id
-            {
-                ensure!(
-                    observed == transfer,
-                    "historical transfer evidence differs from receipt"
-                );
-                return Ok(Some(v1::HistoricalTransferRecord {
-                    subject: subject.into(),
-                    sequence: record.sequence,
-                }));
-            }
-        }
-    }
-
-    pub(super) async fn adopt_historical_transfer(&self, transfer: &Transfer) -> Result<bool> {
+    pub(super) async fn adopt_historical_transfer(&self, transfer: &Transfer, departure_sequence: u64) -> Result<bool> {
         let board = &transfer.receipt.source.board;
+        let state = self.transfer_process_state(board, &transfer.id()).await?;
+        if state.lock().is_some() {
+            return Ok(false);
+        }
+        if state.is_complete() {
+            return Ok(true);
+        }
         let source = format!("trogonai.board.v1.events.{board}.issue.issues");
         let destination = format!(
             "trogonai.board.v1.events.{}.issue.issues",
             transfer.receipt.destination.board
         );
         let record = crate::issues::proto::transfer_to_proto(transfer);
-        let Some(departure) = self
-            .historical_transfer_record(&source, &record, "issue.transferred_out")
-            .await?
-        else {
-            return Ok(false);
+        let departure = v1::HistoricalTransferRecord {
+            subject: source,
+            sequence: departure_sequence,
         };
-        // Both ledger records belonged to one atomic append on this broker.
-        let arrival = self
-            .historical_transfer_record(&destination, &record, "issue.transferred_in")
-            .await?
-            .ok_or_else(|| InvalidDiscoveryRecordError("missing arrival in historical atomic transfer".into()))?;
+        // The deployed atomic batch appended arrival immediately after departure.
+        let sequence = departure_sequence
+            .checked_add(1)
+            .context("departure sequence overflow")?;
+        let raw = match self.stream().get_raw_message(sequence).await {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => {
+                return Err(InvalidDiscoveryRecordError("missing arrival in historical atomic transfer".into()).into());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let kind = "issue.transferred_in";
         ensure!(
-            arrival.sequence > departure.sequence,
-            InvalidDiscoveryRecordError("historical arrival precedes departure".into())
+            raw.subject.as_str() == destination
+                && raw
+                    .headers
+                    .get(TROGON_EVENT_TYPE)
+                    .is_some_and(|tag| tag.as_str() == kind),
+            InvalidDiscoveryRecordError("unexpected historical arrival subject or type".into())
         );
+        let decoded = LedgerEvent::decode(EventData::new(kind, &raw.payload))
+            .map_err(|error| InvalidDiscoveryRecordError(error.to_string()))?
+            .into_decoded();
+        ensure!(
+            matches!(decoded.as_ref().and_then(|event| event.event.as_ref()), Some(IssueBookEventCase::TransferredIn(arrival)) if arrival.legacy_atomic && arrival.transfer.as_option() == Some(&record)),
+            InvalidDiscoveryRecordError("historical transfer evidence differs from receipt".into())
+        );
+        let arrival = v1::HistoricalTransferRecord {
+            subject: destination,
+            sequence,
+        };
         self.record_transfer_progress(
             board,
             &RecordTransferProgress {

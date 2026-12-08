@@ -249,7 +249,6 @@ impl Store {
                 IssueError::KeyConflict
             );
             self.ensure_transfer_readable(source, target, callers, transfer).await?;
-            source.adopt_historical_transfer(transfer).await?;
             return Ok(transfer.receipt.clone());
         }
         let target_book = target.issue_book(destination).await?;
@@ -386,9 +385,6 @@ impl Store {
                 );
                 self.ensure_transfer_readable(source, target, callers, &transfer)
                     .await?;
-                if source.adopt_historical_transfer(&transfer).await? {
-                    return Ok(transfer.receipt);
-                }
                 retry_content(|| {
                     self.retire_transfer_content(
                         board,

@@ -53,7 +53,7 @@ impl Store {
                         Some(IssueBookEventCase::TransferredOut(out)) if out.legacy_atomic => {
                             let transfer = proto::transfer_from_proto(&out.transfer)
                                 .map_err(|err| InvalidDiscoveryRecordError(err.to_string()))?;
-                            self.adopt_historical_transfer(&transfer).await?;
+                            self.adopt_historical_transfer(&transfer, record.sequence).await?;
                         }
                         Some(IssueBookEventCase::TransferLocked(_)) => {
                             if let Some(TransferEvent::Locked(lock)) = proto::decode_transfer(&event)
