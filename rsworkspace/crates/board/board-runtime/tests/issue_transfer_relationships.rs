@@ -562,6 +562,6 @@ async fn returning_through_a_third_board_does_not_leave_a_stale_child_coordinate
     let returned = source.scoped_relationships(A, &all, &child.id).await?;
     assert_eq!(returned.parent, Some(parent.id.clone()));
     let parent_view = source.scoped_relationships(A, &all, &parent.id).await?;
-    assert_eq!(parent_view.children, [child.id.clone()]);
+    assert_eq!(parent_view.children, [child.id]);
     Ok(())
 }
