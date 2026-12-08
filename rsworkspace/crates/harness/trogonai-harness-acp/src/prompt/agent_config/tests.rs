@@ -162,7 +162,7 @@ fn a_session_that_reviews_its_notes_hands_each_turn_the_earlier_sessions() {
     handles.connection.borrow_mut().project_notes = true;
     handles.connection.borrow_mut().notes_review = true;
 
-    let config = build_agent_config(&handles, "gpt", sections(), None);
+    let config = build_agent_config(&handles, sections(), None);
 
     assert!(config.project_notes.is_some());
     assert_eq!(Some(2), config.notes_review.map(|earlier| earlier.len()));
@@ -174,11 +174,11 @@ fn notes_are_not_reviewed_when_the_setting_or_the_notes_are_off() {
     read_two_earlier_sessions(&handles);
     handles.connection.borrow_mut().notes_review = true;
 
-    assert_eq!(None, build_agent_config(&handles, "gpt", sections(), None).notes_review);
+    assert_eq!(None, build_agent_config(&handles, sections(), None).notes_review);
 
     handles.connection.borrow_mut().notes_review = false;
     handles.connection.borrow_mut().project_notes = true;
-    assert_eq!(None, build_agent_config(&handles, "gpt", sections(), None).notes_review);
+    assert_eq!(None, build_agent_config(&handles, sections(), None).notes_review);
 }
 
 #[test]

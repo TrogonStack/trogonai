@@ -126,6 +126,10 @@ impl Guest for Component {
         let stage = if cfg!(feature = "second") { "second" } else { "first" };
         match input.turn_guidance.as_str() {
             "fail" => Err(HandlerError::Failed("reference prepare failure".to_owned())),
+            #[expect(
+                clippy::panic,
+                reason = "the reference hook traps on purpose so tests can observe a guest trap"
+            )]
             "trap" => panic!("reference trap"),
             "oversize" => Ok(PrepareRequestAction::Replace(Instructions {
                 system_prompt: Some("x".repeat(1024 * 1024 + 1)),
