@@ -143,6 +143,63 @@ async fn task_outputs_recover_after_only_the_lease_completion_commits() -> Resul
 }
 
 #[tokio::test]
+async fn a_retried_completion_saves_outputs_once_after_only_the_thread_committed() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let owner = caller(false);
+    let issue = linked(&store, &owner).await?;
+    let wanted = outputs("worker");
+
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let info = stream.get_info().await?;
+    let original = info.config;
+    let mut limited = original.clone();
+    limited.discard = DiscardPolicy::New;
+    limited.max_messages = i64::try_from(info.state.messages)? + 1;
+    js.update_stream(limited).await?;
+    assert!(
+        store
+            .complete_task_with_artifacts(BOARD, &owner, &issue.id, TASK, 1, wanted.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .list_issue_artifacts(BOARD, &owner, &issue.id, 0, 10)
+            .await?
+            .0
+            .is_empty()
+    );
+    js.update_stream(original).await?;
+
+    for _ in 0..2 {
+        let receipt = store
+            .complete_task_with_artifacts(BOARD, &owner, &issue.id, TASK, 1, wanted.clone())
+            .await?;
+        assert_eq!(receipt, [1, 2]);
+        let (saved, _) = store.list_issue_artifacts(BOARD, &owner, &issue.id, 0, 10).await?;
+        assert_eq!(
+            saved
+                .iter()
+                .map(|item| item.content.as_option().unwrap())
+                .collect::<Vec<_>>(),
+            wanted.iter().collect::<Vec<_>>()
+        );
+    }
+    assert!(
+        store
+            .thread_state(BOARD, TASK)
+            .await?
+            .task()
+            .unwrap()
+            .status()
+            .is_completed()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn competing_task_output_completions_bind_the_winning_contents() -> Result<()> {
     let broker = common::Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;

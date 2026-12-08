@@ -15,6 +15,7 @@ pub mod issue_status;
 pub mod reservation;
 pub mod schedule;
 pub mod task;
+pub mod task_completion;
 pub mod tenant_definitions;
 pub mod thread;
 pub mod watcher;

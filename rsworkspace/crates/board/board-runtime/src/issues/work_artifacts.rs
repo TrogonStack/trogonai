@@ -6,6 +6,7 @@ use board_domain::{
     artifact::{self, ArtifactKind, NewArtifact},
     board::Principal,
     task::{TaskCommand, TaskStatusCase},
+    task_completion::CompleteTaskWithOutputs,
 };
 use trogonai_proto::board::threads::v1::TaskOutputIntent;
 
@@ -56,7 +57,6 @@ impl Store {
         }
         let actor = caller.actor();
         for _ in 0..10 {
-            let head = self.stream.get_info().await?.state.last_sequence;
             let book = self.issue_book(board).await?;
             let issue = book.get(issue_id)?;
             let task = self.read_thread(board, caller, task_id).await?;
@@ -123,55 +123,75 @@ impl Store {
             let complete = TaskCommand::Complete { epoch };
             self.authorize_work_finish(board, caller, task_id, &complete).await?;
             let decision_time = now_ms()?;
-            let command = ThreadCommand {
-                thread_id: task_id.into(),
-                actor: actor.clone(),
-                actor_profile: None,
-                actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
-                can_write_locked: task_rights.contains(&Permission::Manage),
-                idempotency_key: None,
-                action: ThreadAction::Task {
-                    command: complete,
-                    now_ms: decision_time,
-                },
-            };
-            let mut events = task.decide(&command)?;
-            let [event] = events.as_mut_slice() else {
-                anyhow::bail!("expected one task completion event");
-            };
-            let completed = event.completed_mut().context("expected a completed task")?;
-            completed.outputs = TaskOutputIntent {
-                issue_id: issue.id.clone(),
-                created_at_ms: decision_time,
-                linked_issue_ids: links
-                    .values()
-                    .filter(|link| link.state == WorkState::Active)
-                    .map(|link| link.issue_id.clone())
-                    .collect(),
-                outputs: outputs.clone(),
-            }
-            .into();
-
-            let home = self.issue_storage_home(board, task_id).await?;
-            let subject = format!("trogonai.board.v1.events.{home}.thread.{task_id}");
-            let payload = event.encode()?;
             let now = now_ms()?;
             ensure!(
                 matches!(task.task().map(|t| t.status().case()), Some(Some(TaskStatusCase::Claimed(claimed))) if claimed.lease.as_option().is_some_and(|lease| lease.expires_at_ms > now)),
                 board_domain::task::TaskError::StaleLease
             );
-            if self
-                .append_board_event_at(head, subject, event.event_type()?, &actor, payload)
+            let command = CompleteTaskWithOutputs {
+                command: ThreadCommand {
+                    thread_id: task_id.into(),
+                    actor: actor.clone(),
+                    actor_profile: None,
+                    actor_is_workload: matches!(caller.access.principal, Principal::Workload(_)),
+                    can_write_locked: task_rights.contains(&Permission::Manage),
+                    idempotency_key: None,
+                    action: ThreadAction::Task {
+                        command: complete,
+                        now_ms: decision_time,
+                    },
+                },
+                outputs: TaskOutputIntent {
+                    issue_id: issue.id.clone(),
+                    created_at_ms: decision_time,
+                    linked_issue_ids: links
+                        .values()
+                        .filter(|link| link.state == WorkState::Active)
+                        .map(|link| link.issue_id.clone())
+                        .collect(),
+                    outputs: outputs.clone(),
+                },
+            };
+            let Some(event) = self.commit_task_completion(board, &command).await? else {
+                continue;
+            };
+            let numbers = self
+                .materialize_task_outputs(board, &event)
                 .await?
-            {
-                let numbers = self
-                    .materialize_task_outputs(board, event)
-                    .await?
-                    .ok_or(IssueError::Missing)?;
-                return Ok(numbers);
-            }
+                .ok_or(IssueError::Missing)?;
+            return Ok(numbers);
         }
         Err(IssueError::RevisionConflict.into())
+    }
+
+    /// Commits the completion on the task's thread subject.
+    ///
+    /// Returns `None` when another writer moved the thread first, so the caller
+    /// gathers its inputs again and either replays the accepted completion or
+    /// reports the conflict.
+    async fn commit_task_completion(
+        &self,
+        board: &str,
+        command: &CompleteTaskWithOutputs,
+    ) -> Result<Option<ThreadEvent>> {
+        let adapter = self.aggregate(board, Family::Thread)?;
+        let snapshots = self.snapshot(board);
+        let execution = snapshots
+            .command(&adapter, command)
+            .with_headers(Headers::from_entries([
+                ("board", board),
+                ("actor", command.command.actor.as_str()),
+            ])?);
+        match Box::pin(execution.execute()).await {
+            Ok(result) => Ok(Some(result.events.first().clone())),
+            Err(CommandError::Append(error))
+                if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
+            {
+                Ok(None)
+            }
+            Err(CommandError::PreconditionConflict(_)) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     async fn accepted_output_event(&self, board: &str, task_id: &str, epoch: u64) -> Result<Option<ThreadEvent>> {
