@@ -463,7 +463,8 @@ fn decode_checkpoint_body(bytes: &str) -> Result<Checkpoint, ProjectionError> {
     )
     .map_err(|_| ProjectionError::InvalidCheckpoint)?;
     let schema = counted(root, "schema_version")?;
-    if schema != CHECKPOINT_SCHEMA_VERSION && schema != 2 && schema != 3 && schema != 4 {
+    let newest = crate::format_requirement::FormatRequirement::NEWEST.projection_schema();
+    if !(CHECKPOINT_SCHEMA_VERSION..=newest).contains(&schema) {
         return Err(ProjectionError::InvalidCheckpoint);
     }
 

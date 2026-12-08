@@ -202,6 +202,7 @@ struct Closed {
     endings: Mutex<Vec<TurnPresentationOutcome>>,
     finished: Mutex<Vec<FinishedPrompt>>,
     dispositions: Mutex<Vec<Option<Disposition>>>,
+    propagated: Mutex<Vec<HistoryTurn>>,
 }
 
 #[async_trait(?Send)]
@@ -217,7 +218,8 @@ impl TurnClosing for Closed {
         Ok(())
     }
 
-    async fn propagate_history_turn(&self, _turn: HistoryTurn) -> Result<(), TurnClosingError> {
+    async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
+        self.propagated.lock().unwrap().push(turn);
         Ok(())
     }
 
@@ -356,6 +358,54 @@ fn a_stopped_turn_is_recorded_as_interrupted_rather_than_opened() {
     assert_eq!(
         closing.endings.lock().expect("nothing else holds this")[..],
         [TurnPresentationOutcome::Interrupted]
+    );
+}
+
+#[test]
+fn a_recorded_turn_names_the_definition_its_instructions_came_from() {
+    let closing = Closed::default();
+    let clock = FixedClock::new();
+    let tracer = Tracer::disabled();
+    let view = HookRuntimeView::empty();
+    let scope = Scope::interactive("/workspace");
+    let screen = Screen::default();
+    let catalog = Catalog::new();
+    let surface = Surface;
+    let definition = trogonai_harness_config::PromptPolicy::new("system").digest();
+    let mut config = a_config();
+    config.preamble.definition = Some(definition);
+    config.cancel.cancel();
+    let job = a_job();
+
+    let seams = TurnExecutionSeams {
+        opening: TurnOpeningRuntime {
+            capabilities: &catalog,
+            surface: &surface,
+            tracer: &tracer,
+        },
+        cancel: &config.cancel,
+        clock: &clock,
+        closing: &closing,
+        lifecycle: LifecycleContext::new(&view, &scope),
+        statuses: &screen,
+        tracer: &tracer,
+        context: TraceContext::default(),
+        telemetry: None,
+        checkpoints: None,
+        failed_prompt_restorer: None,
+    };
+
+    futures_executor::block_on(open_turn(seams, &config, &job, false)).expect("a stopped turn is recorded");
+    let propagated = closing.propagated.lock().unwrap();
+    let [HistoryTurn::Interrupted(recorded)] = &propagated[..] else {
+        panic!("one interrupted turn is recorded, not {propagated:?}");
+    };
+    assert_eq!(recorded.definition, Some(definition));
+    let finished = closing.finished.lock().unwrap();
+    assert_eq!(
+        finished.iter().map(|prompt| &prompt.turn).collect::<Vec<_>>(),
+        [&propagated[0]],
+        "the turn kept in memory is the turn written down"
     );
 }
 
