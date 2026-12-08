@@ -1,0 +1,133 @@
+use buffa::Message as _;
+use trogon_decider_runtime::{
+    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
+    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
+    SnapshotTypeName, StateSnapshot,
+};
+
+use super::{ArtifactOutcomeCase, state_v1, v1};
+use crate::codec::{event_type, snapshot_type as proto_snapshot_type};
+
+pub type ArtifactEventPayloadError = EventPayloadError<buffa::DecodeError>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArtifactsStateSnapshotPayloadError {
+    #[error("{0}")]
+    Decode(#[source] buffa::DecodeError),
+}
+
+impl v1::ArtifactEvent {
+    /// Stable public kind string used by feeds and API projections.
+    pub fn kind(&self) -> &'static str {
+        self.outcome.as_option().map_or("", v1::ArtifactOutcome::kind)
+    }
+
+    /// An outcome wrapper without a concrete transition is as empty as no wrapper at all.
+    fn has_transition(&self) -> bool {
+        self.outcome
+            .as_option()
+            .is_some_and(|outcome| outcome.outcome.is_some())
+    }
+}
+
+impl v1::ArtifactOutcome {
+    /// Stable public kind string for the concrete artifact transition.
+    pub fn kind(&self) -> &'static str {
+        self.outcome.as_ref().map_or("", artifact_event_kind)
+    }
+
+    /// Artifact number and revision accepted by this transition.
+    pub fn version(&self) -> (u64, u64) {
+        match self.outcome.as_ref() {
+            Some(ArtifactOutcomeCase::Saved(artifact)) => (artifact.number, artifact.revision),
+            Some(ArtifactOutcomeCase::Deleted(deleted)) => (deleted.number, deleted.revision),
+            Some(ArtifactOutcomeCase::Moved(moved)) => (moved.number, moved.revision),
+            None => (0, 0),
+        }
+    }
+}
+
+impl EventEncode for v1::ArtifactEvent {
+    type Error = ArtifactEventPayloadError;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        if !self.has_transition() {
+            return Err(ArtifactEventPayloadError::MissingEvent);
+        }
+        Ok(self.encode_to_vec())
+    }
+}
+
+impl EventDecode for v1::ArtifactEvent {
+    type Error = ArtifactEventPayloadError;
+
+    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        if event.event_type != event_type::<Self>() {
+            return Ok(EventDecodeOutcome::Skipped);
+        }
+        let decoded = Self::decode_from_slice(event.payload).map_err(ArtifactEventPayloadError::Decode)?;
+        if !decoded.has_transition() {
+            return Err(ArtifactEventPayloadError::MissingEvent);
+        }
+        Ok(EventDecodeOutcome::Decoded(decoded))
+    }
+}
+
+impl EventType for v1::ArtifactEvent {
+    type Error = ArtifactEventPayloadError;
+
+    fn event_type(&self) -> Result<&'static str, Self::Error> {
+        if !self.has_transition() {
+            return Err(ArtifactEventPayloadError::MissingEvent);
+        }
+        Ok(event_type::<Self>())
+    }
+}
+
+impl EventIdentity for v1::ArtifactEvent {}
+
+impl StateSnapshot for state_v1::ArtifactsStateSnapshot {
+    type Payload = Self;
+}
+
+impl AsRef<Self> for state_v1::ArtifactsStateSnapshot {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+impl SnapshotType for state_v1::ArtifactsStateSnapshot {
+    type Error = InvalidSnapshotTypeNameError;
+
+    fn snapshot_type() -> Result<SnapshotTypeName, Self::Error> {
+        proto_snapshot_type::<Self>()
+    }
+}
+
+impl SnapshotPayloadEncode for state_v1::ArtifactsStateSnapshot {
+    type Error = std::convert::Infallible;
+
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        Ok(self.encode_to_vec())
+    }
+}
+
+impl SnapshotPayloadDecode for state_v1::ArtifactsStateSnapshot {
+    type Error = ArtifactsStateSnapshotPayloadError;
+
+    fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+        Self::decode_from_slice(payload.payload).map_err(ArtifactsStateSnapshotPayloadError::Decode)
+    }
+}
+
+pub const fn artifact_event_kind(event: &ArtifactOutcomeCase) -> &'static str {
+    match event {
+        ArtifactOutcomeCase::Saved(artifact) if artifact.revision == 1 => "issue.artifact_created",
+        ArtifactOutcomeCase::Saved(_) => "issue.artifact_updated",
+        ArtifactOutcomeCase::Deleted(_) => "issue.artifact_deleted",
+        ArtifactOutcomeCase::Moved(_) => "issue.artifact_moved",
+    }
+}
+
+#[cfg(test)]
+mod tests;

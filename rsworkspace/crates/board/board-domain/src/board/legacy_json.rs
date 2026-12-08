@@ -133,3 +133,6 @@ where
 {
     BoardEvent::try_from(BoardEventJson::deserialize(deserializer)?).map_err(serde::de::Error::custom)
 }
+
+#[cfg(test)]
+mod tests;

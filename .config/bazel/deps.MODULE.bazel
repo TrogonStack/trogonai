@@ -485,7 +485,7 @@ crate.spec(
     features = ["preserve_order"],
     package = "serde_json",
     repositories = ["crates_wasm"],
-    version = "=1.0.154",
+    version = "=1.0.157",
 )
 crate.spec(
     package = "sha2",

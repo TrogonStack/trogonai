@@ -21,7 +21,8 @@ render() {
   digest="$(yq '.serviceImage.digest' "${values}")"
   IMAGE="ghcr.io/trogonstack/images/trogonai/trogonai-gateway:${tag}@${digest}" yq --exit-status '
     select(.kind == "Deployment") | .spec.template.spec |
-    (.automountServiceAccountToken == false and
+    (.enableServiceLinks == false and
+     .automountServiceAccountToken == false and
      .securityContext.runAsNonRoot == true and
      .containers[0].name == "trogonai-gateway" and
      .containers[0].image == strenv(IMAGE) and

@@ -21,12 +21,12 @@
           "path": "/rsworkspace/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value===\"acp-nats-stdio\")].version"
         }
-      ]
+      ],
+      "initial-version": "0.0.1"
     },
     "rsworkspace/crates/harness": {
       "component": "trogonai-agent",
       "release-type": "simple",
-      "include-component-in-tag": false,
       "extra-files": [
         {
           "type": "toml",
@@ -48,7 +48,8 @@
           "path": "/rsworkspace/Cargo.lock",
           "jsonpath": "$.package[?(@.name.value===\"trogonai-harness-tui-app\")].version"
         }
-      ]
+      ],
+      "initial-version": "0.0.1"
     }
   },
   "plugins": [
@@ -64,5 +65,7 @@
   "draft-pull-request": false,
   "prerelease": false,
   "pull-request-header": "An automated release has been created for you.",
-  "separate-pull-requests": true
+  "separate-pull-requests": true,
+  "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": false
 }

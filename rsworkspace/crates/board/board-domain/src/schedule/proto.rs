@@ -7,8 +7,15 @@ use trogon_decider_runtime::{
     SnapshotTypeName,
 };
 use trogonai_proto::board::{
-    schedules::{ScheduleEventPayloadError, state_v1, v1},
+    schedules::{
+        ScheduleEventPayloadError, state_v1, v1,
+        v1::__buffa::oneof::{
+            schedule_event::Event as ScheduleEventCase, schedule_status::State as ScheduleStateCase,
+            schedule_target::Target as ScheduleTargetCase,
+        },
+    },
     v1 as board_v1,
+    v1::__buffa::oneof::{channel_pattern::Kind as ChannelPatternKind, principal::Kind as PrincipalKind},
 };
 
 use super::{
@@ -86,21 +93,17 @@ fn principal_id_from_proto(value: &board_v1::PrincipalId) -> Result<PrincipalId,
 }
 
 fn principal_to_proto(value: &Principal) -> board_v1::Principal {
-    use board_v1::__buffa::oneof::principal::Kind;
-
     let kind = match value {
-        Principal::Person(id) => Kind::Person(Box::new(principal_id_to_proto(id))),
-        Principal::Workload(id) => Kind::Workload(Box::new(principal_id_to_proto(id))),
+        Principal::Person(id) => PrincipalKind::Person(Box::new(principal_id_to_proto(id))),
+        Principal::Workload(id) => PrincipalKind::Workload(Box::new(principal_id_to_proto(id))),
     };
     board_v1::Principal { kind: Some(kind) }
 }
 
 fn principal_from_proto(value: &board_v1::Principal) -> Result<Principal, ScheduleProtoError> {
-    use board_v1::__buffa::oneof::principal::Kind;
-
     match required(value.kind.as_ref(), "principal")? {
-        Kind::Person(id) => Ok(Principal::Person(principal_id_from_proto(id)?)),
-        Kind::Workload(id) => Ok(Principal::Workload(principal_id_from_proto(id)?)),
+        PrincipalKind::Person(id) => Ok(Principal::Person(principal_id_from_proto(id)?)),
+        PrincipalKind::Workload(id) => Ok(Principal::Workload(principal_id_from_proto(id)?)),
     }
 }
 
@@ -136,23 +139,19 @@ fn permissions_from_proto(value: &board_v1::Permissions) -> Result<Permissions, 
 }
 
 fn pattern_to_proto(value: &ChannelPattern) -> board_v1::ChannelPattern {
-    use board_v1::__buffa::oneof::channel_pattern::Kind;
-
     let kind = match value {
-        ChannelPattern::Everywhere => Kind::Everywhere(Box::default()),
-        ChannelPattern::Subtree(path) => Kind::Subtree(Box::new(channel_to_proto(path))),
-        ChannelPattern::Exact(path) => Kind::Exact(Box::new(channel_to_proto(path))),
+        ChannelPattern::Everywhere => ChannelPatternKind::Everywhere(Box::default()),
+        ChannelPattern::Subtree(path) => ChannelPatternKind::Subtree(Box::new(channel_to_proto(path))),
+        ChannelPattern::Exact(path) => ChannelPatternKind::Exact(Box::new(channel_to_proto(path))),
     };
     board_v1::ChannelPattern { kind: Some(kind) }
 }
 
 fn pattern_from_proto(value: &board_v1::ChannelPattern) -> Result<ChannelPattern, ScheduleProtoError> {
-    use board_v1::__buffa::oneof::channel_pattern::Kind;
-
     match required(value.kind.as_ref(), "channel pattern")? {
-        Kind::Everywhere(_) => Ok(ChannelPattern::Everywhere),
-        Kind::Subtree(path) => Ok(ChannelPattern::Subtree(channel_from_proto(path)?)),
-        Kind::Exact(path) => Ok(ChannelPattern::Exact(channel_from_proto(path)?)),
+        ChannelPatternKind::Everywhere(_) => Ok(ChannelPattern::Everywhere),
+        ChannelPatternKind::Subtree(path) => Ok(ChannelPattern::Subtree(channel_from_proto(path)?)),
+        ChannelPatternKind::Exact(path) => Ok(ChannelPattern::Exact(channel_from_proto(path)?)),
     }
 }
 
@@ -318,27 +317,23 @@ fn labels_from_proto(value: &[v1::ScheduleLabel]) -> Labels {
 }
 
 fn target_to_proto(value: &ScheduleTarget) -> v1::ScheduleTarget {
-    use v1::__buffa::oneof::schedule_target::Target;
-
     let target = match value {
-        ScheduleTarget::Post { channel } => Target::Post(Box::new(v1::schedule_target::Post {
+        ScheduleTarget::Post { channel } => ScheduleTargetCase::Post(Box::new(v1::schedule_target::Post {
             channel: MessageField::some(channel_to_proto(channel)),
         })),
         ScheduleTarget::Reply { thread } => {
-            Target::Reply(Box::new(v1::schedule_target::Reply { thread: thread.clone() }))
+            ScheduleTargetCase::Reply(Box::new(v1::schedule_target::Reply { thread: thread.clone() }))
         }
     };
     v1::ScheduleTarget { target: Some(target) }
 }
 
 fn target_from_proto(value: &v1::ScheduleTarget) -> Result<ScheduleTarget, ScheduleProtoError> {
-    use v1::__buffa::oneof::schedule_target::Target;
-
     match required(value.target.as_ref(), "schedule target")? {
-        Target::Post(post) => Ok(ScheduleTarget::Post {
+        ScheduleTargetCase::Post(post) => Ok(ScheduleTarget::Post {
             channel: channel_from_proto(required(post.channel.as_option(), "post channel")?)?,
         }),
-        Target::Reply(reply) => Ok(ScheduleTarget::Reply {
+        ScheduleTargetCase::Reply(reply) => Ok(ScheduleTarget::Reply {
             thread: reply.thread.clone(),
         }),
     }
@@ -372,35 +367,31 @@ fn spec_from_proto(value: &v1::ScheduleSpec) -> Result<ScheduleSpec, SchedulePro
 }
 
 fn status_to_proto(value: &ScheduleStatus) -> v1::ScheduleStatus {
-    use v1::__buffa::oneof::schedule_status::State;
-
     let state = match value {
         ScheduleStatus::Pending { due_at_ms } => {
-            State::Pending(Box::new(v1::schedule_status::Pending { due_at_ms: *due_at_ms }))
+            ScheduleStateCase::Pending(Box::new(v1::schedule_status::Pending { due_at_ms: *due_at_ms }))
         }
         ScheduleStatus::Delivering { due_at_ms } => {
-            State::Delivering(Box::new(v1::schedule_status::Delivering { due_at_ms: *due_at_ms }))
+            ScheduleStateCase::Delivering(Box::new(v1::schedule_status::Delivering { due_at_ms: *due_at_ms }))
         }
-        ScheduleStatus::Finished => State::Finished(Box::default()),
-        ScheduleStatus::Canceled => State::Canceled(Box::default()),
-        ScheduleStatus::AccessRevoked => State::AccessRevoked(Box::default()),
+        ScheduleStatus::Finished => ScheduleStateCase::Finished(Box::default()),
+        ScheduleStatus::Canceled => ScheduleStateCase::Canceled(Box::default()),
+        ScheduleStatus::AccessRevoked => ScheduleStateCase::AccessRevoked(Box::default()),
     };
     v1::ScheduleStatus { state: Some(state) }
 }
 
 fn status_from_proto(value: &v1::ScheduleStatus) -> Result<ScheduleStatus, ScheduleProtoError> {
-    use v1::__buffa::oneof::schedule_status::State;
-
     match required(value.state.as_ref(), "schedule status")? {
-        State::Pending(pending) => Ok(ScheduleStatus::Pending {
+        ScheduleStateCase::Pending(pending) => Ok(ScheduleStatus::Pending {
             due_at_ms: pending.due_at_ms,
         }),
-        State::Delivering(delivering) => Ok(ScheduleStatus::Delivering {
+        ScheduleStateCase::Delivering(delivering) => Ok(ScheduleStatus::Delivering {
             due_at_ms: delivering.due_at_ms,
         }),
-        State::Finished(_) => Ok(ScheduleStatus::Finished),
-        State::Canceled(_) => Ok(ScheduleStatus::Canceled),
-        State::AccessRevoked(_) => Ok(ScheduleStatus::AccessRevoked),
+        ScheduleStateCase::Finished(_) => Ok(ScheduleStatus::Finished),
+        ScheduleStateCase::Canceled(_) => Ok(ScheduleStatus::Canceled),
+        ScheduleStateCase::AccessRevoked(_) => Ok(ScheduleStatus::AccessRevoked),
     }
 }
 
@@ -514,8 +505,6 @@ fn view_from_proto(value: &v1::ScheduleView) -> Result<ScheduleView, SchedulePro
 }
 
 pub(super) fn to_proto_event(value: &ScheduleEvent) -> v1::ScheduleEvent {
-    use v1::__buffa::oneof::schedule_event::Event;
-
     let event = match value {
         ScheduleEvent::Created {
             id,
@@ -523,7 +512,7 @@ pub(super) fn to_proto_event(value: &ScheduleEvent) -> v1::ScheduleEvent {
             owner,
             spec,
             vercel,
-        } => Event::Created(Box::new(v1::Created {
+        } => ScheduleEventCase::Created(Box::new(v1::Created {
             id: id.clone(),
             channel: MessageField::some(channel_to_proto(channel)),
             owner: MessageField::some(owner_to_proto(owner)),
@@ -533,25 +522,27 @@ pub(super) fn to_proto_event(value: &ScheduleEvent) -> v1::ScheduleEvent {
                 .map(|vercel| MessageField::some(vercel_to_proto(vercel)))
                 .unwrap_or_default(),
         })),
-        ScheduleEvent::Started { due_at_ms } => Event::Started(Box::new(v1::Started { due_at_ms: *due_at_ms })),
-        ScheduleEvent::Delivered { due_at_ms, message_id } => Event::Delivered(Box::new(v1::Delivered {
+        ScheduleEvent::Started { due_at_ms } => {
+            ScheduleEventCase::Started(Box::new(v1::Started { due_at_ms: *due_at_ms }))
+        }
+        ScheduleEvent::Delivered { due_at_ms, message_id } => ScheduleEventCase::Delivered(Box::new(v1::Delivered {
             due_at_ms: *due_at_ms,
             message_id: message_id.clone(),
         })),
-        ScheduleEvent::Canceled => Event::Canceled(Box::default()),
-        ScheduleEvent::VercelCanceled(cancellation) => Event::VercelCanceled(Box::new(v1::VercelCanceled {
-            cancellation: MessageField::some(cancellation_to_proto(cancellation)),
-        })),
-        ScheduleEvent::AccessRevoked => Event::AccessRevoked(Box::default()),
+        ScheduleEvent::Canceled => ScheduleEventCase::Canceled(Box::default()),
+        ScheduleEvent::VercelCanceled(cancellation) => {
+            ScheduleEventCase::VercelCanceled(Box::new(v1::VercelCanceled {
+                cancellation: MessageField::some(cancellation_to_proto(cancellation)),
+            }))
+        }
+        ScheduleEvent::AccessRevoked => ScheduleEventCase::AccessRevoked(Box::default()),
     };
     v1::ScheduleEvent { event: Some(event) }
 }
 
 pub(super) fn from_proto_event(value: &v1::ScheduleEvent) -> Result<ScheduleEvent, ScheduleProtoError> {
-    use v1::__buffa::oneof::schedule_event::Event;
-
     match required(value.event.as_ref(), "schedule event")? {
-        Event::Created(created) => Ok(ScheduleEvent::Created {
+        ScheduleEventCase::Created(created) => Ok(ScheduleEvent::Created {
             id: created.id.clone(),
             channel: channel_from_proto(required(created.channel.as_option(), "created channel")?)?,
             owner: owner_from_proto(required(created.owner.as_option(), "created owner")?)?,
@@ -563,19 +554,18 @@ pub(super) fn from_proto_event(value: &v1::ScheduleEvent) -> Result<ScheduleEven
                 .transpose()?
                 .map(Box::new),
         }),
-        Event::Started(started) => Ok(ScheduleEvent::Started {
+        ScheduleEventCase::Started(started) => Ok(ScheduleEvent::Started {
             due_at_ms: started.due_at_ms,
         }),
-        Event::Delivered(delivered) => Ok(ScheduleEvent::Delivered {
+        ScheduleEventCase::Delivered(delivered) => Ok(ScheduleEvent::Delivered {
             due_at_ms: delivered.due_at_ms,
             message_id: delivered.message_id.clone(),
         }),
-        Event::Canceled(_) => Ok(ScheduleEvent::Canceled),
-        Event::VercelCanceled(canceled) => Ok(ScheduleEvent::VercelCanceled(cancellation_from_proto(required(
-            canceled.cancellation.as_option(),
-            "vercel cancellation",
-        )?)?)),
-        Event::AccessRevoked(_) => Ok(ScheduleEvent::AccessRevoked),
+        ScheduleEventCase::Canceled(_) => Ok(ScheduleEvent::Canceled),
+        ScheduleEventCase::VercelCanceled(canceled) => Ok(ScheduleEvent::VercelCanceled(cancellation_from_proto(
+            required(canceled.cancellation.as_option(), "vercel cancellation")?,
+        )?)),
+        ScheduleEventCase::AccessRevoked(_) => Ok(ScheduleEvent::AccessRevoked),
     }
 }
 

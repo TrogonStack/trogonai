@@ -7,6 +7,7 @@ import "trogonai/connections/types/v1alpha1/account.proto";
 import "trogonai/connections/types/v1alpha1/authority.proto";
 import "trogonai/connections/types/v1alpha1/binding.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/provisioning.proto";
 import "trogonai/connections/types/v1alpha1/stage.proto";
 
 // What one completed authorization gave the connection: the account, the
@@ -19,6 +20,16 @@ import "trogonai/connections/types/v1alpha1/stage.proto";
 // grouping them. One message serves activation and reconnect alike, so the
 // fold keeps exactly one current record.
 message AuthorizationRecord {
+  option (buf.validate.message).cel = {
+    id: "authorization_record.provisioning"
+    message: "noninteractive qualification has one matching generation and no browser attempt"
+    expression: "!has(this.provisioning) || (!has(this.attempt_id) && this.provisioning.authorization_generation == this.authorization_generation && has(this.provider_account))"
+  };
+  option (buf.validate.message).cel = {
+    id: "authorization_record.provisioned_bindings"
+    message: "credential qualification records at least one eligible binding"
+    expression: "!has(this.provisioning) || this.bindings.size() > 0"
+  };
   option (buf.validate.message).cel = {
     id: "authorization_record.stage_promotion_protection"
     message: "attempt authorization requires its exact stage promotion protection"
@@ -72,4 +83,7 @@ message AuthorizationRecord {
   // Dispatch verifies the immutable protection append in custody. A payload
   // receipt alone grants nothing. Required exactly for attempt-based consent.
   trogonai.connections.types.v1alpha1.StagePromotionProtection stage_promotion_protection = 8;
+  // Dispatch independently verifies custody's authoritative qualification,
+  // matching account, claim, roles and actual authority for this operation.
+  trogonai.connections.types.v1alpha1.ProvisioningRef provisioning = 9;
 }

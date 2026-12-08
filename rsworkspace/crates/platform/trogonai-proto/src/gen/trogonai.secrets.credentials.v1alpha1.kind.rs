@@ -42,6 +42,10 @@ pub enum CredentialKind {
     /// ADR#0095 Decision 5). ADR#0095 names no kind for it; this is the smallest
     /// addition that keeps app private keys out of the value verb.
     CREDENTIAL_KIND_PRIVATE_KEY = 15i32,
+    /// Supplied for a Connection's reviewed static role. Custody distinguishes
+    /// single-value injection from HTTP Basic throughout storage and release.
+    CREDENTIAL_KIND_CONNECTOR_API_KEY = 16i32,
+    CREDENTIAL_KIND_CONNECTOR_BASIC = 17i32,
 }
 impl CredentialKind {
     ///Idiomatic alias for [`Self::CREDENTIAL_KIND_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -92,6 +96,12 @@ impl CredentialKind {
     ///Idiomatic alias for [`Self::CREDENTIAL_KIND_PRIVATE_KEY`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const PrivateKey: Self = Self::CREDENTIAL_KIND_PRIVATE_KEY;
+    ///Idiomatic alias for [`Self::CREDENTIAL_KIND_CONNECTOR_API_KEY`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ConnectorApiKey: Self = Self::CREDENTIAL_KIND_CONNECTOR_API_KEY;
+    ///Idiomatic alias for [`Self::CREDENTIAL_KIND_CONNECTOR_BASIC`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ConnectorBasic: Self = Self::CREDENTIAL_KIND_CONNECTOR_BASIC;
 }
 impl ::core::default::Default for CredentialKind {
     fn default() -> Self {
@@ -215,6 +225,10 @@ impl ::buffa::Enumeration for CredentialKind {
                 )
             }
             15i32 => ::core::option::Option::Some(Self::CREDENTIAL_KIND_PRIVATE_KEY),
+            16i32 => {
+                ::core::option::Option::Some(Self::CREDENTIAL_KIND_CONNECTOR_API_KEY)
+            }
+            17i32 => ::core::option::Option::Some(Self::CREDENTIAL_KIND_CONNECTOR_BASIC),
             _ => ::core::option::Option::None,
         }
     }
@@ -245,6 +259,10 @@ impl ::buffa::Enumeration for CredentialKind {
                 "CREDENTIAL_KIND_REGISTRATION_ACCESS_TOKEN"
             }
             Self::CREDENTIAL_KIND_PRIVATE_KEY => "CREDENTIAL_KIND_PRIVATE_KEY",
+            Self::CREDENTIAL_KIND_CONNECTOR_API_KEY => {
+                "CREDENTIAL_KIND_CONNECTOR_API_KEY"
+            }
+            Self::CREDENTIAL_KIND_CONNECTOR_BASIC => "CREDENTIAL_KIND_CONNECTOR_BASIC",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -301,6 +319,12 @@ impl ::buffa::Enumeration for CredentialKind {
             "CREDENTIAL_KIND_PRIVATE_KEY" => {
                 ::core::option::Option::Some(Self::CREDENTIAL_KIND_PRIVATE_KEY)
             }
+            "CREDENTIAL_KIND_CONNECTOR_API_KEY" => {
+                ::core::option::Option::Some(Self::CREDENTIAL_KIND_CONNECTOR_API_KEY)
+            }
+            "CREDENTIAL_KIND_CONNECTOR_BASIC" => {
+                ::core::option::Option::Some(Self::CREDENTIAL_KIND_CONNECTOR_BASIC)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -322,6 +346,8 @@ impl ::buffa::Enumeration for CredentialKind {
             Self::CREDENTIAL_KIND_OAUTH_TOKEN_SET,
             Self::CREDENTIAL_KIND_REGISTRATION_ACCESS_TOKEN,
             Self::CREDENTIAL_KIND_PRIVATE_KEY,
+            Self::CREDENTIAL_KIND_CONNECTOR_API_KEY,
+            Self::CREDENTIAL_KIND_CONNECTOR_BASIC,
         ]
     }
 }

@@ -60,6 +60,7 @@ mod sse;
 mod stall;
 pub mod stream;
 mod stream_decode;
+mod stream_failure;
 pub mod stream_trace;
 mod title_model;
 mod tool_call_ids;

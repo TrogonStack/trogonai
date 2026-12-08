@@ -18,8 +18,8 @@ use crate::chat_completions_protocol::{
 };
 use crate::chat_completions_reducer::ChatCompletionsStreamSink;
 use crate::model_catalog::{CatalogEntry, CatalogFailureError, CatalogRequest, FailureCategory};
-use crate::responses_stream::{StreamFailureKind, failure_kind};
 use crate::stream_decode::{bounded, decode_body};
+use crate::stream_failure::{StreamFailureKind, failure_kind};
 
 pub use crate::chat_stream_types::{
     ChatStreamError, ChatStreamFailure, ChatStreamOutcome, ConfiguredAuth, ConfiguredModelMetadata, ConfiguredProtocol,

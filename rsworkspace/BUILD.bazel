@@ -1,3 +1,5 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+
 exports_files([
     "Cargo.lock",
     "Cargo.toml",
@@ -5,6 +7,14 @@ exports_files([
     "deny.toml",
     "rustfmt.toml",
 ])
+
+# The WIT READMEs that documentation pages link to, copied next to the docs build output so its
+# link check finds them.
+copy_to_bin(
+    name = "wit_readmes",
+    srcs = glob(["wit/**/README.md"]),
+    visibility = ["//docs:__pkg__"],
+)
 
 # The WIT packages the harness and sandbox guests generate their bindings from. Every guest
 # reads them at `../../../wit` from its own directory.

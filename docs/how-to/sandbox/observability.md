@@ -18,7 +18,7 @@ Each binary serves Prometheus text on `127.0.0.1:<service_port + 1000>`.
 | `trogon-sandbox-k8s-worker` | 8101 | `http://127.0.0.1:9101/metrics` |
 | `trogon-sandbox-hyperlight-worker` | 8102 | `http://127.0.0.1:9102/metrics` |
 
-The other workers use consecutive service ports from 8103 (Daytona, KubeVirt, subprocess, ACA, V8 and Wasm, Substrate, Modal), then 8110 (InstaBox), 8111 (Firecracker), 8112 (E2B), 8113 (Vercel), 8114 (SPACE), 8115 (wasmCloud) and 8116 (Celesto). The scrape port is always the service port plus 1000.
+The other workers use consecutive service ports from 8103 (Daytona, KubeVirt, subprocess, ACA, V8 and Wasm, Substrate, Modal), then 8110 (InstaBox), 8111 (Firecracker), 8112 (E2B), 8113 (Vercel), 8114 (SPACE), 8115 (wasmCloud), 8116 (Celesto), and 8117 (Docker Sandboxes). The scrape port is always the service port plus 1000.
 
 Override any target with `--metrics-addr` or `SANDBOX_METRICS_ADDR`. To scrape from another host, set the address to a non-loopback interface.
 

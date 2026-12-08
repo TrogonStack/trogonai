@@ -39,11 +39,14 @@ model-access = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:ser
 # like `policy`. A record names policy by `PolicyRuleRef`, so it enables `policy` for a
 # writer to name that type and the agent, tenant and project identifiers.
 audit = ["policy"]
+key-custody = ["audit"]
 # Generated types for the secrets exchange contract (trogonai.secrets.exchange.v1alpha1)
 # that the release path serves. Types only, like `policy`. A release request names its
 # destination by `EgressHost` and its correlation by `AuditCorrelationId`, so it enables
 # `policy` for a caller to name those types.
 secrets-exchange = ["policy"]
+# Native Connector control, broker acquisition, and protected custody contracts.
+credential-broker = ["secrets-exchange"]
 # Generated types for the evaluation bindings stream (ADR 0072). Types only, like `policy`.
 # A binding names its subject by `PolicySubject` and its judge by `AgentId`, and a result
 # points at a `SessionPositionRef` and a `CandidateRef`, so the generated tree carries the

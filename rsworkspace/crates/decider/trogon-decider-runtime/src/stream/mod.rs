@@ -4,15 +4,10 @@
 //! backend such as EventStoreDB, JetStream, Postgres, or an in-memory test
 //! store while preserving the shared concurrency and position semantics.
 
-mod append_atomic;
 mod append_stream;
 mod read_stream;
 mod stream_position;
 
-pub use append_atomic::{
-    AppendAtomicRequest, AppendAtomicResponse, AtomicStreamAppend, StoreHead, StoreHeadRead, StoreWritePrecondition,
-    StreamAppendAtomic,
-};
 pub use append_stream::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, StreamAppend, StreamWritePrecondition,
 };

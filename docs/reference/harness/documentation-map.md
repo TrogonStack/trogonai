@@ -1,6 +1,8 @@
 # Harness documentation map
 
-Every harness page, grouped by what it is for. How-to guides solve one task, explanations say why the system works the way it does, and references are lookup tables.
+Explore the [Harness product page](../../product/harness.md) to see how a Rust
+application or a Wasm host embeds an agent and controls its tools. To try the
+command-line interface, [run your first turn](../../get-started/harness/first-turn.md).
 
 ## How-to guides
 
@@ -8,7 +10,8 @@ Every harness page, grouped by what it is for. How-to guides solve one task, exp
 |---|---|
 | [Validate a release](/how-to/harness/validate-release) | Work through the live checks that a release needs before it can claim distribution acceptance |
 | [Capture HTTP and prepare an offline fixture](/how-to/harness/capture-http) | Record provider traffic and scrub it into a fixture |
-| [Verify an embedded session](/how-to/harness/embed-session) | Check a typed embedding against the built components |
+| [Use the Rust SDK](/how-to/harness/use-the-rust-sdk) | Drive a read-only turn from a Rust application |
+| [Verify an embedded Wasm session](/how-to/harness/embed-session) | Open a typed session in Wasmtime and check its events and receipts |
 | [Run headless commands in Docker](/how-to/harness/docker-execution) | Run the headless agent's commands inside a container |
 | [Trust an extra certificate authority](/how-to/harness/trust-an-extra-ca) | Make the harness accept a private certificate authority |
 | [Measure worker lifetimes offline](/how-to/harness/measure-worker-lifetimes) | Measure worker activation and lifetime without a provider |
@@ -22,6 +25,7 @@ Every harness page, grouped by what it is for. How-to guides solve one task, exp
 | Page | Explains |
 |---|---|
 | [Harness architecture](/architecture/harness) | Dependency boundaries, host capabilities, concurrency and invariants |
+| [Security boundaries](/architecture/harness/security-boundaries) | Which host grants access, when a tool needs approval, and where command isolation applies |
 | [How fuzzing works](/architecture/harness/fuzzing) | How properties, seeds, the corpus and crashes fit together |
 | [Seed-driven fuzzing, a possible alternative](/architecture/harness/fuzzing-seed-driven-alternative) | What storing a number instead of an input file would gain and cost |
 

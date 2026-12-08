@@ -9,8 +9,8 @@ use trogonai_harness_types::{
     FinishReason, GenerationId, HttpStatus, ProviderCompletion, ProviderUsage, ToolCall, ToolCallId, ToolName,
 };
 
-use crate::responses_stream::{StreamFailureKind, failure_kind, named_failure_kind};
 use crate::sse::{SseError, SseReader, SseSource};
+use crate::stream_failure::{StreamFailureKind, failure_kind, named_failure_kind};
 
 mod constants;
 pub(crate) use constants::MAX_ERROR_DETAIL_BYTES;

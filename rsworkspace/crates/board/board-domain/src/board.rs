@@ -12,18 +12,25 @@ pub use crate::{
     principal_id::PrincipalId,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 pub use trogonai_proto::board::v1::BoardEvent;
 pub use trogonai_proto::board::{BoardEventCase, state_v1, v1};
 
 mod codec;
+mod grant_types;
 mod grant_writes;
 pub mod legacy_json;
+mod snapshot_codec;
 use codec::*;
-pub use grant_writes::{
-    GrantBundle, GrantCan, GrantChange, GrantRemoval, GrantRules, GrantScope, GrantWriteError, is_project_id,
-    project_workload, project_workload_id,
+pub use grant_types::{
+    GrantBundle, GrantCan, GrantRules, GrantScope, GrantWriteError, is_project_id, project_workload,
+    project_workload_id,
 };
+pub use grant_writes::{GrantChange, GrantRemoval};
+pub use snapshot_codec::BoardSnapshotDecodeError;
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,22 +323,22 @@ struct BoardView {
     connector_sources: BTreeMap<PrincipalId, BTreeMap<ExternalChannel, ConnectorSourceBinding>>,
 }
 
-struct GrantEntry {
-    id: String,
-    pattern: ChannelPattern,
-    grantee: Grantee,
-    can: EntryPermissions,
+struct GrantEntry<'a> {
+    id: &'a str,
+    pattern: &'a ChannelPattern,
+    grantee: &'a Grantee,
+    can: EntryPermissions<'a>,
     match_subject_first: bool,
 }
 
-enum EntryPermissions {
-    Native(Permissions),
-    Bundle(GrantCan),
+enum EntryPermissions<'a> {
+    Native(&'a Permissions),
+    Bundle(&'a GrantCan),
 }
 
-impl GrantEntry {
+impl GrantEntry<'_> {
     fn permissions(&self) -> std::borrow::Cow<'_, Permissions> {
-        match &self.can {
+        match self.can {
             EntryPermissions::Native(can) => std::borrow::Cow::Borrowed(can),
             EntryPermissions::Bundle(can) => std::borrow::Cow::Owned(can.effective()),
         }
@@ -344,11 +351,21 @@ fn board_event(event: impl Into<BoardEventCase>) -> BoardEvent {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Board {
-    state: state_v1::BoardStateSnapshot,
+    state: OnceLock<state_v1::BoardStateSnapshot>,
     view: BoardView,
     valid: bool,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self {
+            state: OnceLock::new(),
+            view: BoardView::default(),
+            valid: true,
+        }
+    }
 }
 
 impl PartialEq for Board {
@@ -364,9 +381,9 @@ impl Board {
         if self.valid {
             return Ok(&self.view);
         }
-        match BoardView::try_from(&self.state) {
-            Ok(_) => Ok(&self.view),
-            Err(error) => Err(error),
+        match self.state.get() {
+            Some(state) => BoardView::try_from(state).map(|_| &self.view),
+            None => Err(BoardStateError::MissingField("state")),
         }
     }
 
@@ -433,11 +450,10 @@ impl Board {
     }
 
     pub fn apply(&mut self, event: &BoardEvent) -> Result<(), BoardStateError> {
-        let mut view = self.view()?.clone();
-        view.apply(event)?;
-        self.state = board_state_to_proto(&view);
-        self.view = view;
-        self.valid = true;
+        self.validate()?;
+        // Each event validates its inputs before it mutates the view.
+        self.view.apply(event)?;
+        self.state.take();
         Ok(())
     }
 
@@ -460,6 +476,10 @@ impl Board {
     pub fn access_summary(&self, caller: &AccessContext) -> BTreeMap<String, Permissions> {
         self.view.access_summary(caller)
     }
+
+    pub fn snapshot_state(&self) -> &state_v1::BoardStateSnapshot {
+        self.state.get_or_init(|| board_state_to_proto(&self.view))
+    }
 }
 
 impl Serialize for Board {
@@ -467,7 +487,7 @@ impl Serialize for Board {
     where
         S: serde::Serializer,
     {
-        self.state.serialize(serializer)
+        self.snapshot_state().serialize(serializer)
     }
 }
 
@@ -516,26 +536,26 @@ impl BoardView {
             .chain(self.grant_bundles.values().flat_map(|grant| grant.can.keys()))
     }
 
-    fn grant_entries(&self) -> impl Iterator<Item = GrantEntry> {
+    fn grant_entries(&self) -> impl Iterator<Item = GrantEntry<'_>> {
         let native = self.grants.values().map(|grant| GrantEntry {
-            id: grant.id.clone(),
-            pattern: grant.pattern.clone(),
-            grantee: grant.grantee.clone(),
-            can: EntryPermissions::Native(grant.permissions.clone()),
+            id: &grant.id,
+            pattern: &grant.pattern,
+            grantee: &grant.grantee,
+            can: EntryPermissions::Native(&grant.permissions),
             match_subject_first: false,
         });
         let bundles = self.grant_bundles.values().flat_map(|grant| {
             grant.can.iter().flat_map(move |(pattern, can)| {
                 grant.grantees.iter().map(move |grantee| GrantEntry {
-                    id: grant.id.clone(),
-                    pattern: pattern.clone(),
-                    grantee: grantee.clone(),
-                    can: EntryPermissions::Bundle(can.clone()),
+                    id: &grant.id,
+                    pattern,
+                    grantee,
+                    can: EntryPermissions::Bundle(can),
                     match_subject_first: grant.match_subject_first,
                 })
             })
         });
-        native.chain(bundles).collect::<Vec<_>>().into_iter()
+        native.chain(bundles)
     }
 
     fn decide(&self, action: &BoardAction) -> Result<BoardEvent, BoardError> {
@@ -768,7 +788,7 @@ impl BoardView {
         let decision = self.resolve(caller, channel);
         let mut others = BTreeMap::new();
         for grant in self.grant_entries() {
-            if Some(&grant.pattern) != decision.pattern.as_ref()
+            if Some(grant.pattern) != decision.pattern.as_ref()
                 && grant.grantee.proximity(caller).is_some()
                 && let Some(rank) = grant.pattern.specificity(channel)
             {
@@ -777,7 +797,7 @@ impl BoardView {
         }
         let deciding = || {
             self.grant_entries().filter(|grant| {
-                Some(&grant.pattern) == decision.pattern.as_ref() && decision.grant_ids.iter().any(|id| id == &grant.id)
+                Some(grant.pattern) == decision.pattern.as_ref() && decision.grant_ids.iter().any(|id| id == grant.id)
             })
         };
         let level = deciding().filter_map(|grant| grant.grantee.proximity(caller)).max();
@@ -785,7 +805,7 @@ impl BoardView {
             .any(|grant| grant.grantee.proximity(caller) == level && !grant.permissions().is_subset(&caller.role_cap));
         GrantExplanation {
             decision,
-            over: others.into_values().rev().collect(),
+            over: others.into_values().rev().cloned().collect(),
             level,
             role_limited,
         }
@@ -825,8 +845,8 @@ impl BoardView {
         include: impl Fn(&Grantee) -> bool,
     ) -> AccessDecision {
         let admitted = std::cell::LazyCell::new(|| self.admits_to_vercel_everyone(caller));
-        let applies = |grant: &GrantEntry| {
-            include(&grant.grantee)
+        let applies = |grant: &GrantEntry<'_>| {
+            include(grant.grantee)
                 && (!grant.match_subject_first
                     || (grant.grantee.proximity(caller).is_some()
                         && (!matches!(grant.grantee, Grantee::Everyone) || *admitted)))
@@ -834,7 +854,7 @@ impl BoardView {
         let Some((winning_pattern, rank)) = self
             .grant_entries()
             .filter(&applies)
-            .filter_map(|grant| specificity(&grant.pattern).map(|rank| (grant.pattern, rank)))
+            .filter_map(|grant| specificity(grant.pattern).map(|rank| (grant.pattern, rank)))
             .max_by_key(|(_, rank)| *rank)
         else {
             return AccessDecision::default();
@@ -846,7 +866,7 @@ impl BoardView {
         let mut closest = None;
         for grant in self
             .grant_entries()
-            .filter(|grant| applies(grant) && specificity(&grant.pattern) == Some(rank))
+            .filter(|grant| applies(grant) && specificity(grant.pattern) == Some(rank))
         {
             let Some(proximity) = grant.grantee.proximity(caller) else {
                 continue;
@@ -859,7 +879,7 @@ impl BoardView {
                 decision.grant_ids.clear();
                 decision.permissions.clear();
             }
-            if !decision.grant_ids.iter().any(|id| id == &grant.id) {
+            if !decision.grant_ids.iter().any(|id| id == grant.id) {
                 decision.grant_ids.push(grant.id.to_owned());
             }
             decision.permissions.extend(grant.permissions().iter().copied());
@@ -873,12 +893,18 @@ impl BoardView {
 }
 
 impl trogon_decider::StateSnapshot for Board {
-    type Payload = state_v1::BoardStateSnapshot;
+    type Payload = Self;
 }
 
 impl AsRef<state_v1::BoardStateSnapshot> for Board {
     fn as_ref(&self) -> &state_v1::BoardStateSnapshot {
-        &self.state
+        self.snapshot_state()
+    }
+}
+
+impl AsRef<Self> for Board {
+    fn as_ref(&self) -> &Self {
+        self
     }
 }
 
@@ -886,7 +912,7 @@ impl From<state_v1::BoardStateSnapshot> for Board {
     fn from(state: state_v1::BoardStateSnapshot) -> Self {
         let view = BoardView::try_from(&state);
         Self {
-            state,
+            state: OnceLock::from(state),
             valid: view.is_ok(),
             view: view.unwrap_or_default(),
         }
@@ -896,7 +922,7 @@ impl From<state_v1::BoardStateSnapshot> for Board {
 impl From<BoardView> for Board {
     fn from(view: BoardView) -> Self {
         Self {
-            state: board_state_to_proto(&view),
+            state: OnceLock::new(),
             view,
             valid: true,
         }

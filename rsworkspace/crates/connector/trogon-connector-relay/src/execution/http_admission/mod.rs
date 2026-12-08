@@ -1,0 +1,301 @@
+//! Trusted HTTP admission for Connector relay invocations.
+//!
+//! The boundary authenticates the supervisor's RFC 9421 proof with the
+//! service-attested Ed25519 confirmation key, binds the exact method, target
+//! URI, connection context and content, and atomically consumes the
+//! invocation nonce in the relay's Decider journal. Only a claimed invocation
+//! can be handed to the broker-exclusive executor.
+
+mod attested_key;
+mod context;
+mod error;
+mod signature;
+
+use std::{fmt, sync::Arc};
+
+use trogon_aauth_verify::{SystemTimeSource, TimeSource};
+use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
+use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, Digest, InvocationId, ProxyBindingRef};
+use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionPurpose, ConnectorCredentialUse};
+
+pub(crate) use super::journaled_http::ReplayStatus;
+pub use attested_key::{AttestedConfirmationKey, AttestedKeyError};
+pub use context::ContextDecoderError;
+pub use error::{HttpAdmissionFailure, HttpAdmissionSetupError, HttpProofError};
+
+use super::journaled_http::AdmittedHttpBinding;
+use super::{AcceptanceAcknowledgement, AdmissionError, AdmittedInvocation};
+use crate::journal::{ClaimInvocation, RelayInvocationKey, RelayJournal};
+
+/// Transport-neutral view of one inbound relay request.
+///
+/// `headers` must contain the received end-to-end fields, including the
+/// relay proof fields. Host, framing and hop-by-hop fields belong to the
+/// transport adapter and are not part of this boundary.
+#[derive(Clone, Copy)]
+pub struct HttpAdmissionRequest<'a> {
+    method: &'a str,
+    target_uri: &'a str,
+    headers: &'a [(String, String)],
+    body: &'a [u8],
+}
+
+impl fmt::Debug for HttpAdmissionRequest<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HttpAdmissionRequest")
+            .field("header_count", &self.headers.len())
+            .field("body_bytes", &self.body.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> HttpAdmissionRequest<'a> {
+    #[must_use]
+    pub const fn new(method: &'a str, target_uri: &'a str, headers: &'a [(String, String)], body: &'a [u8]) -> Self {
+        Self {
+            method,
+            target_uri,
+            headers,
+            body,
+        }
+    }
+
+    #[must_use]
+    pub const fn method(&self) -> &'a str {
+        self.method
+    }
+
+    #[must_use]
+    pub const fn target_uri(&self) -> &'a str {
+        self.target_uri
+    }
+
+    #[must_use]
+    pub const fn headers(&self) -> &'a [(String, String)] {
+        self.headers
+    }
+
+    #[must_use]
+    pub const fn body(&self) -> &'a [u8] {
+        self.body
+    }
+}
+
+/// A request whose proof, context and content binding have all verified.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VerifiedHttpInvocation {
+    invocation_id: InvocationId,
+    binding_ref: ProxyBindingRef,
+}
+
+impl VerifiedHttpInvocation {
+    pub(crate) const fn new(invocation_id: InvocationId, binding_ref: ProxyBindingRef) -> Self {
+        Self {
+            invocation_id,
+            binding_ref,
+        }
+    }
+
+    #[must_use]
+    pub const fn invocation_id(&self) -> &InvocationId {
+        &self.invocation_id
+    }
+
+    #[must_use]
+    pub const fn binding_ref(&self) -> &ProxyBindingRef {
+        &self.binding_ref
+    }
+}
+
+/// A verified HTTP request whose nonce was consumed in the relay journal.
+///
+/// The value is single-use: handing it to
+/// [`super::journaled_http::JournaledHttpExecutor::execute_claimed`] consumes
+/// it. A second admission of the same invocation is refused by the journal's
+/// create-only claim.
+#[derive(Debug)]
+pub struct AdmittedHttpRequest<'request> {
+    key: RelayInvocationKey,
+    invocation_id: InvocationId,
+    binding_ref: ProxyBindingRef,
+    binding: AdmittedHttpBinding,
+    owner_fence: u64,
+    request: HttpAdmissionRequest<'request>,
+}
+
+impl<'request> AdmittedHttpRequest<'request> {
+    #[must_use]
+    pub const fn invocation_id(&self) -> &InvocationId {
+        &self.invocation_id
+    }
+
+    #[must_use]
+    pub const fn binding_ref(&self) -> &ProxyBindingRef {
+        &self.binding_ref
+    }
+
+    #[must_use]
+    pub const fn owner_fence(&self) -> u64 {
+        self.owner_fence
+    }
+
+    pub(crate) const fn key(&self) -> &RelayInvocationKey {
+        &self.key
+    }
+
+    pub(crate) const fn binding(&self) -> &AdmittedHttpBinding {
+        &self.binding
+    }
+
+    pub(crate) fn into_request(self) -> HttpAdmissionRequest<'request> {
+        self.request
+    }
+
+    /// Joins the claimed invocation to the live grant and durable audit
+    /// evidence required by broker-exclusive execution.
+    pub fn admit_invocation(
+        &self,
+        granted_use: GrantedUse,
+        credential_use: ConnectorCredentialUse,
+        correlation_id: AuditCorrelationId,
+        purpose: AcquisitionPurpose,
+        acceptance: AcceptanceAcknowledgement,
+    ) -> Result<AdmittedInvocation, AdmissionError> {
+        let invocation = AdmittedInvocation::from_acknowledged(
+            granted_use,
+            credential_use,
+            self.invocation_id.clone(),
+            correlation_id,
+            purpose,
+            acceptance,
+        )?;
+        self.binding.authorize(&invocation)?;
+        Ok(invocation)
+    }
+}
+
+/// Verifies signed HTTP requests and consumes their invocation nonces.
+pub struct HttpAdmission<J> {
+    journal: J,
+    tenant: String,
+    binding: AdmittedHttpBinding,
+    attested_key: AttestedConfirmationKey,
+    grant_expires_at: i64,
+    clock: Arc<dyn TimeSource>,
+    context: context::ContextDecoder,
+}
+
+impl<J> HttpAdmission<J> {
+    /// Builds the boundary from service-owned state.
+    ///
+    /// `attested_key` must come from the live grant's attested confirmation
+    /// key, not from request input. `grant_thumbprint` and
+    /// `grant_expires_at` are the corresponding live grant terms.
+    pub fn new(
+        journal: J,
+        tenant: impl Into<String>,
+        binding: AdmittedHttpBinding,
+        attested_key: AttestedConfirmationKey,
+        grant_thumbprint: &Digest,
+        grant_expires_at: i64,
+    ) -> Result<Self, HttpAdmissionSetupError> {
+        let tenant = tenant.into();
+        if tenant.is_empty() {
+            return Err(HttpAdmissionSetupError::MissingTenant);
+        }
+        if grant_expires_at <= 0 {
+            return Err(HttpAdmissionSetupError::InvalidGrantExpiry);
+        }
+        attested_key.require_grant_thumbprint(grant_thumbprint)?;
+        Ok(Self {
+            journal,
+            tenant,
+            binding,
+            attested_key,
+            grant_expires_at,
+            clock: Arc::new(SystemTimeSource),
+            context: context::ContextDecoder::new()?,
+        })
+    }
+
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn TimeSource>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    #[must_use]
+    pub const fn journal(&self) -> &J {
+        &self.journal
+    }
+
+    #[must_use]
+    pub const fn binding(&self) -> &AdmittedHttpBinding {
+        &self.binding
+    }
+
+    #[must_use]
+    pub fn tenant(&self) -> &str {
+        &self.tenant
+    }
+
+    /// Verifies the proof without consuming the invocation nonce.
+    pub fn verify(&self, request: &HttpAdmissionRequest<'_>) -> Result<VerifiedHttpInvocation, HttpProofError> {
+        signature::verify_request(
+            request,
+            &self.attested_key,
+            &self.binding,
+            self.grant_expires_at,
+            self.clock.now(),
+            &self.context,
+        )
+    }
+
+    /// Verifies the request and atomically consumes `(grant, invocation)`.
+    ///
+    /// A duplicate returns [`HttpAdmissionFailure::Replay`]; a request whose
+    /// proof fails is refused before the journal is touched.
+    pub async fn admit<'request>(
+        &self,
+        request: &HttpAdmissionRequest<'request>,
+        owner_fence: u64,
+    ) -> Result<AdmittedHttpRequest<'request>, HttpAdmissionFailure<J::Error>>
+    where
+        J: RelayJournal,
+    {
+        if owner_fence == 0 {
+            return Err(HttpAdmissionFailure::InvalidOwnerFence);
+        }
+        let verified = self.verify(request)?;
+        let key = self
+            .binding
+            .journal_key(&self.tenant, &verified.invocation_id)
+            .map_err(|_| HttpAdmissionFailure::InvalidInvocation)?;
+        let claim = ClaimInvocation::new(key.clone(), self.binding.binding_id().value.as_str(), owner_fence)
+            .with_max_acknowledged_expiry(self.grant_expires_at);
+        match self.journal.claim(claim).await {
+            Ok(()) => Ok(AdmittedHttpRequest {
+                key,
+                invocation_id: verified.invocation_id,
+                binding_ref: verified.binding_ref,
+                binding: self.binding.clone(),
+                owner_fence,
+                request: *request,
+            }),
+            Err(claim_error) => {
+                let replay = match self.journal.load(&key).await {
+                    Ok(state) => ReplayStatus::from_phase(state.phase()),
+                    Err(_) => None,
+                };
+                match replay {
+                    Some(status) => Err(HttpAdmissionFailure::Replay(status)),
+                    None => Err(HttpAdmissionFailure::Journal(claim_error)),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

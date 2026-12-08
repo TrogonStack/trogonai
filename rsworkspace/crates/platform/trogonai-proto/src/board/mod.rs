@@ -1,3 +1,4 @@
+pub mod artifacts;
 mod codec;
 pub mod relationships;
 pub mod schedules;

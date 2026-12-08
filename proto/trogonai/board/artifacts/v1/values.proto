@@ -1,0 +1,55 @@
+edition = "2024";
+
+package trogonai.board.artifacts.v1;
+
+// ArtifactKind identifies the presentation and validation rules for an artifact.
+enum ArtifactKind {
+  option features.enum_type = CLOSED;
+
+  ARTIFACT_KIND_GENERIC = 0;
+  ARTIFACT_KIND_LINK = 1;
+  ARTIFACT_KIND_PLAN = 2;
+  ARTIFACT_KIND_EMBEDDED_HTML = 3;
+}
+
+// NewArtifact is the caller-supplied content of an artifact.
+message NewArtifact {
+  ArtifactKind kind = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string body = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ArtifactMedia is one stored attachment associated with an artifact revision.
+message ArtifactMedia {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string name = 2 [features.field_presence = LEGACY_REQUIRED];
+  string content_type = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint32 size = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 uploaded_revision = 5 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Upload is an inline artifact attachment carried by an event.
+message Upload {
+  string name = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes content = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ArtifactReceipt records the idempotency key and request fingerprint.
+message ArtifactReceipt {
+  string key = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes fingerprint = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// Artifact is one immutable artifact revision.
+message Artifact {
+  repeated ArtifactMedia media = 1;
+  string id = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint64 number = 3 [features.field_presence = LEGACY_REQUIRED];
+  string issue_id = 4 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 5 [features.field_presence = LEGACY_REQUIRED];
+  string creator = 6 [features.field_presence = LEGACY_REQUIRED];
+  string updated_by = 7 [features.field_presence = LEGACY_REQUIRED];
+  uint64 created_at_ms = 8 [features.field_presence = LEGACY_REQUIRED];
+  uint64 updated_at_ms = 9 [features.field_presence = LEGACY_REQUIRED];
+  NewArtifact content = 10 [features.field_presence = LEGACY_REQUIRED];
+}

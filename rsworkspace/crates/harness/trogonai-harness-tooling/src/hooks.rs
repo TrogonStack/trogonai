@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use trogonai_harness_contracts::{
     AttentionRequiredHandler, AttentionRequiredInput, DuplicateHandlerName, HandlerError, HandlerName, Hook, HookKind,
-    Invocation, MAX_HOOK_ARGUMENTS_JSON_BYTES, MAX_HOOK_CONTEXT_BYTES, MAX_HOOK_REASON_BYTES, MutationDispatchError,
-    PostTurnEndHandler, PostTurnEndInput, PreToolUseAction, PreToolUseHandler, PreToolUseInput, ScopeKind,
+    Invocation, MAX_HOOK_ARGUMENTS_JSON_BYTES, MAX_HOOK_CONTEXT_BYTES, MAX_HOOK_INSTRUCTIONS_BYTES,
+    MAX_HOOK_REASON_BYTES, MutationDispatchError, PostTurnEndHandler, PostTurnEndInput, PreToolUseAction,
+    PreToolUseHandler, PreToolUseInput, PrepareRequestAction, PrepareRequestHandler, PrepareRequestInput, ScopeKind,
     SessionEndHandler, SessionEndInput, SessionStartHandler, SessionStartInput, StopAction, StopHandler, StopInput,
     TurnStartHandler, TurnStartInput,
 };
@@ -30,6 +31,7 @@ pub struct HookRuntime {
     turn_start: Vec<Arc<dyn TurnStartHandler>>,
     session_start: Vec<Arc<dyn SessionStartHandler>>,
     session_end: Vec<Arc<dyn SessionEndHandler>>,
+    prepare_request: Vec<Arc<dyn PrepareRequestHandler>>,
 }
 
 impl HookRuntime {
@@ -45,6 +47,7 @@ impl HookRuntime {
             turn_start: Vec::new(),
             session_start: Vec::new(),
             session_end: Vec::new(),
+            prepare_request: Vec::new(),
         }
     }
 
@@ -122,6 +125,19 @@ impl HookRuntime {
     /// under that name.
     pub fn register_session_end(&mut self, handler: Arc<dyn SessionEndHandler>) -> Result<(), DuplicateHandlerName> {
         register(&mut self.session_end, handler)
+    }
+
+    /// Registers a handler that may rewrite a turn's instructions before it asks a model.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DuplicateHandlerName`] when the hook already has a handler
+    /// under that name.
+    pub fn register_prepare_request(
+        &mut self,
+        handler: Arc<dyn PrepareRequestHandler>,
+    ) -> Result<(), DuplicateHandlerName> {
+        register(&mut self.prepare_request, handler)
     }
 
     /// Closes the runtime and returns the view handlers are dispatched through.
@@ -202,6 +218,85 @@ impl HookRuntimeView {
     #[must_use]
     pub fn has_session_end(&self) -> bool {
         !self.handlers.session_end.is_empty()
+    }
+
+    /// Whether any handler may rewrite a turn's instructions.
+    #[must_use]
+    pub fn has_prepare_request(&self) -> bool {
+        !self.handlers.prepare_request.is_empty()
+    }
+
+    /// Runs the `PrepareRequest` chain and reports what the turn is sent instead, if anything.
+    ///
+    /// Each handler is shown what the handlers before it replaced. A handler that fails, is
+    /// cancelled, or returns a piece over [`MAX_HOOK_INSTRUCTIONS_BYTES`] is recorded and skipped:
+    /// the turn keeps the instructions it already had, so a broken hook never leaves it with none.
+    /// Only a piece whose final text differs from the one the chain started with counts as
+    /// replaced: a handler that returns the same prompt every turn, or a later one that restores
+    /// what an earlier one changed, costs the turn no copy of its configuration.
+    pub async fn run_prepare_request(&self, mut input: PrepareRequestInput) -> PrepareRequestAction {
+        let mut shipped: Option<(String, String)> = None;
+        for handler in &self.handlers.prepare_request {
+            let trace = HandlerTrace::start(
+                &self.handlers.tracer,
+                HookKind::PrepareRequest,
+                handler.name(),
+                &input.invocation,
+                None,
+            );
+            let action = match handler.run(input.clone()).await {
+                Ok(action) => action,
+                Err(error) => {
+                    trace.fail(handler_error_name(&error));
+                    continue;
+                }
+            };
+            let PrepareRequestAction::Replace {
+                system_prompt,
+                turn_guidance,
+            } = action
+            else {
+                trace.finish("unchanged");
+                continue;
+            };
+            if [&system_prompt, &turn_guidance]
+                .into_iter()
+                .flatten()
+                .any(|piece| piece.len() > MAX_HOOK_INSTRUCTIONS_BYTES)
+            {
+                trace.finish("replace_too_large");
+                continue;
+            }
+            let changes = |current: &String, replacement: &Option<String>| {
+                replacement.as_ref().is_some_and(|replacement| replacement != current)
+            };
+            if shipped.is_none()
+                && (changes(&input.system_prompt, &system_prompt) || changes(&input.turn_guidance, &turn_guidance))
+            {
+                shipped = Some((input.system_prompt.clone(), input.turn_guidance.clone()));
+            }
+            if let Some(system_prompt) = system_prompt {
+                input.system_prompt = system_prompt;
+            }
+            if let Some(turn_guidance) = turn_guidance {
+                input.turn_guidance = turn_guidance;
+            }
+            trace.finish("replace");
+        }
+
+        let Some((shipped_prompt, shipped_guidance)) = shipped else {
+            return PrepareRequestAction::Unchanged;
+        };
+        let prompt_replaced = input.system_prompt != shipped_prompt;
+        let guidance_replaced = input.turn_guidance != shipped_guidance;
+        if prompt_replaced || guidance_replaced {
+            PrepareRequestAction::Replace {
+                system_prompt: prompt_replaced.then_some(input.system_prompt),
+                turn_guidance: guidance_replaced.then_some(input.turn_guidance),
+            }
+        } else {
+            PrepareRequestAction::Unchanged
+        }
     }
 
     /// Runs the `PreToolUse` chain and reports what the call became.
