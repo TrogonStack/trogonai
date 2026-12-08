@@ -94,6 +94,8 @@ class Step:
 
     def done(self, level: str) -> tuple:
         """What the step did, each call kept beside its own outcome."""
+        if self.marker == PROVIDER:
+            return self.marker + tuple(f"{c.signature(level)}={c.outcome}" for c in self.calls)
         if self.marker is not None:
             return self.marker
         return tuple(f"{c.signature(level)}={c.outcome}" for c in self.calls)
@@ -236,7 +238,8 @@ def read_session(path: Path) -> Session:
         if batch is not None and (batch.calls or batch.provider):
             if batch.provider:
                 # A replay cannot ask the provider to run its own tool, so the whole reply is the model's.
-                steps.append(Step(ts=batch.ts, marker=PROVIDER))
+                # Its local calls stay on the step: the next step's state still shows what they did.
+                steps.append(Step(ts=batch.ts, calls=batch.calls, marker=PROVIDER))
             else:
                 steps.append(batch)
         batch = None

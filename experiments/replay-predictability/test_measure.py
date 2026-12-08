@@ -145,6 +145,21 @@ class FormatTests(LogsCase):
         turn, = measure.read_session(path).turns
         self.assertEqual([s.marker for s in turn.steps], [measure.PROVIDER, measure.END])
 
+    def test_local_calls_beside_a_provider_call_stay_in_the_next_state(self):
+        logs = self.logs()
+        provider_call = {"tool_call": {"call_id": "p", "tool_name": "web_search", "arguments_json": "{}",
+                                       "provenance": "provider_executed"}}
+
+        def turn(code):
+            return [user(), provider_call, call("a", "shell", {"cmd": "make test"}), result("a", "shell", code=code),
+                    call("b", "read", {"path": "out.log"}), result("b", "read"), assistant("ok"), done()]
+
+        path = logs.write("s", turn(0) + turn(1), 1)
+        states = [[state for _, state, _, _ in measure.contexts(t, "exact", 1)][1]
+                  for t in measure.read_session(path).turns]
+        self.assertNotEqual(states[0], states[1])
+        self.assertIn("shell", " ".join(states[1][0]))
+
     def test_a_file_named_twice_is_read_once(self):
         logs = self.logs()
         path = logs.write("s", routine_turn() + routine_turn(), 1)

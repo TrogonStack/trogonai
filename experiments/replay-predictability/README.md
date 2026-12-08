@@ -57,7 +57,8 @@ replay is not worth building for that workload.
 - Only tool-call steps are ever replayed, as ADR#0104 requires. A reply
   that ends the turn, replies in text, or asks the provider to run a tool is
   counted as a model call and never replayed. So is the first step after a
-  person steers.
+  person steers. Local calls in a reply that also asked the provider to run a
+  tool still count toward the next step's state, with their outcomes.
 - A turn that ended on a tool result (an MCP input request, for one) has no
   final reply, so no model call is counted for its end.
 - Turns replaced by a compaction summary are not counted.
