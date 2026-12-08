@@ -210,3 +210,31 @@ async fn tenant_history_replays_for_missing_corrupt_and_ahead_snapshots() -> Res
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn tenant_reads_and_commands_replay_a_snapshot_with_an_invalid_definition() -> Result<()> {
+    let broker = Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let admin = admin();
+    store
+        .change_tenant_issue_definition(&admin, "problem", 0, Some(definition("Bug")))
+        .await?;
+    let head = store.stream.get_info().await?.state.last_sequence;
+    let bucket = broker.jetstream().await.get_key_value("board-snapshots").await?;
+    let malformed = TenantDefinitionsState(state_v1::TenantDefinitionsStateSnapshot {
+        entries: vec![state_v1::DefinitionEntry {
+            id: "broken".into(),
+            definition: v1::Definition::default().into(),
+        }],
+        ..Default::default()
+    });
+    put_snapshot(&bucket, head, &malformed).await?;
+    assert_eq!(store.tenant_definitions_at(head).await?.entries["problem"].name, "Bug");
+    put_snapshot(&bucket, head, &malformed).await?;
+    let change = store
+        .change_tenant_issue_definition(&admin, "problem", 1, Some(definition("Incident")))
+        .await?;
+    assert_eq!(change.revision, 2);
+    assert_eq!(store.tenant_definitions().await?.entries["problem"].name, "Incident");
+    Ok(())
+}
