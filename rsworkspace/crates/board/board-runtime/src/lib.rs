@@ -214,7 +214,7 @@ pub struct Store {
     attachment_uploads: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pull_watchers: std::sync::Arc<tokio::sync::OnceCell<pull_watchers::PullWatchers>>,
     slack_copies: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
-    slack_inbound: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
+    slack_inbound: std::sync::Arc<tokio::sync::OnceCell<Option<kv::Store>>>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
