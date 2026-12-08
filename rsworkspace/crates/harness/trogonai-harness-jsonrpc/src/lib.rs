@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! JSON-RPC 2.0 over a child process's pipes.
 //!
 //! More than one protocol the runtime speaks is JSON-RPC to a program it

@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Image attachments a turn carries, and the placeholders that stand for them
 //! in text.
 //!

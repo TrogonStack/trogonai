@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! The model-facing text of the tools served both by the native host and by a
 //! component, written once.
 //!

@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Domain value objects shared by every runtime crate.
 //!
 //! This crate is the root of the dependency graph: it holds types only, has no

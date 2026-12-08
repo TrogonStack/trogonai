@@ -1,5 +1,6 @@
 //! External-consumer tests for the public callback HTTP boundary.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(

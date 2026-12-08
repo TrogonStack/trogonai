@@ -33,5 +33,3 @@ pub(crate) const MISE_TASK_DIRS: [&str; 5] = [
 ];
 
 pub(crate) const NEGATIONS: [&str; 7] = ["never", "not", "don't", "dont", "avoid", "no", "without"];
-
-pub(crate) const WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";

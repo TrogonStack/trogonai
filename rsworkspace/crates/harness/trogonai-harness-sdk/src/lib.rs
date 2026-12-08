@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Local Rust session facade over the production trogonai session runtime.
 
 #![cfg_attr(

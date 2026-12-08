@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! The `otlp-exporter` component: the agent's records, shipped as OTLP/HTTP.
 //!
 //! The harness records what it did and never exports it; an application that

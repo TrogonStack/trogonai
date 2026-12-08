@@ -8,7 +8,7 @@
 //! read.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sha2::{Digest, Sha256};
 use trogonai_harness_host::{
@@ -684,7 +684,7 @@ struct CollectedPaths {
 
 impl CollectedPaths {
     fn into_paths(self) -> Vec<String> {
-        self.paths.into_inner().expect("nothing panics while holding this")
+        self.paths.into_inner().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -692,7 +692,7 @@ impl SnapshotDiscarder for CollectedPaths {
     fn discard(&self, path: &str) {
         self.paths
             .lock()
-            .expect("nothing panics while holding this")
+            .unwrap_or_else(PoisonError::into_inner)
             .push(path.to_owned());
     }
 }

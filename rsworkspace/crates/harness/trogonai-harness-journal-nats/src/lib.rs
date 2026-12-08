@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Portable session journals kept in NATS JetStream.
 //!
 //! [`JetStreamJournalStore`] implements the host's [`JournalStore`] on one

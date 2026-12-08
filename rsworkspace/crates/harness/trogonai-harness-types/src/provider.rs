@@ -19,6 +19,10 @@ pub struct ConfiguredProviderIdentity {
 }
 
 impl ConfiguredProviderIdentity {
+    #[expect(
+        clippy::expect_used,
+        reason = "the bytes up to len were copied from a validated &str, so they are utf-8"
+    )]
     fn label(&self) -> &str {
         std::str::from_utf8(&self.bytes[..usize::from(self.len)]).expect("validated id is utf-8")
     }
@@ -158,7 +162,8 @@ impl ProviderId {
         bytes[..value.len()].copy_from_slice(value.as_bytes());
         Some(Self::Configured(ConfiguredProviderIdentity {
             bytes,
-            len: value.len().try_into().expect("validate_configured_id bounds len"),
+            // validate_configured_id bounds the length to the inline storage.
+            len: value.len().try_into().ok()?,
             binding: None,
         }))
     }
@@ -287,6 +292,10 @@ pub struct NameKey {
 impl NameKey {
     /// Copies the name half of `provider`.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "a provider label is at most MAX_CONFIGURED_PROVIDER_ID_BYTES (64) bytes, so its length fits u8"
+    )]
     pub fn from_provider(provider: ProviderId) -> Self {
         let name = provider.label();
         let mut bytes = [0; MAX_CONFIGURED_PROVIDER_ID_BYTES];
@@ -302,6 +311,10 @@ impl NameKey {
 
     /// Borrows the stored name.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "the bytes up to len were copied from a provider label &str, so they are utf-8"
+    )]
     pub fn label(&self) -> &str {
         std::str::from_utf8(&self.bytes[..usize::from(self.len)]).expect("name key is utf-8")
     }

@@ -100,6 +100,7 @@ impl Budget {
     }
 }
 
+#[expect(clippy::expect_used, reason = "READ_NAME is a valid tool name")]
 fn tool_name() -> ToolName {
     ToolName::new(constants::READ_NAME).expect("static name")
 }

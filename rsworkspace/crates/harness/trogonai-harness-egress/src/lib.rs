@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Host-owned HTTPS proxy for an isolated command's only egress route.
 //! The guest receives a public CA certificate and secret placeholders only.
 //! Upstream TLS trusts the bundled public roots, plus any extra roots the host

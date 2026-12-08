@@ -3629,9 +3629,9 @@ fn application_runtime_forwarders_preserve_arguments_and_state() {
         snapshot_path: Some("/tmp/snapshot.png".to_owned()),
         snapshot_sha256: Some("digest".to_owned()),
     });
-    assert_eq!(app.peek_next_image_id(), 1);
-    assert_eq!(app.next_image_id(), 1);
-    assert_eq!(app.peek_next_image_id(), 2);
+    assert_eq!(app.peek_next_image_id(), Some(1));
+    assert_eq!(app.next_image_id(), Some(1));
+    assert_eq!(app.peek_next_image_id(), Some(2));
     app.clear_pending_images();
     assert!(app.pending_images.is_empty());
     assert_eq!(
