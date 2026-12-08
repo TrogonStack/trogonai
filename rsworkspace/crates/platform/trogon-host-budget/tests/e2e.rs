@@ -545,3 +545,48 @@ fn the_shim_leases_builds_and_steps_aside_otherwise() {
 
     assert_eq!(d.log().len(), 1, "only the managed run took a lease");
 }
+
+#[test]
+fn startup_refuses_a_second_daemon_and_a_path_that_is_not_a_socket() {
+    let d = Daemon::start(&[]);
+    let serve = |sock: &Path| {
+        Command::new(bin())
+            .arg("--socket")
+            .arg(sock)
+            .arg("serve")
+            .args(isolation_override())
+            .output()
+            .unwrap()
+    };
+    let second = serve(&d.sock());
+    assert!(!second.status.success());
+    assert!(
+        String::from_utf8_lossy(&second.stderr).contains("another daemon holds"),
+        "{second:?}"
+    );
+    assert!(
+        std::os::unix::net::UnixStream::connect(d.sock()).is_ok(),
+        "the first daemon keeps its socket"
+    );
+
+    let file = d.dir.path().join("notes");
+    std::fs::write(&file, "keep me").unwrap();
+    let out = serve(&file);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("is not a socket"),
+        "{out:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep me");
+}
+
+#[test]
+fn gc_refuses_a_negative_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let out = Command::new(bin())
+        .args(["gc", "--ignore-leases", "--apply", "--max-total-gb=-1", "--root"])
+        .arg(root.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not negative"), "{out:?}");
+}

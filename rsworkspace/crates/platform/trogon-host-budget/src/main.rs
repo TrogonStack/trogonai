@@ -100,10 +100,10 @@ enum Cmd {
     Gc {
         #[arg(long, required = true)]
         root: Vec<PathBuf>,
-        #[arg(long)]
+        #[arg(long, value_parser = gb_limit)]
         max_total_gb: Option<f64>,
         /// Free space to reach on the filesystem of the first --root.
-        #[arg(long)]
+        #[arg(long, value_parser = gb_limit)]
         min_free_gb: Option<f64>,
         #[arg(long, default_value_t = 4)]
         depth: usize,
@@ -116,8 +116,17 @@ enum Cmd {
     },
 }
 
+/// One path per user, the same whatever a process's `TMPDIR` or session.
 fn default_socket() -> PathBuf {
-    std::env::temp_dir().join(format!("host-budget-{}.sock", unsafe { libc::getuid() }))
+    PathBuf::from(format!("/tmp/host-budget-{}.sock", rustix::process::getuid().as_raw()))
+}
+
+/// A GC limit: a negative one would become 0 and delete every target dir.
+fn gb_limit(s: &str) -> Result<f64, String> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .ok_or_else(|| format!("{s:?} is not a finite, not negative number of GB"))
 }
 
 fn gb(v: f64) -> u64 {

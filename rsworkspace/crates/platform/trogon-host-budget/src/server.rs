@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::Write as _;
+use std::os::unix::fs::FileTypeExt as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -257,6 +258,22 @@ impl Drop for Lease {
     }
 }
 
+/// An exclusive lock on `<socket>.lock`, released when the file closes.
+fn lock_beside(socket: &std::path::Path) -> anyhow::Result<std::fs::File> {
+    let mut path = socket.as_os_str().to_owned();
+    path.push(".lock");
+    let path = PathBuf::from(path);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("open {}", path.display()))?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+        .with_context(|| format!("another daemon holds {}", path.display()))?;
+    Ok(file)
+}
+
 pub async fn serve(cfg: Config) -> anyhow::Result<()> {
     // A bad lane set fails before the socket exists, so it leaves nothing behind.
     let ledger = Ledger::new(cfg.lanes, cfg.mem_mb, cfg.reserve_mb).map_err(anyhow::Error::msg)?;
@@ -265,10 +282,15 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
         .iter()
         .map(|l| (l.kind == LaneKind::Pool).then(|| Pool::new(l.size)).transpose())
         .collect::<anyhow::Result<Vec<_>>>()?;
-    if cfg.socket.exists() {
-        if UnixStream::connect(&cfg.socket).await.is_ok() {
-            anyhow::bail!("a daemon is already listening on {}", cfg.socket.display());
-        }
+    // Held for the daemon's life, so a socket found here is a dead daemon's: two daemons
+    // cannot both clear it and bind, leaving clients split across two ledgers.
+    let _lock = lock_beside(&cfg.socket)?;
+    if let Ok(meta) = std::fs::symlink_metadata(&cfg.socket) {
+        anyhow::ensure!(
+            meta.file_type().is_socket(),
+            "{} exists and is not a socket",
+            cfg.socket.display()
+        );
         std::fs::remove_file(&cfg.socket)?;
     }
     let listener = UnixListener::bind(&cfg.socket).with_context(|| format!("bind {}", cfg.socket.display()))?;

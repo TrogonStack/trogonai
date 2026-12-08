@@ -233,8 +233,11 @@ def mixed(args, arm, sock, builds, quick_srcs, small):
         start = time.monotonic()
         futures = [pool.submit(timed, *b, start) for b in builds]
         agents = [pool.submit(agent, k, src) for k, src in enumerate(quick_srcs)]
-        done = [f.result()[1] for f in futures]
-        finished.set()
+        try:
+            done = [f.result()[1] for f in futures]
+        finally:
+            # A failed cold build must stop the agents too, or the executor waits on them forever.
+            finished.set()
         for a in agents:
             a.result()
     return done

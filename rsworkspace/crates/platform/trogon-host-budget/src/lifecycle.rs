@@ -130,8 +130,12 @@ async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> 
         tokio::time::sleep(Duration::from_millis(5)).await;
     };
     lease.in_cgroup(cgroup.clone());
+    // A failed write leaves the family running, so the root's group is killed instead:
+    // otherwise a long command would hold its lease with no client and no deadline.
     let kill_all = || {
-        let _ = std::fs::write(cgroup.join("cgroup.kill"), "1");
+        if std::fs::write(cgroup.join("cgroup.kill"), "1").is_err() && !cgroup_gone(&cgroup) {
+            crate::host::kill_group(pid, libc::SIGKILL);
+        }
     };
 
     let mut connected = true;

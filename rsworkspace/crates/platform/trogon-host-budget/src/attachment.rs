@@ -101,10 +101,18 @@ pub fn exec(endpoint: &Path) -> anyhow::Result<()> {
     match &spec.jobserver {
         // Cargo prefers an inherited jobserver over -j, and hands it to rustc and build
         // scripts. Plain MAKEFLAGS stays as the caller set it: make < 4.4 rejects `fifo:`.
-        Some(flags) => command.env("CARGO_MAKEFLAGS", flags).env_remove("CARGO_BUILD_JOBS"),
+        // Ninja (1.13+) reads the jobserver only from MAKEFLAGS, so a direct Ninja run gets it there.
+        Some(flags) => {
+            if std::path::Path::new(program).file_name().is_some_and(|n| n == "ninja") {
+                command.env("MAKEFLAGS", flags);
+            }
+            command.env("CARGO_MAKEFLAGS", flags).env_remove("CARGO_BUILD_JOBS")
+        }
+        // The lease's job count, not a jobserver the caller inherited.
         None => command
             .env("CARGO_BUILD_JOBS", spec.cpu.to_string())
-            .env("MAKEFLAGS", format!("-j{}", spec.cpu)),
+            .env("MAKEFLAGS", format!("-j{}", spec.cpu))
+            .env_remove("CARGO_MAKEFLAGS"),
     };
     command
         .stdin(Stdio::from(stdin))
