@@ -49,7 +49,7 @@ impl Store {
             );
         }
         let actor = caller.actor();
-        let digest: [u8; 32] = Sha256::digest(serde_json::to_vec(&outputs)?).into();
+        let digest = outputs_digest(&outputs)?;
         let subject = format!("trogonai.board.v1.events.{board}.task_outputs.{task_id}-{epoch}");
         for _ in 0..10 {
             let head = self.stream.get_info().await?.state.last_sequence;
@@ -174,3 +174,11 @@ impl Store {
         Err(IssueError::RevisionConflict.into())
     }
 }
+
+/// Digest of a task's completion outputs so a retried completion can be recognized.
+fn outputs_digest(outputs: &[NewArtifact]) -> Result<[u8; 32]> {
+    Ok(board_domain::artifact::legacy_json::outputs_digest(outputs)?)
+}
+
+#[cfg(test)]
+mod tests;
