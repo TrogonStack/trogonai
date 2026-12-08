@@ -10,20 +10,11 @@ pub use constants::{
     RESPONSE_LANGUAGE_CONTROL, RESPONSE_LANGUAGE_CORRECTION_CONTROL, RESPONSE_LANGUAGE_FAILURE_NOTICE,
 };
 
-/// Extra instructions that apply only to certain models.
-///
-/// A trait costs nothing here and lets the overlay carry its own data.
-pub trait ModelPromptOverlay: Send + Sync {
-    /// The instructions to add for `model`, if that model needs any.
-    fn overlay_for(&self, model: &str) -> Option<&str>;
-}
-
-/// The system prompt a session runs under, plus any per-model overlay and the
-/// guidance attached to each user turn.
+/// The system prompt a session runs under, plus the guidance attached to each
+/// user turn.
 #[derive(Clone)]
 pub struct PromptPolicy {
     system_prompt: Arc<str>,
-    overlay: Option<Arc<dyn ModelPromptOverlay>>,
     turn_guidance: Arc<str>,
 }
 
@@ -33,17 +24,7 @@ impl PromptPolicy {
     pub fn new(system_prompt: impl Into<Arc<str>>) -> Self {
         Self {
             system_prompt: system_prompt.into(),
-            overlay: None,
             turn_guidance: Arc::from(""),
-        }
-    }
-
-    /// The same policy, with instructions that depend on the model.
-    #[must_use]
-    pub fn with_overlay(self, overlay: Arc<dyn ModelPromptOverlay>) -> Self {
-        Self {
-            overlay: Some(overlay),
-            ..self
         }
     }
 
@@ -72,18 +53,11 @@ impl PromptPolicy {
         &self.system_prompt
     }
 
-    /// The instructions to add for `model`, if this policy has any.
-    #[must_use]
-    pub fn model_prompt_overlay(&self, model: &str) -> Option<&str> {
-        self.overlay.as_ref()?.overlay_for(model)
-    }
-
     /// A digest of the system prompt and turn guidance, which names the
     /// agent definition a turn ran under.
     ///
     /// Each text is length-prefixed, so moving words from one into the other
-    /// changes the digest. The per-model overlay is left out: it belongs to
-    /// the model, not to the definition a host serves.
+    /// changes the digest.
     #[must_use]
     pub fn digest(&self) -> ContentHash {
         let mut hasher = ContentHasher::new();
@@ -100,7 +74,6 @@ impl fmt::Debug for PromptPolicy {
         formatter
             .debug_struct("PromptPolicy")
             .field("system_prompt", &self.system_prompt)
-            .field("overlay", &self.overlay.is_some())
             .field("turn_guidance", &self.turn_guidance)
             .finish()
     }

@@ -38,8 +38,6 @@ pub struct SystemPreamble {
     pub custom_tool_guidance: String,
     /// The skills the agent may reach for, described once.
     pub skills_section: String,
-    /// What this particular model needs said that the others do not.
-    pub model_overlay: Option<String>,
     /// Full named-skill instructions bound to the originating user turn.
     pub explicit_skills_section: String,
     /// Guidance attached once to each user turn as a context note, which a
@@ -67,9 +65,6 @@ impl SystemPreamble {
             if !section.is_empty() {
                 messages.push(Message::system(section.clone()));
             }
-        }
-        if let Some(overlay) = &self.model_overlay {
-            messages.push(Message::system(overlay.clone()));
         }
         messages
     }

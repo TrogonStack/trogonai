@@ -29,7 +29,7 @@ use trogonai_harness_config::configured_provider::Registry as ConfiguredProvider
 use trogonai_harness_config::context_limits::{LimitSource, Limits, Name as ContextLimitName, Resolved};
 use trogonai_harness_config::diagnostics::{ConfigDiagnostic, ConfigDiagnosticCause, ConfigLayer};
 use trogonai_harness_config::layers::ConfigSource;
-use trogonai_harness_config::prompt::{ModelPromptOverlay, PromptPolicy};
+use trogonai_harness_config::prompt::PromptPolicy;
 use trogonai_harness_config::steps::MaxAgentSteps;
 use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_contracts::hook::ScopeKind;
@@ -90,15 +90,6 @@ pub(crate) fn test_mode_registry() -> Modes {
     Modes::new(mode_id("inspect"), ReadOnlyTools::default(), test_modes())
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct TestModelPromptOverlay;
-
-impl ModelPromptOverlay for TestModelPromptOverlay {
-    fn overlay_for(&self, model: &str) -> Option<&str> {
-        (model == "model").then_some("test model overlay")
-    }
-}
-
 /// Answers "no MCP runtime is available", unconditionally.
 pub(crate) fn test_no_mcp_runtime() -> LoadMcpRuntimeFn {
     Arc::new(|_capabilities| Ok(None))
@@ -138,7 +129,6 @@ pub struct TestAskConfigDeps {
     mode_registry: Modes,
     background_process_provider: UnavailableProcesses,
     url_opener: NoUrlOpener,
-    overlay: Arc<TestModelPromptOverlay>,
     configured_providers: ConfiguredProviderRegistry,
 }
 
@@ -180,7 +170,6 @@ impl TestAskConfigDeps {
             mode_registry: test_mode_registry(),
             background_process_provider: UnavailableProcesses,
             url_opener: NoUrlOpener,
-            overlay: Arc::new(TestModelPromptOverlay),
             configured_providers: ConfiguredProviderRegistry::default(),
         }
     }
@@ -217,8 +206,7 @@ impl TestAskConfigDeps {
             session_title_generation: true,
             run_modifiers: crate::surface::parse::LaunchModifiers::default(),
             secret_store: &self.secrets,
-            prompt_policy: PromptPolicy::new("system")
-                .with_overlay(Arc::clone(&self.overlay) as Arc<dyn ModelPromptOverlay>),
+            prompt_policy: PromptPolicy::new("system"),
             ignored_list_entries: Vec::new(),
             max_list_entries: 10,
             max_read_file_bytes: 1024,
@@ -326,7 +314,6 @@ pub(crate) struct ScriptedAskConfigDeps {
     mode_registry: Modes,
     background_process_provider: UnavailableProcesses,
     url_opener: NoUrlOpener,
-    overlay: Arc<TestModelPromptOverlay>,
     configured_providers: ConfiguredProviderRegistry,
 }
 
@@ -363,7 +350,6 @@ impl ScriptedAskConfigDeps {
             mode_registry: test_mode_registry(),
             background_process_provider: UnavailableProcesses,
             url_opener: NoUrlOpener,
-            overlay: Arc::new(TestModelPromptOverlay),
             configured_providers: ConfiguredProviderRegistry::default(),
         }
     }
@@ -400,8 +386,7 @@ impl ScriptedAskConfigDeps {
             session_title_generation: true,
             run_modifiers: crate::surface::parse::LaunchModifiers::default(),
             secret_store: &self.secrets,
-            prompt_policy: PromptPolicy::new("system")
-                .with_overlay(Arc::clone(&self.overlay) as Arc<dyn ModelPromptOverlay>),
+            prompt_policy: PromptPolicy::new("system"),
             ignored_list_entries: Vec::new(),
             max_list_entries: 10,
             max_read_file_bytes: 1024,
@@ -1168,7 +1153,6 @@ pub(crate) fn test_process_queued_prompt_checks_real_tools() -> ProcessQueuedPro
                     "the model is told {held_back} is not offered"
                 );
             }
-            assert_eq!(cfg.preamble.model_overlay.as_deref(), Some("test model overlay"));
             test_push_assistant_text(ctx, "assistant text").await;
             Ok(())
         })
