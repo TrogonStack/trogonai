@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! Reading the file a mutation was approved against, once the world has moved on.
 
 use std::path::Path;

@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a permission answer about a command is given for.
 
 use std::path::Path;

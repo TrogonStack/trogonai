@@ -355,6 +355,10 @@ impl AttentionRequiredHandler for Attention {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "callers pass the built-in handler name constants, which are valid handler names"
+)]
 fn handler_name(name: &str) -> HandlerName {
     HandlerName::new(name).expect("the built-in handler names are valid")
 }

@@ -3,7 +3,6 @@
 use serde_json::Value;
 use trogonai_harness_contracts::ToolOutcome;
 use trogonai_harness_mcp::tool_image::{MAX_RESULT_FRAME_BYTES, extract as extract_tool_images};
-use trogonai_harness_types::ToolName;
 
 use crate::limits::OutputLimit;
 use crate::model_output::ModelOutput;
@@ -72,7 +71,7 @@ pub fn parse_rich_result(
         text.to_owned()
     };
 
-    let tool = ToolName::new(HOST_TOOL).expect("host_tool is a valid tool name");
+    let tool = HOST_TOOL;
     let body = ModelOutput::prepare(&tool, &source, text_limit).into_string();
     let mut outcome = ToolOutcome::text(body).with_images(images);
     if is_error {

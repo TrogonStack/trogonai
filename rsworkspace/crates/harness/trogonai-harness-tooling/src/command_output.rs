@@ -139,6 +139,7 @@ impl Default for Decoder {
 
 impl Decoder {
     /// Feeds one chunk of raw bytes, in the order the command produced them.
+    #[expect(clippy::expect_used, reason = "plain command output is ASCII")]
     pub fn append<S: DecoderSink + ?Sized>(&mut self, raw: &[u8], sink: &mut S) {
         let mut offset = 0;
         while offset < raw.len() {
@@ -229,6 +230,7 @@ impl Decoder {
         self.flush_utf8(sink, false);
     }
 
+    #[expect(clippy::expect_used, reason = "escapes are built from ASCII; a validated scalar")]
     fn flush_utf8<S: DecoderSink + ?Sized>(&mut self, sink: &mut S, final_flush: bool) {
         while self.utf8_pending_len > 0 {
             let pending = self.utf8_pending;
@@ -391,6 +393,7 @@ const fn hex_digit(nibble: u8) -> u8 {
     b"0123456789abcdef"[nibble as usize]
 }
 
+#[expect(clippy::expect_used, reason = "escapes are built from ASCII")]
 fn append_byte<S: DecoderSink + ?Sized>(sink: &mut S, byte: u8) {
     let text = [byte];
     sink.append_text(str::from_utf8(&text).expect(ASCII_ESCAPE));
@@ -401,6 +404,7 @@ fn emit_escaped_byte<S: DecoderSink + ?Sized>(sink: &mut S, kind: TransformKind,
     emit_byte_escape(sink, byte);
 }
 
+#[expect(clippy::expect_used, reason = "escapes are built from ASCII")]
 fn emit_byte_escape<S: DecoderSink + ?Sized>(sink: &mut S, byte: u8) {
     let escaped = [b'\\', b'x', hex_digit(byte >> 4), hex_digit(byte & 0x0f)];
     sink.append_text(str::from_utf8(&escaped).expect(ASCII_ESCAPE));

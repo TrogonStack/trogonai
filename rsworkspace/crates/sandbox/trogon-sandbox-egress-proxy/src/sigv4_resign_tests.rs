@@ -597,31 +597,6 @@ async fn a_re_signed_body_that_changed_length_is_framed_to_match() -> Result<(),
 }
 
 #[tokio::test]
-async fn a_request_signed_with_an_unmasked_credential_is_left_alone() -> Result<(), Box<dyn std::error::Error>> {
-    let fx = pair(false)?;
-    let request =
-        ClientRequest::new(&["host", "x-amz-date"], "body").render("AKIAUNRELATED0000001", "someOtherSecret")?;
-
-    let outcome = exchange(guard(&fx.substitution, HOST), None, &request).await?;
-
-    let sent = received(&request)?;
-    let forwarded = received(&outcome.upstream)?;
-    let framing =
-        |name: &str| name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("transfer-encoding");
-    let unframed = |request: &Received| -> Vec<(String, String)> {
-        request
-            .headers
-            .iter()
-            .filter(|(name, _)| !framing(name))
-            .cloned()
-            .collect()
-    };
-    assert_eq!(unframed(&forwarded), unframed(&sent));
-    assert_eq!(forwarded.body, b"body");
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_pair_that_injects_elsewhere_is_not_re_signed() -> Result<(), Box<dyn std::error::Error>> {
     let fx = pair(false)?;
     let request = {
@@ -1186,6 +1161,10 @@ fn every_refusal_names_its_violation_reason() -> Result<(), Box<dyn std::error::
         assert_eq!(refusal.violation_reason(), unsignable);
     }
     assert_eq!(
+        Refusal::ForeignAccessKey.violation_reason(),
+        EgressViolationReason::SecretSigv4ForeignKey
+    );
+    assert_eq!(
         Refusal::Streaming.violation_reason(),
         EgressViolationReason::SecretSigv4Unsupported(UnsupportedSigv4Shape::Streaming)
     );
@@ -1268,3 +1247,5 @@ async fn a_real_session_token_a_header_cannot_carry_is_refused_and_reported() ->
     assert!(text(&outcome.client).starts_with("HTTP/1.1 4"));
     Ok(())
 }
+
+mod foreign_key_tests;

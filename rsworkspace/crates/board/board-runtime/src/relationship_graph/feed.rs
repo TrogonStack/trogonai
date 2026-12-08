@@ -25,7 +25,7 @@ use trogon_decider_runtime::{
 use trogon_std::UuidV7Generator;
 use trogonai_proto::board::relationships::state_v1::IssueGraphSnapshot;
 
-use super::constants::{FILTER, SNAPSHOT};
+use super::constants::{EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, FILTER, MAX_SNAPSHOT_BYTES, SNAPSHOT};
 use crate::Store;
 use crate::relationship_scope::{IssueRef, map_references};
 use crate::snapshot::PAGE;
@@ -234,7 +234,7 @@ pub(crate) async fn publish_guarded(
     if let Some((filter, expected)) = guard {
         message = message
             .expected_last_subject_sequence(expected)
-            .header("Nats-Expected-Last-Subject-Sequence-Subject", filter);
+            .header(EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, filter);
     }
     match js.send_publish(subject, message).await?.await {
         Ok(ack) if ack.duplicate => Err(FeedError::Duplicate),
@@ -291,7 +291,7 @@ impl SnapshotWrite<IssueGraphSnapshot, str> for Feed {
         let value = EncodedSnapshot::new(snapshot_type.as_str(), request.snapshot.position, payload)
             .into_bytes()
             .map_err(io::Error::other)?;
-        if value.len() <= 512 * 1024 {
+        if value.len() <= MAX_SNAPSHOT_BYTES {
             self.bucket
                 .update(SNAPSHOT, value.into(), self.observed.load(Ordering::Relaxed))
                 .await

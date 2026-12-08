@@ -9,8 +9,12 @@ use crate::{
     Store,
     access::{AccessError, Caller},
     connector_admission::ConnectorIntake,
+    connector_claims::refused_before_write,
     thread_revision::is_revision_conflict,
 };
+
+#[cfg(test)]
+mod append_fault_test_hook;
 
 impl Store {
     pub(crate) async fn append_connector_import(
@@ -35,7 +39,7 @@ impl Store {
             command.actor_is_workload && caller.authored_message(&command.actor),
             AccessError::Denied
         );
-        for _ in 0..16 {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let seen = self.observe_thread(board, &command.thread_id).await?;
             ensure!(
                 expected.is_none() || seen.position == expected,
@@ -73,9 +77,20 @@ impl Store {
                 self.verify_connector_intake_command(board, caller, intake, command)
                     .await?;
             }
-            Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
-            if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
-                self.reserve_message_id(board, &command.thread_id, id).await?;
+            let acquired = Box::pin(self.reserve_connector_locations(board, caller, &key, &events)).await?;
+            if let ThreadAction::ImportConnectorReply { id, .. } = &command.action
+                && let Err(error) = self.reserve_message_id(board, &command.thread_id, id).await
+            {
+                // Another thread holds the id, so this append cannot happen: give back the locations
+                // it would have claimed.
+                if refused_before_write(&error) {
+                    self.release_acquired(board, &acquired).await;
+                }
+                return Err(error);
+            }
+            #[cfg(test)]
+            if append_fault_test_hook::take(&command.thread_id) {
+                anyhow::bail!("injected failure between reservation and append");
             }
             match Box::pin(self.commit_thread(board, command, &seen)).await {
                 Err(error) if is_revision_conflict(&error) => {}
@@ -85,3 +100,6 @@ impl Store {
         Err(ThreadError::RevisionConflict.into())
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests;

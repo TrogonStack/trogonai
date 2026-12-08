@@ -5,6 +5,9 @@
 //! Each unique key therefore owns a subject of its own, and the first owner to append `Reserved`
 //! wins. Concurrent claimants race on that one subject, so the loser observes the winner through
 //! the shared decider runtime instead of through a lookup projection.
+//!
+//! The owner can give a key back with [`ReleaseCommand`] when the write the reservation guarded was
+//! refused before it could land, so a key never stays held by an owner that never wrote.
 
 use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogonai_proto::board::reservations::{ReservationEventCase, state_v1, v1};
@@ -12,6 +15,13 @@ use trogonai_proto::board::reservations::{ReservationEventCase, state_v1, v1};
 /// Reserves `key` for `owner`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReservationCommand {
+    pub key: String,
+    pub owner: String,
+}
+
+/// Releases `key`, which only its current `owner` can do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseCommand {
     pub key: String,
     pub owner: String,
 }
@@ -25,6 +35,9 @@ pub enum ReservationError {
     AlreadyHeld,
     #[error("reservation is held by {owner}")]
     AlreadyReserved { owner: String },
+    /// Nobody holds the key, so there is nothing to release.
+    #[error("reservation is not held")]
+    NotHeld,
     #[error("invalid reservation event")]
     Invalid,
 }
@@ -67,6 +80,13 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
                 self.0.owner = Some(reserved.owner.clone());
                 Ok(self)
             }
+            Some(ReservationEventCase::Released(released)) => {
+                if self.0.owner.as_deref() != Some(released.owner.as_str()) {
+                    return Err(ReservationError::Invalid);
+                }
+                self.0.owner = None;
+                Ok(self)
+            }
             None => Err(ReservationError::Invalid),
         }
     }
@@ -97,6 +117,35 @@ impl Decider for ReservationCommand {
             Some(owner) => Err(ReservationError::AlreadyReserved {
                 owner: owner.to_owned(),
             }),
+        }
+    }
+}
+
+impl Decider for ReleaseCommand {
+    type StreamId = str;
+    type State = ReservationState;
+    type Event = v1::ReservationEvent;
+    type DecideError = ReservationError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        &self.key
+    }
+
+    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ReservationError> {
+        match state.owner() {
+            Some(owner) if owner == command.owner => Ok(Decision::event(v1::ReservationEvent {
+                event: Some(
+                    v1::Released {
+                        owner: command.owner.clone(),
+                    }
+                    .into(),
+                ),
+            })),
+            Some(owner) => Err(ReservationError::AlreadyReserved {
+                owner: owner.to_owned(),
+            }),
+            None => Err(ReservationError::NotHeld),
         }
     }
 }

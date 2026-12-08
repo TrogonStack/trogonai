@@ -199,8 +199,12 @@ impl TurnOpening {
                 &mut within_turn_suffix,
             );
         }
-        if let Some(note) = config.session_history.and_then(crate::session_history::opening_note) {
-            append_turn_guidance(&note, &mut within_turn_suffix);
+        let mut history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
+        // Every turn carries the listing itself, so history shed or compacted later
+        // in the turn cannot take it away; earlier turns' copies would only repeat it.
+        if let Some(note) = config.session_history_note.as_deref() {
+            history_messages.retain(|message| !is_guidance(message, note));
+            append_turn_guidance(note, &mut within_turn_suffix);
         }
         let project_notes = if let Some(notes) = &config.project_notes {
             let check = crate::project_notes::NotesCheck::start(notes.clone()).await;
@@ -209,8 +213,6 @@ impl TurnOpening {
         } else {
             None
         };
-
-        let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
 
         let recovered_skill_text = job.recovery.as_ref().and_then(|recovery| {
             recovery
@@ -332,14 +334,7 @@ fn append_turn_guidance(guidance: &str, within_turn_suffix: &mut Vec<Message>) {
     if guidance.is_empty() {
         return;
     }
-    let present = within_turn_suffix.iter().any(|message| {
-        matches!(
-            message,
-            Message::ContextNote { note }
-                if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
-        )
-    });
-    if !present {
+    if !carries_guidance(within_turn_suffix, guidance) {
         within_turn_suffix.push(Message::ContextNote {
             note: ContextNote {
                 kind: ContextNoteKind::RuntimeGuidance,
@@ -348,6 +343,18 @@ fn append_turn_guidance(guidance: &str, within_turn_suffix: &mut Vec<Message>) {
             },
         });
     }
+}
+
+fn carries_guidance(messages: &[Message], guidance: &str) -> bool {
+    messages.iter().any(|message| is_guidance(message, guidance))
+}
+
+fn is_guidance(message: &Message, guidance: &str) -> bool {
+    matches!(
+        message,
+        Message::ContextNote { note }
+            if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
+    )
 }
 
 #[cfg(test)]

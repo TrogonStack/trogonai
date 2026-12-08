@@ -13,17 +13,13 @@ use trogonai_harness_config::{
     Change, CommitAttempt, DetailedSettings, SettingId, Snapshot, SoundLevel, StatuslineItem, StatuslineItemPatch,
     UserSettingsPatch,
 };
-use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_host::Clipboard;
-use trogonai_harness_text::TerminalSafe;
 use trogonai_harness_tooling::is_provider_search_alias;
 use trogonai_harness_tooling::shell_snapshot::{DirtyReason, ShellSnapshots};
 use trogonai_harness_types::HistoryTurn;
-use trogonai_harness_types::{ModelId, PersistedToolStatus, Provenance, ReasoningEffort, ToolCallId};
 use trogonai_harness_types::{NoticeTone, SemanticNotice};
+use trogonai_harness_types::{PersistedToolStatus, Provenance, ToolCallId};
 use trogonai_harness_workspace::{Action, FailurePhase, Mutation};
-
-use crate::app_session_runtime::ResumeHandoffIntent;
 
 use crate::constants::{TRACE_TOOL_ARGS_MAX_BYTES, TRACE_TRANSCRIPT_MAX_LINE_BYTES};
 
@@ -31,9 +27,6 @@ use crate::constants::{TRACE_TOOL_ARGS_MAX_BYTES, TRACE_TRANSCRIPT_MAX_LINE_BYTE
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("use: /workspace [add PATH|remove PATH|clear]")]
 pub struct InvalidWorkspaceCommandError;
-
-/// Former name of [`InvalidWorkspaceCommandError`].
-pub type InvalidWorkspaceCommand = InvalidWorkspaceCommandError;
 
 /// Where a generated trace ended up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,65 +68,7 @@ pub struct NotificationChange {
 }
 
 /// Live application fields projected into the settings catalog.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SettingsCatalogState {
-    /// Selected model, when one is active.
-    pub model: Option<ModelId>,
-    /// Selected reasoning effort.
-    pub effort: ReasoningEffort,
-    /// Reasoning efforts the selected model offers.
-    pub reasoning_efforts: Vec<ReasoningEffort>,
-    /// Whether fast inference is enabled.
-    pub fast_mode: bool,
-    /// Whether the selected model offers fast inference.
-    pub supports_fast_mode: bool,
-    /// Active permission mode.
-    pub permission_mode: PermissionMode,
-    /// Statusline context visibility.
-    pub statusline_context: bool,
-    /// Statusline session visibility.
-    pub statusline_session: bool,
-    /// Statusline workspace visibility.
-    pub statusline_workspace: bool,
-    /// Statusline plan-limit visibility.
-    pub statusline_plan: bool,
-    /// Whether slash results are grouped.
-    pub slash_menu_categories: bool,
-    /// Whether a group of tool calls is shown as one line.
-    pub collapse_tool_calls: bool,
-    /// Whether the runtime names a session from its first prompt.
-    pub session_titles: bool,
-    /// Whether startup restores scrollback.
-    pub startup_scrollback: bool,
-    /// Whether accepted prompts enter history.
-    pub prompt_history: bool,
-    /// Current notification level.
-    pub sound_level: SoundLevel,
-}
-
-impl Default for SettingsCatalogState {
-    fn default() -> Self {
-        let snapshot = Snapshot::default();
-        Self {
-            model: snapshot.model,
-            effort: snapshot.effort,
-            reasoning_efforts: snapshot.reasoning_efforts,
-            fast_mode: snapshot.fast_mode,
-            supports_fast_mode: snapshot.supports_fast_mode,
-            permission_mode: snapshot.permission_mode,
-            statusline_context: snapshot.statusline_context,
-            statusline_session: snapshot.statusline_session,
-            statusline_workspace: snapshot.statusline_workspace,
-            statusline_plan: snapshot.statusline_plan,
-            slash_menu_categories: snapshot.slash_menu_categories,
-            collapse_tool_calls: snapshot.collapse_tool_calls,
-            session_titles: snapshot.session_titles,
-            startup_scrollback: snapshot.startup_scrollback,
-            prompt_history: snapshot.prompt_history,
-            sound_level: snapshot.sound_level,
-        }
-    }
-}
+pub type SettingsCatalogState = Snapshot;
 
 /// Effects used while applying a settings-catalog choice.
 pub trait SettingsCommandHost {
@@ -166,30 +101,6 @@ pub trait SettingsCommandHost {
 
     /// Requests a transcript redraw.
     fn request_transcript_render(&mut self);
-}
-
-/// Application behavior needed to replace a progress notice.
-pub trait ReplaceableNoticeHost {
-    /// Error returned while recording or rendering a notice.
-    type Error;
-
-    /// Replaces an existing notice, returning whether it still existed.
-    fn replace_domain_notice(&mut self, entry_id: u32, notice: SemanticNotice) -> Result<bool, Self::Error>;
-
-    /// Appends a notice when the replaceable entry no longer exists.
-    fn append_domain_notice(&mut self, notice: SemanticNotice) -> Result<(), Self::Error>;
-
-    /// Requests a transcript render after the notice changes.
-    fn request_transcript_render(&mut self);
-}
-
-/// Application state changed by a quit command.
-pub trait ResumeExitHost {
-    /// Records why shutdown should preserve a resumable session.
-    fn set_resume_handoff_intent(&mut self, intent: ResumeHandoffIntent);
-
-    /// Requests application shutdown.
-    fn request_exit(&mut self);
 }
 
 /// Admission seam used before workspace access is changed or refreshed.
@@ -275,25 +186,6 @@ impl<App: CommandHandlers> Handlers<App> {
     pub fn route(app: &mut App, command: &str) -> Result<(), App::Error> {
         trogonai_harness_commands::route(SLASH_REGISTRY, app, command)
     }
-}
-
-/// Replaces a trace progress entry or appends the final notice if it vanished.
-///
-/// # Errors
-///
-/// Returns an application notice error.
-pub fn finish_trace_notice<H: ReplaceableNoticeHost>(
-    host: &mut H,
-    entry_id: u32,
-    tone: NoticeTone,
-    body: impl Into<String>,
-) -> Result<(), H::Error> {
-    let notice = SemanticNotice::new("", tone, body);
-    if !host.replace_domain_notice(entry_id, notice.clone())? {
-        host.append_domain_notice(notice)?;
-    }
-    host.request_transcript_render();
-    Ok(())
 }
 
 /// Formats the final trace-report notice.
@@ -458,7 +350,7 @@ pub fn shell_snapshot_notice(owner: Option<&ShellSnapshots>) -> Option<SemanticN
 /// # Errors
 ///
 /// Returns [`InvalidWorkspaceCommandError`] for unknown or incomplete actions.
-pub fn parse_workspace_command(rest: &str) -> Result<Option<Action>, InvalidWorkspaceCommandError> {
+fn parse_workspace_command(rest: &str) -> Result<Option<Action>, InvalidWorkspaceCommandError> {
     let trimmed = trim_horizontal(rest);
     if trimmed.is_empty() || trimmed == "list" {
         return Ok(None);
@@ -584,7 +476,7 @@ pub async fn handle_workspace_command<H: WorkspaceCommandHost>(host: &mut H, res
 /// # Errors
 ///
 /// Returns the host's notice error.
-pub fn write_workspace_snapshot<H: WorkspaceCommandHost>(
+fn write_workspace_snapshot<H: WorkspaceCommandHost>(
     host: &mut H,
     mutation: Option<&Mutation>,
 ) -> Result<(), H::Error> {
@@ -611,12 +503,6 @@ where
     }
     refresh(host);
     host.release_turn_start_hold();
-}
-
-/// Requests a resumable handoff before application exit.
-pub fn request_resume_exit(host: &mut impl ResumeExitHost) {
-    host.set_resume_handoff_intent(ResumeHandoffIntent::Requested);
-    host.request_exit();
 }
 
 /// Parses the payload accepted by `/sound`.
@@ -665,29 +551,6 @@ pub fn notification_change(
         max,
         runtime_changed: sound_on != current_turn_end || sound_on != current_attention_required || max != current_max,
     })
-}
-
-/// Projects live application fields into the settings menu.
-#[must_use]
-pub fn settings_catalog_snapshot(state: &SettingsCatalogState) -> Snapshot {
-    Snapshot {
-        model: state.model.clone(),
-        effort: state.effort.clone(),
-        reasoning_efforts: state.reasoning_efforts.clone(),
-        fast_mode: state.fast_mode,
-        supports_fast_mode: state.supports_fast_mode,
-        permission_mode: state.permission_mode,
-        statusline_context: state.statusline_context,
-        statusline_session: state.statusline_session,
-        statusline_workspace: state.statusline_workspace,
-        statusline_plan: state.statusline_plan,
-        slash_menu_categories: state.slash_menu_categories,
-        collapse_tool_calls: state.collapse_tool_calls,
-        session_titles: state.session_titles,
-        startup_scrollback: state.startup_scrollback,
-        prompt_history: state.prompt_history,
-        sound_level: state.sound_level,
-    }
 }
 
 /// Applies a settings choice, preserving runtime-before-persistence ordering.
@@ -789,7 +652,7 @@ pub fn apply_settings_catalog_menu_change<H: SettingsCommandHost>(
 /// # Errors
 ///
 /// Returns the host's persistence or notice error.
-pub fn handle_statusline_command<H: SettingsCommandHost>(
+fn handle_statusline_command<H: SettingsCommandHost>(
     host: &mut H,
     item: StatuslineItem,
     enabled: bool,
@@ -835,18 +698,9 @@ pub fn handle_notifications_command<H: SettingsCommandHost>(host: &mut H, level:
     host.write_settings_notice(SemanticNotice::new("sound", NoticeTone::Neutral, level.label()))
 }
 
-/// Whether a statusline change should announce itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StatuslineFeedback {
-    /// Persist and publish the usual on/off notice.
-    Announce,
-    /// Persist without the routine saved notice.
-    Silent,
-}
-
 /// Parses one statusline item name from `/statusline`.
 #[must_use]
-pub fn parse_statusline_item(raw: &str) -> Option<StatuslineItem> {
+fn parse_statusline_item(raw: &str) -> Option<StatuslineItem> {
     let trimmed = trim_horizontal(raw);
     match trimmed {
         "context" => Some(StatuslineItem::Context),
@@ -871,35 +725,12 @@ pub const fn statusline_item_for_setting(setting: SettingId) -> Option<Statuslin
 
 /// Reads whether one statusline item is currently shown.
 #[must_use]
-pub fn statusline_item_enabled(state: &SettingsCatalogState, item: StatuslineItem) -> bool {
+fn statusline_item_enabled(state: &SettingsCatalogState, item: StatuslineItem) -> bool {
     match item {
         StatuslineItem::Context => state.statusline_context,
         StatuslineItem::Session => state.statusline_session,
         StatuslineItem::Workspace => state.statusline_workspace,
         StatuslineItem::Plan => state.statusline_plan,
-    }
-}
-
-/// Writes one statusline item and returns whether live state changed.
-#[must_use]
-pub fn assign_statusline_item(state: &mut SettingsCatalogState, item: StatuslineItem, enabled: bool) -> bool {
-    set_statusline(state, item, enabled)
-}
-
-/// Applies and persists one statusline visibility choice.
-///
-/// # Errors
-///
-/// Returns the host's persistence or notice error.
-pub fn apply_statusline_item<H: SettingsCommandHost>(
-    host: &mut H,
-    item: StatuslineItem,
-    enabled: bool,
-    feedback: StatuslineFeedback,
-) -> Result<(), H::Error> {
-    match feedback {
-        StatuslineFeedback::Announce => handle_statusline_command(host, item, enabled),
-        StatuslineFeedback::Silent => apply_statusline_menu_change(host, item, enabled),
     }
 }
 
@@ -916,22 +747,7 @@ pub fn handle_statusline_slash_command<H: SettingsCommandHost>(host: &mut H, res
             "usage: /statusline [context|session|workspace|plan]",
         ));
     };
-    apply_statusline_item(
-        host,
-        item,
-        !statusline_item_enabled(host.settings_state(), item),
-        StatuslineFeedback::Announce,
-    )
-}
-
-/// Names a tool the way trace reports do, collapsing provider search aliases.
-#[must_use]
-pub fn trace_tool_display_name(tool_name: &str) -> &str {
-    if is_provider_search_alias(tool_name) {
-        "web_search"
-    } else {
-        tool_name
-    }
+    handle_statusline_command(host, item, !statusline_item_enabled(host.settings_state(), item))
 }
 
 const fn is_trace_tool_token_byte(byte: u8) -> bool {
@@ -995,18 +811,6 @@ pub struct ProviderToolCallSummary {
     pub status: Option<PersistedToolStatus>,
 }
 
-/// Finds the persisted result for one call inside a turn's execution memory.
-#[must_use]
-pub fn find_persisted_tool_result(turn: &HistoryTurn, call_id: &ToolCallId) -> Option<PersistedToolStatus> {
-    let execution = turn.execution()?;
-    for step in &execution.tool_steps {
-        if let Some(result) = step.result_for(call_id) {
-            return Some(result.status);
-        }
-    }
-    None
-}
-
 /// Projects provider-executed search calls into the bounded output buffer.
 #[must_use]
 pub fn project_provider_tool_calls(history: &[HistoryTurn], output: &mut [ProviderToolCallSummary]) -> usize {
@@ -1044,16 +848,6 @@ pub fn project_provider_tool_calls(history: &[HistoryTurn], output: &mut [Provid
         }
     }
     count
-}
-
-/// Labels one provider tool result for compact trace output.
-#[must_use]
-pub const fn provider_tool_status_label(status: Option<PersistedToolStatus>) -> &'static str {
-    match status {
-        Some(PersistedToolStatus::Success) => "ok",
-        Some(PersistedToolStatus::Failure | PersistedToolStatus::Denied) => "err",
-        None => "pending",
-    }
 }
 
 /// Whether an MCP reload finished healthy enough to announce success.
@@ -1114,41 +908,6 @@ pub fn format_mcp_published_reload(notice: McpPublishedReloadNotice<'_>) -> Stri
     message
 }
 
-/// Which MCP document carried the wrong issuer name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum McpIssuerMismatchSource {
-    /// Authorization-server metadata.
-    AuthorizationMetadata,
-    /// The authorization redirect response.
-    AuthorizationResponse,
-}
-
-/// Formats an MCP issuer mismatch for the interactive surface.
-#[must_use]
-pub fn format_mcp_issuer_mismatch(
-    server_name: &str,
-    source: McpIssuerMismatchSource,
-    expected: &str,
-    returned: &str,
-) -> String {
-    const ISSUER_ECHO_LIMIT: usize = 1024;
-    let expected = json_quoted_issuer(expected, ISSUER_ECHO_LIMIT);
-    let returned = json_quoted_issuer(returned, ISSUER_ECHO_LIMIT);
-    match source {
-        McpIssuerMismatchSource::AuthorizationMetadata => format!(
-            "MCP authentication for '{server_name}' was rejected: expected issuer {expected} but metadata returned {returned}. Add \"oauth\":{{\"issuer\":{returned}}} to this server's entry in ~/.trogonai-agent/mcp.json and retry."
-        ),
-        McpIssuerMismatchSource::AuthorizationResponse => format!(
-            "MCP authentication for '{server_name}' was rejected: expected issuer {expected} but the authorization response returned issuer {returned}. trogonai stopped before token exchange. Contact the MCP server provider; changing oauth.issuer is not a safe workaround."
-        ),
-    }
-}
-
-fn json_quoted_issuer(issuer: &str, limit: usize) -> String {
-    let safe = TerminalSafe::encode(issuer.as_bytes(), limit);
-    serde_json::to_string(safe.as_str()).expect("encoding a string as JSON cannot fail")
-}
-
 /// Copies the exact last assistant reply and returns its user-facing result.
 #[must_use]
 pub async fn copy_last_reply(clipboard: &dyn Clipboard, reply: Option<&str>) -> SemanticNotice {
@@ -1159,27 +918,6 @@ pub async fn copy_last_reply(clipboard: &dyn Clipboard, reply: Option<&str>) -> 
         Ok(()) => SemanticNotice::new("clipboard", NoticeTone::Neutral, "Copied to clipboard."),
         Err(_) => SemanticNotice::new("clipboard", NoticeTone::Error, "Failed to copy to clipboard."),
     }
-}
-
-/// Parses the exact values used by boolean settings.
-#[must_use]
-pub fn parse_on_off(value: &str) -> Option<bool> {
-    match value {
-        "on" => Some(true),
-        "off" => Some(false),
-        _ => None,
-    }
-}
-
-/// Whether an environment value enables a diagnostic switch.
-#[must_use]
-pub fn env_truthy(value: Option<&str>) -> bool {
-    value.is_some_and(|raw| {
-        let trimmed = trim_ascii(raw);
-        ["1", "true", "yes", "on"]
-            .iter()
-            .any(|candidate| trimmed.eq_ignore_ascii_case(candidate))
-    })
 }
 
 /// Formats a boolean the way trace reports do.
@@ -1202,7 +940,7 @@ pub fn first_useful_preview_line(text: &str) -> &str {
 
 /// Removes ANSI CSI/OSC and simple two-byte escape sequences.
 #[must_use]
-pub fn strip_ansi_escapes(input: &str) -> String {
+fn strip_ansi_escapes(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -1247,7 +985,7 @@ pub fn strip_ansi_escapes(input: &str) -> String {
 
 /// Whether a transcript line is decoration rather than useful report content.
 #[must_use]
-pub fn is_banner_noise_line(line: &str) -> bool {
+fn is_banner_noise_line(line: &str) -> bool {
     line.is_empty() || line.contains('░') || !line.as_bytes().iter().any(u8::is_ascii_alphanumeric)
 }
 
@@ -1308,10 +1046,6 @@ pub fn interrupted_tool_arguments(arguments: &str) -> String {
 
 fn trim_horizontal(value: &str) -> &str {
     value.trim_matches([' ', '\t'])
-}
-
-fn trim_ascii(value: &str) -> &str {
-    value.trim_matches([' ', '\t', '\r', '\n'])
 }
 
 fn apply_statusline_menu_change<H: SettingsCommandHost>(

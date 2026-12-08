@@ -2,6 +2,7 @@ use std::path::Path;
 
 use futures_executor::block_on;
 use trogonai_harness_config::context_limits::{Limit, LimitSource, Resolved};
+use trogonai_harness_host::FsError;
 use trogonai_harness_host::memory::MemoryFileSystem;
 
 use crate::contract::SkillSource;
@@ -428,4 +429,87 @@ fn a_skill_that_fits_whole_without_the_file_list_still_loads_whole() {
         execution.model_output()
     );
     assert_eq!(execution.model_output(), bare.model_output());
+}
+
+/// Cancels the load the first time anything lists the skill's directory, as
+/// a caller would that gives up while the skill's files are being listed.
+struct CancelWhileListing {
+    inner: MemoryFileSystem,
+    cancel: CancelToken,
+}
+
+impl CancelWhileListing {
+    fn cancel_on_listing(&self, path: &Path) {
+        if path == Path::new("/work/.agents/skills/deploy") {
+            self.cancel.cancel();
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl FileSystem for CancelWhileListing {
+    async fn read(&self, path: &Path) -> Result<Vec<u8>, FsError> {
+        self.inner.read(path).await
+    }
+    async fn write(&self, path: &Path, contents: &[u8]) -> Result<(), FsError> {
+        self.inner.write(path, contents).await
+    }
+    async fn metadata(&self, path: &Path) -> Result<trogonai_harness_host::Metadata, FsError> {
+        self.inner.metadata(path).await
+    }
+    async fn read_dir(&self, path: &Path) -> Result<Vec<std::path::PathBuf>, FsError> {
+        self.cancel_on_listing(path);
+        self.inner.read_dir(path).await
+    }
+    async fn remove(&self, path: &Path) -> Result<(), FsError> {
+        self.inner.remove(path).await
+    }
+    async fn remove_dir(&self, path: &Path) -> Result<(), FsError> {
+        self.inner.remove_dir(path).await
+    }
+    async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
+        self.inner.create_dir_all(path).await
+    }
+    async fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError> {
+        self.inner.rename(from, to).await
+    }
+    async fn canonicalize(&self, path: &Path) -> Result<std::path::PathBuf, FsError> {
+        self.inner.canonicalize(path).await
+    }
+    async fn read_link(&self, path: &Path) -> Result<Option<std::path::PathBuf>, FsError> {
+        self.inner.read_link(path).await
+    }
+    async fn entry_identity(&self, path: &Path) -> Result<trogonai_harness_types::FileIdentity, FsError> {
+        self.inner.entry_identity(path).await
+    }
+}
+
+#[test]
+fn a_load_cancelled_while_its_files_are_listed_is_cancelled() {
+    let cancel = CancelToken::new();
+    let files = CancelWhileListing {
+        inner: skill_with_files(),
+        cancel: cancel.clone(),
+    };
+    let skills = [entry("/work/.agents/skills/deploy", "deploy")];
+
+    let outcome = block_on(load_whole_by_location(
+        LoadEnv {
+            files: &files,
+            tracer: &Tracer::disabled(),
+            catalog: Catalog {
+                skills: &skills,
+                diagnostics: &[],
+            },
+            limits: &whole_read_limits(4096),
+            max_tool_result_bytes: Some(OutputLimit { max_bytes: 4096 }),
+            authorities: &SymlinkAuthorities::default(),
+        },
+        Path::new("/work/.agents/skills/deploy"),
+        None,
+        &cancel,
+    ));
+
+    assert!(cancel.is_cancelled(), "the listing never ran, so this proves nothing");
+    assert!(matches!(outcome, Err(SkillResourceError::Cancelled)), "{outcome:?}");
 }

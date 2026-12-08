@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What an automatic reviewer is shown, for each of the three kinds of call.
 
 use std::path::Path;

@@ -1,1 +1,3 @@
-pub(super) const HOST_TOOL: &str = "host_tool";
+use trogonai_harness_types::ToolName;
+
+pub(super) const HOST_TOOL: ToolName = ToolName::from_static("host_tool");

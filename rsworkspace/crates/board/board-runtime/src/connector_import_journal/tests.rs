@@ -1,0 +1,253 @@
+use std::collections::BTreeSet;
+
+use anyhow::Result;
+use board_domain::{
+    board::{
+        AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorSyncGrant, Grant, Grantee, Permission,
+        Principal,
+    },
+    thread::{ActorProfile, ConnectorActor, ConnectorActorKind, ConnectorOrigin, Content},
+};
+
+use super::append_fault_test_hook;
+use crate::{
+    Store, access::Caller, connector_delivery::ConnectorDeliveryError, connector_import::ConnectorPostInput,
+    lookup_index::connector_locations::Location, pull_watchers::SyncRegistration, reservation::Reserved,
+    test_support::Server,
+};
+
+const BOARD: &str = "brd-01jd0000000000000000000000";
+const KEY: &str = "journal";
+const EXTERNAL_THREAD: &str = "journal:room:root";
+const EXTERNAL_REPLY: &str = "external/keyless";
+
+struct Disarm;
+
+impl Drop for Disarm {
+    fn drop(&mut self) {
+        append_fault_test_hook::set(None);
+    }
+}
+
+fn caller(principal: Principal) -> Caller {
+    Caller {
+        can_create_board: matches!(principal, Principal::Person(_)),
+        credential_until: None,
+        profile: None,
+        profile_details: None,
+        access: AccessContext {
+            principal,
+            github: None,
+            groups: BTreeSet::new(),
+            delegated_cap: None,
+            role_cap: BTreeSet::from([Permission::Read, Permission::Post, Permission::Manage]),
+        },
+    }
+}
+
+fn input<'a>(channel: &'a ChannelPath, id: Option<&'a str>, thread: &str, message: &str) -> ConnectorPostInput<'a> {
+    ConnectorPostInput {
+        channel,
+        key: KEY,
+        from: Some(KEY),
+        id,
+        author: "journal:user:alice",
+        display: ConnectorActor {
+            handle: "alice".into(),
+            kind: ConnectorActorKind::Person.into(),
+            profile: ActorProfile {
+                name: "Alice".into(),
+                avatar: None,
+                workflow_repository: None,
+                workflow_repository_id: None,
+            }
+            .into(),
+        },
+        content: Content {
+            markdown: "external message".into(),
+            ..Default::default()
+        },
+        labels: Default::default(),
+        no_sync: false,
+        origin: Some(ConnectorOrigin {
+            channel: Some("journal:room".into()),
+            thread: thread.into(),
+            message: message.into(),
+            subthread: None,
+            context: None,
+        }),
+        mentioned: Default::default(),
+        attachments: vec![],
+        links: vec![],
+        reply_to: None,
+        after: None,
+    }
+}
+
+async fn started() -> Result<(Server, Store, Caller, ChannelPath)> {
+    let server = Server::start().await;
+    let store = Store::open(server.jetstream().await).await?;
+    let manager = caller(Principal::Person("manager".to_owned().try_into()?));
+    let connector = caller(Principal::Workload("connector".to_owned().try_into()?));
+    let channel: ChannelPath = "support/journal".parse()?;
+    for action in [
+        BoardAction::Create {
+            name: "Connector journal".into(),
+        },
+        BoardAction::CreateChannel { path: channel.clone() },
+        BoardAction::Grant(Grant {
+            id: "manager".into(),
+            pattern: ChannelPattern::Exact(channel.clone()),
+            grantee: Grantee::Individual(manager.access.principal.clone()),
+            permissions: BTreeSet::from([Permission::Read, Permission::Post, Permission::Manage]),
+        }),
+        BoardAction::Grant(Grant {
+            id: "connector".into(),
+            pattern: ChannelPattern::Exact(channel.clone()),
+            grantee: Grantee::Individual(connector.access.principal.clone()),
+            permissions: BTreeSet::from([Permission::Read, Permission::Post]),
+        }),
+        BoardAction::SetConnectorSync(ConnectorSyncGrant {
+            channel: channel.clone(),
+            workload_id: "connector".to_owned().try_into()?,
+            key: KEY.into(),
+            enabled: true,
+        }),
+    ] {
+        store.mutate_board(BOARD, &manager, action).await?;
+    }
+    store
+        .pull_watchers()
+        .await?
+        .register_with_sync(
+            BOARD,
+            &connector.access,
+            Default::default(),
+            0,
+            None,
+            vec![SyncRegistration {
+                key: KEY.into(),
+                platform: "fixture".into(),
+            }],
+        )
+        .await?;
+    Ok((server, store, connector, channel))
+}
+
+async fn copies_of(store: &Store, root: &str, message: &str) -> Result<usize> {
+    let state = store.thread_state(BOARD, root).await?;
+    Ok(state
+        .messages
+        .iter()
+        .filter_map(|entry| entry.message.as_option())
+        .filter(|landed| {
+            landed
+                .sync_import
+                .as_option()
+                .and_then(|metadata| metadata.origin.as_option())
+                .is_some_and(|origin| origin.message == message)
+        })
+        .count())
+}
+
+#[tokio::test]
+async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> Result<()> {
+    let (_server, store, connector, channel) = started().await?;
+    let root = Box::pin(store.import_connector_root(
+        BOARD,
+        &connector,
+        input(&channel, Some("root"), EXTERNAL_THREAD, "external/root"),
+    ))
+    .await?
+    .thread_id;
+
+    append_fault_test_hook::set(Some(root.clone()));
+    let _disarm = Disarm;
+    let interrupted = Box::pin(store.import_connector_reply(
+        BOARD,
+        &connector,
+        &root,
+        input(&channel, None, EXTERNAL_THREAD, EXTERNAL_REPLY),
+    ))
+    .await;
+    assert!(interrupted.is_err(), "the armed failure interrupts the first attempt");
+    // The interrupted attempt claimed the external message before it failed.
+    let message = location_identity(&connector, Location::Message(EXTERNAL_THREAD, EXTERNAL_REPLY))?;
+    let claimed = store
+        .reservation_holder(BOARD, &message, || async { Ok(None) })
+        .await?
+        .expect("the interrupted attempt reserved before it failed");
+    assert_eq!(copies_of(&store, &root, EXTERNAL_REPLY).await?, 0);
+
+    let retried = Box::pin(store.import_connector_reply(
+        BOARD,
+        &connector,
+        &root,
+        input(&channel, None, EXTERNAL_THREAD, EXTERNAL_REPLY),
+    ))
+    .await?;
+    assert_eq!(
+        claimed,
+        format!("{root}/{}", retried.message_id),
+        "the retry claims the external message as the owner the interrupted attempt recorded"
+    );
+    assert_eq!(copies_of(&store, &root, EXTERNAL_REPLY).await?, 1);
+
+    let duplicate = Box::pin(store.import_connector_reply(
+        BOARD,
+        &connector,
+        &root,
+        input(&channel, None, EXTERNAL_THREAD, EXTERNAL_REPLY),
+    ))
+    .await;
+    assert!(duplicate.is_err(), "an imported external message is not imported again");
+    assert_eq!(copies_of(&store, &root, EXTERNAL_REPLY).await?, 1);
+    Ok(())
+}
+
+fn location_identity(caller: &Caller, location: Location<'_>) -> Result<String> {
+    Ok(serde_json::to_string(&(
+        "connector-location",
+        caller.actor().as_str(),
+        &location,
+    ))?)
+}
+
+#[tokio::test]
+async fn a_root_refused_for_a_taken_message_gives_back_the_thread_it_reserved() -> Result<()> {
+    let (_server, store, connector, channel) = started().await?;
+    let thread = "journal:room:refused";
+    let message = "external/refused";
+    // Another root already holds the external message, but not the external thread around it.
+    let blocker = store
+        .reserve(
+            BOARD,
+            &location_identity(&connector, Location::Message(thread, message))?,
+            "thr-01jd0000000000000000000001/msg-01jd0000000000000000000001",
+            || async { Ok(None) },
+        )
+        .await?;
+    assert!(matches!(blocker, Reserved::Acquired));
+
+    let refused =
+        Box::pin(store.import_connector_root(BOARD, &connector, input(&channel, Some("refused"), thread, message)))
+            .await;
+    assert!(matches!(
+        refused
+            .expect_err("the external message belongs to another root")
+            .downcast_ref::<ConnectorDeliveryError>(),
+        Some(ConnectorDeliveryError::AlreadySynced)
+    ));
+    assert_eq!(
+        store
+            .reservation_holder(
+                BOARD,
+                &location_identity(&connector, Location::Thread(thread))?,
+                || async { Ok(None) }
+            )
+            .await?,
+        None,
+        "the refused import gave back the external thread it reserved first"
+    );
+    Ok(())
+}

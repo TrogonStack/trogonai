@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What a change to a file may do once the rules have had their say.
 
 use std::path::{Path, PathBuf};

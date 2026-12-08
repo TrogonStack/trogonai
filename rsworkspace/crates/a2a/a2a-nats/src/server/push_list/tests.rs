@@ -22,7 +22,7 @@ fn empty_response() -> a2a::types::ListTaskPushNotificationConfigsResponse {
 
 fn list_payload(req_id: i64) -> (async_nats::HeaderMap, Vec<u8>) {
     wire_request(
-        "tasks/pushNotificationConfig/list",
+        "ListTaskPushNotificationConfigs",
         RequestId::Number(req_id),
         serde_json::to_value(list_request()).unwrap(),
     )
@@ -69,7 +69,7 @@ async fn missing_params_returns_invalid_params_error() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     let (headers, payload) = wire_request(
-        "tasks/pushNotificationConfig/list",
+        "ListTaskPushNotificationConfigs",
         RequestId::Number(5),
         serde_json::Value::Null,
     );
@@ -83,7 +83,7 @@ async fn invalid_params_shape_returns_invalid_params_code() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     let (headers, payload) = wire_request(
-        "tasks/pushNotificationConfig/list",
+        "ListTaskPushNotificationConfigs",
         RequestId::Number(6),
         serde_json::json!({ "taskId": 42 }),
     );
@@ -110,7 +110,7 @@ async fn notification_without_id_is_dropped() {
     let nats = AdvancedMockNatsClient::new();
     let handler = stub();
     let (headers, payload) = wire_notification(
-        "tasks/pushNotificationConfig/list",
+        "ListTaskPushNotificationConfigs",
         serde_json::json!({ "taskId": "task-1" }),
     );
     handle(&handler, &headers, &payload, Some("r".into()), &nats).await;

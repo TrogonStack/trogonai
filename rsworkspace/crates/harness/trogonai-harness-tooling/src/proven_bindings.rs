@@ -3,7 +3,17 @@
 use trogonai_harness_permissions::classification::{Action, ProvenBindings};
 use trogonai_harness_permissions::command_lex;
 
+use std::path::{Component, Path, PathBuf};
+
+use trogonai_harness_workspace::repository_git_programs;
+
 use crate::current_branch;
+
+mod constants;
+use constants::{
+    DIRECTORY_CHANGES, GIT_LOCATION_SETTINGS, GIT_OPTIONS_WITH_VALUE, MAX_NESTED_SCRIPTS, SCOPE_BRACKETS, SCOPE_ENDS,
+    SHELL_WORD_BREAKS,
+};
 
 /// What a review may treat as already settled about the call.
 ///
@@ -18,20 +28,217 @@ pub async fn proven_bindings_for_action(
     let Action::Command(command) = action else {
         return ProvenBindings::default();
     };
-    let Some(expected) = direct_git_push_branch(command.command) else {
-        return ProvenBindings::default();
-    };
-    let Some(branch) = current_branch::read_current_branch(files, std::path::Path::new(command.resolved_cwd)).await
-    else {
-        return ProvenBindings::default();
-    };
-    if expected == branch {
-        ProvenBindings {
-            current_branch: Some(branch),
-        }
-    } else {
-        ProvenBindings::default()
+    let cwd = Path::new(command.resolved_cwd);
+    let mut bindings = ProvenBindings::default();
+    let targets = git_targets(command.command, cwd);
+    let label = targets.dirs.len() > 1;
+    for dir in &targets.dirs {
+        // Git looks for its repository from the directory it is really in,
+        // so a link on the way there leads it to the repository the link
+        // points into, not the one around the link. A directory that cannot
+        // be resolved is scanned as written, but that is only a guess.
+        let dir = &match files.canonicalize(dir).await {
+            Ok(real) => real,
+            Err(_) => {
+                bindings.repository_git_programs_incomplete = true;
+                dir.clone()
+            }
+        };
+        let found = repository_git_programs(files, dir).await;
+        bindings.repository_git_programs_incomplete |= !found.complete;
+        bindings
+            .repository_git_programs
+            .extend(found.entries.into_iter().map(|entry| match label {
+                true => format!("{}: {entry}", dir.display()),
+                false => entry,
+            }));
     }
+    bindings.repository_git_programs_incomplete |= !targets.certain;
+    if let Some(expected) = direct_git_push_branch(command.command)
+        && let Some(branch) = current_branch::read_current_branch(files, cwd).await
+        && expected == branch
+    {
+        bindings.current_branch = Some(branch);
+    }
+    bindings
+}
+
+/// The directories a command would run git in, as far as its text tells.
+#[derive(Debug, PartialEq, Eq)]
+struct GitTargets {
+    /// Each directory git would start in, in the order the command names them.
+    dirs: Vec<PathBuf>,
+    /// False when git may run somewhere these do not cover: a directory that
+    /// is only known once the shell expands it, a variable or option that
+    /// points git at another repository, or nesting too deep to follow.
+    certain: bool,
+}
+
+/// Where the command would run git.
+///
+/// `cd` moves the directory for the words after it, `git -C` for that one
+/// git, and a script handed to a shell as one quoted word is read the same
+/// way. Following them matters because the repository whose config runs is
+/// the one git starts in, not the one the command was typed in. Anything
+/// this cannot follow makes the answer uncertain rather than wrong.
+fn git_targets(command: &str, cwd: &Path) -> GitTargets {
+    let mut targets = GitTargets {
+        dirs: Vec::new(),
+        certain: true,
+    };
+    collect_git_targets(command, cwd, MAX_NESTED_SCRIPTS, &mut targets);
+    targets
+}
+
+fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut GitTargets) {
+    let Ok(argv) = command_lex::tokenize_argv(command) else {
+        if mentions_git(command) {
+            targets.add(cwd);
+            targets.certain = false;
+        }
+        return;
+    };
+    let mut dir = cwd.to_path_buf();
+    let one_chain = command_is_one_and_chain(command, &argv);
+    let mut index = 0;
+    while index < argv.len() {
+        let value = argv[index].value.as_str();
+        if GIT_LOCATION_SETTINGS.iter().any(|name| value.starts_with(name)) {
+            targets.certain = false;
+        }
+        if !argv[index].quoted && DIRECTORY_CHANGES.contains(&value) {
+            match argv.get(index + 1) {
+                Some(next)
+                    if !is_operator(next)
+                        && literal_shell_token(next.raw)
+                        && !next.value.starts_with('-')
+                        && command_lex::redirection_kind(&next.value).is_none() =>
+                {
+                    dir = directory_after(&dir, &next.value, targets);
+                    // The new directory holds for the git after it only when
+                    // the change is a link of one `&&` chain: then git runs
+                    // after it, in the same shell, and only if it worked.
+                    let opens_chain = index == 0 || argv.get(index - 1).is_some_and(is_and);
+                    let closes_link = argv.get(index + 2).is_none_or(is_and);
+                    targets.certain &= one_chain && opens_chain && closes_link;
+                    index += 2;
+                }
+                _ => {
+                    targets.certain = false;
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if is_git(value) {
+            let mut git_dir = dir.clone();
+            index += 1;
+            while let Some(option) = argv.get(index).filter(|token| token.value.starts_with('-')) {
+                if GIT_LOCATION_SETTINGS.iter().any(|name| option.value.starts_with(name)) {
+                    targets.certain = false;
+                }
+                if let Some(attached) = option.value.strip_prefix("-C").filter(|rest| !rest.is_empty()) {
+                    match literal_shell_token(option.raw) {
+                        true => git_dir = directory_after(&git_dir, attached, targets),
+                        false => targets.certain = false,
+                    }
+                } else if GIT_OPTIONS_WITH_VALUE.contains(&option.value.as_str()) {
+                    match argv.get(index + 1) {
+                        Some(next) if option.value == "-C" && literal_shell_token(next.raw) => {
+                            git_dir = directory_after(&git_dir, &next.value, targets);
+                        }
+                        Some(_) if option.value == "-C" => targets.certain = false,
+                        _ => {}
+                    }
+                    index += 1;
+                }
+                index += 1;
+            }
+            targets.add(&git_dir);
+            continue;
+        }
+        if mentions_git(value) && value != command {
+            match depth {
+                0 => {
+                    targets.add(&dir);
+                    targets.certain = false;
+                }
+                _ => collect_git_targets(value, &dir, depth - 1, targets),
+            }
+        }
+        index += 1;
+    }
+}
+
+impl GitTargets {
+    fn add(&mut self, dir: &Path) {
+        if !self.dirs.iter().any(|known| known == dir) {
+            self.dirs.push(dir.to_path_buf());
+        }
+    }
+}
+
+fn is_git(word: &str) -> bool {
+    word == "git" || word.ends_with("/git")
+}
+
+fn is_and(token: &command_lex::ArgvToken<'_>) -> bool {
+    !token.quoted && token.value == "&&"
+}
+
+/// Whether `command` is simple commands joined only by `&&`, so a directory
+/// change in it holds for every word after it. A pipeline, a background job,
+/// `;`, `||`, a new line, a subshell, a group or `popd` each end that.
+fn command_is_one_and_chain(command: &str, argv: &[command_lex::ArgvToken<'_>]) -> bool {
+    !command.contains('\n')
+        && argv.iter().all(|token| {
+            token.quoted
+                || !(SCOPE_ENDS.contains(&token.value.as_str())
+                    || token.value.contains(|c: char| SCOPE_BRACKETS.contains(c)))
+        })
+}
+
+fn is_operator(token: &command_lex::ArgvToken<'_>) -> bool {
+    !token.quoted && matches!(token.value.as_str(), "|" | "||" | "&&" | ";" | "&")
+}
+
+/// Whether any word of `text` could start git, splitting at whatever a shell
+/// would split at. Over-matching only adds evidence.
+fn mentions_git(text: &str) -> bool {
+    text.split(|c: char| c.is_whitespace() || SHELL_WORD_BREAKS.contains(c))
+        .any(is_git)
+}
+
+/// Where `git -C path` or `cd path` moves from `base`.
+///
+/// Git changes directory the way the system does, and so does `cd` once
+/// `set -P` or `cd -P` asks it to, so a `..` after a link leaves the
+/// directory the link points into, not the one the text names. Read without
+/// asking the disk, such a path is only a guess.
+fn directory_after(base: &Path, path: &str, targets: &mut GitTargets) -> PathBuf {
+    if Path::new(path)
+        .components()
+        .any(|component| component == Component::ParentDir)
+    {
+        targets.certain = false;
+    }
+    join(base, path)
+}
+
+/// `base` joined with `path` the way `cd` would, without asking the disk.
+fn join(base: &Path, path: &str) -> PathBuf {
+    let mut joined = base.to_path_buf();
+    for component in Path::new(path).components() {
+        match component {
+            Component::RootDir | Component::Prefix(_) => joined = PathBuf::from(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                joined.pop();
+            }
+            Component::Normal(name) => joined.push(name),
+        }
+    }
+    joined
 }
 
 /// Extracts the branch operand from a direct `git push` command.

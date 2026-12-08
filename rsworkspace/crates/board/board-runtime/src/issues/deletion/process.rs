@@ -4,7 +4,9 @@
 //! recorded on `{board}.issue_deleted.{id}` after the command it stands for
 //! succeeded, so a crash resumes at the first step without a record. Stores
 //! written before the process manager hold a single `issue.deleted` event on
-//! that subject, which replays as a completed process.
+//! that subject, which replays as a completed process. That marker is either a
+//! bare `DeletedIssue` protobuf or, when written before the protobuf
+//! migration, the legacy JSON tombstone.
 
 use std::convert::Infallible;
 
@@ -135,17 +137,29 @@ impl EventEncode for DeletionStepRecorded {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(super) enum DeletionStepDecodeError {
+    #[error(transparent)]
+    Proto(#[from] buffa::DecodeError),
+    #[error(transparent)]
+    LegacyJson(#[from] serde_json::Error),
+}
+
 impl EventDecode for DeletionStepRecorded {
-    type Error = buffa::DecodeError;
+    type Error = DeletionStepDecodeError;
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
         let Some(step) = DeletionStep::from_event_type(event.event_type) else {
             return Ok(EventDecodeOutcome::Skipped);
         };
-        Ok(EventDecodeOutcome::Decoded(Self {
-            step,
-            record: v1::DeletedIssue::decode_from_slice(event.payload)?,
-        }))
+        // A protobuf `DeletedIssue` never starts with `{` (field 15, start group),
+        // so the leading byte tells a pre-migration JSON marker apart.
+        let record = if event.payload.first() == Some(&b'{') {
+            trogonai_proto::issues::decode_legacy_tombstone(event.payload)?
+        } else {
+            v1::DeletedIssue::decode_from_slice(event.payload)?
+        };
+        Ok(EventDecodeOutcome::Decoded(Self { step, record }))
     }
 }
 

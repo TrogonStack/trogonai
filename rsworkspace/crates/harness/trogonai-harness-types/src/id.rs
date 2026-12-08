@@ -1,5 +1,6 @@
 //! Opaque, non-empty identifiers.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -37,12 +38,28 @@ pub enum IdError {
 macro_rules! string_id {
     ($(#[$meta:meta])* $name:ident, $label:literal) => {
         string_id!($(#[$meta])* $name, $label, anything_non_empty);
+
+        impl $name {
+            /// Wraps a name written into the source, checked when it is built.
+            ///
+            /// Use it in a `const` item, where an empty name fails the build
+            /// instead of a run.
+            ///
+            /// # Panics
+            ///
+            /// When `raw` is empty.
+            #[must_use]
+            pub const fn from_static(raw: &'static str) -> Self {
+                assert!(!raw.is_empty(), concat!($label, " id must not be empty"));
+                Self(Cow::Borrowed(raw))
+            }
+        }
     };
     ($(#[$meta:meta])* $name:ident, $label:literal, $check:ident) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
         #[serde(transparent)]
-        pub struct $name(String);
+        pub struct $name(Cow<'static, str>);
 
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
@@ -58,7 +75,7 @@ macro_rules! string_id {
                     return Err(IdError::Empty { kind: $label });
                 }
                 $check(&raw, $label)?;
-                Ok(Self(raw))
+                Ok(Self(Cow::Owned(raw)))
             }
 
             /// Borrows the underlying text.
@@ -70,7 +87,7 @@ macro_rules! string_id {
             /// Unwraps into the owned text.
             #[must_use]
             pub fn into_string(self) -> String {
-                self.0
+                self.0.into_owned()
             }
         }
 

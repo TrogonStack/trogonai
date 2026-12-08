@@ -166,6 +166,15 @@ async fn a_retried_completion_saves_outputs_once_after_only_the_thread_committed
     );
     assert!(
         store
+            .thread_state(BOARD, TASK)
+            .await?
+            .task()
+            .unwrap()
+            .status()
+            .is_completed()
+    );
+    assert!(
+        store
             .list_issue_artifacts(BOARD, &owner, &issue.id, 0, 10)
             .await?
             .0
@@ -196,6 +205,53 @@ async fn a_retried_completion_saves_outputs_once_after_only_the_thread_committed
             .status()
             .is_completed()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn racing_identical_completions_return_one_receipt() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let store = Store::open(js.clone()).await?;
+    let owner = caller(false);
+    let issue = linked(&store, &owner).await?;
+    let wanted = outputs("worker");
+    let barrier = tokio::sync::Barrier::new(2);
+    let complete = async || {
+        barrier.wait().await;
+        store
+            .complete_task_with_artifacts(BOARD, &owner, &issue.id, TASK, 1, wanted.clone())
+            .await
+    };
+    let (left, right) = tokio::join!(complete(), complete());
+    assert_eq!(left?, [1, 2]);
+    assert_eq!(right?, [1, 2]);
+
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let subject = format!("trogonai.board.v1.events.{BOARD}.thread.{TASK}");
+    let mut completions = 0;
+    let mut next = 1;
+    loop {
+        let raw = match stream.get_first_raw_message_by_subject(&subject, next).await {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => break,
+            Err(error) => return Err(error.into()),
+        };
+        next = raw.sequence + 1;
+        let event = <board_domain::thread::ThreadEvent as buffa::Message>::decode_from_slice(&raw.payload)?;
+        if matches!(
+            event
+                .change()
+                .and_then(|change| change.task_event())
+                .and_then(|task| task.case()),
+            Some(trogonai_proto::board::threads::TaskEventCase::Completed(_))
+        ) {
+            completions += 1;
+        }
+    }
+    assert_eq!(completions, 1);
+    let (saved, _) = store.list_issue_artifacts(BOARD, &owner, &issue.id, 0, 10).await?;
+    assert_eq!(saved.len(), wanted.len());
     Ok(())
 }
 

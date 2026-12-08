@@ -22,13 +22,13 @@ use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::fs::FileSystem;
 use trogonai_harness_images::store::{SnapshotDirectory, SnapshotFailureError};
 use trogonai_harness_images::{
-    CaptureAbandonedError, CaptureBudget, MAX_IMAGE_BYTES, ProviderImageLimits, capture_rejection_notice,
-    image_placeholder, write_image_placeholder,
+    CaptureAbandonedError, CaptureBudget, MAX_IMAGE_BYTES, capture_rejection_notice, image_placeholder,
+    write_image_placeholder,
 };
 use trogonai_harness_text::base64;
-use trogonai_harness_types::ImageAttachment;
 use trogonai_harness_types::chat::Message;
 use trogonai_harness_types::history::HistoryTurn;
+use trogonai_harness_types::{ImageAttachment, ProviderImageLimits};
 
 use crate::prompt::image_admission::{AdmissionOutcome, admit_off_thread};
 use crate::prompt::prompt_failure::PromptInputFailure;

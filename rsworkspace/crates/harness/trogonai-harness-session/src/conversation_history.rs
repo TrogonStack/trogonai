@@ -441,6 +441,7 @@ impl ConversationTurnBuilder {
         let user = self.user.take().expect("a user turn started this");
         let replay = self.pending_replay.take();
         Ok(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+            definition: completed.definition,
             user,
             assistant,
             execution,
@@ -474,6 +475,7 @@ impl ConversationTurnBuilder {
         let execution = self.take_execution(value.files, value.turn_summary)?;
         let user = self.user.take().expect("a user turn started this");
         Ok(HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+            definition: value.definition,
             user,
             assistant,
             tool_call,

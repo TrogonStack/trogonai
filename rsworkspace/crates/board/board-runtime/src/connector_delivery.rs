@@ -250,7 +250,7 @@ impl Store {
         caller: &Caller,
         id: &str,
     ) -> Result<ConnectorDeliverySnapshot> {
-        for _ in 0..16 {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let head = self.stream().get_info().await?.state.last_sequence;
             let (root, state, channel, keys) = Box::pin(self.retained_delivery_state(board, caller, id)).await?;
             let link = Self::delivery_view(caller, &root, &state, channel, &keys)?;
@@ -303,7 +303,7 @@ impl Store {
         locations: &[ConnectorLocationLookup],
     ) -> Result<Option<ConnectorLocatedMessage>> {
         ensure!((1..=4096).contains(&locations.len()), ConnectorDeliveryError::Invalid);
-        for _ in 0..16 {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let head = self.stream().get_info().await?.state.last_sequence;
             let mut found = None;
             for location in locations {
@@ -611,7 +611,7 @@ impl Store {
         input: ConnectorReceiptInput,
     ) -> Result<ConnectorReceiptOutcome> {
         let (id, delivery) = delivery(caller, input)?;
-        for _ in 0..16 {
+        for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let (root, _, channel, keys) = self.delivery_state(board, caller, &id).await?;
             let seen = self.observe_thread(board, &root).await?;
             let state = &seen.state;
