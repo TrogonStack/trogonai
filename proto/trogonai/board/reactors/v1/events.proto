@@ -1,0 +1,82 @@
+edition = "2024";
+
+package trogonai.board.reactors.v1;
+
+// ReactorEvent is one change to the process manager of a board reactor. Each
+// board has one stream per reactor. A lane is one schedule or one watcher
+// registration inside that stream, and a step is one occurrence or feed cursor
+// the lane observed.
+message ReactorEvent {
+  oneof event {
+    CommandIssued issued = 1;
+    StepSettled settled = 2;
+    StepFailed failed = 3;
+  }
+}
+
+// ReactorCommand is the command a reactor issued for one step.
+enum ReactorCommand {
+  REACTOR_COMMAND_UNSPECIFIED = 0;
+  // Writes the occurrence message of a schedule.
+  REACTOR_COMMAND_DELIVER_OCCURRENCE = 1;
+  // Records that the schedule owner lost access to the occurrence.
+  REACTOR_COMMAND_REVOKE_OCCURRENCE = 2;
+  // Cancels the schedule because the thread it replies to was deleted.
+  REACTOR_COMMAND_CANCEL_OCCURRENCE = 3;
+  // Delivers one feed event to a watcher target.
+  REACTOR_COMMAND_DELIVER_EVENT = 4;
+  // Dead-letters one feed event that exhausted its retries.
+  REACTOR_COMMAND_DEAD_LETTER_EVENT = 5;
+}
+
+// StepOutcome is how a lane finished one step.
+enum StepOutcome {
+  STEP_OUTCOME_UNSPECIFIED = 0;
+  STEP_OUTCOME_DELIVERED = 1;
+  // The step needed no command, such as a feed event the watcher does not see.
+  STEP_OUTCOME_SKIPPED = 2;
+  STEP_OUTCOME_REVOKED = 3;
+  STEP_OUTCOME_CANCELED = 4;
+  STEP_OUTCOME_DEAD_LETTERED = 5;
+}
+
+// CommandIssued records the command a lane decided for a step before the
+// reactor runs it. A reactor that restarts finds it and runs the same command
+// again instead of deciding anew.
+message CommandIssued {
+  string lane = 1 [features.field_presence = LEGACY_REQUIRED];
+  // The step the lane had settled when it observed this one. Empty before the first.
+  string after = 2 [features.field_presence = LEGACY_REQUIRED];
+  string step = 3 [features.field_presence = LEGACY_REQUIRED];
+  ReactorCommand command = 4 [features.field_presence = LEGACY_REQUIRED];
+  // The idempotency key the issued command carries.
+  string command_id = 5 [features.field_presence = LEGACY_REQUIRED];
+  // Delivery attempts that failed before this command was issued.
+  uint32 failures = 6 [features.field_presence = LEGACY_REQUIRED];
+  // Identifies the worker attempt that holds the command. Only the holder
+  // settles or fails it, and a takeover replaces it by naming it.
+  string attempt = 7 [features.field_presence = LEGACY_REQUIRED];
+  // Until when, in Unix milliseconds, the holder keeps the command before
+  // another worker may take it over.
+  uint64 lease_until_ms = 8 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// StepSettled records that a lane finished a step; the lane moves past it.
+message StepSettled {
+  string lane = 1 [features.field_presence = LEGACY_REQUIRED];
+  string step = 2 [features.field_presence = LEGACY_REQUIRED];
+  StepOutcome outcome = 3 [features.field_presence = LEGACY_REQUIRED];
+  // The attempt that held the settled command. Empty when the step settled
+  // without one, such as a feed event the watcher does not see.
+  string attempt = 4 [features.field_presence = IMPLICIT];
+}
+
+// StepFailed records a failed delivery that the lane retries after next_at_ms.
+message StepFailed {
+  string lane = 1 [features.field_presence = LEGACY_REQUIRED];
+  string step = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 failures = 3 [features.field_presence = LEGACY_REQUIRED];
+  uint64 next_at_ms = 4 [features.field_presence = LEGACY_REQUIRED];
+  // The attempt that held the failed command.
+  string attempt = 5 [features.field_presence = LEGACY_REQUIRED];
+}

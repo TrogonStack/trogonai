@@ -3,6 +3,7 @@ mod codec;
 pub mod forms;
 pub mod handles;
 pub mod pull_watchers;
+pub mod reactors;
 pub mod relationships;
 pub mod requests;
 pub mod reservations;
@@ -12,6 +13,7 @@ pub mod slack_inbound;
 pub mod subscriptions;
 pub mod tasks;
 pub mod threads;
+pub mod uploads;
 pub mod views;
 pub mod watchers;
 

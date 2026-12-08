@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::kv;
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use trogon_decider::Events;
 use trogon_decider_nats::{StreamSubject, subject_current_position};
 use trogon_decider_runtime::{ExecutionResult, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead};
@@ -16,6 +16,9 @@ use crate::{
     thread_revision::is_revision_conflict,
 };
 
+#[cfg(test)]
+pub(crate) mod race_test_hook;
+
 type Outcome = ExecutionResult<ThreadState, ThreadEvent>;
 
 #[derive(Clone, Copy)]
@@ -24,7 +27,7 @@ struct ConnectorGuard<'a> {
     intake: Option<&'a ConnectorIntake>,
 }
 
-#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Deserialize)]
 struct InboxIntent {
     id: String,
     key: String,
@@ -44,7 +47,7 @@ impl ConnectorGuard<'_> {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 enum Claim {
     Vacant,
     Pending {
@@ -58,16 +61,28 @@ enum Claim {
     },
 }
 
-async fn update(bucket: &kv::Store, key: &str, revision: u64, claim: &Claim) -> Result<Option<u64>> {
-    match bucket.update(key, serde_json::to_vec(claim)?.into(), revision).await {
-        Ok(rev) => Ok(Some(rev)),
-        Err(err) if err.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(None),
+/// Removes a drained legacy claim. When another writer changed it first the caller reads it again.
+async fn release(bucket: &kv::Store, key: &str, revision: u64) -> Result<()> {
+    match bucket.delete_expect_revision(key, Some(revision)).await {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == kv::DeleteErrorKind::WrongLastRevision => Ok(()),
         Err(err) => Err(err.into()),
     }
 }
 
+/// Records `thread` as the owner of `id` in its reservation subject. A reservation that already
+/// names another thread is the authority, so the drained claim adds nothing to it.
+async fn adopt(store: &Store, board: &str, thread: &str, id: &str, fingerprint: Option<[u8; 32]>) -> Result<()> {
+    match store.reserve_message_id(board, thread, id, fingerprint).await {
+        Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::MessageExists)) => Ok(()),
+        other => other,
+    }
+}
+
 impl Lookups {
-    /// The intent and stream revision let another writer safely finish a reply after a lost acknowledgement.
+    /// Replies run through the Thread decider; the command's idempotency key settles a retry.
+    /// Write-ahead claims an older release left in `board-message-claims` are drained here: each is
+    /// finished or released, then deleted, and no new claim is ever written.
     pub(crate) async fn reply(store: &Store, board: &str, cmd: &ThreadCommand) -> Result<Outcome> {
         Box::pin(Self::reply_guarded(store, board, cmd, None)).await
     }
@@ -115,8 +130,10 @@ impl Lookups {
             };
             match claim {
                 Claim::Committed { thread } => {
-                    ensure!(thread == cmd.thread_id, "message id belongs to another thread");
-                    return Box::pin(execute(store, board, cmd, None, connector)).await;
+                    // The claim named the thread that owns the id. Its reservation subject records
+                    // that from now on, so the claim can go.
+                    adopt(store, board, &thread, id, None).await?;
+                    release(&claims, &key, revision).await?;
                 }
                 Claim::Pending {
                     expected,
@@ -191,18 +208,15 @@ async fn finish(
             landed_reply(store, board, home, cmd, expected, id).await?.ok_or(error)
         }
     };
-    let next = if result.is_ok() {
-        Claim::Committed {
-            thread: cmd.thread_id.clone(),
-        }
-    } else {
-        Claim::Vacant
-    };
-    update(claims, key, revision, &next).await?;
+    if result.is_ok() {
+        adopt(store, board, &cmd.thread_id, id, Some(cmd.fingerprint()?)).await?;
+    }
+    // Finished or released, the claim is drained either way.
+    release(claims, key, revision).await?;
     result
 }
 
-/// Looks for the reply a lost acknowledgement may have left behind, without folding the stream.
+/// Looks for the reply a lost acknowledgement may have left behind after the claim's recorded revision.
 async fn landed_reply(
     store: &Store,
     board: &str,
@@ -219,7 +233,7 @@ async fn landed_reply(
     let history = adapter
         .read_stream(ReadStreamRequest {
             stream_id: cmd.thread_id.as_str(),
-            from: ReadFrom::Beginning,
+            from: ReadFrom::after(expected)?,
         })
         .await?;
     for record in history.events {
@@ -230,7 +244,7 @@ async fn landed_reply(
             .decode::<ThreadEvent>()?
             .into_decoded()
             .context("unknown thread event")?;
-        if record.stream_position > expected && event.message.id == id && posted(&event) {
+        if event.message.id == id && posted(&event) {
             let fingerprint = cmd.fingerprint()?;
             if let Some(key) = &cmd.idempotency_key {
                 ensure!(
@@ -253,8 +267,9 @@ async fn landed_reply(
     Ok(None)
 }
 
-/// Runs the reply through the shared decider runtime. The command's idempotency key makes a retry
-/// settle as `AlreadyApplied`; `expected` pins a drained legacy claim to the revision it recorded.
+/// Runs the reply through the shared decider runtime, pinned to the Thread subject revision it
+/// observed. The command's idempotency key makes a retry settle as `AlreadyApplied`; `expected`
+/// pins a drained legacy claim to the revision it recorded instead.
 async fn execute(
     store: &Store,
     board: &str,
@@ -278,16 +293,20 @@ async fn execute(
     for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
         // A message id is unique across threads, which no one Thread subject decides. Reserve it
         // for this thread only once the decider would accept the reply, so a reply that fails its
-        // own validation never holds the id.
+        // own validation never holds the id. A drained claim's append is pinned to a revision that
+        // may be stale, so it reserves only after `finish` proves the reply landed.
         let seen = store.observe_thread(board, &cmd.thread_id).await?;
-        if seen.state.decide(cmd).is_ok() {
+        if expected.is_none() && seen.state.decide(cmd).is_ok() {
             store
                 .reserve_message_id(board, &cmd.thread_id, id, Some(cmd.fingerprint()?))
                 .await?;
         }
-        // The reply records its author the way every connector-attributed Thread write does, so
-        // projections that match an event to its claimant by the actor header can read it.
-        match Box::pin(store.append_thread_recorded(board, cmd, expected, Some(&cmd.actor))).await {
+        #[cfg(test)]
+        if let Some(hook) = race_test_hook::get() {
+            hook.hold(&cmd.thread_id).await;
+        }
+        // Pin the append to the observed revision and record the actor for claimant projections.
+        match Box::pin(store.append_thread_recorded(board, cmd, expected.or(seen.position), Some(&cmd.actor))).await {
             // An unpinned write lost a race: the decider decides again against the newer revision.
             Err(error) if expected.is_none() && is_revision_conflict(&error) => {}
             other => return other,
