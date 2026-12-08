@@ -233,6 +233,65 @@ async fn two_schedule_workers_issue_and_post_an_occurrence_once() {
     assert_eq!(issued(&events).len(), 1);
 }
 
+fn outcomes_of(events: &[ReactorEvent]) -> Vec<Option<v1::StepOutcome>> {
+    settled(events)
+        .iter()
+        .map(|settled| settled.outcome.as_known())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_schedule_that_crashed_after_revoking_settles_as_revoked() {
+    let board = "brd-01jd0000000000000000000a10";
+    let (_server, store, who) = started(board).await;
+    let schedules = due_schedule(&store, board, &who).await;
+    // The owner lost access, so the step revokes the occurrence and crashes before settling.
+    let fault = crash(board, FaultPoint::Ran);
+    let crashed = Box::pin(schedules.step(board, SCH, async |_| Ok(None))).await;
+    assert!(crashed.is_err());
+    drop(fault);
+    let resumed = Box::pin(Schedules::open(&store)).await.unwrap();
+    let view = Box::pin(resumed.step(board, SCH, async |_| Ok(None))).await.unwrap();
+    assert_eq!(view.status, ScheduleStatus::AccessRevoked);
+    let events = reactor_events(&store, board, ReactorKind::Schedules).await;
+    assert_eq!(outcomes_of(&events), [Some(v1::StepOutcome::STEP_OUTCOME_REVOKED)]);
+    let lane = ProcessManager::open(&store, ReactorKind::Schedules)
+        .await
+        .unwrap()
+        .lane(board, SCH)
+        .await
+        .unwrap();
+    assert!(lane.pending.is_none(), "the revoked occurrence leaves the lane");
+}
+
+#[tokio::test]
+async fn a_schedule_canceled_before_its_delivery_starts_settles_as_skipped_without_posting() {
+    let board = "brd-01jd0000000000000000000a11";
+    let (_server, store, who) = started(board).await;
+    let schedules = due_schedule(&store, board, &who).await;
+    let pause = Pause::new();
+    let _paused = fault_test_hook::install(Fault {
+        board: board.to_owned(),
+        point: FaultPoint::Observed,
+        action: Action::Pause(pause.clone()),
+    });
+    // The step decided to deliver, then the owner canceled the schedule before it started.
+    let (stepped, canceled) = tokio::join!(
+        Box::pin(schedules.step(board, SCH, async |_| Ok(Some(who.clone())))),
+        async {
+            pause.reached().await;
+            let canceled = schedules.cancel(board, SCH, &who).await;
+            pause.resume().await;
+            canceled
+        }
+    );
+    assert_eq!(canceled.unwrap().status, ScheduleStatus::Canceled);
+    assert_eq!(stepped.unwrap().status, ScheduleStatus::Canceled);
+    assert_eq!(posts(&store, board, &who).await, 0);
+    let events = reactor_events(&store, board, ReactorKind::Schedules).await;
+    assert_eq!(outcomes_of(&events), [Some(v1::StepOutcome::STEP_OUTCOME_SKIPPED)]);
+}
+
 /// Registers a watcher whose NATS target a JetStream stream captures, deduplicating on
 /// `Nats-Msg-Id`, then posts one message for it.
 async fn watched(server: &Server, store: &Store, board: &str, who: &Caller) -> jetstream::stream::Stream {

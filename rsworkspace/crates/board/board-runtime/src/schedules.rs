@@ -590,6 +590,21 @@ impl Schedules {
     {
         let view = Self::load(&self.store, board, id).await?;
         let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+        let lane = self.reactor.lane(board, id).await?;
+        let current = match view.status {
+            ScheduleStatus::Pending { due_at_ms } | ScheduleStatus::Delivering { due_at_ms } => Some(due_at_ms),
+            _ => None,
+        };
+        let recorded = match lane.pending {
+            Some(pending) if current.is_some_and(|due| pending.step == due.to_string()) => Some(pending),
+            Some(stale) => {
+                // The schedule moved past this command's occurrence, possibly to a terminal status
+                // after a crash. The schedule and the occurrence's thread show what took effect.
+                Box::pin(self.reconcile(board, id, &view, &stale)).await?;
+                None
+            }
+            None => None,
+        };
         let due = match view.status {
             ScheduleStatus::Pending { due_at_ms } if due_at_ms > now => {
                 self.arm(board, &view).await?;
@@ -599,16 +614,6 @@ impl Schedules {
             _ => return Ok(view),
         };
         let occurrence = Occurrence::new(board, id, due, &view)?;
-        let lane = self.reactor.lane(board, id).await?;
-        let recorded = match lane.pending {
-            Some(pending) if pending.step == occurrence.step => Some(pending),
-            Some(stale) => {
-                // The schedule moved past this occurrence, so its command already took effect.
-                Box::pin(self.settle(&occurrence, &stale.step, implied(stale.command), &stale.attempt)).await?;
-                None
-            }
-            None => None,
-        };
         let after = if recorded.is_some() { None } else { lane.after.clone() };
         if recorded.is_none() && after.as_deref() == Some(occurrence.step.as_str()) {
             return Self::load(&self.store, board, id).await;
@@ -746,10 +751,43 @@ impl Schedules {
                 anyhow::bail!("{command:?} does not withdraw a schedule occurrence")
             }
         };
-        let view = Box::pin(self.apply(occurrence, SCHEDULER_ACTOR, event)).await?;
+        let applied = Box::pin(self.apply(occurrence, SCHEDULER_ACTOR, event)).await?;
         reactors::fault(&occurrence.board, FaultPoint::Ran).await?;
-        Box::pin(self.settle(occurrence, &occurrence.step, implied(command), attempt)).await?;
+        let (view, outcome) = match applied {
+            Applied::Taken(view) => (view, implied(command)),
+            Applied::Refused(view) => {
+                let outcome = Box::pin(self.evidence(occurrence, &view, command)).await?;
+                (view, outcome)
+            }
+        };
+        Box::pin(self.settle(occurrence, &occurrence.step, outcome, attempt)).await?;
         Ok(view)
+    }
+
+    /// Settles a recorded command whose occurrence the schedule moved past.
+    async fn reconcile(&self, board: &str, id: &str, view: &ScheduleView, pending: &Pending) -> Result<()> {
+        let due = pending.step.parse().context("invalid schedule step")?;
+        let occurrence = Occurrence::new(board, id, due, view)?;
+        let outcome = Box::pin(self.evidence(&occurrence, view, pending.command)).await?;
+        Box::pin(self.settle(&occurrence, &pending.step, outcome, &pending.attempt)).await
+    }
+
+    /// The outcome `command` had on `occurrence`, read from the schedule and the occurrence's
+    /// thread. Only a landed message is a delivery; a command whose effect is absent was skipped.
+    async fn evidence(
+        &self,
+        occurrence: &Occurrence,
+        view: &ScheduleView,
+        command: StepCommand,
+    ) -> Result<StepOutcome> {
+        Ok(match command {
+            StepCommand::RevokeOccurrence if view.status == ScheduleStatus::AccessRevoked => StepOutcome::Revoked,
+            StepCommand::CancelOccurrence if view.status == ScheduleStatus::Canceled => StepOutcome::Canceled,
+            StepCommand::DeliverOccurrence if Box::pin(occurrence.landed(&self.store)).await?.is_some() => {
+                StepOutcome::Delivered
+            }
+            _ => StepOutcome::Skipped,
+        })
     }
 
     async fn deliver(
@@ -760,15 +798,20 @@ impl Schedules {
         attempt: &str,
     ) -> Result<ScheduleView> {
         let board = occurrence.board.as_str();
-        if matches!(view.status, ScheduleStatus::Pending { .. }) {
-            Box::pin(self.apply(
+        if matches!(view.status, ScheduleStatus::Pending { .. })
+            && let Applied::Refused(view) = Box::pin(self.apply(
                 occurrence,
                 &caller.actor(),
                 ScheduleEvent::Started {
                     due_at_ms: occurrence.due,
                 },
             ))
-            .await?;
+            .await?
+        {
+            // The schedule moved past the occurrence before it started, so nothing is posted.
+            let outcome = Box::pin(self.evidence(occurrence, &view, StepCommand::DeliverOccurrence)).await?;
+            Box::pin(self.settle(occurrence, &occurrence.step, outcome, attempt)).await?;
+            return Ok(view);
         }
         let (thread, mut action) = action(board, &occurrence.id, occurrence.due, &view.spec)?;
         let scope = view.vercel.as_ref().and_then(|metadata| metadata.scope.as_ref());
@@ -854,6 +897,7 @@ impl Schedules {
             )
             .await?;
         }
+        // The landed message is the delivery, whether or not the schedule still takes it.
         let view = self
             .apply(
                 occurrence,
@@ -863,16 +907,17 @@ impl Schedules {
                     message_id: Some(message_id),
                 },
             )
-            .await?;
+            .await?
+            .view();
         self.settle(occurrence, &occurrence.step, StepOutcome::Delivered, attempt)
             .await?;
         self.arm(&occurrence.board, &view).await?;
         Ok(view)
     }
 
-    /// Appends a reactor command's schedule event once. An occurrence the schedule already moved
-    /// past took the event from another step, so the current view is returned.
-    async fn apply(&self, occurrence: &Occurrence, actor: &str, event: ScheduleEvent) -> Result<ScheduleView> {
+    /// Appends a reactor command's schedule event once. A schedule that already moved past the
+    /// occurrence refuses it and returns its current view.
+    async fn apply(&self, occurrence: &Occurrence, actor: &str, event: ScheduleEvent) -> Result<Applied> {
         let board = occurrence.board.as_str();
         let id = occurrence.id.as_str();
         let adapter = self.store.aggregate(board, Family::Schedule)?;
@@ -885,8 +930,10 @@ impl Schedules {
         )
         .await;
         match result {
-            Ok(written) => written.state.0.context("missing schedule after write"),
-            Err(CommandError::Decide(ScheduleError::Inactive)) => Self::load(&self.store, board, id).await,
+            Ok(written) => Ok(Applied::Taken(written.state.0.context("missing schedule after write")?)),
+            Err(CommandError::Decide(ScheduleError::Inactive)) => {
+                Ok(Applied::Refused(Self::load(&self.store, board, id).await?))
+            }
             Err(error) => Err(error.into()),
         }
     }
@@ -901,6 +948,20 @@ impl Schedules {
         {
             Ok(()) | Err(ReactorDecideError::Settled(_) | ReactorDecideError::InFlight(_)) => Ok(()),
             Err(error) => Err(error.into()),
+        }
+    }
+}
+
+/// What appending a schedule event did, with the schedule's view afterwards.
+enum Applied {
+    Taken(ScheduleView),
+    Refused(ScheduleView),
+}
+
+impl Applied {
+    fn view(self) -> ScheduleView {
+        match self {
+            Self::Taken(view) | Self::Refused(view) => view,
         }
     }
 }
