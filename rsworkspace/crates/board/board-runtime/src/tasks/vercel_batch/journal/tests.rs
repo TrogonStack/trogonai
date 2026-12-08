@@ -75,7 +75,7 @@ async fn unkeyed_task_batch_recovers_after_one_thread_and_broker_restart() -> Re
         .chunk_by(|a, b| a.thread_id == b.thread_id)
         .next()
         .context("no staged task")?;
-    assert_eq!(first[0].thread_id, decision.manifest.thread_ids[1]);
+    assert_eq!(first[0].thread_id, decision.manifest.thread_ids[0]);
     let info = store.stream().get_info().await?;
     let original = info.config;
     let mut limited = original.clone();
@@ -197,5 +197,29 @@ async fn hundred_task_batch_keeps_each_journal_record_within_the_broker_payload_
     assert_eq!(receipt.threads.len(), 100);
     let last = receipt.threads.last().context("empty receipt")?;
     assert!(store.thread_state(BOARD, last).await?.task().is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_batch_creates_threads_in_the_order_the_caller_gave() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let receipt = store
+        .create_vercel_batch(BOARD, &caller, batch(Some("ordered"), "ordered")?)
+        .await?;
+    let mut created = Vec::new();
+    for thread in &receipt.threads {
+        let subject = format!("trogonai.board.v1.events.{BOARD}.thread.{thread}");
+        created.push(
+            store
+                .stream()
+                .get_first_raw_message_by_subject(&subject, 1)
+                .await?
+                .sequence,
+        );
+    }
+    assert!(
+        created.is_sorted(),
+        "a task that needs a later one must still be listed first: {created:?}"
+    );
     Ok(())
 }

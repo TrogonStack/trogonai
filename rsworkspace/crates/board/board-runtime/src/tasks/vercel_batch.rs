@@ -99,7 +99,7 @@ impl Store {
                 );
             }
         }
-        let ordered = order(input.tasks.iter().map(|task| task.needs.as_slice()), &keys)
+        order(input.tasks.iter().map(|task| task.needs.as_slice()), &keys)
             .map_err(|_| TaskError::InvalidDependencies)?;
 
         let manifest = TaskBatchManifest {
@@ -149,9 +149,8 @@ impl Store {
             }
 
             let mut batch = Vec::new();
-            for &index in &ordered {
-                let task = &input.tasks[index];
-                let thread = &manifest.thread_ids[index];
+            // Listing follows creation order, so the threads are staged in the order the caller gave.
+            for (task, thread) in input.tasks.iter().zip(&manifest.thread_ids) {
                 let needs: BTreeSet<_> = task
                     .needs
                     .iter()
