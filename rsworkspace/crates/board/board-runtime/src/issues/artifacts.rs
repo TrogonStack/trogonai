@@ -3,7 +3,6 @@ use board_domain::artifact::{
     Artifact, ArtifactCommand, ArtifactError, ArtifactEvent, ArtifactOutcome, ArtifactOutcomeCase, ArtifactReceipt,
     ArtifactRequest, Artifacts,
 };
-use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead};
 
 use crate::{Family, Store, access::Caller};
@@ -220,7 +219,7 @@ impl Store {
                 );
                 Some(ArtifactReceipt {
                     key: key.into(),
-                    fingerprint: Sha256::digest(serde_json::to_vec(&request)?).into(),
+                    fingerprint: request_fingerprint(&request)?,
                 })
             }
             None => None,
@@ -302,3 +301,11 @@ impl Store {
         }
     }
 }
+
+/// Fingerprint stored in an artifact receipt so a retried request can be recognized.
+fn request_fingerprint(request: &ArtifactRequest) -> Result<[u8; 32]> {
+    Ok(board_domain::artifact::legacy_json::request_fingerprint(request)?)
+}
+
+#[cfg(test)]
+mod tests;

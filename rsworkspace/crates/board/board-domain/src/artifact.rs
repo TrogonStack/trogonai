@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::ops::Deref;
 
+pub mod legacy_json;
 pub mod media;
 
 use crate::issue_form::Upload;
