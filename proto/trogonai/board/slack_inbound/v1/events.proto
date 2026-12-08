@@ -1,0 +1,47 @@
+edition = "2024";
+
+package trogonai.board.slack_inbound.v1;
+
+import "trogonai/board/board/v1/values.proto";
+import "trogonai/board/threads/v1/values.proto";
+
+// SlackInboundEvent is the persisted event stream of one Board thread's
+// inbound Slack reply queue.
+message SlackInboundEvent {
+  oneof event {
+    ReplyReceived reply_received = 1;
+    ReplySettled reply_settled = 2;
+  }
+}
+
+// ReplyReceived records one accepted Slack reply waiting to be imported.
+message ReplyReceived {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  SlackReply reply = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.Owner owner = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.board.v1.ChannelPath channel = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// SlackReply is the Slack reply content to import into a Board thread.
+message SlackReply {
+  string thread = 1 [features.field_presence = LEGACY_REQUIRED];
+  string key = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.threads.v1.SlackImportOrigin origin = 3 [features.field_presence = LEGACY_REQUIRED];
+  string author = 4 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.threads.v1.ActorProfile display = 5 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.threads.v1.Content content = 6 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ReplySettled records that a received reply left the queue.
+message ReplySettled {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  SettleOutcome outcome = 2 [features.field_presence = LEGACY_REQUIRED];
+  string reason = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// SettleOutcome says how a received reply left the queue.
+enum SettleOutcome {
+  SETTLE_OUTCOME_UNSPECIFIED = 0;
+  SETTLE_OUTCOME_IMPORTED = 1;
+  SETTLE_OUTCOME_DISCARDED = 2;
+}

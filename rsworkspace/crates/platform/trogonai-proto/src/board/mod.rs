@@ -5,6 +5,7 @@ pub mod relationships;
 pub mod reservations;
 pub mod schedules;
 pub mod schemas;
+pub mod slack_inbound;
 pub mod threads;
 pub mod watchers;
 

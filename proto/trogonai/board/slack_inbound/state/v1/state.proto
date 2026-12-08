@@ -1,0 +1,22 @@
+edition = "2024";
+
+package trogonai.board.slack_inbound.state.v1;
+
+import "trogonai/board/slack_inbound/v1/events.proto";
+import "trogonai/board/threads/v1/values.proto";
+
+// SlackInboundStateSnapshot is the complete rebuildable inbound queue state of
+// one Board thread.
+message SlackInboundStateSnapshot {
+  // Replies waiting to be imported, oldest first.
+  repeated trogonai.board.slack_inbound.v1.ReplyReceived pending = 1;
+  // Replies that already left the queue, kept so redeliveries stay idempotent.
+  repeated SettledReply settled = 2;
+}
+
+message SettledReply {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string key = 2 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.threads.v1.SlackImportOrigin origin = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.slack_inbound.v1.SettleOutcome outcome = 4 [features.field_presence = LEGACY_REQUIRED];
+}
