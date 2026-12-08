@@ -11,9 +11,9 @@ use board_domain::{
 
 use super::append_fault_test_hook;
 use crate::{
-    Store, access::Caller, connector_delivery::ConnectorDeliveryError, connector_identity::imported_reply_id,
-    connector_import::ConnectorPostInput, lookup_index::connector_locations::Location, pull_watchers::SyncRegistration,
-    reservation::Reserved, test_support::Server,
+    Store, access::Caller, connector_delivery::ConnectorDeliveryError, connector_import::ConnectorPostInput,
+    lookup_index::connector_locations::Location, pull_watchers::SyncRegistration, reservation::Reserved,
+    test_support::Server,
 };
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -171,16 +171,12 @@ async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> 
     ))
     .await;
     assert!(interrupted.is_err(), "the armed failure interrupts the first attempt");
-    let id = imported_reply_id(&connector, &root, EXTERNAL_THREAD, EXTERNAL_REPLY)?;
-    let message_identity = serde_json::to_string(&("message", id.as_str()))?;
-    assert_eq!(
-        store
-            .reservation_holder(BOARD, &message_identity, || async { Ok(None) })
-            .await?
-            .as_deref(),
-        Some(root.as_str()),
-        "the interrupted attempt reserved before it failed"
-    );
+    // The interrupted attempt claimed the external message before it failed.
+    let message = location_identity(&connector, Location::Message(EXTERNAL_THREAD, EXTERNAL_REPLY))?;
+    let claimed = store
+        .reservation_holder(BOARD, &message, || async { Ok(None) })
+        .await?
+        .expect("the interrupted attempt reserved before it failed");
     assert_eq!(copies_of(&store, &root, EXTERNAL_REPLY).await?, 0);
 
     let retried = Box::pin(store.import_connector_reply(
@@ -190,7 +186,11 @@ async fn a_keyless_reply_interrupted_after_reserving_imports_once_on_retry() -> 
         input(&channel, None, EXTERNAL_THREAD, EXTERNAL_REPLY),
     ))
     .await?;
-    assert_eq!(retried.message_id, id);
+    assert_eq!(
+        claimed,
+        format!("{root}/{}", retried.message_id),
+        "the retry claims the external message as the owner the interrupted attempt recorded"
+    );
     assert_eq!(copies_of(&store, &root, EXTERNAL_REPLY).await?, 1);
 
     let duplicate = Box::pin(store.import_connector_reply(
