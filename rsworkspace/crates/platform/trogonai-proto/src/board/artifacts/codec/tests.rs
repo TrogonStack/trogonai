@@ -278,3 +278,175 @@ fn state_snapshot_rejects_type_mismatch() {
         Err(trogon_decider_runtime::snapshot::SnapshotDecodeError::UnexpectedType { .. })
     ));
 }
+
+fn legacy_decoded(event_type: &str, payload: &[u8]) -> Option<v1::ArtifactEvent> {
+    <v1::ArtifactEvent as EventDecode>::decode(EventData::new(event_type, payload))
+        .ok()
+        .and_then(EventDecodeOutcome::into_decoded)
+}
+
+fn legacy_artifact(revision: u64, kind: v1::ArtifactKind, name: &str, media: Vec<v1::ArtifactMedia>) -> v1::Artifact {
+    v1::Artifact {
+        media,
+        id: "art-1".to_owned(),
+        number: 1,
+        issue_id: "issue-1".to_owned(),
+        revision,
+        creator: "actor".to_owned(),
+        updated_by: "editor".to_owned(),
+        created_at_ms: 10,
+        updated_at_ms: 20,
+        content: v1::NewArtifact {
+            kind,
+            name: name.to_owned(),
+            body: "Body".to_owned(),
+        }
+        .into(),
+    }
+}
+
+fn legacy_event(
+    uploads: Vec<v1::Upload>,
+    receipt: Option<v1::ArtifactReceipt>,
+    outcome: ArtifactOutcomeCase,
+) -> v1::ArtifactEvent {
+    v1::ArtifactEvent {
+        uploads,
+        issue_id: "issue-1".to_owned(),
+        actor: "actor".to_owned(),
+        receipt: receipt.into(),
+        outcome: v1::ArtifactOutcome { outcome: Some(outcome) }.into(),
+    }
+}
+
+#[test]
+fn event_decode_reads_legacy_json_created_generic_artifact() {
+    let payload = br#"{"uploads":[{"name":"diagram.png","content":"AQID"}],"issue_id":"issue-1","actor":"actor","receipt":{"key":"key-1","fingerprint":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7]},"outcome":{"Saved":{"media":[{"id":"media-1","name":"diagram.png","content_type":"image/png","size":42,"uploaded_revision":1}],"id":"art-1","number":1,"issue_id":"issue-1","revision":1,"creator":"actor","updated_by":"editor","created_at_ms":10,"updated_at_ms":20,"kind":"generic","name":"Notes","body":"Body"}}}"#;
+    let expected = legacy_event(
+        vec![v1::Upload {
+            name: "diagram.png".to_owned(),
+            content: vec![1, 2, 3],
+        }],
+        Some(receipt()),
+        legacy_artifact(
+            1,
+            v1::ArtifactKind::Generic,
+            "Notes",
+            vec![v1::ArtifactMedia {
+                id: "media-1".to_owned(),
+                name: "diagram.png".to_owned(),
+                content_type: "image/png".to_owned(),
+                size: 42,
+                uploaded_revision: 1,
+            }],
+        )
+        .into(),
+    );
+
+    assert_eq!(legacy_decoded("issue.artifact_created", payload), Some(expected));
+}
+
+#[test]
+fn event_decode_reads_legacy_json_updated_link_artifact() {
+    let payload = br#"{"issue_id":"issue-1","actor":"actor","receipt":null,"outcome":{"Saved":{"id":"art-1","number":1,"issue_id":"issue-1","revision":2,"creator":"actor","updated_by":"editor","created_at_ms":10,"updated_at_ms":20,"kind":"link","name":"Docs","body":"Body"}}}"#;
+    let expected = legacy_event(
+        Vec::new(),
+        None,
+        legacy_artifact(2, v1::ArtifactKind::Link, "Docs", Vec::new()).into(),
+    );
+
+    assert_eq!(legacy_decoded("issue.artifact_updated", payload), Some(expected));
+}
+
+#[test]
+fn event_decode_reads_legacy_json_created_plan_artifact() {
+    let payload = br#"{"issue_id":"issue-1","actor":"actor","receipt":null,"outcome":{"Saved":{"id":"art-1","number":1,"issue_id":"issue-1","revision":1,"creator":"actor","updated_by":"editor","created_at_ms":10,"updated_at_ms":20,"kind":"plan","name":"Plan","body":"Body"}}}"#;
+    let expected = legacy_event(
+        Vec::new(),
+        None,
+        legacy_artifact(1, v1::ArtifactKind::Plan, "Plan", Vec::new()).into(),
+    );
+
+    assert_eq!(legacy_decoded("issue.artifact_created", payload), Some(expected));
+}
+
+#[test]
+fn event_decode_reads_legacy_json_updated_embedded_html_artifact() {
+    let payload = br#"{"issue_id":"issue-1","actor":"actor","receipt":{"key":"key-1","fingerprint":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7]},"outcome":{"Saved":{"id":"art-1","number":1,"issue_id":"issue-1","revision":3,"creator":"actor","updated_by":"editor","created_at_ms":10,"updated_at_ms":20,"kind":"embedded_html","name":"Page","body":"Body"}}}"#;
+    let expected = legacy_event(
+        Vec::new(),
+        Some(receipt()),
+        legacy_artifact(3, v1::ArtifactKind::EmbeddedHtml, "Page", Vec::new()).into(),
+    );
+
+    assert_eq!(legacy_decoded("issue.artifact_updated", payload), Some(expected));
+}
+
+#[test]
+fn event_decode_reads_legacy_json_deleted_artifact() {
+    let payload =
+        br#"{"issue_id":"issue-1","actor":"actor","receipt":null,"outcome":{"Deleted":{"number":1,"revision":4}}}"#;
+    let expected = legacy_event(Vec::new(), None, v1::DeletedArtifact { number: 1, revision: 4 }.into());
+
+    assert_eq!(legacy_decoded("issue.artifact_deleted", payload), Some(expected));
+}
+
+#[test]
+fn event_decode_reads_legacy_json_moved_artifact() {
+    let anchored = br#"{"issue_id":"issue-1","actor":"actor","receipt":null,"outcome":{"Moved":{"number":2,"revision":1,"before":1,"order_token":"token"}}}"#;
+    let last = br#"{"issue_id":"issue-1","actor":"actor","receipt":null,"outcome":{"Moved":{"number":2,"revision":1,"before":null,"order_token":"token"}}}"#;
+    let moved = |before| {
+        legacy_event(
+            Vec::new(),
+            None,
+            v1::MovedArtifact {
+                number: 2,
+                revision: 1,
+                before,
+                order_token: "token".to_owned(),
+            }
+            .into(),
+        )
+    };
+
+    assert_eq!(legacy_decoded("issue.artifact_moved", anchored), Some(moved(Some(1))));
+    assert_eq!(legacy_decoded("issue.artifact_moved", last), Some(moved(None)));
+}
+
+#[test]
+fn event_decode_rejects_legacy_json_under_the_wrong_event_type() {
+    let payload =
+        br#"{"issue_id":"issue-1","actor":"actor","receipt":null,"outcome":{"Deleted":{"number":1,"revision":4}}}"#;
+
+    assert!(matches!(
+        <v1::ArtifactEvent as EventDecode>::decode(EventData::new("issue.artifact_moved", payload)),
+        Err(ArtifactEventPayloadError::Decode(ArtifactEventDecodeError::LegacyJson(
+            LegacyArtifactEventError::KindMismatch { .. }
+        )))
+    ));
+}
+
+#[test]
+fn event_decode_rejects_malformed_legacy_json() {
+    assert!(matches!(
+        <v1::ArtifactEvent as EventDecode>::decode(EventData::new("issue.artifact_created", b"{")),
+        Err(ArtifactEventPayloadError::Decode(ArtifactEventDecodeError::LegacyJson(
+            LegacyArtifactEventError::Json(_)
+        )))
+    ));
+}
+
+#[test]
+fn state_snapshot_ignores_legacy_json_snapshot_type() {
+    let legacy = br#"{"last_number":1,"order":null,"active":{},"applied":{}}"#;
+    let encoded = EncodedSnapshot::new(
+        "board.issue_artifacts.v1",
+        StreamPosition::try_new(7).unwrap(),
+        legacy.to_vec(),
+    );
+
+    assert!(matches!(
+        decode_snapshot::<state_v1::ArtifactsStateSnapshot>(encoded),
+        Err(trogon_decider_runtime::snapshot::SnapshotDecodeError::UnexpectedType { .. })
+    ));
+}
