@@ -225,6 +225,18 @@ fn owner_to_proto(value: &Owner) -> v1::Owner {
     }
 }
 
+impl From<&Owner> for v1::Owner {
+    fn from(value: &Owner) -> Self {
+        owner_to_proto(value)
+    }
+}
+
+impl From<&ChannelPath> for v1::ChannelPath {
+    fn from(value: &ChannelPath) -> Self {
+        channel_path_to_proto(value)
+    }
+}
+
 fn target_to_proto(value: &Target) -> v1::Target {
     let target = match value {
         Target::Nats(subject) => ProtoTarget::Nats(subject.clone()),
