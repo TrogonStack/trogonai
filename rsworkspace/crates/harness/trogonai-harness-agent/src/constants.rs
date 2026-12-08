@@ -566,14 +566,14 @@ pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 /// per-minute window, which still retries.
 pub const PAUSE_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 
-/// How long a turn keeps waiting out rate limits before it pauses.
+/// How many rate limits in a row a turn waits out before it pauses.
 ///
 /// A rate-limited request is refused before the provider does any work, so
-/// waiting one out spends none of the prompt's requests; this window is what
-/// bounds it instead. Ten minutes outlasts any per-minute window many times
-/// over, while a provider still refusing after it is telling the person to
-/// come back later.
-pub const RATE_LIMIT_WAIT_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// waiting one out spends none of the prompt's requests; this count is what
+/// bounds it instead. On the backoff schedule twenty refusals take seven
+/// minutes or more, which outlasts a per-minute window many times over; a
+/// provider still refusing after that is telling the person to come back later.
+pub const MAX_RATE_LIMIT_RETRIES: u32 = 20;
 
 /// Past this much total recovery time, billable retries throttle to once a
 /// minute and the UI shows a patient "still trying" state instead of attempt

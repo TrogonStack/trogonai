@@ -1004,22 +1004,3 @@ fn a_subagent_whose_report_is_due_spends_its_next_step_reporting_without_tools()
     assert_eq!(next.last_word, Some(LastWord::ReportDue));
     assert!(next.withholds_tools());
 }
-
-#[test]
-fn a_failure_that_tracks_no_progress_still_starts_the_recovery_clock() {
-    let started = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
-    let mut watchdog = RecoveryWatchdog::new(StallPolicy::DEFAULT);
-    assert_eq!(watchdog.recovery_elapsed(started), None);
-
-    let progress = watchdog.observe_failure(started, false, 0);
-
-    assert_eq!(progress, Progress::Unknown, "an untracked failure is never a stall");
-    let later = started + std::time::Duration::from_secs(90);
-    assert_eq!(
-        watchdog.recovery_elapsed(later),
-        Some(std::time::Duration::from_secs(90)),
-        "a run of rate limits is timed even though it tracks no progress"
-    );
-    watchdog.reset();
-    assert_eq!(watchdog.recovery_elapsed(later), None);
-}
