@@ -467,3 +467,151 @@ async fn expired_lease_becomes_claimable_without_a_message_from_the_old_worker()
     let (_, state) = queue.claim_next(BOARD, &req).await.unwrap().unwrap();
     assert_eq!(state.task().unwrap().attempts(), 2);
 }
+
+async fn race_claim_requests(same_key: bool) {
+    let server = common::Server::start().await;
+    let store = Store::open(server.jetstream().await).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "claims".into() },
+        })
+        .await
+        .unwrap();
+    store.thread(BOARD, &create(WORK)).await.unwrap();
+    let first = ClaimNext {
+        actor: "worker".into(),
+        channel: "dev".into(),
+        labels: Default::default(),
+        lease_ms: 60000,
+        wait_ms: 0,
+        idempotency_key: "first".into(),
+    };
+    let second = ClaimNext {
+        idempotency_key: if same_key { "first" } else { "second" }.into(),
+        ..first.clone()
+    };
+    let gate = tokio::sync::Barrier::new(2);
+    let worker = async |req: &ClaimNext| {
+        let queue = TaskQueue::open(&store).await.unwrap();
+        gate.wait().await;
+        queue.claim_next(BOARD, req).await.unwrap().map(|(id, _)| id)
+    };
+    let (a, b) = tokio::join!(worker(&first), worker(&second));
+    if same_key {
+        assert_eq!(a.as_deref(), Some(WORK));
+        assert_eq!(a, b);
+    } else {
+        assert_ne!(a.is_some(), b.is_some());
+    }
+    assert_eq!(
+        store
+            .thread_state(BOARD, WORK)
+            .await
+            .unwrap()
+            .task()
+            .unwrap()
+            .attempts(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn same_claim_key_concurrently_recovers_one_winner() {
+    race_claim_requests(true).await;
+}
+
+#[tokio::test]
+async fn different_claim_keys_race_one_ready_task() {
+    race_claim_requests(false).await;
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn retry_recovers_a_claim_interrupted_after_pin_or_after_grant() {
+    for point in [
+        board_runtime::tasks::ClaimInterruption::AfterPin,
+        board_runtime::tasks::ClaimInterruption::AfterThreadAppend,
+    ] {
+        let server = common::Server::start().await;
+        let store = Store::open(server.jetstream().await).await.unwrap();
+        store
+            .board(&BoardCommand {
+                board_id: BOARD.into(),
+                action: BoardAction::Create { name: "recover".into() },
+            })
+            .await
+            .unwrap();
+        store.thread(BOARD, &create(WORK)).await.unwrap();
+        let req = ClaimNext {
+            actor: "worker".into(),
+            channel: "dev".into(),
+            labels: Default::default(),
+            lease_ms: 60000,
+            wait_ms: 0,
+            idempotency_key: "retry".into(),
+        };
+        let mut before = TaskQueue::open(&store).await.unwrap();
+        before.interrupt_claim_at(point);
+        assert!(
+            before
+                .claim_next(BOARD, &req)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("interrupted after claim")
+        );
+        let resumed = TaskQueue::open(&store).await.unwrap();
+        let (id, state) = resumed.claim_next(BOARD, &req).await.unwrap().unwrap();
+        assert_eq!(id, WORK);
+        assert_eq!(state.task().unwrap().attempts(), 1);
+        assert!(
+            resumed
+                .claim_next(BOARD, &ClaimNext { wait_ms: 1, ..req })
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn imports_legacy_claim_slots_and_requires_a_receipt_for_a_winner() {
+    let server = common::Server::start().await;
+    let js = server.jetstream().await;
+    let store = Store::open(js.clone()).await.unwrap();
+    store
+        .board(&BoardCommand {
+            board_id: BOARD.into(),
+            action: BoardAction::Create { name: "legacy".into() },
+        })
+        .await
+        .unwrap();
+    store.thread(BOARD, &create(WORK)).await.unwrap();
+    let queue = TaskQueue::open(&store).await.unwrap();
+    let bucket = js.get_key_value("board-task-needs").await.unwrap();
+    let req = ClaimNext {
+        actor: "a".into(),
+        channel: "dev".into(),
+        labels: Default::default(),
+        lease_ms: 60000,
+        wait_ms: 0,
+        idempotency_key: "k".into(),
+    };
+    let key = format!("claim.{BOARD}.YQ.aw");
+    let candidate = serde_json::json!({"thread":WORK,"revision":store.thread_state(BOARD,WORK).await.unwrap().root().unwrap().revision});
+    let slot = |won| serde_json::to_vec(&serde_json::json!({"request":req,"candidate":candidate,"won":won})).unwrap();
+    bucket.put(&key, slot(true).into()).await.unwrap();
+    assert!(
+        queue
+            .claim_next(BOARD, &req)
+            .await
+            .unwrap_err()
+            .downcast_ref::<board_runtime::tasks::LegacyClaimCorrupt>()
+            .is_some()
+    );
+    assert!(bucket.get(&key).await.unwrap().is_some());
+    bucket.put(&key, slot(false).into()).await.unwrap();
+    let (_, won) = queue.claim_next(BOARD, &req).await.unwrap().unwrap();
+    assert_eq!(won.task().unwrap().attempts(), 1);
+    assert!(bucket.get(&key).await.unwrap().is_none());
+}

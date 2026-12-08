@@ -1,6 +1,6 @@
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
 use trogonai_proto::board::tasks::v1::{
-    __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, TaskClaimEvent,
+    __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, ClaimWon, TaskClaimEvent,
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -114,3 +114,62 @@ impl Decider for TaskClaimCommand {
 
 #[cfg(test)]
 mod tests;
+
+pub struct OpenTaskClaim {
+    pub subject_id: String,
+    pub request: ClaimOpened,
+    pub candidate: Option<ClaimPinned>,
+    pub won: bool,
+}
+
+impl Decider for OpenTaskClaim {
+    type StreamId = str;
+    type State = TaskClaimState;
+    type Event = TaskClaimEvent;
+    type DecideError = ClaimError;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        &self.subject_id
+    }
+
+    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ClaimError> {
+        let opening = TaskClaimCommand {
+            subject_id: command.subject_id.clone(),
+            transition: command.request.clone().into(),
+        };
+        TaskClaimCommand::decide(state, &opening)?;
+        let Some(pin) = &command.candidate else {
+            return if command.won {
+                Err(ClaimError::InvalidTransition)
+            } else {
+                Ok(Decision::event(TaskClaimEvent {
+                    event: Some(opening.transition),
+                }))
+            };
+        };
+        if pin.attempt != 1 {
+            return Err(ClaimError::InvalidTransition);
+        }
+        let mut events = vec![TaskClaimEvent {
+            event: Some(pin.clone().into()),
+        }];
+        if command.won {
+            events.push(TaskClaimEvent {
+                event: Some(
+                    ClaimWon {
+                        attempt: 1,
+                        thread: pin.thread.clone(),
+                    }
+                    .into(),
+                ),
+            });
+        }
+        Ok(Decision::events(Events::from_first(
+            TaskClaimEvent {
+                event: Some(opening.transition),
+            },
+            events,
+        )))
+    }
+}

@@ -427,6 +427,12 @@ impl TaskQueue<'_> {
                 && !denied.contains(id)
                 && (can_write_locked || !row.locked)
                 && (actor_is_workload || !row.task.workload_only())
+                && self
+                    .store
+                    .thread_state(board, id)
+                    .await?
+                    .receipt(&req.actor, &format!("board.claim-next.{}", req.idempotency_key))
+                    .is_none()
             {
                 rows.insert(id.as_str(), row);
             }

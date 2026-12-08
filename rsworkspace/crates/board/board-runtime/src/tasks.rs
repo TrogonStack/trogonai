@@ -8,6 +8,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
     board::{AccessContext, ChannelPath},
     task::{TaskCommand, VercelTaskCommand, VercelTaskStart},
+    task_claim::TaskClaimState,
     thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
 use futures_util::StreamExt;
@@ -17,8 +18,12 @@ use trogon_decider::{EventData, EventDecode, Events, Evolve};
 use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, ensure_bucket, subject_current_position};
 use trogon_decider_runtime::{ExecutionResult, StreamPosition};
 
+use trogonai_proto::board::tasks::v1::ClaimPinned;
+
 use crate::{Store, board_id, thread_id};
 
+mod claims;
+pub use claims::LegacyClaimCorrupt;
 mod index;
 mod plan;
 mod projection;
@@ -57,7 +62,16 @@ struct GraphIntent {
     expected: Option<StreamPosition>,
 }
 
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimInterruption {
+    AfterPin,
+    AfterThreadAppend,
+}
+
 pub struct TaskQueue<'a> {
+    #[cfg(feature = "test-support")]
+    interrupt_at: Option<ClaimInterruption>,
     store: &'a Store,
     ready: kv::Store,
     needs: kv::Store,
@@ -97,7 +111,18 @@ impl<'a> TaskQueue<'a> {
         };
         let ready = ensure_bucket(&store.js, bucket("board-ready-tasks")).await?;
         let needs = ensure_bucket(&store.js, bucket("board-task-needs")).await?;
-        Ok(Self { store, ready, needs })
+        Ok(Self {
+            store,
+            ready,
+            needs,
+            #[cfg(feature = "test-support")]
+            interrupt_at: None,
+        })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn interrupt_claim_at(&mut self, point: ClaimInterruption) {
+        self.interrupt_at = Some(point);
     }
 
     /// Refresh projections and dispatch due or dependency-driven transitions. Safe to retry.
@@ -409,6 +434,8 @@ impl<'a> TaskQueue<'a> {
             URL_SAFE_NO_PAD.encode(&req.actor),
             URL_SAFE_NO_PAD.encode(&req.idempotency_key)
         );
+        let id = claims::claim_id(req)?;
+        let mut opened = false;
         let mut watch = self
             .ready
             .watch(format!("v2.wake.{}", channel_key(board, &req.channel)))
@@ -426,19 +453,16 @@ impl<'a> TaskQueue<'a> {
             } else {
                 (false, false)
             };
-            let (rev, stored) = load::<Reservation>(&self.needs, &key).await?;
-            let mut receipt = stored.unwrap_or_else(|| Reservation {
-                request: req.clone(),
-                candidate: None,
-                won: false,
-            });
-            ensure!(
-                &receipt.request == req,
-                "claim idempotency key reused for different request"
-            );
-            if let Some(candidate) = receipt.candidate.as_ref() {
-                if receipt.won {
-                    let state = self.claimed_state(board, &candidate.thread, req).await?;
+            if !opened {
+                opened = self.open_claim(board, &id, &key, req).await?;
+                if !opened {
+                    continue;
+                }
+            }
+            match self.claim_state(board, &id).await? {
+                TaskClaimState::Empty => continue,
+                TaskClaimState::Won { pin, .. } => {
+                    let state = self.claimed_state(board, &pin.thread, req).await?;
                     if state
                         .task()
                         .and_then(|task| task.lease_is_workload)
@@ -449,65 +473,38 @@ impl<'a> TaskQueue<'a> {
                     if state.task().is_some_and(|task| task.workload_only()) && !actor_is_workload {
                         return Err(crate::access::AccessError::Denied.into());
                     }
-                    return Ok(Some((candidate.thread.clone(), state)));
+                    return Ok(Some((pin.thread.clone(), state)));
                 }
-                let cmd = ThreadCommand {
-                    actor_profile: None,
-                    actor_is_workload,
-                    can_write_locked,
-                    thread_id: candidate.thread.clone(),
-                    actor: req.actor.clone(),
-                    idempotency_key: Some(format!("board.claim-next.{}", req.idempotency_key)),
-                    action: ThreadAction::ClaimReady {
-                        if_revision: candidate.revision,
-                        lease_ms: req.lease_ms,
-                        now_ms: clock_ms()?,
-                    },
-                };
-                if !self
-                    .store
-                    .linked_task_claims(
-                        board,
-                        std::slice::from_ref(&candidate.thread),
-                        &req.actor,
-                        actor_is_workload,
-                    )
-                    .await?
-                    .is_empty()
-                {
-                    receipt.candidate = None;
-                    save(&self.needs, &key, rev, &receipt).await?;
+                TaskClaimState::Pinned { pin, .. } => {
+                    self.finish_pin(board, &id, req, &pin, can_write_locked, actor_is_workload)
+                        .await?;
                     continue;
                 }
-                match self.store.thread(board, &cmd).await {
-                    Ok(_) => receipt.won = true,
-                    Err(error) => {
-                        let state = self.store.thread_state(board, &candidate.thread).await?;
-                        match state.decide(&cmd) {
-                            Err(ThreadError::AlreadyApplied { .. }) => receipt.won = true,
-                            Err(
-                                ThreadError::RevisionConflict
-                                | ThreadError::Locked
-                                | ThreadError::WorkloadRequired
-                                | ThreadError::Deleted
-                                | ThreadError::NoThread
-                                | ThreadError::Task(board_domain::task::TaskError::InvalidState),
-                            ) => receipt.candidate = None,
-                            _ => return Err(error),
-                        }
+                TaskClaimState::Idle { last_attempt, .. } => {
+                    self.tick(board).await?;
+                    if let Some(candidate) = self
+                        .choose_rows(board, req, can_write_locked, actor_is_workload)
+                        .await?
+                    {
+                        self.advance_claim(
+                            board,
+                            &id,
+                            ClaimPinned {
+                                attempt: last_attempt.checked_add(1).context("claim attempts exhausted")?,
+                                root_revision: candidate.revision,
+                                thread: candidate.thread,
+                                now_ms: clock_ms()?,
+                            },
+                        )
+                        .await?;
+                        #[cfg(feature = "test-support")]
+                        ensure!(
+                            self.interrupt_at != Some(ClaimInterruption::AfterPin),
+                            "interrupted after claim pin"
+                        );
+                        continue;
                     }
                 }
-                save(&self.needs, &key, rev, &receipt).await?;
-                continue;
-            }
-            self.tick(board).await?;
-            if let Some(candidate) = self
-                .choose_rows(board, req, can_write_locked, actor_is_workload)
-                .await?
-            {
-                receipt.candidate = Some(candidate);
-                save(&self.needs, &key, rev, &receipt).await?;
-                continue;
             }
             if Instant::now() >= end {
                 return Ok(None);

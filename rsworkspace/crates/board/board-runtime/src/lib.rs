@@ -108,6 +108,7 @@ enum Family {
     Schedule,
     Issues,
     Reservation,
+    TaskClaim,
     IssueForm,
 }
 
@@ -149,6 +150,7 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Thread => valid_id(id, "thr-"),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
+            Family::TaskClaim => id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
             Family::Reservation => valid_id(id, "res-"),
             Family::IssueForm => board_domain::issue_form::valid_id(id),
         };
@@ -317,6 +319,7 @@ impl Store {
             Family::Schedule => "schedule",
             Family::Issues => "issue",
             Family::Reservation => "reservation",
+            Family::TaskClaim => "task_claim",
             Family::IssueForm => "issue_form",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
