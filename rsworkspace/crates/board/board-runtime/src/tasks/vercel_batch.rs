@@ -8,10 +8,13 @@ use board_domain::{
     thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError, ThreadState, VercelTaskRoot},
 };
 
+use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use trogonai_proto::board::threads::v1::{TaskBatchItem, TaskBatchManifest, TaskBatchReservationAttempt};
+use trogonai_proto::board::threads::v1::{
+    BatchItemPlan, TaskBatchItem, TaskBatchManifest, TaskBatchReservationAttempt,
+};
 use ulid::Ulid;
 
 use super::{PlanNeed, plan::order};
@@ -137,6 +140,7 @@ impl Store {
             deadline_ms: crate::clock::clock_ms()?.saturating_add(ADMISSION_TIMEOUT_MS),
             manifest: manifest.clone().into(),
         };
+        let proposed_id = attempt.attempt_id.clone();
         let mut recorded = false;
         let mut reserved = false;
         for _ in 0..10 {
@@ -153,7 +157,31 @@ impl Store {
                     return Err(BatchAdmissionError::Cancelled.into());
                 }
                 if !cancelled {
+                    if !recorded {
+                        let now = crate::clock::clock_ms()?;
+                        if now >= prior.deadline_ms {
+                            self.cancel_batch_attempt(board, &subject, &prior, Cancellation::ExpiredAt(now))
+                                .await?;
+                            continue;
+                        }
+                    }
+                    // Older starts have no full-plan digest. A partial chunk sequence cannot prove identity.
+                    if !recorded && prior.manifest.plan_digest.is_none() {
+                        let last = self.stream().get_last_raw_message_by_subject(&subject).await?;
+                        ensure!(
+                            !last
+                                .headers
+                                .get(trogon_decider_nats::TROGON_EVENT_TYPE)
+                                .is_some_and(|kind| kind.as_str() == constants::CHUNK),
+                            ThreadError::KeyConflict
+                        );
+                    }
                     ensure!(prior.manifest.request == manifest.request, ThreadError::KeyConflict);
+                    ensure!(
+                        prior.manifest.channel == input.channel.as_str()
+                            && prior.manifest.thread_ids.len() == input.tasks.len(),
+                        ThreadError::KeyConflict
+                    );
                     if recorded && prior.attempt_id != attempt.attempt_id {
                         return Err(BatchAdmissionError::Cancelled.into());
                     }
@@ -168,7 +196,7 @@ impl Store {
             {
                 Ok(batch) => batch,
                 Err(error) => {
-                    if recorded {
+                    if recorded && attempt.attempt_id == proposed_id {
                         self.cancel_batch_attempt(board, &subject, &attempt, Cancellation::Rejected)
                             .await?;
                         if self.batch_decision(&subject).await?.is_some_and(|decision| {
@@ -180,7 +208,16 @@ impl Store {
                     return Err(error);
                 }
             };
-            if !recorded {
+            let plan = BatchItemPlan { items };
+            let digest = Sha256::digest(plan.encode_to_vec()).to_vec();
+            if recorded {
+                ensure!(
+                    attempt.manifest.plan_digest.as_ref().is_none_or(|held| held == &digest),
+                    ThreadError::KeyConflict
+                );
+            } else {
+                manifest.plan_digest = Some(digest);
+                attempt.manifest = manifest.clone().into();
                 match self.start_batch_attempt(board, &subject, &attempt).await {
                     Ok(()) => recorded = true,
                     Err(error)
@@ -212,17 +249,11 @@ impl Store {
             }
             #[cfg(all(test, feature = "test-support"))]
             test_hook::synchronize(test_hook::Point::Accept).await;
-            manifest.items = items;
+            manifest.plan_digest = None;
+            manifest.items = plan.items;
             match self.accept_batch_manifest(board, &subject, &manifest).await {
                 Ok(()) => return Ok(subject),
                 Err(error) => {
-                    if matches!(
-                        error.downcast_ref::<BatchAdmissionError>(),
-                        Some(BatchAdmissionError::InvalidPlan)
-                    ) {
-                        self.cancel_batch_attempt(board, &subject, &attempt, Cancellation::Rejected)
-                            .await?;
-                    }
                     if let Some(existing) = self.batch_decision(&subject).await? {
                         ensure!(
                             !recorded || existing.manifest.reservation_attempt_id == manifest.reservation_attempt_id,

@@ -291,7 +291,8 @@ fn reservation_attempt() -> TaskBatchReservationAttempt {
 async fn batch_acceptance_and_expiry_order_on_the_batch_subject() -> Result<()> {
     let (_server, store, caller) = start().await?;
     let subject = receipt_subject(BOARD, &caller.actor(), Some("race"))?;
-    let attempt = reservation_attempt();
+    let mut attempt = reservation_attempt();
+    attempt.deadline_ms = crate::clock::clock_ms()? + super::super::ADMISSION_TIMEOUT_MS;
     store.start_batch_attempt(BOARD, &subject, &attempt).await?;
     let barrier = Arc::new(Barrier::new(2));
     let (accepted, cancelled) = tokio::join!(
@@ -302,7 +303,7 @@ async fn batch_acceptance_and_expiry_order_on_the_batch_subject() -> Result<()> 
         async {
             barrier.wait().await;
             store
-                .cancel_batch_attempt(BOARD, &subject, &attempt, Cancellation::ExpiredAt(10))
+                .cancel_batch_attempt(BOARD, &subject, &attempt, Cancellation::ExpiredAt(attempt.deadline_ms))
                 .await
         }
     );
@@ -327,7 +328,8 @@ async fn batch_acceptance_and_expiry_order_on_the_batch_subject() -> Result<()> 
 async fn batch_admission_and_transfer_compete_for_the_same_root() -> Result<()> {
     let (_server, store, caller) = start().await?;
     let subject = receipt_subject(BOARD, &caller.actor(), Some("race"))?;
-    let attempt = reservation_attempt();
+    let mut attempt = reservation_attempt();
+    attempt.deadline_ms = crate::clock::clock_ms()? + super::super::ADMISSION_TIMEOUT_MS;
     store.start_batch_attempt(BOARD, &subject, &attempt).await?;
     let root = &attempt.manifest.thread_ids[0];
     let key = thread_identity(root)?;
@@ -618,8 +620,10 @@ async fn interrupted_batch_plan_resumes_after_first_chunk() -> Result<()> {
             .err()
             .is_some_and(|e| e.to_string().contains("interrupted after batch plan chunk"))
     );
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("chunked"))?;
+    let (prior, _) = store.batch_attempt(&subject).await?.unwrap();
     let receipt = store.create_vercel_batch(BOARD, &caller, large_batch()?).await?;
-    assert_eq!(receipt.threads.len(), 2);
+    assert_eq!(receipt.threads, prior.manifest.thread_ids);
     for id in receipt.threads {
         assert!(store.thread_state(BOARD, &id).await?.task().is_some());
     }
@@ -841,5 +845,71 @@ async fn deleted_batch_item_creation_receipt_finishes_the_batch() -> Result<()> 
         receipt = receipt.as_ref().err()
     );
     assert!(store.batch_decision(&subject).await?.unwrap().complete);
+    Ok(())
+}
+
+#[tokio::test]
+async fn differing_partial_batch_plan_preserves_original_attempt() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let input = |body: &str| -> Result<VercelBatch> {
+        let mut input = batch(Some("partial"), "partial")?;
+        for item in &mut input.tasks {
+            item.content.markdown = body.repeat(300 * 1024);
+        }
+        Ok(input)
+    };
+    let interrupted = super::super::test_hook::CRASH_AFTER_CHUNK
+        .scope(1, store.create_vercel_batch(BOARD, &caller, input("x")?))
+        .await;
+    assert!(interrupted.is_err());
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("partial"))?;
+    let prior = store.batch_attempt(&subject).await?;
+    let error = store
+        .create_vercel_batch(BOARD, &caller, input("y")?)
+        .await
+        .err()
+        .context("expected a live plan conflict")?;
+    assert!(matches!(
+        error.downcast_ref::<ThreadError>(),
+        Some(ThreadError::KeyConflict)
+    ));
+    assert_eq!(store.batch_attempt(&subject).await?, prior);
+    let receipt = store.create_vercel_batch(BOARD, &caller, input("x")?).await?;
+    assert_eq!(receipt.threads.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn differing_partial_batch_plan_after_expiry_uses_new_chunks() -> Result<()> {
+    let (_server, store, caller) = start().await?;
+    let subject = receipt_subject(BOARD, &caller.actor(), Some("expired"))?;
+    let mut prior = reservation_attempt();
+    prior.manifest.as_option_mut().unwrap().plan_digest = Some(vec![1; 32]);
+    store.start_batch_attempt(BOARD, &subject, &prior).await?;
+    let chunk = trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded {
+        attempt_id: prior.attempt_id.clone(),
+        index: 0,
+        plan_fragment: vec![1],
+    };
+    seed_staged_journal(
+        &store,
+        &subject,
+        &caller.actor(),
+        vec![(super::CHUNK, chunk.encode_to_vec())],
+    )
+    .await?;
+    let mut input = batch(Some("expired"), "request")?;
+    for item in &mut input.tasks {
+        item.content.markdown = "y".repeat(300 * 1024);
+    }
+    let receipt = store.create_vercel_batch(BOARD, &caller, input).await;
+    assert!(
+        receipt.is_ok(),
+        "expired attempt prevented retry: {:?}",
+        receipt.as_ref().err()
+    );
+    let accepted = store.batch_decision(&subject).await?.unwrap().manifest;
+    assert_ne!(accepted.reservation_attempt_id, Some(prior.attempt_id));
+    assert!(accepted.chunk_count.is_some_and(|count| count > 1));
     Ok(())
 }
