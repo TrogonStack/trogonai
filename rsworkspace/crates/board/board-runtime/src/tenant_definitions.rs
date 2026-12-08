@@ -4,6 +4,7 @@ use crate::{
     snapshot::PAGE,
 };
 use anyhow::{Result, ensure};
+use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::{
     board::Permission,
     issue::IssueError,
@@ -14,14 +15,14 @@ use board_domain::{
 };
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::{
-    JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
-    SubjectState, subject_current_position,
+    JetStreamStore, SnapshotStoreError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
+    SubjectScopeError, SubjectState, read_snapshot, record_stream_message, subject_current_position,
 };
 use trogon_decider_runtime::{
     CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot, Headers,
     Snapshots, TokioSnapshotTaskScheduler,
 };
-use trogonai_proto::tenants::{TenantDefinitionsEventCase, v1};
+use trogonai_proto::tenants::{TenantDefinitionsEventCase, state_v1, v1};
 
 mod constants;
 use constants::SUBJECT;
@@ -127,18 +128,46 @@ impl Store {
     }
 
     async fn tenant_state_at(&self, head: u64) -> Result<TenantDefinitionsState> {
-        self.tenant_projection(
-            head,
-            SUBJECT,
-            "tenant.issue_definitions.v1",
-            |state: TenantDefinitionsState, _, data| {
-                let event = v1::TenantDefinitionsEvent::decode(EventData::new(data.event_type, data.payload))?
-                    .into_decoded()
-                    .ok_or(IssueError::Invalid("tenant definition event"))?;
-                Ok(state.evolve(&event)?)
-            },
+        // Command snapshots use the tenant definitions stream id, and their
+        // position is the tenant subject's global stream sequence, so they can
+        // seed a bounded replay through the requested global head.
+        let snapshot = match read_snapshot::<state_v1::TenantDefinitionsStateSnapshot, _>(
+            &self.snapshots,
+            TENANT_DEFINITIONS_STREAM_ID,
         )
         .await
+        {
+            Ok(snapshot) => snapshot,
+            Err(SnapshotStoreError::Codec(_)) => None,
+            Err(error) => return Err(error.into()),
+        };
+        let (mut position, mut state) = match snapshot {
+            Some(snapshot) if snapshot.position.as_u64() <= head => (
+                snapshot.position.as_u64(),
+                TenantDefinitionsState::from(snapshot.payload),
+            ),
+            _ => (0, TenantDefinitionsState::default()),
+        };
+        while position < head {
+            let record = match self
+                .stream
+                .get_first_raw_message_by_subject(SUBJECT, position + 1)
+                .await
+            {
+                Ok(message) if message.sequence <= head => message,
+                Ok(_) => break,
+                Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => break,
+                Err(error) => return Err(error.into()),
+            };
+            position = record.sequence;
+            let record = record_stream_message(record, TENANT_DEFINITIONS_STREAM_ID)?;
+            let event =
+                v1::TenantDefinitionsEvent::decode(EventData::new(&record.event.r#type, &record.event.content))?
+                    .into_decoded()
+                    .ok_or(IssueError::Invalid("tenant definition event"))?;
+            state = state.evolve(&event)?;
+        }
+        Ok(state)
     }
 
     pub(crate) async fn tenant_definitions_at(&self, head: u64) -> Result<Catalog> {
