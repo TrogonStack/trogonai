@@ -5,35 +5,30 @@
 //! destination's live subjects after the destination accepts the transfer.
 //! Every append is a single-subject publish with an expected subject sequence.
 
+mod lifecycle;
+
+use crate::Family;
+use board_domain::artifact::{ArtifactError, fence::ChangeTransferFence};
 use std::collections::BTreeSet;
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::{
-    ErrorCode,
-    context::PublishErrorKind,
-    message::PublishMessage,
-    stream::{LastRawMessageErrorKind, RawMessageErrorKind},
-};
+use async_nats::jetstream::stream::{LastRawMessageErrorKind, RawMessageErrorKind};
 use board_domain::{issue_form::Upload, thread::ThreadEvent};
-use trogon_decider::{EventData, EventDecode, EventEncode};
-use trogon_decider_nats::{
-    StreamSubject, TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE, record_stream_message, subject_current_position,
-};
+use trogon_decider::{EventData, EventDecode};
+use trogon_decider_nats::record_stream_message;
 use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
-use trogon_std::{NowV7, UuidV7Generator};
 use trogonai_proto::issues::v1;
 
 use crate::{Store, constants::ORIGINAL_RECORDED_AT, issues::deletion::is_issue_fence};
 
-use super::{
-    constants::{ATTACHMENT_CONTENT_EVENT, CONTENT_EVENT, FENCE_EVENT},
-    feed,
-};
+use super::feed;
 
 pub(crate) use super::errors::ContentError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContentPhase {
+    Staging,
     Prepared,
     Activating,
     Active,
@@ -62,6 +57,7 @@ pub(crate) struct PreparedTransferContent {
 impl ContentPhase {
     fn to_proto(self) -> v1::TransferContentPhase {
         match self {
+            Self::Staging => v1::TransferContentPhase::Staging,
             Self::Prepared => v1::TransferContentPhase::Prepared,
             Self::Activating => v1::TransferContentPhase::Activating,
             Self::Active => v1::TransferContentPhase::Active,
@@ -72,6 +68,7 @@ impl ContentPhase {
 
     fn from_proto(value: &v1::TransferContentPhase) -> Result<Self> {
         match *value {
+            v1::TransferContentPhase::Staging => Ok(Self::Staging),
             v1::TransferContentPhase::Prepared => Ok(Self::Prepared),
             v1::TransferContentPhase::Activating => Ok(Self::Activating),
             v1::TransferContentPhase::Active => Ok(Self::Active),
@@ -151,11 +148,6 @@ fn validate_transfer_id(transfer_id: &str) -> Result<()> {
     Ok(())
 }
 
-struct ObservedContentState {
-    state: Option<TransferContentState>,
-    position: u64,
-}
-
 fn decode_record<T: EventDecode>(event: &StreamEvent) -> Result<Option<T>> {
     Ok(T::decode(EventData::new(&event.event.r#type, &event.event.content))?.into_decoded())
 }
@@ -164,43 +156,23 @@ fn decode_required<T: EventDecode>(event: &StreamEvent) -> Result<T> {
     decode_record(event)?.context("unexpected transfer content record")
 }
 
-fn encode_record<T: EventEncode>(record: &T, event_type: &'static str) -> Result<PublishMessage> {
-    let payload = record.encode()?;
-    Ok(PublishMessage::build()
-        .payload(payload.into())
-        .header(TROGON_EVENT_TYPE, event_type))
-}
-
-async fn observe_content_state(
-    stream: &async_nats::jetstream::stream::Stream,
-    board: &str,
-    issue: &str,
-) -> Result<ObservedContentState> {
-    let subject = state_subject(board, issue);
-    match stream.get_last_raw_message_by_subject(&subject).await {
-        Ok(message) => {
-            let position = message.sequence;
-            let event = record_stream_message(message, subject)?;
-            let state = TransferContentState::from_proto(decode_required(&event)?)?;
-            Ok(ObservedContentState {
-                state: Some(state),
-                position,
-            })
-        }
-        Err(error) if error.kind() == LastRawMessageErrorKind::NoMessageFound => Ok(ObservedContentState {
-            state: None,
-            position: 0,
-        }),
-        Err(error) => Err(error.into()),
-    }
-}
-
 pub(crate) async fn content_state(
     stream: &async_nats::jetstream::stream::Stream,
     board: &str,
     issue: &str,
 ) -> Result<Option<TransferContentState>> {
-    Ok(observe_content_state(stream, board, issue).await?.state)
+    let subject = state_subject(board, issue);
+    match stream.get_last_raw_message_by_subject(&subject).await {
+        Ok(message) => {
+            let event = record_stream_message(message, subject)?;
+            decode_required::<super::lifecycle_event::LifecycleEvent>(&event)?
+                .effective()
+                .map(TransferContentState::from_proto)
+                .transpose()
+        }
+        Err(error) if error.kind() == LastRawMessageErrorKind::NoMessageFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub(crate) async fn local_issue_uploads(
@@ -255,76 +227,6 @@ async fn read_subject(store: &Store, subject: &str) -> Result<Vec<StreamEvent>> 
     read_stream_subject(store.stream(), subject).await
 }
 
-async fn last_event(store: &Store, subject: &str) -> Result<Option<StreamEvent>> {
-    match store.stream().get_last_raw_message_by_subject(subject).await {
-        Ok(message) => Ok(Some(record_stream_message(message, subject.to_owned())?)),
-        Err(error) if error.kind() == LastRawMessageErrorKind::NoMessageFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-async fn subject_position(store: &Store, subject: &str) -> Result<u64> {
-    let subject = StreamSubject::new(subject)?;
-    Ok(subject_current_position(store.stream(), &subject)
-        .await?
-        .map_or(0, |position| position.as_u64()))
-}
-
-fn conflict(error: &async_nats::jetstream::context::PublishError) -> bool {
-    error.kind() == PublishErrorKind::WrongLastSequence
-        || std::error::Error::source(error)
-            .and_then(|source| source.downcast_ref::<async_nats::jetstream::Error>())
-            .is_some_and(|error| error.error_code() == ErrorCode::STREAM_WRONG_LAST_SEQUENCE_CONSTANT)
-}
-
-async fn try_publish_once(store: &Store, subject: &str, message: PublishMessage, position: u64) -> Result<bool> {
-    let message = message
-        .message_id(UuidV7Generator.now_v7().to_string())
-        .expected_last_subject_sequence(position);
-    match store.js.send_publish(subject.to_owned(), message).await?.await {
-        Ok(ack) => {
-            ensure!(!ack.duplicate, "duplicate transfer content event identity");
-            Ok(true)
-        }
-        Err(error) if conflict(&error) => Ok(false),
-        Err(error) => Err(error.into()),
-    }
-}
-
-async fn publish_at_subject(store: &Store, subject: &str, message: PublishMessage) -> Result<()> {
-    for _ in 0..32 {
-        let position = subject_position(store, subject).await?;
-        if try_publish_once(store, subject, message.clone(), position).await? {
-            return Ok(());
-        }
-    }
-    Err(ContentError::Busy.into())
-}
-
-fn event_message(event: &StreamEvent, destination_board: &str) -> PublishMessage {
-    let mut headers = async_nats::HeaderMap::new();
-    headers.insert(TROGON_EVENT_TYPE, event.event.r#type.as_str());
-    for (name, value) in event.event.headers.iter() {
-        let value = if name.as_str() == "board" {
-            destination_board
-        } else {
-            value.as_str()
-        };
-        headers.insert(format!("{TROGON_EVENT_HEADER_PREFIX}{}", name.as_str()), value);
-    }
-    if event.event.headers.get_str(ORIGINAL_RECORDED_AT).is_none()
-        && let Some(nanos) = event.recorded_at.timestamp_nanos_opt()
-    {
-        headers.insert(
-            format!("{TROGON_EVENT_HEADER_PREFIX}{ORIGINAL_RECORDED_AT}"),
-            nanos.to_string(),
-        );
-    }
-    PublishMessage::build()
-        .payload(event.event.content.clone().into())
-        .headers(headers)
-}
-
 fn content_events(events: Vec<StreamEvent>) -> Vec<StreamEvent> {
     events
         .into_iter()
@@ -363,93 +265,8 @@ fn ensure_prefix(destination: &[StreamEvent], source: &[StreamEvent]) -> Result<
     Ok(())
 }
 
-async fn append_suffix(store: &Store, subject: &str, source: &[StreamEvent], destination_board: &str) -> Result<()> {
-    let mut conflicts = 0;
-    loop {
-        let before = subject_position(store, subject).await?;
-        let destination = content_events(read_subject(store, subject).await?);
-        ensure_prefix(&destination, source).with_context(|| {
-            format!(
-                "append suffix subject={subject} destination={} source={}",
-                destination.len(),
-                source.len()
-            )
-        })?;
-        if destination.len() == source.len() {
-            return Ok(());
-        }
-        let next = &source[destination.len()];
-        let position = subject_position(store, subject).await?;
-        if position != before {
-            conflicts += 1;
-            ensure!(conflicts < 64, ContentError::Busy);
-            continue;
-        }
-        if try_publish_once(store, subject, event_message(next, destination_board), position).await? {
-            conflicts = 0;
-            continue;
-        }
-        conflicts += 1;
-        ensure!(conflicts < 64, ContentError::Busy);
-    }
-}
-
-async fn append_fence(store: &Store, subject: &str, transfer_id: &str) -> Result<()> {
-    if let Some(last) = last_event(store, subject).await?
-        && last.event.r#type == FENCE_EVENT
-    {
-        let fence: v1::TransferContentFence = decode_required(&last)?;
-        if fence.transfer_id == transfer_id {
-            return Ok(());
-        }
-    }
-    let fence = v1::TransferContentFence {
-        transfer_id: transfer_id.to_owned(),
-    };
-    publish_at_subject(store, subject, encode_record(&fence, FENCE_EVENT)?).await
-}
-
 #[cfg(test)]
 mod state_write_test_hook;
-
-async fn write_state_if(
-    store: &Store,
-    board: &str,
-    issue: &str,
-    expected: impl Fn(Option<&TransferContentState>) -> Result<bool>,
-    next: &TransferContentState,
-) -> Result<()> {
-    let subject = state_subject(board, issue);
-    let message = encode_record(&next.to_proto(), CONTENT_EVENT)?;
-    #[cfg(test)]
-    let mut first_observation = true;
-    for _ in 0..32 {
-        let observed = observe_content_state(store.stream(), board, issue).await?;
-        #[cfg(test)]
-        if first_observation
-            && let Some(hook) = state_write_test_hook::get()
-            && hook.issue == issue
-        {
-            hook.arrived.send(()).unwrap();
-            hook.observed.wait().await;
-            hook.release.acquire().await.unwrap().forget();
-        }
-        #[cfg(test)]
-        {
-            first_observation = false;
-        }
-        if !expected(observed.state.as_ref())? {
-            return Err(ContentError::Stale.into());
-        }
-        if observed.state.as_ref() == Some(next) {
-            return Ok(());
-        }
-        if try_publish_once(store, &subject, message.clone(), observed.position).await? {
-            return Ok(());
-        }
-    }
-    Err(ContentError::Busy.into())
-}
 
 async fn stage_events(
     destination: &Store,
@@ -458,11 +275,7 @@ async fn stage_events(
     destination_board: &str,
     transfer_id: &str,
 ) -> Result<()> {
-    // A staging subject starts with a fence. This makes the first content
-    // append use a nonzero expected subject sequence, which serializes
-    // concurrent preparations of the same transfer.
-    append_fence(destination, subject, transfer_id).await?;
-    append_suffix(destination, subject, source, destination_board).await
+    super::stage::append_prefix(destination, subject, source, destination_board, Some(transfer_id)).await
 }
 
 async fn stage_uploads(
@@ -478,13 +291,7 @@ async fn stage_uploads(
         uploads: uploads.iter().map(upload_to_proto).collect(),
     };
     let subject = stage_subject(destination_board, transfer_id, "uploads");
-    if let Some(last) = last_event(destination, &subject).await? {
-        let found: v1::TransferContentUploads = decode_required(&last)?;
-        if found.transfer_id == record.transfer_id && found.revision == record.revision {
-            return Ok(());
-        }
-    }
-    publish_at_subject(destination, &subject, encode_record(&record, ATTACHMENT_CONTENT_EVENT)?).await
+    super::stage::upload_record(destination, &subject, &record, Some(transfer_id)).await
 }
 
 async fn staged_uploads(
@@ -494,8 +301,8 @@ async fn staged_uploads(
     revision: u64,
 ) -> Result<Vec<Upload>> {
     let subject = stage_subject(destination_board, transfer_id, "uploads");
-    let last = last_event(destination, &subject)
-        .await?
+    let last = content_events(read_subject(destination, &subject).await?)
+        .pop()
         .ok_or(ContentError::NotPrepared)?;
     let record: v1::TransferContentUploads = decode_required(&last)?;
     ensure!(
@@ -511,30 +318,25 @@ async fn staged_manifest(
     issue: &str,
     transfer_id: &str,
     revision: u64,
-) -> PreparedTransferContent {
+) -> Result<PreparedTransferContent> {
     let thread_events = content_events(
-        read_subject(destination, &stage_subject(destination_board, transfer_id, "thread"))
-            .await
-            .unwrap_or_default(),
+        read_subject(destination, &stage_subject(destination_board, transfer_id, "thread")).await?,
     )
     .len() as u64;
-    let artifact_events = content_events(
-        read_subject(destination, &stage_subject(destination_board, transfer_id, "artifacts"))
-            .await
-            .unwrap_or_default(),
-    )
-    .len() as u64;
+    let artifact_events =
+        content_events(read_subject(destination, &stage_subject(destination_board, transfer_id, "artifacts")).await?)
+            .len() as u64;
     let form_uploads = staged_uploads(destination, destination_board, transfer_id, revision)
-        .await
-        .map_or(0, |uploads| uploads.len() as u64);
-    PreparedTransferContent {
+        .await?
+        .len() as u64;
+    Ok(PreparedTransferContent {
         transfer_id: transfer_id.to_owned(),
         issue_id: issue.to_owned(),
         thread_events,
         artifact_events,
         form_uploads,
         attachment_blobs: 0,
-    }
+    })
 }
 
 async fn read_source_uploads(source: &Store, source_board: &str, issue: &str) -> Result<Vec<Upload>> {
@@ -572,6 +374,33 @@ fn referenced_attachments(events: &[StreamEvent]) -> Result<BTreeSet<String>> {
 }
 
 impl Store {
+    pub(super) async fn transfer_artifact_fence(
+        &self,
+        board: &str,
+        issue: &str,
+        transfer: &str,
+        release: bool,
+    ) -> Result<()> {
+        let aggregate = self.aggregate(board, Family::TransferArtifacts)?;
+        let stream = format!("artifacts-{issue}");
+        let command = ChangeTransferFence {
+            stream: &stream,
+            issue,
+            transfer,
+            actor: "transfer",
+            release,
+        };
+        match CommandExecution::new(&aggregate, &command)
+            .with_conflict_retry(ConflictRetryLimit::try_new(32)?)
+            .execute()
+            .await
+        {
+            Ok(_) | Err(CommandError::Decide(ArtifactError::AlreadyFenced)) => Ok(()),
+            Err(CommandError::Decide(error)) => Err(error.into()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Fence source thread/artifact subjects before the source changes.
     pub(crate) async fn fence_transfer_content(
         &self,
@@ -585,8 +414,10 @@ impl Store {
         let source = self.for_board(source_board).await?;
         let legacy_home = super::legacy_storage_home(source.stream(), source_board, issue_id).await?;
         let physical_board = legacy_home.as_deref().unwrap_or(source_board);
-        append_fence(source, &thread_subject(physical_board, issue_id), transfer_id).await?;
-        append_fence(source, &artifact_subject(physical_board, issue_id), transfer_id).await?;
+        super::stage::append_fence(source, &thread_subject(physical_board, issue_id), transfer_id).await?;
+        source
+            .transfer_artifact_fence(physical_board, issue_id, transfer_id, false)
+            .await?;
         Ok(())
     }
 
@@ -614,7 +445,7 @@ impl Store {
         {
             match state.phase {
                 ContentPhase::Active => {
-                    return Ok(staged_manifest(destination, destination_board, issue_id, transfer_id, revision).await);
+                    return staged_manifest(destination, destination_board, issue_id, transfer_id, revision).await;
                 }
                 ContentPhase::Activating => {
                     let prepared =
@@ -629,9 +460,9 @@ impl Store {
                         revision,
                     )
                     .await?;
-                    return Ok(prepared);
+                    return prepared;
                 }
-                ContentPhase::Prepared => {}
+                ContentPhase::Prepared | ContentPhase::Staging => {}
                 ContentPhase::Discarded | ContentPhase::Inactive => {
                     return Err(ContentError::Stale.into());
                 }
@@ -642,41 +473,20 @@ impl Store {
         // durable, stale source writers fail their subject-sequence check.
         let legacy_home = super::legacy_storage_home(source.stream(), source_board, issue_id).await?;
         let physical_board = legacy_home.as_deref().unwrap_or(source_board);
-        append_fence(source, &thread_subject(physical_board, issue_id), transfer_id).await?;
-        append_fence(source, &artifact_subject(physical_board, issue_id), transfer_id).await?;
+        super::stage::append_fence(source, &thread_subject(physical_board, issue_id), transfer_id).await?;
+        source
+            .transfer_artifact_fence(physical_board, issue_id, transfer_id, false)
+            .await?;
 
-        let next = TransferContentState {
-            transfer_id: transfer_id.to_owned(),
+        let staging = TransferContentState {
+            transfer_id: transfer_id.into(),
             revision,
-            phase: ContentPhase::Prepared,
+            phase: ContentPhase::Staging,
         };
-        write_state_if(
-            destination,
-            destination_board,
-            issue_id,
-            |current| match current {
-                None => Ok(true),
-                Some(state) if state.transfer_id == transfer_id && state.revision == revision => {
-                    Ok(state.phase == ContentPhase::Prepared)
-                }
-                Some(state)
-                    if state.revision < revision
-                        || (state.revision == revision && state.transfer_id != transfer_id) =>
-                {
-                    Ok(matches!(
-                        state.phase,
-                        ContentPhase::Active | ContentPhase::Discarded | ContentPhase::Inactive
-                    ))
-                }
-                Some(_) => Ok(false),
-            },
-            &next,
-        )
-        .await?;
-
+        lifecycle::change_phase(destination, destination_board, issue_id, &staging).await?;
         // Destination writers are fenced before live content is inspected.
-        append_fence(destination, &thread_subject(destination_board, issue_id), transfer_id).await?;
-        append_fence(destination, &artifact_subject(destination_board, issue_id), transfer_id).await?;
+        super::stage::append_fence(destination, &thread_subject(destination_board, issue_id), transfer_id).await?;
+        super::stage::append_fence(destination, &artifact_subject(destination_board, issue_id), transfer_id).await?;
 
         let thread = content_events(read_subject(source, &thread_subject(physical_board, issue_id)).await?);
         let artifacts = content_events(read_subject(source, &artifact_subject(physical_board, issue_id)).await?);
@@ -728,6 +538,15 @@ impl Store {
         )
         .await?;
 
+        #[cfg(feature = "test-support")]
+        super::test_hook::checkpoint(super::test_hook::CrashAfter::StagesSealed)?;
+        let next = TransferContentState {
+            transfer_id: transfer_id.to_owned(),
+            revision,
+            phase: ContentPhase::Prepared,
+        };
+        lifecycle::change_phase(destination, destination_board, issue_id, &next).await?;
+
         Ok(PreparedTransferContent {
             transfer_id: transfer_id.to_owned(),
             issue_id: issue_id.to_owned(),
@@ -765,20 +584,7 @@ impl Store {
                     revision,
                     phase: ContentPhase::Activating,
                 };
-                write_state_if(
-                    destination,
-                    destination_board,
-                    issue_id,
-                    |current| {
-                        Ok(current.is_some_and(|state| {
-                            state.transfer_id == transfer_id
-                                && state.revision == revision
-                                && state.phase == ContentPhase::Prepared
-                        }))
-                    },
-                    &activating,
-                )
-                .await?;
+                lifecycle::change_phase(destination, destination_board, issue_id, &activating).await?;
             }
             ContentPhase::Activating => {}
             _ => return Err(ContentError::Stale.into()),
@@ -789,19 +595,21 @@ impl Store {
         let artifacts = content_events(
             read_subject(destination, &stage_subject(destination_board, transfer_id, "artifacts")).await?,
         );
-        append_suffix(
+        super::stage::append_prefix(
             destination,
             &thread_subject(destination_board, issue_id),
             &thread,
             destination_board,
+            None,
         )
         .await
         .with_context(|| format!("activate thread content issue={issue_id} transfer={transfer_id}"))?;
-        append_suffix(
+        super::stage::append_prefix(
             destination,
             &artifact_subject(destination_board, issue_id),
             &artifacts,
             destination_board,
+            None,
         )
         .await
         .context("activate artifact content")?;
@@ -821,34 +629,24 @@ impl Store {
             revision,
             uploads: uploads.iter().map(upload_to_proto).collect(),
         };
-        publish_at_subject(
+        super::stage::upload_record(
             destination,
             &attachments_subject(destination_board, issue_id, transfer_id),
-            encode_record(&record, ATTACHMENT_CONTENT_EVENT)?,
+            &record,
+            None,
         )
         .await?;
 
         feed::activate_transfer_history(destination, destination_board, issue_id, transfer_id, revision).await?;
 
+        #[cfg(feature = "test-support")]
+        super::test_hook::checkpoint(super::test_hook::CrashAfter::ContentCopied)?;
         let active = TransferContentState {
             transfer_id: transfer_id.to_owned(),
             revision,
             phase: ContentPhase::Active,
         };
-        write_state_if(
-            destination,
-            destination_board,
-            issue_id,
-            |current| {
-                Ok(current.is_some_and(|state| {
-                    state.transfer_id == transfer_id
-                        && state.revision == revision
-                        && state.phase == ContentPhase::Activating
-                }))
-            },
-            &active,
-        )
-        .await
+        lifecycle::change_phase(destination, destination_board, issue_id, &active).await
     }
 
     /// Leave a rejected destination fenced without exposing staged content.
@@ -862,34 +660,7 @@ impl Store {
         crate::thread_id(issue_id)?;
         validate_transfer_id(transfer_id)?;
         let destination = self.for_board(destination_board).await?;
-        let Some(current) = content_state(destination.stream(), destination_board, issue_id).await? else {
-            return Ok(());
-        };
-        if current.transfer_id != transfer_id {
-            return Ok(());
-        }
-        if current.phase == ContentPhase::Discarded {
-            return Ok(());
-        }
-        ensure!(current.phase == ContentPhase::Prepared, ContentError::Stale);
-        let discarded = TransferContentState {
-            transfer_id: transfer_id.to_owned(),
-            revision: current.revision,
-            phase: ContentPhase::Discarded,
-        };
-        write_state_if(
-            destination,
-            destination_board,
-            issue_id,
-            |state| {
-                Ok(
-                    state
-                        .is_some_and(|state| state.transfer_id == transfer_id && state.phase == ContentPhase::Prepared),
-                )
-            },
-            &discarded,
-        )
-        .await
+        lifecycle::cancel(destination, destination_board, issue_id, transfer_id).await
     }
 
     /// Retire source content after the source records departure.
@@ -919,21 +690,12 @@ impl Store {
             revision,
             phase: ContentPhase::Inactive,
         };
-        write_state_if(
-            source,
-            source_board,
-            issue_id,
-            |state| match state {
-                None => Ok(true),
-                Some(state) if state.revision > revision => Ok(false),
-                Some(state) if state.revision == revision => Ok(state.transfer_id == transfer_id),
-                Some(_) => Ok(true),
-            },
-            &inactive,
-        )
-        .await
+        lifecycle::change_phase(source, source_board, issue_id, &inactive).await
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "test-support"))]
+mod artifact_races_tests;

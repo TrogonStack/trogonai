@@ -270,24 +270,27 @@ async fn holder(store: &Store, connector: &Caller, location: Location<'_>) -> Re
 async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_reserved() -> Result<()> {
     let (_server, store, manager, connector, channel) = started_with_manager().await?;
     let external = "external/refused-after-conflict";
-    let root = Box::pin(store.import_connector_root(
+    let receipt = Box::pin(store.import_connector_root(
         BOARD,
         &connector,
         input(&channel, Some("root"), CONFLICT_THREAD, "external/root"),
     ))
-    .await?
-    .thread_id;
-    let reply_id = imported_reply_id(&connector, &root, CONFLICT_THREAD, external)?;
+    .await?;
+    let root = receipt.thread_id;
 
-    // The first attempt reserves the external message, then a native reply takes its message id
-    // before it appends: the append hits a revision conflict and the retry is refused.
+    // The import anchors itself after the root message. The first attempt reserves the external
+    // message, then a native reply lands before it appends: the append hits a revision conflict and
+    // the retry is refused because the root is no longer the last message.
     let pause = commit_pause_test_hook::arm(&root);
     let (refused, native) = tokio::join!(
         Box::pin(store.import_connector_reply(
             BOARD,
             &connector,
             &root,
-            input(&channel, None, CONFLICT_THREAD, external),
+            ConnectorPostInput {
+                after: Some(&receipt.message_id),
+                ..input(&channel, None, CONFLICT_THREAD, external)
+            },
         )),
         async {
             pause.reached.notified().await;
@@ -297,7 +300,7 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_re
                 &root,
                 None,
                 ThreadAction::Reply {
-                    id: reply_id.clone(),
+                    id: "msg-01jd0000000000000000000003".into(),
                     content: Content {
                         markdown: "native reply".into(),
                         ..Default::default()
@@ -314,11 +317,11 @@ async fn a_reply_refused_after_a_revision_conflict_gives_back_the_location_it_re
         }
     );
     native?;
-    let refused = refused.expect_err("the retry finds the message id taken");
+    let refused = refused.expect_err("the retry finds a newer last message");
     assert!(
         refused
             .chain()
-            .any(|cause| matches!(cause.downcast_ref::<ThreadError>(), Some(ThreadError::MessageExists))),
+            .any(|cause| matches!(cause.downcast_ref::<ThreadError>(), Some(ThreadError::ReplyConflict))),
         "{refused:?}"
     );
 

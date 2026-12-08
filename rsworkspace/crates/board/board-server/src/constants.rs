@@ -1,3 +1,6 @@
 pub(super) const VERCEL_WAKE_API_TOKEN: &str = "BOARD_VERCEL_WAKE_API_TOKEN";
 pub(super) const VERCEL_WAKE_PROJECTS: &str = "BOARD_VERCEL_WAKE_PROJECTS";
 pub(super) const BOARD_STORE_PEERS: &str = "BOARD_STORE_PEERS";
+
+pub(super) const TRANSFER_RECOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+pub(super) const TRANSFER_RECOVERY_MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10);

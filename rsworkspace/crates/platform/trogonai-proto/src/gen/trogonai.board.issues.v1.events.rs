@@ -155,6 +155,30 @@ impl ::buffa::Message for IssueBookEvent {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::issue_book_event::Event::RootAttemptStarted(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::issue_book_event::Event::RootAttemptCancelled(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::issue_book_event::Event::RootAttemptFinished(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 2u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -275,6 +299,30 @@ impl ::buffa::Message for IssueBookEvent {
                 __buffa::oneof::issue_book_event::Event::TransferUnlocked(x) => {
                     ::buffa::types::put_len_delimited_header(
                         14u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::issue_book_event::Event::RootAttemptStarted(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        15u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::issue_book_event::Event::RootAttemptCancelled(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        16u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::issue_book_event::Event::RootAttemptFinished(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        17u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -587,6 +635,72 @@ impl ::buffa::Message for IssueBookEvent {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.event = ::core::option::Option::Some(
                         __buffa::oneof::issue_book_event::Event::TransferUnlocked(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::issue_book_event::Event::RootAttemptStarted(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::issue_book_event::Event::RootAttemptStarted(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::issue_book_event::Event::RootAttemptCancelled(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::issue_book_event::Event::RootAttemptCancelled(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::issue_book_event::Event::RootAttemptFinished(
+                        ref mut existing,
+                    ),
+                ) = self.event
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.event = ::core::option::Option::Some(
+                        __buffa::oneof::issue_book_event::Event::RootAttemptFinished(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -956,6 +1070,78 @@ impl<'de> ::serde::Deserialize<'de> for IssueBookEvent {
                                 }
                                 __oneof_event = Some(
                                     __buffa::oneof::issue_book_event::Event::TransferUnlocked(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "rootAttemptStarted" | "root_attempt_started" => {
+                            let v: ::core::option::Option<IssueRootAttemptStarted> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            IssueRootAttemptStarted,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::issue_book_event::Event::RootAttemptStarted(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "rootAttemptCancelled" | "root_attempt_cancelled" => {
+                            let v: ::core::option::Option<IssueRootAttemptCancelled> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            IssueRootAttemptCancelled,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::issue_book_event::Event::RootAttemptCancelled(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "rootAttemptFinished" | "root_attempt_finished" => {
+                            let v: ::core::option::Option<IssueRootAttemptFinished> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            IssueRootAttemptFinished,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_event.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'event'",
+                                        ),
+                                    );
+                                }
+                                __oneof_event = Some(
+                                    __buffa::oneof::issue_book_event::Event::RootAttemptFinished(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
@@ -1363,13 +1549,23 @@ pub const __ISSUE_MUTATION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::bu
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct IssueCreated {
+    /// Field 2: `root_attempt_id`
+    #[serde(
+        rename = "rootAttemptId",
+        alias = "root_attempt_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub root_attempt_id: ::core::option::Option<::buffa::alloc::string::String>,
     /// Field 1: `event`
     #[serde(rename = "event")]
     pub event: ::buffa::MessageField<IssueMutation, ::buffa::Inline<IssueMutation>>,
 }
 impl ::core::fmt::Debug for IssueCreated {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("IssueCreated").field("event", &self.event).finish()
+        f.debug_struct("IssueCreated")
+            .field("root_attempt_id", &self.root_attempt_id)
+            .field("event", &self.event)
+            .finish()
     }
 }
 impl IssueCreated {
@@ -1378,6 +1574,18 @@ impl IssueCreated {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueCreated";
+}
+impl IssueCreated {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::root_attempt_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_root_attempt_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.root_attempt_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(IssueCreated);
 impl ::buffa::MessageName for IssueCreated {
@@ -1407,6 +1615,9 @@ impl ::buffa::Message for IssueCreated {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.root_attempt_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1423,6 +1634,9 @@ impl ::buffa::Message for IssueCreated {
                 buf,
             );
             self.event.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.root_attempt_id {
+            ::buffa::types::put_string_field(2u32, v, buf);
         }
     }
     fn merge_field(
@@ -1447,6 +1661,18 @@ impl ::buffa::Message for IssueCreated {
                     ctx,
                 )?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .root_attempt_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1455,6 +1681,7 @@ impl ::buffa::Message for IssueCreated {
     }
     fn clear(&mut self) {
         self.event = ::buffa::MessageField::none();
+        self.root_attempt_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for IssueCreated {
@@ -3110,5 +3337,374 @@ pub const __ISSUE_METADATA_CHANGED_JSON_ANY: ::buffa::type_registry::JsonAnyEntr
     type_url: "type.googleapis.com/trogonai.board.issues.v1.IssueMetadataChanged",
     to_json: ::buffa::type_registry::any_to_json::<IssueMetadataChanged>,
     from_json: ::buffa::type_registry::any_from_json::<IssueMetadataChanged>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct IssueRootAttemptStarted {
+    /// Field 1: `attempt`
+    #[serde(rename = "attempt")]
+    pub attempt: ::buffa::MessageField<
+        IssueRootAttempt,
+        ::buffa::Inline<IssueRootAttempt>,
+    >,
+}
+impl ::core::fmt::Debug for IssueRootAttemptStarted {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("IssueRootAttemptStarted")
+            .field("attempt", &self.attempt)
+            .finish()
+    }
+}
+impl IssueRootAttemptStarted {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptStarted";
+}
+::buffa::impl_default_instance!(IssueRootAttemptStarted);
+impl ::buffa::MessageName for IssueRootAttemptStarted {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "IssueRootAttemptStarted";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.IssueRootAttemptStarted";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptStarted";
+}
+impl ::buffa::Message for IssueRootAttemptStarted {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.attempt.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.attempt.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.attempt.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.attempt.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.attempt.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.attempt = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for IssueRootAttemptStarted {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ISSUE_ROOT_ATTEMPT_STARTED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptStarted",
+    to_json: ::buffa::type_registry::any_to_json::<IssueRootAttemptStarted>,
+    from_json: ::buffa::type_registry::any_from_json::<IssueRootAttemptStarted>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct IssueRootAttemptCancelled {
+    /// Field 1: `attempt`
+    #[serde(rename = "attempt")]
+    pub attempt: ::buffa::MessageField<
+        IssueRootAttempt,
+        ::buffa::Inline<IssueRootAttempt>,
+    >,
+}
+impl ::core::fmt::Debug for IssueRootAttemptCancelled {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("IssueRootAttemptCancelled")
+            .field("attempt", &self.attempt)
+            .finish()
+    }
+}
+impl IssueRootAttemptCancelled {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptCancelled";
+}
+::buffa::impl_default_instance!(IssueRootAttemptCancelled);
+impl ::buffa::MessageName for IssueRootAttemptCancelled {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "IssueRootAttemptCancelled";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.IssueRootAttemptCancelled";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptCancelled";
+}
+impl ::buffa::Message for IssueRootAttemptCancelled {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.attempt.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.attempt.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.attempt.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.attempt.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.attempt.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.attempt = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for IssueRootAttemptCancelled {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ISSUE_ROOT_ATTEMPT_CANCELLED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptCancelled",
+    to_json: ::buffa::type_registry::any_to_json::<IssueRootAttemptCancelled>,
+    from_json: ::buffa::type_registry::any_from_json::<IssueRootAttemptCancelled>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct IssueRootAttemptFinished {
+    /// Field 1: `attempt`
+    #[serde(rename = "attempt")]
+    pub attempt: ::buffa::MessageField<
+        IssueRootAttempt,
+        ::buffa::Inline<IssueRootAttempt>,
+    >,
+}
+impl ::core::fmt::Debug for IssueRootAttemptFinished {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("IssueRootAttemptFinished")
+            .field("attempt", &self.attempt)
+            .finish()
+    }
+}
+impl IssueRootAttemptFinished {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptFinished";
+}
+::buffa::impl_default_instance!(IssueRootAttemptFinished);
+impl ::buffa::MessageName for IssueRootAttemptFinished {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "IssueRootAttemptFinished";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.IssueRootAttemptFinished";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptFinished";
+}
+impl ::buffa::Message for IssueRootAttemptFinished {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.attempt.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.attempt.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.attempt.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.attempt.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.attempt.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.attempt = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for IssueRootAttemptFinished {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ISSUE_ROOT_ATTEMPT_FINISHED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.v1.IssueRootAttemptFinished",
+    to_json: ::buffa::type_registry::any_to_json::<IssueRootAttemptFinished>,
+    from_json: ::buffa::type_registry::any_from_json::<IssueRootAttemptFinished>,
     is_wkt: false,
 };

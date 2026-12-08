@@ -26,18 +26,16 @@
 
 use std::future::Future;
 
-use anyhow::{Result, anyhow, ensure};
-use board_domain::{
-    reservation::{ReleaseCommand, ReservationCommand, ReservationError, ReservationState},
-    thread::ThreadError,
-};
+use anyhow::{Result, anyhow};
+use board_domain::reservation::{ReleaseCommand, ReservationCommand, ReservationError, ReservationState};
 use sha2::{Digest, Sha256};
 use trogon_decider_runtime::{CommandExecution, Headers};
 use trogonai_proto::board::reservations::v1::ReservationEvent;
 
-use crate::{Family, Store, lookup::Lookups, thread_revision::is_revision_conflict};
+use crate::{Family, Store, thread_revision::is_revision_conflict};
 
 mod constants;
+mod transfer;
 
 /// Outcome of a reservation claim.
 #[derive(Debug, PartialEq, Eq)]
@@ -82,26 +80,15 @@ fn decided(error: &anyhow::Error) -> Option<&ReservationError> {
     error.chain().find_map(|cause| cause.downcast_ref::<ReservationError>())
 }
 
-impl Store {
-    /// Reserves an explicit message id for `thread`, failing with `MessageExists` when another thread
-    /// holds it. History that predates reservations is read from the message index once.
-    pub(crate) async fn reserve_message_id(&self, board: &str, thread: &str, id: &str) -> Result<()> {
-        let identity = serde_json::to_string(&("message", id))?;
-        let legacy = || async {
-            let index = Box::pin(Lookups::open(self)).await?;
-            let homes = index.message_homes(board).await?;
-            Ok(index
-                .posted_message(board, &homes, id)
-                .await?
-                .map(|(_, prior)| prior.thread_id))
-        };
-        ensure!(
-            self.reserve(board, &identity, thread, legacy).await?.is_owned(),
-            ThreadError::MessageExists
-        );
-        Ok(())
-    }
+pub(crate) fn message_identity(id: &str) -> Result<String> {
+    Ok(serde_json::to_string(&("message", id))?)
+}
 
+pub(crate) fn thread_identity(id: &str) -> Result<String> {
+    Ok(serde_json::to_string(&("thread", id))?)
+}
+
+impl Store {
     /// The current holder of `identity`: its reservation, else what pre-reservation history recorded.
     /// Reads only; it never reserves.
     pub(crate) async fn reservation_holder<F, Fut>(
@@ -135,6 +122,21 @@ impl Store {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Option<String>>>,
     {
+        self.reserve_fingerprinted(board, identity, owner, None, legacy).await
+    }
+
+    pub(super) async fn reserve_fingerprinted<F, Fut>(
+        &self,
+        board: &str,
+        identity: &str,
+        owner: &str,
+        fingerprint: Option<[u8; 32]>,
+        legacy: F,
+    ) -> Result<Reserved>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Option<String>>>,
+    {
         let key = reservation_id(identity);
         let adapter = self.aggregate(board, Family::Reservation)?;
         let mut legacy = Some(legacy);
@@ -148,10 +150,10 @@ impl Store {
                 {
                     // Preserve what the index already decided: its recorded owner holds the key. A
                     // concurrent backfill of the same owner is idempotent, so the outcome is not needed.
-                    self.reserve_once(board, &adapter, &key, &found).await?;
+                    self.reserve_once(board, &adapter, &key, &found, None).await?;
                 }
             }
-            if let Some(outcome) = self.reserve_once(board, &adapter, &key, owner).await? {
+            if let Some(outcome) = self.reserve_once(board, &adapter, &key, owner, fingerprint).await? {
                 return Ok(outcome);
             }
         }
@@ -165,10 +167,12 @@ impl Store {
         adapter: &crate::aggregate::Aggregate,
         key: &str,
         owner: &str,
+        fingerprint: Option<[u8; 32]>,
     ) -> Result<Option<Reserved>> {
         let command = ReservationCommand {
             key: key.to_owned(),
             owner: owner.to_owned(),
+            fingerprint,
         };
         match CommandExecution::new(adapter, &command)
             .with_headers(Headers::from_entries([("board", board)])?)

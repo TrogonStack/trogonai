@@ -12,6 +12,7 @@ message RelationshipEvent {
     ChildRemoved child_removed = 5;
     DependencyAdded dependency_added = 6;
     DependencyRemoved dependency_removed = 7;
+    TransferRelationshipDecision transfer_decided = 8;
   }
 }
 
@@ -50,4 +51,28 @@ message DependencyAdded {
 message DependencyRemoved {
   string blocked = 1 [features.field_presence = LEGACY_REQUIRED];
   string blocker = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferRelationshipDecision {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string step = 2 [features.field_presence = LEGACY_REQUIRED];
+  bytes input_digest = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated RelationshipEvent applied = 4;
+  repeated TransferEdgeQuarantined quarantined = 5;
+}
+
+message TransferEdgeQuarantined {
+  enum Reason {
+    option features.enum_type = CLOSED;
+    REASON_UNSPECIFIED = 0;
+    REASON_CYCLE = 1;
+    REASON_HIERARCHY_DEPTH = 2;
+    REASON_CHILD_LIMIT = 3;
+  }
+
+  string edge_kind = 1 [features.field_presence = LEGACY_REQUIRED];
+  string from_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  string to_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  Reason reason = 4 [features.field_presence = LEGACY_REQUIRED];
+  repeated string conflicting_path = 5;
 }

@@ -103,7 +103,8 @@ impl Store {
             if let ThreadAction::ImportConnectorReply { id, .. } = &command.action {
                 // Another thread holding the id refuses the append, and the locations go back when
                 // the import settles.
-                self.reserve_message_id(board, &command.thread_id, id).await?;
+                self.reserve_message_id(board, &command.thread_id, id, Some(command.fingerprint()?))
+                    .await?;
             }
             #[cfg(test)]
             if append_fault_test_hook::take(&command.thread_id) {

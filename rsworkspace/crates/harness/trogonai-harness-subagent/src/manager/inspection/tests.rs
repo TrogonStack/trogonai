@@ -111,7 +111,8 @@ fn a_summary_turn_stands_in_for_turns_nobody_asked() {
 
 #[test]
 fn a_conversation_turn_carries_both_sides_and_its_work() {
-    let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn { definition: None,
+    let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+        definition: None,
         user: UserTurn {
             text: "ask".to_owned(),
             images: Vec::new(),

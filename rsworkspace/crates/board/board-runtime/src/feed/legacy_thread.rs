@@ -656,7 +656,13 @@ fn change(change: Option<&v1::ThreadChange>) -> Value {
             "connector_delivery",
             delivery.delivery.as_option().map_or(Value::Null, connector_delivery),
         )]),
-        None => Value::Null,
+        Some(
+            ThreadChangeCase::TransferFenceAcquired(_)
+            | ThreadChangeCase::TaskQuarantined(_)
+            | ThreadChangeCase::TransferFenceReleased(_)
+            | ThreadChangeCase::TransferFenceDeclined(_),
+        )
+        | None => Value::Null,
     }
 }
 

@@ -56,5 +56,36 @@ pub mod board_event {
                 super::super::super::super::__buffa::view::WatcherRevokedView<'a>,
             >,
         ),
+        TransferPermitAcquired(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferPermitAcquiredView<'a>,
+            >,
+        ),
+        TransferPermitReleased(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::TransferPermitReleasedView<'a>,
+            >,
+        ),
+        AuthorizationChangePending(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AuthorizationChangePendingView<
+                    'a,
+                >,
+            >,
+        ),
+        AuthorizationChangeCompleted(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AuthorizationChangeCompletedView<
+                    'a,
+                >,
+            >,
+        ),
+        SourceTransferAdmissionRecorded(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::SourceTransferAdmissionRecordedView<
+                    'a,
+                >,
+            >,
+        ),
     }
 }

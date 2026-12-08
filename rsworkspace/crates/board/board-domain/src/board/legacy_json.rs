@@ -6,6 +6,11 @@ use super::*;
 enum BoardEventJson {
     Created { name: String },
     ChannelCreated { path: ChannelPath },
+    TransferPermitAcquired(Box<v1::TransferPermitAcquired>),
+    TransferPermitReleased(v1::TransferPermitReleased),
+    AuthorizationChangePending(v1::AuthorizationChangePending),
+    SourceTransferAdmissionRecorded(v1::SourceTransferAdmissionRecorded),
+    AuthorizationChangeCompleted(v1::AuthorizationChangeCompleted),
     Granted(Grant),
     GrantBundleCreated { grant: GrantBundle, at: i64 },
     GrantBundleUpdated { grant: GrantBundle, at: i64 },
@@ -68,6 +73,15 @@ impl TryFrom<&BoardEvent> for BoardEventJson {
                     .ok_or(BoardStateError::MissingField("connector_source.change"))?
                     .try_into()?,
             )),
+            BoardEventCase::TransferPermitAcquired(event) => Ok(Self::TransferPermitAcquired(event.clone())),
+            BoardEventCase::TransferPermitReleased(event) => Ok(Self::TransferPermitReleased(*event.clone())),
+            BoardEventCase::AuthorizationChangePending(event) => Ok(Self::AuthorizationChangePending(*event.clone())),
+            BoardEventCase::SourceTransferAdmissionRecorded(event) => {
+                Ok(Self::SourceTransferAdmissionRecorded(*event.clone()))
+            }
+            BoardEventCase::AuthorizationChangeCompleted(event) => {
+                Ok(Self::AuthorizationChangeCompleted(*event.clone()))
+            }
             BoardEventCase::Revoked(event) => Ok(Self::Revoked {
                 grant_id: event.grant_id.clone(),
             }),
@@ -109,6 +123,11 @@ impl TryFrom<BoardEventJson> for BoardEvent {
             BoardEventJson::ConnectorSourceChanged(change) => board_event(v1::ConnectorSourceChanged {
                 change: connector_source_change_to_proto(&change).into(),
             }),
+            BoardEventJson::TransferPermitAcquired(event) => board_event(*event),
+            BoardEventJson::TransferPermitReleased(event) => board_event(event),
+            BoardEventJson::AuthorizationChangePending(event) => board_event(event),
+            BoardEventJson::SourceTransferAdmissionRecorded(event) => board_event(event),
+            BoardEventJson::AuthorizationChangeCompleted(event) => board_event(event),
             BoardEventJson::Revoked { grant_id } => board_event(v1::Revoked { grant_id }),
             BoardEventJson::WatcherRegistered(watcher) => board_event(v1::WatcherRegistered {
                 watcher: watcher_to_proto(&watcher).into(),

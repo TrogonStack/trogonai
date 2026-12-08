@@ -13,6 +13,7 @@ pub enum TransferContentPhase {
     TRANSFER_CONTENT_PHASE_ACTIVE = 3i32,
     TRANSFER_CONTENT_PHASE_DISCARDED = 4i32,
     TRANSFER_CONTENT_PHASE_INACTIVE = 5i32,
+    TRANSFER_CONTENT_PHASE_STAGING = 6i32,
 }
 impl TransferContentPhase {
     ///Idiomatic alias for [`Self::TRANSFER_CONTENT_PHASE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -33,6 +34,9 @@ impl TransferContentPhase {
     ///Idiomatic alias for [`Self::TRANSFER_CONTENT_PHASE_INACTIVE`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Inactive: Self = Self::TRANSFER_CONTENT_PHASE_INACTIVE;
+    ///Idiomatic alias for [`Self::TRANSFER_CONTENT_PHASE_STAGING`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Staging: Self = Self::TRANSFER_CONTENT_PHASE_STAGING;
 }
 impl ::core::default::Default for TransferContentPhase {
     fn default() -> Self {
@@ -139,6 +143,7 @@ impl ::buffa::Enumeration for TransferContentPhase {
             3i32 => ::core::option::Option::Some(Self::TRANSFER_CONTENT_PHASE_ACTIVE),
             4i32 => ::core::option::Option::Some(Self::TRANSFER_CONTENT_PHASE_DISCARDED),
             5i32 => ::core::option::Option::Some(Self::TRANSFER_CONTENT_PHASE_INACTIVE),
+            6i32 => ::core::option::Option::Some(Self::TRANSFER_CONTENT_PHASE_STAGING),
             _ => ::core::option::Option::None,
         }
     }
@@ -157,6 +162,7 @@ impl ::buffa::Enumeration for TransferContentPhase {
             Self::TRANSFER_CONTENT_PHASE_ACTIVE => "TRANSFER_CONTENT_PHASE_ACTIVE",
             Self::TRANSFER_CONTENT_PHASE_DISCARDED => "TRANSFER_CONTENT_PHASE_DISCARDED",
             Self::TRANSFER_CONTENT_PHASE_INACTIVE => "TRANSFER_CONTENT_PHASE_INACTIVE",
+            Self::TRANSFER_CONTENT_PHASE_STAGING => "TRANSFER_CONTENT_PHASE_STAGING",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -179,6 +185,9 @@ impl ::buffa::Enumeration for TransferContentPhase {
             "TRANSFER_CONTENT_PHASE_INACTIVE" => {
                 ::core::option::Option::Some(Self::TRANSFER_CONTENT_PHASE_INACTIVE)
             }
+            "TRANSFER_CONTENT_PHASE_STAGING" => {
+                ::core::option::Option::Some(Self::TRANSFER_CONTENT_PHASE_STAGING)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -190,6 +199,7 @@ impl ::buffa::Enumeration for TransferContentPhase {
             Self::TRANSFER_CONTENT_PHASE_ACTIVE,
             Self::TRANSFER_CONTENT_PHASE_DISCARDED,
             Self::TRANSFER_CONTENT_PHASE_INACTIVE,
+            Self::TRANSFER_CONTENT_PHASE_STAGING,
         ]
     }
 }
@@ -599,5 +609,283 @@ pub const __TRANSFER_CONTENT_UPLOADS_JSON_ANY: ::buffa::type_registry::JsonAnyEn
     type_url: "type.googleapis.com/trogonai.board.issues.v1.TransferContentUploads",
     to_json: ::buffa::type_registry::any_to_json::<TransferContentUploads>,
     from_json: ::buffa::type_registry::any_from_json::<TransferContentUploads>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TransferStageSeal {
+    /// Field 1: `transfer_id`
+    #[serde(
+        rename = "transferId",
+        alias = "transfer_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub transfer_id: ::buffa::alloc::string::String,
+    /// Field 2: `count`
+    #[serde(rename = "count", with = "::buffa::json_helpers::uint64")]
+    pub count: u64,
+    /// Field 3: `digest`
+    #[serde(rename = "digest", with = "::buffa::json_helpers::bytes")]
+    pub digest: ::buffa::alloc::vec::Vec<u8>,
+}
+impl ::core::fmt::Debug for TransferStageSeal {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TransferStageSeal")
+            .field("transfer_id", &self.transfer_id)
+            .field("count", &self.count)
+            .field("digest", &self.digest)
+            .finish()
+    }
+}
+impl TransferStageSeal {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferStageSeal";
+}
+::buffa::impl_default_instance!(TransferStageSeal);
+impl ::buffa::MessageName for TransferStageSeal {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "TransferStageSeal";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.TransferStageSeal";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferStageSeal";
+}
+impl ::buffa::Message for TransferStageSeal {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.transfer_id) as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.count) as u64;
+        size += 1u64 + ::buffa::types::bytes_encoded_len(&self.digest) as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.transfer_id, buf);
+        ::buffa::types::put_uint64_field(2u32, self.count, buf);
+        ::buffa::types::put_shared_bytes_field(3u32, &self.digest, buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.transfer_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.count = ::buffa::types::decode_uint64(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(&mut self.digest, buf)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.transfer_id.clear();
+        self.count = 0u64;
+        self.digest.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TransferStageSeal {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRANSFER_STAGE_SEAL_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.v1.TransferStageSeal",
+    to_json: ::buffa::type_registry::any_to_json::<TransferStageSeal>,
+    from_json: ::buffa::type_registry::any_from_json::<TransferStageSeal>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TransferContentCancelled {
+    /// Field 1: `transfer_id`
+    #[serde(
+        rename = "transferId",
+        alias = "transfer_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub transfer_id: ::buffa::alloc::string::String,
+    /// Field 2: `effective`
+    #[serde(
+        rename = "effective",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub effective: ::buffa::MessageField<
+        TransferContentState,
+        ::buffa::Inline<TransferContentState>,
+    >,
+}
+impl ::core::fmt::Debug for TransferContentCancelled {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TransferContentCancelled")
+            .field("transfer_id", &self.transfer_id)
+            .field("effective", &self.effective)
+            .finish()
+    }
+}
+impl TransferContentCancelled {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferContentCancelled";
+}
+::buffa::impl_default_instance!(TransferContentCancelled);
+impl ::buffa::MessageName for TransferContentCancelled {
+    const PACKAGE: &'static str = "trogonai.board.issues.v1";
+    const NAME: &'static str = "TransferContentCancelled";
+    const FULL_NAME: &'static str = "trogonai.board.issues.v1.TransferContentCancelled";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.board.issues.v1.TransferContentCancelled";
+}
+impl ::buffa::Message for TransferContentCancelled {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.transfer_id) as u64;
+        if self.effective.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.effective.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.transfer_id, buf);
+        if self.effective.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.effective.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.transfer_id, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.effective.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.transfer_id.clear();
+        self.effective = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TransferContentCancelled {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TRANSFER_CONTENT_CANCELLED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.board.issues.v1.TransferContentCancelled",
+    to_json: ::buffa::type_registry::any_to_json::<TransferContentCancelled>,
+    from_json: ::buffa::type_registry::any_from_json::<TransferContentCancelled>,
     is_wkt: false,
 };

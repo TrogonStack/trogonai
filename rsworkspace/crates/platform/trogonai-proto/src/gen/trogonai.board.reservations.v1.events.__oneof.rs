@@ -8,6 +8,12 @@ pub mod reservation_event {
     pub enum Event {
         Reserved(::buffa::alloc::boxed::Box<super::super::super::Reserved>),
         Released(::buffa::alloc::boxed::Box<super::super::super::Released>),
+        TransferClaimAcquired(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferClaimAcquired>,
+        ),
+        TransferClaimSettled(
+            ::buffa::alloc::boxed::Box<super::super::super::TransferClaimSettled>,
+        ),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::Reserved> for Event {
@@ -30,6 +36,28 @@ pub mod reservation_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::TransferClaimAcquired> for Event {
+        fn from(v: super::super::super::TransferClaimAcquired) -> Self {
+            Self::TransferClaimAcquired(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferClaimAcquired>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferClaimAcquired) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::TransferClaimSettled> for Event {
+        fn from(v: super::super::super::TransferClaimSettled) -> Self {
+            Self::TransferClaimSettled(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::TransferClaimSettled>
+    for ::core::option::Option<Event> {
+        fn from(v: super::super::super::TransferClaimSettled) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -43,6 +71,12 @@ pub mod reservation_event {
                 }
                 Self::Released(v) => {
                     map.serialize_entry("released", &**v)?;
+                }
+                Self::TransferClaimAcquired(v) => {
+                    map.serialize_entry("transferClaimAcquired", &**v)?;
+                }
+                Self::TransferClaimSettled(v) => {
+                    map.serialize_entry("transferClaimSettled", &**v)?;
                 }
             }
             map.end()

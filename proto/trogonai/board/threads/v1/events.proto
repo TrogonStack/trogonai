@@ -56,6 +56,32 @@ message GraphEffectClosed {
   string proposal = 1 [features.field_presence = LEGACY_REQUIRED];
 }
 
+message TransferFenceAcquired {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferFenceReleased {
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TransferFenceDeclined {
+  enum Reason {
+    option features.enum_type = CLOSED;
+
+    REASON_UNSPECIFIED = 0;
+    REASON_ENROLLED = 1;
+    REASON_CONVERSATION_LOCKED = 2;
+  }
+  string transfer_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  Reason reason = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message TaskQuarantined {
+  string prerequisite = 1 [features.field_presence = LEGACY_REQUIRED];
+  string batch = 2 [features.field_presence = LEGACY_REQUIRED];
+  uint32 item_index = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message ThreadChange {
   oneof change {
     ConnectorDeliveryChange connector_delivery = 1;
@@ -70,6 +96,10 @@ message ThreadChange {
     TaskChange task = 10;
     ClaimAttemptClosed claim_attempt_closed = 11;
     GraphEffectClosed graph_effect_closed = 12;
+    TransferFenceAcquired transfer_fence_acquired = 13;
+    TransferFenceReleased transfer_fence_released = 14;
+    TransferFenceDeclined transfer_fence_declined = 15;
+    TaskQuarantined task_quarantined = 16;
   }
 }
 
@@ -149,8 +179,16 @@ message TaskEvent {
 }
 
 // Accepted task batches retain the caller's order while their threads are materialized.
+message TaskBatchReservationAttempt {
+  string attempt_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 deadline_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+  TaskBatchManifest manifest = 3 [features.field_presence = LEGACY_REQUIRED];
+}
+
 message TaskBatchManifest {
   string channel = 1 [features.field_presence = LEGACY_REQUIRED];
   string request = 2 [features.field_presence = LEGACY_REQUIRED];
   repeated string thread_ids = 3;
+  string reservation_attempt_id = 5;
+  repeated uint32 quarantined_item_indexes = 6;
 }

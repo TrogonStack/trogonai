@@ -276,10 +276,18 @@ impl TransferArrival {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferDeadlineEvidence {
+    pub deadline_ms: u64,
+    pub observed_at_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferRejection {
     pub id: TransferId,
     pub identity: TransferIdentity,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_evidence: Option<TransferDeadlineEvidence>,
 }
 
 impl TransferRejection {
@@ -288,13 +296,33 @@ impl TransferRejection {
             id: identity.id(),
             identity,
             reason: reason.into(),
+            deadline_evidence: None,
         };
+        rejection.validate()?;
+        Ok(rejection)
+    }
+
+    pub fn abandoned(
+        identity: TransferIdentity,
+        deadline_ms: u64,
+        observed_at_ms: u64,
+    ) -> Result<Self, TransferSagaError> {
+        let mut rejection = Self::new(identity, "abandoned")?;
+        rejection.deadline_evidence = Some(TransferDeadlineEvidence {
+            deadline_ms,
+            observed_at_ms,
+        });
         rejection.validate()?;
         Ok(rejection)
     }
 
     pub fn validate(&self) -> Result<(), TransferSagaError> {
         self.identity.validate()?;
+        if self.deadline_evidence.as_ref().is_some_and(|evidence| {
+            self.reason != "abandoned" || evidence.deadline_ms == 0 || evidence.observed_at_ms < evidence.deadline_ms
+        }) {
+            return Err(TransferSagaError::Invalid("transfer deadline evidence"));
+        }
         if self.id != self.identity.id() || self.reason.trim().is_empty() || self.reason.len() > 1024 {
             return Err(TransferSagaError::Invalid("transfer rejection"));
         }

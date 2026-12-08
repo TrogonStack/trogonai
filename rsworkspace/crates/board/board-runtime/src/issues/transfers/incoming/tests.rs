@@ -36,7 +36,7 @@ async fn append_owner(store: &Store, head: u64, owner: &Transfer) -> Result<()> 
     let subject = format!("trogonai.board.v1.events.{}.issue_owner.{ISSUE}", owner.home);
     assert!(
         store
-            .append_board_event_at(
+            .seed_fixture_event(
                 head,
                 subject,
                 "issue.owner",
@@ -59,7 +59,7 @@ async fn incoming_projection_keeps_qualified_owners_at_sparse_global_heads() -> 
     }
     assert!(
         store
-            .append_board_event_at(
+            .seed_fixture_event(
                 31,
                 format!("trogonai.board.v1.events.{A}.other.record"),
                 "other",
@@ -155,7 +155,7 @@ async fn deployed_transfer_routes_message_and_task_history_to_the_current_owner(
         event["message"]["revision"] = (index as u64 + 1).into();
         assert!(
             store
-                .append_board_event_at(index as u64, history.clone(), tag, "ada", serde_json::to_vec(&event)?)
+                .seed_fixture_event(index as u64, history.clone(), tag, "ada", serde_json::to_vec(&event)?)
                 .await?
         );
     }
@@ -166,7 +166,7 @@ async fn deployed_transfer_routes_message_and_task_history_to_the_current_owner(
     for (head, board) in [(2, A), (3, B)] {
         assert!(
             store
-                .append_board_event_at(
+                .seed_fixture_event(
                     head,
                     format!("trogonai.board.v1.events.{board}.issue_home.{ISSUE}"),
                     "issue.home",
@@ -178,7 +178,7 @@ async fn deployed_transfer_routes_message_and_task_history_to_the_current_owner(
     }
     assert!(
         store
-            .append_board_event_at(
+            .seed_fixture_event(
                 4,
                 format!("trogonai.board.v1.events.{A}.issue_owner.{ISSUE}"),
                 "issue.owner",

@@ -1,5 +1,4 @@
 use super::*;
-use crate::batch::SubjectEvent;
 use crate::clock::clock_ms;
 use crate::issue_relationships::BoardCallers;
 use anyhow::{Context, Result, ensure};
@@ -8,21 +7,33 @@ use board_domain::issue_book::{
     TransferArrival, TransferCommand, TransferDecision, TransferIdentity, TransferLock, TransferRejection,
     TransferSagaError, TransferSagaEvent,
 };
-use buffa::Message;
-use trogon_decider::{EventEncode, EventType};
 use trogonai_proto::issues::v1;
 
 pub(crate) use super::{Transfer, TransferEvent, Transfers};
 pub use board_domain::issue_book::{IssueLocation, TransferId, TransferReceipt, TransferRetry};
 
+mod adoption;
+mod arrival;
+mod bindings;
+mod claims;
 pub(crate) mod constants;
 pub mod content;
+mod driver;
 pub(crate) mod errors;
 pub(crate) mod feed;
 mod incoming;
+mod ledger;
+mod lifecycle_event;
+mod permit;
+mod process;
 mod reconcile;
 mod relationships;
 mod saga;
+mod scanner;
+mod stage;
+#[cfg(feature = "test-support")]
+pub mod test_hook;
+mod thread_fence;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransferError {
@@ -36,19 +47,6 @@ pub enum TransferError {
     MessageConflict,
     #[error("the destination rejected the transfer: {0}")]
     Rejected(String),
-}
-
-impl TransferEvent {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Suggestion(_) => "issue.suggestion_transferred",
-            Self::Locked(_) => "issue.transfer_locked",
-            Self::Departed(_) => "issue.transferred_out",
-            Self::Arrived { .. } => "issue.transferred_in",
-            Self::Rejected(_) => "issue.transfer_rejected",
-            Self::Unlocked(_) => "issue.transfer_unlocked",
-        }
-    }
 }
 
 impl Book {
