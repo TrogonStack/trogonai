@@ -630,3 +630,57 @@ fn every_kind_names_itself() {
     assert_eq!(PreparedToolBlockKind::RouteUnavailable.label(), "route_unavailable");
     assert_eq!(PreparedToolBlockKind::RequiredVision.label(), "required_vision");
 }
+
+#[async_trait]
+impl trogonai_harness_contracts::PrepareRequestHandler for Scripted<PrepareRequestAction> {
+    async fn run(&self, input: PrepareRequestInput) -> Result<PrepareRequestAction, HandlerError> {
+        self.answer(input.invocation)
+    }
+}
+
+fn prepared_under(answer: PrepareRequestAction) -> (RuntimeConfig, Option<RuntimeConfig>) {
+    let mut hooks = HookRuntime::new(Arc::new(Tracer::disabled()));
+    hooks
+        .register_prepare_request(Scripted::answering(Ok(answer)))
+        .expect("one handler");
+    let view = hooks.freeze();
+    let scope = Scope::ask("/workspace");
+    let mut config = crate::runtime_config::RuntimeConfig::new(
+        crate::runtime_config::GatewayTarget::new(trogonai_harness_gateway::ChatUrl::default(), 0),
+        CancelToken::new(),
+    );
+    config.preamble.system_prompt = "shipped prompt".to_owned();
+    config.preamble.turn_guidance = "shipped guidance".to_owned();
+    config.preamble.definition = Some(trogonai_harness_config::PromptPolicy::new("shipped prompt").digest());
+    let prepared = block_on(dispatch_prepare_request_checkpoint(
+        &LifecycleContext::new(&view, &scope),
+        TurnId::new(1),
+        "gpt",
+        &config,
+    ));
+    (config, prepared)
+}
+
+#[test]
+fn replaced_instructions_no_longer_claim_the_shipped_definition() {
+    let (config, prepared) = prepared_under(PrepareRequestAction::Replace {
+        system_prompt: None,
+        turn_guidance: Some("house guidance".to_owned()),
+    });
+
+    let prepared = prepared.expect("the guidance was replaced");
+    assert_eq!(prepared.preamble.system_prompt, "shipped prompt");
+    assert_eq!(prepared.preamble.turn_guidance, "house guidance");
+    assert_eq!(prepared.preamble.definition, None);
+    assert!(
+        config.preamble.definition.is_some(),
+        "the runtime's own config is left alone"
+    );
+}
+
+#[test]
+fn kept_instructions_leave_the_turn_on_its_own_config() {
+    let (_, prepared) = prepared_under(PrepareRequestAction::Unchanged);
+
+    assert!(prepared.is_none());
+}

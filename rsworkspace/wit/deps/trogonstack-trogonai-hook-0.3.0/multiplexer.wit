@@ -1,4 +1,4 @@
-package trogonstack:trogonai-hook@0.2.0;
+package trogonstack:trogonai-hook@0.3.0;
 
 /// Report to the terminal multiplexer this agent runs in, such as Herdr.
 ///

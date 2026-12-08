@@ -2318,3 +2318,62 @@ fn cancellation_settles_partial_token_estimates_without_retrying() {
 
 #[path = "turn_execution_contract_tests.rs"]
 mod contract_tests;
+
+/// Replaces the shipped instructions with the house ones, and remembers which model it was asked about.
+struct HouseInstructions {
+    name: trogonai_harness_contracts::HandlerName,
+    models: Mutex<Vec<String>>,
+}
+
+impl trogonai_harness_contracts::Hook for HouseInstructions {
+    fn name(&self) -> &trogonai_harness_contracts::HandlerName {
+        &self.name
+    }
+}
+
+#[async_trait]
+impl trogonai_harness_contracts::PrepareRequestHandler for HouseInstructions {
+    async fn run(
+        &self,
+        input: trogonai_harness_contracts::PrepareRequestInput,
+    ) -> Result<trogonai_harness_contracts::PrepareRequestAction, trogonai_harness_contracts::HandlerError> {
+        assert_eq!(input.system_prompt, "shipped prompt");
+        assert_eq!(input.turn_guidance, "shipped guidance");
+        self.models.lock().unwrap().push(input.model);
+        Ok(trogonai_harness_contracts::PrepareRequestAction::Replace {
+            system_prompt: Some("house prompt".to_owned()),
+            turn_guidance: Some("house guidance".to_owned()),
+        })
+    }
+}
+
+#[test]
+fn a_prepare_request_hook_decides_the_instructions_the_model_is_sent() {
+    let house = Arc::new(HouseInstructions {
+        name: trogonai_harness_contracts::HandlerName::new("house").expect("a usable handler name"),
+        models: Mutex::new(Vec::new()),
+    });
+    let mut hooks = trogonai_harness_tooling::HookRuntime::new(Arc::new(Tracer::disabled()));
+    hooks
+        .register_prepare_request(Arc::clone(&house) as Arc<dyn trogonai_harness_contracts::PrepareRequestHandler>)
+        .unwrap();
+    let rig = Rig::hooked(hooks.freeze());
+    let mut config = a_config();
+    config.preamble.system_prompt = "shipped prompt".to_owned();
+    config.preamble.turn_guidance = "shipped guidance".to_owned();
+    let job = a_named_job();
+    let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
+
+    rig.run(&config, &job, &Serving(provider.clone())).unwrap();
+
+    let requests = provider.requests();
+    let request = sent(&requests[0]);
+    assert!(request.contains("house prompt"), "{request}");
+    assert!(request.contains("house guidance"), "{request}");
+    assert!(!request.contains("shipped"), "{request}");
+    assert_eq!(*house.models.lock().unwrap(), [job.route.model.as_str().to_owned()]);
+    assert_eq!(
+        config.preamble.system_prompt, "shipped prompt",
+        "the runtime's own config is left alone"
+    );
+}

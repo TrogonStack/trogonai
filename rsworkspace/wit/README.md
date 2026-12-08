@@ -13,7 +13,7 @@ host loads the `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, 
 | `trogonstack:trogonai` | `0.1.0` | Lifecycle and typed session ABIs | `core`, `terminal`, `embed` |
 | `trogonstack:trogonai-tool` | `0.2.0` | Tool export plus host-admitted workspace/process/PTY/desktop imports | `pure-tool`, `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, `process-tool`, `pty-tool`, `http-tool`, `desktop-tool` |
 | `trogonstack:trogonai-provider` | `0.1.0` | Model turn stream | `stream-provider`, `http-provider` |
-| `trogonstack:trogonai-hook` | `0.2.0` | Seven agent-lifecycle events plus a pane-bound multiplexer channel | `pure-hook`, `status-hook`, `http-hook` |
+| `trogonstack:trogonai-hook` | `0.3.0` | Eight agent-lifecycle events plus a pane-bound multiplexer channel | `pure-hook`, `status-hook`, `http-hook` |
 | `trogonstack:trogonai-script` | `0.3.0` | The code-mode JavaScript engine: runs one program, reaching its host only for tool calls, catalogue lookups and console lines. Custom because a sandboxed program whose every call the agent admits is trogonai product semantics | `script-sandbox` |
 | `trogonstack:trogonai-mcp` | `0.2.0` | In-process MCP server catalog/call | `mcp-server`, `mcp-server-next` |
 | `trogonstack:trogonai-lsp` | `0.1.0` | Language services: diagnostics for changed files and navigation (definition, references, hover, symbols), in paths and character columns rather than LSP URIs and offsets. Custom because WASI has no process package and language-server sessions are trogonai product semantics | `language-server` |
@@ -200,7 +200,8 @@ route needs no extra I/O; `http-provider` for HTTP routes, importing
 second HTTP WIT). The provider loader admits `stream-provider` only.
 
 Hooks (`PreToolUse`, `Stop`, `PostTurnEnd`, `AttentionRequired`, `TurnStart`,
-`SessionStart`, `SessionEnd`): `pure-hook`, `status-hook`, or `http-hook`.
+`SessionStart`, `SessionEnd`, `PrepareRequest`): `pure-hook`, `status-hook`, or
+`http-hook`.
 Unused event methods are still on the export so one world covers every event;
 a later loader chooses which to invoke. The hook loader admits `pure-hook` and
 `status-hook`. `status-hook` imports only `multiplexer`, a channel the host
@@ -212,6 +213,14 @@ component natively, selected by `TROGONAI_AGENT_HOOK_COMPONENT`.
 `trogonai-hook` moved to `0.2.0` when `TurnStart`, `SessionStart`, and `SessionEnd`
 joined the `hook` export: a guest built against `0.1.0` lacks those exports, so
 the host refuses it rather than calling a function it does not have.
+It moved to `0.3.0` when `PrepareRequest` joined: once per turn, after
+`TurnStart` and before the first model request, a handler sees the model, the
+system prompt and the turn guidance and may replace either text. Handlers run
+in order, each seeing what the ones before it replaced. One that fails, traps,
+times out, or returns a piece over 1 MiB is skipped and the turn keeps the
+instructions it had. A replaced system prompt is part of the provider's cached
+prefix, so return the same text each turn and put per-turn changes in the turn
+guidance.
 
 MCP: legacy `mcp-server` exports lifecycle, capability discovery, tools,
 resources/templates, prompts, and completion, and imports `host-callbacks`

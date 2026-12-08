@@ -7,15 +7,15 @@ use trogonai_harness_wasmtime_host::{
 
 const HOOK: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../wit/deps/trogonstack-trogonai-hook-0.2.0/hook.wit"
+    "/../../../wit/deps/trogonstack-trogonai-hook-0.3.0/hook.wit"
 ));
 const HOOK_TYPES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../wit/deps/trogonstack-trogonai-hook-0.2.0/types.wit"
+    "/../../../wit/deps/trogonstack-trogonai-hook-0.3.0/types.wit"
 ));
 const HOOK_WORLDS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../wit/deps/trogonstack-trogonai-hook-0.2.0/worlds.wit"
+    "/../../../wit/deps/trogonstack-trogonai-hook-0.3.0/worlds.wit"
 ));
 const EMBED_WORLDS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wit/worlds.wit"));
 
@@ -51,6 +51,7 @@ fn non_guard_failures_do_not_suppress_later_handlers() {
         HookEvent::TurnStart,
         HookEvent::SessionStart,
         HookEvent::SessionEnd,
+        HookEvent::PrepareRequest,
     ] {
         for failure in [
             HookFailure::Returned,
@@ -67,15 +68,24 @@ fn non_guard_failures_do_not_suppress_later_handlers() {
 #[test]
 fn pure_hook_role_has_a_production_adapter() {
     assert_eq!(
-        validate_role_registration(ComponentRole::Hook, ContractPackage::Hook, ContractVersion::V0_2_0),
+        validate_role_registration(ComponentRole::Hook, ContractPackage::Hook, ContractVersion::V0_3_0),
         Ok(())
     );
-    // A guest built against 0.1.0 lacks the lifecycle exports, so its version
-    // is refused before anything is linked.
-    assert_eq!(
-        validate_role_registration(ComponentRole::Hook, ContractPackage::Hook, ContractVersion::V0_1_0),
-        Err(trogonai_harness_wasmtime_host::RegistrationError::IncompatibleVersion)
-    );
+    // A guest built against an older contract lacks exports this host calls,
+    // so its version is refused before anything is linked.
+    for older in [
+        ContractVersion::V0_1_0,
+        ContractVersion {
+            major: 0,
+            minor: 2,
+            patch: 0,
+        },
+    ] {
+        assert_eq!(
+            validate_role_registration(ComponentRole::Hook, ContractPackage::Hook, older),
+            Err(trogonai_harness_wasmtime_host::RegistrationError::IncompatibleVersion)
+        );
+    }
     assert!(HOOK_WORLDS.contains("pure-hook"));
     // The one world that adds an import adds only the pane-bound channel.
     assert!(HOOK_WORLDS.contains("world status-hook {\n  import multiplexer;\n  export hook;\n}"));

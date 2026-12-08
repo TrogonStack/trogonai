@@ -1,6 +1,6 @@
-package trogonstack:trogonai-hook@0.2.0;
+package trogonstack:trogonai-hook@0.3.0;
 
-/// Guest export: one handler for any of the seven lifecycle events.
+/// Guest export: one handler for any of the eight lifecycle events.
 interface hook {
   use types.{
     registration,
@@ -13,6 +13,8 @@ interface hook {
     turn-start-input,
     session-start-input,
     session-end-input,
+    prepare-request-input,
+    prepare-request-action,
     handler-error,
   };
 
@@ -40,4 +42,8 @@ interface hook {
   session-start: async func(input: session-start-input) -> result<_, handler-error>;
   /// Observer failures are diagnosed and skipped; the session ends anyway.
   session-end: async func(input: session-end-input) -> result<_, handler-error>;
+  /// Handler errors, traps, timeouts, cancellation, and oversized replacements
+  /// skip this handler: the turn keeps the instructions it already had, and
+  /// later handlers still run.
+  prepare-request: async func(input: prepare-request-input) -> result<prepare-request-action, handler-error>;
 }
