@@ -23,10 +23,10 @@ use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
 use trogon_std::{NowV7, UuidV7Generator};
 use trogonai_proto::issues::v1;
 
-use crate::{Store, issues::deletion::is_issue_fence};
+use crate::{Store, constants::ORIGINAL_RECORDED_AT, issues::deletion::is_issue_fence};
 
 use super::{
-    constants::{ATTACHMENT_CONTENT_EVENT, CONTENT_EVENT, FENCE_EVENT, ORIGINAL_RECORDED_AT},
+    constants::{ATTACHMENT_CONTENT_EVENT, CONTENT_EVENT, FENCE_EVENT},
     feed,
 };
 

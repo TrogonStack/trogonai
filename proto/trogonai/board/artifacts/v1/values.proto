@@ -54,3 +54,10 @@ message Artifact {
   uint64 updated_at_ms = 9 [features.field_presence = LEGACY_REQUIRED];
   NewArtifact content = 10 [features.field_presence = LEGACY_REQUIRED];
 }
+
+// Identifies the artifact numbers allocated for one accepted task completion.
+message TaskOutputReceipt {
+  string task_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 epoch = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated uint64 numbers = 3;
+}

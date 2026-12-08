@@ -109,6 +109,8 @@ impl<'a> TaskQueue<'a> {
     }
 
     pub async fn tick(&self, board: &str) -> Result<()> {
+        self.store.reconcile_issue_deletions(board).await?;
+        self.recover_vercel_batches(board).await?;
         self.tick_rows(board).await
     }
 

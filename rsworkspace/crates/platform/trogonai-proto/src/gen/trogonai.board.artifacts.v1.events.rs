@@ -38,6 +38,16 @@ pub struct ArtifactEvent {
         ArtifactOutcome,
         ::buffa::Inline<ArtifactOutcome>,
     >,
+    /// Field 6: `task_outputs`
+    #[serde(
+        rename = "taskOutputs",
+        alias = "task_outputs",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub task_outputs: ::buffa::MessageField<
+        TaskOutputReceipt,
+        ::buffa::Inline<TaskOutputReceipt>,
+    >,
 }
 impl ::core::fmt::Debug for ArtifactEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -47,6 +57,7 @@ impl ::core::fmt::Debug for ArtifactEvent {
             .field("actor", &self.actor)
             .field("receipt", &self.receipt)
             .field("outcome", &self.outcome)
+            .field("task_outputs", &self.task_outputs)
             .finish()
     }
 }
@@ -103,6 +114,14 @@ impl ::buffa::Message for ArtifactEvent {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.task_outputs.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.task_outputs.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -137,6 +156,14 @@ impl ::buffa::Message for ArtifactEvent {
                 buf,
             );
             self.outcome.write_to(__cache, buf);
+        }
+        if self.task_outputs.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.task_outputs.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -198,6 +225,17 @@ impl ::buffa::Message for ArtifactEvent {
                     ctx,
                 )?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.task_outputs.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -210,6 +248,7 @@ impl ::buffa::Message for ArtifactEvent {
         self.actor.clear();
         self.receipt = ::buffa::MessageField::none();
         self.outcome = ::buffa::MessageField::none();
+        self.task_outputs = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ArtifactEvent {

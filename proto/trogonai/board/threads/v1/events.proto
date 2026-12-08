@@ -2,6 +2,7 @@ edition = "2024";
 
 package trogonai.board.threads.v1;
 
+import "trogonai/board/artifacts/v1/values.proto";
 import "trogonai/board/threads/v1/values.proto";
 
 // ThreadEvent is the persisted envelope for the single Thread and Task stream.
@@ -73,7 +74,17 @@ message TaskRenewedEvent {
 
 message TaskReleasedEvent {}
 
-message TaskCompletedEvent {}
+message TaskCompletedEvent {
+  TaskOutputIntent outputs = 1;
+}
+
+// The task's accepted lease completion authorizes these outputs for one issue.
+message TaskOutputIntent {
+  string issue_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 created_at_ms = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated trogonai.board.artifacts.v1.NewArtifact outputs = 3;
+  repeated string linked_issue_ids = 4;
+}
 
 message TaskFailedEvent {
   string reason = 1 [features.field_presence = LEGACY_REQUIRED];
@@ -116,4 +127,11 @@ message TaskEvent {
     TaskNeedsChangedEvent needs_changed = 12;
     TaskExpiredEvent expired = 13;
   }
+}
+
+// Accepted task batches retain the caller's order while their threads are materialized.
+message TaskBatchManifest {
+  string channel = 1 [features.field_presence = LEGACY_REQUIRED];
+  string request = 2 [features.field_presence = LEGACY_REQUIRED];
+  repeated string thread_ids = 3;
 }

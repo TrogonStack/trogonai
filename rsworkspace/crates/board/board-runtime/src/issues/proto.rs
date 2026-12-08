@@ -1007,7 +1007,7 @@ fn deleted_issue_to_proto(value: &DeletedIssue) -> v1::DeletedIssue {
     }
 }
 
-fn deleted_issue_from_proto(value: &v1::DeletedIssue) -> Result<DeletedIssue, IssueCodecError> {
+pub(super) fn deleted_issue_from_proto(value: &v1::DeletedIssue) -> Result<DeletedIssue, IssueCodecError> {
     Ok(DeletedIssue {
         id: value.id.clone(),
         number: value.number,

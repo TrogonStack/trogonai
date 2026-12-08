@@ -301,7 +301,9 @@ impl TaskQueue<'_> {
             .change()
             .and_then(|change| change.task_event())
             .and_then(|event| event.case());
-        if matches!(change, Some(ThreadChangeCase::Deleted(_)))
+        if matches!(task_event, Some(TaskEventCase::Completed(completion)) if completion.outputs.is_set()) {
+            self.store.materialize_task_outputs(board, event).await?;
+        } else if matches!(change, Some(ThreadChangeCase::Deleted(_)))
             || matches!(
                 task_event,
                 Some(

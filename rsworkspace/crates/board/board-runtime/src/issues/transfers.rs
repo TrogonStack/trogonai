@@ -1,5 +1,5 @@
 use super::*;
-use crate::batch::Append;
+use crate::batch::SubjectEvent;
 use crate::clock::clock_ms;
 use crate::issue_relationships::BoardCallers;
 use anyhow::{Context, Result, ensure};

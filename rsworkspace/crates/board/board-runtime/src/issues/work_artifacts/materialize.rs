@@ -1,0 +1,90 @@
+use crate::{Family, Store};
+use anyhow::{Context, Result};
+use board_domain::{
+    artifact::task_outputs::{SaveTaskOutputs, SaveTaskOutputsError},
+    thread::ThreadEvent,
+};
+use trogon_decider_runtime::{ConflictRetryLimit, Headers};
+use trogonai_proto::board::threads::{TaskEventCase, v1::TaskOutputIntent};
+
+pub(super) fn output_intent(event: &ThreadEvent) -> Option<&TaskOutputIntent> {
+    match event.change()?.task_event()?.case()? {
+        TaskEventCase::Completed(completed) => completed.outputs.as_option(),
+        _ => None,
+    }
+}
+
+impl Store {
+    pub(crate) async fn materialize_task_outputs(&self, board: &str, event: &ThreadEvent) -> Result<Option<Vec<u64>>> {
+        let Some(intent) = output_intent(event) else {
+            return Ok(None);
+        };
+        let task = event.task().context("missing completed task")?;
+        let proof = task.completion.as_option().context("missing task completion proof")?;
+        let numbers = if self.deletions.deleted(board, &intent.issue_id).await? {
+            None
+        } else {
+            Some(self.save_task_outputs(board, event, intent, proof.epoch).await?)
+        };
+        for issue in &intent.linked_issue_ids {
+            self.reconcile_work_link(board, issue, &event.thread_id, &event.actor, Some(task))
+                .await?;
+        }
+        Ok(numbers)
+    }
+
+    async fn save_task_outputs(
+        &self,
+        board: &str,
+        event: &ThreadEvent,
+        intent: &TaskOutputIntent,
+        epoch: u64,
+    ) -> Result<Vec<u64>> {
+        let command = SaveTaskOutputs {
+            stream_id: format!("artifacts-{}", intent.issue_id),
+            issue_id: intent.issue_id.clone(),
+            task_id: event.thread_id.clone(),
+            epoch,
+            actor: event.actor.clone(),
+            now_ms: intent.created_at_ms,
+            outputs: intent
+                .outputs
+                .iter()
+                .map(|output| {
+                    (
+                        format!("art-{}", ulid::Ulid::new().to_string().to_lowercase()),
+                        output.clone(),
+                    )
+                })
+                .collect(),
+        };
+        let adapter = self.aggregate(board, Family::Artifacts)?;
+        let result = self
+            .snapshot(board)
+            .command(&adapter, &command)
+            .with_headers(Headers::from_entries([("actor", command.actor.as_str())])?)
+            .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
+            .execute()
+            .await;
+        match result {
+            Ok(result) => Ok(result
+                .events
+                .iter()
+                .last()
+                .and_then(|event| event.task_outputs.as_option())
+                .context("missing saved task output receipt")?
+                .numbers
+                .clone()),
+            Err(error) => {
+                let error = anyhow::Error::new(error);
+                match error
+                    .chain()
+                    .find_map(|cause| cause.downcast_ref::<SaveTaskOutputsError>())
+                {
+                    Some(SaveTaskOutputsError::Applied(numbers)) => Ok(numbers.clone()),
+                    _ => Err(error),
+                }
+            }
+        }
+    }
+}

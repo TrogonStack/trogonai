@@ -21,13 +21,10 @@ use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
 use trogon_std::{NowV7, UuidV7Generator};
 use trogonai_proto::issues::v1;
 
-use super::{
-    TransferEvent,
-    constants::{FENCE_EVENT, ORIGINAL_RECORDED_AT},
-    errors::ContentError,
-};
+use super::{TransferEvent, constants::FENCE_EVENT, errors::ContentError};
 use crate::{
     Store,
+    constants::ORIGINAL_RECORDED_AT,
     issues::{LedgerEvent, deletion::is_issue_fence, proto},
 };
 

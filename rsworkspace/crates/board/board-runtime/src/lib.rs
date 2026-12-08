@@ -104,6 +104,7 @@ enum Family {
 
 #[derive(Clone)]
 struct Resolver {
+    deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     scope: SubjectScope,
     board: String,
     family: Family,
@@ -148,7 +149,14 @@ impl StreamSubjectResolver<str> for Resolver {
             Family::Artifacts => id.strip_prefix("artifacts-").map(|thread| (thread, "artifacts")),
             _ => None,
         };
-        let subject = if let Some((thread, family)) = physical {
+        let subject = if let Some((_, family)) = physical {
+            StreamSubject::new(format!("trogonai.board.v1.events.{}.{family}.{id}", self.board))?
+        } else {
+            StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
+        };
+        // An in-flight writer must carry its pre-fence position through the availability check.
+        let current_position = subject_current_position(stream, &subject).await?;
+        if let Some((thread, _)) = physical {
             let content = issues::transfers::content::content_state(stream, &self.board, thread).await?;
             if let Some(state) = &content
                 && matches!(
@@ -174,16 +182,12 @@ impl StreamSubjectResolver<str> for Resolver {
                 Err(_) if active => self.board.clone(),
                 Err(error) => return Err(error.into()),
             };
-            if issues::deletion::deleted(stream, &home, thread).await?
-                || (home != self.board && issues::deletion::deleted(stream, &self.board, thread).await?)
+            if Box::pin(self.deletions.deleted(&home, thread)).await?
+                || (home != self.board && Box::pin(self.deletions.deleted(&self.board, thread)).await?)
             {
                 return Err(ResolveError::Displaced);
             }
-            StreamSubject::new(format!("trogonai.board.v1.events.{}.{family}.{id}", self.board))?
-        } else {
-            StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
-        };
-        let current_position = subject_current_position(stream, &subject).await?;
+        }
         Ok(SubjectState {
             subject,
             current_position,
@@ -193,6 +197,7 @@ impl StreamSubjectResolver<str> for Resolver {
 
 #[derive(Clone)]
 pub struct Store {
+    deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
     attachment_blobs: std::sync::Arc<tokio::sync::OnceCell<jetstream::object_store::ObjectStore>>,
@@ -236,6 +241,11 @@ impl Store {
         .await?;
         let schemas = schema::Schemas::open(js.clone()).await?;
         Ok(Self {
+            deletions: std::sync::Arc::new(issues::deletion::DeletionProjection::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+            )),
             board_stores: None,
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
@@ -311,6 +321,7 @@ impl Store {
         Ok(aggregate::Aggregate(
             JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())
                 .with_subject_resolver(Resolver {
+                    deletions: self.deletions.clone(),
                     scope,
                     board: board.to_owned(),
                     family,

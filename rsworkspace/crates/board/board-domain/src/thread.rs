@@ -1145,6 +1145,10 @@ impl ThreadState {
         }
         let mut visible = event.clone();
         visible.receipt = Default::default();
+        if let Some(completion) = visible.completed_mut() {
+            // The issue can have a different audience from the task.
+            completion.outputs = Default::default();
+        }
         if let Some(task) = visible.task.as_option_mut() {
             task.redact_claim_token_hash();
         }

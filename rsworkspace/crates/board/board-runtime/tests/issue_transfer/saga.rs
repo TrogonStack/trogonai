@@ -156,6 +156,10 @@ async fn destination_owns_edits_and_history_after_source_stops() -> Result<()> {
             .any(|item| matches!(&item.event, FeedPayload::Issue { kind, .. } if kind == "issue.created")),
         "destination feed is missing the original issue creation"
     );
+    let deleted = Box::pin(destination.delete_issue(B, &who, &issue.id, updated.revision)).await?;
+    assert_eq!(deleted.revision, updated.revision + 1);
+    assert!(destination.read_thread(B, &who, &issue.id).await.is_err());
+    assert!(destination.get_issue_artifact(B, &who, &issue.id, 1).await.is_err());
     Ok(())
 }
 
@@ -622,5 +626,102 @@ async fn assert_transfer_locked(
         ),
         "{error:#}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_deletion_recovers_each_fence_before_content_is_available() -> Result<()> {
+    let broker = common::Server::start().await;
+    let js = broker.jetstream().await;
+    let stream = capacity_limited_stream(&js).await?;
+    let store = Store::open(js.clone()).await?;
+    let who = owner();
+    boards(&store, &who).await?;
+    let other = store.create_issue(A, &who, data("Unrelated issue"), None).await?;
+    let issue = store.create_issue(A, &who, data("Deletion recovery"), None).await?;
+    let artifact = |index| {
+        ArtifactRequest::Create(NewArtifact {
+            name: format!("Plan {index}"),
+            kind: ArtifactKind::Plan,
+            body: format!("Version {index}"),
+        })
+    };
+    for index in 0..5 {
+        store
+            .mutate_issue_artifact(A, &who, &issue.id, artifact(index), None)
+            .await?;
+    }
+    let original = stream.get_info().await?.config;
+    let mut limited = original.clone();
+    limited.max_messages_per_subject = 5;
+    js.update_stream(limited).await?;
+    assert!(store.delete_issue(A, &who, &issue.id, issue.revision).await.is_err());
+    let decided = store.deleted_issue(A, &who, &issue.id).await?;
+    assert!(store.read_thread(A, &who, &issue.id).await.is_err());
+    assert!(store.read_thread(A, &who, &other.id).await?.root().is_some());
+    let thread = format!("trogonai.board.v1.events.{A}.thread.{}", issue.id);
+    let artifacts = format!("trogonai.board.v1.events.{A}.artifacts.artifacts-{}", issue.id);
+    let marker = format!("trogonai.board.v1.events.{A}.issue_deleted.{}", issue.id);
+    let first_fence = stream.get_last_raw_message_by_subject(&thread).await?;
+    assert_eq!(
+        first_fence.headers.get("Trogon-Event-Type").unwrap().as_str(),
+        "issue.deletion_fence"
+    );
+    assert!(stream.get_last_raw_message_by_subject(&marker).await.is_err());
+    let stale_artifacts = stream.get_last_raw_message_by_subject(&artifacts).await?.sequence;
+    drop((store, stream, js));
+
+    let broker = broker.restart().await;
+    let js = broker.jetstream().await;
+    js.update_stream(original).await?;
+    let stream = js.get_stream("BOARD_EVENTS").await?;
+    let store = Store::open(js.clone()).await?;
+    assert!(store.read_thread(A, &who, &issue.id).await.is_err());
+    assert!(
+        store
+            .write_message(A, &who, &issue.id, None, ThreadAction::AttachTask)
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .mutate_issue_artifact(A, &who, &issue.id, artifact(6), None)
+            .await
+            .is_err()
+    );
+    Box::pin(TaskQueue::open(&store).await?.tick(A)).await?;
+    let marker_position = stream.get_last_raw_message_by_subject(&marker).await?.sequence;
+    let recovered = store.delete_issue(A, &who, &issue.id, issue.revision).await?;
+    assert_eq!(recovered.deleted_at_ms, decided.deleted_at_ms);
+    assert_eq!(recovered.principal, decided.principal);
+    assert_eq!(recovered.revision, issue.revision + 1);
+    assert!(
+        store
+            .delete_issue(A, &who, &issue.id, recovered.revision)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        stream.get_last_raw_message_by_subject(&marker).await?.sequence,
+        marker_position
+    );
+    assert_eq!(
+        stream.get_last_raw_message_by_subject(&thread).await?.sequence,
+        first_fence.sequence
+    );
+    let fence = stream.get_last_raw_message_by_subject(&artifacts).await?;
+    assert_eq!(
+        fence.headers.get("Trogon-Event-Type").unwrap().as_str(),
+        "issue.deletion_fence"
+    );
+    assert!(fence.sequence < marker_position);
+    let stale = js
+        .send_publish(
+            artifacts,
+            jetstream::message::PublishMessage::build().expected_last_subject_sequence(stale_artifacts),
+        )
+        .await?
+        .await;
+    assert!(stale.is_err());
     Ok(())
 }
