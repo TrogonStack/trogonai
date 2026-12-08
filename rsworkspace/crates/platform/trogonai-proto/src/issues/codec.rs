@@ -164,29 +164,43 @@ impl AsRef<Self> for state_v1::IssueBookState {
     }
 }
 
-impl SnapshotType for state_v1::IssueBookState {
-    type Error = InvalidSnapshotTypeNameError;
+macro_rules! impl_issue_snapshot_codec {
+    ($payload:ty, $name:expr) => {
+        impl SnapshotType for $payload {
+            type Error = InvalidSnapshotTypeNameError;
 
-    fn snapshot_type() -> Result<SnapshotTypeName, Self::Error> {
-        SnapshotTypeName::new(ISSUE_BOOK_SNAPSHOT_TYPE)
-    }
+            fn snapshot_type() -> Result<SnapshotTypeName, Self::Error> {
+                SnapshotTypeName::new($name)
+            }
+        }
+
+        impl SnapshotPayloadEncode for $payload {
+            type Error = std::convert::Infallible;
+
+            fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+                Ok(self.encode_to_vec())
+            }
+        }
+
+        impl SnapshotPayloadDecode for $payload {
+            type Error = IssueBookStateSnapshotPayloadError;
+
+            fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
+                Self::decode_from_slice(payload.payload).map_err(IssueBookStateSnapshotPayloadError)
+            }
+        }
+    };
 }
 
-impl SnapshotPayloadEncode for state_v1::IssueBookState {
-    type Error = std::convert::Infallible;
-
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        Ok(self.encode_to_vec())
-    }
-}
-
-impl SnapshotPayloadDecode for state_v1::IssueBookState {
-    type Error = IssueBookStateSnapshotPayloadError;
-
-    fn decode(payload: SnapshotPayloadData<'_>) -> Result<Self, Self::Error> {
-        Self::decode_from_slice(payload.payload).map_err(IssueBookStateSnapshotPayloadError)
-    }
-}
+impl_issue_snapshot_codec!(state_v1::IssueBookState, ISSUE_BOOK_SNAPSHOT_TYPE);
+impl_issue_snapshot_codec!(
+    state_v1::DuplicateLinksSnapshot,
+    <Self as buffa::MessageName>::FULL_NAME
+);
+impl_issue_snapshot_codec!(
+    state_v1::IncomingTransfersSnapshot,
+    <Self as buffa::MessageName>::FULL_NAME
+);
 
 fn decode_case<Payload>(payload: &[u8]) -> Result<Payload, buffa::DecodeError>
 where

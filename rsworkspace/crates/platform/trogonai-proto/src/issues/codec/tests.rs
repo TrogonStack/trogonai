@@ -585,7 +585,7 @@ fn transfer_content_records_round_trip_as_typed_payloads() {
     let state = v1::TransferContentState {
         transfer_id: TRANSFER_ID.to_owned(),
         revision: 7,
-        phase: v1::TransferContentPhase::Prepared.into(),
+        phase: v1::TransferContentPhase::Prepared,
     };
     let encoded = EventEncode::encode(&state).unwrap();
     assert_eq!(EventType::event_type(&state).unwrap(), "issue.transfer_content");

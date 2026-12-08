@@ -5,6 +5,7 @@ pub mod cloning;
 pub mod deletion;
 mod duplicates;
 pub mod forms;
+mod projection;
 pub(crate) mod proto;
 mod shared;
 mod status_history;

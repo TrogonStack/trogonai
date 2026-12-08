@@ -1,61 +1,154 @@
+use super::projection::IssueProjection;
 use super::*;
 use crate::issue_relationships::IssueRef;
+use trogon_decider::EventData;
+use trogonai_proto::issues::{IssueBookEventCase, state_v1};
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 struct DuplicateProjection {
     links: BTreeMap<String, String>,
     aliases: BTreeMap<String, String>,
 }
 
+fn snapshot_links(links: &BTreeMap<String, String>) -> Vec<state_v1::IssueLink> {
+    links
+        .iter()
+        .map(|(source, target)| state_v1::IssueLink {
+            source: source.clone(),
+            target: target.clone(),
+        })
+        .collect()
+}
+
+fn restore_links(entries: Vec<state_v1::IssueLink>) -> Result<BTreeMap<String, String>> {
+    let mut links = BTreeMap::new();
+    for entry in entries {
+        for endpoint in [&entry.source, &entry.target] {
+            let reference = IssueRef::parse("", endpoint)?;
+            crate::thread_id(reference.id)?;
+        }
+        ensure!(entry.source != entry.target, "self-referential issue link");
+        ensure!(
+            links.insert(entry.source, entry.target).is_none(),
+            "duplicate issue link key"
+        );
+    }
+    Ok(links)
+}
+
+fn validate_acyclic(links: &BTreeMap<String, String>) -> Result<()> {
+    let mut checked = BTreeSet::new();
+    for source in links.keys() {
+        let mut path = BTreeSet::new();
+        let mut current = source;
+        while !checked.contains(current) {
+            let Some(target) = links.get(current) else { break };
+            ensure!(path.insert(current), IssueError::DuplicateCycle);
+            current = target;
+        }
+        checked.extend(path);
+    }
+    Ok(())
+}
+
+impl DuplicateProjection {
+    fn relocate(&mut self, transfer: &Transfer) {
+        let source = &transfer.receipt.source;
+        let destination = &transfer.receipt.destination;
+        let prior = IssueRef {
+            board: &source.board,
+            id: &source.id,
+        }
+        .qualified();
+        let next = IssueRef {
+            board: &destination.board,
+            id: &destination.id,
+        }
+        .qualified();
+        // A return can arrive from a board this store never saw the issue move to.
+        let last_known = self.aliases.remove(&next);
+        for old in std::iter::once(prior).chain(last_known) {
+            for endpoint in self.links.values_mut().chain(self.aliases.values_mut()) {
+                if *endpoint == old {
+                    endpoint.clone_from(&next);
+                }
+            }
+            if let Some(target) = self.links.remove(&old) {
+                self.links.insert(next.clone(), target);
+            }
+            self.aliases.insert(old, next.clone());
+        }
+    }
+}
+
+impl IssueProjection for DuplicateProjection {
+    const FILTER: &str = "trogonai.board.v1.events.*.issue.issues";
+    const KEY: &str = "tenant.issue_duplicates.v2";
+    type Payload = state_v1::DuplicateLinksSnapshot;
+
+    fn restore(payload: Self::Payload) -> Result<Self> {
+        let links = restore_links(payload.links)?;
+        validate_acyclic(&links)?;
+        let aliases = restore_links(payload.aliases)?;
+        for (prior, current) in &aliases {
+            ensure!(
+                IssueRef::parse("", prior)?.id == IssueRef::parse("", current)?.id,
+                "alias changes issue identity"
+            );
+            ensure!(!aliases.contains_key(current), "unresolved issue alias");
+        }
+        ensure!(
+            links
+                .iter()
+                .all(|(source, target)| !aliases.contains_key(source) && !aliases.contains_key(target)),
+            "duplicate link points to a prior issue location"
+        );
+        Ok(Self { links, aliases })
+    }
+
+    fn snapshot(&self) -> Self::Payload {
+        state_v1::DuplicateLinksSnapshot {
+            links: snapshot_links(&self.links),
+            aliases: snapshot_links(&self.aliases),
+        }
+    }
+
+    fn apply(&mut self, board: &str, record: EventData<'_>) -> Result<()> {
+        let Some(event) = LedgerEvent::decode(record)?.into_decoded() else {
+            return Ok(());
+        };
+        let transfer = match &event.event {
+            Some(IssueBookEventCase::TransferredOut(event)) => Some(&event.transfer),
+            Some(IssueBookEventCase::TransferredIn(event)) => Some(&event.transfer),
+            _ => None,
+        };
+        if let Some(transfer) = transfer {
+            self.relocate(&super::proto::transfer_from_proto(
+                transfer.as_option().context("missing transfer")?,
+            )?);
+        } else if let Some(event) = super::proto::decode_issue(&event)? {
+            let issue = IssueRef {
+                board,
+                id: &event.issue.id,
+            }
+            .qualified();
+            if let IssueStatus::Duplicate { canonical } = &event.issue.data.status {
+                let target = IssueRef::parse(board, canonical)?.qualified();
+                self.links
+                    .insert(issue, self.aliases.get(&target).cloned().unwrap_or(target));
+            } else {
+                self.links.remove(&issue);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Store {
     pub(crate) async fn duplicate_links(&self, head: u64) -> Result<BTreeMap<String, String>> {
-        let projection: DuplicateProjection = self
-            .tenant_projection(
-                head,
-                "trogonai.board.v1.events.*.issue.issues",
-                "tenant.issue_duplicates.v2",
-                |mut graph: DuplicateProjection, board, record| {
-                    if record.event_type == "issue.transferred_out" {
-                        if let Some(event) = LedgerEvent::decode(record)?.into_decoded()
-                            && let Some(super::transfers::TransferEvent::Departed(t)) =
-                                super::proto::decode_transfer(&event)?
-                        {
-                            let prior = format!("{}/{}", t.receipt.source.board, t.receipt.source.id);
-                            let next = format!("{}/{}", t.receipt.destination.board, t.receipt.destination.id);
-                            for endpoint in graph.links.values_mut().chain(graph.aliases.values_mut()) {
-                                if *endpoint == prior {
-                                    endpoint.clone_from(&next);
-                                }
-                            }
-                            if let Some(target) = graph.links.remove(&prior) {
-                                graph.links.insert(next.clone(), target);
-                            }
-                            graph.aliases.remove(&next);
-                            graph.aliases.insert(prior, next);
-                        }
-                    } else if let Some(event) = LedgerEvent::decode(record)?.into_decoded()
-                        && let Some(event) = super::proto::decode_issue(&event)?
-                    {
-                        let issue = IssueRef {
-                            board,
-                            id: &event.issue.id,
-                        }
-                        .qualified();
-                        if let IssueStatus::Duplicate { canonical } = &event.issue.data.status {
-                            let target = IssueRef::parse(board, canonical)?.qualified();
-                            graph
-                                .links
-                                .insert(issue, graph.aliases.get(&target).cloned().unwrap_or(target));
-                        } else {
-                            graph.links.remove(&issue);
-                        }
-                    }
-                    Ok(graph)
-                },
-            )
-            .await?;
-        Ok(projection.links)
+        Ok(self.issue_projection::<DuplicateProjection>(head).await?.links)
     }
+
     pub(super) async fn present_duplicate(
         &self,
         board: &str,

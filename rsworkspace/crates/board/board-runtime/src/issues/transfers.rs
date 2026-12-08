@@ -19,6 +19,7 @@ pub(crate) mod constants;
 pub mod content;
 pub(crate) mod errors;
 pub(crate) mod feed;
+mod incoming;
 mod reconcile;
 mod relationships;
 mod saga;
@@ -103,26 +104,6 @@ pub(crate) async fn binding(stream: &jetstream::stream::Stream, board: &str, iss
 }
 
 impl Store {
-    pub(crate) async fn incoming_transfers(&self, board: &str) -> Result<Vec<Transfer>> {
-        let head = self.stream.get_info().await?.state.last_sequence;
-        let owners: BTreeMap<String, Transfer> = self
-            .tenant_projection(
-                head,
-                "trogonai.board.v1.events.*.issue_owner.*",
-                "tenant.issue_transfers.v1",
-                |mut owners: BTreeMap<String, Transfer>, _, rec| {
-                    let t = super::proto::transfer_from_proto(&v1::Transfer::decode_from_slice(rec.payload)?)?;
-                    owners.insert(format!("{}/{}", t.home, t.receipt.destination.id), t);
-                    Ok(owners)
-                },
-            )
-            .await?;
-        Ok(owners
-            .into_values()
-            .filter(|t| t.receipt.destination.board == board && t.home != board)
-            .collect())
-    }
-
     pub async fn resolve_issue_location(
         &self,
         board: &str,

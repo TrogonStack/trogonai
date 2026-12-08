@@ -701,3 +701,6 @@ async fn triage_history_keeps_duplicate_targets_scoped_and_revalidates_pending_l
 
 #[path = "issue_transfer/saga.rs"]
 mod saga_tests;
+
+#[path = "issue_transfer/snapshots.rs"]
+mod snapshot_tests;
