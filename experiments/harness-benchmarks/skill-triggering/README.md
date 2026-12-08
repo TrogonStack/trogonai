@@ -78,6 +78,23 @@ ergo loads the skill on its own, like inkling: the one miss without the note
 is within noise, and the note costs about 3% more input. It is redundant on
 this model but harmless, so it stays for every model. [Per-run records](results-ergo.jsonl)
 
+### A third model family
+
+On `nemotron-3-ultra-550b-a55b` (free route, one run at a time, 4 attempts per
+task, 2026-12-07, `main` at `cf156e156` with the same switch):
+
+| Arm | Passed | Loaded | Median input tokens |
+| --- | ---: | ---: | ---: |
+| trogonai-agent, note listing matching skills (shipped) | 16/16 | 16 | 23,081 |
+| trogonai-agent, no note | 12/16 | 12 | 19,655 |
+| opencode | 6/16 | 6 | 30,885 |
+| pi | 8/16 | 10 | not reported |
+
+Like qwen and unlike ergo, nemotron misses the skill without the note (Fisher
+exact p ≈ 0.10 at this size); the note costs about 17% more input. pi's count
+is low partly because 9 of its runs gave up on the route's rate limit (429)
+after three retries; opencode lost one run. [Per-run records](results-nemotron.jsonl)
+
 ## Caveats
 
 - One skill. Two models, with 8 attempts per cell on qwen and 4 on inkling.
