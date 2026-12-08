@@ -568,9 +568,8 @@ async fn pending_connector_reply_requires_current_authority_and_recovers_with_it
         Some((root.clone(), id.clone()))
     );
     assert!(
-        serde_json::from_slice::<serde_json::Value>(&claims.get(&key).await?.context("committed intent")?)?
-            .get("Committed")
-            .is_some()
+        claims.get(&key).await?.is_none(),
+        "a finished legacy claim is drained, not rewritten"
     );
     assert_eq!(
         fixture
@@ -772,12 +771,16 @@ async fn ordinary_pending_reply_recovery_preserves_the_native_message_claim_prot
         "idempotency_key": null,
         "action": {"op": "reply", "id": id, "after": null, "content": {"markdown": "recoverable native reply"}, "labels": {}}
     });
-    fixture.plant_pending(&root, command, serde_json::Value::Null).await?;
+    let (key, _, claims) = fixture.plant_pending(&root, command, serde_json::Value::Null).await?;
     let recovered = fixture
         .store
         .write_message(BOARD, &fixture.manager, &root, None, action)
         .await?;
     assert_eq!(recovered.message_id, id);
+    assert!(
+        claims.get(&key).await?.is_none(),
+        "a finished legacy claim is drained, not rewritten"
+    );
     assert_eq!(
         fixture
             .store

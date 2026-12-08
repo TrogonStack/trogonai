@@ -1,8 +1,13 @@
 use board_domain::board::{BoardAction, BoardCommand};
-use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand};
+use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadError};
 
 use super::is_revision_conflict;
-use crate::{Store, test_support::Server};
+use crate::{
+    Store,
+    lookup::{Lookups, reply::race_test_hook},
+    lookup_index::component,
+    test_support::Server,
+};
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
 const LEFT: &str = "thr-01jd0000000000000000000001";
@@ -101,10 +106,8 @@ async fn writes_to_other_thread_subjects_do_not_conflict() {
 async fn a_reply_retried_with_the_same_idempotency_key_appends_once() {
     let (_server, store) = started().await;
     let retry = reply(LEFT, "retry", "msg-01jd0000000000000000000005");
-    let landed = Box::pin(crate::lookup::Lookups::reply(&store, BOARD, &retry))
-        .await
-        .unwrap();
-    let again = Box::pin(crate::lookup::Lookups::reply(&store, BOARD, &retry)).await;
+    let landed = Box::pin(Lookups::reply(&store, BOARD, &retry)).await.unwrap();
+    let again = Box::pin(Lookups::reply(&store, BOARD, &retry)).await;
     assert!(again.is_err(), "the retry must not append a second event");
     let state = store.thread_state(BOARD, LEFT).await.unwrap();
     assert!(state.message("msg-01jd0000000000000000000005").is_some());
@@ -116,4 +119,90 @@ async fn a_reply_retried_with_the_same_idempotency_key_appends_once() {
         1
     );
     assert_eq!(landed.events.as_slice().len(), 1);
+}
+
+/// Resets the reply race hook even when an assertion fails.
+struct ReleaseHook;
+
+impl Drop for ReleaseHook {
+    fn drop(&mut self) {
+        race_test_hook::set(None);
+    }
+}
+
+#[tokio::test]
+async fn racing_replies_with_one_idempotency_key_land_one_message() {
+    let (_server, store) = started().await;
+    let racer = reply(LEFT, "race", "msg-01jd0000000000000000000006");
+    let _release = ReleaseHook;
+    // Both writers observe the same Thread revision before either appends.
+    race_test_hook::set(Some(race_test_hook::Hook::new(LEFT, 2)));
+    let (first, second) = tokio::join!(
+        Box::pin(Lookups::reply(&store, BOARD, &racer)),
+        Box::pin(Lookups::reply(&store, BOARD, &racer)),
+    );
+    let outcomes = [&first, &second];
+    assert_eq!(
+        outcomes.iter().filter(|outcome| outcome.is_ok()).count(),
+        1,
+        "exactly one writer appends"
+    );
+    let refused = outcomes
+        .iter()
+        .find_map(|outcome| outcome.as_ref().err())
+        .expect("the other writer settles on the first append");
+    assert!(
+        refused.chain().any(|cause| matches!(
+            cause.downcast_ref::<ThreadError>(),
+            Some(ThreadError::AlreadyApplied { .. })
+        )),
+        "{refused:#}"
+    );
+    let state = store.thread_state(BOARD, LEFT).await.unwrap();
+    assert_eq!(
+        state
+            .messages()
+            .filter(|message| message.id == "msg-01jd0000000000000000000006")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_committed_legacy_claim_becomes_a_reservation_and_is_drained() {
+    let (server, store) = started().await;
+    let id = "msg-01jd0000000000000000000007";
+    let claims = server
+        .jetstream()
+        .await
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: "board-message-claims".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let key = format!("{BOARD}.{}", component(id));
+    claims
+        .create(
+            &key,
+            serde_json::to_vec(&serde_json::json!({"Committed": {"thread": LEFT}}))
+                .unwrap()
+                .into(),
+        )
+        .await
+        .unwrap();
+    let error = Box::pin(Lookups::reply(&store, BOARD, &reply(RIGHT, "elsewhere", id)))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref::<ThreadError>(), Some(ThreadError::MessageExists))),
+        "{error:#}"
+    );
+    assert!(claims.get(&key).await.unwrap().is_none(), "the claim is drained");
+    // The reservation, not the claim, now keeps the id with its owner.
+    Box::pin(Lookups::reply(&store, BOARD, &reply(LEFT, "owner", id)))
+        .await
+        .unwrap();
 }
