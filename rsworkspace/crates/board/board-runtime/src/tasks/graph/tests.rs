@@ -86,6 +86,6 @@ async fn obsolete_proposals_abandon_and_unchanged_rejections_first_fence_the_thr
         .state::<TaskGraph, v1::TaskGraphEvent>(board, Family::TaskGraph, "graph")
         .await
         .unwrap();
-    assert!(graph.0.pending.is_empty());
-    assert_eq!(graph.0.abandoned, ["rejected", "obsolete"]);
+    assert!(graph.as_ref().pending.is_empty());
+    assert!(graph.as_ref().abandoned.is_empty());
 }

@@ -58,6 +58,7 @@ fn pending_edges_prevent_cycles_until_abandoned() {
         thread_position: 3,
     };
     let graph = apply(&graph, commit.clone()).unwrap();
+    assert!(graph.as_ref().committed.is_empty() && graph.as_ref().abandoned.is_empty());
     assert_eq!(apply(&graph, commit), Err(GraphError::AlreadyApplied));
     let graph = apply(
         &graph,
