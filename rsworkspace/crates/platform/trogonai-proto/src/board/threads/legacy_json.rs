@@ -452,6 +452,20 @@ fn task_event_from_legacy(value: &Value) -> Result<v1::TaskEvent, String> {
                 .unwrap_or_default()
                 .into(),
         })),
+        Some(kind @ ("dependency_changed" | "dependency_observed")) => {
+            TaskEventCase::DependencyChanged(Box::new(v1::TaskDependencyChangedEvent {
+                dependency: string(value.get("dependency").ok_or("expected dependency")?)?,
+                completed: value
+                    .get("completed")
+                    .and_then(Value::as_bool)
+                    .ok_or("expected completion flag")?,
+                observed_position: value
+                    .get("observed_position")
+                    .and_then(Value::as_u64)
+                    .ok_or("expected observed position")?,
+                position_only: Some(kind == "dependency_observed"),
+            }))
+        }
         Some("expired") => TaskEventCase::Expired(Box::default()),
         _ => TaskEventCase::Ready(Box::default()),
     };
@@ -609,6 +623,13 @@ fn change_from_legacy(value: &Value) -> Result<v1::ThreadChange, String> {
         let value = value.as_object().ok_or_else(|| "expected thread change".to_owned())?;
         let (kind, payload) = value.iter().next().ok_or_else(|| "empty thread change".to_owned())?;
         match kind.as_str() {
+            "claim_attempt_closed" => ThreadChangeCase::ClaimAttemptClosed(Box::new(v1::ClaimAttemptClosed {
+                request: string(&payload["request"])?,
+                attempt: payload["attempt"].as_u64().ok_or("expected claim attempt")?,
+            })),
+            "graph_effect_closed" => ThreadChangeCase::GraphEffectClosed(Box::new(v1::GraphEffectClosed {
+                proposal: string(&payload["proposal"])?,
+            })),
             "collaboration" => ThreadChangeCase::Collaboration(Box::new(v1::CollaborationChange {
                 action: conversation_action_from_legacy(payload)?.into(),
             })),
