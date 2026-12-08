@@ -68,6 +68,15 @@ pub struct LaneUse {
     pub running: u32,
 }
 
+/// Why a lane's head can or cannot start now.
+enum Fit {
+    Yes,
+    /// Its lane has no room: other lanes are not its concern.
+    NoCpu,
+    /// It has its CPU and waits on memory, which every lane shares.
+    NoMemory,
+}
+
 #[derive(Debug)]
 struct Waiting {
     id: LeaseId,
@@ -203,16 +212,29 @@ impl Ledger {
         })
     }
 
-    /// Grants each lane's head while it fits. Nothing passes the head of its own lane.
+    /// Grants each lane's head while it fits. Nothing passes the head of its own lane,
+    /// and once a head waits only on memory, nothing that queued after it takes memory:
+    /// otherwise a stream of small leases could keep a big one waiting forever.
     pub fn pump(&mut self, host: HostSignal) -> Vec<LeaseId> {
         let mut granted = Vec::new();
         // Memory the OS reported free has not yet been touched by leases granted in this pass.
         let mut avail = host.available_mb;
         loop {
             let mut seen = vec![false; self.lanes.len()];
+            let mut memory_held = false;
             let pick = (0..self.queue.len()).find(|&i| {
-                let lane = self.lane_of(&self.queue[i].req);
-                !std::mem::replace(&mut seen[lane], true) && self.fits(&self.queue[i].req, avail, host.pressured)
+                let req = &self.queue[i].req;
+                if std::mem::replace(&mut seen[self.lane_of(req)], true) {
+                    return false;
+                }
+                match self.fit(req, avail, host.pressured) {
+                    Fit::Yes => !memory_held || req.mem_mb == 0,
+                    Fit::NoMemory => {
+                        memory_held = true;
+                        false
+                    }
+                    Fit::NoCpu => false,
+                }
             });
             let Some(w) = pick.and_then(|at| self.queue.remove(at)) else {
                 break;
@@ -224,16 +246,18 @@ impl Ledger {
         granted
     }
 
-    fn fits(&self, req: &Request, available_mb: Option<u64>, pressured: bool) -> bool {
+    fn fit(&self, req: &Request, available_mb: Option<u64>, pressured: bool) -> Fit {
         let index = self.lane_of(req);
         let lane = &self.lanes[index];
         let now = self.lane_use(index);
-        let cpu_ok = now.used + lane.cost(req.cpu) <= lane.size && lane.max_running.is_none_or(|m| now.running < m);
-        let declared = cpu_ok && self.mem_used_mb() + req.mem_mb <= self.mem_total_mb;
+        if now.used + lane.cost(req.cpu) > lane.size || lane.max_running.is_some_and(|m| now.running >= m) {
+            return Fit::NoCpu;
+        }
+        let declared = self.mem_used_mb() + req.mem_mb <= self.mem_total_mb;
         // With nothing running, waiting on the OS can only wait forever, so admit anyway.
         let real = self.leases.is_empty()
             || (!pressured && available_mb.is_none_or(|a| a.saturating_sub(self.reserve_mb) >= req.mem_mb));
-        declared && real
+        if declared && real { Fit::Yes } else { Fit::NoMemory }
     }
 }
 
