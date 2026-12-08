@@ -102,3 +102,4 @@ future implementation work.
 - [ADR#0101: Shared Context Is Checked Before a Turn Finishes, and Its Effects Wait for the Check (Draft)](./0101-shared-context-is-checked-before-a-turn-finishes.md)
 - [ADR#0102: One Host Budget Admits Every Build and Test an Agent Runs: Reserved Slots for Big Work, a Shared Jobserver Pool for Small Work (Draft)](./0102-one-host-budget-admits-builds-and-agent-commands.md)
 - [ADR#0103: Model Differences Live in Data Profiles, and Guidance Stays Shared Unless a Measurement Says Otherwise (Draft)](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
+- [ADR#0104: A Recorded Step Replaces a Model Call Only as a Measured Candidate, and Passes Every Gate a Chosen Call Does (Draft)](./0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md)
