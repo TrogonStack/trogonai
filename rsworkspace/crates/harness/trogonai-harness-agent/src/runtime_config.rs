@@ -263,6 +263,9 @@ pub struct RuntimeConfig {
     /// it searches them: each turn is told to before it starts and to check
     /// its work against what the user said there.
     pub session_history: Option<usize>,
+    /// The project's earlier sessions, when the notes are checked against them
+    /// before a new session's first turn. Only read with `project_notes`.
+    pub notes_review: Option<std::sync::Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
     /// The project, when the run has one.
     pub workspace_root: Option<WorkspaceRoot>,
     /// The directories this run may reach, when the run is scoped.
@@ -299,6 +302,7 @@ impl RuntimeConfig {
             finish_review: false,
             project_notes: None,
             session_history: None,
+            notes_review: None,
             workspace_root: None,
             access_scope: None,
             authority: RootAuthority::root(),

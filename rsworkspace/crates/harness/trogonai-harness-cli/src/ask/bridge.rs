@@ -819,7 +819,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         self.register_shell_tool(Some(sessions_root)).await;
         self.register_mcp_catalog_tools();
         self.register_task_contract_tool();
-        self.register_session_history_tool().await;
+        self.read_earlier_sessions().await;
         self.remember_tool_session_id_from_writable();
         super::subagent_host::recover_managed_children_after_parent_open(self)
             .await
@@ -888,12 +888,14 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     }
 
     /// Offers the transcripts of the project's earlier sessions to search, when
-    /// the `session_history` setting asks for it.
+    /// the `session_history` setting asks for it, and keeps them for the review
+    /// of the project notes, when the `notes_review` setting asks for that.
     ///
     /// They are read once here: an earlier session does not change while this
     /// one runs. How many there were is kept for the note each turn opens with.
-    pub(crate) async fn register_session_history_tool(&mut self) {
-        if !self.session_history {
+    pub(crate) async fn read_earlier_sessions(&mut self) {
+        let reviewed = self.notes_review && self.project_notes;
+        if !self.session_history && !reviewed {
             return;
         }
         let Some(store) = self.store.clone() else {
@@ -911,6 +913,13 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             current.as_ref(),
         )
         .await;
+        let transcripts: Arc<[_]> = transcripts.into();
+        if reviewed {
+            self.notes_review_earlier = Some(Arc::clone(&transcripts));
+        }
+        if !self.session_history {
+            return;
+        }
         let earlier = transcripts.len();
         let tool = trogonai_harness_tools::SessionHistoryTool::new(transcripts);
         if let Err(error) = self.deps.tool_registry.register(Arc::new(tool)) {

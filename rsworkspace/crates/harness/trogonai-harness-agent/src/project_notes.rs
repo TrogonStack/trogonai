@@ -22,8 +22,9 @@ use trogonai_harness_types::path::path_inside;
 
 mod constants;
 
+pub(crate) use constants::NOTES_LIMIT_BYTES;
 pub use constants::NOTES_PATH;
-use constants::{CHANGE_LIMIT_BYTES, CHANGE_NOTES_PER_TURN, NOTES_CEILING_BYTES, NOTES_LIMIT_BYTES, WHAT_TO_KEEP};
+use constants::{CHANGE_LIMIT_BYTES, CHANGE_NOTES_PER_TURN, NOTES_CEILING_BYTES, WHAT_TO_KEEP};
 
 /// The notes file of one workspace, read through the host that serves it.
 #[derive(Clone)]
@@ -64,10 +65,22 @@ impl ProjectNotes {
     /// workspace. A link out of it could show the model a file the user never
     /// meant to share, and a pipe or device would never finish reading.
     pub async fn read(&self) -> Kept {
+        self.read_at(NOTES_PATH).await
+    }
+
+    /// Replaces the notes with `text`, only where [`Self::read`] would read
+    /// them; returns whether they were written.
+    pub async fn write(&self, text: &str) -> bool {
+        self.write_at(NOTES_PATH, text).await
+    }
+
+    /// What the file at `relative` beside the notes says now, read under the
+    /// same rules as the notes themselves.
+    pub(crate) async fn read_at(&self, relative: &str) -> Kept {
         let Ok(root) = self.files.canonicalize(&self.root).await else {
             return Kept::Refused;
         };
-        let path = self.root.join(NOTES_PATH);
+        let path = self.root.join(relative);
         let target = match self.files.canonicalize(&path).await {
             Ok(target) => target,
             Err(FsError::NotFound(_)) if self.can_be_created(&root, &path).await => return Kept::Missing,
@@ -86,6 +99,22 @@ impl ProjectNotes {
             .read_to_string(&target)
             .await
             .map_or(Kept::Refused, Kept::Text)
+    }
+
+    /// Replaces the file at `relative` with `text`, only when [`Self::read_at`]
+    /// would read it or it could be created inside the workspace; returns
+    /// whether it was written.
+    pub(crate) async fn write_at(&self, relative: &str, text: &str) -> bool {
+        if self.read_at(relative).await == Kept::Refused {
+            return false;
+        }
+        let path = self.root.join(relative);
+        if let Some(directory) = path.parent()
+            && self.files.create_dir_all(directory).await.is_err()
+        {
+            return false;
+        }
+        self.files.write(&path, text.as_bytes()).await.is_ok()
     }
 
     /// Whether notes that are not there yet would be written inside the
@@ -150,7 +179,7 @@ fn note_lines(kept: &Kept) -> Vec<&str> {
 }
 
 /// `text` within `limit` bytes, marked as cut short when it did not fit.
-fn cut_short(text: &str, limit: usize, what: &str) -> String {
+pub(crate) fn cut_short(text: &str, limit: usize, what: &str) -> String {
     let shown = prefix_by_bytes(text, limit);
     if shown.len() == text.len() {
         text.to_owned()

@@ -105,6 +105,14 @@ pub struct TurnCredential<'a> {
 }
 
 impl TurnCredential<'_> {
+    /// What serves this turn's requests: the host's bound provider when it
+    /// has one, otherwise whatever `providers` serves.
+    pub(crate) fn provider(&self, providers: &dyn TurnProviders) -> Arc<dyn StreamProvider> {
+        self.bound_host_provider
+            .as_ref()
+            .map_or_else(|| providers.serving(), BoundHostProvider::provider)
+    }
+
     pub(crate) fn host_provider_is_consistent(&self) -> bool {
         if self.active.is_host_managed() {
             matches!(self.source, None | Some(CredentialSource::HostManaged)) && self.account_id.is_none()
@@ -708,12 +716,7 @@ pub async fn run_attempt_loop(
         let request_started = seams.clock.now();
         let asked_at = UnixMillis::from_system_time(request_started).unwrap_or(UnixMillis::new(0));
         let mode = request.mode();
-        let provider = seams
-            .credential
-            .bound_host_provider
-            .as_ref()
-            .map(BoundHostProvider::provider)
-            .unwrap_or_else(|| seams.providers.serving());
+        let provider = seams.credential.provider(seams.providers);
         let interrupt = seams
             .steering
             .as_deref_mut()

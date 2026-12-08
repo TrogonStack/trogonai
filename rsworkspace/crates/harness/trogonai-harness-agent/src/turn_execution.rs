@@ -600,6 +600,43 @@ fn trace_unusable_answer(
     }
 }
 
+/// Checks the project notes against the earlier sessions before a new
+/// session's first turn reads them, when the `notes_review` setting asks for it.
+///
+/// It goes out through the provider the turn's own requests use. A review
+/// that fails leaves the notes as they were and the turn goes on.
+async fn review_notes(seams: &TurnRunSeams<'_, '_>, turn: &TurnRun<'_>) {
+    let Some((notes, earlier)) = crate::notes_review::due(turn.config, turn.job) else {
+        return;
+    };
+    let provider = seams.credential.provider(seams.providers);
+    let step = crate::gateway_step::GatewayStep {
+        clock: seams.clock,
+        model: turn.job.route.model.as_str(),
+        origin: seams.accounting.origin,
+        cancel: &turn.config.cancel,
+        interrupt: None,
+        telemetry: None,
+        purpose: crate::observation::ModelPurpose::Auxiliary,
+        observation: seams.accounting.observation,
+        network: seams.accounting.network,
+        attempt: std::num::NonZeroU32::MIN,
+    };
+    crate::notes_review::review_before_first_turn(
+        crate::notes_review::ReviewCall {
+            provider: provider.as_ref(),
+            step,
+            tracer: seams.tracer,
+            context: seams.context,
+        },
+        notes,
+        earlier,
+        turn.config,
+        turn.job,
+    )
+    .await;
+}
+
 /// Runs one queued prompt from opening it to recording how it ended.
 ///
 /// The turn is opened, its steps are run, and whichever way the loop leaves the turn it is
@@ -640,6 +677,7 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         let profile = ModelProfile::for_route(&turn.job.provider, &turn.job.route.model);
         telemetry.started(turn.config.preamble.definition, &profile);
     }
+    review_notes(&seams, &turn).await;
     let opened = open_turn(
         TurnExecutionSeams {
             opening: TurnOpeningRuntime {

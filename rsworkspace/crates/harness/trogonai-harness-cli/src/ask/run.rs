@@ -1064,6 +1064,10 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) project_notes: bool,
     /// Whether the agent searches the transcripts of the project's earlier sessions.
     pub(crate) session_history: bool,
+    /// Whether the notes are checked against earlier sessions before a new session's first turn.
+    pub(crate) notes_review: bool,
+    /// The earlier sessions the notes are checked against, once they are read.
+    pub(crate) notes_review_earlier: Option<Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
     /// How many earlier sessions the search tool was given, once it is registered.
     pub(crate) session_history_earlier: Option<usize>,
     pub(crate) max_tool_result_bytes: usize,
@@ -1309,6 +1313,8 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             subagent_worktrees: true,
             project_notes: false,
             session_history: false,
+            notes_review: false,
+            notes_review_earlier: None,
             session_history_earlier: None,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
@@ -2974,6 +2980,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.subagent_worktrees = startup.subagent_worktrees;
         ctx.project_notes = startup.project_notes;
         ctx.session_history = startup.session_history;
+        ctx.notes_review = startup.notes_review;
         ctx.max_tool_result_bytes = startup.max_tool_result_bytes.max_bytes;
         ctx.context_limits = startup.context_limits;
         ctx.context_limits.apply_command_line(&ctx.cfg.context_limit_overrides);
@@ -3653,6 +3660,10 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
         trogonai_harness_types::ToolName::new("search_session_history")
             .is_ok_and(|name| ctx.deps.tool_registry.get(&name).is_some())
     });
+    config.notes_review = ctx
+        .notes_review_earlier
+        .clone()
+        .filter(|_| config.project_notes.is_some());
     config.workspace_root = Some(workspace_root.clone());
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();
