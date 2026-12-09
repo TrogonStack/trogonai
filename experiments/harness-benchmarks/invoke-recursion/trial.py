@@ -18,6 +18,7 @@ its children's, and the calls that compact its context.
 import argparse
 import json
 import os
+import queue
 import random
 import shutil
 import subprocess
@@ -139,18 +140,24 @@ class Watchdog:
         self.proc, self.seconds = proc, seconds
         self.timer = None
         self.fired = False
+        self.lock = threading.Lock()
 
     def _fire(self):
         self.fired = True
         self.proc.kill()
 
     def arm(self):
-        self.disarm()
-        self.timer = threading.Timer(self.seconds, self._fire)
-        self.timer.daemon = True
-        self.timer.start()
+        with self.lock:
+            self._cancel()
+            self.timer = threading.Timer(self.seconds, self._fire)
+            self.timer.daemon = True
+            self.timer.start()
 
     def disarm(self):
+        with self.lock:
+            self._cancel()
+
+    def _cancel(self):
         if self.timer is not None:
             self.timer.cancel()
             self.timer = None
@@ -283,17 +290,35 @@ class Agent:
                                 stderr=subprocess.PIPE, text=True, env={"PATH": os.environ.get("PATH", "")})
         killer = threading.Timer(SCRIPT_DEADLINE_S, proc.kill)
         killer.start()
-        # The program runs whenever it holds control: from the start, and after
-        # each answer. It hands control back by asking for an invoke.
+        # The program holds control from the start and after each answer. It
+        # hands control back only when its code stops running, which the
+        # sandbox reports with an `idle` line. Asking for an invoke is not
+        # enough: a program can ask and keep running while the child works.
+        # A reader thread watches for `idle`, so the watchdog keeps timing the
+        # program while this thread runs a child.
         slice_ = Watchdog(proc, PROGRAM_SLICE_S)
+        answers = [0]
+        lines = queue.Queue()
+
+        def read():
+            for line in proc.stdout:
+                message = json.loads(line)
+                if message["type"] == "idle":
+                    with slice_.lock:
+                        if message["after"] == answers[0]:
+                            slice_._cancel()
+                    continue
+                lines.put(message)
+            lines.put(None)
+
+        reader = threading.Thread(target=read, daemon=True)
         invokes = 0
         try:
             proc.stdin.write(json.dumps(req) + "\n")
             proc.stdin.flush()
             slice_.arm()
-            for line in proc.stdout:
-                slice_.disarm()
-                message = json.loads(line)
+            reader.start()
+            while (message := lines.get()) is not None:
                 if message["type"] == "invoke":
                     invokes += 1
                     reply = {"type": "answer", "id": message["id"]}
@@ -306,10 +331,20 @@ class Agent:
                     else:
                         self.ledger.invokes += 1
                         reply["value"] = self.child(message["prompt"], message.get("inputs"), "invoke_child")
-                    proc.stdin.write(json.dumps(reply) + "\n")
-                    proc.stdin.flush()
+                    if proc.poll() is not None:
+                        continue  # the program ended or was stopped while the child ran
+                    # Count and arm before the answer can arrive, so the
+                    # `idle` it leads to is never taken for a stale one.
+                    with slice_.lock:
+                        answers[0] += 1
                     slice_.arm()
+                    try:
+                        proc.stdin.write(json.dumps(reply) + "\n")
+                        proc.stdin.flush()
+                    except BrokenPipeError:
+                        continue
                     continue
+                slice_.disarm()
                 if message.get("store_error"):
                     self.ledger.refuse("store_refused")
                 elif "store" in message:
@@ -318,6 +353,7 @@ class Agent:
                 if message.get("store_error"):
                     outcome["store_error"] = message["store_error"]
                 return json.dumps(outcome)
+            slice_.disarm()
             if slice_.fired:
                 self.ledger.refuse("program_slice")
                 return json.dumps({"error": f"the program was stopped: it ran for {PROGRAM_SLICE_S}s "

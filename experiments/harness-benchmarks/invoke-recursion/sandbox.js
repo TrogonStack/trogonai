@@ -18,9 +18,20 @@ const MAX_CONSOLE_BYTES = 4000;
 
 const pending = new Map();
 let started = false;
+let answered = 0;
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+// Tells the driver the program has handed control back. setImmediate runs
+// only once the program's code and its microtasks have stopped, so a program
+// that keeps running never sends this, and the driver's watchdog stops it.
+// `after` says how many answers the program had seen, so the driver can tell
+// a stale line from a current one.
+function yielded() {
+  const after = answered;
+  setImmediate(() => send({ type: 'idle', after }));
 }
 
 // Builds a value inside the program's realm, so its prototypes are the ones
@@ -78,6 +89,7 @@ async function run(request) {
         // Inputs cross to the child as JSON, as recorded content would.
         const json = inputs === undefined ? null : JSON.parse(JSON.stringify(inputs));
         send({ type: 'invoke', id, prompt, inputs: json });
+        yielded();
         return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
       },
     });
@@ -135,6 +147,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   pending.delete(message.id);
+  answered += 1;
+  yielded();
   if (message.error != null) {
     waiting.reject(new Error(message.error));
   } else {

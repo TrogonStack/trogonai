@@ -47,8 +47,9 @@ times. `delegate` children cannot delegate.
 A program's synchronous code is cut off after 2 s by `vm`, and so is turning
 its result or the store into JSON. Code that resumes after an `await` is out
 of `vm`'s reach, so the driver stops a program that keeps running for 30 s
-without handing control back by calling `invoke`. Time spent in a child is not
-counted. A store that cannot be serialized, or is over the cap, is refused and
+without handing control back, that is, without its code stopping to wait on an
+answer. Time spent waiting on a child is not counted; a program that keeps
+running while its child works is still timed. A store that cannot be serialized, or is over the cap, is refused and
 the previous store kept; the program's result still comes back.
 
 Compaction is the same in both arms. Once the context passes the budget, the

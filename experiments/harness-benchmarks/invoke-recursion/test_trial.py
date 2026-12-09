@@ -1,5 +1,6 @@
 """Plumbing checks for the invoke-recursion experiment. No provider is called."""
 
+import itertools
 import json
 import shutil
 import time
@@ -129,6 +130,62 @@ class TrialTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 20)
         self.assertIn("without waiting on invoke", outcome["error"])
         self.assertEqual(agent.ledger.refused, {"program_slice": 1})
+
+    def test_a_program_that_loops_while_its_child_runs_is_stopped(self):
+        calls = itertools.count()
+
+        def slow_model(messages, tools):
+            if next(calls):
+                time.sleep(15)
+            return {"role": "assistant", "content": "ok"}
+
+        fired = []
+
+        class Timed(trial.Watchdog):
+            def _fire(self):
+                fired.append(time.monotonic())
+                super()._fire()
+
+        agent = trial.Agent("invoke", slow_model, trial.Ledger(), 4000, {})
+        slice_s, trial.PROGRAM_SLICE_S = trial.PROGRAM_SLICE_S, 3
+        watchdog, trial.Watchdog = trial.Watchdog, Timed
+        try:
+            started = time.monotonic()
+            # After an await, so vm's own timeout no longer applies.
+            outcome = script(agent, "await invoke('Say ok.'); invoke('Say ok.'); for (;;) {}")
+        finally:
+            trial.PROGRAM_SLICE_S = slice_s
+            trial.Watchdog = watchdog
+        # The driver still waits for the child, but the program is killed
+        # about 3 s in, not after the child's 15 s.
+        self.assertIn("without waiting on invoke", outcome["error"])
+        self.assertEqual(agent.ledger.refused, {"program_slice": 1})
+        self.assertEqual(len(fired), 1)
+        self.assertLess(fired[0] - started, 10)
+
+    def test_waiting_on_a_slow_child_does_not_count_against_the_program(self):
+        def slow_model(messages, tools):
+            time.sleep(5)
+            return {"role": "assistant", "content": "ok"}
+
+        agent = trial.Agent("invoke", slow_model, trial.Ledger(), 4000, {})
+        slice_s, trial.PROGRAM_SLICE_S = trial.PROGRAM_SLICE_S, 2
+        try:
+            code = "const a = invoke('Say ok.'); const b = invoke('Say ok.'); return [await a, await b];"
+            outcome = script(agent, code)
+        finally:
+            trial.PROGRAM_SLICE_S = slice_s
+        self.assertEqual(outcome["result"], ["ok", "ok"])
+        self.assertEqual(agent.ledger.refused, {})
+
+    def test_a_program_that_ends_while_its_child_runs_still_reports(self):
+        def slow_model(messages, tools):
+            time.sleep(3)
+            return {"role": "assistant", "content": "ok"}
+
+        agent = trial.Agent("invoke", slow_model, trial.Ledger(), 4000, {})
+        outcome = script(agent, "invoke('Say ok.'); return 7;")
+        self.assertEqual(outcome["result"], 7)
 
     def test_tool_arguments_that_are_not_an_object_are_refused_not_fatal(self):
         agent = trial.Agent("baseline", silent_model, trial.Ledger(), 4000, {})
