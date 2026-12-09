@@ -100,13 +100,16 @@ instead.
 ## Memory
 
 A request must fit the declared budget and the free memory the OS reports, less
-`--reserve-mb`. Each running lease holds `declared − measured use`, so a build that has not ramped up
-keeps its claim. Use is the memory the lease has taken from what the OS reports
-free: a cgroup's anonymous and shared memory (`memory.stat`), else its process group's
-anonymous memory (`RssAnon`). File cache is left out, because the OS already reports
-it as free. macOS has only RSS, which counts shared pages in every process, so a
-lease there can be credited with memory the host still has. On Linux the queues also
-hold while PSI memory `some avg10` exceeds `--max-memory-pressure` (10%). An idle host always admits the head of each queue.
+`--reserve-mb`. Each running lease holds `declared − measured use`, so a build that has
+not ramped up keeps its claim. Use is the memory the lease has taken from what the OS
+reports free: a cgroup's anonymous and shared memory (`memory.stat`), else its process
+group's anonymous memory (`RssAnon`). File cache is left out, because the OS already
+reports it as free. macOS has only RSS, which counts shared pages in every process, so
+a lease there can be credited with memory the host still has. Free memory is read
+first, and a lease counts the lower of its use before and after that reading, so
+memory it takes or frees in between is never counted as both used and free. On Linux
+the queues also hold while PSI memory `some avg10` exceeds `--max-memory-pressure`
+(10%). An idle host always admits the head of each queue.
 
 Lanes queue CPU independently, but memory is shared in arrival order: once a lane's
 head has its CPU and waits only on memory, later requests in any lane that declare
