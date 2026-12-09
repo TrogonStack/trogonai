@@ -79,6 +79,7 @@ workspace_crate(
         "ask_exit_codes": {"tags": ["manual"]},
         "ask_loaded_files": {"tags": ["manual"]},
         "ask_native_images": {"tags": ["manual"]},
+        "chat_cache_prefix_acp": {"tags": ["manual"]},
         "configured_provider_throttling": {"tags": ["manual"]},
         "configured_session_header": {"tags": ["manual"]},
         "crash_resume_kill9": {"tags": ["manual"]},

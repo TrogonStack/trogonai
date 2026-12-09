@@ -13,6 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "support/cache_prefix.rs"]
+mod cache_prefix;
 #[path = "support/private_modes.rs"]
 mod private_modes;
 
@@ -373,4 +375,42 @@ fn a_responses_provider_without_list_models_asks_nobody_for_its_models() {
     assert!(listed.status.success(), "{}", text(&listed.stderr));
     assert!(text(&listed.stdout).contains(MODEL));
     assert!(server.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn each_resumed_ask_repeats_the_requests_before_it() {
+    let server = Responses::start();
+    let profile = profile(&server, json!({}));
+    let key = [("LOOPBACK_OPENAI_KEY", KEY)];
+    for (index, question) in ["What does flag.txt say?", "Is it still on?", "And now?"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut args = vec!["ask", "--timeout", "8000", "--effort", "high"];
+        if index > 0 {
+            args.extend(["--resume", "last"]);
+        }
+        args.push(question);
+        let output = profile.run(&args, &key);
+        assert!(output.status.success(), "turn {index}: {}", text(&output.stderr));
+    }
+
+    let requests: Vec<Value> = server
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request.head.starts_with("post /v1/responses "))
+        .map(|request| request.body.clone())
+        .collect();
+    assert_eq!(4, requests.len(), "a tool turn, then two resumed turns");
+    for (index, pair) in requests.windows(2).enumerate() {
+        cache_prefix::assert_prefix_kept(
+            &pair[0],
+            &pair[1],
+            "input",
+            &["tools", "model", "reasoning", "include", "instructions"],
+            &format!("request {}", index + 1),
+        );
+    }
 }
