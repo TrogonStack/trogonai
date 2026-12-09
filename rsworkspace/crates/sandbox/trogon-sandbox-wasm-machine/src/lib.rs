@@ -28,5 +28,9 @@ pub use sparse_disk::SparseDisk;
 
 mod boot_observation;
 pub use boot_observation::BootObservation;
+#[cfg(feature = "exception-retirement-observation")]
+mod exception_retirement_observation;
+#[cfg(feature = "exception-retirement-observation")]
+pub use exception_retirement_observation::{ExceptionRetirementObservation, ExceptionRetirementStatus};
 
 mod telemetry;

@@ -4,7 +4,167 @@ use crate::{
     mmu::{DataAccess, DataKind},
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum Sha1Operation {
+    Choose,
+    Parity,
+    Majority,
+}
+
+fn lanes(value: u128) -> [u32; 4] {
+    [
+        value as u32,
+        (value >> 32) as u32,
+        (value >> 64) as u32,
+        (value >> 96) as u32,
+    ]
+}
+
+fn vector(lanes: [u32; 4]) -> u128 {
+    lanes
+        .into_iter()
+        .enumerate()
+        .fold(0_u128, |value, (lane, word)| value | (u128::from(word) << (lane * 32)))
+}
+
+fn choose(x: u32, y: u32, z: u32) -> u32 {
+    ((y ^ z) & x) ^ z
+}
+
+fn majority(x: u32, y: u32, z: u32) -> u32 {
+    (x & y) | ((x | y) & z)
+}
+
+fn sigma0(value: u32) -> u32 {
+    value.rotate_right(2) ^ value.rotate_right(13) ^ value.rotate_right(22)
+}
+
+fn sigma1(value: u32) -> u32 {
+    value.rotate_right(6) ^ value.rotate_right(11) ^ value.rotate_right(25)
+}
+
+fn small_sigma0(value: u32) -> u32 {
+    value.rotate_right(7) ^ value.rotate_right(18) ^ (value >> 3)
+}
+
+fn small_sigma1(value: u32) -> u32 {
+    value.rotate_right(17) ^ value.rotate_right(19) ^ (value >> 10)
+}
+
 impl Machine {
+    pub(crate) fn sha256_hash(&mut self, op: u32, part1: bool) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let d = (op & 31) as usize;
+        let n = ((op >> 5) & 31) as usize;
+        let m = ((op >> 16) & 31) as usize;
+        let mut x = lanes(if part1 {
+            self.cpu.vectors[d]
+        } else {
+            self.cpu.vectors[n]
+        });
+        let mut y = lanes(if part1 {
+            self.cpu.vectors[n]
+        } else {
+            self.cpu.vectors[d]
+        });
+        let w = lanes(self.cpu.vectors[m]);
+        for word in w {
+            let chs = choose(y[0], y[1], y[2]);
+            let maj = majority(x[0], x[1], x[2]);
+            let t = y[3].wrapping_add(sigma1(y[0])).wrapping_add(chs).wrapping_add(word);
+            x[3] = t.wrapping_add(x[3]);
+            y[3] = t.wrapping_add(sigma0(x[0])).wrapping_add(maj);
+            let next_x = [y[3], x[0], x[1], x[2]];
+            let next_y = [x[3], y[0], y[1], y[2]];
+            x = next_x;
+            y = next_y;
+        }
+        self.cpu.vectors[d] = vector(if part1 { x } else { y });
+        Ok(())
+    }
+
+    pub(crate) fn sha256_su0(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let d = (op & 31) as usize;
+        let x = lanes(self.cpu.vectors[d]);
+        let y = lanes(self.cpu.vectors[((op >> 5) & 31) as usize]);
+        let t = [x[1], x[2], x[3], y[0]];
+        self.cpu.vectors[d] = vector(std::array::from_fn(|lane| small_sigma0(t[lane]).wrapping_add(x[lane])));
+        Ok(())
+    }
+
+    pub(crate) fn sha256_su1(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let d = (op & 31) as usize;
+        let x = lanes(self.cpu.vectors[d]);
+        let y = lanes(self.cpu.vectors[((op >> 5) & 31) as usize]);
+        let z = lanes(self.cpu.vectors[((op >> 16) & 31) as usize]);
+        let t0 = [y[1], y[2], y[3], z[0]];
+        let mut result = [0_u32; 4];
+        result[0] = small_sigma1(z[2]).wrapping_add(x[0]).wrapping_add(t0[0]);
+        result[1] = small_sigma1(z[3]).wrapping_add(x[1]).wrapping_add(t0[1]);
+        result[2] = small_sigma1(result[0]).wrapping_add(x[2]).wrapping_add(t0[2]);
+        result[3] = small_sigma1(result[1]).wrapping_add(x[3]).wrapping_add(t0[3]);
+        self.cpu.vectors[d] = vector(result);
+        Ok(())
+    }
+
+    pub(crate) fn sha1_hash(&mut self, op: u32, operation: Sha1Operation) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let d = (op & 31) as usize;
+        let mut x = lanes(self.cpu.vectors[d]);
+        let mut y = self.cpu.vectors[((op >> 5) & 31) as usize] as u32;
+        let w = lanes(self.cpu.vectors[((op >> 16) & 31) as usize]);
+        for word in w {
+            let t = match operation {
+                Sha1Operation::Choose => choose(x[1], x[2], x[3]),
+                Sha1Operation::Parity => x[1] ^ x[2] ^ x[3],
+                Sha1Operation::Majority => majority(x[1], x[2], x[3]),
+            };
+            y = y.wrapping_add(x[0].rotate_left(5)).wrapping_add(t).wrapping_add(word);
+            x[1] = x[1].rotate_left(30);
+            let next_x = [y, x[0], x[1], x[2]];
+            let next_y = x[3];
+            x = next_x;
+            y = next_y;
+        }
+        self.cpu.vectors[d] = vector(x);
+        Ok(())
+    }
+
+    pub(crate) fn sha1h(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let value = self.cpu.vectors[((op >> 5) & 31) as usize] as u32;
+        self.cpu.vectors[(op & 31) as usize] = u128::from(value.rotate_left(30));
+        Ok(())
+    }
+
+    pub(crate) fn sha1_su0(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let d = (op & 31) as usize;
+        let x = lanes(self.cpu.vectors[d]);
+        let y = lanes(self.cpu.vectors[((op >> 5) & 31) as usize]);
+        let z = lanes(self.cpu.vectors[((op >> 16) & 31) as usize]);
+        let t = [x[2], x[3], y[0], y[1]];
+        self.cpu.vectors[d] = vector(std::array::from_fn(|lane| t[lane] ^ x[lane] ^ z[lane]));
+        Ok(())
+    }
+
+    pub(crate) fn sha1_su1(&mut self, op: u32) -> Result<(), Fault> {
+        self.cpu.require_simd()?;
+        let d = (op & 31) as usize;
+        let x = lanes(self.cpu.vectors[d]);
+        let y = lanes(self.cpu.vectors[((op >> 5) & 31) as usize]);
+        let t = [x[0] ^ y[1], x[1] ^ y[2], x[2] ^ y[3], x[3]];
+        self.cpu.vectors[d] = vector([
+            t[0].rotate_left(1),
+            t[1].rotate_left(1),
+            t[2].rotate_left(1),
+            t[3].rotate_left(1) ^ t[0].rotate_left(2),
+        ]);
+        Ok(())
+    }
+
     pub(crate) fn integer_to_float(&mut self, op: u32) -> Result<(), Fault> {
         self.cpu.require_simd()?;
         let input = self.cpu.read(((op >> 5) & 31) as usize, false);

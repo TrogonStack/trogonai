@@ -40,3 +40,6 @@ windows.workspace = true
 
 [dev-dependencies]
 wat = { workspace = true }
+
+[features]
+exception-retirement-observation = []
