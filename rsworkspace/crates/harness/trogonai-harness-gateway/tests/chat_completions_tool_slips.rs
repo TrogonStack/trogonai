@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! A chat-completions tool slip reaches the tool loop instead of failing the turn.
 
 use std::collections::BTreeMap;

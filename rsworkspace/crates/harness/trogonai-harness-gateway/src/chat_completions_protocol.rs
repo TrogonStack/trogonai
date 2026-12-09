@@ -730,11 +730,14 @@ fn write_replay(item: &mut Value, message: &Message) -> Result<(), ChatCompletio
     if !replay_calls_match(&parsed, tool_calls) {
         return Err(ChatCompletionsProtocolError::InvalidProviderState);
     }
+    let Some(object) = item.as_object_mut() else {
+        return Err(ChatCompletionsProtocolError::InvalidProviderPrompt);
+    };
     for (key, value) in parsed {
         if key == ASSOCIATION_FIELD {
             continue;
         }
-        item.as_object_mut().expect("assistant object").insert(key, value);
+        object.insert(key, value);
     }
     Ok(())
 }

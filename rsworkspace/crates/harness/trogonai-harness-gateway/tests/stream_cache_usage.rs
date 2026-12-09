@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Cache accounting must distinguish unreported counts from reported zero.
 
 use serde_json::{Value, json};

@@ -220,12 +220,9 @@ pub fn decode_responses_stream(
             if let Some(event) = state.pending.pop_front() {
                 return Some((event, state));
             }
-            if state.finished {
-                return None;
-            }
+            let body = state.body.as_mut()?;
             let next = {
                 let cancelled = state.cancel.cancelled();
-                let body = state.body.as_mut().expect("unfinished stream owns its body");
                 let read = async {
                     match &mut state.watch {
                         Some(watch) => watch.next_chunk(body).await,

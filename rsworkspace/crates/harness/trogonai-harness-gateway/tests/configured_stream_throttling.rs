@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! A configured Chat Completions route reports a throttle as one the turn can wait out, whether it arrived as the
 //! response head or inside a stream that had already said 200.
 

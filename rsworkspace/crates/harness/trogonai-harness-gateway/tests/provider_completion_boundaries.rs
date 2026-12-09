@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Provider transport completion requires protocol evidence, never just a closed body.
 
 use std::sync::Arc;
