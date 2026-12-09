@@ -47,6 +47,35 @@ impl Approval {
             self.repository_git_programs_incomplete,
         ))
     }
+
+    /// The child's call, known to run `command` in the host's workspace.
+    ///
+    /// A child that runs a command through a host tool cannot tell what it
+    /// runs: it holds no repository to read. The host runs that command in
+    /// its own workspace, and says what its git config would make it run.
+    fn in_workspace(self, command: String, shown: Option<crate::workspace_command::HostGitPrograms>) -> Self {
+        let _ = shown;
+        Self {
+            command: Some(command),
+            ..self
+        }
+    }
+
+    /// The child's call, asked about as the command it runs in the host's
+    /// workspace when it runs one through a host tool and did not say so.
+    async fn about_host_workspace(self, tools: &trogonai_harness_tooling::Registry) -> Self {
+        if self.command.is_some() {
+            return self;
+        }
+        let Some(command) = tools
+            .get(&self.call.name)
+            .and_then(|tool| crate::workspace_command::command_line(tool.as_ref(), &self.call))
+        else {
+            return self;
+        };
+        let shown = crate::workspace_command::host_git_programs(&command).await;
+        self.in_workspace(command, shown)
+    }
 }
 struct Requests {
     pending: RefCell<Option<Approval>>,
@@ -149,6 +178,7 @@ impl Children {
         request: &ToolExecutionRequest<'_>,
         context: &ToolContext,
         interaction: &crate::interaction::Interaction,
+        host_tools: &trogonai_harness_tooling::Registry,
     ) -> Result<ToolExecutionResult, ToolRunError> {
         if context.cancel.is_cancelled() {
             self.binding.cancel();
@@ -165,7 +195,7 @@ impl Children {
         let execution = self.tool.call(arguments, context);
         let approvals = async {
             loop {
-                let approval = self.requests.next().await;
+                let approval = self.requests.next().await.about_host_workspace(host_tools).await;
                 let answer = match approval.question() {
                     Some(question) => interaction.approve_child(question, &context.cancel).await,
                     None => None,

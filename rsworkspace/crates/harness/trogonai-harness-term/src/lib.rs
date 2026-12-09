@@ -143,6 +143,7 @@ mod rendering;
 mod retained_mutation;
 mod turn;
 mod usage;
+mod workspace_command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
