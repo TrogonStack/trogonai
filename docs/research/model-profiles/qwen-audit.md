@@ -146,6 +146,7 @@ rerun noise. Read with that caveat:
   steps 198 and 253 and qwen kept fixing until step 396. So on the stronger model it costs a little and buys
   nothing here; a profile entry that turns it off needs a suite whose runs
   pass 50 steps more often before the saving is worth measuring.
+  The interpreter-build task is such a suite: see the next section.
 - **Offload threshold (#1880).** At 16 KiB the stronger model read 33% more
   input and was cheaper in only 9 of 32 runs, the same direction as qwen's
   16% saving at 6 KiB. On the 9-task bench (3 attempts, 25 runs every arm
@@ -188,6 +189,33 @@ A scan of every sealed transcript found no fetched upstream diff.
 - Every arm read more input sealed (`main` 36.7M to 56.0M), so token totals
   from unsealed runs understate the cost of solving the bugs, most for the
   arms that fetched most.
+
+### Finish review on a longer task (interpreter build)
+
+The real-repo runs rarely pass 50 steps, so the finish review was measured
+again on the interpreter-build task, where the stronger model routinely
+does. `main` at `08bc8bebc` with a rig-only switch that turns the review off,
+6 attempts per arm, graded against the hidden tests every minute,
+2026-12-09. Averages per run:
+
+| Arm | Score | Input tokens | Model calls | Wall |
+|---|---|---:|---:|---:|
+| Finish review on (`main`) | 0.987 ×3, 0.975 ×3 | 17.3M (14.1–24.5M) | 103 | 33.8 min |
+| Finish review off | 0.987 ×6 | 13.4M (10.3–19.4M) | 86 | 28.5 min |
+
+- Off read 23% less input and made 16% fewer calls at the same or better
+  score. Token gaps under 40% are within rerun noise on these suites, so
+  this is a lean, not a result.
+- The review fired in 2 of the 6 `main` runs; in the other 4 the model ran
+  its own checks and answered once. One run then made 35 more calls with 10
+  source edits and gained one test (0.962 to 0.975); the other made 25
+  calls with 13 edits and its score did not move.
+- Those 60 review calls explain about 60% of the call gap between arms.
+
+So on the stronger model the review costs a little and buys about one test
+in twelve runs. A profile entry that turns it off for strong models would
+save roughly a fifth of the input on long tasks; it stays on until a larger
+run moves the gap out of noise.
 
 ## Conclusions
 
