@@ -99,3 +99,16 @@ pub async fn as_handle(
         None,
     )
 }
+
+/// Parse `KEY=VALUE` labels, refusing empty or repeated keys.
+pub fn label_map(labels: &[String]) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut result = std::collections::BTreeMap::new();
+    for label in labels {
+        let (k, v) = label.split_once('=').context("label must be KEY=VALUE")?;
+        ensure!(
+            !k.is_empty() && result.insert(k.to_owned(), v.to_owned()).is_none(),
+            "label key is empty or repeated"
+        );
+    }
+    Ok(result)
+}

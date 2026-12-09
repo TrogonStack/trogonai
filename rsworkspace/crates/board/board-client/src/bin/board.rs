@@ -3,10 +3,10 @@
 mod issues;
 #[path = "board/views.rs"]
 mod views;
-use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail, ensure};
+use board_client::label_map;
 use board_client::trogonai::board::v1::{change_task_request::Action, *};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use connectrpc::Protocol;
@@ -490,17 +490,6 @@ fn new_id(prefix: &str) -> String {
 }
 fn write_id(id: Option<String>, prefix: &str, key: Option<&str>) -> String {
     id.unwrap_or_else(|| if key.is_some() { String::new() } else { new_id(prefix) })
-}
-fn label_map(labels: &[String]) -> Result<BTreeMap<String, String>> {
-    let mut result = BTreeMap::new();
-    for label in labels {
-        let (k, v) = label.split_once('=').context("label must be KEY=VALUE")?;
-        ensure!(
-            !k.is_empty() && result.insert(k.to_owned(), v.to_owned()).is_none(),
-            "label key is empty or repeated"
-        );
-    }
-    Ok(result)
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
