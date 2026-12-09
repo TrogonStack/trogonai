@@ -605,7 +605,7 @@ pub fn load_libtrogonai_startup_state(
         subagent_worktrees: true,
         project_notes: false,
         session_history: false,
-        notes_review: false,
+        notes_review: true,
         prompt_cache_keepalive: false,
         max_tool_result_bytes: OutputLimit::DEFAULT,
         context_limits: Limits::default(),
@@ -951,7 +951,7 @@ pub struct ResolvedPreferences {
     pub project_notes: bool,
     /// Whether the agent searches earlier sessions, off when nobody said.
     pub session_history: bool,
-    /// Whether the notes are checked against earlier sessions, off when nobody said.
+    /// Whether the notes are checked against earlier sessions, on when nobody said.
     pub notes_review: bool,
     /// Whether an idle session keeps its prompt cache warm, off when nobody said.
     pub prompt_cache_keepalive: bool,
@@ -1010,7 +1010,7 @@ pub fn resolve_preferences(
         subagent_worktrees: settings.subagent_worktrees.unwrap_or(true),
         project_notes: settings.project_notes.unwrap_or(false),
         session_history: settings.session_history.unwrap_or(false),
-        notes_review: settings.notes_review.unwrap_or(false),
+        notes_review: settings.notes_review.unwrap_or(true),
         prompt_cache_keepalive: settings.prompt_cache_keepalive.unwrap_or(false),
         max_tool_result_bytes: OutputLimit::resolved(settings.max_tool_result_bytes),
         context_enabled: settings.context.unwrap_or(true),
