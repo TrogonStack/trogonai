@@ -14833,6 +14833,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-wag-issuer"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "jsonwebtoken",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-key-management",
+ "url",
+]
+
+[[package]]
 name = "trogon-webhooks"
 version = "0.1.0"
 dependencies = [

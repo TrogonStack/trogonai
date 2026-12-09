@@ -123,11 +123,46 @@ changing.
 
 When this platform's agents need grants for third-party authorization
 servers, the platform signs them as the [ADR#0053](./0053-external-oidc-federation-surface.md) external issuer, with a key
-that custody holds. Only the broker asks custody to sign. The grant carries
-`typ: oauth-wag+jwt`, a fresh `jti`, `nbf`, a lifetime of at most five
-minutes, and the agent's stable identifier as `sub`. Its `aud` is exactly
-the audience the harness passed, and only if the agent's grant policy allows
-that receiver.
+that custody holds. Only the broker asks custody to sign.
+
+- **One issuer per tenant**, at `https://{host}/issuers/{tenant}`. Every
+  grant also carries a `tenant` claim. The platform never shares one issuer
+  across tenants. A shared issuer, the Claude Tag shape, leaves every
+  receiver to check the subject and pin the tenant.
+- **The grant.**
+  - Header: `alg: ES256`, `typ: oauth-wag+jwt`, and `kid` set to the
+    key's RFC 7638 thumbprint.
+  - Claims: `iss`, `sub` as
+    `wimse://{trust domain}/tenants/{tenant}/agents/{agent}` (never
+    reassigned), `aud` as one string naming the pinned authorization
+    server, `iat`, `nbf = iat − 15 s`, `exp = iat + 60 s`, a 128-bit
+    `jti`, `scope` only when the target names one, `tenant` and
+    `agent_id`.
+  - Lifetime: a grant is minted fresh for every exchange and never
+    cached. Sixty seconds tolerates a slow token endpoint and stays well
+    inside receivers' five-minute caps.
+- **The agent never chooses the audience.** An administrator binds each
+  agent to targets. A target is a resource plus the authorization server
+  pinned for it when it was set up. The agent names a resource. A requested
+  audience that differs from the pinned server is refused. That catches a
+  resource whose metadata now points somewhere else.
+- **Keys rotate through provider versions.**
+  - Custody signs with a named version of one OpenBao transit
+    `ecdsa-p256` key (`marshaling_algorithm=jws`).
+  - The first version signs at once. Every later version is published 24
+    hours before it signs, and the retired version stays published for 24
+    hours after.
+  - The key set holds at most 8 keys, with
+    `Cache-Control: public, max-age=300`.
+  - The issuer checks every signature against the published key before the
+    grant leaves.
+- **Discovery is the minimal OIDC shape** receivers already parse: `issuer`,
+  `jwks_uri`, ES256 as the only signing algorithm, `response_types_supported`
+  and `subject_types_supported`. WAG defines no issuer metadata of its own.
+- **Not built:** no revocation or status list for 60-second grants, no
+  refresh, and no endpoint that signs an arbitrary `aud`. There is no `cnf`
+  or DPoP until the draft settles proof of possession, though the claim set
+  leaves room for `cnf.jkt`.
 
 This is the "separately governed assertion issuer" the JWT-SVID spike
 anticipated: WAG requires `jti` and its own `typ`, and SPIRE cannot add
@@ -135,9 +170,11 @@ either. SPIRE stays the substrate for workload attestation under
 [ADR#0098](./0098-attested-workload-identity.md). The broker checks that
 attestation before it asks custody to sign.
 
-Nothing under this decision is built until a third-party receiver this
-platform's agents must call accepts WAG. Until then, the grant command points
-at whatever issuer the deployment already trusts.
+`trogon-key-management` provides the signing capability, and
+`trogon-wag-issuer` builds grants and documents on it. Serving the documents,
+the broker's signing RPC and a grant command that reaches the broker come
+next. Until those land, the grant command points at whatever issuer the
+deployment already trusts.
 
 ## Alternatives Rejected
 
@@ -183,10 +220,15 @@ provisioning and secret custody that WAG exists to remove.
 
 - Should Trogon IdP itself offer a grant command, so a deployment's agents
   can get grants from the IdP's issuer without the broker?
-- Which algorithm does the external issuer sign with, given [ADR#0053](./0053-external-oidc-federation-surface.md)'s
-  RSA-only constraint for one provider and ES256 everywhere else?
-- How does an agent's grant policy name allowed receivers: by authorization
-  server issuer, by resource, or both?
+- Does any receiver this platform's agents call need RS256? Entra's
+  federation documents only RS256, and [ADR#0053](./0053-external-oidc-federation-surface.md) records that
+  constraint. AWS STS, Google STS, Keycloak and Anthropic's own issuers use
+  or accept ES256, so ES256 is the only algorithm until a receiver needs
+  more.
+- Where do grant targets live, and who pins a target's authorization
+  server? Decision 3 names targets by resource, with the server pinned. The
+  record, its management API, and the discovery fetch that pins the server
+  are not designed yet.
 - Live verification against Claude Managed Agents and Claude Tag needs a
   beta-enabled organization and a public HTTPS resource, for this platform as
   a client as well as for Trogon IdP as a receiver.
