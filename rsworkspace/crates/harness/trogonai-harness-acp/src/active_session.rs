@@ -260,6 +260,11 @@ pub struct ActiveSessionState {
     pub kernel_fresh: Cell<bool>,
     /// Turn usage the libtrogonai kernel checkpoint carries, separate from the ledger.
     pub kernel_turn_usage: Rc<RefCell<ProviderUsage>>,
+    /// The tokens this session has spent across all its turns, held against
+    /// its token ceiling. Seeded at the first prompt this process runs for the
+    /// session, from the reply usage the session already persisted, so a
+    /// reloaded or resumed session goes on from what it spent before.
+    pub tokens_spent: Rc<std::cell::OnceCell<trogonai_harness_agent::session_spend::SessionTokens>>,
     /// How much of the context window the last reported completion used.
     pub context_used: Rc<Cell<ContextUsed>>,
     /// The conversation's images, already fitted to the session's provider.
@@ -612,6 +617,7 @@ impl ActiveSessionState {
             history_turn_committer,
             kernel_fresh: Cell::new(kernel_fresh),
             kernel_turn_usage: Rc::new(RefCell::new(ProviderUsage::default())),
+            tokens_spent: Rc::default(),
             context_used: Rc::new(Cell::new(ContextUsed::NONE)),
             admitted_images: Rc::default(),
             component_image_snapshots: trogonai_harness_host::private_state::memory::MemoryPrivateDir::new(),

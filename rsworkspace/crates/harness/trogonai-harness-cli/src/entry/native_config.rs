@@ -324,6 +324,7 @@ fn stated(settings: &Settings, descriptor: &SettingDescriptor) -> bool {
         "max_agent_steps" => settings.max_agent_steps.is_some(),
         "max_subagent_steps" => settings.max_subagent_steps.is_some(),
         "max_turn_tokens" => settings.max_turn_tokens.is_some(),
+        "max_session_tokens" => settings.max_session_tokens.is_some(),
         "max_running_subagents" => settings.max_running_subagents.is_some(),
         "max_tool_result_bytes" => settings.max_tool_result_bytes.is_some(),
         "slash_menu_categories" => settings.slash_menu_categories.is_some(),
@@ -364,6 +365,15 @@ fn environment_origin(descriptor: &SettingDescriptor, environment: &dyn Environm
                 .is_some() =>
         {
             Some("TROGONAI_AGENT_MAX_TURN_TOKENS")
+        }
+        "max_session_tokens"
+            if environment
+                .var("TROGONAI_AGENT_MAX_SESSION_TOKENS")
+                .as_deref()
+                .and_then(trogonai_harness_config::MaxSessionTokens::parse)
+                .is_some() =>
+        {
+            Some("TROGONAI_AGENT_MAX_SESSION_TOKENS")
         }
         "auto_upgrade" if environment.var("TROGONAI_AGENT_AUTO_UPGRADE").as_deref() == Some("0") => {
             Some("TROGONAI_AGENT_AUTO_UPGRADE")

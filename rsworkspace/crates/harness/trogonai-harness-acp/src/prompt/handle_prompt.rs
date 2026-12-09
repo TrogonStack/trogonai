@@ -164,11 +164,11 @@ impl<Transport> SharedTurn<Transport> {
 impl<Transport> InnerToolUsageSink for SharedTurn<Transport> {
     fn record(&self, _tool_name: &ToolName, usage: &ToolUsage) {
         let turn = self.turn.borrow();
-        turn.handles()
-            .session
-            .kernel_turn_usage
-            .borrow_mut()
-            .observe((*usage).into());
+        let session = &turn.handles().session;
+        session.kernel_turn_usage.borrow_mut().observe((*usage).into());
+        if let Some(tokens) = session.tokens_spent.get() {
+            tokens.add((*usage).into());
+        }
     }
 }
 
@@ -1357,6 +1357,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             .is_some()
             .then_some(&subagent_status_renderer as &dyn trogonai_harness_types::SubagentStatusRenderer);
         *handles.session.kernel_turn_usage.borrow_mut() = ProviderUsage::default();
+        // Seeded before the turn sends anything, so every reply it accepts is counted.
+        let tokens_spent = handles.session.tokens_spent().await;
         handles.session.context_used.set(ContextUsed::NONE);
         handles.session.steering.begin(job.turn_id);
         // Its own context, so a hook call never borrows the turn's.
@@ -1414,6 +1416,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             progress: None,
             semantic: None,
             usage: Some(&shared),
+            session_spent: Some(tokens_spent),
             rejected: Some(&outcomes),
             failed: Some(&outcomes),
             full_detail: Some(&shared),

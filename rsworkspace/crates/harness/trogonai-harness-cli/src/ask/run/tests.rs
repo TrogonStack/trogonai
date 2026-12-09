@@ -355,7 +355,16 @@ fn test_session_stores_over(
     sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle>,
     checkpoint: Option<RecoveryCheckpoint>,
 ) -> InitializeSessionStoresFn<trogonai_harness_host::memory::OfflineTransport> {
-    let checkpoint = Rc::new(checkpoint);
+    test_session_stores_preparing(sessions, move |state| {
+        state.recovery_checkpoint = checkpoint.clone();
+    })
+}
+
+/// The same double, opening a session `prepare` has already written to.
+fn test_session_stores_preparing(
+    sessions: Arc<dyn trogonai_harness_host::PrivateDirHandle>,
+    prepare: impl Fn(&mut trogonai_harness_session::DurableSessionState) + 'static,
+) -> InitializeSessionStoresFn<trogonai_harness_host::memory::OfflineTransport> {
     Rc::new(move |ctx| {
         let mut state = trogonai_harness_session::DurableSessionState::new(
             test_session_id(),
@@ -363,7 +372,7 @@ fn test_session_stores_over(
             trogonai_harness_types::UnixMillis::new(100),
             trogonai_harness_session::DurableSessionPreferences::new(ModelId::new("r-model").expect("a model name")),
         );
-        state.recovery_checkpoint = checkpoint.as_ref().clone();
+        prepare(&mut state);
         let root = trogonai_harness_session::root::SessionsRoot::over(
             trogonai_harness_host::private_state::PrivateStore::new(Arc::clone(&sessions)),
             "/home/ada",
@@ -2483,6 +2492,41 @@ fn an_acknowledged_yolo_run_stays_silent_and_a_terminal_run_colors_unless_told_n
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(YOLO_WARNING)
     );
+}
+
+#[test]
+fn a_resumed_session_counts_its_tokens_from_the_replies_it_persisted() {
+    let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+    let resolver = config_deps.credential_resolver();
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+        crate::ask::test_fixtures::test_process_queued_prompt(),
+    );
+    deps.initialize_session_stores = test_session_stores_preparing(
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        ),
+        |state| {
+            for byte in [41, 42] {
+                state
+                    .reply_usage
+                    .record(trogonai_harness_session::reply_usage::ReplyUsage {
+                        id: trogonai_harness_session::event_log::EventIdentifier::from_bytes([byte; 16]),
+                        usage: trogonai_harness_types::ProviderUsage {
+                            input_tokens: Some(700),
+                            output_tokens: Some(300),
+                            ..Default::default()
+                        },
+                    })
+                    .expect("distinct receipts");
+            }
+        },
+    );
+    let open = Rc::clone(&deps.initialize_session_stores);
+    let mut ctx = AskContext::new(config_deps.config(&resolver), deps, PathBuf::from("/w"));
+
+    futures_executor::block_on(open(&mut ctx)).expect("the session opens");
+
+    assert_eq!(ctx.tokens_spent().spent(), 2000);
 }
 
 /// What the test is about survives the substitution, because it is about the classification rather than the cause: a fresh run reports the failure and keeps going without saving, a requested resume raises it and says nothing.

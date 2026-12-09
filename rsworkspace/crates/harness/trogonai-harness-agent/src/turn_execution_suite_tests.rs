@@ -670,6 +670,7 @@ struct Rig {
     restored_prompts: Mutex<Vec<String>>,
     writer: Option<RefusingWriter>,
     usage: Option<Arc<dyn UsageTally>>,
+    session_spent: Option<crate::session_spend::SessionTokens>,
     steering: std::cell::RefCell<Option<Box<dyn SteeringBoundarySource>>>,
     /// Where the turn's accounting places its calls before the loop
     /// places them further, as a subagent's accounting does.
@@ -701,6 +702,7 @@ impl Rig {
             restored_prompts: Mutex::default(),
             writer: None,
             usage: None,
+            session_spent: None,
             steering: std::cell::RefCell::default(),
             origin: std::cell::Cell::default(),
             surface: Surface,
@@ -789,6 +791,7 @@ impl Rig {
                 progress: Some(&self.tokens),
                 semantic: None,
                 usage: self.usage.as_deref(),
+                session_spent: self.session_spent.as_ref(),
                 rejected: None,
                 failed: None,
                 full_detail: None,
@@ -2164,6 +2167,71 @@ impl UsageTally for ReplyUsageRecorder {
     async fn report_provider_usage(&self, usage: trogonai_harness_types::ProviderUsage) {
         self.0.lock().unwrap().push(usage);
     }
+}
+
+/// Two tool rounds and then an answer, each reported as costing a thousand tokens.
+fn thousand_token_steps() -> Arc<Answering> {
+    let usage = trogonai_harness_types::ProviderUsage {
+        input_tokens: Some(900),
+        output_tokens: Some(100),
+        ..Default::default()
+    };
+    let reading = |id: &str| ProviderCompletion {
+        usage,
+        tool_calls: vec![crate::tool_batch::tests::call(id, "peek_file")],
+        ..answering(Some("Reading."), FinishReason::ToolCalls)
+    };
+    Answering::with(vec![
+        reading("first-call"),
+        reading("second-call"),
+        ProviderCompletion {
+            usage,
+            ..answering(Some("Read it."), FinishReason::Stop)
+        },
+    ])
+}
+
+/// Runs the scripted steps in a session that had already spent `already_spent`
+/// tokens, under a ceiling of `ceiling`.
+fn run_in_session(ceiling: u64, already_spent: u64) -> (Rig, Arc<Answering>) {
+    let mut rig = Rig::new();
+    rig.session_spent = Some(crate::session_spend::SessionTokens::starting_at(already_spent));
+    let mut config = a_config();
+    config.session_tokens = trogonai_harness_config::MaxSessionTokens::from_count(ceiling);
+    let provider = thousand_token_steps();
+    rig.run(&config, &a_named_job(), &Serving(provider.clone()))
+        .expect("a ceiling is an ending, not a failure");
+    (rig, provider)
+}
+
+#[test]
+fn a_session_at_its_token_ceiling_sends_no_further_request_and_says_why() {
+    // 1000 spent is under 1500, so the second request goes out; it is the one
+    // reply the check-before, count-after ceiling may overshoot by.
+    let (rig, provider) = run_in_session(1500, 0);
+    assert_eq!(provider.requests().len(), 2, "the third request is never sent");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said
+            .text()
+            .contains(&crate::constants::session_token_limit_notice(2000, 1500)),
+        "{}",
+        rig.said.text()
+    );
+    assert_eq!(rig.session_spent.as_ref().map(|tokens| tokens.spent()), Some(2000));
+    assert!(rig.traced().contains("outcome_kind=token_limit"), "{}", rig.traced());
+}
+
+#[test]
+fn a_session_already_at_its_ceiling_refuses_the_first_request_of_a_new_prompt() {
+    let (rig, provider) = run_in_session(1000, 1000);
+    assert!(provider.requests().is_empty());
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        rig.said.text().contains("spent 1000 of 1000 tokens"),
+        "{}",
+        rig.said.text()
+    );
 }
 
 #[test]

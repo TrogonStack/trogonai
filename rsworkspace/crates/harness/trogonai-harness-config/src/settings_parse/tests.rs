@@ -357,6 +357,28 @@ fn a_running_children_cap_is_read_where_zero_is_no_cap_and_a_negative_one_is_ref
 }
 
 #[test]
+fn a_session_token_ceiling_is_read_where_zero_is_no_ceiling_and_a_negative_one_is_refused() {
+    let settings = profile()
+        .read(&json!({ "max_session_tokens": 1500 }))
+        .expect("a token ceiling reads");
+    assert_eq!(
+        settings.max_session_tokens,
+        Some(crate::MaxSessionTokens::from_count(1500))
+    );
+    let unbounded = profile().read(&json!({ "max_session_tokens": 0 })).expect("zero reads");
+    assert_eq!(unbounded.max_session_tokens, Some(crate::MaxSessionTokens::Unbounded));
+    assert_eq!(
+        profile()
+            .read(&json!({ "max_agent_steps": 4 }))
+            .expect("a file that says nothing about tokens")
+            .max_session_tokens,
+        None
+    );
+    assert!(profile().read(&json!({ "max_session_tokens": -1 })).is_err());
+    assert!(profile().read(&json!({ "max_session_tokens": "1500" })).is_err());
+}
+
+#[test]
 fn a_child_step_cap_of_zero_is_no_cap_and_a_negative_one_is_refused() {
     let settings = profile()
         .read(&json!({ "max_subagent_steps": 0 }))

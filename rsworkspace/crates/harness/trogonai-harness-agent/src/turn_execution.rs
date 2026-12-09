@@ -460,6 +460,11 @@ pub struct TurnRunSeams<'a, 'acct> {
     pub semantic: Option<&'a dyn SemanticPresentationSink>,
     /// Where the tokens the turn spent are counted, when anything counts them.
     pub usage: Option<&'a dyn UsageTally>,
+    /// What the session has spent across all its turns, when anything keeps
+    /// count. Each reply the turn accepts is added to it, and the session's
+    /// ceiling is checked against it before each step, so a session may
+    /// overshoot its ceiling by at most one reply.
+    pub session_spent: Option<&'a crate::session_spend::SessionTokens>,
     /// What notes a call the turn threw out, when anything notes one.
     pub rejected: Option<&'a dyn RejectedCallRecorder>,
     /// What notes a call that failed its own checks, when anything notes one.
@@ -861,14 +866,17 @@ fn live_checkpoint(
     })
 }
 
-/// Whether step `step` may start: it is within the step limit and the turn's
-/// replies, which used `reply_tokens_spent`, have not used up its token budget.
+/// Whether step `step` may start: it is within the step limit, the turn's
+/// replies (`reply_tokens_spent`) have not used up its token budget, and the
+/// session (`session_spent`) has not reached its token ceiling.
 ///
 /// Every check of whether another step follows asks this, so nothing prepared
 /// for a next step (a resend, a nudge, queued steering) is spent on one that the
 /// loop will not start.
-fn may_start_step(config: &RuntimeConfig, step: usize, reply_tokens_spent: u64) -> bool {
-    config.steps.limit.allows_step(step) && config.turn_tokens.allows_more(reply_tokens_spent)
+fn may_start_step(config: &RuntimeConfig, step: usize, reply_tokens_spent: u64, session_spent: u64) -> bool {
+    config.steps.limit.allows_step(step)
+        && config.turn_tokens.allows_more(reply_tokens_spent)
+        && config.session_tokens.allows_more(session_spent)
 }
 
 /// Takes steps until one of them ends the turn or the turn runs out of them.
@@ -887,7 +895,7 @@ async fn run_step_loop(
     // against; the child's own turn number means nothing in the parent's trace.
     seams.accounting.origin.turn = seams.accounting.origin.turn.or(Some(turn_id));
     let mut step = 0usize;
-    while may_start_step(config, step, state.reply_tokens_spent) {
+    while may_start_step(config, step, state.reply_tokens_spent, session_spent(seams)) {
         state.length_resend.begin_step();
         let step_id = StepId::new(step as u64 + 1);
         // Every call this step makes, the loop's own, a review's or a tool's,
@@ -1204,6 +1212,7 @@ async fn run_step_loop(
             let end = run_attempt_loop(
                 AttemptLoopSeams {
                     usage: seams.usage,
+                    session_spent: seams.session_spent,
                     completed_reply_count: &mut completed_reply_count,
                     step_id,
                     providers: seams.providers,
@@ -1535,7 +1544,7 @@ async fn run_step_loop(
                         trogonai_harness_types::chat::Provenance::ProviderExecuted { .. }
                     )
                 })
-                && may_start_step(config, step + 1, state.reply_tokens_spent);
+                && may_start_step(config, step + 1, state.reply_tokens_spent, session_spent(seams));
             let step_effort = state.length_resend.effort(&config.settings.effort);
             let lowered_effort = may_resend
                 .then(|| crate::request_shape::length_resend_effort(&opening.capabilities, step_effort))
@@ -1908,7 +1917,7 @@ async fn run_step_loop(
                 &said,
                 disposition,
                 opened.opening.last_word,
-                may_start_step(config, step + 1, state.reply_tokens_spent),
+                may_start_step(config, step + 1, state.reply_tokens_spent, session_spent(seams)),
                 suffix.ran_tools(),
             ) {
                 SilentStepEnding::LastWordFellThrough(last_word) => {
@@ -1985,7 +1994,7 @@ async fn run_step_loop(
                     content: &said,
                     provider_replay: final_replay.as_ref(),
                     disposition,
-                    can_continue: may_start_step(config, step + 1, state.reply_tokens_spent),
+                    can_continue: may_start_step(config, step + 1, state.reply_tokens_spent, session_spent(seams)),
                     stands_in_for_silence: true,
                     step: step_id,
                 },
@@ -2064,7 +2073,7 @@ async fn run_step_loop(
                     StepFlow::Over
                 }
                 StepEnding::Finish(mut finished) => {
-                    let may_continue = may_start_step(config, step + 1, state.reply_tokens_spent);
+                    let may_continue = may_start_step(config, step + 1, state.reply_tokens_spent, session_spent(seams));
                     if may_continue && let Some(steering) = seams.steering.as_mut() {
                         steering
                             .prepare_steering_boundary(open.turn_id.get(), SteeringBoundaryKind::Finalizing)
@@ -2187,7 +2196,14 @@ async fn run_step_loop(
     }
 
     let token_notice;
-    let exhausted = if config.turn_tokens.allows_more(state.reply_tokens_spent) {
+    let spent_by_session = session_spent(seams);
+    let exhausted = if !config.turn_tokens.allows_more(state.reply_tokens_spent) {
+        token_notice = crate::constants::token_limit_notice(config.turn_tokens.count());
+        ExhaustedTurn::token_limit(&token_notice)
+    } else if !config.session_tokens.allows_more(spent_by_session) {
+        token_notice = crate::constants::session_token_limit_notice(spent_by_session, config.session_tokens.count());
+        ExhaustedTurn::token_limit(&token_notice)
+    } else {
         trace_step_limit_reached(
             seams.tracer,
             StepLimitTrace {
@@ -2200,9 +2216,6 @@ async fn run_step_loop(
             },
         );
         exhausted_turn(suffix.messages(), &config.steps, step)
-    } else {
-        token_notice = crate::constants::token_limit_notice(config.turn_tokens.count());
-        ExhaustedTurn::token_limit(&token_notice)
     };
     finish_failed_turn_with_notice(
         &mut open.finalization,
@@ -2215,6 +2228,13 @@ async fn run_step_loop(
     )
     .await?;
     Ok(())
+}
+
+/// What the session had spent when this was asked, zero when nothing keeps count.
+fn session_spent(seams: &TurnRunSeams<'_, '_>) -> u64 {
+    seams
+        .session_spent
+        .map_or(0, crate::session_spend::SessionTokens::spent)
 }
 
 #[cfg(test)]

@@ -1301,6 +1301,8 @@ pub struct Connection {
     pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
     /// How many children of one root session may run a turn at once.
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
+    /// How many tokens one session may spend across all its turns.
+    pub session_tokens: trogonai_harness_config::MaxSessionTokens,
     /// Whether a child may ask for a git worktree of its own.
     pub subagent_worktrees: bool,
     /// Whether the agent keeps notes for its later sessions in the project.
@@ -1409,6 +1411,7 @@ impl Connection {
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
             turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
             subagent_worktrees: true,
             project_notes: false,
             session_history: false,
@@ -2288,6 +2291,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         connection.subagent_step_limit = startup.subagent_step_limit;
         connection.turn_tokens = startup.turn_tokens;
         connection.running_subagent_limit = startup.running_subagent_limit;
+        connection.session_tokens = startup.session_tokens;
         connection.subagent_worktrees = startup.subagent_worktrees;
         connection.project_notes = startup.project_notes;
         connection.session_history = startup.session_history;

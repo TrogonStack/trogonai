@@ -244,6 +244,9 @@ pub struct RuntimeConfig {
     pub steps: StepBudget,
     /// How many tokens the turn's accepted replies may use before it stops.
     pub turn_tokens: trogonai_harness_config::MaxTurnTokens,
+    /// How many tokens the whole session may spend, counted in the tally
+    /// [`crate::turn_execution::TurnRunSeams::session_spent`] holds.
+    pub session_tokens: trogonai_harness_config::MaxSessionTokens,
     /// Bounded observation of tool work, independent of the total step budget.
     pub tool_progress: ToolProgressPolicy,
     /// How the turn answers: how hard, how fast, how much it may be shown.
@@ -297,6 +300,7 @@ impl RuntimeConfig {
             advertised_tools_json: String::new(),
             steps: StepBudget::default(),
             turn_tokens: trogonai_harness_config::MaxTurnTokens::Unbounded,
+            session_tokens: trogonai_harness_config::MaxSessionTokens::Unbounded,
             tool_progress: ToolProgressPolicy::default(),
             settings: AgentTurnSettings::default(),
             cancel,

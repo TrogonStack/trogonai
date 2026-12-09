@@ -78,6 +78,22 @@ The setting is a whole number, may be stated in a workspace settings file, and
 `TROGONAI_AGENT_MAX_TURN_TOKENS` overrides it for one process. A child session
 gets the same budget and counts only its own replies against it.
 
+## Session token ceiling
+
+`max_session_tokens` caps the tokens one session may spend across all its
+turns: the input and output tokens of every reply its turns accepted, cached
+input included, plus what tools spent on their own model calls. It works like
+the turn budget: it is checked before each new step, a turn that finds it
+reached ends as failed with exit code 6 and the trace ending `token_limit`, and
+a session can overshoot it by its last reply. The notice says it was the session
+ceiling and gives what the session spent and the ceiling.
+
+The setting is a whole number, may be stated in a workspace settings file, and
+`0` or unset means no ceiling. `TROGONAI_AGENT_MAX_SESSION_TOKENS` overrides it
+for one process. A resumed session starts from the reply usage it already
+saved; tool spend from earlier processes is not saved. Child sessions are not
+counted against their parent's ceiling.
+
 ## Tools offered
 
 Every tool the model is offered is sent with every model call, so `ask` leaves out

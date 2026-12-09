@@ -1,9 +1,10 @@
 //! Completed replies cross the selected session durability boundary before later effects.
 
 use trogonai_harness_agent::runtime_deps::UsagePersistenceError;
+use trogonai_harness_agent::session_spend::SessionTokens;
 use trogonai_harness_session::event_log::Event;
 use trogonai_harness_session::log::FailedTailDisposition;
-use trogonai_harness_session::reply_usage::ReplyUsage;
+use trogonai_harness_session::reply_usage::{ReplyUsage, ReplyUsageState};
 use trogonai_harness_types::UnixMillis;
 
 use crate::active_session::ActiveSessionState;
@@ -22,6 +23,36 @@ impl ActiveSessionState {
             self.persist_reply_usage(host, ReplyUsage { id, usage }).await?;
         }
         Ok(())
+    }
+
+    /// The session's token tally, seeded on first use from the reply usage
+    /// the session already persisted.
+    ///
+    /// A connection serves one prompt of a session at a time, so the seed is
+    /// read once; a second reader racing the first would read the same total.
+    pub(crate) async fn tokens_spent(&self) -> &SessionTokens {
+        if let Some(tokens) = self.tokens_spent.get() {
+            return tokens;
+        }
+        let persisted = self.persisted_reply_usage().await;
+        self.tokens_spent
+            .get_or_init(|| SessionTokens::from_persisted(&persisted))
+    }
+
+    /// Every reply receipt the session persisted, read from whichever store
+    /// the session writes its replies to.
+    async fn persisted_reply_usage(&self) -> ReplyUsageState {
+        if let Some(writable) = self.log.lock().await.as_ref() {
+            return writable.state().reply_usage.clone();
+        }
+        if let Some(wasm) = self.wasm.borrow().as_ref() {
+            return wasm.state.reply_usage.clone();
+        }
+        self.journal
+            .state()
+            .await
+            .map(|state| state.reply_usage().clone())
+            .unwrap_or_default()
     }
 
     pub(crate) async fn persist_reply_usage(
