@@ -2,13 +2,16 @@
 //! ingress. Source translators and executors are registered by the source
 //! modules.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use board_domain::board::{Principal, PrincipalId};
-use board_runtime::gateway_ingress::slack::SlackSourceConfig;
+use board_runtime::gateway_ingress::slack::{SlackExecutor, SlackSourceConfig, SlackTranslator};
 use board_runtime::gateway_ingress::{
-    GatewayFailure, GatewayIdentityResolver, GatewayIngressConfig, GatewayStreamBinding,
+    GatewayFailure, GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayIngressHandle,
+    GatewayStreamBinding,
 };
 use serde::Deserialize;
 use trogon_std::env::ReadEnv;
@@ -18,6 +21,7 @@ use crate::Gateway;
 use constants::{BINDINGS_ENV, SLACK_TEAMS_ENV};
 
 mod constants;
+mod github;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -117,6 +121,51 @@ impl AuthorityGatewayIdentity {
     pub fn new(gateway: Gateway) -> Self {
         Self { gateway }
     }
+}
+
+/// Starts one configured runtime for each registered gateway source.
+pub async fn start_sources(
+    gateway: Arc<Gateway>,
+    config: GatewayIngressConfig,
+    slack: SlackSourceConfig,
+) -> Result<Vec<GatewayIngressHandle>> {
+    let mut sources = BTreeMap::<String, Vec<GatewayStreamBinding>>::new();
+    for binding in config.bindings {
+        sources
+            .entry(binding.integration.source().to_owned())
+            .or_default()
+            .push(binding);
+    }
+
+    let mut handles = Vec::new();
+    for (source, bindings) in sources {
+        let config = GatewayIngressConfig { bindings };
+        match source.as_str() {
+            "github" => handles.push(github::start(gateway.clone(), config).await?),
+            "slack" => {
+                let identity = AuthorityGatewayIdentity::new(gateway.as_ref().clone());
+                handles.push(
+                    GatewayIngress::new(
+                        gateway.store.clone(),
+                        config,
+                        SlackTranslator::new(slack.clone()),
+                        SlackExecutor,
+                        identity,
+                    )
+                    .start()
+                    .await?,
+                );
+            }
+            _ => {
+                tracing::warn!(
+                    source = %source,
+                    bindings = config.bindings.len(),
+                    "gateway ingress source is not registered; skipping"
+                );
+            }
+        }
+    }
+    Ok(handles)
 }
 
 #[async_trait::async_trait]
