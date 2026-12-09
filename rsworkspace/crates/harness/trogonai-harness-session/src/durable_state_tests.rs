@@ -1,6 +1,7 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 
 use trogonai_harness_types::ExecutionMemory;
+use trogonai_harness_types::history::{CompactedSummaryHistoryTurn, ContextHistoryCut};
 
 use super::*;
 
@@ -247,4 +248,136 @@ fn nothing_is_left_out_of_a_read_unless_a_caller_says_so() {
     let limits = DecodeLimits::default();
     assert_eq!(limits.max_history_turns, usize::MAX);
     assert_eq!(limits.max_value_bytes, usize::MAX / 2);
+}
+
+/// A finished turn asked as `text` that took `steps` rounds of tool calls.
+fn turn_with_steps(text: &str, steps: usize) -> HistoryTurn {
+    use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
+    use trogonai_harness_types::{ToolCall, ToolCallId, ToolExecutionStep, ToolName};
+    let mut assistant = trogonai_harness_types::AssistantHistoryTurn::new(UserTurn::new(text), "answered");
+    assistant.execution = ExecutionMemory {
+        tool_steps: (0..steps)
+            .map(|step| {
+                let call = ToolCallId::new(format!("call-{step}")).expect("a call id");
+                let tool = ToolName::new("shell").expect("a tool name");
+                ToolExecutionStep::new(
+                    vec![ToolCall::local(call.clone(), tool.clone(), "{}".to_owned())],
+                    vec![PersistedToolResult::new(call, tool, PersistedToolStatus::Success, "ok")],
+                )
+            })
+            .collect(),
+        ..ExecutionMemory::default()
+    };
+    HistoryTurn::from(assistant)
+}
+
+/// What a turn is asked and how many tool rounds it kept, or the summary text.
+fn shape(turn: &HistoryTurn) -> (String, usize) {
+    match turn {
+        HistoryTurn::CompactedSummary(summary) => (format!("summary:{}", summary.summary), 0),
+        HistoryTurn::Assistant(turn) => (turn.user.text.clone(), turn.execution.tool_steps.len()),
+        HistoryTurn::Interrupted(turn) => (turn.user.text.clone(), turn.execution.tool_steps.len()),
+    }
+}
+
+/// Every history of up to three turns with up to two tool rounds each, with
+/// and without an earlier compaction, compacted at every cut, with and
+/// without a turn still being answered, matches what the cut describes.
+#[test]
+fn compaction_keeps_exactly_what_every_cut_names_and_refuses_the_rest() {
+    let summary = || CompactedSummaryHistoryTurn::new("folded", 1, 1);
+    let mut cases = 0usize;
+    for turn_count in 0..=3usize {
+        for steps_code in 0..3usize.pow(u32::try_from(turn_count).expect("a small count")) {
+            let steps: Vec<usize> = (0..turn_count)
+                .map(|index| steps_code / 3usize.pow(index as u32) % 3)
+                .collect();
+            let fresh: Vec<HistoryTurn> = steps
+                .iter()
+                .enumerate()
+                .map(|(index, steps)| turn_with_steps(&format!("q{index}"), *steps))
+                .collect();
+            for compacted_before in [false, true] {
+                let (turns, start) = if compacted_before {
+                    let mut turns = vec![
+                        turn("old"),
+                        HistoryTurn::CompactedSummary(CompactedSummaryHistoryTurn::new("before", 1, 1)),
+                    ];
+                    turns.extend(fresh.iter().cloned());
+                    (turns, 1)
+                } else {
+                    (fresh.clone(), 0)
+                };
+                for with_prefix in [false, true] {
+                    let prefix = with_prefix
+                        .then(|| trogonai_harness_types::AssistantHistoryTurn::new(UserTurn::new("open"), ""));
+                    // The raw turns the model sees: the fresh ones, then the open one.
+                    let mut view: Vec<(String, usize)> = fresh.iter().map(shape).collect();
+                    if with_prefix {
+                        view.push(("open".to_owned(), 0));
+                    }
+                    let cuts = std::iter::once(None).chain((0..=view.len() + 1).flat_map(|turns| {
+                        (0..=3usize).map(move |tool_steps| {
+                            Some(ContextHistoryCut {
+                                turns,
+                                tool_steps,
+                                steering: 0,
+                                external_observations: 0,
+                            })
+                        })
+                    }));
+                    for cut in cuts {
+                        cases += 1;
+                        let mut history = DurableHistory::restored(turns.clone(), start).expect("a valid start");
+                        let result = history.compact(summary(), prefix.clone(), cut);
+                        let valid = cut.is_none_or(|cut| match view.get(cut.turns) {
+                            Some((_, steps)) => cut.tool_steps <= *steps,
+                            None => cut.turns == view.len() && cut.tool_steps == 0,
+                        });
+                        let label = format!(
+                            "{turns:?} start {start} prefix {with_prefix} cut {cut:?}",
+                            turns = turns.iter().map(shape).collect::<Vec<_>>()
+                        );
+                        if !valid {
+                            assert!(result.is_err(), "refused: {label}");
+                            assert_eq!(
+                                DurableHistory::restored(turns.clone(), start),
+                                Some(history),
+                                "left alone: {label}"
+                            );
+                            continue;
+                        }
+                        result.unwrap_or_else(|error| panic!("accepted: {label}: {error}"));
+                        let mut expected: Vec<(String, usize)> = turns.iter().map(shape).collect();
+                        if with_prefix {
+                            expected.push(("open".to_owned(), 0));
+                        }
+                        let summary_at = expected.len();
+                        expected.push(("summary:folded".to_owned(), 0));
+                        if let Some(cut) = cut {
+                            for (index, (text, steps)) in view.iter().enumerate().skip(cut.turns) {
+                                let kept = if index == cut.turns {
+                                    steps - cut.tool_steps
+                                } else {
+                                    *steps
+                                };
+                                expected.push((text.clone(), kept));
+                            }
+                        }
+                        assert_eq!(
+                            expected,
+                            history.turns().iter().map(shape).collect::<Vec<_>>(),
+                            "turns: {label}"
+                        );
+                        assert_eq!(
+                            summary_at,
+                            history.context_start(),
+                            "view starts at the summary: {label}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(3392, cases, "the enumeration covered {cases} cases");
 }
