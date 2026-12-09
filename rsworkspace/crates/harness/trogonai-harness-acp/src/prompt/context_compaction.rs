@@ -247,10 +247,14 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         handles.session.last_turn_request.clear();
         history = current();
     }
-    let retain = history
+    // Giving up a kept turn only adds history, so after the guard above a raw
+    // turn is always left; if one is not, nothing has been compacted yet.
+    let Some(retain) = history
         .iter()
         .rposition(|turn| !matches!(turn, HistoryTurn::CompactedSummary(_)))
-        .expect("raw turns checked");
+    else {
+        return Err(CompactionCommitError::new("there is no older context to compact"));
+    };
     let mut messages = Vec::new();
     trogonai_harness_session::history_messages::append_history_messages(&mut messages, &history[..retain]);
     let settings = handles.session.settings().clone();
@@ -305,7 +309,7 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
     )
     .await
     .map_err(|error| CompactionCommitError::new(error.to_string()))?;
-    let replies = std::mem::take(&mut *provider.usage.lock().expect("compaction usage lock"));
+    let replies = std::mem::take(&mut *lock_usage(&provider.usage));
     handles
         .session
         .persist_provider_usage(&handles.host, replies)
@@ -340,17 +344,25 @@ struct RecordedRequest {
 }
 
 impl LastTurnRequest {
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned lock means another thread already panicked mid-update"
+    )]
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<RecordedRequest>> {
+        self.0.lock().expect("last turn request lock")
+    }
+
     pub(crate) fn record(&self, request: ProviderRequest, sent_at: std::time::Duration) {
-        *self.0.lock().expect("last turn request lock") = Some(RecordedRequest { request, sent_at });
+        *self.lock() = Some(RecordedRequest { request, sent_at });
     }
 
     pub(crate) fn clear(&self) {
-        *self.0.lock().expect("last turn request lock") = None;
+        *self.lock() = None;
     }
 
     /// When the recorded request was sent.
     pub(crate) fn sent_at(&self) -> Option<std::time::Duration> {
-        Some(self.0.lock().expect("last turn request lock").as_ref()?.sent_at)
+        Some(self.lock().as_ref()?.sent_at)
     }
 
     /// The recorded request extended with the reply that ended its turn.
@@ -359,7 +371,7 @@ impl LastTurnRequest {
     /// is taken from `last_turn`, the last history turn's messages, unless the
     /// request already ends with it.
     pub(crate) fn prefix_for(&self, last_turn: &[trogonai_harness_types::chat::Message]) -> Option<ProviderRequest> {
-        let mut request = self.0.lock().expect("last turn request lock").as_ref()?.request.clone();
+        let mut request = self.lock().as_ref()?.request.clone();
         let reply = last_turn
             .last()
             .filter(|message| matches!(message, trogonai_harness_types::chat::Message::Assistant { .. }));
@@ -370,6 +382,17 @@ impl LastTurnRequest {
         }
         Some(request)
     }
+}
+
+/// Takes the costs the compaction's provider calls reported.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+fn lock_usage(
+    usage: &std::sync::Mutex<Vec<trogonai_harness_types::ProviderUsage>>,
+) -> std::sync::MutexGuard<'_, Vec<trogonai_harness_types::ProviderUsage>> {
+    usage.lock().expect("compaction usage lock")
 }
 
 struct CompactionProvider {
@@ -405,7 +428,7 @@ impl trogonai_harness_contracts::provider::StreamProvider for CompactionProvider
         let stream = self.inner.stream(request).await?;
         Ok(Box::pin(stream.map(move |event| {
             if let Ok(trogonai_harness_contracts::provider::StreamEvent::Finished(completion)) = &event {
-                usage.lock().expect("compaction usage lock").push(completion.usage);
+                lock_usage(&usage).push(completion.usage);
             }
             event
         })))

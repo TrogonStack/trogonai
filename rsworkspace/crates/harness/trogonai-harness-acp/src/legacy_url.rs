@@ -121,6 +121,10 @@ impl PendingLegacyUrls {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned lock means another thread already panicked mid-update"
+    )]
     fn lock(&self) -> MutexGuard<'_, Vec<PendingLegacyUrl>> {
         self.entries.lock().expect(LOCK_POISONED)
     }

@@ -259,18 +259,27 @@ impl ManagedName {
     /// outside ASCII letters, digits, `.`, `_` and `-`.
     pub fn new(name: impl Into<String>) -> Result<Self, ChildStoreError> {
         let name = name.into();
-        if name.is_empty() || name.len() > MAX_NAME_BYTES || name == "." || name == ".." {
-            return Err(ChildStoreError::InvalidName(name));
-        }
-        if !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-        {
+        if !is_managed_name(name.as_bytes()) {
             return Err(ChildStoreError::InvalidName(name));
         }
         LeafName::new(name)
             .map(Self)
             .map_err(|refused| ChildStoreError::InvalidName(refused.0))
+    }
+
+    /// A name fixed in the source, checked when the program is compiled.
+    ///
+    /// # Panics
+    ///
+    /// When `name` would be refused by [`Self::new`]; in a `const` this stops
+    /// the build instead.
+    #[must_use]
+    pub const fn from_static(name: &'static str) -> Self {
+        assert!(
+            is_managed_name(name.as_bytes()),
+            "a fixed managed name must be one the runtime gives a managed child"
+        );
+        Self(LeafName::from_static(name))
     }
 
     /// The name as text.
@@ -284,6 +293,23 @@ impl ManagedName {
     pub fn leaf(&self) -> LeafName {
         self.0.clone()
     }
+}
+
+/// Whether `name` is nonempty, at most 255 bytes, not `.` or `..`, and made
+/// only of ASCII letters, digits, `.`, `_` and `-`.
+const fn is_managed_name(name: &[u8]) -> bool {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES || matches!(name, b"." | b"..") {
+        return false;
+    }
+    let mut index = 0;
+    while index < name.len() {
+        let byte = name[index];
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 impl fmt::Display for ManagedName {

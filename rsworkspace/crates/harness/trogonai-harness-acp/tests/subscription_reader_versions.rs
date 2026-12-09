@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Reader requirements survive encoded subscription tails, checkpoints and reopen.
 
 use futures_executor::block_on;

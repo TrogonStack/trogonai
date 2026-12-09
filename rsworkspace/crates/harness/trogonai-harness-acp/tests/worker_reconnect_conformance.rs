@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Public worker-inbox replay without execution or queue consumption.
 
 #[path = "support/reconnect_host.rs"]

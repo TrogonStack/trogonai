@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! Cross-process dispatch faults over native journals and an independent IPC service.
 //!
 //! Tool intent is seeded through the public journal. These tests prove the

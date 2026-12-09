@@ -895,7 +895,7 @@ impl<Transport> AcpContext<Transport> {
 
 /// What a call is called when it could not be announced under its own name.
 pub(crate) fn unannounced_tool_call_id() -> ToolCallId {
-    ToolCallId::new("call_unknown").expect("a literal that is not empty")
+    const { ToolCallId::from_static("call_unknown") }
 }
 
 #[cfg(test)]

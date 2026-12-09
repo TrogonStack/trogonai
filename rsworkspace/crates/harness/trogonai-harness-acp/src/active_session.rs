@@ -646,10 +646,27 @@ impl ActiveSessionState {
         &self,
         in_flight: Option<trogonai_harness_session::durable_state::RecoveryCheckpoint>,
     ) {
+        self.store_kernel_snapshot(in_flight);
+    }
+
+    /// Latest published boundary, or a committed boundary published now.
+    #[must_use]
+    pub fn kernel_snapshot(&self) -> Arc<KernelSnapshot> {
+        if let Some(latest) = self.latest_kernel_snapshot.borrow().as_ref() {
+            return Arc::clone(latest);
+        }
+        self.store_kernel_snapshot(None)
+    }
+
+    /// Builds the next boundary, keeps it as the latest, and hands it back.
+    fn store_kernel_snapshot(
+        &self,
+        in_flight: Option<trogonai_harness_session::durable_state::RecoveryCheckpoint>,
+    ) -> Arc<KernelSnapshot> {
         let revision = self.kernel_snapshot_revision.get().saturating_add(1);
         self.kernel_snapshot_revision.set(revision);
         let runtime = self.runtime.borrow();
-        *self.latest_kernel_snapshot.borrow_mut() = Some(Arc::new(KernelSnapshot {
+        let snapshot = Arc::new(KernelSnapshot {
             lineage: Arc::from(self.session_id.as_str()),
             revision,
             committed: runtime.shared_history(),
@@ -657,20 +674,9 @@ impl ActiveSessionState {
             in_flight,
             steering: self.steering.snapshot(),
             turn_usage: *self.kernel_turn_usage.borrow(),
-        }));
-    }
-
-    /// Latest published boundary, or a committed boundary published now.
-    #[must_use]
-    pub fn kernel_snapshot(&self) -> Arc<KernelSnapshot> {
-        if self.latest_kernel_snapshot.borrow().is_none() {
-            self.publish_kernel_snapshot(None);
-        }
-        self.latest_kernel_snapshot
-            .borrow()
-            .as_ref()
-            .expect("published above")
-            .clone()
+        });
+        *self.latest_kernel_snapshot.borrow_mut() = Some(Arc::clone(&snapshot));
+        snapshot
     }
 
     /// Reads the settings for a moment.

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Actual admitted model/tool work surviving independent callback process loss.
 
 #![cfg(unix)]

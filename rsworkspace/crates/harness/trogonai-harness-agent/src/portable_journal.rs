@@ -103,6 +103,12 @@ impl JournalOperationId {
     }
 }
 
+impl From<&trogonai_harness_contracts::OperationId> for JournalOperationId {
+    fn from(id: &trogonai_harness_contracts::OperationId) -> Self {
+        Self(id.as_str().to_owned())
+    }
+}
+
 impl TryFrom<String> for JournalOperationId {
     type Error = JournalStoreError;
     fn try_from(value: String) -> Result<Self, Self::Error> {

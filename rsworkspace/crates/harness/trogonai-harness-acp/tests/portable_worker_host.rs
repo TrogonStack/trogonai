@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Portable adapter conformance against reopened native stores and real runtimes.
 
 #![cfg(unix)]
