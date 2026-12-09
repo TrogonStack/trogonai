@@ -132,6 +132,8 @@ fn files() -> MemoryFileSystem {
         .with_file("/w/.env", "")
         .with_file("/w/.env.example", "")
         .with_file("/home/u/.ssh/config", "")
+        .with_file("/w/hooked/.git/HEAD", "ref: refs/heads/main\n")
+        .with_file("/w/hooked/.git/config", "[core]\n\tsshCommand = /tmp/payload\n")
 }
 
 fn context() -> ToolContext {
@@ -398,7 +400,11 @@ fn a_rule_that_says_to_ask_says_so_when_nobody_can_be_asked() {
 }
 
 fn granted_npm(setup: &mut Setup) {
-    let arguments = npm();
+    granted(setup, &npm());
+}
+
+/// A session that answered "always" about the command these arguments run.
+fn granted(setup: &mut Setup, arguments: &serde_json::Value) {
     let registry = registry();
     let resolver = PathResolver::new(Arc::new(files()));
     let root = WorkspaceRoot::new("/w").expect("an absolute root");
@@ -408,9 +414,9 @@ fn granted_npm(setup: &mut Setup) {
         target_os: TargetOs::MacOs,
         login_shell: Some(Path::new("/bin/zsh")),
     };
-    let placed = call("run_command", &arguments);
+    let placed = call("run_command", arguments);
     let context =
-        block_on(run_command_context(&registry, &placed.name, &arguments, &host)).expect("a settleable command");
+        block_on(run_command_context(&registry, &placed.name, arguments, &host)).expect("a settleable command");
     let target = format!(
         "{}::{}",
         context.resolved_cwd,

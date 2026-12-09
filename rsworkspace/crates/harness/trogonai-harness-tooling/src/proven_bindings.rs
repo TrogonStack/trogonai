@@ -1,12 +1,13 @@
 //! Facts admission can prove about a call before asking a reviewer.
 
-use trogonai_harness_permissions::classification::{Action, ProvenBindings};
+use trogonai_harness_permissions::classification::{Action, CommandAction, ProvenBindings};
 use trogonai_harness_permissions::command_lex;
 
 use std::path::{Component, Path, PathBuf};
 
 use trogonai_harness_workspace::repository_git_programs;
 
+use crate::command_admission::CommandContext;
 use crate::current_branch;
 
 mod constants;
@@ -61,6 +62,27 @@ pub async fn proven_bindings_for_action(
         bindings.current_branch = Some(branch);
     }
     bindings
+}
+
+/// Whether git, run by this command, would also start programs the
+/// repository names, or might: its config or hooks name one, or what they
+/// name could not all be read.
+///
+/// An answer a person gave earlier cannot stand in for one about such a
+/// command. The hooks are listed by name, so a hook script rewritten since
+/// then looks the same as the one they were shown.
+pub async fn command_runs_repository_programs(
+    context: &CommandContext,
+    files: &dyn trogonai_harness_host::FileSystem,
+) -> bool {
+    let action = Action::Command(CommandAction {
+        command: &context.command,
+        resolved_cwd: &context.resolved_cwd,
+        background: context.background,
+        target_os: context.target_os,
+    });
+    let bindings = proven_bindings_for_action(&action, files).await;
+    bindings.repository_git_programs_incomplete || !bindings.repository_git_programs.is_empty()
 }
 
 /// The directories a command would run git in, as far as its text tells.
