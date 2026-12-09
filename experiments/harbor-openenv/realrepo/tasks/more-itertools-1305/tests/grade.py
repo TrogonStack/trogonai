@@ -2,7 +2,8 @@
 
 Usage: ``grade.py <tests dir> <workspace> <verifier log dir>``.
 
-Overlays the fix's hidden test files on the workspace, runs pytest on them
+Writes the fix's test files into the workspace from ``hidden.patch``,
+replacing any edits the agent made to them, runs pytest on them
 with networking already cut off by the task, and passes only when every
 ``fail_to_pass`` and every ``pass_to_pass`` test passes. Writes the reward
 to ``reward.txt`` and the per-test detail to ``grade.json``.
@@ -12,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -82,9 +82,26 @@ def run_pytest(config: dict, workspace: Path, logs: Path) -> int | str:
             return "timeout"
 
 
+def write_hidden_tests(patch: Path, workspace: Path, logs: Path) -> None:
+    """Apply ``patch`` to its recorded pre-image and write the result out.
+
+    The pre-image comes from the blob ids in the patch, which the base commit
+    put in the workspace's object store, so the agent's edits to those files
+    and to the git history do not change what is graded.
+    """
+    env = dict(os.environ, GIT_INDEX_FILE=str(logs / "hidden.index"))
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], check=True, cwd=workspace, env=env)
+
+    git("apply", f"--build-fake-ancestor={env['GIT_INDEX_FILE']}", str(patch))
+    git("apply", "--cached", str(patch))
+    git("checkout-index", "--all", "--force")
+
+
 def main(tests_dir: Path, workspace: Path, logs: Path) -> None:
     config = json.loads((tests_dir / "config.json").read_text())
-    shutil.copytree(tests_dir / "hidden", workspace, dirs_exist_ok=True)
+    write_hidden_tests(tests_dir / "hidden.patch", workspace, logs)
     rc = run_pytest(config, workspace, logs)
     result = score(config, outcomes(logs / "junit.xml")) | {"pytest_exit": rc}
     (logs / "grade.json").write_text(json.dumps(result, indent=1) + "\n")

@@ -17,10 +17,11 @@ Each `tasks/<project>-<pr>/` directory is a standard Harbor task:
 | --- | --- |
 | `instruction.md` | The issue, as the agent sees it |
 | `environment/Dockerfile` | Debian 13 with Python 3.13, pytest and the test dependencies; `/workspace` is the pre-fix tree as a one-commit repository, so neither the upstream history nor the fix is there |
-| `tests/` | `grade.py`, the hidden test files from the fix (`hidden/`), and `config.json` with the pytest arguments and the recorded test ids |
-| `solution/` | The fix's non-test files as merged, copied in by `solve.sh` for Harbor's `oracle` agent |
+| `tests/` | `grade.py`, the fix's test changes as a patch against the base commit (`hidden.patch`), and `config.json` with the pytest arguments and the recorded test ids |
+| `solution/` | The fix's non-test changes as merged (`fix.patch`), applied by `solve.sh` for Harbor's `oracle` agent |
 
-`grade.py` copies the hidden tests into the workspace, runs pytest on the
+`grade.py` writes the hidden tests into the workspace, replacing any agent
+edits to those files, runs pytest on the
 fix's test files, and writes reward 1 only when every `fail_to_pass` test
 passes and no `pass_to_pass` test breaks. The test ids were recorded by
 running the hidden tests on the base tree with and without the fix.
@@ -60,7 +61,8 @@ varied by up to 35%.
 
 `generate.py` rewrites `tasks/` from the original rig's task directories
 (`meta.json`, `prompt.txt`, `hidden/`, `fix/`) and the shared files in
-`template/`:
+`template/`. It fetches each base commit from GitHub to write `hidden/` and
+`fix/` as patches:
 
 ```sh
 python realrepo/generate.py <rig tasks dir>
@@ -71,7 +73,7 @@ fails when a task's copy of a shared file drifts from the template.
 
 ## Upstream code
 
-`tests/hidden/` and `solution/fix/` are verbatim files from the upstream
+`tests/hidden.patch` and `solution/fix.patch` carry code from the upstream
 projects, under their own licenses: sqlglot (MIT), tomlkit (MIT),
 more-itertools (MIT), networkx (BSD-3-Clause) and click (BSD-3-Clause).
 Each project's license text is in `licenses/`.

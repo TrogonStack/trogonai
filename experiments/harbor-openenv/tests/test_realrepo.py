@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -48,8 +49,10 @@ def test_task_loads_and_is_wired_to_its_upstream_base(task_dir: Path) -> None:
         in (task_dir / "environment" / "Dockerfile").read_text()
     )
     # Some fixes change only a fixture the existing test file reads.
-    assert any(p.is_file() for p in (task_dir / "tests" / "hidden").rglob("*"))
-    assert any((task_dir / "solution" / "fix").rglob("*.py"))
+    hidden = (task_dir / "tests" / "hidden.patch").read_text()
+    assert hidden.startswith("diff --git a/")
+    fix = (task_dir / "solution" / "fix.patch").read_text()
+    assert re.search(r"^diff --git a/\S+\.py ", fix, re.MULTILINE)
 
     for name, text in SHARED.items():
         assert (task_dir / name).read_text() == text, (

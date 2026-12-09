@@ -2,4 +2,4 @@
 set -euo pipefail
 
 # The upstream fix's non-test files, as merged.
-cp -a /solution/fix/. /workspace/
+git -C /workspace apply /solution/fix.patch

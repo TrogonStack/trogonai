@@ -1,0 +1,38 @@
+diff --git a/tests/fixtures/optimizer/qualify_columns.sql b/tests/fixtures/optimizer/qualify_columns.sql
+index 8f94ff64911a7acb48f630a356e859db4bc795c2..f9c7a0d68f7d11fc4fbc7970b252f1c1253010d8 100644
+--- a/tests/fixtures/optimizer/qualify_columns.sql
++++ b/tests/fixtures/optimizer/qualify_columns.sql
+@@ -1363,6 +1363,14 @@ SELECT CAST(c.f AS VARCHAR(MAX)) AS f, e AS e FROM a.b AS c, c.d AS e;
+ WITH cte AS (SELECT 1 AS col) SELECT * FROM cte LEFT JOIN UNNEST((SELECT ARRAY_AGG(DISTINCT x) AS agg FROM UNNEST([1]) AS x WHERE col = 1)) AS unnested;
+ WITH cte AS (SELECT 1 AS col) SELECT cte.col AS col, unnested AS unnested FROM cte AS cte LEFT JOIN UNNEST((SELECT ARRAY_AGG(DISTINCT x) AS agg FROM UNNEST([1]) AS x WHERE cte.col = 1)) AS unnested;
+ 
++# dialect: bigquery
++SELECT a FROM x WHERE a IN UNNEST((SELECT ARRAY_AGG(b) FROM y));
++SELECT x.a AS a FROM x AS x WHERE x.a IN UNNEST((SELECT ARRAY_AGG(y.b) AS _col_0 FROM y AS y));
++
++# dialect: duckdb
++SELECT UNNEST((SELECT ARRAY_AGG(b) FROM y WHERE b = a)) AS v FROM x ORDER BY v;
++SELECT UNNEST((SELECT ARRAY_AGG(y.b) AS _col_0 FROM y AS y WHERE y.b = x.a)) AS v FROM x AS x ORDER BY v;
++
+ # dialect: bigquery
+ SELECT * FROM UNNEST(ARRAY<STRUCT<percentile STRING, value INT64, score FLOAT64>>[("p10", 1, 0.0)]);
+ SELECT percentile AS percentile, value AS value, score AS score FROM UNNEST(ARRAY<STRUCT<percentile STRING, value INT64, score FLOAT64>>[('p10', 1, 0.0)]);
+diff --git a/tests/test_optimizer.py b/tests/test_optimizer.py
+index d3c884f318cfb14f0d782fa06e83fc69ccf68e19..aec346aaef889fd7561fc05acf081c3380b14c38 100644
+--- a/tests/test_optimizer.py
++++ b/tests/test_optimizer.py
+@@ -3583,6 +3583,14 @@ SELECT :with_,WITH :expressions,CTE :this,UNION :this,SELECT :expressions,1,:exp
+         ast = parse_one("SELECT IF(a IN UNNEST(b), 1, 0) AS c FROM t", dialect="bigquery")
+         self.assertEqual(build_scope(ast).columns, [exp.column("a"), exp.column("b")])
+ 
++        ast = parse_one(
++            "SELECT a FROM x WHERE a IN UNNEST((SELECT ARRAY_AGG(b) FROM y))", dialect="bigquery"
++        )
++        self.assertEqual(
++            [[table.name for table in scope.tables] for scope in traverse_scope(ast)],
++            [["y"], ["x"]],
++        )
++
+         many_unions = parse_one(" UNION ALL ".join(["SELECT x FROM t"] * 10000))
+         scopes_using_traverse = list(build_scope(many_unions).traverse())
+         scopes_using_traverse_scope = traverse_scope(many_unions)

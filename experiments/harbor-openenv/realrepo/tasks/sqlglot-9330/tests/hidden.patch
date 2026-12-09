@@ -1,0 +1,45 @@
+diff --git a/tests/dialects/test_snowflake.py b/tests/dialects/test_snowflake.py
+index 7d24c37c2bd71307ccdeb1efd22c78e8fbbd328b..ef54255514a072daf54f1c2761fe9d3681a8a164 100644
+--- a/tests/dialects/test_snowflake.py
++++ b/tests/dialects/test_snowflake.py
+@@ -1546,7 +1546,7 @@ class TestSnowflake(Validator):
+         self.validate_all(
+             "SELECT TIME_FROM_PARTS(12, 34, 56, 987654321)",
+             write={
+-                "duckdb": "SELECT CAST('00:00:00' AS TIME) + INTERVAL ((12 * 3600) + (34 * 60) + 56 + (987654321 / 1000000000.0)) SECOND",
++                "duckdb": "SELECT CAST('00:00:00' AS TIME) + INTERVAL ((12 * 3600) + (34 * 60) + (56 + (987654321 / 1000000000.0))) SECOND",
+                 "snowflake": "SELECT TIME_FROM_PARTS(12, 34, 56, 987654321)",
+             },
+         )
+@@ -5802,7 +5802,7 @@ FROM persons AS p, LATERAL FLATTEN(input => p.c, path => 'contact') AS _flattene
+             "SELECT REGEXP_INSTR(subject, pattern, 5)",
+             write={
+                 "snowflake": "SELECT REGEXP_INSTR(subject, pattern, 5)",
+-                "duckdb": "SELECT CASE WHEN subject IS NULL OR pattern IS NULL OR 5 IS NULL THEN NULL WHEN pattern = '' THEN 0 WHEN LENGTH(REGEXP_EXTRACT_ALL(SUBSTRING(subject, 5), pattern)) < 1 THEN 0 ELSE 1 + COALESCE(LIST_SUM(LIST_TRANSFORM(STRING_SPLIT_REGEX(SUBSTRING(subject, 5), pattern)[1:1], LAMBDA x : LENGTH(x))), 0) + COALESCE(LIST_SUM(LIST_TRANSFORM(REGEXP_EXTRACT_ALL(SUBSTRING(subject, 5), pattern)[1:1 - 1], LAMBDA x : LENGTH(x))), 0) + 5 - 1 END",
++                "duckdb": "SELECT CASE WHEN subject IS NULL OR pattern IS NULL OR 5 IS NULL THEN NULL WHEN pattern = '' THEN 0 WHEN LENGTH(REGEXP_EXTRACT_ALL(SUBSTRING(subject, 5), pattern)) < 1 THEN 0 ELSE 1 + COALESCE(LIST_SUM(LIST_TRANSFORM(STRING_SPLIT_REGEX(SUBSTRING(subject, 5), pattern)[1:1], LAMBDA x : LENGTH(x))), 0) + COALESCE(LIST_SUM(LIST_TRANSFORM(REGEXP_EXTRACT_ALL(SUBSTRING(subject, 5), pattern)[1:1 - 1], LAMBDA x : LENGTH(x))), 0) + (5 - 1) END",
+             },
+         )
+ 
+diff --git a/tests/test_build.py b/tests/test_build.py
+index f390c2b8c46e2046f523bcde53113d6bacd2cdfb..10565e87a8cecb059ca086014bcdf09fb9f8ca09 100644
+--- a/tests/test_build.py
++++ b/tests/test_build.py
+@@ -58,6 +58,7 @@ class TestBuild(unittest.TestCase):
+             (lambda: x.is_(exp.Null()), "x IS NULL"),
+             (lambda: x.eq(1).is_(exp.null()), "(x = 1) IS NULL"),
+             (lambda: x.is_(exp.null()).eq(False), "(x IS NULL) = FALSE"),
++            (lambda: x.eq(1).eq(True), "(x = 1) = TRUE"),
+             (lambda: x.as_("y"), "x AS y"),
+             (lambda: x.isin(1, "2"), "x IN (1, '2')"),
+             (lambda: x.isin(query="select 1"), "x IN (SELECT 1)"),
+@@ -69,6 +70,10 @@ class TestBuild(unittest.TestCase):
+             (lambda: 1 + x * 2 + 3, "1 + (x * 2) + 3"),
+             (lambda: x * 1 * 2 + 3, "(x * 1 * 2) + 3"),
+             (lambda: 1 + (x * 2) / 3, "1 + ((x * 2) / 3)"),
++            (lambda: (x + 1) * (x * 2), "(x + 1) * (x * 2)"),
++            (lambda: (x * 2) * (x + 1), "x * 2 * (x + 1)"),
++            (lambda: x - (x - 1), "x - (x - 1)"),
++            (lambda: 1 / (x / 2), "1 / (x / 2)"),
+             (lambda: x & "y", "x AND 'y'"),
+             (lambda: x | "y", "x OR 'y'"),
+             (lambda: -x, "-x"),

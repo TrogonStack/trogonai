@@ -1,0 +1,18 @@
+diff --git a/networkx/algorithms/components/tests/test_strongly_connected.py b/networkx/algorithms/components/tests/test_strongly_connected.py
+index 2e8f3a1643e050c5344f8ac65c048a6fc1aa137a..9654f2c12ebd149418b27d1f0963436a19647e23 100644
+--- a/networkx/algorithms/components/tests/test_strongly_connected.py
++++ b/networkx/algorithms/components/tests/test_strongly_connected.py
+@@ -65,6 +65,13 @@ class TestStronglyConnected:
+         for G, C in self.gc:
+             assert {frozenset(g) for g in scc(G)} == C
+ 
++    def test_kosaraku_9003(self):
++        # See issue #9003
++        G = nx.DiGraph([(1, 0), (0, 2)])
++        assert [{0}, {1}] == list(
++            nx.kosaraju_strongly_connected_components(G, source=0)
++        )
++
+     def test_number_strongly_connected_components(self):
+         ncc = nx.number_strongly_connected_components
+         for G, C in self.gc:

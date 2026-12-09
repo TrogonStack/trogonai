@@ -10,6 +10,10 @@ Each source task directory holds what the original benchmark rig used:
 - ``hidden/``: the fix's test files at the merge commit.
 - ``fix/``: the fix's non-test files at the merge commit.
 
+Each task stores ``hidden/`` and ``fix/`` as patches against the base commit
+(``tests/hidden.patch`` and ``solution/fix.patch``), so this fetches every
+base commit from GitHub.
+
 Usage: ``python realrepo/generate.py <source dir> [<out dir>]``. The output
 defaults to ``realrepo/tasks`` beside this script and is rewritten in full.
 """
@@ -17,8 +21,11 @@ defaults to ``realrepo/tasks`` beside this script and is rewritten in full.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -52,7 +59,56 @@ def task_id(source: Path) -> str:
     return source.name.removeprefix("rr-")
 
 
-def write_task(source: Path, dst: Path) -> None:
+def git(repo: Path, *args: str, index: Path | None = None) -> str:
+    env = dict(os.environ, GIT_INDEX_FILE=str(index)) if index else None
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    ).stdout
+
+
+def fetch(clones: Path, repo: str, sha: str) -> Path:
+    clone = clones / repo.replace("/", "__")
+    if not clone.is_dir():
+        clone.mkdir(parents=True)
+        git(clone, "init", "-q")
+    git(clone, "fetch", "-q", "--depth", "1", f"https://github.com/{repo}", sha)
+    return clone
+
+
+def diff_against(clone: Path, base: str, files: Path) -> str:
+    """Return the patch that turns ``base`` into ``base`` plus ``files``.
+
+    ``--full-index`` keeps whole blob ids so ``grade.py`` can rebuild the
+    pre-image from the workspace's object store.
+    """
+    index = clone / "patch.index"
+    git(clone, "read-tree", base, index=index)
+    # Staging the files over the base keeps the base's file modes.
+    git(
+        clone,
+        "-c",
+        "core.fileMode=false",
+        f"--work-tree={files}",
+        "add",
+        "--force",
+        "--ignore-removal",
+        ".",
+        index=index,
+    )
+    patch = git(
+        clone, "diff", "--cached", "--full-index", "--binary", base, index=index
+    )
+    index.unlink()
+    if not patch:
+        raise SystemExit(f"{files} matches {base}; nothing to patch")
+    return patch
+
+
+def write_task(source: Path, dst: Path, clones: Path) -> None:
     meta = json.loads((source / "meta.json").read_text())
     values = {
         "TID": dst.name,
@@ -73,8 +129,12 @@ def write_task(source: Path, dst: Path) -> None:
     (dst / "instruction.md").write_text((source / "prompt.txt").read_text())
     config = {key: meta[key] for key in CONFIG_KEYS}
     (dst / "tests" / "config.json").write_text(json.dumps(config, indent=1) + "\n")
-    shutil.copytree(source / "hidden", dst / "tests" / "hidden")
-    shutil.copytree(source / "fix", dst / "solution" / "fix")
+    clone = fetch(clones, meta["repo"], meta["base"])
+    for files, patch in (
+        ("hidden", "tests/hidden.patch"),
+        ("fix", "solution/fix.patch"),
+    ):
+        (dst / patch).write_text(diff_against(clone, meta["base"], source / files))
 
 
 def main(argv: list[str]) -> int:
@@ -85,13 +145,14 @@ def main(argv: list[str]) -> int:
     out = Path(argv[2]) if len(argv) == 3 else HERE / "tasks"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    for source in sources:
-        tid = task_id(source)
-        if tid in EXCLUDED:
-            print(f"skip {tid}: {EXCLUDED[tid]}")
-            continue
-        write_task(source, out / tid)
-        print(f"wrote {tid}")
+    with tempfile.TemporaryDirectory() as clones:
+        for source in sources:
+            tid = task_id(source)
+            if tid in EXCLUDED:
+                print(f"skip {tid}: {EXCLUDED[tid]}")
+                continue
+            write_task(source, out / tid, Path(clones))
+            print(f"wrote {tid}")
     return 0
 
 
