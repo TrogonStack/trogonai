@@ -1,5 +1,3 @@
-pub(super) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
-
 /// Above this, a result is written out of line rather than kept in the transcript.
 ///
 /// File reads get no higher threshold. Keeping a `read_file` result whole up to

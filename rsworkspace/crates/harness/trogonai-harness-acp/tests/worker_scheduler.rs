@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Portable host scheduling through real journal, worker and provider boundaries.
 
 #[path = "../examples/support/worker_capacity_host.rs"]

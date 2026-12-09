@@ -71,10 +71,14 @@ Clients find it on the default socket,
 `/tmp/host-budget-$UID.sock`, whatever their `TMPDIR`; `--socket` or
 `HOSTBUDGET_SOCKET` overrides it. A lock on `<socket>.lock` keeps a second daemon
 from starting on the same socket. With `cgroup` isolation each command runs in its own
-scope outside the unit's cgroup, named after the socket. A daemon that stops without
-cleaning up (a crash, a restart) loses its clients, so nobody gets those commands'
-results; the next daemon on the socket stops them before it listens, and daemons on
-other sockets keep theirs.
+scope outside the unit's cgroup, named after the socket, so a restart (an upgrade, a
+crash) does not stop the builds in flight. Each `run` client waits up to 30 s for the
+next daemon and reclaims its command's scope; the command's launcher writes its exit
+code to `<socket>.exits/`, so the client still gets it. The new daemon starts no other
+work until every leftover scope is reclaimed or `--reclaim-grace-ms` (5 s) passes,
+then stops the commands nobody reclaimed; daemons on other sockets keep theirs. A
+process holding a lease for itself sends `hold` again to the new daemon. Under the
+`supervisor` backend a command ends with its daemon, so its client fails.
 
 ## Agent sessions: the shim
 

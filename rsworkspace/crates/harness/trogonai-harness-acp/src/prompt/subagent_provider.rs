@@ -100,10 +100,21 @@ impl AcpSubagentProvider {
         turn: &Rc<RefCell<AcpContext<T>>>,
         host: &Rc<SubagentHostBundle<T>>,
     ) {
-        *self.turn.borrow_mut() = Some(Rc::new(TurnBinding {
+        self.bind(turn, host);
+    }
+
+    /// Binds the turn and hands back the binding it now holds.
+    fn bind<T: HttpTransport + Clone + 'static>(
+        &self,
+        turn: &Rc<RefCell<AcpContext<T>>>,
+        host: &Rc<SubagentHostBundle<T>>,
+    ) -> Rc<dyn BoundTurn> {
+        let binding: Rc<dyn BoundTurn> = Rc::new(TurnBinding {
             turn: Rc::clone(turn),
             host: Rc::clone(host),
-        }));
+        });
+        *self.turn.borrow_mut() = Some(Rc::clone(&binding));
+        binding
     }
 
     pub(crate) fn enter_turn<T: HttpTransport + Clone + 'static>(
@@ -111,8 +122,7 @@ impl AcpSubagentProvider {
         turn: &Rc<RefCell<AcpContext<T>>>,
         host: &Rc<SubagentHostBundle<T>>,
     ) -> SubagentTurn {
-        self.bind_turn(turn, host);
-        let binding = self.turn.borrow().as_ref().expect("just bound a turn").clone();
+        let binding = self.bind(turn, host);
         SubagentTurn {
             provider: Arc::clone(self),
             binding,

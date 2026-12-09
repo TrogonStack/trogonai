@@ -61,7 +61,7 @@ A gateway read timeout interrupted the first attempt at trial 15. We retained al
 
 ### Follow-up at the first failure
 
-After observing repeated claims without another read, we added a second, exploratory comparison. Both arms can receive guidance on a refreshed read. The treatment also tells the model at the first failed source check to call the invoice tool again for the requested book. A valid read with a malformed report instead elicits one instruction about the required array. The `--direct-retry` checker option is visible in the generated contract. Two repetitions per condition and fault give eight additional Sparks trials; order reverses for the second repetition.
+After observing repeated claims without another read, we added a second, exploratory comparison. Both arms can receive guidance on a refreshed read. The treatment also tells the model at the first failed source check to call the invoice tool again for the requested book. A valid read with a malformed report instead elicits one instruction about the required array. The `--direct-retry` checker option is visible in the generated contract. Two repetitions per condition and fault give eight additional trials on the self-hosted inference box; order reverses for the second repetition.
 
 ```sh
 python3 -B experiments/harness-benchmarks/invoice-pilot/run.py --compare-retry --repeats 2 \

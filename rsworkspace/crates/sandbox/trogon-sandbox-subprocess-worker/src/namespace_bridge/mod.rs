@@ -2,17 +2,17 @@
 //!
 //! A bridge is the worker binary re-executed as `--port-bridge <port>` after
 //! the forked child joined the lease's user and network namespaces, so its
-//! `127.0.0.1` is the lease's loopback. The user namespace comes first: the
-//! worker holds no capability in its own, but as the owner of the namespace
-//! bubblewrap created it holds all of them there, which is what `setns` into
-//! the network namespace needs. `setns` into a user namespace is refused to a
-//! multithreaded process, which is why this is a child process and not a
-//! thread of the worker.
+//! `127.0.0.1` is the lease's loopback. The user namespace comes first, and it
+//! is the one that owns the network namespace: the worker holds no capability
+//! in its own, but as the owner of the namespace bubblewrap created it holds
+//! all of them there, which is what `setns` into the network namespace needs.
+//! `setns` into a user namespace is refused to a multithreaded process, which
+//! is why this is a child process and not a thread of the worker.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -201,6 +201,22 @@ impl Connector for NamespaceConnector {
             _child: child,
         }))
     }
+}
+
+/// The user namespace that owns `net`, which is the one `setns` into `net`
+/// needs capabilities in. It is not always the lease process's own: behind the
+/// filesystem observer the lease runs in a user namespace nested inside the one
+/// bubblewrap made the network namespace in, and joining that inner namespace
+/// leaves the bridge without the capability to join the network.
+fn owning_user_namespace(net: &File) -> io::Result<File> {
+    // SAFETY: NS_GET_USERNS takes no argument and returns a new descriptor
+    // or -1; `net` stays open for the call.
+    let fd = unsafe { libc::ioctl(net.as_raw_fd(), libc::NS_GET_USERNS) };
+    if fd == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the ioctl returned a fresh descriptor that nothing else owns.
+    Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 /// A helper process that is given time to exit once it is dropped, and killed
@@ -392,7 +408,7 @@ impl ProcessDirectory {
             }
             let net = process.namespace("net")?;
             if net.metadata()?.ino() != own_net {
-                let user = process.namespace("user")?;
+                let user = owning_user_namespace(&net)?;
                 let user = (user.metadata()?.ino() != own_user).then(|| OwnedFd::from(user));
                 // Each directory pins its original process. Revalidate the entire
                 // live chain after opening the namespace FDs, before granting access.

@@ -695,6 +695,10 @@ impl trogonai_harness_contracts::provider::StreamProvider for RerunProvider {
         request: trogonai_harness_contracts::provider::ProviderRequest,
     ) -> Result<trogonai_harness_contracts::provider::EventStream, trogonai_harness_contracts::provider::ProviderError>
     {
+        #[expect(
+            clippy::expect_used,
+            reason = "a poisoned lock means another thread already panicked mid-update"
+        )]
         let call = self.call.lock().expect("rerun provider poisoned").take();
         if let Some(call) = call {
             return Ok(Box::pin(futures_util::stream::iter([

@@ -12,7 +12,9 @@ RUN pip3 install -q --no-cache-dir --break-system-packages \
       simplejson==4.3.0 duckdb==2.0.1 pandas==3.1.2
 
 # The workspace is the pre-fix tree as a one-commit repository, so the
-# upstream history (and the fix) is not there to find.
+# upstream history (and the fix) is not there to find. /opt/realrepo/base
+# keeps a copy for grading: the verifier runs in a fresh container from this
+# image, so the copy there is one the agent never touched.
 RUN git init -q /tmp/upstream \
  && git -C /tmp/upstream fetch -q --depth 1 https://github.com/@REPO@ @BASE@ \
  && mkdir /workspace \
@@ -21,6 +23,8 @@ RUN git init -q /tmp/upstream \
  && cd /workspace \
  && git init -q -b main \
  && git add -A \
- && git -c user.name=bench -c user.email=bench@example.invalid commit -q -m base
+ && git -c user.name=bench -c user.email=bench@example.invalid commit -q -m base \
+ && mkdir -p /opt/realrepo \
+ && cp -a /workspace /opt/realrepo/base
 
 WORKDIR /workspace

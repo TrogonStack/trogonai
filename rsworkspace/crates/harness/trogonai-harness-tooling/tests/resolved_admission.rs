@@ -14,8 +14,13 @@ use trogonai_harness_contracts::{
 };
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_host::trace::Tracer;
+use trogonai_harness_permissions::auto_review::AutomaticReviewer;
+use trogonai_harness_permissions::classification::{
+    Decision, Rationale, ReviewOrigin, ReviewRequest, ReviewTurnContext, Risk, Verdict,
+};
 use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_permissions::grant::SessionGrants;
+use trogonai_harness_permissions::review_calls::ReviewCalls;
 use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
 use trogonai_harness_permissions::session_state::{
     ConfirmedDecision, ConfirmedRuleEvent, DisplayIdentity, SessionPermissions, SetRule,
@@ -29,7 +34,7 @@ use trogonai_harness_tooling::{
     AutomaticReview, CallJudgement, CallSubject, CommandHost, HostSandboxDefault, NoDynamicTools, Registry,
     ResolvedAdmission, ResolvedAdmissionError, call_rule_key, run_command_context,
 };
-use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolName};
+use trogonai_harness_types::{Message, ModelId, SessionId, ToolCall, ToolCallId, ToolName};
 use trogonai_harness_workspace::{AccessScope, PathResolver, WorkspaceRoot};
 
 /// A tool that answers only what the ladder asks it.
@@ -108,6 +113,7 @@ fn registry() -> Registry {
         Declared::new("run_command", PermissionTarget::CommandCwd).running_commands(),
         Declared::new("create_folder", PermissionTarget::PathCreateParent).making_a_directory(),
         Declared::new("semantic_search", PermissionTarget::PathExisting),
+        Declared::new("read_file", PermissionTarget::PathExisting),
         Declared::new("web_search", PermissionTarget::ToolName).needing_approval(),
     ] {
         registry
@@ -122,6 +128,10 @@ fn files() -> MemoryFileSystem {
         .with_directory("/w")
         .with_directory("/elsewhere")
         .with_file("/elsewhere/note.txt", "")
+        .with_file("/w/src/lib.rs", "")
+        .with_file("/w/.env", "")
+        .with_file("/w/.env.example", "")
+        .with_file("/home/u/.ssh/config", "")
 }
 
 fn context() -> ToolContext {
@@ -153,6 +163,7 @@ struct Setup {
     state: Option<SessionPermissions>,
     sandbox: HostSandboxDefault,
     mode: PermissionMode,
+    reviewer: Option<Decision>,
 }
 
 impl Default for Setup {
@@ -163,6 +174,7 @@ impl Default for Setup {
             state: None,
             sandbox: HostSandboxDefault::None,
             mode: PermissionMode::Ask,
+            reviewer: None,
         }
     }
 }
@@ -175,6 +187,11 @@ impl Setup {
 
     const fn in_mode(mut self, mode: PermissionMode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    const fn reviewed_as(mut self, decision: Decision) -> Self {
+        self.reviewer = Some(decision);
         self
     }
 }
@@ -203,9 +220,24 @@ fn settled(
         dynamic: &NoDynamicTools,
     };
     let tracer = Tracer::disabled();
+    let reviewer = setup.reviewer.map(Answering);
     let review = AutomaticReview {
-        reviewer: None,
+        reviewer: reviewer.as_ref().map(|reviewer| reviewer as &dyn AutomaticReviewer),
         tracer: &tracer,
+    };
+    let pending = Message::assistant(None, Vec::new());
+    let model = ModelId::new("openai/gpt-5").expect("a static model");
+    let call_id = ToolCallId::new("c1").expect("a static call id");
+    let review_turn = ReviewTurnContext {
+        model: &model,
+        pending_assistant: &pending,
+        target_call_id: &call_id,
+        origin: ReviewOrigin::Root,
+        review_attempt_available: true,
+        trusted_root_context: "",
+        current_turn_untrusted_messages: &[],
+        current_root_request: "Fix the bug.",
+        calls: ReviewCalls::unrecorded(),
     };
     let scope = AccessScope::primary_only(WorkspaceRoot::new("/w").expect("an absolute root"));
     let ladder = ResolvedAdmission {
@@ -218,7 +250,21 @@ fn settled(
         sandbox_default: setup.sandbox,
         mode: setup.mode,
     };
-    block_on(ladder.outcome(&call(tool, arguments), arguments, None))
+    block_on(ladder.outcome(&call(tool, arguments), arguments, Some(review_turn)))
+}
+
+/// A reviewer that always gives the same answer.
+struct Answering(Decision);
+
+#[async_trait]
+impl AutomaticReviewer for Answering {
+    async fn review<'a>(&self, _request: &ReviewRequest<'a>) -> Option<Verdict> {
+        Some(Verdict {
+            risk: Risk::Low,
+            decision: self.0,
+            rationale: Rationale::parse("the person asked for the fix").expect("a rationale"),
+        })
+    }
 }
 
 /// A session holding one answer about the command this test runs.
@@ -489,4 +535,95 @@ fn a_command_in_a_directory_that_is_not_there_tells_the_model_which_directory() 
         panic!("a command with nowhere to run cannot be admitted");
     };
     assert_eq!(tool_failure.as_deref(), Some("Path not found: /tmp/calqtest"));
+}
+
+fn read(path: &str) -> serde_json::Value {
+    serde_json::json!({ "path": path })
+}
+
+fn admitted(outcome: &PermissionOutcome<'_>) -> bool {
+    matches!(outcome, PermissionOutcome::Admitted { .. })
+}
+
+fn asks_a_person(outcome: &PermissionOutcome<'_>) -> bool {
+    matches!(
+        outcome,
+        PermissionOutcome::Refused {
+            denial: DenialReason::PermissionRequired,
+            requirement: Some(PermissionRequirement::ApprovalRequired),
+            ..
+        }
+    )
+}
+
+#[test]
+fn a_read_inside_the_workspace_needs_nobody() {
+    let outcome = settled(&Setup::default(), "read_file", &read("src/lib.rs")).expect("an outcome");
+
+    assert!(admitted(&outcome));
+}
+
+#[test]
+fn a_read_outside_the_workspace_asks_a_person() {
+    let outcome = settled(&Setup::default(), "read_file", &read("/elsewhere/note.txt")).expect("an outcome");
+
+    assert!(asks_a_person(&outcome));
+}
+
+#[test]
+fn a_read_outside_the_workspace_goes_to_the_reviewer_when_the_session_runs_itself() {
+    let allowed = settled(
+        &Setup::default()
+            .in_mode(PermissionMode::Auto)
+            .reviewed_as(Decision::Clear),
+        "read_file",
+        &read("/elsewhere/note.txt"),
+    )
+    .expect("an outcome");
+    let refused = settled(
+        &Setup::default()
+            .in_mode(PermissionMode::Auto)
+            .reviewed_as(Decision::Caution),
+        "read_file",
+        &read("/elsewhere/note.txt"),
+    )
+    .expect("an outcome");
+
+    assert!(admitted(&allowed));
+    assert!(!admitted(&refused));
+}
+
+#[test]
+fn a_read_of_a_credential_file_asks_a_person_even_past_a_willing_reviewer() {
+    let outcome = settled(
+        &Setup::default()
+            .in_mode(PermissionMode::Auto)
+            .reviewed_as(Decision::Clear),
+        "read_file",
+        &read("/home/u/.ssh/config"),
+    )
+    .expect("an outcome");
+
+    assert!(asks_a_person(&outcome));
+}
+
+#[test]
+fn a_secrets_file_in_the_workspace_asks_a_person_but_its_template_does_not() {
+    let secret = settled(&Setup::default(), "read_file", &read(".env")).expect("an outcome");
+    let template = settled(&Setup::default(), "read_file", &read(".env.example")).expect("an outcome");
+
+    assert!(asks_a_person(&secret));
+    assert!(admitted(&template));
+}
+
+#[test]
+fn a_rule_a_person_wrote_still_admits_a_credential_read() {
+    let outcome = settled(
+        &Setup::default().ruled("read", "/home/u/.ssh/**", PermissionAction::Allow),
+        "read_file",
+        &read("/home/u/.ssh/config"),
+    )
+    .expect("an outcome");
+
+    assert!(admitted(&outcome));
 }

@@ -345,7 +345,7 @@ where
         });
 
         let synthetic_call = ToolCall::local(
-            ToolCallId::new(CHILD_TOOL_WORLD_CALL_ID).expect("a valid call id"),
+            const { ToolCallId::from_static(CHILD_TOOL_WORLD_CALL_ID) },
             const { ToolName::from_static("bash") },
             "{}".to_owned(),
         );

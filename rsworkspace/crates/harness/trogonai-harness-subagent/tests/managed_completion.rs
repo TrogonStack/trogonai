@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Managed completion and feedback do not hold one lock while waiting for another.
 
 use std::future::Future;

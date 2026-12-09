@@ -186,9 +186,9 @@ struct InstallRefusedError(String);
 /// the model as structure the runtime put there.
 fn installed_output(installed: &[String]) -> String {
     let mut out = String::new();
-    writeln!(out, "Installed {} skill(s) into trogonai.", installed.len()).expect("writing into a String cannot fail");
+    let _ = writeln!(out, "Installed {} skill(s) into trogonai.", installed.len());
     for name in installed {
-        writeln!(out, "- {}", ModelScalar::encode(name)).expect("writing into a String cannot fail");
+        let _ = writeln!(out, "- {}", ModelScalar::encode(name));
     }
     out
 }

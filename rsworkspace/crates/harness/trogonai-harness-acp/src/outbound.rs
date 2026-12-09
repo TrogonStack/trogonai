@@ -102,6 +102,10 @@ impl OutboundRequests {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned lock means another thread already panicked mid-update"
+    )]
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().expect(LOCK_POISONED)
     }

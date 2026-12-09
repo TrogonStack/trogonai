@@ -26,7 +26,7 @@ use crate::fs::{CandidateNotes, Fields, Refusal, access_denied_body, locate, sho
 mod constants;
 use constants::{
     BASENAME_SCORE, MAX_KEYWORDS, MIN_KEYWORD_BYTES, PATH_DESCRIPTION, QUERY_DESCRIPTION, SCANNED_FILE_CAP,
-    SEMANTIC_SEARCH_DESCRIPTION, STOP_WORDS, WALK_ENTRY_CAP, WRITE_CANNOT_FAIL,
+    SEMANTIC_SEARCH_DESCRIPTION, STOP_WORDS, WALK_ENTRY_CAP,
 };
 
 /// Arguments to [`SemanticSearchTool`].
@@ -132,12 +132,11 @@ impl OversizedFiles {
 
     fn append_notice(&self, out: &mut String) {
         if self.0 > 0 {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "... results may be incomplete; {} file(s) exceeded the {SCANNED_FILE_CAP}-byte search limit",
                 self.0
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
     }
 }
@@ -322,25 +321,24 @@ impl Found {
         .write(&mut out);
         if self.read_failures > 0 {
             // Coverage must survive the downstream clamp even when hits fill it.
-            writeln!(
+            let _ = writeln!(
                 out,
                 "... results may be incomplete; {} file(s) could not be read",
                 self.read_failures
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
         self.oversized_files.append_notice(&mut out);
 
         if shown == 0 {
-            writeln!(out, "[search] no results for: {query}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[search] no results for: {query}");
         } else {
-            writeln!(out, "[search] {shown} results for: {query}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "[search] {shown} results for: {query}");
             for entry in &self.results[..shown] {
                 let clipped = prefix_by_bytes(&entry.sample, ReadLimits::DEFAULT.max_line_length);
-                writeln!(out, "{}:{}: {clipped}", entry.path, entry.line_number).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "{}:{}: {clipped}", entry.path, entry.line_number);
             }
             if self.results.len() > shown {
-                writeln!(out, "... and {} more", self.results.len() - shown).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "... and {} more", self.results.len() - shown);
             }
         }
 
@@ -494,7 +492,7 @@ fn check_cancelled(cancel: &CancelToken) -> Result<(), ToolError> {
 
 fn root_failure(refusal: Refusal, requested: &str) -> ToolError {
     match refusal {
-        Refusal::AccessDenied(error) => access_denied_body("semantic_search", requested, error),
+        Refusal::AccessDenied(error) => access_denied_body(const { shipped_name("semantic_search") }, requested, error),
         Refusal::Failed(error) => ToolError::Failed(format!("semantic_search failed: {error}")),
     }
 }

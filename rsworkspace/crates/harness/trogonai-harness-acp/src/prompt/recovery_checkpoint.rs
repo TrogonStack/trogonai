@@ -5,15 +5,15 @@ use async_trait::async_trait;
 use thiserror::Error;
 use trogonai_harness_agent::runtime_deps::{CheckpointNotKept, RecoveryCheckpointStore, SessionWriterCheck};
 use trogonai_harness_session::NativeWritableSession;
-use trogonai_harness_session::durable_state::RecoveryCheckpoint;
+use trogonai_harness_session::durable_state::{RecoveryCheckpoint, RecoveryCheckpointDisposition};
 use trogonai_harness_session::event_log::{Event, EventLogError, RecoveryCheckpointSet};
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
 use trogonai_harness_session::log::{FailedTailDisposition, Options};
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::writable::commit::CommitError;
-use trogonai_harness_session::{DurableHistory, DurableSessionState, ReplacementReason};
-use trogonai_harness_types::UnixMillis;
+use trogonai_harness_session::{DurableHistory, DurableSessionState, ReplacementReason, reanswer_call};
 use trogonai_harness_types::execution::{ExecutionMemory, PersistedSteering};
+use trogonai_harness_types::{ToolCallId, UnixMillis};
 
 use crate::active_session::ActiveSessionState;
 use crate::history_turn_committer::HistoryTurnCommitError;
@@ -177,6 +177,37 @@ pub(crate) async fn keep_steer(
     // whether or not this lands.
     let _ = write_checkpoint(session, host, log.as_mut(), kept, rollback).await;
     Err(error.into())
+}
+
+/// Changes what the kept checkpoint tells a resumed session about `call`,
+/// when it tells it `from`.
+///
+/// Nothing is written when no checkpoint is kept, when it can no longer be
+/// resumed, or when it answers `call` some other way.
+pub(crate) async fn reanswer_kept_call(
+    session: &ActiveSessionState,
+    host: &ServerHost,
+    call: &ToolCallId,
+    from: &str,
+    to: &str,
+) -> Result<(), CheckpointWriteError> {
+    let mut log = session.log.lock().await;
+    let Some(mut kept) = kept_checkpoint(session, log.as_ref()) else {
+        return Ok(());
+    };
+    if kept.disposition != RecoveryCheckpointDisposition::Continuable
+        || !reanswer_call(&mut kept.execution, call, from, to)
+    {
+        return Ok(());
+    }
+    write_checkpoint(
+        session,
+        host,
+        log.as_mut(),
+        kept,
+        FailedTailDisposition::RetryExpectedTail,
+    )
+    .await
 }
 
 /// The checkpoint the session keeps now, read under its write lock.

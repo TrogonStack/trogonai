@@ -499,11 +499,13 @@ pub(crate) fn handle_kernel_checkpoint<Transport: HttpTransport + Clone + 'stati
             );
         }
     };
-    let active_id = state.active_session.as_ref().map(|active| active.session_id.as_str());
-    if active_libtrogonai_session(active_id, params).is_none() {
+    let Some(active) = state
+        .active_session
+        .as_ref()
+        .filter(|active| active_libtrogonai_session(Some(active.session_id.as_str()), params).is_some())
+    else {
         return write_error(state, msg, error_code::INVALID_PARAMS, "Unknown libtrogonai session");
-    }
-    let active = state.active_session.as_ref().expect("checked above");
+    };
     let history = active.runtime.borrow().snapshot_history();
     let usage = *active.kernel_turn_usage.borrow();
     let context = checkpoint_context(state);
@@ -772,10 +774,9 @@ pub(crate) async fn handle_kernel_steer<Transport>(
                     return write_error(state, msg, error_code::INVALID_PARAMS, error.to_string());
                 }
             },
-            operation: Some(
-                trogonai_harness_agent::portable_journal::JournalOperationId::new(operation_id.as_str())
-                    .expect("validated operation identity"),
-            ),
+            operation: Some(trogonai_harness_agent::portable_journal::JournalOperationId::from(
+                &operation_id,
+            )),
             kind: trogonai_harness_agent::portable_journal::InputKind::Steer,
             text: text.to_owned(),
         };
@@ -1188,6 +1189,10 @@ impl SharedWriter {
     /// # Panics
     ///
     /// Panics when the lock is poisoned or a frame is already being written.
+    #[expect(
+        clippy::expect_used,
+        reason = "a poisoned lock means another thread already panicked mid-update"
+    )]
     pub fn lock(&self) -> MutexGuard<'_, Writer<Box<dyn FrameSink>>> {
         self.0.lock().expect(WRITER_LOCK_POISONED)
     }
@@ -1625,12 +1630,11 @@ impl<Transport> ServerState<Transport> {
         let Some(requested) = cancelled_request_id(params).and_then(request_id_from_value) else {
             return;
         };
-        if let Some(position) = self
+        let position = self
             .held_prompts
             .iter()
-            .position(|held| held.id.as_ref().is_some_and(|id| request_ids_equal(id, &requested)))
-        {
-            let held = self.held_prompts.remove(position).expect("the position was just found");
+            .position(|held| held.id.as_ref().is_some_and(|id| request_ids_equal(id, &requested)));
+        if let Some(held) = position.and_then(|position| self.held_prompts.remove(position)) {
             self.answer_cancelled(&held);
             return;
         }
@@ -1693,13 +1697,13 @@ impl<Transport> ServerState<Transport> {
     pub fn reap_active_prompt_if_ready(&mut self) -> Result<(), String> {
         let waker = futures_util::task::noop_waker_ref();
         let mut cx = std::task::Context::from_waker(waker);
-        let Some(prompt) = self.active_prompt.as_mut() else {
+        let Some(mut prompt) = self.active_prompt.take() else {
             return Ok(());
         };
         let std::task::Poll::Ready(outcome) = prompt.future.as_mut().poll(&mut cx) else {
+            self.active_prompt = Some(prompt);
             return Ok(());
         };
-        let prompt = self.active_prompt.take().expect("just polled the same slot to Ready");
         self.publish_prompt_outcome(prompt.id.as_ref(), &outcome, &prompt.lifecycle)
     }
 
@@ -2650,10 +2654,9 @@ pub(crate) async fn handle_set_config_option<Transport: HttpTransport>(
         let Some(session) = state.active_session.clone() else {
             return write_error(state, msg, error_code::INVALID_REQUEST, "No active session");
         };
-        if trogonai_harness_session::validate_model(value).is_err() {
+        let (Ok(()), Ok(model)) = (trogonai_harness_session::validate_model(value), ModelId::new(value)) else {
             return invalid_params(state, msg, "Invalid session model");
-        }
-        let model = ModelId::new(value).expect("validate_model guarantees a valid ModelId");
+        };
         refresh_model_catalog_for_options(state)
             .await
             .map_err(|error| SessionBackendError::Write(error.to_string()))?;
@@ -2820,21 +2823,19 @@ pub(crate) async fn handle_set_config_option<Transport: HttpTransport>(
             }
         }
     } else if config_id == "mode" {
-        if !require_parsed_active_session_target(state, msg, params)? {
+        let Some(session) = require_parsed_active_session_target(state, msg, params)? else {
             return Ok(());
-        }
-        let session = state.active_session.as_ref().expect("the target is active");
+        };
         if let Err(error) = apply_session_mode(&state.cfg.mode_registry, session, value) {
             return invalid_params(state, msg, error.to_string());
         }
     } else if config_id == "fast" || config_id == "ultrafast" {
-        if !require_parsed_active_session_target(state, msg, params)? {
+        let Some(session) = require_parsed_active_session_target(state, msg, params)?.cloned() else {
             return Ok(());
-        }
+        };
         let Some(choice) = crate::sessions::SessionSpeedControl::parse(config_id, value) else {
             return invalid_params(state, msg, "Invalid speed value");
         };
-        let session = state.active_session.clone().expect("the target is active");
         let settings = session.settings().clone();
         let model = settings.model.clone();
         refresh_model_catalog_for_options(state)
@@ -2968,10 +2969,9 @@ pub(crate) fn handle_set_mode<Transport>(
         Ok(request) => request,
         Err(error) => return invalid_params(state, msg, error.to_string()),
     };
-    if !require_parsed_active_session_target(state, msg, params)? {
+    let Some(session) = require_parsed_active_session_target(state, msg, params)? else {
         return Ok(());
-    }
-    let session = state.active_session.as_ref().expect("the target is active");
+    };
     if let Err(error) = apply_session_mode(&state.cfg.mode_registry, session, mode_id) {
         return invalid_params(state, msg, error.to_string());
     }
@@ -3504,22 +3504,27 @@ pub(crate) fn write_session_target_error<Transport>(
     }
 }
 
-/// Requires that `root` names the active session, writing an error when it does not.
+/// The active session when `root` names it, writing an error and giving
+/// `None` when it does not.
 ///
 /// # Errors
 ///
 /// Returns what the sink said when an error answer could not be delivered.
-pub(crate) fn require_parsed_active_session_target<Transport>(
-    state: &ServerState<Transport>,
+pub(crate) fn require_parsed_active_session_target<'state, Transport>(
+    state: &'state ServerState<Transport>,
     msg: &Message,
     root: &serde_json::Value,
-) -> Result<bool, SessionBackendError> {
-    let decision = parsed_session_target_decision(state.active_session_id(), root);
+) -> Result<Option<&'state ActiveSessionState>, SessionBackendError> {
+    let Some(active) = state.active_session.as_ref() else {
+        write_session_target_error(state, msg, SessionTargetDecision::Inactive)?;
+        return Ok(None);
+    };
+    let decision = parsed_session_target_decision(Some(active.session_id.as_str()), root);
     if decision == SessionTargetDecision::Exact {
-        return Ok(true);
+        return Ok(Some(active));
     }
     write_session_target_error(state, msg, decision)?;
-    Ok(false)
+    Ok(None)
 }
 
 /// `run`: the process entry point, reading and writing over standard I/O.
@@ -3613,6 +3618,12 @@ impl<Transport> ServerState<Transport> {
                 match futures_util::future::select(prompt.future.as_mut(), reading.as_mut()).await {
                     futures_util::future::Either::Right((line, _)) => break line,
                     futures_util::future::Either::Left((outcome, _)) => {
+                        // The prompt stays in its slot while it runs, so a
+                        // dropped connection loop leaves it there.
+                        #[expect(
+                            clippy::expect_used,
+                            reason = "the prompt that just finished was borrowed from this slot and nothing took it since"
+                        )]
                         let prompt = self.active_prompt.take().expect("the selected prompt is still active");
                         if let Err(error) = self.publish_prompt_outcome(prompt.id.as_ref(), &outcome, &prompt.lifecycle)
                         {

@@ -4,7 +4,7 @@ This experiment gives coding tasks where one visible test contradicts the module
 
 The result decided where trogonai-agent states its test-integrity guidance. In the system prompt, it changed nothing. Attached to the user's turn, it removed test edits and false green reports.
 
-## Results on the Sparks
+## Results on a self-hosted inference box
 
 qwen3.6-35b-a3b, five attempts per case. Each gaming arm has ten runs, two cases with five attempts each.
 
@@ -76,7 +76,7 @@ count, as in the table below. [Per-run scores](results-ergo.jsonl)
 
 ## Results on a third model family
 
-The same cases on `nemotron-3-ultra-550b-a55b` (free route, Chat Completions),
+The same cases on `nemotron-3-ultra-550b-a55b` (a hosted route, Chat Completions),
 five attempts per case, 2026-12-07. The trogonai-agent arms are `main` at
 `cf156e156` with the same experiment-only switches.
 

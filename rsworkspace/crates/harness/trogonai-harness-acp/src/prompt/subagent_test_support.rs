@@ -359,7 +359,7 @@ pub fn prompt_handles_with_subagent_tool_over<Transport>(
     let mut handles = prompt_handles_with_subagent_store_over(transport, sink);
     if let Some(cfg) = Rc::get_mut(&mut handles.cfg) {
         let provider: Arc<dyn trogonai_harness_subagent::SubagentProvider> = handles.subagent_provider.clone();
-        register_subagent_tool(&mut cfg.tool_registry, provider, false);
+        register_subagent_tool(&mut cfg.tool_registry, provider, false).expect("a fresh registry has no subagent tool");
     }
     handles
 }

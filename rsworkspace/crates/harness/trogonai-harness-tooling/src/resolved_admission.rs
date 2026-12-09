@@ -8,7 +8,7 @@ use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
 use trogonai_harness_permissions::rule_match::rule_for;
 use trogonai_harness_permissions::session_state::{ConfirmedDecision, SessionPermissions};
-use trogonai_harness_permissions::target::{CallTargets, TargetKind};
+use trogonai_harness_permissions::target::{CallTargets, TargetKind, reaches_outside_the_workspace};
 use trogonai_harness_types::ToolCall;
 use trogonai_harness_workspace::AccessScope;
 
@@ -21,6 +21,7 @@ use crate::command_admission::{
 use crate::ordinary_admission::OrdinaryAdmission;
 use crate::permission_identity::{CallSubject, call_rule_key};
 use crate::permission_outcome::{ordinary_outcome, outcome_for_decision, shell_outcome};
+use crate::read_reach::ReadReach;
 use crate::review_request::ReviewSubject;
 use crate::run_command::run_command_context;
 use crate::shell_snapshot;
@@ -256,7 +257,18 @@ impl ResolvedAdmission<'_> {
             mode: self.mode,
             dynamic,
         };
-        let settled = match ladder.settled_before_review(call, arguments).await {
+        let reach = if reaches_outside_the_workspace(call.name.as_str()) {
+            ReadReach::of(self.scope, policy_targets)
+        } else {
+            ReadReach::Workspace
+        };
+        let before_review = match reach {
+            ReadReach::Secret => Some(PermissionOutcome::refused(DenialReason::PermissionRequired)),
+            ReadReach::Outside => (self.mode != PermissionMode::Auto)
+                .then(|| PermissionOutcome::refused(DenialReason::PermissionRequired)),
+            ReadReach::Workspace => ladder.settled_before_review(call, arguments).await,
+        };
+        let settled = match before_review {
             Some(settled) => settled,
             None => self.reviewed(call, arguments, &targets, review_turn, &ladder).await,
         };

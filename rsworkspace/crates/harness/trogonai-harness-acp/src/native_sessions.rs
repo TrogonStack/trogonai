@@ -10,7 +10,8 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::execution_replay::{ReplayFrame, plan_execution_replay_with};
-use trogonai_harness_agent::portable_journal::JournalError;
+use crate::session_journal::SessionJournal;
+use trogonai_harness_agent::portable_journal::{JournalError, JournalState};
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::journal::{JournalId, JournalStore};
 use trogonai_harness_host::{ProcessAttach, trace_log};
@@ -391,6 +392,9 @@ struct SessionActivation {
     /// The workspace the client's `cwd` staged, installed only once the
     /// previous session has been released.
     workspace: Option<Binding>,
+    /// The journal this activation's session keeps, already opened (new
+    /// sessions with a configured store) or `None`.
+    journal: Option<SessionJournal>,
 }
 
 impl NotificationSink for SharedWriter {
@@ -485,6 +489,21 @@ impl NativeSessionBackend {
             )
             .await;
 
+        // Opened before anything is activated, so a journal that cannot open
+        // leaves the previous session active and nothing of this one behind.
+        let journal = match self.open_journal(&session_id).await {
+            Ok(journal) => journal,
+            Err(error) => {
+                trace_log!(
+                    host.tracer,
+                    TRACE_SCOPE,
+                    "session journal unavailable session={} err={error}",
+                    session_id.as_str()
+                );
+                store.discard_pristine_native_session(writable, &host.tracer).await;
+                return internal(state, msg, "Failed to open the session journal");
+            }
+        };
         if let Err(error) = state.cancel_and_reap_active_prompt().await {
             return Err(SessionBackendError::Write(error));
         }
@@ -500,15 +519,13 @@ impl NativeSessionBackend {
             client_system_prompt,
             tool_identity_record: crate::prompt::tool_identity_record::Record::new(),
             workspace,
+            journal,
         };
         if let Err(left) = self.activate_session(state, store, &facts, activation).await {
             left.store
                 .discard_pristine_native_session(left.writable, &host.tracer)
                 .await;
             return internal(state, msg, "Failed to save active session");
-        }
-        if !self.attach_journal(state, &session_id).await {
-            return internal(state, msg, "Failed to open the session journal");
         }
 
         refresh_model_catalog_for_options(state)
@@ -744,6 +761,7 @@ impl NativeSessionBackend {
             client_system_prompt,
             tool_identity_record,
             workspace,
+            journal: None,
         };
         if self.activate_session(state, store, &facts, activation).await.is_err() {
             return internal(state, msg, "Failed to save active session");
@@ -931,30 +949,22 @@ impl NativeSessionBackend {
         Ok(SessionStore::new(root, workspace_root, Arc::clone(&self.settings)))
     }
 
-    /// Attaches the configured journal to the session just activated as
-    /// `session_id`. False, with the session released, when it cannot.
-    async fn attach_journal<Transport>(&self, state: &mut ServerState<Transport>, session_id: &SessionId) -> bool {
+    /// Opens the configured journal for the new session `session_id`, or
+    /// `None` when no journal is configured.
+    ///
+    /// A new session's journal has nothing in it yet; one that does belongs
+    /// to something else and is refused.
+    async fn open_journal(&self, session_id: &SessionId) -> Result<Option<SessionJournal>, JournalError> {
         let Some(store) = &self.journal else {
-            return true;
+            return Ok(None);
         };
-        let Some(active) = state.active_session.clone() else {
-            return false;
-        };
-        let attached = match JournalId::new(session_id.as_str()) {
-            Ok(id) => active.attach_journal(Arc::clone(store), id).await.map(drop),
-            Err(_) => Err(JournalError::Invalid),
-        };
-        if let Err(error) = attached {
-            trace_log!(
-                state.host.tracer,
-                TRACE_SCOPE,
-                "session journal unavailable session={} err={error}",
-                session_id.as_str()
-            );
-            let _ = state.release_active_session().await;
-            return false;
+        let id = JournalId::new(session_id.as_str()).map_err(|_| JournalError::Invalid)?;
+        let journal = SessionJournal::default();
+        let opened = journal.open(Arc::clone(store), id).await?;
+        if opened != JournalState::default() {
+            return Err(JournalError::Invalid);
         }
-        true
+        Ok(Some(journal))
     }
 
     /// `activateSession`: lets the previous session go and installs this one.
@@ -1016,6 +1026,9 @@ impl NativeSessionBackend {
             .map(crate::prompt_hooks::PromptHooks::new);
         *active.client_system_prompt.borrow_mut() = activation.client_system_prompt;
         *active.tool_identity_record.borrow_mut() = activation.tool_identity_record;
+        if let Some(journal) = activation.journal {
+            active.journal = journal;
+        }
         active.mcp.install(activation.mcp).await;
         state.active_session = Some(active.clone());
         self.enable_subagent_host(state).await;

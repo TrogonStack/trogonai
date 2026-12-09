@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Registered searches disclose files omitted by the scoring byte limit.
 
 use std::path::PathBuf;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Load-test trogon-gateway's Linear webhook route: glibc (--no-default-features) vs jemalloc (default).
-# Run from the repo root on Linux (omarchy1). Output: ../results/<host>-<time>-gateway.tsv
+# Run from the repo root on Linux. Output: ../results/<host>-<time>-gateway.tsv
 set -euo pipefail
 ROOT=$(pwd); HERE=$ROOT/experiments/tokio-allocator/gateway
 REPEAT=${REPEAT:-3}; SECS=${SECS:-15}; CONNS=${CONNS:-64}; SIZES=${SIZES:-6 100}

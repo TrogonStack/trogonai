@@ -121,6 +121,21 @@ impl NativeToolRoles {
         self.roles.serves(name)
     }
 
+    /// Whether a role runs commands in the admitted workspace.
+    ///
+    /// Read from the world the host admitted each component as, by the imports
+    /// it names, never from what the component says about its own tools.
+    #[must_use]
+    pub fn run_workspace_commands(&self) -> bool {
+        self.roles.described().any(|(_, world)| {
+            matches!(
+                world,
+                trogonai_harness_tool_roles::tool_role::ToolRoleWorld::Process
+                    | trogonai_harness_tool_roles::tool_role::ToolRoleWorld::Pty
+            )
+        })
+    }
+
     pub(crate) fn mutation_workspace(&self, name: &str) -> Result<MutationWorkspace, ToolError> {
         self.roles.mutation_workspace(name).map_err(role_error)
     }

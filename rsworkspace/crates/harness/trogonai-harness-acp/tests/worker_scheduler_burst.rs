@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Finite scheduler pressure through durable intake, actual runtime and provider streams.
 
 #[path = "support/worker_scheduler_burst.rs"]

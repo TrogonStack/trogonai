@@ -14,22 +14,29 @@ use crate::open::OpenFileTool;
 use crate::read_tool_result::ReadToolResultTool;
 use crate::search::SemanticSearchTool;
 use crate::skill::SkillTool;
+use crate::tool_schema::shipped_name;
 
 mod constants;
 pub use constants::READ_ONLY_TOOL_NAMES;
 
+/// [`READ_ONLY_TOOL_NAMES`] as tool names, built when the crate is.
+///
+/// Destructured by length, so a name added to the list fails the build here
+/// until it is added below.
+const READ_ONLY_TOOLS: [ToolName; READ_ONLY_TOOL_NAMES.len()] = {
+    let [read, glob, grep, list] = READ_ONLY_TOOL_NAMES;
+    [
+        shipped_name(read),
+        shipped_name(glob),
+        shipped_name(grep),
+        shipped_name(list),
+    ]
+};
+
 /// [`READ_ONLY_TOOL_NAMES`] as the set the modes ask.
-///
-/// # Panics
-///
-/// Never: the shipped names are names a tool may be called.
 #[must_use]
 pub fn read_only_tools() -> ReadOnlyTools {
-    ReadOnlyTools::only(
-        READ_ONLY_TOOL_NAMES
-            .into_iter()
-            .map(|name| ToolName::new(name).expect("a shipped tool name is a name a tool may have")),
-    )
+    ReadOnlyTools::only(READ_ONLY_TOOLS)
 }
 
 /// Every tool the runtime can run, in the order the product declares them.
@@ -106,6 +113,10 @@ pub fn builtin_registry_sharing(
 ) -> Registry {
     let mut registry = Registry::new();
     for tool in builtin_tools_sharing(managed_skills_dir, skill_authorities, skill_load_log) {
+        #[expect(
+            clippy::expect_used,
+            reason = "the shipped tools have distinct names, which `no_shipped_tool_shadows_another` holds to"
+        )]
         registry
             .register(tool)
             .expect("no two shipped tools answer to the same name");

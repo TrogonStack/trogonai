@@ -104,3 +104,4 @@ future implementation work.
 - [ADR#0103: Model Differences Live in Data Profiles, and Guidance Stays Shared Unless a Measurement Says Otherwise (Draft)](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
 - [ADR#0104: A Recorded Step Replaces a Model Call Only as a Measured Candidate, and Passes Every Gate a Chosen Call Does (Draft)](./0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md)
 - [ADR#0105: A Code-Mode Program Calls the Model Only Through a Child Session, and Keeps Values Only Within Its Own Session (Draft)](./0105-programs-call-the-model-through-child-sessions-and-keep-session-scoped-values.md)
+- [ADR#0106: Trogon IdP Is the Only Workload Authorization Grant Receiver, the Harness Asks a Platform Program for Each Grant, and the Platform Signs Grants Outside SPIRE (Draft)](./0106-workload-authorization-grants-roles.md)

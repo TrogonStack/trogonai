@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use trogonai_harness_auth::CatalogAccess;
 use trogonai_harness_contracts::OperationId;
@@ -195,7 +195,14 @@ struct Receipt {
 struct Receipts(BTreeMap<String, Receipt>);
 
 impl Receipts {
-    fn admit<I: ReceiptInput + ?Sized>(&mut self, id: &str, kind: &str, input: &I) -> Result<(), CommandResult> {
+    /// Records a new command under `id`, handing back `id` as the operation
+    /// it names.
+    fn admit<I: ReceiptInput + ?Sized>(
+        &mut self,
+        id: &str,
+        kind: &str,
+        input: &I,
+    ) -> Result<OperationId, CommandResult> {
         let fingerprint = ContentHash::of(format!("{kind}\0{}", input.encoded()).as_bytes());
         if let Some(receipt) = self.0.get(id) {
             return Err(if receipt.fingerprint == fingerprint {
@@ -204,9 +211,10 @@ impl Receipts {
                 rejected(id, "request id already names different input")
             });
         }
-        if OperationId::new(id).is_err() || id.len() > MAX_REQUEST_ID_BYTES || input.input_bytes() > MAX_PROMPT_BYTES {
-            return Err(rejected(id, "invalid request id or oversized input"));
-        }
+        let operation = match OperationId::new(id) {
+            Ok(operation) if id.len() <= MAX_REQUEST_ID_BYTES && input.input_bytes() <= MAX_PROMPT_BYTES => operation,
+            _ => return Err(rejected(id, "invalid request id or oversized input")),
+        };
         if self.0.len() >= MAX_COMMANDS {
             return Err(rejected(id, "session command retention limit reached"));
         }
@@ -221,7 +229,7 @@ impl Receipts {
                 },
             },
         );
-        Ok(())
+        Ok(operation)
     }
 
     fn finish(&mut self, id: &str, disposition: Disposition, message: Option<String>) -> CommandResult {
@@ -250,6 +258,15 @@ pub type TurnTask = Pin<Box<dyn Future<Output = ()>>>;
 
 type Responses = Arc<Mutex<BTreeMap<String, Result<(), RequestFailure>>>>;
 
+/// Takes the session request answers not yet collected.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+fn lock_responses(responses: &Responses) -> MutexGuard<'_, BTreeMap<String, Result<(), RequestFailure>>> {
+    responses.lock().expect("response sink poisoned")
+}
+
 /// Why a session request failed, and whether it may still have taken effect.
 #[derive(Debug)]
 struct RequestFailure {
@@ -273,6 +290,15 @@ impl From<RequestFailure> for String {
 }
 
 type Permissions = Arc<Mutex<BTreeSet<PermissionRequestId>>>;
+
+/// Takes the permission requests still waiting on the client.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+fn lock_permissions(permissions: &Permissions) -> MutexGuard<'_, BTreeSet<PermissionRequestId>> {
+    permissions.lock().expect("permission lock poisoned")
+}
 
 /// Cancellation capabilities detached from the runtime's mutable state lock.
 #[derive(Clone)]
@@ -306,7 +332,7 @@ impl CancellationHandle {
         self.token.cancel();
         self.outbound.cancel_all();
         self.legacy_urls.clear();
-        self.permissions.lock().expect("permission lock poisoned").clear();
+        lock_permissions(&self.permissions).clear();
     }
 
     /// Permanently closes admission and cancels current work.
@@ -867,12 +893,7 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
     /// Whether an actual client permission response still belongs to this session.
     #[must_use]
     pub fn has_pending_permission(&self) -> bool {
-        !self
-            .cancellation
-            .permissions
-            .lock()
-            .expect("permission lock poisoned")
-            .is_empty()
+        !lock_permissions(&self.cancellation.permissions).is_empty()
     }
 
     /// Opens a session that runs its model the way the embedder asked.
@@ -1199,7 +1220,7 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         self.cancellation.clone()
     }
 
-    fn admit<I: ReceiptInput + ?Sized>(&self, id: &str, kind: &str, input: &I) -> Result<(), CommandResult> {
+    fn admit<I: ReceiptInput + ?Sized>(&self, id: &str, kind: &str, input: &I) -> Result<OperationId, CommandResult> {
         if let Err(error) = self.active.journal.worker_check() {
             return Err(rejected(id, &error.to_string()));
         }
@@ -1375,7 +1396,7 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
                 .lock()
                 .await
                 .publish_prompt_outcome(active.id.as_ref(), &outcome, &active.lifecycle);
-            responses.lock().expect("response sink poisoned").remove(&id);
+            lock_responses(&responses).remove(&id);
             guard.finish(
                 if message.is_some() {
                     Disposition::Rejected
@@ -1468,10 +1489,10 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
                 Some("steering carries no image channel".to_owned()),
             );
         }
-        if let Err(result) = self.admit(request_id, "steer", &steer_fingerprint(text, images)) {
-            return result;
-        }
-        let id = OperationId::new(request_id).expect("validated receipt identity");
+        let id = match self.admit(request_id, "steer", &steer_fingerprint(text, images)) {
+            Ok(id) => id,
+            Err(result) => return result,
+        };
         let accepted = !self.closed.get()
             && matches!(
                 self.active.steering.admit(id.clone(), id, text.to_owned()),
@@ -1493,10 +1514,10 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         if !self.active.journal.is_attached() {
             return self.steer(request_id, text, images);
         }
-        if let Err(result) = self.admit(request_id, "steer", &steer_fingerprint(text, images)) {
-            return result;
-        }
-        let id = OperationId::new(request_id).expect("validated receipt identity");
+        let id = match self.admit(request_id, "steer", &steer_fingerprint(text, images)) {
+            Ok(id) => id,
+            Err(result) => return result,
+        };
         let result = async {
             if self.closed.get() || !images.is_empty() || !self.active.steering.can_admit(&id, &id, text) {
                 return Err(trogonai_harness_agent::portable_journal::JournalError::Invalid);
@@ -1541,13 +1562,7 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
         if let Err(result) = self.admit(request_id, "permission", input.as_str()) {
             return result;
         }
-        let pending = !self.closed.get()
-            && self
-                .cancellation
-                .permissions
-                .lock()
-                .expect("permission sink poisoned")
-                .remove(&permission_id);
+        let pending = !self.closed.get() && lock_permissions(&self.cancellation.permissions).remove(&permission_id);
         let delivered = pending
             && self.cancellation.outbound.deliver(
                 permission_id.get(),

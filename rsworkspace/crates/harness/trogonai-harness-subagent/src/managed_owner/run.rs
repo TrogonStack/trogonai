@@ -22,7 +22,7 @@ use crate::execution::services::ServiceError;
 
 use super::owner::Observation;
 use super::owner::Owner;
-use super::slot::{OwnerSlots, SlotRouteWaiter};
+use super::slot::{OwnerSlots, SlotRouteWaiter, lock_slots};
 
 /// Why loading the run snapshot failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -191,7 +191,7 @@ where
         .queued_message(store.parent_id(), &snapshot.instructions);
     let route_waiter = attach_route_waiter(slots, child_id);
     {
-        let mut guard = slots.lock().expect("nothing panics holding managed-owner slots");
+        let mut guard = lock_slots(slots);
         if let Some(slot) = guard.slots.iter_mut().find(|slot| &slot.child_id == child_id) {
             slot.work_id = Some(work_id.clone());
             if slot.expected_work.is_none() {
@@ -221,7 +221,7 @@ where
         Ok(admission) => admission,
     };
     let child_cancel = {
-        let guard = slots.lock().expect("managed owner slots");
+        let guard = lock_slots(slots);
         guard
             .slots
             .iter()
@@ -236,7 +236,7 @@ where
         cancel: child_cancel.clone(),
     };
     let shutdown_before_run = {
-        let guard = slots.lock().expect("nothing panics holding managed-owner slots");
+        let guard = lock_slots(slots);
         guard
             .slots
             .iter()
@@ -263,7 +263,7 @@ where
         child_cancel.cancel();
     }
     let (shutdown, cancelled) = {
-        let guard = slots.lock().expect("nothing panics holding managed-owner slots");
+        let guard = lock_slots(slots);
         guard
             .slots
             .iter()
@@ -424,7 +424,7 @@ pub(crate) async fn detach_worker<P: crate::approval_registry::ApprovalPersisten
         .invalidate_child(tracer, child_id, Invalidation::Stale, timestamp_ms)
         .await;
     std::future::poll_fn(|context| {
-        let mut guard = slots.lock().expect("nothing panics holding managed-owner slots");
+        let mut guard = lock_slots(slots);
         let Some(slot) = guard.slots.iter_mut().find(|slot| &slot.child_id == child_id) else {
             return std::task::Poll::Ready(());
         };

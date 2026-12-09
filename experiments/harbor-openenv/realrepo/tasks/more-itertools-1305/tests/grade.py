@@ -1,24 +1,45 @@
 """Grade a real-repo bug fix the way the original rig did (SWE-bench style).
 
-Usage: ``grade.py <tests dir> <workspace> <verifier log dir>``.
+Usage: ``grade.py <tests dir> <agent workspace> <base tree> <verifier log dir>``.
 
-Writes the fix's test files into the workspace from ``hidden.patch``,
-replacing any edits the agent made to them, runs pytest on them
-with networking already cut off by the task, and passes only when every
-``fail_to_pass`` and every ``pass_to_pass`` test passes. Writes the reward
-to ``reward.txt`` and the per-test detail to ``grade.json``.
+Runs in a fresh verifier container. The agent's workspace arrives as an
+artifact; the base tree is the image's untouched copy of the pre-fix repo.
+The grader copies into the base tree only the agent's changes to the repo's
+own packages, skipping test directories, ``conftest.py`` and ``.pth`` files,
+so nothing else the agent wrote runs with the tests. It then writes the fix's
+test files from ``hidden.patch``, runs pytest with networking already cut off
+by the task, and passes only when every ``fail_to_pass`` and every
+``pass_to_pass`` test passes. Writes the reward to ``reward.txt`` and the
+per-test detail, including any agent changes it ignored, to ``grade.json``.
 """
 
 from __future__ import annotations
 
+import filecmp
 import json
 import os
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PYTEST_TIMEOUT_SEC = 900
+# Never part of a fix, and able to change what pytest reports.
+SKIPPED_DIRS = {"tests", "test", "testing"}
+SKIPPED_NAMES = {"conftest.py"}
+SKIPPED_SUFFIXES = {".pth"}
+# The workspace artifact's exclude list in task.toml, so absent there by design.
+UNCOPIED = {
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".venv",
+    ".tox",
+    ".mypy_cache",
+    ".ruff_cache",
+    "node_modules",
+}
 
 
 def outcomes(junit_xml: Path) -> dict[str, str]:
@@ -49,11 +70,11 @@ def score(config: dict, tests: dict[str, str]) -> dict:
     }
 
 
-def run_pytest(config: dict, workspace: Path, logs: Path) -> int | str:
+def run_pytest(config: dict, tree: Path, logs: Path) -> int | str:
     env = dict(
         os.environ,
         PYTHONDONTWRITEBYTECODE="1",
-        PYTHONPATH=str(workspace / config["srcdir"]),
+        PYTHONPATH=str(tree / config["srcdir"]),
     )
     command = [
         sys.executable,
@@ -72,7 +93,7 @@ def run_pytest(config: dict, workspace: Path, logs: Path) -> int | str:
             return subprocess.run(
                 command,
                 check=False,
-                cwd=workspace,
+                cwd=tree,
                 env=env,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -82,35 +103,92 @@ def run_pytest(config: dict, workspace: Path, logs: Path) -> int | str:
             return "timeout"
 
 
-def write_hidden_tests(patch: Path, workspace: Path, logs: Path) -> None:
+def files(root: Path) -> set[Path]:
+    """Relative paths of the regular files under ``root``, outside UNCOPIED."""
+    found = set()
+    for directory, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in UNCOPIED]
+        for name in names:
+            path = Path(directory, name)
+            if path.is_file() and not path.is_symlink():
+                found.add(path.relative_to(root))
+    return found
+
+
+def gradable(path: Path, base: Path, srcdir: str) -> bool:
+    """Whether a change to ``path`` belongs to the repo's own packages.
+
+    The path must sit inside a top-level package the base tree already has
+    (under ``srcdir`` when the repo uses one), so an agent cannot add a
+    package, a root module or a config file that pytest would pick up.
+    """
+    prefix = Path(srcdir).parts
+    parts = path.parts
+    if parts[: len(prefix)] != prefix or len(parts) < len(prefix) + 2:
+        return False
+    package = base.joinpath(*parts[: len(prefix) + 1])
+    return (
+        (package / "__init__.py").is_file()
+        and not SKIPPED_DIRS.intersection(parts)
+        and path.name not in SKIPPED_NAMES
+        and path.suffix not in SKIPPED_SUFFIXES
+    )
+
+
+def adopt_changes(agent: Path, base: Path, srcdir: str) -> dict[str, list[str]]:
+    """Copy the agent's gradable changes from ``agent`` into ``base``."""
+    adopted, ignored = [], []
+    agent_files, base_files = files(agent), files(base)
+    for path in sorted(agent_files | base_files):
+        unchanged = (
+            path in agent_files
+            and path in base_files
+            and filecmp.cmp(agent / path, base / path, shallow=False)
+        )
+        if unchanged:
+            continue
+        if not gradable(path, base, srcdir):
+            ignored.append(str(path))
+            continue
+        if path in agent_files:
+            (base / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(agent / path, base / path)
+        else:
+            (base / path).unlink()
+        adopted.append(str(path))
+    return {"adopted": adopted, "ignored": ignored}
+
+
+def write_hidden_tests(patch: Path, tree: Path, logs: Path) -> None:
     """Apply ``patch`` to its recorded pre-image and write the result out.
 
     The pre-image comes from the blob ids in the patch, which the base commit
-    put in the workspace's object store, so the agent's edits to those files
-    and to the git history do not change what is graded.
+    put in the base tree's object store.
     """
     env = dict(os.environ, GIT_INDEX_FILE=str(logs / "hidden.index"))
 
     def git(*args: str) -> None:
-        subprocess.run(["git", *args], check=True, cwd=workspace, env=env)
+        subprocess.run(["git", *args], check=True, cwd=tree, env=env)
 
     git("apply", f"--build-fake-ancestor={env['GIT_INDEX_FILE']}", str(patch))
     git("apply", "--cached", str(patch))
     git("checkout-index", "--all", "--force")
 
 
-def main(tests_dir: Path, workspace: Path, logs: Path) -> None:
+def main(tests_dir: Path, agent: Path, base: Path, logs: Path) -> None:
     config = json.loads((tests_dir / "config.json").read_text())
-    write_hidden_tests(tests_dir / "hidden.patch", workspace, logs)
-    rc = run_pytest(config, workspace, logs)
-    result = score(config, outcomes(logs / "junit.xml")) | {"pytest_exit": rc}
+    changes = adopt_changes(agent, base, config["srcdir"])
+    write_hidden_tests(tests_dir / "hidden.patch", base, logs)
+    rc = run_pytest(config, base, logs)
+    result = score(config, outcomes(logs / "junit.xml")) | {"pytest_exit": rc} | changes
     (logs / "grade.json").write_text(json.dumps(result, indent=1) + "\n")
     (logs / "reward.txt").write_text("1\n" if result["pass"] else "0\n")
     print(
         f"pass={result['pass']} fail_to_pass={result['fail_to_pass']} "
-        f"pass_to_pass_broken={len(result['pass_to_pass_broken'])} pytest_exit={rc}"
+        f"pass_to_pass_broken={len(result['pass_to_pass_broken'])} pytest_exit={rc} "
+        f"adopted={len(changes['adopted'])} ignored={len(changes['ignored'])}"
     )
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
+    main(*map(Path, sys.argv[1:5]))

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Subscription lifecycle through admitted host capabilities and durable journals.
 
 use std::sync::Arc;

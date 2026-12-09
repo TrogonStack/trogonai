@@ -14,7 +14,6 @@ use trogonai_harness_text::ascii::is_whitespace;
 
 mod constants;
 pub use constants::MAX_URL_BYTES;
-use constants::WRITE_CANNOT_FAIL;
 
 /// Why a URL or a redirect was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -628,7 +627,7 @@ fn retrieval_url(scheme: Scheme, host: &str, explicit_port: Option<u16>, path_qu
         out.push_str(host);
     }
     if let Some(port) = explicit_port {
-        write!(&mut out, ":{port}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(&mut out, ":{port}");
     }
     out.push_str(path_query);
     out

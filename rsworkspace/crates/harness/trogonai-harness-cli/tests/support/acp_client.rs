@@ -127,11 +127,16 @@ impl AcpClient {
     }
 
     pub fn allow_once(&mut self, frame: &Value) {
+        self.answer_permission(frame, "allow_once");
+    }
+
+    /// Answers a `session/request_permission` frame with its option of `kind`.
+    pub fn answer_permission(&mut self, frame: &Value, kind: &str) {
         let option = frame["params"]["options"]
             .as_array()
-            .and_then(|options| options.iter().find(|option| option["kind"] == "allow_once"))
+            .and_then(|options| options.iter().find(|option| option["kind"] == kind))
             .and_then(|option| option["optionId"].as_str())
-            .expect("an allow_once option is offered")
+            .unwrap_or_else(|| panic!("a {kind} option is offered"))
             .to_owned();
         self.send(
             &json!({"jsonrpc":"2.0","id":frame["id"],"result":{"outcome":{"outcome":"selected","optionId":option}}}),

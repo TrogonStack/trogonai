@@ -322,6 +322,13 @@ fn a_selected_component_reads_and_lists_external_paths_policy_allows() {
     let (calls, outside) = external_calls(&profile);
     let provider = external_provider(&calls);
     point_at(&profile, &provider);
+    // A read outside the workspace needs someone's say-so, and `ask` has nobody
+    // to ask, so the policy that allows these is written down.
+    let allowed = outside.to_str().unwrap();
+    update_settings(&profile, |settings| {
+        let rules = json!({ allowed: "allow", format!("{allowed}/**"): "allow" });
+        settings["permission"] = json!({ "read_file": rules, "list_files": rules });
+    });
 
     run_ask(&profile, Some(&components));
 

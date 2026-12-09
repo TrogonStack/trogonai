@@ -155,8 +155,9 @@ fn format_model_safe_snapshot_raw(
     output_truncated: bool,
     max_encoded_bytes: usize,
 ) -> Result<Option<String>, SnapshotFormatError> {
-    if is_model_safe(output_delta) {
-        let text = std::str::from_utf8(output_delta).expect("model-safe bytes are utf-8");
+    if is_model_safe(output_delta)
+        && let Ok(text) = std::str::from_utf8(output_delta)
+    {
         return Ok(Some(format_snapshot_raw(
             snapshot,
             accepted_bytes,

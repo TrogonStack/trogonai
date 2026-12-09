@@ -76,11 +76,14 @@ impl SkillArguments {
             return Err(invalid("skill requires an advertised location"));
         }
 
-        if let Some(value) = location_value
-            && !value.is_string()
-        {
-            return Err(invalid("skill field \"location\" must be a string"));
-        }
+        let location = match location_value {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .ok_or_else(|| invalid("skill field \"location\" must be a string"))?,
+            ),
+        };
 
         let resource_value = object.get("resource");
         if let Some(value) = resource_value
@@ -110,7 +113,7 @@ impl SkillArguments {
 
         Ok(Self {
             name: name_value.and_then(|value| value.as_str().map(str::to_owned)),
-            location: location_value.map(|value| PathBuf::from(value.as_str().expect("checked"))),
+            location: location.map(PathBuf::from),
             resource: resource_value.and_then(|value| value.as_str().map(str::to_owned)),
             offset,
         })

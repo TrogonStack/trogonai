@@ -46,6 +46,10 @@ pub use constants::{
 /// [`CONSUMER_ID`], as the bounded type a [`ConsumerCursor`](crate::communication::ConsumerCursor)
 /// compares against.
 #[must_use]
+#[expect(
+    clippy::expect_used,
+    reason = "the reader name is a short constant with no NUL, inside the bound"
+)]
 pub fn consumer_id() -> ConsumerId {
     ConsumerId::new(CONSUMER_ID).expect("a reader name trogonai chose itself")
 }
@@ -1118,15 +1122,18 @@ async fn project_attach_candidate<E>(
     };
 
     let manager = Manager::new(sessions);
-    let command = Command::validated(CommandInput {
+    let Ok(command) = Command::validated(CommandInput {
         inspect: Some(InspectInput {
             id: Some(summary.id.as_str().to_owned()),
             sections: vec![InspectSection::Status, InspectSection::Relationship],
             ..InspectInput::default()
         }),
         ..CommandInput::default()
-    })
-    .expect("a status and relationship inspection of a known session id");
+    }) else {
+        candidate.failure = Some(FailureCode::InvalidState);
+        candidate.eligible = false;
+        return candidate;
+    };
     let context = Context::new(root_id.clone(), UnixMillis::new(0));
     match manager.execute(host, &command, &context).await {
         Ok(Execution::Inspection(inspection)) => {

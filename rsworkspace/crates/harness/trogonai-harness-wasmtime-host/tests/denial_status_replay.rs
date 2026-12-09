@@ -68,7 +68,8 @@ impl HostProviderBackend for Provider {
         let completion = if self.issue_calls && first {
             let calls = [
                 ("denied-read-a", "read_file", r#"{"path":"withheld.txt"}"#),
-                ("denied-read-b", "read_file", r#"{"path":"withheld.txt"}"#),
+                // A second file: identical reads in one batch are sent once.
+                ("denied-read-b", "read_file", r#"{"path":"withheld-b.txt"}"#),
                 (
                     "denied-write",
                     "write_file",
@@ -317,6 +318,7 @@ impl Typed {
 async fn guest_denials_and_real_failure_keep_distinct_status_after_disk_reopen() -> anyhow::Result<()> {
     let disk = Disk::new()?;
     std::fs::write(disk.workspace.join("withheld.txt"), PRIVATE_CONTENT)?;
+    std::fs::write(disk.workspace.join("withheld-b.txt"), PRIVATE_CONTENT)?;
     let provider = Provider::new(true);
     let mut typed = Typed::open(&disk, disk.backend().await?, provider.clone()).await?;
     assert_eq!(

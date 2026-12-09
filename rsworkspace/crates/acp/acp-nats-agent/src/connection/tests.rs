@@ -1,4 +1,5 @@
 use super::*;
+use acp_nats::jetstream::consumers::agent_commands_consumer;
 use acp_nats::nats::{ParsedAgentSubject, parse_agent_subject};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{

@@ -21,7 +21,7 @@ use trogonai_harness_workspace::{PathScope, ResolveError, ResolveMode};
 use crate::fs::{Fields, describe, locate, resolve_error_name, shown, workspace};
 
 mod constants;
-use constants::{FILE_INFO_DESCRIPTION, FILE_PATH_DESCRIPTION, WRITE_CANNOT_FAIL};
+use constants::{FILE_INFO_DESCRIPTION, FILE_PATH_DESCRIPTION};
 
 /// The body a tool sends when a path argument named nowhere it could reach.
 fn unresolved(what: &str, requested: &str, error: &ResolveError) -> ToolError {
@@ -140,16 +140,16 @@ impl Tool for FileInfoTool {
             })?;
 
         let mut body = String::new();
-        writeln!(body, "path: {relative}").expect(WRITE_CANNOT_FAIL);
-        writeln!(body, "type: {}", kind_label(&metadata)).expect(WRITE_CANNOT_FAIL);
-        writeln!(body, "size: {} bytes", metadata.len).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(body, "path: {relative}");
+        let _ = writeln!(body, "type: {}", kind_label(&metadata));
+        let _ = writeln!(body, "size: {} bytes", metadata.len);
         // A host that does not track modification times reports none, and the
         // line is left out rather than filled with an epoch nothing happened at.
         if let Some(modified) = metadata.modified.and_then(UnixMillis::from_system_time) {
-            writeln!(body, "modified: {}", CivilDateTime::from_unix_millis(modified)).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(body, "modified: {}", CivilDateTime::from_unix_millis(modified));
         }
         if let Some(extension) = extension_of(&relative, &metadata) {
-            writeln!(body, "extension: {extension}").expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(body, "extension: {extension}");
         }
 
         Ok(ToolOutcome::text(body))

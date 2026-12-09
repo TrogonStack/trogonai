@@ -29,9 +29,7 @@ pub(super) const fn base64_text_bytes(len: usize) -> usize {
 
 /// How long one canonical value is once written out.
 fn bytes_of(value: &Value) -> usize {
-    serde_json::to_string(value)
-        .expect("a value built here is always encodable")
-        .len()
+    value.to_string().len()
 }
 
 fn opaque(bytes: &[u8]) -> Value {
@@ -495,7 +493,7 @@ pub(super) fn parent_part_json(view: &PartView<'_>) -> String {
     );
     object.insert("timestamp_ms".to_owned(), Value::from(view.timestamp_ms.as_millis()));
     object.insert("payload".to_owned(), parent_payload_value(&view.payload, view.id));
-    serde_json::to_string(&Value::Object(object)).expect("a value built here is always encodable")
+    Value::Object(object).to_string()
 }
 
 /// How text a record stores is written into it.
@@ -587,6 +585,7 @@ fn work_notification_value(notification: &WorkNotification) -> Value {
     Value::Object(object)
 }
 
+#[expect(clippy::expect_used, reason = "a unit enum variant always serializes")]
 fn grant_matching_value(object: &mut Map<String, Value>, grant: &SessionGrant) {
     if !grant.target_matching.is_pattern() {
         object.insert(
@@ -764,5 +763,5 @@ pub(crate) fn wire_record_json(version: u64, ledger: &Ledger) -> String {
     let mut record = Map::new();
     record.insert("schema_version".to_owned(), Value::from(version));
     record.insert("ledger".to_owned(), Value::Object(wire));
-    serde_json::to_string(&Value::Object(record)).expect("a value built here is always encodable")
+    Value::Object(record).to_string()
 }

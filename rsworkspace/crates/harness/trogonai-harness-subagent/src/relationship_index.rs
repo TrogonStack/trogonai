@@ -37,6 +37,7 @@ use trogonai_harness_types::hash::ContentHash;
 use trogonai_harness_types::{SessionId, SubagentId};
 
 use crate::control_store;
+use crate::manager::as_child;
 use crate::paging::PageLimit;
 use crate::validation::ValidationError;
 
@@ -818,7 +819,7 @@ impl Opened {
 
     /// One page of slots, or a fresh one when the page has never been written.
     async fn load_page(&mut self, number: u64, storage_epoch: u64) -> Result<Page, IndexError> {
-        let name = page_name(number);
+        let name = page_name(number)?;
         let file = match self
             .capability
             .open_file_read_only(ManagedChildKind::SubagentControl, &name)
@@ -838,7 +839,7 @@ impl Opened {
 
     /// Files one page of slots.
     async fn save_page(&mut self, page: &Page) -> Result<(), IndexError> {
-        let name = page_name(page.number);
+        let name = page_name(page.number)?;
         self.capability
             .atomic_replace(ManagedChildKind::SubagentControl, &name, &page.encode())
             .await
@@ -887,7 +888,7 @@ impl Opened {
         child_id: &SubagentId,
         storage_epoch: u64,
     ) -> Result<Option<Lookup>, IndexError> {
-        let name = lookup_name(child_id);
+        let name = lookup_name(child_id)?;
         let file = match self
             .capability
             .open_file_read_only(ManagedChildKind::SubagentControl, &name)
@@ -920,7 +921,7 @@ impl Opened {
         prior_free_next: u64,
         storage_epoch: u64,
     ) -> Result<(), IndexError> {
-        let name = lookup_name(child_id);
+        let name = lookup_name(child_id)?;
         let bytes = encode_lookup(child_id, slot, prior_free_next, storage_epoch);
         self.capability
             .atomic_replace(ManagedChildKind::SubagentControl, &name, &bytes)
@@ -931,11 +932,8 @@ impl Opened {
 
     /// Unfiles a child's pointer file.
     async fn delete_lookup(&mut self, child_id: &SubagentId) -> Result<(), IndexError> {
-        match self
-            .capability
-            .delete(ManagedChildKind::SubagentControl, &lookup_name(child_id))
-            .await
-        {
+        let name = lookup_name(child_id)?;
+        match self.capability.delete(ManagedChildKind::SubagentControl, &name).await {
             Ok(()) | Err(ChildStoreError::NotFound) => Ok(()),
             Err(ChildStoreError::PathUnsafe) => Err(IndexError::PathUnsafe),
             Err(_) => Err(IndexError::StoreUnavailable),
@@ -1048,10 +1046,11 @@ impl Opened {
     /// already had, because a repair that lands on the same pair is a repair
     /// nobody downstream can see happened.
     async fn reset_derived(&mut self, previous: &Header, host: &SessionHost<'_>) -> Result<(), IndexError> {
-        let mut drawn = [0u8; 16];
-        host.entropy.fill(&mut drawn);
-        let mut storage_epoch = u64::from_le_bytes(drawn[..8].try_into().expect("half of sixteen bytes is eight"));
-        let mut generation = u64::from_le_bytes(drawn[8..].try_into().expect("half of sixteen bytes is eight"));
+        let mut drawn = [[0u8; 8]; 2];
+        host.entropy.fill(drawn.as_flattened_mut());
+        let [epoch_bytes, generation_bytes] = drawn;
+        let mut storage_epoch = u64::from_le_bytes(epoch_bytes);
+        let mut generation = u64::from_le_bytes(generation_bytes);
         if storage_epoch == 0 || storage_epoch == previous.storage_epoch {
             storage_epoch = if previous.storage_epoch == 1 { 2 } else { 1 };
         }
@@ -1112,6 +1111,10 @@ impl Opened {
 }
 
 /// The bytes a child's pointer file holds.
+#[expect(
+    clippy::expect_used,
+    reason = "a subagent id is held to MAX_SESSION_ID_BYTES, 255, so its length always fits a u16"
+)]
 fn encode_lookup(child_id: &SubagentId, slot: u64, prior_free_next: u64, storage_epoch: u64) -> Vec<u8> {
     let child = child_id.as_str().as_bytes();
     let mut bytes = Vec::with_capacity(LOOKUP_MAGIC.len() + 30 + child.len());
@@ -1178,19 +1181,20 @@ impl<'bytes> ByteCursor<'bytes> {
         Ok(taken)
     }
 
+    fn take_array<const N: usize>(&mut self) -> Result<[u8; N], IndexError> {
+        self.take(N)?.first_chunk().copied().ok_or(IndexError::InvalidIndex)
+    }
+
     fn read_u16(&mut self) -> Result<u16, IndexError> {
-        let raw = self.take(2)?;
-        Ok(u16::from_le_bytes(raw.try_into().expect("two bytes are two bytes")))
+        Ok(u16::from_le_bytes(self.take_array()?))
     }
 
     fn read_u32(&mut self) -> Result<u32, IndexError> {
-        let raw = self.take(4)?;
-        Ok(u32::from_le_bytes(raw.try_into().expect("four bytes are four bytes")))
+        Ok(u32::from_le_bytes(self.take_array()?))
     }
 
     fn read_u64(&mut self) -> Result<u64, IndexError> {
-        let raw = self.take(8)?;
-        Ok(u64::from_le_bytes(raw.try_into().expect("eight bytes are eight bytes")))
+        Ok(u64::from_le_bytes(self.take_array()?))
     }
 
     const fn done(&self) -> bool {
@@ -1200,37 +1204,29 @@ impl<'bytes> ByteCursor<'bytes> {
 
 /// What the index's header is filed under.
 fn header_name() -> ManagedName {
-    ManagedName::new(SUBAGENT_RELATIONSHIP_INDEX_FILE).expect("the relationship index's own file name")
+    const { ManagedName::from_static(SUBAGENT_RELATIONSHIP_INDEX_FILE) }
 }
 
 /// What the lock a writer of the index holds is filed under.
 fn lock_name() -> ManagedName {
-    ManagedName::new(LOCK_FILE).expect("the relationship index lock's own file name")
+    const { ManagedName::from_static(LOCK_FILE) }
 }
 
 /// What the page with this number is filed under.
-fn page_name(number: u64) -> ManagedName {
-    ManagedName::new(page_file_name(number)).expect("a page name trogonai chose itself")
+fn page_name(number: u64) -> Result<ManagedName, IndexError> {
+    ManagedName::new(page_file_name(number)).map_err(map_child)
 }
 
 /// What this child's pointer file is filed under.
 ///
 /// The name is the digest of the identifier rather than the identifier, so that
 /// a branch holding thousands of them holds names of one fixed length.
-fn lookup_name(child_id: &SubagentId) -> ManagedName {
+fn lookup_name(child_id: &SubagentId) -> Result<ManagedName, IndexError> {
     ManagedName::new(format!(
         "relationship-child-{}.bin",
         ContentHash::of(child_id.as_str().as_bytes())
     ))
-    .expect("a pointer-file name trogonai chose itself")
-}
-
-/// The same identifier, read as a child rather than as a session.
-///
-/// A session identifier and a child identifier are held to the same shape, so
-/// this cannot fail.
-fn as_child(session_id: &SessionId) -> SubagentId {
-    SubagentId::new(session_id.as_str()).expect("a session names a directory, and so does a child of one")
+    .map_err(map_child)
 }
 
 #[cfg(test)]

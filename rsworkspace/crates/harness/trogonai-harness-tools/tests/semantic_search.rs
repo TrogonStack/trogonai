@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! What a keyword search ranks, and what it admits it did not look at.
 //!
 //! The tool answers with a list the model reads before deciding what to open,

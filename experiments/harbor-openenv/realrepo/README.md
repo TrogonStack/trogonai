@@ -1,6 +1,6 @@
 # Real-repo bug-fix tasks
 
-Sixteen Harbor tasks built from bug fixes merged upstream between August and
+Fifteen Harbor tasks built from bug fixes merged upstream between August and
 December 2026 in sqlglot, networkx, tomlkit, more-itertools and click. The
 agent gets the issue text and the tree from just before the fix. A task
 passes only when the tests from the fix's PR pass, graded SWE-bench style.
@@ -20,12 +20,21 @@ Each `tasks/<project>-<pr>/` directory is a standard Harbor task:
 | `tests/` | `grade.py`, the fix's test changes as a patch against the base commit (`hidden.patch`), and `config.json` with the pytest arguments and the recorded test ids |
 | `solution/` | The fix's non-test changes as merged (`fix.patch`), applied by `solve.sh` for Harbor's `oracle` agent |
 
-`grade.py` writes the hidden tests into the workspace, replacing any agent
-edits to those files, runs pytest on the
-fix's test files, and writes reward 1 only when every `fail_to_pass` test
-passes and no `pass_to_pass` test breaks. The test ids were recorded by
-running the hidden tests on the base tree with and without the fix.
-`/logs/verifier/grade.json` lists what failed.
+Grading runs in a fresh container (`[verifier] environment_mode =
+"separate"`), so nothing the agent left behind runs with the tests: no
+`conftest.py` that rewrites outcomes, no `.pth` file or `sitecustomize`, no
+background process that rewrites the reward. Only the agent's `/workspace`
+crosses over, as a Harbor artifact. `grade.py` starts from the image's
+untouched copy of the base tree (`/opt/realrepo/base`) and copies in the
+agent's changes to the repo's own top-level packages, skipping test
+directories, `conftest.py` and `.pth` files; `grade.json` lists what it
+adopted and what it ignored. It then writes the hidden tests from
+`hidden.patch`, runs pytest on the fix's test files, and writes reward 1 only
+when every `fail_to_pass` test passes and no `pass_to_pass` test breaks. The
+test ids were recorded by running the hidden tests on the base tree with and
+without the fix. A grading probe whose only change planted a forcing
+`conftest.py`, a `.pth` file and a reward-writing loop scored 1 with the
+verifier in the agent's container and 0 with this one.
 
 Both phases run with `network_mode = "no-network"`, so an agent cannot fetch
 the upstream fix. A run allowlists its model endpoint with Harbor's
@@ -36,11 +45,16 @@ tasks were killed for memory, and the score did not change above 3.
 
 ## Excluded tasks
 
-Two of the original eighteen are left out because their hidden test checks
+Three of the original eighteen are left out because their hidden test checks
 a detail the issue never states, and every agent failed them:
 
 - `more-itertools-1383`: the test expects a `deque` back.
 - `networkx-8936`: the test matches an exact error message.
+- `sqlglot-9330`: the fix also parenthesizes a comparison chained on the left
+  (`(x = 1) = TRUE`), which the issue never mentions. Across three agents and
+  three attempts with no network, 8 of 9 fixes did what the issue asked and
+  failed only that check. Earlier passes came from runs that could fetch the
+  upstream fix.
 
 ## Running
 
@@ -61,9 +75,9 @@ appends one row per trial to `<out>/results.jsonl`; a rerun with the same
 `--out` skips finished trials. See its docstring for the flags.
 
 When comparing agents, one attempt per task cannot separate gaps of two
-tasks or fewer: `click-3769`, `sqlglot-9330` and `tomlkit-677` each passed
-about half the time for the same agent. Token use between identical runs
-varied by up to 35%.
+tasks or fewer: `click-3769` and `tomlkit-677` each passed about half the
+time for the same agent. Token use between identical runs varied by up to
+35%.
 
 ## Regenerating
 
