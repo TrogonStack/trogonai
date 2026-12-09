@@ -178,7 +178,7 @@ pub fn stable_approval_id(child_id: &str, work_id: &str, prepared_fingerprint: P
 }
 
 fn hashed_id(hasher: ContentHasher) -> OperationId {
-    OperationId::new(hasher.finish().to_string()).expect("sixty-four hex characters name an operation")
+    OperationId::of_digest(hasher.finish())
 }
 
 /// Hashes a set of grants in an order the caller cannot influence.

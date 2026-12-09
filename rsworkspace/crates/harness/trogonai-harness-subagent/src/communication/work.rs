@@ -83,8 +83,7 @@ impl WorkNotification {
             .and_then(|elapsed| u64::try_from(elapsed).ok())
             .ok_or(MutationError::InvalidNotification)?;
         let ticks_u64 = elapsed / interval + 1;
-        let ticks = NonZeroU32::new(u32::try_from(ticks_u64).unwrap_or(u32::MAX))
-            .expect("a tick count of at least one is never zero");
+        let ticks = NonZeroU32::MIN.saturating_add(u32::try_from(elapsed / interval).unwrap_or(u32::MAX));
         let advance = ticks_u64
             .checked_mul(interval)
             .and_then(|advance| i64::try_from(advance).ok())

@@ -1,7 +1,7 @@
 //! One managed child's cooperative run slot.
 
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::task::Waker;
 
 use trogonai_harness_host::CancelToken;
@@ -133,6 +133,15 @@ pub struct OwnerSlots {
     pub(crate) waiters_released: Vec<Waker>,
 }
 
+/// The owner's slots, which only a panic while holding them could lose.
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+pub(super) fn lock_slots(slots: &Mutex<OwnerSlots>) -> MutexGuard<'_, OwnerSlots> {
+    slots.lock().expect("nothing panics holding managed-owner slots")
+}
+
 /// Handle other subsystems use to reach one slot under the owner lock.
 pub(crate) struct SlotAccess<'a> {
     pub slots: &'a mut Vec<SlotState>,
@@ -177,9 +186,7 @@ impl ApprovalWaiter for SlotRouteWaiter {
             .owner
             .upgrade()
             .ok_or(crate::approval_registry::PersistenceError::CommitFailed)?;
-        let worker = owner
-            .lock()
-            .expect("nothing panics holding managed-owner slots")
+        let worker = lock_slots(&owner)
             .slots
             .iter()
             .find(|slot| slot.child_id == self.child_id)
@@ -198,9 +205,7 @@ impl ApprovalWaiter for SlotRouteWaiter {
         let Some(owner) = self.owner.upgrade() else {
             return;
         };
-        let worker = owner
-            .lock()
-            .expect("nothing panics holding managed-owner slots")
+        let worker = lock_slots(&owner)
             .slots
             .iter()
             .find(|slot| slot.child_id == self.child_id)
@@ -225,7 +230,7 @@ impl<'owner> WorkerRoutePin<'owner> {
     /// Returns `false` when no worker is attached yet.
     #[expect(dead_code, reason = "the route-pin entry point awaits approval routing wiring")]
     pub(crate) fn pin(owner: &'owner Arc<Mutex<OwnerSlots>>, child_id: &SessionId) -> Self {
-        let mut guard = owner.lock().expect("nothing panics holding managed-owner slots");
+        let mut guard = lock_slots(owner);
         let held = guard
             .slots
             .iter_mut()
@@ -242,7 +247,7 @@ impl<'owner> WorkerRoutePin<'owner> {
 impl Drop for WorkerRoutePin<'_> {
     fn drop(&mut self) {
         if self.held {
-            let mut guard = self.owner.lock().expect("nothing panics holding managed-owner slots");
+            let mut guard = lock_slots(self.owner);
             if let Some(slot) = guard.slots.iter_mut().find(|slot| slot.child_id == self.child_id) {
                 slot.route.release();
             }

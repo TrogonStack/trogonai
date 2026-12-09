@@ -331,8 +331,7 @@ impl Record {
         }
         let epoch = self.identity_epoch_high.checked_add(1).ok_or(RecordError::Exhausted)?;
         let generation = self.generation.checked_add(1).ok_or(RecordError::Exhausted)?;
-        let issued = BoundOperationId::issued(invocation_id, source.into(), epoch).to_string();
-        let operation_id = OperationId::new(issued).expect("an operation id trogonai issued itself");
+        let operation_id = OperationId::issued(&BoundOperationId::issued(invocation_id, source.into(), epoch));
         self.outstanding_operations.push(operation_id);
         self.identity_epoch_high = epoch;
         self.generation = generation;
@@ -617,11 +616,11 @@ impl<'a> Store<'a> {
 }
 
 fn record_name() -> ManagedName {
-    ManagedName::new(RECORD_FILE).expect("the create-operation record's own file name")
+    const { ManagedName::from_static(RECORD_FILE) }
 }
 
 fn lock_name() -> ManagedName {
-    ManagedName::new(LOCK_FILE).expect("the create-operation lock's own file name")
+    const { ManagedName::from_static(LOCK_FILE) }
 }
 
 /// Encode transport bytes with the canonical save retention and validation.

@@ -29,12 +29,10 @@ pub fn failure_diagnostic_value(code: &str, detail: &str) -> CancellationReason 
         ""
     };
     if safe_detail.is_empty() {
-        CancellationReason::new(prefix)
-            .unwrap_or_else(|| CancellationReason::new("failed").expect("the fallback reason is bounded"))
+        CancellationReason::new(prefix).unwrap_or(const { CancellationReason::from_static("failed") })
     } else {
         CancellationReason::new(format!("{prefix}: {safe_detail}")).unwrap_or_else(|| {
-            CancellationReason::new(prefix)
-                .unwrap_or_else(|| CancellationReason::new("failed").expect("the fallback reason is bounded"))
+            CancellationReason::new(prefix).unwrap_or(const { CancellationReason::from_static("failed") })
         })
     }
 }

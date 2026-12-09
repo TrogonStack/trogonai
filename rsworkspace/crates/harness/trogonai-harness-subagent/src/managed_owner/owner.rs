@@ -16,7 +16,7 @@ use crate::execution::waiter::ChildWaiter;
 use super::feedback::ActiveSteering;
 use super::feedback::{FeedbackEntry, FeedbackResult, FeedbackUpdate, MAX_FEEDBACK_ITEMS};
 use super::run::{FinishError, OneOutcome, trace_finish_failure};
-use super::slot::{OwnerSlots, SlotCompletion, SlotState};
+use super::slot::{OwnerSlots, SlotCompletion, SlotState, lock_slots};
 use crate::tool_host::managed::ManagedObservation;
 
 fn completion_is_current(slot: &SlotState, work: &str) -> bool {
@@ -136,7 +136,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         work_id: &str,
         worker: std::rc::Rc<dyn crate::approval_registry::ApprovalWaiter>,
     ) -> bool {
-        let mut guard = self.slots.lock().expect("managed owner slots");
+        let mut guard = lock_slots(&self.slots);
         let Some(slot) = guard.slots.iter_mut().find(|slot| {
             &slot.child_id == child_id
                 && slot.work_id.as_deref() == Some(work_id)
@@ -171,7 +171,7 @@ impl<P: ApprovalPersistence> Owner<P> {
     /// Whether one child still has a running slot.
     #[must_use]
     pub fn has_running_child(&self, child_id: &SessionId) -> bool {
-        let guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+        let guard = lock_slots(&self.slots);
         guard
             .slots
             .iter()
@@ -190,7 +190,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         work_id: &str,
         steering: std::rc::Rc<dyn ActiveSteering>,
     ) -> bool {
-        let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+        let mut guard = lock_slots(&self.slots);
         let Some(slot) = guard
             .slots
             .iter_mut()
@@ -228,9 +228,7 @@ impl<P: ApprovalPersistence> Owner<P> {
     }
 
     pub(crate) fn expected_work(&self, child_id: &SessionId) -> Option<trogonai_harness_types::WorkId> {
-        self.slots
-            .lock()
-            .expect("managed owner slots")
+        lock_slots(&self.slots)
             .slots
             .iter()
             .find(|slot| &slot.child_id == child_id)
@@ -243,7 +241,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         work: Option<trogonai_harness_types::WorkId>,
     ) -> Result<StartResult, StartError> {
         poll_fn(|context| {
-            let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+            let mut guard = lock_slots(&self.slots);
             if guard.closed {
                 return Poll::Ready(Err(StartError::OwnerClosed));
             }
@@ -278,7 +276,7 @@ impl<P: ApprovalPersistence> Owner<P> {
     /// Replays a queued feedback receipt when the operation id matches.
     #[must_use]
     pub fn feedback_replay(&self, operation_id: &str, fingerprint: ContentHash) -> Option<FeedbackResult> {
-        let guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+        let guard = lock_slots(&self.slots);
         feedback_replay_locked(&guard.feedback, operation_id, fingerprint)
     }
 
@@ -322,7 +320,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         fingerprint: ContentHash,
         text: &str,
     ) -> Option<FeedbackResult> {
-        let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+        let mut guard = lock_slots(&self.slots);
         if guard.closed {
             return Some(FeedbackResult::Unavailable);
         }
@@ -355,6 +353,10 @@ impl<P: ApprovalPersistence> Owner<P> {
         if guard.feedback.len() >= MAX_FEEDBACK_ITEMS {
             return Some(FeedbackResult::Capacity);
         }
+        // Its receipt is reported under this id as a work id, so one that cannot be one is refused here.
+        if trogonai_harness_types::WorkId::new(operation_id).is_err() {
+            return Some(FeedbackResult::Unavailable);
+        }
         let entry = FeedbackEntry::new(child_id.clone(), operation_id.to_owned(), fingerprint);
         let receipt = &entry.receipt;
         let accepted = steering.admit_active_steering(text, receipt.clone());
@@ -369,7 +371,7 @@ impl<P: ApprovalPersistence> Owner<P> {
     /// Every feedback delivery change the caller has not yet acknowledged.
     #[must_use]
     pub fn feedback_updates(&self) -> Vec<FeedbackUpdate> {
-        let guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+        let guard = lock_slots(&self.slots);
         guard
             .feedback
             .iter()
@@ -389,7 +391,7 @@ impl<P: ApprovalPersistence> Owner<P> {
 
     /// Marks one delivery receipt as reported by the caller.
     pub fn acknowledge_feedback(&self, child_id: &SessionId, operation_id: &str, delivery: SteeringDelivery) {
-        let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+        let mut guard = lock_slots(&self.slots);
         for item in &mut guard.feedback {
             if item.child_id.as_str() != child_id.as_str() || item.operation_id != operation_id {
                 continue;
@@ -418,7 +420,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         cancel: &CancelToken,
     ) -> Result<Observation, WaitError> {
         let registration = {
-            let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+            let mut guard = lock_slots(&self.slots);
             guard
                 .slots
                 .iter_mut()
@@ -437,7 +439,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         };
         let _ = registration.done.wait(timer, within).await;
         let completion = {
-            let guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+            let guard = lock_slots(&self.slots);
             guard
                 .slots
                 .iter()
@@ -468,7 +470,7 @@ impl<P: ApprovalPersistence> Owner<P> {
     /// [`CancelError::AlreadySettling`] after durable completion admission.
     pub fn cancel(&self, child_id: &SessionId) -> Result<CancelOutcome, CancelError> {
         let worker = {
-            let mut guard = self.slots.lock().expect("managed owner slots");
+            let mut guard = lock_slots(&self.slots);
             let slot = guard
                 .slots
                 .iter_mut()
@@ -507,7 +509,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         cancel: &CancelToken,
     ) {
         let (done, worker) = {
-            let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+            let mut guard = lock_slots(&self.slots);
             let Some(slot) = guard.slots.iter_mut().find(|slot| &slot.child_id == child_id) else {
                 return;
             };
@@ -535,7 +537,7 @@ impl<P: ApprovalPersistence> Owner<P> {
     /// Callers should wait for each slot's [`ChildWaiter`] after this returns.
     pub fn close(&self) {
         let workers = {
-            let mut guard = self.slots.lock().expect("managed owner slots");
+            let mut guard = lock_slots(&self.slots);
             guard.closed = true;
             guard
                 .slots
@@ -558,13 +560,13 @@ impl<P: ApprovalPersistence> Owner<P> {
     /// Drops every slot after [`Self::close`] has cancelled them.
     pub async fn join_all(&self, timer: &dyn Timer) {
         let waiters: Vec<ChildWaiter> = {
-            let guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+            let guard = lock_slots(&self.slots);
             guard.slots.iter().map(|slot| slot.done.clone()).collect()
         };
         for waiter in waiters {
             let _ = waiter.wait(timer, Duration::from_secs(3600)).await;
         }
-        let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+        let mut guard = lock_slots(&self.slots);
         guard.slots.clear();
         guard.feedback.clear();
     }
@@ -583,10 +585,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         timer: &dyn Timer,
         cancel: &CancelToken,
     ) {
-        if self
-            .slots
-            .lock()
-            .expect("managed owner slots")
+        if lock_slots(&self.slots)
             .slots
             .iter()
             .find(|slot| &slot.child_id == child_id)
@@ -606,7 +605,7 @@ impl<P: ApprovalPersistence> Owner<P> {
             }
             let mut outcome = outcome;
             {
-                let mut guard = self.slots.lock().expect("managed owner slots");
+                let mut guard = lock_slots(&self.slots);
                 if let Some(slot) = guard.slots.iter_mut().find(|slot| &slot.child_id == child_id) {
                     if slot
                         .expected_work
@@ -644,7 +643,7 @@ impl<P: ApprovalPersistence> Owner<P> {
         if let Err(error) = &completed {
             trace_finish_failure(&self.tracer, error);
         }
-        let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+        let mut guard = lock_slots(&self.slots);
         if let Some(slot) = guard.slots.iter_mut().find(|slot| &slot.child_id == child_id) {
             if !completion_is_current(slot, &completed_work) {
                 return;
@@ -660,7 +659,7 @@ impl<P: ApprovalPersistence> Owner<P> {
 
     fn try_reap_completed(&self, child_id: &SessionId) {
         let slot = {
-            let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+            let mut guard = lock_slots(&self.slots);
             let Some(index) = guard.slots.iter().position(|slot| {
                 slot.child_id.as_str() == child_id.as_str()
                     && !matches!(slot.completion, SlotCompletion::Running)
@@ -688,7 +687,7 @@ struct SlotWaitRegistration<'owner> {
 impl Drop for SlotWaitRegistration<'_> {
     fn drop(&mut self) {
         let released = {
-            let mut guard = self.slots.lock().expect("nothing panics holding managed-owner slots");
+            let mut guard = lock_slots(self.slots);
             if let Some(slot) = guard.slots.iter_mut().find(|slot| &slot.child_id == self.child_id) {
                 slot.waiters = slot.waiters.saturating_sub(1);
             }

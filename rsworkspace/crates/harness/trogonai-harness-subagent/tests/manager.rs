@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 //! Exercises managed child sessions and their persisted authority.
 
 use std::sync::{Arc, Mutex};

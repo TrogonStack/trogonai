@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The subagent domain: what a child session is, and what may be asked of one.
 
 #![cfg_attr(

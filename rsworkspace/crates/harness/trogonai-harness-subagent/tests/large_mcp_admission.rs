@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Bounded MCP catalogs admitted through the public child authority API.
 use trogonai_harness_contracts::{SessionGrant, pattern::GlobPattern};
 use trogonai_harness_mcp::access_policy::{ServerIdentity, ToolIdentity, View, authority_generation};

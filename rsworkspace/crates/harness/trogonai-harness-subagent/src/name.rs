@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use trogonai_harness_types::BoundOperationId;
 use trogonai_harness_types::hash::ContentHash;
 
 use crate::limits::{MAX_NAME_BYTES, MAX_OPERATION_ID_BYTES};
@@ -87,6 +88,24 @@ impl OperationId {
     #[must_use]
     pub fn for_invocation(invocation_id: &str) -> Self {
         Self::new(invocation_id).unwrap_or_else(|_| Self(format!("call_{}", ContentHash::of(invocation_id.as_bytes()))))
+    }
+
+    /// The operation id a digest names.
+    ///
+    /// A digest is written as sixty-four lowercase hex characters, which is
+    /// always an operation id.
+    #[must_use]
+    pub(crate) fn of_digest(digest: ContentHash) -> Self {
+        Self(digest.to_string())
+    }
+
+    /// The operation id the manager issued itself.
+    ///
+    /// The issued format is at most a hundred ASCII bytes with no whitespace
+    /// or control byte, so it is always an operation id.
+    #[must_use]
+    pub(crate) fn issued(bound: &BoundOperationId) -> Self {
+        Self(bound.to_string())
     }
 
     /// The operation id as text.
