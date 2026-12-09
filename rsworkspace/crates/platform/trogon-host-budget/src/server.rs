@@ -45,7 +45,8 @@ struct Track {
     queued_at: f64,
     granted_at: Option<f64>,
     peak_rss_mb: u64,
-    /// Measured use: cgroup `memory.current`, else the process group's RSS.
+    /// Measured use: [`host::cgroup_used_mb`], else the process group's memory
+    /// ([`ProcessTable`]).
     usage_mb: Option<u64>,
     retained: bool,
 }
@@ -378,14 +379,18 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
             .collect();
         let (memory, pressure) = (memory.clone(), pressure.clone());
         let Ok((avail, psi, usage)) = tokio::task::spawn_blocking(move || {
-            let needs_ps = leases.iter().any(|(_, pid, cg)| pid.is_some() && cg.is_none());
-            let table = needs_ps.then(ProcessTable::snapshot);
+            let groups: Vec<u32> = leases
+                .iter()
+                .filter(|(_, _, cg)| cg.is_none())
+                .filter_map(|(_, pid, _)| *pid)
+                .collect();
+            let table = (!groups.is_empty()).then(|| ProcessTable::snapshot(&groups));
             let usage: Vec<(LeaseId, u64)> = leases
                 .iter()
                 .filter_map(|(id, pid, cg)| {
                     let mb = match cg {
-                        Some(cg) => host::cgroup_mb(cg, "memory.current")?,
-                        None => table.as_ref()?.group_rss_mb((*pid)?),
+                        Some(cg) => host::cgroup_used_mb(cg)?,
+                        None => table.as_ref()?.group_mb((*pid)?),
                     };
                     Some((*id, mb))
                 })
