@@ -7,6 +7,7 @@
 mod support;
 
 mod bounds_tests;
+mod pattern_syntax_tests;
 mod replay_policy_tests;
 mod search_authority_tests;
 mod search_cancellation_tests;

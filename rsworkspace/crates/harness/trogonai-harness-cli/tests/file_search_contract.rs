@@ -270,11 +270,8 @@ fn run_search_calls(
         .find(|tool| tool["function"]["name"] == "grep_files")
         .expect("the shipped grep tool is offered");
     let description = spec["function"]["description"].as_str().expect("tool description");
-    assert!(description.contains("literal string"), "{spec}");
-    assert!(
-        description.contains("a regular expression when regex is true"),
-        "{spec}"
-    );
+    assert!(description.contains("a regular expression, as rg does"), "{spec}");
+    assert!(description.contains("literal text when regex is false"), "{spec}");
     let recorded = result["tool_calls"].as_array().expect("actual final tool statuses");
     assert_eq!(recorded.len(), calls.len(), "{result}");
     let mut bodies = Vec::new();
