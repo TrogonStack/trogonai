@@ -1459,6 +1459,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "board-acp-worker"
+version = "0.1.0"
+dependencies = [
+ "acp-nats",
+ "acp-nats-agent",
+ "agent-client-protocol",
+ "anyhow",
+ "async-nats",
+ "async-trait",
+ "axum",
+ "board-client",
+ "board-domain",
+ "board-runtime",
+ "board-server",
+ "clap",
+ "connectrpc",
+ "humantime",
+ "opentelemetry",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-nats",
+ "trogon-std",
+ "trogon-telemetry",
+ "ulid",
+]
+
+[[package]]
 name = "board-client"
 version = "0.1.0"
 dependencies = [

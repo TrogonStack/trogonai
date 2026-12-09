@@ -124,8 +124,8 @@ async fn claim(
     target: RunTarget,
     lease_ms: u64,
     key: &str,
-) -> Result<(String, api::Lease)> {
-    match target {
+) -> Result<Option<(String, api::Lease)>> {
+    let (id, lease) = match target {
         RunTarget::Thread(id) => {
             let response = change(
                 client,
@@ -141,10 +141,7 @@ async fn claim(
                 ),
             )
             .await?;
-            Ok((
-                id,
-                response.lease.into_option().context("claim response missing lease")?,
-            ))
+            (id, response.lease)
         }
         RunTarget::Ready {
             channel,
@@ -161,13 +158,13 @@ async fn claim(
                 ..Default::default()
             };
             let response = client.claim_next(req).await?.into_owned();
-            let task = response.claimed.into_option().context("no ready task")?;
-            Ok((
-                task.thread_id,
-                response.lease.into_option().context("claim response missing lease")?,
-            ))
+            let Some(task) = response.claimed.into_option() else {
+                return Ok(None);
+            };
+            (task.thread_id, response.lease)
         }
-    }
+    };
+    Ok(Some((id, lease.into_option().context("claim response missing lease")?)))
 }
 
 async fn stop(child: &mut Child) {
@@ -286,6 +283,182 @@ impl RunOutputs<'_> {
     }
 }
 
+/// A task this worker claimed, with the lease it must present to change it.
+pub struct HeldTask {
+    pub id: String,
+    pub lease: api::Lease,
+    lease_ms: u64,
+    key: String,
+}
+
+impl HeldTask {
+    pub fn epoch(&self) -> u64 {
+        self.lease.epoch
+    }
+
+    /// Check that `state` still shows this claim, and return when it expires.
+    pub fn live_until(&self, state: &api::Thread) -> Result<u64> {
+        let now = clock_ms()?;
+        let live = state
+            .task
+            .as_option()
+            .and_then(|task| task.lease.as_option())
+            .filter(|live| live.holder == self.lease.holder && live.epoch == self.epoch() && live.expires_at_ms > now)
+            .context("claim no longer held")?;
+        Ok(live.expires_at_ms)
+    }
+}
+
+/// Claim a task and read its thread. `None` when a [`RunTarget::Ready`]
+/// wait found nothing ready.
+pub async fn claim_task(
+    client: &BoardClient,
+    board: &str,
+    target: RunTarget,
+    lease_ms: u64,
+    key: &str,
+) -> Result<Option<(HeldTask, api::Thread)>> {
+    ensure!(
+        lease_ms >= 3 && !key.trim().is_empty(),
+        "positive lease and idempotency key required"
+    );
+    let Some((id, lease)) = claim(client, board, target, lease_ms, key).await? else {
+        return Ok(None);
+    };
+    let state = client
+        .get_thread(api::GetThreadRequest {
+            board_id: board.into(),
+            thread_id: id.clone(),
+            ..Default::default()
+        })
+        .await?
+        .into_owned();
+    Ok(Some((
+        HeldTask {
+            id,
+            lease,
+            lease_ms,
+            key: key.into(),
+        },
+        state,
+    )))
+}
+
+/// Run `work` while renewing `task`'s lease, which expires at
+/// `expires_at_ms` (see [`HeldTask::live_until`]), every third of its length.
+/// `None` means `stop` fired first. An error means the lease was lost or
+/// expired. Either way `work` has been dropped: release the task after a
+/// stop, and treat it as abandoned after an error.
+pub async fn hold<T>(
+    client: &BoardClient,
+    board: &str,
+    task: &HeldTask,
+    expires_at_ms: u64,
+    work: impl Future<Output = T>,
+    stop: impl Future<Output = ()>,
+) -> Result<Option<T>> {
+    let mut deadline_ms = expires_at_ms;
+    let epoch = task.epoch();
+    let lease_ms = task.lease_ms;
+    let period = Duration::from_millis((lease_ms / 3).max(1));
+    tokio::pin!(work);
+    tokio::pin!(stop);
+    loop {
+        let remaining = deadline_ms.saturating_sub(clock_ms()?);
+        if remaining == 0 {
+            bail!("task lease expired");
+        }
+        let delay = period.min(Duration::from_millis((remaining / 3).max(1)));
+        tokio::select! {
+            done = &mut work => return Ok(Some(done)),
+            () = &mut stop => return Ok(None),
+            _ = tokio::time::sleep(delay) => {
+                let renew = api::Renew { epoch, lease_ms, ..Default::default() };
+                let request = change(client, board, &task.id, None, Action::Renew(renew.into()));
+                let left = deadline_ms.saturating_sub(clock_ms()?);
+                match tokio::time::timeout(Duration::from_millis(left), request).await {
+                    Ok(Ok(write)) => match write.lease.into_option() {
+                        Some(next) if next.epoch == epoch && next.holder == task.lease.holder => {
+                            deadline_ms = next.expires_at_ms;
+                        }
+                        _ => bail!("task renewal did not return the held lease"),
+                    },
+                    Ok(Err(error)) => return Err(error.context("lost task lease")),
+                    Err(_) => bail!("task renewal did not finish before expiry"),
+                }
+            }
+        }
+    }
+}
+
+/// Post `text` as a reply on the task's thread.
+pub async fn reply(client: &BoardClient, board: &str, task: &HeldTask, text: &str) -> Result<()> {
+    let message_id = format!("msg-{}", ulid::Ulid::new().to_string().to_lowercase());
+    let reply = api::Reply {
+        message_id,
+        content: api::Content {
+            markdown: text.into(),
+            ..Default::default()
+        }
+        .into(),
+        ..Default::default()
+    };
+    let req = api::WriteMessageRequest {
+        board_id: board.into(),
+        thread_id: task.id.clone(),
+        idempotency_key: Some(format!("{}.result", task.key)),
+        action: Some(api::write_message_request::Action::Reply(reply.into())),
+        ..Default::default()
+    };
+    client.write_message(req).await?;
+    Ok(())
+}
+
+/// End the claim with `action`, under the claim's key plus `suffix`.
+async fn settle(client: &BoardClient, board: &str, task: &HeldTask, suffix: &str, action: Action) -> Result<()> {
+    let key = format!("{}.{suffix}", task.key);
+    change(client, board, &task.id, Some(key), action).await?;
+    Ok(())
+}
+
+fn lease_epoch(task: &HeldTask) -> api::LeaseEpoch {
+    api::LeaseEpoch {
+        epoch: task.epoch(),
+        ..Default::default()
+    }
+}
+
+pub async fn complete(client: &BoardClient, board: &str, task: &HeldTask) -> Result<()> {
+    settle(
+        client,
+        board,
+        task,
+        "complete",
+        Action::Complete(lease_epoch(task).into()),
+    )
+    .await
+}
+
+pub async fn fail(client: &BoardClient, board: &str, task: &HeldTask, reason: String) -> Result<()> {
+    let fail = api::Fail {
+        epoch: task.epoch(),
+        reason,
+        ..Default::default()
+    };
+    settle(client, board, task, "failed", Action::Fail(fail.into())).await
+}
+
+pub async fn release(client: &BoardClient, board: &str, task: &HeldTask) -> Result<()> {
+    settle(
+        client,
+        board,
+        task,
+        "released",
+        Action::Release(lease_epoch(task).into()),
+    )
+    .await
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_with_outputs(
     client: &BoardClient,
@@ -298,20 +471,10 @@ pub async fn run_with_outputs(
     argv: &[String],
 ) -> Result<i32> {
     let (program, args) = argv.split_first().context("task run requires a command")?;
-    ensure!(
-        lease_ms >= 3 && !key.trim().is_empty(),
-        "positive lease and idempotency key required"
-    );
-    let (id, lease) = claim(client, board, target, lease_ms, key).await?;
-    let epoch = lease.epoch;
-    let state = client
-        .get_thread(api::GetThreadRequest {
-            board_id: board.into(),
-            thread_id: id.clone(),
-            ..Default::default()
-        })
+    let (task, state) = claim_task(client, board, target, lease_ms, key)
         .await?
-        .into_owned();
+        .context("no ready task")?;
+    let epoch = task.epoch();
     if let Some(outputs) = &outputs {
         ensure!(
             !outputs.paths.is_empty() && outputs.paths.len() <= 8,
@@ -322,149 +485,48 @@ pub async fn run_with_outputs(
             .as_option()
             .is_some_and(|task| task.state == "completed" && task.attempts == epoch)
         {
-            outputs.publish(client, board, &id, epoch).await?;
+            outputs.publish(client, board, &task.id, epoch).await?;
             return Ok(0);
         }
     }
-    let live = state
-        .task
-        .as_option()
-        .and_then(|task| task.lease.as_option())
-        .context("claim no longer held")?;
-    ensure!(
-        live.holder == lease.holder && live.epoch == epoch && live.expires_at_ms > clock_ms()?,
-        "claim no longer held"
-    );
-    let mut child = match worker_command(program, args, &id).spawn() {
+    let expires_at_ms = task.live_until(&state)?;
+    let mut child = match worker_command(program, args, &task.id).spawn() {
         Ok(child) => child,
         Err(error) => {
-            change(
-                client,
-                board,
-                &id,
-                Some(format!("{key}.failed")),
-                Action::Fail(
-                    api::Fail {
-                        epoch,
-                        reason: "could not start command".into(),
-                        ..Default::default()
-                    }
-                    .into(),
-                ),
-            )
-            .await?;
+            fail(client, board, &task, "could not start command".into()).await?;
             return Err(error.into());
         }
     };
-    let signals = interrupted();
-    tokio::pin!(signals);
-    let period = Duration::from_millis((lease_ms / 3).max(1));
-    let mut deadline_ms = live.expires_at_ms;
-    let code = loop {
-        let remaining = deadline_ms.saturating_sub(clock_ms()?);
-        if remaining == 0 {
+    let mut signal = None;
+    let stopped = async { signal = Some(interrupted().await) };
+    let held = hold(client, board, &task, expires_at_ms, child.wait(), stopped).await;
+    let status = match held {
+        Ok(Some(exited)) => exited?,
+        Ok(None) => {
             stop(&mut child).await;
-            bail!("task lease expired");
+            release(client, board, &task).await?;
+            return signal.context("task run stopped without a signal")?;
         }
-        let delay = period.min(Duration::from_millis((remaining / 3).max(1)));
-        tokio::select! {
-            exited = child.wait() => {
-                let status = exited?;
-                #[cfg(unix)]
-                {
-                    break status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(1));
-                }
-                #[cfg(not(unix))]
-                break status.code().unwrap_or(1);
-            }
-            signal = &mut signals => {
-                stop(&mut child).await;
-                let release = api::LeaseEpoch { epoch, ..Default::default() };
-                change(client, board, &id, Some(format!("{key}.released")), Action::Release(release.into())).await?;
-                return signal;
-            }
-            _ = tokio::time::sleep(delay) => {
-                let renew = api::Renew { epoch, lease_ms, ..Default::default() };
-                let request = change(client, board, &id, None, Action::Renew(renew.into()));
-                let remaining = deadline_ms.saturating_sub(clock_ms()?);
-                let renewed = tokio::time::timeout(Duration::from_millis(remaining), request).await;
-                match renewed {
-                    Ok(Ok(write)) => match write.lease.into_option() {
-                        Some(next) if next.epoch == epoch && next.holder == lease.holder => {
-                            deadline_ms = next.expires_at_ms;
-                        }
-                        _ => {
-                            stop(&mut child).await;
-                            bail!("task renewal did not return the held lease");
-                        }
-                    }
-                    Ok(Err(error)) => {
-                        stop(&mut child).await;
-                        return Err(error.context("lost task lease"));
-                    }
-                    Err(_) => {
-                        stop(&mut child).await;
-                        bail!("task renewal did not finish before expiry");
-                    }
-                }
-            }
+        Err(error) => {
+            stop(&mut child).await;
+            return Err(error);
         }
     };
+    #[cfg(unix)]
+    let code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(1));
+    #[cfg(not(unix))]
+    let code = status.code().unwrap_or(1);
     if code == 0 {
         if let Some(text) = result {
-            let message_id = format!("msg-{}", ulid::Ulid::new().to_string().to_lowercase());
-            let reply = api::Reply {
-                message_id,
-                content: api::Content {
-                    markdown: text.into(),
-                    ..Default::default()
-                }
-                .into(),
-                ..Default::default()
-            };
-            let req = api::WriteMessageRequest {
-                board_id: board.into(),
-                thread_id: id.clone(),
-                idempotency_key: Some(format!("{key}.result")),
-                action: Some(api::write_message_request::Action::Reply(reply.into())),
-                ..Default::default()
-            };
-            client.write_message(req).await?;
+            reply(client, board, &task, text).await?;
         }
         if let Some(outputs) = outputs {
-            outputs.publish(client, board, &id, epoch).await?;
+            outputs.publish(client, board, &task.id, epoch).await?;
             return Ok(0);
         }
-        change(
-            client,
-            board,
-            &id,
-            Some(format!("{key}.complete")),
-            Action::Complete(
-                api::LeaseEpoch {
-                    epoch,
-                    ..Default::default()
-                }
-                .into(),
-            ),
-        )
-        .await?;
+        complete(client, board, &task).await?;
     } else {
-        change(
-            client,
-            board,
-            &id,
-            Some(format!("{key}.failed")),
-            Action::Fail(
-                api::Fail {
-                    epoch,
-                    reason: format!("command exited with status {code}"),
-                    ..Default::default()
-                }
-                .into(),
-            ),
-        )
-        .await?;
+        fail(client, board, &task, format!("command exited with status {code}")).await?;
     }
     Ok(code)
 }
