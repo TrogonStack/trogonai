@@ -117,9 +117,10 @@ A request must fit the declared budget and the free memory the OS reports, less
 `--reserve-mb`. Each running lease holds `declared − measured use`, so a build that has
 not ramped up keeps its claim. Use is the memory the lease has taken from what the OS
 reports free: a cgroup's anonymous and shared memory (`memory.stat`), else its process
-group's anonymous memory (`RssAnon`). File cache is left out, because the OS already
-reports it as free. macOS has only RSS, which counts shared pages in every process, so
-a lease there can be credited with memory the host still has. Free memory is read
+group's memory: each process's anonymous memory (`RssAnon`) on Linux, its physical
+footprint (what Activity Monitor shows) on macOS. File cache and mapped files, such as
+the rlibs rustc maps, are left out, because the OS already reports them as free; RSS
+counts them, and shared library pages once in every process. Free memory is read
 first, and a lease counts the lower of its use before and after that reading, so
 memory it takes or frees in between is never counted as both used and free. On Linux
 the queues also hold while PSI memory `some avg10` exceeds `--max-memory-pressure`
