@@ -44,7 +44,11 @@ impl<H: ExecuteHttp + Sync, V: trogon_key_management::KeyAdmissionView> SignJws 
         .map_err(|_| AdapterError::Decode)?;
         let body = match self.post(key, binding, KeyUsage::Sign, Zeroizing::new(body)).await? {
             Ok(body) => body,
-            Err(status) => return Err(AdapterError::Failure(self.sign_refusal(key, version, status).await?)),
+            Err(status) => {
+                return Err(AdapterError::Failure(
+                    self.sign_refusal(key, binding, version, status).await?,
+                ));
+            }
         };
         let response: SignResponse<'_> = serde_json::from_slice(&body).map_err(|_| AdapterError::Decode)?;
         signature(response.data.signature, version)
@@ -59,9 +63,9 @@ impl<H: ExecuteHttp + Sync, V: trogon_key_management::KeyAdmissionView> ReadVeri
         key: &KeyRef,
         binding: &AuthenticatedBinding,
     ) -> Result<Vec<VerificationKey>, Self::Error> {
-        authorize_key_use(&self.admission, key, binding, KeyUsage::PublishVerificationKeys).await?;
-        self.held_versions(key)
+        self.held_versions(key, binding, KeyUsage::PublishVerificationKeys)
             .await?
+            .versions
             .into_iter()
             .map(|(version, entry)| {
                 Ok(VerificationKey::new(
@@ -77,26 +81,45 @@ impl<H: ExecuteHttp + Sync, V: trogon_key_management::KeyAdmissionView> ReadVeri
 
 impl<H: ExecuteHttp + Sync, V: trogon_key_management::KeyAdmissionView> OpenBaoTransit<H, V> {
     /// Classifies a refused sign. The input and parameters are validated
-    /// before the call, so a 400 names a version the provider no longer holds.
-    /// OpenBao answers a version above its latest with a 500, so a 500 is an
-    /// outage only if the version is still held.
+    /// before the call, so a 400 names a version that may not sign. OpenBao
+    /// answers a version above its latest, or below its minimum encryption
+    /// version, with a 500, so a 500 is an outage only if the version may
+    /// still sign.
     async fn sign_refusal(
         &self,
         key: &KeyRef,
+        binding: &AuthenticatedBinding,
         version: KeyVersion,
         status: StatusCode,
     ) -> Result<KeyOperationError, AdapterError<H::Error>> {
-        let not_held = KeyOperationError::KeyUseDenied(KeyUseDenialReason::ProviderDenied);
+        let may_not_sign = KeyOperationError::KeyUseDenied(KeyUseDenialReason::ProviderDenied);
         Ok(match status {
-            StatusCode::BAD_REQUEST => not_held,
-            StatusCode::INTERNAL_SERVER_ERROR if !self.held_versions(key).await?.contains_key(&version) => not_held,
+            StatusCode::BAD_REQUEST => may_not_sign,
+            StatusCode::INTERNAL_SERVER_ERROR => {
+                if self
+                    .held_versions(key, binding, KeyUsage::Sign)
+                    .await?
+                    .may_sign(version)
+                {
+                    KeyOperationError::ProviderUnavailable
+                } else {
+                    may_not_sign
+                }
+            }
             status => classify_status(status).unwrap_or(KeyOperationError::InternalFailure),
         })
     }
 
-    /// Every version the provider still holds, oldest first. The caller has
-    /// already authorized a use of this key.
-    async fn held_versions(&self, key: &KeyRef) -> Result<BTreeMap<KeyVersion, KeyEntry>, AdapterError<H::Error>> {
+    /// Every version the provider still holds, oldest first, read only while
+    /// `usage` is admitted before and after the read: a pause, retirement or
+    /// rebinding during it withholds the result.
+    async fn held_versions(
+        &self,
+        key: &KeyRef,
+        binding: &AuthenticatedBinding,
+        usage: KeyUsage,
+    ) -> Result<HeldVersions, AdapterError<H::Error>> {
+        authorize_key_use(&self.admission, key, binding, usage).await?;
         let locator = self.locator(key)?;
         let url = self.api_url(&[
             &locator.mount,
@@ -121,7 +144,23 @@ impl<H: ExecuteHttp + Sync, V: trogon_key_management::KeyAdmissionView> OpenBaoT
                 .ok_or(AdapterError::Decode)?;
             versions.insert(version, entry);
         }
-        Ok(versions)
+        authorize_key_use(&self.admission, key, binding, usage).await?;
+        Ok(HeldVersions {
+            versions,
+            min_encryption_version: response.data.min_encryption_version,
+        })
+    }
+}
+
+struct HeldVersions {
+    versions: BTreeMap<KeyVersion, KeyEntry>,
+    /// Transit's floor for new signatures; 0 means none.
+    min_encryption_version: u32,
+}
+
+impl HeldVersions {
+    fn may_sign(&self, version: KeyVersion) -> bool {
+        version.get() >= self.min_encryption_version && self.versions.contains_key(&version)
     }
 }
 
@@ -185,6 +224,8 @@ struct KeyData {
     #[serde(rename = "type")]
     key_type: String,
     keys: BTreeMap<String, KeyEntry>,
+    #[serde(default)]
+    min_encryption_version: u32,
 }
 
 #[derive(Deserialize)]

@@ -41,6 +41,9 @@ fn signing_key(key: &KeyRef, binding: &AuthenticatedBinding, capability: KeyCapa
     )
 }
 
+/// Not a real SPKI encoding; parsing only needs a PEM frame around base64.
+const PEM: &str = "-----BEGIN PUBLIC KEY-----\nAAEC\n-----END PUBLIC KEY-----\n";
+
 type SigningFixture = (OpenBaoTransit<reqwest::Client, TestView>, KeyRef, AuthenticatedBinding);
 
 fn backend(server: &MockServer, capability: KeyCapability) -> Result<SigningFixture, Box<dyn std::error::Error>> {
@@ -135,9 +138,8 @@ async fn a_refused_sign_is_a_provider_denial() -> Result<(), Box<dyn std::error:
 }
 
 #[tokio::test]
-async fn a_server_error_for_a_version_the_provider_lacks_is_a_denial_not_an_outage()
+async fn a_server_error_for_a_version_that_may_not_sign_is_a_denial_not_an_outage()
 -> Result<(), Box<dyn std::error::Error>> {
-    let pem = "-----BEGIN PUBLIC KEY-----\nAAEC\n-----END PUBLIC KEY-----\n";
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/grants/sign/issuer"))
@@ -148,14 +150,20 @@ async fn a_server_error_for_a_version_the_provider_lacks_is_a_denial_not_an_outa
         .and(path("/v1/grants/keys/issuer"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {
             "type": "ecdsa-p256",
-            "keys": {"1": {"public_key": pem, "creation_time": "2026-12-01T00:00:00Z"}}
+            "min_encryption_version": 2,
+            "keys": {
+                "1": {"public_key": PEM, "creation_time": "2026-12-01T00:00:00Z"},
+                "2": {"public_key": PEM, "creation_time": "2026-12-02T00:00:00Z"},
+            }
         }})))
         .mount(&server)
         .await;
     let (transit, key, binding) = backend(&server, KeyCapability::JwsSigning)?;
+    // Above the latest version, below the signing floor, and one that may sign.
     for (version, expected) in [
-        (2, KeyOperationError::KeyUseDenied(KeyUseDenialReason::ProviderDenied)),
-        (1, KeyOperationError::ProviderUnavailable),
+        (3, KeyOperationError::KeyUseDenied(KeyUseDenialReason::ProviderDenied)),
+        (1, KeyOperationError::KeyUseDenied(KeyUseDenialReason::ProviderDenied)),
+        (2, KeyOperationError::ProviderUnavailable),
     ] {
         let refused = transit
             .sign_jws(&key, KeyVersion::new(version)?, &input()?, &binding)
@@ -164,6 +172,88 @@ async fn a_server_error_for_a_version_the_provider_lacks_is_a_denial_not_an_outa
             .ok_or("a failed sign returned a signature")?;
         assert_eq!(refused.category(), expected);
     }
+    Ok(())
+}
+
+/// Pauses the key as it answers, as an operator would mid-request.
+struct PauseThenRespond {
+    view: TestView,
+    paused: KeyBinding,
+    response: ResponseTemplate,
+}
+
+impl wiremock::Respond for PauseThenRespond {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        // A failed set leaves the key enabled, which the test then reports.
+        let _ = self.view.set(self.paused.clone());
+        self.response.clone()
+    }
+}
+
+/// Pauses the fixture's key as the provider answers with `response`.
+fn pause_then((transit, key, binding): &SigningFixture, response: ResponseTemplate) -> PauseThenRespond {
+    PauseThenRespond {
+        view: transit.admission.clone(),
+        paused: key_binding_with(
+            key,
+            binding,
+            KeyState::Active,
+            KeyAdmission::Paused,
+            KeyBackendLifecycle::Active,
+            KeyCapability::JwsSigning,
+        ),
+        response,
+    }
+}
+
+#[tokio::test]
+async fn a_key_paused_during_the_read_is_not_published() -> Result<(), Box<dyn std::error::Error>> {
+    let server = MockServer::start().await;
+    let fixture = backend(&server, KeyCapability::JwsSigning)?;
+    Mock::given(method("GET"))
+        .and(path("/v1/grants/keys/issuer"))
+        .respond_with(pause_then(
+            &fixture,
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"data": {
+                "type": "ecdsa-p256",
+                "keys": {"1": {"public_key": PEM, "creation_time": "2026-12-01T00:00:00Z"}}
+            }})),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (transit, key, binding) = fixture;
+    let refused = transit
+        .verification_keys(&key, &binding)
+        .await
+        .err()
+        .ok_or("a key paused mid-read was published")?;
+    assert!(matches!(refused.category(), KeyOperationError::KeyUseDenied(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_key_paused_during_a_failed_sign_is_not_probed() -> Result<(), Box<dyn std::error::Error>> {
+    let server = MockServer::start().await;
+    let fixture = backend(&server, KeyCapability::JwsSigning)?;
+    Mock::given(method("POST"))
+        .and(path("/v1/grants/sign/issuer"))
+        .respond_with(pause_then(&fixture, ResponseTemplate::new(500)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let (transit, key, binding) = fixture;
+    let refused = transit
+        .sign_jws(&key, KeyVersion::new(1)?, &input()?, &binding)
+        .await
+        .err()
+        .ok_or("a failed sign returned a signature")?;
+    assert!(matches!(refused.category(), KeyOperationError::KeyUseDenied(_)));
     Ok(())
 }
 
@@ -328,6 +418,17 @@ async fn real_openbao_signing_conformance() -> Result<(), Box<dyn std::error::Er
         .send()
         .await?
         .error_for_status()?;
+    // Below the floor but not yet trimmed: still published, and refused for
+    // signing as a denial rather than an outage.
+    let refused = transit
+        .sign_jws(&key, KeyVersion::new(1)?, &input()?, &binding)
+        .await
+        .err()
+        .ok_or("a version below the signing floor signed")?;
+    assert_eq!(
+        refused.category(),
+        KeyOperationError::KeyUseDenied(KeyUseDenialReason::ProviderDenied)
+    );
     admin(reqwest::Method::POST, "grants/keys/issuer/trim")
         .json(&serde_json::json!({"min_available_version": 2}))
         .send()
