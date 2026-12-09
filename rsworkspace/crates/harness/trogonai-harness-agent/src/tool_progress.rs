@@ -268,6 +268,10 @@ fn field(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "retained tool evidence is plain data that always serializes"
+)]
 fn json_field(hasher: &mut Sha256, value: &impl serde::Serialize) {
     let mut value = serde_json::to_value(value).expect("retained tool evidence serializes");
     canonicalize_json(&mut value);

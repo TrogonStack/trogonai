@@ -1,5 +1,7 @@
 //! Public step assembly retains runtime guidance on conversation carriers.
 
+#![allow(clippy::expect_used)]
+
 use async_trait::async_trait;
 use trogonai_harness_agent::prompt_context::{GatewayRequestMessages, step_overlay};
 use trogonai_harness_agent::runtime_config::SystemPreamble;

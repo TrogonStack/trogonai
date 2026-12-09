@@ -1,5 +1,7 @@
 //! Provider request projections retain canonical tool evidence and describe withheld images.
 
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_agent::attempt_request::{AttemptRequest, AttemptRequestInput};
 use trogonai_harness_agent::loop_state::{StepOpening, TurnLoopStart, TurnLoopState};
 use trogonai_harness_agent::prompt_context::GatewayRequestMessages;

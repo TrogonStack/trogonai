@@ -1422,7 +1422,7 @@ pub async fn revalidate_under_live_authority<'mutation>(
         let refreshed = resolve_live_authority(provider, request).await?;
         let generation = refreshed.authority.generation;
         let asked_again = AuthorityRevalidation::of(&refreshed, validated);
-        authority = Some(Box::new(refreshed));
+        let refreshed = &**authority.insert(Box::new(refreshed));
 
         match asked_again {
             AuthorityRevalidation::Stands => break,
@@ -1461,7 +1461,6 @@ pub async fn revalidate_under_live_authority<'mutation>(
                 else {
                     break;
                 };
-                let refreshed = authority.as_deref().expect("a reading was just taken");
                 let Some(next) = ask.ask(refreshed, prepared, approval).await? else {
                     return Ok(Revalidated::Stopped);
                 };

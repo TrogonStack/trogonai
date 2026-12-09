@@ -547,10 +547,8 @@ pub fn project_read_tool_result_request_messages(eligible: bool, source: &[Messa
             else {
                 continue;
             };
-            projected.get_or_insert_with(|| source.to_vec());
-            if let Message::Assistant { tool_calls, .. } =
-                &mut projected.as_mut().expect("initialized above")[message_index]
-            {
+            let messages = projected.get_or_insert_with(|| source.to_vec());
+            if let Message::Assistant { tool_calls, .. } = &mut messages[message_index] {
                 tool_calls[call_index].arguments_json = arguments_json;
             }
         }

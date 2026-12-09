@@ -25,7 +25,6 @@ use trogonai_harness_subagent::execution::services::{
     ControlError, map_control_load_error, map_control_lock_error, map_control_save_error,
 };
 use trogonai_harness_subagent::execution::work::{RestartRecovery, recover_after_restart};
-use trogonai_harness_subagent::limits::MAX_PAGE_LIMIT;
 use trogonai_harness_subagent::manager::tree::{TreeCursor, TreeQuery};
 use trogonai_harness_subagent::name::OperationId;
 use trogonai_harness_subagent::paging::PageLimit;
@@ -250,7 +249,7 @@ impl Owner<'_> {
         }
 
         let manager = self.manager;
-        let limit = PageLimit::new(MAX_PAGE_LIMIT).expect("the largest page trogonai pages by is a page");
+        let limit = PageLimit::MAX;
         let mut report = RecoveryReport::default();
         let mut cursor: Option<TreeCursor> = None;
         let mut restarts = 0usize;

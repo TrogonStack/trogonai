@@ -346,15 +346,14 @@ impl WorkerRuntime {
         mut prompt: QueuedPrompt,
         tracer: &Tracer,
     ) -> Result<bool, EnqueueRefusedError> {
-        if !self.processing
-            || self.active_turn_id.is_none()
-            || self.direct_steering_closed
-            || self.stop_requested
-            || self.signals.is_cancel_requested()
+        if !self.processing || self.direct_steering_closed || self.stop_requested || self.signals.is_cancel_requested()
         {
             return Ok(false);
         }
-        prompt.delivery = PromptDelivery::ActiveTurn(self.active_turn_id.expect("active"));
+        let Some(active_turn_id) = self.active_turn_id else {
+            return Ok(false);
+        };
+        prompt.delivery = PromptDelivery::ActiveTurn(active_turn_id);
         self.admit_prompt_internal(prompt, false, tracer)?;
         Ok(true)
     }

@@ -777,7 +777,9 @@ pub(super) fn validate_state(state: &JournalState) -> Result<(), JournalError> {
             }
         }
         let mut validation = state.clone();
-        let reset = validation.open.as_mut().expect("open turn");
+        let Some(reset) = validation.open.as_mut() else {
+            return Err(JournalError::Invalid);
+        };
         reset.intents.clear();
         reset.results.clear();
         reset.scripts.clear();

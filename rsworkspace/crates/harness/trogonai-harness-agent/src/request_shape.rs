@@ -133,6 +133,7 @@ impl LengthResend {
 
 /// Uses `low` only when the catalog lists it below the effort actually requested.
 #[must_use]
+#[expect(clippy::expect_used, reason = "\"low\" is a well-formed effort name")]
 pub fn length_resend_effort(capabilities: &Capabilities, current: &ReasoningEffort) -> Option<ReasoningEffort> {
     let low = "low".parse::<ReasoningEffort>().expect("fixed effort name");
     let reasoning = capabilities.reasoning();

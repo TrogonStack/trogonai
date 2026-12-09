@@ -1,5 +1,7 @@
 //! The durable recovery boundary retains consumed guidance.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use async_trait::async_trait;
 use futures_executor::block_on;
 use std::{cell::RefCell, num::NonZeroU64};

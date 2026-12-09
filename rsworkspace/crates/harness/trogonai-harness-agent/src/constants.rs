@@ -49,8 +49,6 @@ pub(crate) const RECONCILE_TOOL_RECOVERY_INSTRUCTION: &str = "<network_recovery>
 
 pub(crate) const RETRY_RECOVERY_INSTRUCTION: &str = "<network_recovery>\nThe provider response was interrupted before any assistant output or tool activity escaped. Re-run the response for the same user request.\n</network_recovery>";
 
-pub(crate) const WRITE_INTO_STRING_CANNOT_FAIL: &str = "writing into a String cannot fail";
-
 pub(crate) const TIMEOUT_CLEANUP: &str = "cleanup_scope=process_group_and_tracked_descendants\n\
 cleanup_guarantee=best_effort\n\
 message=command timed out; cleanup was attempted for the process group and tracked \
@@ -307,9 +305,6 @@ pub const REPEATED_SCRIPT_REFUSAL_NOTICE: &str =
     "Repeated invalid calls inside mcp_run_script stopped the tool loop. The refused calls were not executed.";
 
 pub(crate) const TOOL_TRACE_SCOPE: &str = "tool";
-
-/// A `format!` into a `String` cannot fail.
-pub(crate) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
 
 /// How much of the success line the model is told.
 ///

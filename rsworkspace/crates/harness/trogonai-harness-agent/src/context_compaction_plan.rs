@@ -45,7 +45,9 @@ impl CompactionContinuation {
         build_body: impl FnOnce(&[Message], &[Message]) -> Option<String>,
     ) -> Result<RequestCost, MeasurementError> {
         let mut messages = self.messages.clone();
-        let slot = messages.get_mut(self.handoff_message_index).expect("handoff index");
+        let Some(slot) = messages.get_mut(self.handoff_message_index) else {
+            return Err(MeasurementError::Invalid);
+        };
         assert!(matches!(slot, Message::User { .. }));
         *slot = Message::user(handoff.to_owned());
         let Some(body) = build_body(&self.instructions, &messages) else {

@@ -203,9 +203,7 @@ impl ManagedTurnServices for ManagedServices<'_> {
             // for `admission_input` to read: it never inspects
             // `configuration` at all (confirmed by inspection), so this
             // placeholder carries no behavioral weight.
-            configuration: Configuration::new(
-                SubagentName::new("managed").expect("\"managed\" satisfies every SubagentName rule"),
-            ),
+            configuration: Configuration::new(managed_placeholder_name()),
             preferences: request.preferences,
         };
         Runtime::capture_admission_with(self.authority_resolver, &capture_request).await
@@ -1364,7 +1362,12 @@ fn managed_child_name(request: &ModelRequest) -> SubagentName {
     };
     agent
         .and_then(|agent| SubagentName::new(agent).ok())
-        .unwrap_or_else(|| SubagentName::new("managed").expect("\"managed\" satisfies every SubagentName rule"))
+        .unwrap_or_else(managed_placeholder_name)
+}
+
+#[expect(clippy::expect_used, reason = "\"managed\" satisfies every SubagentName rule")]
+fn managed_placeholder_name() -> SubagentName {
+    SubagentName::new("managed").expect("\"managed\" satisfies every SubagentName rule")
 }
 
 fn publish_progress_sample(

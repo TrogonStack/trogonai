@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The agent turn loop.
 //!
 //! The loop owns no I/O of its own. It drives a

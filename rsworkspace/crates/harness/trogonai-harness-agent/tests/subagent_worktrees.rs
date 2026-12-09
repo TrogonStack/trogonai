@@ -6,6 +6,7 @@
 //! the worktree git makes, not how a host spawns git. The session store stays
 //! in memory; only the repository and the worktrees are on disk.
 
+#![allow(clippy::expect_used, clippy::panic)]
 #![cfg(all(unix, not(target_arch = "wasm32")))]
 
 use std::cell::{Cell, RefCell};

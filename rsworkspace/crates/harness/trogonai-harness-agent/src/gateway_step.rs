@@ -846,22 +846,13 @@ pub async fn snapshot_dynamic_tools(
                     if definition.name != tool.name || definition.mcp_binding.is_none() {
                         return Err(InvalidDynamicToolSchemaError);
                     }
-                    record_selected_dynamic_tool(
-                        selected,
-                        &SelectedDynamicTool {
-                            name: definition.name,
-                            schema_json: definition.schema_json,
-                            mcp_binding: definition.mcp_binding,
-                        },
-                    )?;
-                    offered.push(
-                        selected
-                            .as_slice()
-                            .iter()
-                            .find(|entry| entry.name == tool.name)
-                            .expect("the updated tool was just recorded")
-                            .clone(),
-                    );
+                    let updated = SelectedDynamicTool {
+                        name: definition.name,
+                        schema_json: definition.schema_json,
+                        mcp_binding: definition.mcp_binding,
+                    };
+                    record_selected_dynamic_tool(selected, &updated)?;
+                    offered.push(updated);
                     continue;
                 }
             }
