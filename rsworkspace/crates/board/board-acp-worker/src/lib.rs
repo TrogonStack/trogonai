@@ -6,14 +6,22 @@
 //! When the turn ends it posts the agent's answer to the thread and completes
 //! the task, or fails it when the turn did not end normally. Permission
 //! requests are answered by a fixed [`PermissionPolicy`].
+//!
+//! With a sandbox configured, each task instead runs in a sandbox lease of its
+//! own, with an `acp-host` started for it (see [`sandbox`]).
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod agent_client;
 mod constants;
+pub mod lease_agent;
 mod prompt;
+pub mod sandbox;
+pub mod stdio_bridge;
 mod worker;
 
 pub use agent_client::{PermissionPolicy, TaskClient};
+pub use constants::{AGENT_COMMAND_ENV, AGENT_PORT_ENV, DEFAULT_AGENT_PORT};
 pub use prompt::task_prompt;
-pub use worker::{Turn, WorkerSettings, run, run_one};
+pub use sandbox::{SandboxRuntime, SandboxSettings, run_one_sandboxed, run_sandboxed};
+pub use worker::{Turn, WorkerSettings, initialize_request, run, run_one};

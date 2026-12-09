@@ -1506,6 +1506,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trogon-nats",
+ "trogon-sandbox-client",
+ "trogon-sandbox-contract",
  "trogon-std",
  "trogon-telemetry",
  "ulid",
