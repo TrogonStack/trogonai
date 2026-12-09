@@ -353,9 +353,10 @@ fn exception_journal_actual_wait_driver_preserves_guest_order_and_all_early_fail
 #[test]
 fn exception_journal_exports_bounded_producer_format_fixtures() -> TestResult {
     use sha2::{Digest as _, Sha256};
+    use trogon_std::env::{ReadEnv as _, SystemEnv};
 
     let temporary = tempfile::tempdir()?;
-    let directory = match std::env::var_os("SANDBOX_EXCEPTION_JOURNAL_FIXTURE_DIR") {
+    let directory = match SystemEnv.var_os("SANDBOX_EXCEPTION_JOURNAL_FIXTURE_DIR") {
         Some(path) => {
             let path = std::path::PathBuf::from(path);
             let mut options = std::fs::DirBuilder::new();

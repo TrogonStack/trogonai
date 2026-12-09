@@ -1,0 +1,5 @@
+pub(super) const RESERVATION_LEASE_SECONDS: i64 = 30;
+
+pub(super) const ISSUANCE_WINDOW_PAST_SECONDS: i64 = 600;
+
+pub(super) const ISSUANCE_WINDOW_FUTURE_SECONDS: i64 = 30;

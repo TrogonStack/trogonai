@@ -11,6 +11,9 @@ pub const MAX_SNIFF_BYTES: usize = 16 * 1024;
 /// the connection as having no determinable SNI.
 pub const SNIFF_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// The largest decider reply, or held verdict, the proxy reads.
+pub const MAX_REPLY_FRAME: usize = 1 << 20;
+
 pub(crate) const TLS_DEFAULT_PORT: u16 = 443;
 
 pub(crate) const MAX_HEAD_BYTES: usize = 64 * 1024;

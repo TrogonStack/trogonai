@@ -40,10 +40,9 @@ use trogonai_harness_permissions::review_calls::ReviewCalls;
 use trogonai_harness_session::history_messages::append_execution_memory_messages_with_steering;
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
-use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::{Attempt, FinishReason, StepId, ToolName, TurnId, TurnPresentationOutcome};
-use trogonai_harness_types::{Message, ProviderReplay, ProviderSelection};
+use trogonai_harness_types::{Message, ModelProfile, ProviderReplay, ProviderSelection};
 
 use crate::answer_accepted::{AcceptedAnswerSeams, SettledCalls, accept_answer, settle_provider_calls};
 use crate::assistant_stream::{
@@ -62,8 +61,7 @@ use crate::http_error_ending::{HttpFailureSeams, RefusedRequest, end_on_http_ref
 use crate::interruption::{InterruptedTurn, InterruptionRecord};
 use crate::lifecycle::{LifecycleContext, TurnCancelledError};
 use crate::loop_state::{
-    AbandonedToolStart, CommonStopState, LastWord, SUMMARIZE_WHAT_YOU_DID, StepRequestInput, TurnLoopStart,
-    TurnLoopStartError, TurnLoopState,
+    AbandonedToolStart, CommonStopState, LastWord, StepRequestInput, TurnLoopStart, TurnLoopStartError, TurnLoopState,
 };
 use crate::parallel_execution::InnerToolUsageSink;
 use crate::permission_recovery::exhausted_turn;
@@ -73,7 +71,7 @@ use crate::prompt_recovery::clear_recovery_checkpoint_on_user_cancel;
 use crate::provider_calls::RemainingAnswer;
 use crate::route_recovery_line::RouteRecoveryLine;
 use crate::route_status::{RecoveryLine, terminal_auto_retry};
-use crate::runtime_config::{RuntimeConfig, STEP_LIMIT_WRAP_UP_MARK};
+use crate::runtime_config::RuntimeConfig;
 use crate::runtime_deps::{
     DiffMarkerStyles, FailedCallRecorder, FailedPromptRestorer, FullDetailRecordPublisher, HttpFailureSink, NoticeSink,
     ParentTurnDeliveryAck, PreparedParentTurnContext, RecoveryCheckpointStore, RejectedCallRecorder,
@@ -110,8 +108,21 @@ use crate::turn_loop::{
 use crate::turn_opening::{TurnOpening, TurnOpeningRuntime};
 use crate::turn_telemetry::TurnTelemetry;
 
-use crate::constants::{AGENT_TRACE_SCOPE, FINISH_REVIEW_GUIDANCE, PERMISSION_TRACE_SCOPE};
+use crate::constants::{AGENT_TRACE_SCOPE, PERMISSION_TRACE_SCOPE};
 use trogonai_harness_contracts::ProviderReplayError;
+
+/// What a last word that gave nothing ends the turn saying.
+///
+/// A report that fell due also names the files the turn changed, read from the
+/// same execution record the turn keeps.
+fn last_word_notice(last_word: LastWord, config: &RuntimeConfig, clock: &dyn Clock, messages: &[Message]) -> String {
+    if matches!(last_word, LastWord::ReportDue)
+        && let Ok(execution) = build_execution_memory(clock, messages)
+    {
+        return crate::permission_recovery::report_due_notice(&execution);
+    }
+    last_word.fallback(&config.steps).notice.to_owned()
+}
 
 /// Where the trace files a last word that called tools anyway, and what it
 /// calls the event.
@@ -119,6 +130,7 @@ const fn rejected_tools_trace(last_word: LastWord) -> (&'static str, &'static st
     match last_word {
         LastWord::PermissionRecovery => (PERMISSION_TRACE_SCOPE, "permission_recovery_final_tool_rejected"),
         LastWord::StepLimitWrapUp => (AGENT_TRACE_SCOPE, "step_limit_wrap_up_tool_rejected"),
+        LastWord::ReportDue => (AGENT_TRACE_SCOPE, "report_due_tool_rejected"),
     }
 }
 
@@ -243,12 +255,13 @@ pub async fn open_turn<'a>(
     context_enabled: bool,
 ) -> Result<TurnOpened<'a>, TurnExecutionError> {
     TurnLoopState::validate_recovery(job)?;
-    let mut finalization = TurnFinalizationGuard::new(seams.closing, seams.tracer, job.turn_id, seams.lifecycle);
+    let mut finalization = TurnFinalizationGuard::new(seams.closing, seams.tracer, job.turn_id, seams.lifecycle)
+        .under_definition(config.preamble.definition);
     let mut finish_trace = PromptFinishTrace::new(seams.tracer, seams.context)
         .reporting_to(seams.closing)
         .with_telemetry(seams.telemetry);
 
-    let opened = match TurnOpening::open(&seams.opening, config, job, seams.context).await {
+    let mut opened = match TurnOpening::open(&seams.opening, config, job, seams.context).await {
         Ok(opened) => opened,
         Err(CancelledError) => {
             if let (Some(store), Some(recovery)) = (seams.checkpoints, &job.recovery) {
@@ -300,6 +313,7 @@ pub async fn open_turn<'a>(
         turn_context: seams.context,
         stable_prefix: &opened.stable_prefix,
         history_messages: &opened.history_messages,
+        project_notes: opened.project_notes.take(),
     }) {
         Ok(state) => state,
         Err(err) => {
@@ -316,6 +330,14 @@ pub async fn open_turn<'a>(
             return Err(err.into());
         }
     };
+
+    if context_enabled && let Some(telemetry) = seams.telemetry {
+        telemetry.context_rules(
+            &job.context_snapshot.rule_reports,
+            trogonai_harness_telemetry::ContextRuleLoadReason::TurnStart,
+            seams.context,
+        );
+    }
 
     Ok(TurnOpened::Ready(Box::new(ReadyTurn {
         opening: opened,
@@ -529,16 +551,6 @@ pub(crate) fn advertised_mcp_bindings(
         .collect()
 }
 
-/// The note that sends a final answer back for a check against the request.
-fn finish_review_note() -> String {
-    ContextNote {
-        kind: ContextNoteKind::RuntimeGuidance,
-        sources: Vec::new(),
-        text: FINISH_REVIEW_GUIDANCE.to_owned(),
-    }
-    .render()
-}
-
 fn trace_unusable_answer(
     tracer: &Tracer,
     context: TraceContext,
@@ -588,6 +600,43 @@ fn trace_unusable_answer(
     }
 }
 
+/// Checks the project notes against the earlier sessions before a new
+/// session's first turn reads them, when the `notes_review` setting asks for it.
+///
+/// It goes out through the provider the turn's own requests use. A review
+/// that fails leaves the notes as they were and the turn goes on.
+async fn review_notes(seams: &TurnRunSeams<'_, '_>, turn: &TurnRun<'_>) {
+    let Some((notes, earlier)) = crate::notes_review::due(turn.config, turn.job) else {
+        return;
+    };
+    let provider = seams.credential.provider(seams.providers);
+    let step = crate::gateway_step::GatewayStep {
+        clock: seams.clock,
+        model: turn.job.route.model.as_str(),
+        origin: seams.accounting.origin,
+        cancel: &turn.config.cancel,
+        interrupt: None,
+        telemetry: None,
+        purpose: crate::observation::ModelPurpose::Auxiliary,
+        observation: seams.accounting.observation,
+        network: seams.accounting.network,
+        attempt: std::num::NonZeroU32::MIN,
+    };
+    crate::notes_review::review_before_first_turn(
+        crate::notes_review::ReviewCall {
+            provider: provider.as_ref(),
+            step,
+            tracer: seams.tracer,
+            context: seams.context,
+        },
+        notes,
+        earlier,
+        turn.config,
+        turn.job,
+    )
+    .await;
+}
+
 /// Runs one queued prompt from opening it to recording how it ended.
 ///
 /// The turn is opened, its steps are run, and whichever way the loop leaves the turn it is
@@ -610,10 +659,25 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
     // Before opening: opening can already close an interrupted turn, and that
     // close fires `PostTurnEnd`, which must have a start to pair with.
     crate::lifecycle::dispatch_turn_start_checkpoint(&seams.lifecycle, turn.job.turn_id).await;
+    let prepared = crate::lifecycle::dispatch_prepare_request_checkpoint(
+        &seams.lifecycle,
+        turn.job.turn_id,
+        turn.job.route.model.as_str(),
+        turn.config,
+    )
+    .await;
+    let turn = match &prepared {
+        Some(config) => TurnRun { config, ..turn },
+        None => turn,
+    };
     let telemetry = seams.accounting.telemetry;
     if let Some(telemetry) = telemetry {
-        telemetry.started();
+        // The route-aware profile: a slug that names no vendor still resolves
+        // to the family its provider route fronts.
+        let profile = ModelProfile::for_route(&turn.job.provider, &turn.job.route.model);
+        telemetry.started(turn.config.preamble.definition, &profile);
     }
+    review_notes(&seams, &turn).await;
     let opened = open_turn(
         TurnExecutionSeams {
             opening: TurnOpeningRuntime {
@@ -945,12 +1009,33 @@ async fn run_step_loop(
                 Some(parent) => parent.prepare().await,
                 None => None,
             };
+            // One reading serves the time note and the report-due check, so the
+            // two cannot fall on opposite sides of the deadline.
+            let now = seams.clock.elapsed();
             let opened = match open_step(
                 StepOpeningSeams {
                     config,
                     tracer: seams.tracer,
                     surface: seams.surface,
                     contract_guidance: config.contract.current().as_deref().map(crate::contract_gate::guidance),
+                    time_guidance: config.run_clock.and_then(|clock| {
+                        let told_before = state.run_time_told;
+                        let note = clock.step_guidance(&mut state.run_time_told, now)?;
+                        // The notes are asked for once, with the wind-down's announcement, not
+                        // with every reminder after it.
+                        let enters_wind_down =
+                            crate::run_clock::RunPhase::entered_wind_down(told_before, state.run_time_told);
+                        let keeps_notes = state
+                            .project_notes
+                            .as_ref()
+                            .is_some_and(crate::project_notes::NotesCheck::writable);
+                        Some(if enters_wind_down && keeps_notes {
+                            crate::project_notes::winding_down(note)
+                        } else {
+                            note
+                        })
+                    }),
+                    report_due: config.run_clock.is_some_and(|clock| clock.report_due(now)),
                 },
                 state,
                 open.turn_id,
@@ -1142,6 +1227,7 @@ async fn run_step_loop(
                     overlay: &opened.overlay,
                     stable_prefix: &opening.stable_prefix,
                     durable_history: &opening.history_messages,
+                    listing_in_history: opening.listing_in_history.as_ref(),
                     current_user_message: &opening.current_user_message,
                     images: turn.images,
                     vision_tool_registered: turn.vision_tool_registered,
@@ -1308,7 +1394,14 @@ async fn run_step_loop(
                     &mut open.stop_state,
                     &open.summary,
                     &mut open.finish_trace,
-                    FailedTurnNotice::ending(open.user.clone(), suffix.messages(), last_word.fallback(&config.steps)),
+                    FailedTurnNotice::ending(
+                        open.user.clone(),
+                        suffix.messages(),
+                        crate::permission_recovery::ExhaustedTurn {
+                            notice: &last_word_notice(last_word, config, seams.clock, suffix.messages()),
+                            trace_outcome: last_word.trace_outcome(),
+                        },
+                    ),
                 )
                 .await?;
                 break 'step StepFlow::Over;
@@ -1522,6 +1615,10 @@ async fn run_step_loop(
                         )
                         .await?;
                 }
+                let notes_seen_after = match &state.project_notes {
+                    Some(notes) => notes.begin_step(&answer.tool_calls).await,
+                    None => false,
+                };
                 let mut batch = StepBatch::new();
                 let mut settled_images: Vec<usize> = Vec::new();
                 // The reviewer is shared by every turn on the connection, so the
@@ -1692,6 +1789,9 @@ async fn run_step_loop(
                     }),
                 )?;
                 state.finish_review.stepped(batch.had_writes());
+                if let Some(notes) = &mut state.project_notes {
+                    notes.stepped(batch.had_writes(), notes_seen_after).await;
+                }
                 if let Some(ended) = stop_for_repeated_validation(
                     &mut state.terminal_validation_retry,
                     seams.notices,
@@ -1783,7 +1883,14 @@ async fn run_step_loop(
                     &[],
                 )
             };
-            match SilentStepEnding::of(&mut state.silent_steps, &said, disposition, opened.opening.last_word) {
+            match SilentStepEnding::of(
+                &mut state.silent_asks,
+                &said,
+                disposition,
+                opened.opening.last_word,
+                config.steps.limit.allows_step(step + 1),
+                suffix.ran_tools(),
+            ) {
                 SilentStepEnding::LastWordFellThrough(last_word) => {
                     finish_failed_turn_with_notice(
                         &mut open.finalization,
@@ -1795,47 +1902,40 @@ async fn run_step_loop(
                         FailedTurnNotice::ending(
                             open.user.clone(),
                             suffix.messages(),
-                            last_word.fallback(&config.steps),
+                            crate::permission_recovery::ExhaustedTurn {
+                                notice: &last_word_notice(last_word, config, seams.clock, suffix.messages()),
+                                trace_outcome: last_word.trace_outcome(),
+                            },
                         ),
                     )
                     .await?;
                     break 'step StepFlow::Over;
                 }
+                SilentStepEnding::LastWordAskedAgain(last_word) => {
+                    trace_event!(
+                        seams.tracer,
+                        AGENT_TRACE_SCOPE,
+                        "last_word_asked_again",
+                        context,
+                        "last_word={last_word:?}"
+                    );
+                    // The empty reply is not kept: some providers refuse an
+                    // assistant message with neither text nor tool calls.
+                    suffix.append_user_continuation(crate::constants::REPORT_DUE_SILENT_RETRY);
+                    break 'step StepFlow::Again;
+                }
                 SilentStepEnding::AsksForAnAccount => {
-                    let silent_steps = state.silent_steps.run();
                     trace_log!(
                         seams.tracer,
                         AGENT_TRACE_SCOPE,
-                        "injecting continuation after {} silent tool steps",
-                        silent_steps
+                        "asking for an account of an empty answer after tool work"
                     );
-                    suffix.send_answer_back(answer.content.clone(), provider_replay, SUMMARIZE_WHAT_YOU_DID);
+                    // As above, the empty reply is not kept.
+                    suffix.append_user_continuation(crate::constants::SUMMARIZE_WHAT_YOU_DID);
                     break 'step StepFlow::Again;
                 }
                 SilentStepEnding::Settles => {}
             }
-            if config.finish_review
-                && disposition == Disposition::Completed
-                && opened.opening.last_word.is_none()
-                && config.steps.limit.allows_step(step + 1)
-                && state.finish_review.asks()
-            {
-                trace_event!(
-                    seams.tracer,
-                    AGENT_TRACE_SCOPE,
-                    "finish_review_requested",
-                    context,
-                    "review={}",
-                    state.finish_review.asked()
-                );
-                seams
-                    .text
-                    .push_text(crate::runtime_deps::TextEmission::AssistantRendered("\n".to_owned()))
-                    .await;
-                suffix.send_answer_back(Some(said), final_replay, &finish_review_note());
-                break 'step StepFlow::Again;
-            }
-
             let stop_already_asked = open.stop_state.dispatched;
             let held_to = config.contract.current();
             let ending = settle_terminal_completion(
@@ -1845,6 +1945,16 @@ async fn run_step_loop(
                     recording: &recording,
                     text: seams.text,
                     contract: held_to.as_deref(),
+                    // Once the run is told to wind down, a review would only
+                    // start the changes that note just stopped.
+                    finish_review: (config.finish_review
+                        && opened.opening.last_word.is_none()
+                        && state.run_time_told != Some(crate::run_clock::RunPhase::WindingDown))
+                    .then_some(&mut state.finish_review),
+                    project_notes: state
+                        .project_notes
+                        .as_mut()
+                        .filter(|_| opened.opening.last_word.is_none()),
                 },
                 &mut open.stop_state,
                 &mut *suffix,
@@ -1965,21 +2075,19 @@ async fn run_step_loop(
                         }
                         StepFlow::Again
                     } else {
-                        if opened.opening.last_word == Some(LastWord::StepLimitWrapUp) {
+                        if let Some(mark) = opened.opening.last_word.and_then(LastWord::summary_mark) {
                             // Whoever delegated reads only the answer, and a
                             // summary reads like a finished job unless it says
                             // otherwise. The model was asked to say so, but a
                             // mark the runtime writes cannot be left out.
                             seams
                                 .text
-                                .push_text(crate::runtime_deps::TextEmission::Operational(format!(
-                                    "\n{STEP_LIMIT_WRAP_UP_MARK}\n"
-                                )))
+                                .push_text(crate::runtime_deps::TextEmission::Operational(format!("\n{mark}\n")))
                                 .await;
                             let kept = finished.assistant_text.trim_end().len();
                             finished.assistant_text.truncate(kept);
                             finished.assistant_text.push_str("\n\n");
-                            finished.assistant_text.push_str(STEP_LIMIT_WRAP_UP_MARK);
+                            finished.assistant_text.push_str(mark);
                         }
                         if let Some(store) = seams.checkpoints.filter(|store| store.journals_progress())
                             && !finished.assistant_text.is_empty()

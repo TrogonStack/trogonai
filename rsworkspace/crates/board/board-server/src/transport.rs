@@ -6,7 +6,7 @@ use axum::{
     extract::{OriginalUri, State},
     response::{IntoResponse, Response},
 };
-use board_client::board::v1::{self as api, BoardService};
+use board_client::trogonai::board::v1::{self as api, BoardService};
 use buffa::{Message, view::HasMessageView};
 use bytes::Bytes;
 use connectrpc::{ConnectError, ErrorCode, RequestContext, ServiceRequest, ServiceStream};
@@ -41,6 +41,9 @@ enum Output {
     Unary(Bytes),
     Stream(Pin<Box<dyn Stream<Item = Result<Bytes, ConnectError>> + Send>>),
 }
+
+type RouteHandler =
+    fn(&Gateway, RequestContext, Input, Format) -> futures_util::future::BoxFuture<'_, Result<Output, ConnectError>>;
 
 fn invalid() -> ConnectError {
     ConnectError::new(ErrorCode::InvalidArgument, "invalid Board request")
@@ -105,6 +108,10 @@ pub(crate) async fn download_attachment(
     axum::extract::Path((board, issue, number)): axum::extract::Path<(String, String, u32)>,
     headers: HeaderMap,
 ) -> Response {
+    let gateway = match gateway.for_board(&board).await {
+        Ok(scoped) => scoped,
+        Err(error) => return failure(error),
+    };
     let ctx = RequestContext::new(headers);
     let caller = match gateway.caller(&ctx, &board).await {
         Ok(caller) => caller,
@@ -333,7 +340,7 @@ impl Gateway {
             .start("BoardService", env!("CARGO_PKG_VERSION"))
             .await
             .map_err(anyhow::Error::from_boxed)?;
-        let group = service.group("board.v1");
+        let group = service.group("trogonai.board.v1");
         let mut endpoints = Vec::new();
         let methods: std::collections::BTreeSet<_> = ROUTES.iter().map(|route| route.method).collect();
         for method in methods {

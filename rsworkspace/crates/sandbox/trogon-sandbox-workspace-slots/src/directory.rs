@@ -3,12 +3,14 @@ use std::{
     io::{self, ErrorKind},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    thread,
+    time::Instant,
 };
 
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
-use crate::SlotError;
+use crate::{SlotError, constants};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub(crate) struct DirectoryIdentity {
@@ -131,9 +133,17 @@ pub(crate) fn open_lock(path: &Path) -> Result<File, SlotError> {
 }
 
 pub(crate) fn nonblocking_lock(file: &File) -> Result<(), SlotError> {
-    match FileExt::try_lock_exclusive(file) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(SlotError::Busy),
-        Err(error) => Err(error.into()),
+    let deadline = Instant::now() + constants::LOCK_GRACE;
+    loop {
+        match FileExt::try_lock_exclusive(file) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(SlotError::Busy);
+                }
+                thread::sleep(constants::LOCK_RETRY);
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
 }

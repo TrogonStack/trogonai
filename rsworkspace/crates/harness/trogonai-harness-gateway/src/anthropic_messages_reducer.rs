@@ -11,7 +11,7 @@ use trogonai_harness_types::{GenerationId, ToolCall, ToolCallId, ToolName};
 use crate::anthropic_replay::write_replay;
 use crate::chat_completions_reducer::Limits;
 use crate::completion::declined_turn;
-use crate::responses_stream::StreamFailureKind;
+use crate::stream_failure::StreamFailureKind;
 use crate::wire::{TextPart, ToolUseReference, to_value};
 
 /// A thinking block saved with the signature that lets it be sent back.

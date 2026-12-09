@@ -56,7 +56,7 @@ use crate::tool_batch::{
 use crate::tool_contracts::{LivePermissionRevalidation, ToolExecutionRequest};
 use crate::tool_preparation::{Preparation, PreparationConfig};
 use crate::tool_presentation::{
-    AuthoritativeStart, LifecycleDeliveryFailedError, ProvisionalToolStatuses, StatusRowContext,
+    AuthoritativeStart, DeniedStatusLabel, LifecycleDeliveryFailedError, ProvisionalToolStatuses, StatusRowContext,
     file_mutation_display_path, start_tool_visible_lifecycle,
 };
 use crate::vision::{VisionRoute, append_authorized_vision_attempt_ids};
@@ -401,6 +401,8 @@ pub async fn dispatch_step_calls(
             rows: seams.rows,
             output: seams.output,
             tracer: seams.tracer,
+            telemetry: seams.recording.telemetry,
+            trace_context: seams.recording.trace_context,
         },
         &preparation,
         &prepared,
@@ -447,6 +449,10 @@ pub async fn dispatch_step_calls(
 
         match &prepared[index] {
             PreparedToolCall::ProviderExecuted(call) => {
+                #[expect(
+                    clippy::expect_used,
+                    reason = "a provider-executed preparation carries its result in its provenance"
+                )]
                 let execution =
                     provider_executed_result(call).expect("a provider-executed preparation carries its result");
                 append_provider_executed_result(
@@ -748,8 +754,16 @@ async fn dispatch_one_call(
 
     let prepared = match prepared {
         Some(prepared) => {
+            #[expect(
+                clippy::expect_used,
+                reason = "a prepared mutation was read from its JSON arguments, and JSON text is never empty"
+            )]
             let input_bytes =
                 std::num::NonZeroU64::new(call.arguments_json.len() as u64).expect("valid arguments are nonempty");
+            #[expect(
+                clippy::expect_used,
+                reason = "the result budget is the default or a setting held to at least the configured minimum, never zero"
+            )]
             let max_result_bytes = std::num::NonZeroU64::new(seams.tools.run.max_tool_result_bytes as u64)
                 .expect("tool result budget is nonzero");
             let staged = match seams.registry.get(&call.name) {
@@ -993,10 +1007,20 @@ async fn dispatch_one_call(
     )
     .await;
     if execution.cancelled || cancel.is_cancelled() {
-        settle_stopped_call(seams.recording.rows, state.statuses, start, call)?;
+        // The call was dispatched, so it may already have taken effect.
+        settle_stopped_call(
+            seams.recording.rows,
+            state.statuses,
+            start,
+            call,
+            &DeniedStatusLabel::Unknown,
+        )?;
         return Ok(SerialCall::Stopped);
     }
     state.selected_dynamic_tools.record(&execution);
+    for refusal in &execution.script_refusals {
+        state.validation_retry.observe_script_refusal(refusal);
+    }
     if let Some(images) = state.images.as_mut() {
         append_authorized_vision_attempt_ids(images.settled, call, images.catalog);
     }

@@ -2108,6 +2108,7 @@ fn durable_approval_registry_commits_root_grant_before_resolving_child_request()
         subject: ApprovalSubject::Tool {
             work_id: OperationId::new("op-create").expect("an operation id"),
             command: None,
+            repository_git_programs: None,
             file: None,
             grants: grants.clone(),
         },
@@ -2234,6 +2235,7 @@ fn durable_approval_registry_commits_root_grant_before_resolving_child_request()
         subject: ApprovalSubject::Tool {
             work_id: OperationId::new("op-create").expect("an operation id"),
             command: None,
+            repository_git_programs: None,
             file: None,
             grants: AdmissionGrants::new(Vec::new()).expect("no grants at all"),
         },

@@ -15,7 +15,8 @@ use trogonai_harness_types::history::AssistantHistoryTurn;
 use trogonai_harness_types::id::SessionId;
 use trogonai_harness_types::time::UnixMillis;
 
-use crate::durable_state::DurableSessionPreferences;
+use crate::durable_state::{DurableHistory, DurableSessionPreferences};
+use crate::event_log::HistoryTurnCommitted;
 use crate::layout::WorkspaceRoot;
 use crate::log::Options;
 use crate::log_markers::OpenMode;
@@ -83,15 +84,43 @@ fn root(home: &Arc<MemoryPrivateDir>, mode: OpenMode) -> SessionsRoot {
     block_on(SessionsRoot::from_home(home.as_ref(), "/home/ada", mode)).expect("a root under a fresh home")
 }
 
-#[test]
-fn event_log_compaction_writes_a_summary_turn() {
+fn answered(question: &str) -> HistoryTurn {
+    HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+        UserTurn::new(question),
+        "an answer",
+    )))
+}
+
+/// The session the event log on disk holds, replayed from its first frame.
+fn replayed(native: &NativeWritableSession) -> DurableSessionState {
+    let NativeWritableSession::EventLog(session) = native else {
+        panic!("an event-log session");
+    };
+    let dir = Arc::clone(session.log().store().handle());
+    let file = block_on(crate::log::open_managed_file(
+        dir.as_ref(),
+        crate::constants::EVENTS_FILE,
+        OpenMode::ReadOnly,
+    ))
+    .expect("the log is there");
+    let log = String::from_utf8(block_on(file.read_all(usize::MAX)).expect("the log reads")).expect("the log is text");
+    crate::replay::replay_boundary(&log, session.position()).expect("the log replays")
+}
+
+fn event_log_session(id: &str, turns: Vec<HistoryTurn>, harness: &Harness) -> NativeWritableSession {
     let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
     let sessions = root(&home, OpenMode::Writable);
-    let harness = Harness::new();
-    let options = Options::default();
-    let event_log = block_on(sessions.start_writable_session(state("event-log"), &options, &harness.host()))
+    let mut initial = state(id);
+    initial.history = DurableHistory::new(turns);
+    let event_log = block_on(sessions.start_writable_session(initial, &Options::default(), &harness.host()))
         .expect("a fresh event-log session");
-    let mut native = NativeWritableSession::from_event_log(event_log);
+    NativeWritableSession::from_event_log(event_log)
+}
+
+#[test]
+fn event_log_compaction_starts_the_model_view_at_the_summary() {
+    let harness = Harness::new();
+    let mut native = event_log_session("event-log", vec![answered("first"), answered("second")], &harness);
 
     block_on(native.commit_context_compaction(
         CompactedSummaryHistoryTurn::new("earlier context", 2, 1),
@@ -101,37 +130,72 @@ fn event_log_compaction_writes_a_summary_turn() {
     ))
     .expect("a bare summary commits on the event-log format");
 
-    assert!(
-        native
-            .state()
-            .history
-            .turns()
-            .iter()
-            .any(|turn| matches!(turn, HistoryTurn::CompactedSummary(_))),
-        "compaction reaches the in-memory history the event log keeps"
-    );
+    for state in [native.state().clone(), replayed(&native)] {
+        assert_eq!(3, state.history.len(), "the summary follows every earlier turn");
+        assert!(matches!(
+            state.history.context(),
+            [HistoryTurn::CompactedSummary(summary)] if summary.summary == "earlier context"
+        ));
+    }
 }
 
 #[test]
-fn event_log_compaction_refuses_an_active_prefix() {
-    let home = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-    let sessions = root(&home, OpenMode::Writable);
+fn event_log_compaction_keeps_the_active_prefix_and_the_turns_after_the_cut() {
     let harness = Harness::new();
-    let options = Options::default();
-    let event_log = block_on(sessions.start_writable_session(state("event-log-prefix"), &options, &harness.host()))
-        .expect("a fresh event-log session");
-    let mut native = NativeWritableSession::from_event_log(event_log);
-    let prefix = AssistantHistoryTurn::new(UserTurn::new("first question"), "");
+    let mut native = event_log_session(
+        "event-log-prefix",
+        vec![answered("first"), answered("second")],
+        &harness,
+    );
 
-    let error = block_on(native.commit_context_compaction(
-        CompactedSummaryHistoryTurn::new("earlier context", 2, 1),
-        Some(prefix),
-        None,
+    block_on(native.commit_context_compaction(
+        CompactedSummaryHistoryTurn::new("earlier context", 1, 1),
+        Some(AssistantHistoryTurn::new(UserTurn::new("third"), "")),
+        Some(ContextHistoryCut {
+            turns: 1,
+            tool_steps: 0,
+            steering: 0,
+            external_observations: 0,
+        }),
         &harness.host(),
     ))
-    .expect_err("a prefix turn needs the conversation format");
+    .expect("a prefix and a cut commit on the event-log format");
 
-    assert_eq!(CommitError::ProjectionsUnwritable, error);
+    for state in [native.state().clone(), replayed(&native)] {
+        assert_eq!(3, state.history.context_start(), "every earlier turn stays on record");
+        let questions: Vec<_> = state
+            .history
+            .context()
+            .iter()
+            .map(|turn| match turn {
+                HistoryTurn::CompactedSummary(summary) => summary.summary.clone(),
+                HistoryTurn::Assistant(turn) => turn.user.text.clone(),
+                HistoryTurn::Interrupted(_) => "interrupted".to_owned(),
+            })
+            .collect();
+        assert_eq!(vec!["earlier context", "second", "third"], questions);
+    }
+}
+
+#[test]
+fn event_log_compaction_refuses_a_cut_inside_a_turn_it_does_not_have() {
+    let harness = Harness::new();
+    let mut native = event_log_session("event-log-cut", vec![answered("first")], &harness);
+
+    let error = block_on(native.commit_context_compaction(
+        CompactedSummaryHistoryTurn::new("earlier context", 1, 1),
+        None,
+        Some(ContextHistoryCut {
+            turns: 0,
+            tool_steps: 1,
+            steering: 0,
+            external_observations: 0,
+        }),
+        &harness.host(),
+    ))
+    .expect_err("a cut past the turn's tool steps is refused");
+
+    assert_eq!(CommitError::InvalidCompactionCut, error);
 }
 
 #[test]

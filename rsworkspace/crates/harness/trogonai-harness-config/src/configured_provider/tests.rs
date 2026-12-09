@@ -505,6 +505,7 @@ fn an_anthropic_provider_defaults_to_the_current_version_and_dropped_thinking() 
         Protocol::AnthropicMessages {
             anthropic_version: AnthropicVersion::new("2026-10-21").expect("version"),
             thinking_binding: ThinkingBinding::DropMismatched,
+            cache_ttl: CacheTtl::FiveMinutes,
         }
     );
     assert_eq!(claude.auth, Auth::ApiKeyHeader("ANTHROPIC_API_KEY".to_owned()));
@@ -520,7 +521,7 @@ fn an_anthropic_provider_defaults_to_the_current_version_and_dropped_thinking() 
 #[test]
 fn an_anthropic_provider_takes_its_own_version_binding_and_model_settings() {
     let json = anthropic_provider_json(
-        r#","anthropic_version":"2023-06-01","thinking_binding":"off","model_metadata":{"claude-opus-5-5":{"reasoning_efforts":["low","high"],"thinking":"omitted"}}"#,
+        r#","anthropic_version":"2023-06-01","thinking_binding":"off","cache_ttl":"1h","model_metadata":{"claude-opus-5-5":{"reasoning_efforts":["low","high"],"thinking":"omitted"}}"#,
     );
     let registry = Registry::parse_json(&json).expect("valid provider");
     let claude = registry.get("claude").expect("claude");
@@ -530,6 +531,7 @@ fn an_anthropic_provider_takes_its_own_version_binding_and_model_settings() {
         Protocol::AnthropicMessages {
             anthropic_version: AnthropicVersion::new("2023-06-01").expect("version"),
             thinking_binding: ThinkingBinding::Unmanaged,
+            cache_ttl: CacheTtl::OneHour,
         }
     );
     let model = claude.model("claude-opus-5-5").expect("model row");
@@ -882,6 +884,14 @@ fn a_setting_of_the_other_protocol_is_refused_like_any_unknown_field() {
                 ParseError::InvalidThinkingBinding,
             ),
             (
+                anthropic_provider_json(r#","cache_ttl":"30m""#),
+                ParseError::InvalidCacheTtl,
+            ),
+            (
+                local_provider_json(r#""cache_ttl":"1h""#),
+                ParseError::UnknownField,
+            ),
+            (
                 anthropic_provider_json(r#","model_metadata":{"m":{"thinking":"budget"}}"#),
                 ParseError::InvalidModelMetadata,
             ),
@@ -921,6 +931,7 @@ fn the_protocol_and_the_key_header_are_part_of_a_binding_and_the_version_is_not(
     changed.protocol = Protocol::AnthropicMessages {
         anthropic_version: AnthropicVersion::new("2023-06-01").expect("version"),
         thinking_binding: ThinkingBinding::Unmanaged,
+        cache_ttl: CacheTtl::OneHour,
     };
     assert_eq!(identity, changed.binding_identity());
 }

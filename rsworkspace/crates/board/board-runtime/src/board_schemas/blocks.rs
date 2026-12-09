@@ -34,7 +34,9 @@ impl BlockReader {
 
     fn check(&self, block: &Block) -> Result<(), SchemaBlockError> {
         let schema = self.definitions.get(&block.schema).ok_or(SchemaBlockError::NotFound)?;
-        value::valid(schema, &block.data)
+        serde_json::from_str(&block.data_json)
+            .ok()
+            .is_some_and(|data| value::valid(schema, &data))
             .then_some(())
             .ok_or(SchemaBlockError::Mismatch)
     }
@@ -255,6 +257,6 @@ fn read_block(id: &str, json: &str) -> Result<Block, SchemaBlockError> {
     }
     Ok(Block {
         schema: id.to_owned(),
-        data,
+        data_json: json.to_owned(),
     })
 }

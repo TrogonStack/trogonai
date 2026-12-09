@@ -173,25 +173,8 @@ impl SnapshotAccountingStore {
     }
 
     pub async fn recover_publications(&self) -> Result<usize> {
-        let tenants: Vec<TenantId> = match &self.backend {
-            Backend::Memory(rows) => rows.lock().await.keys().cloned().collect(),
-            Backend::Nats { kv, .. } => {
-                let mut keys = kv.keys().await.map_err(|_| Refusal::Backend)?;
-                let mut tenants = Vec::new();
-                while let Some(key) = keys.next().await {
-                    let key = key.map_err(|_| Refusal::Backend)?;
-                    let (tenant, _) = trogon_sandbox_protocol::parse_tenant_scoped_kv_key_any(&key)
-                        .ok_or(Refusal::MetadataMismatch)?;
-                    tenants.push(tenant);
-                    if tenants.len() > SNAPSHOT_ACCOUNTING_MAX_TENANTS {
-                        return Err(Refusal::Capacity);
-                    }
-                }
-                tenants
-            }
-        };
         let mut recovered = 0;
-        for tenant in tenants {
+        for tenant in self.tenants().await? {
             let Some(row) = self.read(&tenant).await? else {
                 continue;
             };
@@ -207,5 +190,26 @@ impl SnapshotAccountingStore {
             }
         }
         Ok(recovered)
+    }
+
+    /// Every tenant with an accounting row.
+    pub(super) async fn tenants(&self) -> Result<Vec<TenantId>> {
+        Ok(match &self.backend {
+            Backend::Memory(rows) => rows.lock().await.keys().cloned().collect(),
+            Backend::Nats { kv, .. } => {
+                let mut keys = kv.keys().await.map_err(|_| Refusal::Backend)?;
+                let mut tenants = Vec::new();
+                while let Some(key) = keys.next().await {
+                    let key = key.map_err(|_| Refusal::Backend)?;
+                    let (tenant, _) = trogon_sandbox_protocol::parse_tenant_scoped_kv_key_any(&key)
+                        .ok_or(Refusal::MetadataMismatch)?;
+                    tenants.push(tenant);
+                    if tenants.len() > SNAPSHOT_ACCOUNTING_MAX_TENANTS {
+                        return Err(Refusal::Capacity);
+                    }
+                }
+                tenants
+            }
+        })
     }
 }

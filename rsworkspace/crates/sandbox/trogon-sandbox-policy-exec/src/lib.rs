@@ -15,6 +15,8 @@ mod dependencies;
 #[cfg(any(unix, windows))]
 mod error;
 #[cfg(unix)]
+mod grant;
+#[cfg(unix)]
 mod host_env;
 #[cfg(any(unix, windows))]
 mod host_source;
@@ -57,6 +59,8 @@ pub use credentials::{CommandCredentials, MaskedFile, host_source_request};
 pub use dependencies::DependencyCheck;
 #[cfg(any(unix, windows))]
 pub use error::RuntimeError;
+#[cfg(unix)]
+pub use grant::Grant;
 #[cfg(unix)]
 pub use platform::WslVersion;
 #[cfg(any(unix, windows))]

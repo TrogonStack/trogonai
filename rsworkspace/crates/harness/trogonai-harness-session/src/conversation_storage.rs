@@ -416,9 +416,7 @@ fn metadata_from_state_with_title_origin(
         title_origin,
         subagent_child: state.subagent_child,
     };
-    if requirement == crate::format_requirement::FormatRequirement::ToolMemory {
-        metadata.require_tool_memory();
-    }
+    metadata.require_schema(requirement.metadata_schema());
     metadata
 }
 
@@ -568,12 +566,12 @@ pub(crate) async fn ensure_conversation_format_requirement(
     if requirement == crate::format_requirement::FormatRequirement::Base {
         return Ok(());
     }
-    if requirement == crate::format_requirement::FormatRequirement::ToolMemory {
+    if requirement >= crate::format_requirement::FormatRequirement::ToolMemory {
         let mut metadata = read_conversation_metadata(store)
             .await?
             .ok_or(ConversationStorageError::InvalidMetadata)?;
-        if metadata.tool_memory.is_none() {
-            metadata.require_tool_memory();
+        if metadata.tool_memory.is_none() || metadata.schema_version < requirement.metadata_schema() {
+            metadata.require_schema(requirement.metadata_schema());
             let bytes = encode_session_metadata(&metadata)?;
             let bytes = tag_component_control(store, &bytes).await?;
             store
@@ -731,11 +729,10 @@ async fn write_conversation_recovery_state_for_publication(
     {
         let bound = tag_recovery_control(
             store,
-            &serde_json::to_value(RecoveryControl {
+            &crate::plain_json::plain_value(&RecoveryControl {
                 conversation_seq,
                 checkpoint: (),
             })
-            .expect("a recovery control serializes as plain fields")
             .to_string(),
         )
         .await?;
@@ -1447,7 +1444,7 @@ async fn load_conversation_state_core_with_history(
                     .as_ref()
                     .map(crate::format_requirement::FormatRequirement::checkpoint),
             )
-            .any(|requirement| requirement == crate::format_requirement::FormatRequirement::ToolMemory))
+            .any(|requirement| requirement >= crate::format_requirement::FormatRequirement::ToolMemory))
     {
         return Err(ConversationStorageError::InvalidMetadata);
     }
@@ -2350,8 +2347,11 @@ pub(crate) async fn import_legacy_snapshot_state_admitted(
     }
     project_conversation_snapshot_locators(state.history.turns_mut());
 
+    // The event log keeps every result whole. Only the snapshots before it
+    // may have cut one short without saying so.
+    let completeness_unknown = u64::from(source_schema_version) < crate::constants::EVENT_LOG_SCHEMA_VERSION;
     if let Some(workspace) = raw_workspace.as_ref() {
-        admit_raw_migration_state(writable.store(), &state, workspace).await?;
+        admit_raw_migration_state(writable.store(), &state, workspace, completeness_unknown).await?;
     }
 
     let store = writable.store().clone();
@@ -2366,7 +2366,7 @@ pub(crate) async fn import_legacy_snapshot_state_admitted(
         )
         .await
         .map_err(ExternalizationError::Store)?;
-        externalize_conversation_results(&mut state, &mut capability).await?;
+        externalize_conversation_results(&mut state, &mut capability, completeness_unknown).await?;
 
         let temp_file = create_managed_file(dir, CONVERSATION_MIGRATION_TEMP_FILE).await?;
         let checkpoint = canonical_checkpoint_bytes(&store, &state).await?;
@@ -2444,11 +2444,9 @@ pub(crate) async fn import_legacy_snapshot_state_admitted(
 
     let position = CommitPosition {
         log_generation: EventIdentifier::generate(entropy),
-        through_seq: NonZeroU64::new(conversation_writer.last_seq().max(1))
-            .expect("conversation seq is never zero after import"),
+        through_seq: NonZeroU64::new(conversation_writer.last_seq()).unwrap_or(NonZeroU64::MIN),
         through_event_id: EventIdentifier::generate(entropy),
-        through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes().max(1))
-            .expect("committed bytes are never zero after import"),
+        through_event_log_bytes: NonZeroU64::new(conversation_writer.committed_bytes()).unwrap_or(NonZeroU64::MIN),
     };
 
     Ok(crate::loaded_writable::LoadedWritableSession::imported(
@@ -2636,6 +2634,7 @@ async fn admit_raw_migration_state(
     store: &PrivateStore,
     state: &DurableSessionState,
     workspace: &crate::layout::WorkspaceRoot,
+    completeness_unknown: bool,
 ) -> Result<(), ConversationStorageError> {
     admit_raw_result_bodies(store, state.history.turns(), state.recovery_checkpoint.as_ref()).await?;
     let mut planned = state.clone();
@@ -2643,7 +2642,7 @@ async fn admit_raw_migration_state(
     if let Some(checkpoint) = &mut planned.recovery_checkpoint {
         restore_execution_result_bodies_bounded(store, &mut checkpoint.execution, true, &[]).await?;
     }
-    crate::execution_externalization::plan_raw_migration_results(&mut planned)?;
+    crate::execution_externalization::plan_raw_migration_results(&mut planned, completeness_unknown)?;
     admit_raw_resume_encoding(&planned, workspace)
 }
 
@@ -2798,24 +2797,33 @@ async fn restore_execution_result_bodies_bounded(
     Ok(())
 }
 
+/// The read-only capability stored artifacts are read through, opened the first time one is read.
+async fn read_capability<'a>(
+    store: &PrivateStore,
+    capability: &'a mut Option<SessionChildCapability>,
+) -> Result<&'a mut SessionChildCapability, ChildStoreError> {
+    let opened = match capability.take() {
+        Some(opened) => opened,
+        None => SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly).await?,
+    };
+    Ok(capability.insert(opened))
+}
+
 async fn read_stored_tool_images(
     store: &PrivateStore,
     capability: &mut Option<SessionChildCapability>,
     handle: &str,
     raw: bool,
 ) -> Result<Vec<trogonai_harness_types::ToolImage>, ChildStoreError> {
-    if capability.is_none() {
-        *capability = Some(SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly).await?);
-    }
     if raw {
         crate::execution_externalization::load_externalized_tool_images_bounded(
-            capability.as_mut().expect("initialized above"),
+            read_capability(store, capability).await?,
             handle,
             crate::store_types::MAX_SESSION_BYTES,
         )
         .await
     } else {
-        load_externalized_tool_images(capability.as_mut().expect("initialized above"), handle).await
+        load_externalized_tool_images(read_capability(store, capability).await?, handle).await
     }
 }
 
@@ -2837,10 +2845,7 @@ async fn read_stored_result_body(
     stored_bytes: usize,
     raw: bool,
 ) -> Result<String, ChildStoreError> {
-    if capability.is_none() {
-        *capability = Some(SessionChildCapability::init(store.handle().clone(), ".".to_owned(), Mode::ReadOnly).await?);
-    }
-    let capability = capability.as_mut().expect("initialized above");
+    let capability = read_capability(store, capability).await?;
     let name = ManagedName::new(handle)?;
     let file = capability
         .open_file_read_only(ManagedChildKind::ToolResults, &name)
@@ -2865,7 +2870,7 @@ pub async fn load_conversation_recovery_state(
 ) -> Result<DurableSessionState, ConversationStorageError> {
     if read_conversation_metadata(store)
         .await?
-        .is_some_and(|metadata| metadata.schema_version >= crate::logical_read::METADATA_SCHEMA)
+        .is_some_and(|metadata| metadata.needs_logical_reader())
     {
         return Err(ConversationStorageError::InvalidMetadata);
     }

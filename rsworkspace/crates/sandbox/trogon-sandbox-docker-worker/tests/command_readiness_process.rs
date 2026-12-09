@@ -20,6 +20,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects};
 
 mod command_readiness_support;
+mod image_support;
 mod targeted_process_support;
 
 use command_readiness_support::{

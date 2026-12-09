@@ -354,9 +354,26 @@ pub enum JournalError {
     /// An append or checkpoint did not finish with a valid acknowledgement.
     #[error("portable journal must be reopened")]
     Poisoned,
+    /// The store could not confirm an append it may have stored, so the event
+    /// may be durable. The journal must be reopened to learn which.
+    #[error("portable journal write was not acknowledged and may have been stored")]
+    Unacknowledged,
+    /// The open turn has a tool call with no result, so a new prompt cannot
+    /// start until the turn is resumed or the call is rerun.
+    #[error("open turn has an unresolved tool call `{0}`; resume the turn or rerun the call first")]
+    UnresolvedToolCall(ToolCallId),
     /// The host rejected or failed the operation.
     #[error(transparent)]
     Store(#[from] JournalStoreError),
+}
+
+impl JournalError {
+    /// Whether the failed write may still have been stored, so sending it
+    /// again may repeat it.
+    #[must_use]
+    pub const fn outcome_unknown(&self) -> bool {
+        matches!(self, Self::Unacknowledged)
+    }
 }
 
 /// A serialized journal owner. Failed or cancelled writes poison this owner.
@@ -584,7 +601,14 @@ impl Journal {
         change.state.sequence = expected_receipt.sequence;
         codec::validate_state(change.state)?;
         self.poisoned = true;
-        let receipt = self.store.append(&self.id, self.cursor, &bytes).await?;
+        let receipt = self
+            .store
+            .append(&self.id, self.cursor, &bytes)
+            .await
+            .map_err(|error| match error {
+                JournalStoreError::Unavailable => JournalError::Unacknowledged,
+                error => error.into(),
+            })?;
         if receipt != expected_receipt {
             return Err(JournalError::Order);
         }

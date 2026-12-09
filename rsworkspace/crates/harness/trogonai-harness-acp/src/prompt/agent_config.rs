@@ -1,5 +1,7 @@
 //! Building the runtime configuration one ACP turn hands its agent.
 
+use std::sync::Arc;
+
 use trogonai_harness_agent::runtime_config::{GatewayTarget, RootAuthority, RuntimeConfig, StepBudget, SystemPreamble};
 use trogonai_harness_permissions::classification::ReviewOrigin;
 use trogonai_harness_session::writable::{ExternalPrompt, ExternalPromptOrigin};
@@ -32,7 +34,6 @@ pub struct AgentConfigSections {
 #[must_use]
 pub fn build_agent_config<Transport>(
     handles: &PromptHandles<Transport>,
-    model: &str,
     sections: AgentConfigSections,
     external: Option<&ExternalPrompt>,
 ) -> RuntimeConfig {
@@ -64,9 +65,9 @@ pub fn build_agent_config<Transport>(
         system_prompt,
         custom_tool_guidance: sections.custom_tool_guidance,
         skills_section: sections.skills_prompt_section,
-        model_overlay: handles.cfg.prompt_policy.model_prompt_overlay(model).map(str::to_owned),
         explicit_skills_section: sections.explicit_skills_prompt_section,
         turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
+        definition: Some(handles.cfg.prompt_policy.digest()),
     };
     config.advertised_tools_json = sections.gateway_tools_json;
     config.steps = StepBudget::of(settings.agent_step_limit);
@@ -92,6 +93,15 @@ pub fn build_agent_config<Transport>(
         current_prompt_is_root_authority,
     };
     config.context_limits = handles.context_limits;
+    config.project_notes = handles
+        .workspace_root
+        .as_ref()
+        .filter(|_| handles.connection.borrow().project_notes)
+        .map(|root| {
+            trogonai_harness_agent::project_notes::ProjectNotes::under(Arc::clone(&handles.host.files), root.as_path())
+        });
+    config.session_history_note = crate::prompt::session_history::note(handles);
+    config.notes_review = crate::prompt::session_history::reviewed(handles);
     config
 }
 

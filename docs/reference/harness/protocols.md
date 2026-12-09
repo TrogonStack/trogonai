@@ -288,6 +288,38 @@ Both of those frames name the delegating `subagent` call as
 client can file a child's question under the call that caused it without
 matching on titles.
 
+### Session journal in NATS
+
+`trogonai-agent acp` can also keep each new session's journal in a NATS
+JetStream stream, besides the session's local files, so another process can
+read the session from there. It is off unless the agent starts with:
+
+| Variable | Meaning |
+| --- | --- |
+| `TROGONAI_AGENT_JOURNAL` | `nats` turns the journal on. Any other value fails the launch. |
+| `TROGONAI_AGENT_JOURNAL_STREAM` | The stream. Default `TROGONAI_AGENT_JOURNALS`. |
+| `TROGONAI_AGENT_JOURNAL_SUBJECTS` | The stream's subject prefix. Default `trogonai.agent.journals`. |
+
+The connection uses the standard `NATS_*` settings (`NATS_URL`, `NATS_CREDS`,
+`NATS_NKEY`, `NATS_USER` and `NATS_PASSWORD`, `NATS_TOKEN`, `NATS_JWT`, and the
+TLS files), read as the `nats` CLI reads them, with TLS on unless
+`NATS_TLS_DISABLED` is set. The opt-in is a separate variable because whatever
+starts the agent may carry `NATS_URL` for its own use. A server that cannot be
+reached within 5 seconds, or a stream that does not bind `{prefix}.>`, fails the
+launch. A stream that does not exist yet is created with one replica; provision
+it ahead of time for more.
+
+Each session's journal is named by its session id. Its records sit on
+`{prefix}.{hex(session id)}.e` (events), `.s` (checkpoints) and `.a` (worker
+authority), and its blobs on `{prefix}.{hex(session id)}.b.{digest}`. Every turn
+is recorded as it runs. A session whose journal cannot be opened is not started:
+`session/new` answers with an internal error.
+
+Only new sessions keep a journal so far: a session made active again with
+`session/load` or `session/resume` keeps its local files only. Restoring a
+journal stream follows [ADR#0059](../../adr/0059-session-stream-incarnation-fencing.md):
+restore into a new stream and subject prefix, and seal the old stream.
+
 ### Observer hooks
 
 A host opts in per session with `_meta.trogonai.hooks` on `session/new`,
@@ -334,13 +366,16 @@ their own MCP runtime.
 | `dedupePointer` | Optional JSON pointer to an identity for de-duplication. |
 
 A session takes up to eight hooks; hooks sharing a point run in order.
+`promptHooks.wakeEveryMs`, 250 to 3600000 and absent by default, has the
+host run the `wake` hooks by itself that often while the session is idle; it
+needs at least one hook at the `wake` point.
 
 | Point | Called |
 | --- | --- |
 | `turn_start` | Before a turn's first model call. |
 | `tool_result` | Before every later model call of the turn: after tool results, or after a continuation. |
 | `stop` | After the model's final answer, before the turn closes. Context found here continues the turn, at most once per turn. |
-| `wake` | When the client sends `_libtrogonai/wake`. |
+| `wake` | When the client sends `_libtrogonai/wake`, and every `wakeEveryMs` while the session is idle. |
 
 The result document is the tool result's `structuredContent`, or else its
 text content parsed as JSON. With `contextPointer`, the context is the value at
@@ -372,6 +407,18 @@ ACP lets only the client start a turn, so the answer says whether to:
 turn is under way and its own boundaries pull new context, so a client that
 still sees work waiting asks again when the turn ends. A session without a
 `wake` hook is refused with invalid request.
+
+With `wakeEveryMs`, the host notices arrivals itself. Each idle round runs
+the `wake` hooks and holds what they find, exactly as a wake does, and when
+a hook returned context it had not delivered before, the host sends the
+client one `_libtrogonai/context_pending` notification with the
+`sessionId`. The client answers it with a `session/prompt`, which delivers
+the held context. The same context returned again, an empty result and a
+failed call send nothing, so one arrival is one notification, and a hook
+whose results carry only deliveries never wakes the session for anything
+else. A request that arrives while a round runs waits for it, at most the
+hooks' `timeoutMs`. No round runs while a turn does; its own boundaries pull
+context.
 
 ### Task contracts
 
@@ -585,9 +632,34 @@ deployments that accept only an older version.
 | Output limit | `max_tokens` is the request's own limit, else the model's `max_output_tokens`, else 64000. |
 | Thinking | `{"type": "adaptive", "display": "summarized"}`, unless the model's metadata sets `"thinking": "omitted"`. A thinking budget, disabled thinking and sampling parameters are never sent. |
 | Effort | A selected reasoning effort is sent as `output_config.effort`. A model offers the levels its metadata lists under `reasoning_efforts`. |
-| Prompt caching | The last `system` block and the last tool are marked as cache breakpoints, and a top-level `cache_control` asks for one on the conversation tail. |
+| Prompt caching | The last `system` block and the last tool are marked as cache breakpoints, and a top-level `cache_control` asks for one on the conversation tail. All three carry the provider's `cache_ttl`: no `ttl` for `5m`, `"ttl": "1h"` for `1h`. |
 | Images | Sent as base64 `image` blocks. A tool result's images go inside that result, and are left out of a failed result. |
 | Unsupported | Fast mode, a service tier, provider routing and a structured response format are refused before anything is sent. |
+
+#### Keeping the cache warm
+
+The five-minute cache entry lives from the start of the request that last
+wrote or read it. With `"prompt_cache_keepalive": true` in settings, an ACP
+session on an `anthropic-messages` provider with the five-minute `cache_ttl`
+re-sends its last request 30 seconds before the entry would expire, while the
+session is idle. The re-send carries the turn's final reply, so it reads the
+same prefix the next turn starts with. It asks for one output token, because
+the API refuses `max_tokens: 0` on a streamed request, and the reply is
+dropped.
+
+Each re-send bills a cache read of the conversation, 0.05 times the input
+price on Claude Opus 5.5, where an expired entry costs a 1.25 times write on
+the next turn. Re-sends stop:
+
+- when the next prompt arrives, a `/compact` starts, or the session closes,
+- after 60 minutes of idle time,
+- after a re-send that read nothing from the cache, since it paid for a full
+  write and the prefix may no longer match,
+- after a re-send that failed.
+
+Their usage is added to the session's when they stop. The setting is off by
+default, and it does nothing on the hosted gateway, on other protocols, or
+with `"cache_ttl": "1h"`.
 
 #### Saved thinking
 

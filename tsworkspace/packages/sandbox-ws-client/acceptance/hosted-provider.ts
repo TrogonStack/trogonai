@@ -9,13 +9,14 @@ import {
   providerKindSchema,
   tenantId,
 } from '@trogonai/sandbox-ws-client';
-import type { LeaseId, NativeSnapshotRef, Terminal, TerminalChunk } from '@trogonai/sandbox-ws-client';
+import type { Command, LeaseId, NativeSnapshotRef, Terminal, TerminalChunk } from '@trogonai/sandbox-ws-client';
 import { z } from 'zod';
 
 const configurationSchema = z.object({
   SANDBOX_HOSTED_ACCEPTANCE: z.literal('1'),
-  SANDBOX_ACCEPTANCE_PROVIDER: z.enum(['e2b', 'daytona', 'vercel']),
-  SANDBOX_ACCEPTANCE_IMAGE: z.string().min(1),
+  SANDBOX_ACCEPTANCE_PROVIDER: z.enum(['e2b', 'daytona', 'vercel', 'instabox']),
+  SANDBOX_ACCEPTANCE_IMAGE: z.string().min(1).optional(),
+  TROGON_SANDBOX_INSTABOX_TEMPLATE: z.string().min(1).optional(),
   SANDBOX_ACCEPTANCE_IMAGE_REGISTRY: z.string().default(''),
   SANDBOX_ACCEPTANCE_IMAGE_TAG: z.string().min(1).optional(),
   SANDBOX_ACCEPTANCE_TENANT: z.string().min(1),
@@ -138,6 +139,11 @@ async function requireTrackingBound(sandbox: Sandbox, path: string): Promise<voi
 
 try {
   const config = configurationSchema.parse(process.env);
+  const imageRepository =
+    config.SANDBOX_ACCEPTANCE_PROVIDER === 'instabox'
+      ? config.TROGON_SANDBOX_INSTABOX_TEMPLATE
+      : config.SANDBOX_ACCEPTANCE_IMAGE;
+  requireThat(imageRepository !== undefined);
   phase = 'session_authentication';
   client = await SandboxWsClient.connect({
     gatewayHttpUrl: config.SANDBOX_GATEWAY_HTTP_URL,
@@ -187,16 +193,18 @@ try {
     providerPref: [config.SANDBOX_ACCEPTANCE_PROVIDER],
     timeoutMs: 600_000,
     ports: [3333],
-    persistent: true,
+    persistent: config.SANDBOX_ACCEPTANCE_PROVIDER !== 'instabox',
   };
   const sandbox = await Sandbox.create(client, {
     ...createOptions,
     image: {
       kind: 'registry',
       reference: {
-        registry: config.SANDBOX_ACCEPTANCE_IMAGE_REGISTRY,
-        repository: config.SANDBOX_ACCEPTANCE_IMAGE,
-        ...(config.SANDBOX_ACCEPTANCE_IMAGE_TAG === undefined ? {} : { tag: config.SANDBOX_ACCEPTANCE_IMAGE_TAG }),
+        registry: config.SANDBOX_ACCEPTANCE_PROVIDER === 'instabox' ? '' : config.SANDBOX_ACCEPTANCE_IMAGE_REGISTRY,
+        repository: imageRepository,
+        ...(config.SANDBOX_ACCEPTANCE_PROVIDER === 'instabox' || config.SANDBOX_ACCEPTANCE_IMAGE_TAG === undefined
+          ? {}
+          : { tag: config.SANDBOX_ACCEPTANCE_IMAGE_TAG }),
       },
     },
   });
@@ -251,12 +259,24 @@ try {
 
   phase = 'signed_preview';
   requireThat(sandbox.supports('port_preview'));
-  const server = await sandbox.runCommand({
-    cmd: 'node',
-    args: ['-e', `require('node:http').createServer((req,res)=>res.end('${nonce}')).listen(3333,'0.0.0.0')`],
-    detached: true,
-    deadline: 'lease',
-  });
+  const previewProgram = `require('node:http').createServer((req,res)=>res.end('${nonce}')).listen(3333,'0.0.0.0')`;
+  let server: Command | undefined;
+  if (sandbox.provider === 'instabox') {
+    (
+      await sandbox.runCommand({
+        cmd: 'bash',
+        args: ['-c', `nohup node -e "$PREVIEW_PROGRAM" >/tmp/provider-acceptance-${nonce}.log 2>&1 &`],
+        env: { PREVIEW_PROGRAM: previewProgram },
+      })
+    ).throwIfFailed();
+  } else {
+    server = await sandbox.runCommand({
+      cmd: 'node',
+      args: ['-e', previewProgram],
+      detached: true,
+      deadline: 'lease',
+    });
+  }
   const preview = await sandbox.preview(3333, { waitMs: 30_000 });
   const page = await fetch(preview.url, { signal: AbortSignal.timeout(10_000) });
   requireThat(page.status === 200 && (await page.text()) === nonce);
@@ -269,11 +289,12 @@ try {
   requireThat(sameBytes(await sandbox.readFileToBuffer({ path: `${root}/binary` }), bytes));
   (await sandbox.runCommand({ cmd: 'true' })).throwIfFailed();
   if (sandbox.provider === 'e2b') {
+    requireThat(server !== undefined);
     requireThat((await client.pollCommand(sandbox.sandboxId, server.cmdId)).outcome === 'running');
   }
   checks.push(phase);
 
-  if (sandbox.provider !== 'vercel') {
+  if (sandbox.provider === 'e2b' || sandbox.provider === 'daytona') {
     phase = sandbox.provider === 'e2b' ? 'long_idle_terminal' : 'terminal_pty';
     requireThat(sandbox.supports('terminal'));
     let terminal: Terminal | undefined;
@@ -432,40 +453,48 @@ try {
     checks.push(phase);
   }
 
-  phase = 'native_snapshot_restore';
-  const receipt = await sandbox.snapshot({ acceptNative: true });
-  requireThat('reference' in receipt);
-  nativeSnapshots.push(nativeSnapshotReferenceSchema.parse(receipt.reference));
-  const restored = await Sandbox.create(client, { ...createOptions, fromSnapshot: receipt });
-  requireThat(restored.provider === sandbox.provider && grants.at(-1)?.created);
-  const restoredBytes = await restored.readFileToBuffer({ path: `${root}/binary` });
-  requireThat(sameBytes(restoredBytes, bytes));
-  (await restored.runCommand({ cmd: 'true' })).throwIfFailed();
-  if (largeHome !== undefined) {
-    const defaultChanges = await client.fileOp(restored.sandboxId, { op: 'changes' });
-    requireThat(defaultChanges.outcome === 'failed' && defaultChanges.kind === 'invalid_request');
-    await requireTrackingBound(restored, largeHome);
-    const control = await client.checkpointFiles(restored.sandboxId, `${root}/small`, { hash: true });
-    const unchanged = await client.fileChanges(restored.sandboxId, { since: control.checkpointId });
-    requireThat(
-      !unchanged.truncated &&
-        unchanged.added.length === 0 &&
-        unchanged.modified.length === 0 &&
-        unchanged.deleted.length === 0,
-    );
-    checks.push('restored_large_home_baseline_refusal');
+  if (sandbox.provider === 'instabox') {
+    phase = 'delete';
+    await sandbox.delete();
+    for (const grant of grants) if (grant.leaseId === sandbox.sandboxId) grant.brokerDeleted = true;
+    checks.push(phase);
+  } else {
+    phase = 'native_snapshot_restore';
+    const receipt = await sandbox.snapshot({ acceptNative: true });
+    requireThat('reference' in receipt);
+    nativeSnapshots.push(nativeSnapshotReferenceSchema.parse(receipt.reference));
+    const restored = await Sandbox.create(client, { ...createOptions, fromSnapshot: receipt });
+    requireThat(restored.provider === sandbox.provider && grants.at(-1)?.created);
+    const restoredBytes = await restored.readFileToBuffer({ path: `${root}/binary` });
+    requireThat(sameBytes(restoredBytes, bytes));
+    (await restored.runCommand({ cmd: 'true' })).throwIfFailed();
+    if (largeHome !== undefined) {
+      const defaultChanges = await client.fileOp(restored.sandboxId, { op: 'changes' });
+      requireThat(defaultChanges.outcome === 'failed' && defaultChanges.kind === 'invalid_request');
+      await requireTrackingBound(restored, largeHome);
+      const control = await client.checkpointFiles(restored.sandboxId, `${root}/small`, { hash: true });
+      const unchanged = await client.fileChanges(restored.sandboxId, { since: control.checkpointId });
+      requireThat(
+        !unchanged.truncated &&
+          unchanged.added.length === 0 &&
+          unchanged.modified.length === 0 &&
+          unchanged.deleted.length === 0,
+      );
+      checks.push('restored_large_home_baseline_refusal');
+    }
+    (await sandbox.runCommand({ cmd: 'true' })).throwIfFailed();
+    await sandbox.delete();
+    for (const grant of grants) if (grant.leaseId === sandbox.sandboxId) grant.brokerDeleted = true;
+    requireThat(sameBytes(await restored.readFileToBuffer({ path: `${root}/binary` }), bytes));
+    if (sandbox.provider === 'e2b') {
+      requireThat(server !== undefined);
+      requireThat((await client.pollCommand(restored.sandboxId, server.cmdId)).outcome === 'running');
+      const restoredPreview = await restored.preview(3333, { waitMs: 30_000 });
+      const response = await fetch(restoredPreview.url, { signal: AbortSignal.timeout(10_000) });
+      requireThat(response.status === 200 && (await response.text()) === nonce);
+    }
+    checks.push(phase);
   }
-  (await sandbox.runCommand({ cmd: 'true' })).throwIfFailed();
-  await sandbox.delete();
-  for (const grant of grants) if (grant.leaseId === sandbox.sandboxId) grant.brokerDeleted = true;
-  requireThat(sameBytes(await restored.readFileToBuffer({ path: `${root}/binary` }), bytes));
-  if (sandbox.provider === 'e2b') {
-    requireThat((await client.pollCommand(restored.sandboxId, server.cmdId)).outcome === 'running');
-    const restoredPreview = await restored.preview(3333, { waitMs: 30_000 });
-    const response = await fetch(restoredPreview.url, { signal: AbortSignal.timeout(10_000) });
-    requireThat(response.status === 200 && (await response.text()) === nonce);
-  }
-  checks.push(phase);
 } catch (error: unknown) {
   failure = error;
 } finally {

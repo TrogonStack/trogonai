@@ -117,21 +117,36 @@ async fn board_reply_delivers_once_to_the_linked_mock_slack_thread() -> anyhow::
                 .json()
                 .await?)
         };
-        let matched = get("/watchers/matches?wait=2").await?;
-        let matches = matched["matches"].as_array().unwrap();
-        let item = matches
-            .iter()
-            .find(|item| item["event"]["message"]["id"] == id)
-            .expect("ordinary Board reply must be leased");
+        let mut ordinary = None;
+        let mut suppressed = 0;
+        for _ in 0..3 {
+            let matched = get("/watchers/matches?wait=2").await?;
+            let matches = matched["matches"].as_array().unwrap();
+            assert_eq!(matches.len(), 1, "only one change per thread is leased at a time");
+            let item = &matches[0];
+            if item["event"]["message"]["id"] == id {
+                ordinary = Some(item.clone());
+                break;
+            }
+            assert!(
+                item["event"]["payload"]["noSync"] == true || item["event"]["payload"]["from"] == key,
+                "delivery suppression needs preserved noSync or source metadata"
+            );
+            post_json(
+                &format!("/watchers/matches/{}/ack", item["id"].as_str().unwrap()),
+                &machine,
+                json!({"lease":item["lease"]}),
+            )
+            .await?;
+            suppressed += 1;
+        }
+        let item =
+            ordinary.expect("ordinary Board reply must be leased after earlier local-only changes are acknowledged");
         assert_eq!(item["watcher"], "@sync");
         assert_eq!(item["event"]["payload"]["noSync"], false);
         assert_eq!(item["event"]["payload"]["thread"], root);
         assert_eq!(item["event"]["message"]["re"], root);
-        assert_eq!(
-            matches.len(),
-            1,
-            "Slack-origin and Board-only replies must stay out of the sync queue"
-        );
+        assert_eq!(suppressed, 1, "the local-only change precedes the outbound reply");
         let linked = get(&format!("/sync/threads/{root}")).await?;
         assert_eq!(linked["root"], root);
         assert_eq!(linked["targets"], json!([target]));
@@ -173,6 +188,18 @@ async fn board_reply_delivers_once_to_the_linked_mock_slack_thread() -> anyhow::
         assert_eq!(copies["copies"][id][&target]["message"], "1730000001.000001");
         let ack = format!("/watchers/matches/{}/ack", item["id"].as_str().unwrap());
         post_json(&ack, &machine, json!({"lease":item["lease"]})).await?;
+        let echoed = get("/watchers/matches?wait=0").await?;
+        let echo = &echoed["matches"].as_array().unwrap()[0];
+        assert_eq!(
+            echo["event"]["payload"]["from"], key,
+            "the imported change is queued with its source for echo suppression"
+        );
+        post_json(
+            &format!("/watchers/matches/{}/ack", echo["id"].as_str().unwrap()),
+            &machine,
+            json!({"lease":echo["lease"]}),
+        )
+        .await?;
         let send_receipt = async |message: &str, destination: &str, ts: &str| {
             http.post(format!("{}/sync/receipts", fixture.mount))
                 .bearer_auth(&machine)

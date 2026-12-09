@@ -306,7 +306,8 @@ impl StreamProducer<HostState> for OperationProducer {
         mut destination: Destination<'a, Self::Item, Self::Buffer>,
         finish: bool,
     ) -> Poll<Result<StreamResult, wasmtime::Error>> {
-        let capacity = destination.remaining(&mut store).unwrap_or(1);
+        // `None` is a host reader, which takes whatever is written.
+        let capacity = destination.remaining(&mut store)?.unwrap_or(1);
         match self.poll_step(cx, capacity, finish) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(Step::End) => Poll::Ready(Ok(StreamResult::Dropped)),
@@ -387,7 +388,7 @@ impl StreamProducer<HostState> for ChangeProducer {
             self.close();
             return Poll::Ready(Ok(StreamResult::Dropped));
         }
-        if destination.remaining(&mut store).unwrap_or(1) == 0 {
+        if destination.remaining(&mut store)? == Some(0) {
             return Poll::Ready(Ok(StreamResult::Completed));
         }
         let polled = {

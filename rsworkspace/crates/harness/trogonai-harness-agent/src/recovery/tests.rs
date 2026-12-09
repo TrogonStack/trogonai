@@ -129,7 +129,7 @@ fn a_wait_the_provider_asked_for_is_honoured_up_to_the_ceiling() {
 
     let over = decide(limited.with_retry_after(MAX_RETRY_AFTER + Duration::from_secs(1)));
     assert_eq!(over.delay, MAX_RETRY_AFTER);
-    assert!(over.reserve_provider_attempt);
+    assert!(!over.reserve_provider_attempt);
 
     let longest_retried = decide(limited.with_retry_after(PAUSE_RETRY_AFTER));
     assert_eq!(longest_retried.strategy, Strategy::RetryRequest);
@@ -137,7 +137,57 @@ fn a_wait_the_provider_asked_for_is_honoured_up_to_the_ceiling() {
         longest_retried.delay, MAX_RETRY_AFTER,
         "a wait still worth retrying through is capped, not believed"
     );
-    assert!(longest_retried.reserve_provider_attempt);
+    assert!(!longest_retried.reserve_provider_attempt);
+}
+
+#[test]
+fn a_run_of_rate_limits_spends_no_requests_and_pauses_after_the_limit() {
+    for hint in [None, Some(Duration::from_secs(1))] {
+        let mut pacing = RetryPacing::Idle;
+        let mut waited = Duration::ZERO;
+        for refusal in 1..=MAX_RATE_LIMIT_RETRIES {
+            let mut evidence = Evidence::new(FailureCause::RateLimited, Delivery::PossiblySent, AttemptState::new(9))
+                .with_pacing(pacing);
+            if let Some(hint) = hint {
+                evidence = evidence.with_retry_after(hint);
+            }
+            let decision = decide(evidence);
+            assert_eq!(decision.strategy, Strategy::RetryRequest, "{hint:?} refusal {refusal}");
+            assert!(decision.auto_recovers(), "{hint:?} refusal {refusal}");
+            assert!(
+                !decision.reserve_provider_attempt,
+                "a refused request is not one of the prompt's requests: {hint:?} refusal {refusal}"
+            );
+            waited += decision.delay;
+            pacing = decision.next_pacing;
+        }
+        assert!(
+            waited >= Duration::from_secs(7 * 60),
+            "a short hint does not hurry the backoff: {hint:?} waited {waited:?}"
+        );
+
+        let mut evidence =
+            Evidence::new(FailureCause::RateLimited, Delivery::PossiblySent, AttemptState::new(9)).with_pacing(pacing);
+        if let Some(hint) = hint {
+            evidence = evidence.with_retry_after(hint);
+        }
+        let paused = decide(evidence);
+        assert_eq!(paused.strategy, Strategy::Pause, "{hint:?}");
+        assert_eq!(paused.required_action, RequiredAction::ContinueLater);
+        assert!(!paused.auto_recovers());
+    }
+}
+
+#[test]
+fn only_rate_limits_in_a_row_count_toward_the_pause() {
+    let after_other_failures = Evidence::new(FailureCause::RateLimited, Delivery::PossiblySent, AttemptState::new(1))
+        .with_pacing(RetryPacing::Implicit {
+            cause: FailureCause::ProviderUnavailable,
+            attempt: MAX_RATE_LIMIT_RETRIES,
+        });
+    let decision = decide(after_other_failures);
+    assert_eq!(decision.strategy, Strategy::RetryRequest);
+    assert_eq!(decision.next_pacing.attempt_number(), 1);
 }
 
 #[test]

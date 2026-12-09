@@ -212,6 +212,7 @@ fn begun(config: &RuntimeConfig, job: &QueuedPrompt) -> TurnLoopState {
         turn_context: TraceContext::default(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     })
     .expect("a prompt that can be run")
 }
@@ -325,6 +326,7 @@ fn the_first_request_carries_the_prompt_after_everything_it_was_told() {
         turn_context: TraceContext::default(),
         stable_prefix: &prefix,
         history_messages: &history,
+        project_notes: None,
     })
     .expect("a prompt that can be run");
 
@@ -344,6 +346,7 @@ fn a_prompt_attaching_the_same_image_twice_cannot_start() {
         turn_context: TraceContext::default(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     });
 
     assert_eq!(started.err(), Some(TurnLoopStartError::Images(ImageIdError::Duplicate)));
@@ -430,7 +433,7 @@ fn a_step_is_numbered_from_one_however_the_loop_counts() {
     let tracer = Tracer::disabled();
     let mut state = begun(&config, &job);
 
-    state.begin_step(&config, TurnId::new(7), 0, &[], &tracer);
+    state.begin_step(&config, TurnId::new(7), 0, false, &[], &tracer);
 
     assert_eq!(state.current_step_index, 1);
 }
@@ -443,9 +446,9 @@ fn every_step_of_a_turn_is_drawn_under_the_group_the_first_one_opened() {
     let mut state = begun(&config, &job);
     let turn = TurnId::new(7);
 
-    let first = state.begin_step(&config, turn, 0, &[], &tracer);
+    let first = state.begin_step(&config, turn, 0, false, &[], &tracer);
     state.presentation_group = Some(first.presentation_group);
-    let second = state.begin_step(&config, turn, 1, &[], &tracer);
+    let second = state.begin_step(&config, turn, 1, false, &[], &tracer);
 
     assert_eq!(second.presentation_group, first.presentation_group);
     assert_ne!(
@@ -461,7 +464,7 @@ fn an_ordinary_step_may_still_call_tools() {
     let tracer = Tracer::disabled();
     let mut state = begun(&config, &job);
 
-    let opening = state.begin_step(&config, TurnId::new(7), 0, &[], &tracer);
+    let opening = state.begin_step(&config, TurnId::new(7), 0, false, &[], &tracer);
 
     assert_eq!(opening.last_word, None);
 }
@@ -475,8 +478,8 @@ fn a_wrapping_up_turn_spends_its_last_allowed_step_without_tools() {
     let tracer = Tracer::disabled();
     let mut state = begun(&config, &job);
 
-    let second = state.begin_step(&config, TurnId::new(7), 1, &[], &tracer);
-    let last = state.begin_step(&config, TurnId::new(7), 2, &[], &tracer);
+    let second = state.begin_step(&config, TurnId::new(7), 1, false, &[], &tracer);
+    let last = state.begin_step(&config, TurnId::new(7), 2, false, &[], &tracer);
 
     assert_eq!(second.last_word, None);
     assert_eq!(last.last_word, Some(LastWord::StepLimitWrapUp));
@@ -491,7 +494,7 @@ fn a_turn_that_fails_at_its_limit_keeps_its_tools_on_the_last_step() {
     let tracer = Tracer::disabled();
     let mut state = begun(&config, &job);
 
-    let last = state.begin_step(&config, TurnId::new(7), 2, &[], &tracer);
+    let last = state.begin_step(&config, TurnId::new(7), 2, false, &[], &tracer);
 
     assert_eq!(last.last_word, None);
 }
@@ -517,7 +520,7 @@ fn a_step_after_recovery_ran_out_of_ideas_gets_one_last_word_and_no_tools() {
         suffix.extend(denied_round(id));
     }
 
-    let opening = state.begin_step(&config, TurnId::new(7), 0, &suffix, &tracer);
+    let opening = state.begin_step(&config, TurnId::new(7), 0, false, &suffix, &tracer);
 
     assert_eq!(opening.last_word, Some(LastWord::PermissionRecovery));
 }
@@ -529,7 +532,7 @@ fn a_step_remembers_the_context_its_last_line_was_written_under() {
     let tracer = Tracer::disabled();
     let mut state = begun(&config, &job);
 
-    let opening = state.begin_step(&config, TurnId::new(7), 0, &[], &tracer);
+    let opening = state.begin_step(&config, TurnId::new(7), 0, false, &[], &tracer);
 
     assert_eq!(state.last_step_context, opening.context);
 }
@@ -794,63 +797,29 @@ fn a_turn_that_ran_out_says_so_even_when_nothing_was_learned() {
 }
 
 #[test]
-fn a_turn_that_has_only_just_started_is_not_asked_to_summarize() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-
-    assert_eq!(silent.run(), 1);
-    assert!(!silent.asks_for_a_summary(true, false));
+fn a_turn_that_ran_no_tools_has_nothing_to_account_for() {
+    assert!(!SilentAsks::new().asks_for_a_summary(true, false, false));
 }
 
 #[test]
-fn a_turn_that_has_run_tools_twice_without_a_word_is_asked_to_say_what_it_did() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
+fn a_turn_that_ran_tools_and_ended_without_a_word_is_asked_once() {
+    let mut asks = SilentAsks::new();
 
-    assert_eq!(silent.run(), 2);
-    assert!(silent.asks_for_a_summary(true, false));
-}
-
-#[test]
-fn a_turn_is_only_ever_asked_once() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
-
-    assert!(silent.asks_for_a_summary(true, false));
-    silent.stepped(false);
-    assert!(!silent.asks_for_a_summary(true, false));
-}
-
-#[test]
-fn a_step_the_model_spoke_in_starts_the_count_over() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
-    silent.stepped(true);
-
-    assert_eq!(silent.run(), 0);
-    assert!(!silent.asks_for_a_summary(true, false));
+    assert!(asks.asks_for_a_summary(true, false, true));
+    assert!(!asks.asks_for_a_summary(true, false, true));
 }
 
 #[test]
 fn a_step_that_ended_with_an_answer_is_not_a_step_to_ask_about() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
-
-    assert!(!silent.asks_for_a_summary(true, true));
+    assert!(!SilentAsks::new().asks_for_a_summary(true, true, true));
 }
 
 #[test]
 fn a_step_that_never_completed_is_not_a_step_to_ask_about_either() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
+    let mut asks = SilentAsks::new();
 
-    assert!(!silent.asks_for_a_summary(false, false));
-    assert!(silent.asks_for_a_summary(true, false));
+    assert!(!asks.asks_for_a_summary(false, false, true));
+    assert!(asks.asks_for_a_summary(true, false, true));
 }
 
 #[test]
@@ -985,4 +954,19 @@ fn compaction_that_replaces_the_history_a_calibration_was_measured_against_reset
     state.invalidate_request_token_calibration();
 
     assert_eq!(state.request_token_calibration_for(&a_model()), None);
+}
+
+#[test]
+fn a_subagent_whose_report_is_due_spends_its_next_step_reporting_without_tools() {
+    let config = a_config();
+    let job = a_job();
+    let tracer = Tracer::disabled();
+    let mut state = begun(&config, &job);
+
+    let first = state.begin_step(&config, TurnId::new(7), 0, true, &[], &tracer);
+    let next = state.begin_step(&config, TurnId::new(7), 1, true, &[], &tracer);
+
+    assert_eq!(first.last_word, None, "a first step has nothing to report yet");
+    assert_eq!(next.last_word, Some(LastWord::ReportDue));
+    assert!(next.withholds_tools());
 }

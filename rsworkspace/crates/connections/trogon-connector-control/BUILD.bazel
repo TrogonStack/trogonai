@@ -1,0 +1,26 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    compile_data = ["src/control-descriptor.json"],
+    integration_tests = {
+        "*": {"compile_data": ["tests/common/*.rs"]},
+        # Each starts a NATS JetStream server in a container through Docker.
+        "admin_mutation_recovery": {"tags": ["requires-network"]},
+        "authorization_attempts": {"tags": ["requires-network"]},
+        "authorization_attempts_callback": {"tags": ["requires-network"]},
+        "authorization_attempts_post_exchange": {"tags": ["requires-network"]},
+        "callback_gateway_directory": {"tags": ["requires-network"]},
+        "callback_gateway_exchange": {"tags": ["requires-network"]},
+        "callback_gateway_ingress": {"tags": ["requires-network"]},
+        "connection_authority_reads": {"tags": ["requires-network"]},
+        "connection_control_routes": {"tags": ["requires-network"]},
+        "connection_permission_writes": {"tags": ["requires-network"]},
+        "consent_custody": {"tags": ["requires-network"]},
+        "consent_custody_composition": {"tags": ["requires-network"]},
+        "consent_runtime": {"tags": ["requires-network"]},
+        "provider_account_claims": {"tags": ["requires-network"]},
+        "runtime_jetstream": {"tags": ["requires-network"]},
+    },
+    # Some unit tests start a NATS JetStream server in a container through Docker.
+    unit_test_tags = ["requires-network"],
+)

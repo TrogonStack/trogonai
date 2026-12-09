@@ -11,6 +11,7 @@ use testcontainers_modules::testcontainers::{
     bollard::{
         Docker,
         container::LogOutput,
+        errors::Error as BollardError,
         models::ContainerInspectResponse,
         query_parameters::{InspectContainerOptionsBuilder, LogsOptionsBuilder},
     },
@@ -82,7 +83,20 @@ impl FixtureDiagnostics {
         })
     }
 
+    #[cfg(test)]
     pub(crate) async fn start(&self, request: ContainerRequest<Nats>) -> ContainerAsync<Nats> {
+        match self.try_start(request).await {
+            Ok(container) => container,
+            Err(_) => panic!("start NATS testcontainer failed; retained diagnostics follow"),
+        }
+    }
+
+    /// Starts the container, recording any failure and handing the error back, so a caller can decide whether
+    /// it is worth another attempt.
+    pub(crate) async fn try_start(
+        &self,
+        request: ContainerRequest<Nats>,
+    ) -> Result<ContainerAsync<Nats>, TestcontainersError> {
         let consumer = self.clone();
         let request = request
             .with_container_name(&self.name)
@@ -103,14 +117,16 @@ impl FixtureDiagnostics {
         match result {
             Ok(container) => {
                 guard.completed = true;
-                container
+                Ok(container)
             }
             Err(error) => {
                 self.record(FixtureObservation::StartupResult {
                     startup_result: startup_error(&error),
                     client_phase: "connection_not_attempted",
+                    client_operation: client_operation(&error),
+                    docker_status: docker_status(&error),
                 });
-                panic!("start NATS testcontainer failed; retained diagnostics follow");
+                Err(error)
             }
         }
     }
@@ -201,7 +217,7 @@ impl FixtureDiagnostics {
             .as_deref()
             .map(|name| name.strip_prefix('/').unwrap_or(name))
             == Some(self.name.as_str())
-            && inspected.config.as_ref().and_then(|config| config.image.as_deref()) == Some(self.image)
+            && self.is_requested_image(inspected.config.as_ref().and_then(|config| config.image.as_deref()))
             && inspected
                 .config
                 .as_ref()
@@ -257,6 +273,11 @@ impl FixtureDiagnostics {
                 outcome: CollectionOutcome::Unavailable,
             }),
         }
+    }
+
+    /// Docker reports the image as requested; Podman reports its fully qualified Docker Hub name.
+    fn is_requested_image(&self, image: Option<&str>) -> bool {
+        image.map(|image| image.strip_prefix("docker.io/library/").unwrap_or(image)) == Some(self.image)
     }
 
     async fn logs(&self, docker: &Docker, id: &str) {
@@ -395,6 +416,49 @@ impl Drop for StartupEvidence<'_> {
                 self.diagnostics.report()
             );
         }
+    }
+}
+
+fn client_operation(error: &TestcontainersError) -> Option<&'static str> {
+    let TestcontainersError::Client(client) = error else {
+        return None;
+    };
+    Some(match client {
+        ClientError::Init(_) => "init",
+        ClientError::PullImage { .. } => "pull_image",
+        ClientError::CreateContainer(_) => "create_container",
+        ClientError::StartContainer(_) => "start_container",
+        ClientError::InspectContainer(_) => "inspect_container",
+        ClientError::ListContainers(_) => "list_containers",
+        ClientError::RemoveContainer(_) => "remove_container",
+        _ => "other",
+    })
+}
+
+/// Whether Docker answered a create or start with a server error. A daemon under heavy parallel load
+/// answers some of those with a 5xx and takes the next identical request, so the caller may try again.
+pub(crate) fn is_transient_docker_failure(error: &TestcontainersError) -> bool {
+    matches!(client_operation(error), Some("create_container" | "start_container"))
+        && docker_status(error).is_some_and(|status| (500..600).contains(&status))
+}
+
+fn docker_status(error: &TestcontainersError) -> Option<i64> {
+    let TestcontainersError::Client(client) = error else {
+        return None;
+    };
+    let source = match client {
+        ClientError::Init(source)
+        | ClientError::PullImage { err: source, .. }
+        | ClientError::CreateContainer(source)
+        | ClientError::StartContainer(source)
+        | ClientError::InspectContainer(source)
+        | ClientError::ListContainers(source)
+        | ClientError::RemoveContainer(source) => source,
+        _ => return None,
+    };
+    match source {
+        BollardError::DockerResponseServerError { status_code, .. } => Some(i64::from(*status_code)),
+        _ => None,
     }
 }
 

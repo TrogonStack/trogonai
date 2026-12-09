@@ -1,3 +1,7 @@
 disallowed-methods = [
     { path = "trogon_decider::Decider::decide", reason = "test deciders through trogon_decider::testing::TestCase (given/when/then); do not call decide directly" },
 ]
+
+# Bazel lints every crate with this one file, so a crate-local clippy.toml never
+# reaches it. The wire error types are returned unboxed by design.
+large-error-threshold = 512

@@ -1,20 +1,61 @@
 use RelationshipAction as A;
-use RelationshipEvent as E;
 use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
 use board_domain::{
     issue::{Issue, IssueChange, IssueStatus},
     issue_relationships::{
-        IssueGraph, IssueRelationships, Progress, RelationshipAction, RelationshipError, RelationshipEvent,
+        IssueGraph, IssueRelationships, Progress, RelationshipAction, RelationshipCommand, RelationshipError,
+        RelationshipEvent, RelationshipEventCase as E, v1,
     },
 };
 use trogon_decider::Evolve;
 
-use crate::relationship_scope::map_references;
+use crate::relationship_graph::Guarded;
 use crate::{InvalidRequest, Store, access::AccessError};
 
 use crate::relationship_scope::{BoardCallers, IssueRef};
+
+fn event(case: E) -> RelationshipEvent {
+    RelationshipEvent { event: Some(case) }
+}
+
+fn child_placed(
+    child: String,
+    parent: String,
+    before: Option<String>,
+    previous_parent: Option<String>,
+) -> RelationshipEvent {
+    event(E::ChildPlaced(Box::new(v1::ChildPlaced {
+        child,
+        parent,
+        before,
+        previous_parent,
+    })))
+}
+
+fn child_removed(child: String, parent: String) -> RelationshipEvent {
+    event(E::ChildRemoved(Box::new(v1::ChildRemoved { child, parent })))
+}
+
+fn dependency_added(blocked: String, blocker: String) -> RelationshipEvent {
+    event(E::DependencyAdded(Box::new(v1::DependencyAdded { blocked, blocker })))
+}
+
+fn dependency_removed(blocked: String, blocker: String) -> RelationshipEvent {
+    event(E::DependencyRemoved(Box::new(v1::DependencyRemoved {
+        blocked,
+        blocker,
+    })))
+}
+
+fn related_added(issue: String, other: String) -> RelationshipEvent {
+    event(E::RelatedAdded(Box::new(v1::RelatedAdded { issue, other })))
+}
+
+fn related_removed(issue: String, other: String) -> RelationshipEvent {
+    event(E::RelatedRemoved(Box::new(v1::RelatedRemoved { issue, other })))
+}
 
 impl Store {
     async fn relationship_issue(
@@ -26,16 +67,32 @@ impl Store {
     ) -> Result<String> {
         let reference = IssueRef::parse(local, reference)?;
         let caller = callers.caller(reference.board).await?.ok_or(AccessError::Denied)?;
+        let store = self.for_board(reference.board).await?;
         let id = if edit {
-            self.editable_issue(reference.board, &caller, reference.id).await?.id
+            store.editable_issue(reference.board, &caller, reference.id).await?.id
         } else {
-            self.readable_issue_id(reference.board, &caller, reference.id).await?
+            store.readable_issue_id(reference.board, &caller, reference.id).await?
         };
         Ok(IssueRef {
             board: reference.board,
             id: &id,
         }
         .qualified())
+    }
+
+    async fn require_removable_parent(&self, local: &str, callers: &impl BoardCallers, parent: &str) -> Result<()> {
+        let at = IssueRef::parse(local, parent)?;
+        if self
+            .for_board(at.board)
+            .await?
+            .deletions
+            .deleted(at.board, at.id)
+            .await?
+        {
+            return Ok(());
+        }
+        self.relationship_issue(local, callers, parent, true).await?;
+        Ok(())
     }
 
     async fn scoped_change_event(
@@ -58,52 +115,27 @@ impl Store {
                 if let Some(previous) = &previous_parent
                     && previous != &parent
                 {
-                    self.relationship_issue(local, callers, previous, true).await?;
+                    self.require_removable_parent(local, callers, previous).await?;
                 }
-                E::ChildPlaced {
-                    child: source.into(),
-                    parent,
-                    before: anchor(before).await?,
-                    previous_parent,
-                }
+                child_placed(source.into(), parent, anchor(before).await?, previous_parent)
             }
-            A::ReorderChild { child, before } => E::ChildPlaced {
-                child: edit(&child).await?,
-                parent: source.into(),
-                before: anchor(before).await?,
-                previous_parent: Some(source.into()),
-            },
+            A::ReorderChild { child, before } => child_placed(
+                edit(&child).await?,
+                source.into(),
+                anchor(before).await?,
+                Some(source.into()),
+            ),
             A::RemoveParent => {
                 let parent = graph.parent(source).ok_or(RelationshipError::Missing)?;
-                E::ChildRemoved {
-                    child: source.into(),
-                    parent: edit(parent).await?,
-                }
+                self.require_removable_parent(local, callers, parent).await?;
+                child_removed(source.into(), parent.into())
             }
-            A::AddBlockedBy { blocker } => E::DependencyAdded {
-                blocked: source.into(),
-                blocker: edit(&blocker).await?,
-            },
-            A::RemoveBlockedBy { blocker } => E::DependencyRemoved {
-                blocked: source.into(),
-                blocker: edit(&blocker).await?,
-            },
-            A::AddBlocks { blocked } => E::DependencyAdded {
-                blocked: edit(&blocked).await?,
-                blocker: source.into(),
-            },
-            A::RemoveBlocks { blocked } => E::DependencyRemoved {
-                blocked: edit(&blocked).await?,
-                blocker: source.into(),
-            },
-            A::AddRelated { issue_id } => E::RelatedAdded {
-                issue: source.into(),
-                other: edit(&issue_id).await?,
-            },
-            A::RemoveRelated { issue_id } => E::RelatedRemoved {
-                issue: source.into(),
-                other: edit(&issue_id).await?,
-            },
+            A::AddBlockedBy { blocker } => dependency_added(source.into(), edit(&blocker).await?),
+            A::RemoveBlockedBy { blocker } => dependency_removed(source.into(), edit(&blocker).await?),
+            A::AddBlocks { blocked } => dependency_added(edit(&blocked).await?, source.into()),
+            A::RemoveBlocks { blocked } => dependency_removed(edit(&blocked).await?, source.into()),
+            A::AddRelated { issue_id } => related_added(source.into(), edit(&issue_id).await?),
+            A::RemoveRelated { issue_id } => related_removed(source.into(), edit(&issue_id).await?),
             A::MarkDuplicate { .. } | A::UnmarkDuplicate => {
                 return Err(InvalidRequest("duplicate requires issue ledger").into());
             }
@@ -158,23 +190,18 @@ impl Store {
             let head = self.stream.get_info().await?.state.last_sequence;
             let caller = callers.caller(board).await?.ok_or(AccessError::Denied)?;
             let source = self.editable_issue(board, &caller, id).await?;
-            let graph = self.tenant_graph(head).await?;
+            let (cursor, graph) = self.tenant_graph_at(head).await?;
             let source_key = IssueRef { board, id: &source.id }.qualified();
-            let mut event =
-                Box::pin(self.scoped_change_event(board, callers, &source_key, &graph, action.clone())).await?;
+            let event = Box::pin(self.scoped_change_event(board, callers, &source_key, &graph, action.clone())).await?;
             graph.evolve(&event)?;
-            map_references(&mut event, |id| Ok(IssueRef::parse(board, id)?.relative(board)))?;
-            if self
-                .append_board_event_at(
-                    head,
-                    format!("board.v1.events.{board}.issue_relationships.relationships"),
-                    event.kind(),
-                    &caller.actor(),
-                    serde_json::to_vec(&event)?,
-                )
+            let command = RelationshipCommand { event };
+            match self
+                .commit_relationship_at(board, &caller.actor(), &command, cursor)
                 .await?
             {
-                return self.scoped_relationships(board, callers, id).await;
+                Guarded::Committed => return self.scoped_relationships(board, callers, id).await,
+                Guarded::Moved | Guarded::Rejected(RelationshipError::ParentChanged) => {}
+                Guarded::Rejected(error) => return Err(error.into()),
             }
         }
         Err(RelationshipError::ParentChanged.into())
@@ -223,7 +250,12 @@ impl Store {
         let mut visible = BTreeMap::<String, Issue>::new();
         for (target, ids) in boards {
             if let Some(caller) = callers.caller(target).await? {
-                for issue in self.visible_relationship_issues(target, &caller, &ids).await? {
+                for issue in self
+                    .for_board(target)
+                    .await?
+                    .visible_relationship_issues(target, &caller, &ids)
+                    .await?
+                {
                     visible.insert(
                         IssueRef {
                             board: target,

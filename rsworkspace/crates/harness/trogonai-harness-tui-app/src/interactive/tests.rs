@@ -1796,8 +1796,7 @@ fn opening_the_statusline_menu_flushes_a_frame_showing_its_header() {
     let mut menu = trogonai_harness_config::menu::statusline_menu();
     menu.open();
     assert!(menu.is_open(), "open must leave the menu open");
-    let statusline_menu =
-        statusline_menu_projection(&menu, settings_catalog_snapshot(&SettingsCatalogState::default()));
+    let statusline_menu = statusline_menu_projection(&menu, SettingsCatalogState::default());
     transcript.render_requests.request(Reason::Footer);
 
     flush_native_frame(
@@ -6965,6 +6964,49 @@ fn a_session_resumed_without_a_cached_view_shows_each_saved_turn_once() {
     assert_eq!(visible_text(&published.bytes), retained);
     assert_eq!(retained.matches("go").count(), 1, "{retained}");
     assert_eq!(retained.matches("ok").count(), 1, "{retained}");
+}
+
+/// A resumed call that never reported back may have run, so it is not shown
+/// as one that was cancelled.
+#[test]
+fn a_resumed_call_with_no_result_is_shown_as_one_that_may_have_run() {
+    with_native_writable_tool_result_runtime(|runtime| {
+        let call = ToolCall::local(
+            ToolCallId::new("held").expect("a call id"),
+            ToolName::new("shell").expect("a tool name"),
+            serde_json::json!({"action": "run", "command": "make deploy"}).to_string(),
+        );
+        let mut turn = trogonai_harness_types::history::AssistantHistoryTurn::new(
+            trogonai_harness_types::execution::UserTurn::new("go"),
+            "ok",
+        );
+        turn.execution
+            .tool_steps
+            .push(trogonai_harness_types::execution::ToolExecutionStep::new(
+                vec![call],
+                Vec::new(),
+            ));
+        let mut state = runtime
+            .writable
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("the runtime holds a writable session")
+            .state()
+            .clone();
+        state.history = trogonai_harness_session::DurableHistory::new(vec![HistoryTurn::Assistant(Box::new(turn))]);
+
+        block_on(native_worker::replay_saved_session(runtime, &state)).expect("the saved session replays");
+
+        let mut transcript = runtime.transcript.lock().unwrap();
+        let rendered = visible_text(&transcript.prepare_transcript_source(None).bytes);
+        let row = rendered
+            .lines()
+            .find(|line| line.contains("make deploy"))
+            .unwrap_or_else(|| panic!("the call has a row: {rendered}"));
+        assert!(row.contains('\u{25cc}'), "{row}");
+        assert!(!row.contains('\u{25aa}'), "{row}");
+    });
 }
 
 /// A resumed session names its commands under their finished labels,

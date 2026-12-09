@@ -401,6 +401,20 @@ pub enum Event {
 }
 
 impl Event {
+    /// Whether this event only keeps the session's own books: reply usage and
+    /// the recovery and usage checkpoints change nothing a session listing
+    /// shows except the time.
+    #[must_use]
+    pub const fn only_keeps_books(&self) -> bool {
+        matches!(
+            self,
+            Self::ReplyUsageRecorded(_)
+                | Self::UsageCheckpointed(_)
+                | Self::RecoveryCheckpointSet(_)
+                | Self::RecoveryCheckpointCleared
+        )
+    }
+
     /// What this event is.
     #[must_use]
     pub const fn kind(&self) -> Kind {
@@ -706,7 +720,7 @@ pub fn decode_frame(line: &str) -> Result<Envelope, EventLogError> {
     )
     .map_err(|_| EventLogError::InvalidFrame)?;
     let schema = counted(field(root, "schema_version")?)?;
-    let newest = crate::format_requirement::FormatRequirement::ProviderChange.event_schema();
+    let newest = crate::format_requirement::FormatRequirement::NEWEST.event_schema();
     if !(SCHEMA_VERSION..=newest).contains(&schema) {
         return Err(EventLogError::UnsupportedSchema);
     }
@@ -975,7 +989,7 @@ pub fn apply_event_to_state(
 ) -> Result<(), EventLogError> {
     let envelope = Envelope {
         log_generation: EventIdentifier::from_bytes([0; EventIdentifier::BYTES]),
-        seq: NonZeroU64::new(1).expect("one"),
+        seq: NonZeroU64::MIN,
         event_id: EventIdentifier::from_bytes([0; EventIdentifier::BYTES]),
         timestamp: UnixMillis::new(timestamp_ms),
         event,

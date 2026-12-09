@@ -158,6 +158,7 @@ impl ResourceEnforcer {
     pub fn prepare(&self, limits: &ResourceLimits) -> io::Result<PreparedLimits> {
         self.check_cpu_quota(limits)?;
         let mut rlimits = Vec::new();
+        let mut processes = None;
         if let Some(cpu) = limits.cpu_time {
             let seconds = u64::from(cpu.seconds());
             rlimits.push(RlimitSetting::new(libc::RLIMIT_CPU as _, seconds, seconds + 1));
@@ -173,14 +174,18 @@ impl ResourceEnforcer {
                     let bytes = memory.bytes();
                     rlimits.push(RlimitSetting::new(libc::RLIMIT_DATA as _, bytes, bytes));
                 }
-                let processes = u64::from(limits.processes.count());
-                rlimits.push(RlimitSetting::new(libc::RLIMIT_NPROC as _, processes, processes));
+                processes = Some(u64::from(limits.processes.count()));
                 None
             }
         };
 
         let procs = cgroup.as_ref().map(LeaseCgroup::procs_path).transpose()?;
-        Ok(PreparedLimits { cgroup, procs, rlimits })
+        Ok(PreparedLimits {
+            cgroup,
+            procs,
+            rlimits,
+            processes,
+        })
     }
 
     fn check_cpu_quota(&self, limits: &ResourceLimits) -> io::Result<()> {
@@ -233,9 +238,17 @@ pub struct PreparedLimits {
     cgroup: Option<LeaseCgroup>,
     procs: Option<CString>,
     rlimits: Vec<RlimitSetting>,
+    processes: Option<u64>,
 }
 
 impl PreparedLimits {
+    /// The process limit an rlimit has to enforce. [`Self::install`] leaves
+    /// it out: it counts the user's tasks in the user namespace it is set
+    /// in, so it is set on the sandbox once that has its own.
+    pub fn rlimit_processes(&self) -> Option<u64> {
+        self.processes
+    }
+
     pub fn install(&self, cmd: &mut Command) {
         let procs = self.procs.clone();
         let rlimits = self.rlimits.clone();

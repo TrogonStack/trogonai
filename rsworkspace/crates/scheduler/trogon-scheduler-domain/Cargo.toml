@@ -21,9 +21,9 @@ runtime-snapshot = ["dep:trogon-decider-runtime", "trogonai-proto/runtime-snapsh
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-chrono-tz = "0.10"
+chrono-tz = { workspace = true }
 cron = "0.17"
-rrule = { version = "0.14", optional = true }
+rrule = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

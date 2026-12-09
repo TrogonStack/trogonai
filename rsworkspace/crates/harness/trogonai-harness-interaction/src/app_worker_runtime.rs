@@ -44,14 +44,17 @@ pub enum CancellationEvent<'a> {
 /// Whether a detached batch contains the closure needed to admit a cancelled
 /// tool start.
 #[must_use]
-pub fn batch_contains_interrupted_closure(events: &[CancellationEvent<'_>], id: &ToolLifecycleId) -> bool {
+fn batch_contains_interrupted_closure(events: &[CancellationEvent<'_>], id: &ToolLifecycleId) -> bool {
     events.iter().any(|event| {
         let CancellationEvent::ToolLifecycle(lifecycle) = event else {
             return false;
         };
         match lifecycle {
             ToolLifecycleEvent::Terminal(terminal) => {
-                terminal.outcome.kind == ToolOutcomeKind::Cancelled && terminal.id == *id
+                matches!(
+                    terminal.outcome.kind,
+                    ToolOutcomeKind::Cancelled | ToolOutcomeKind::Unknown
+                ) && terminal.id == *id
             }
             ToolLifecycleEvent::TurnFinished(finished) => {
                 finished.outcome == TurnPresentationOutcome::Interrupted && finished.turn == id.turn
@@ -291,7 +294,7 @@ pub fn open_worker_model_picker<E>(runtime: &Runtime, open: impl FnOnce() -> Res
 
 /// Formats web-search progress for the worker status row.
 #[must_use]
-pub fn format_web_search_progress(progress: &WebSearchProgress) -> String {
+pub(crate) fn format_web_search_progress(progress: &WebSearchProgress) -> String {
     match progress {
         WebSearchProgress::QueryStarted(query) => {
             format!("● Searching\x1b[0m \x1b[38;5;245m{}\x1b[0m", clipped_label(query, 120))
@@ -308,7 +311,7 @@ pub fn format_web_search_progress(progress: &WebSearchProgress) -> String {
 
 /// Formats web-fetch progress for the worker status row.
 #[must_use]
-pub fn format_web_fetch_progress(progress: &WebFetchProgress) -> String {
+pub(crate) fn format_web_fetch_progress(progress: &WebFetchProgress) -> String {
     match progress {
         WebFetchProgress::Fetching(url) => {
             format!("● Fetching\x1b[0m \x1b[38;5;245m{}\x1b[0m", clipped_label(url, 120))

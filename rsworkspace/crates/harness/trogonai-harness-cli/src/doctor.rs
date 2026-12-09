@@ -442,6 +442,10 @@ async fn append_session_diagnostic_checks(
         let status = session_issue_status(diagnostic.kind);
         let recovery = recovery_action_for_session_diagnostic(diagnostic.kind, &diagnostic.session_id);
         let kind_name = session_issue_kind_label(diagnostic.kind);
+        #[expect(
+            clippy::expect_used,
+            reason = "a growth diagnostic always carries the byte count it grew from and a paired frame count"
+        )]
         let detail = if let Some(growth_bytes) = diagnostic.growth_bytes {
             format!(
                 "session {}: {kind_name} bytes={} growth_bytes={growth_bytes} growth_frames={}; recovery={recovery}",

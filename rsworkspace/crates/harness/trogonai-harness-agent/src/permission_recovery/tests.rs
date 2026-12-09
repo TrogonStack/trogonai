@@ -1,4 +1,7 @@
 use super::*;
+use trogonai_harness_types::PersistedToolStatus;
+use trogonai_harness_types::execution::{FileEvidence, FileEvidenceAction, ToolExecutionStep};
+use trogonai_harness_types::persisted_result::PersistedToolResult;
 use trogonai_harness_types::{ToolCallId, ToolName};
 
 const DENIED: &str = r#"{"error":{"type":"tool_permission_denied","reason":"auto_denied"}}"#;
@@ -179,4 +182,98 @@ fn only_the_persons_own_words_reach_the_execution_context() {
         "a model's account of the call is not evidence about the call"
     );
     assert!(!built.as_str().contains("and hurry"));
+}
+
+fn evidence(path: &str, action: FileEvidenceAction) -> FileEvidence {
+    FileEvidence::new(
+        path,
+        ToolCallId::new("c").unwrap(),
+        ToolName::new("edit_file").unwrap(),
+        action,
+    )
+}
+
+fn recording(files: Vec<FileEvidence>) -> ExecutionMemory {
+    ExecutionMemory {
+        files,
+        ..ExecutionMemory::default()
+    }
+}
+
+/// A round of one call to `tool` that ended as `status`.
+fn called(id: &str, tool: &str, arguments: &str, status: PersistedToolStatus) -> ToolExecutionStep {
+    let id = ToolCallId::new(id).unwrap();
+    let name = ToolName::new(tool).unwrap();
+    ToolExecutionStep::new(
+        vec![ToolCall::local(id.clone(), name.clone(), arguments.into())],
+        vec![PersistedToolResult::new(id, name, status, "")],
+    )
+}
+
+#[test]
+fn a_report_due_notice_names_each_file_the_turn_changed_once() {
+    let mut failed = evidence("calq/broken.py", FileEvidenceAction::Edit);
+    failed.status = PersistedToolStatus::Failure;
+    let mut execution = recording(vec![
+        evidence("calq/parser.py", FileEvidenceAction::Write),
+        evidence("SPEC.md", FileEvidenceAction::Read),
+        evidence("calq/parser.py", FileEvidenceAction::Edit),
+        failed,
+    ]);
+    execution.tool_steps = vec![
+        called(
+            "r",
+            "rename_file",
+            r#"{"old_path":"calq/old.py","new_path":"calq/lexer.py"}"#,
+            PersistedToolStatus::Success,
+        ),
+        called(
+            "d",
+            "delete_file",
+            r#"{"path":"calq/tmp.py"}"#,
+            PersistedToolStatus::Success,
+        ),
+        called(
+            "c",
+            "copy_file",
+            r#"{"source":"calq/template.py","destination":"calq/runtime.py"}"#,
+            PersistedToolStatus::Success,
+        ),
+        called(
+            "x",
+            "delete_file",
+            r#"{"path":"calq/kept.py"}"#,
+            PersistedToolStatus::Denied,
+        ),
+    ];
+
+    assert_eq!(
+        report_due_notice(&execution),
+        format!(
+            "{} Files it changed: calq/parser.py, calq/old.py, calq/lexer.py, calq/tmp.py, calq/runtime.py.",
+            crate::constants::REPORT_DUE_FALLBACK
+        ),
+        "a copy's source and a refused delete changed nothing"
+    );
+}
+
+#[test]
+fn a_report_due_notice_with_no_changes_is_the_plain_fallback() {
+    let execution = recording(vec![evidence("SPEC.md", FileEvidenceAction::Read)]);
+
+    assert_eq!(report_due_notice(&execution), crate::constants::REPORT_DUE_FALLBACK);
+}
+
+#[test]
+fn a_report_due_notice_counts_the_files_past_its_limit() {
+    let execution = recording(
+        (0..crate::constants::MAX_NAMED_CHANGED_FILES + 3)
+            .map(|n| evidence(&format!("f{n}.py"), FileEvidenceAction::Write))
+            .collect(),
+    );
+
+    let notice = report_due_notice(&execution);
+
+    assert!(notice.ends_with(", and 3 more."), "{notice}");
+    assert!(!notice.contains(&format!("f{}.py", crate::constants::MAX_NAMED_CHANGED_FILES)));
 }

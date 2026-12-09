@@ -1,3 +1,6 @@
+mod constants;
+use constants::{CHANNEL_FRAMES, OPEN_TIMEOUT};
+
 use super::{CONTINUE, MAX_FRAME, RelayError, credit, parse};
 use futures_util::{SinkExt, StreamExt};
 use std::{thread, time::Duration};
@@ -18,8 +21,6 @@ use tokio_tungstenite::{
 };
 use url::Url;
 
-const CHANNEL_FRAMES: usize = 16;
-const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub(super) struct Transport {
@@ -183,55 +184,4 @@ impl Drop for Transport {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn requires_secure_remote_relays_and_rejects_credentials_or_fragments() {
-        for endpoint in [
-            "ws://127.0.0.1:8000/relay",
-            "ws://localhost/",
-            "ws://[::1]:9000/",
-            "wss://relay.example.org/",
-        ] {
-            assert!(request(endpoint, None).is_ok(), "{endpoint}");
-        }
-        for endpoint in [
-            "ws://relay.example.org/",
-            "http://127.0.0.1/",
-            "wss://user:password@relay.example.org/",
-            "wss://relay.example.org/#fragment",
-            "wss://relay.example.org/\r\nInjected: yes",
-        ] {
-            assert!(
-                matches!(request(endpoint, None), Err(RelayError::Endpoint)),
-                "{endpoint}"
-            );
-        }
-    }
-
-    #[test]
-    fn origin_is_an_origin_and_cannot_inject_headers() -> Result<(), RelayError> {
-        let valid = request("wss://relay.example.org/", Some("https://console.example.org:443/"))?;
-        assert_eq!(
-            valid.headers().get(ORIGIN).and_then(|value| value.to_str().ok()),
-            Some("https://console.example.org")
-        );
-        for origin in [
-            "https://console.example.org/path",
-            "https://console.example.org/?query",
-            "https://user@console.example.org/",
-            "file:///console",
-            "https://console.example.org/\r\nInjected: yes",
-        ] {
-            assert!(
-                matches!(
-                    request("wss://relay.example.org/", Some(origin)),
-                    Err(RelayError::Origin)
-                ),
-                "{origin}"
-            );
-        }
-        Ok(())
-    }
-}
+mod tests;

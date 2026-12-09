@@ -94,10 +94,25 @@ pub fn selected_tool_message(name: &str) -> String {
     )
 }
 
-/// What the model is told when the name it selected is not one it may have.
+/// What the model is told when the name it selected is not one it may have,
+/// with the closest names it may select instead, when there are any.
+///
+/// Models often drop the `mcp_<server>_` prefix, and a bare refusal leaves them
+/// nothing to correct it with.
 #[must_use]
-pub fn unselectable_tool_message(name: &str) -> String {
-    format!("Dynamic MCP tool not found or not allowed: {name}")
+pub fn unselectable_tool_message(name: &str, closest: &[String]) -> String {
+    let refusal = format!("Dynamic MCP tool not found or not allowed: {name}");
+    if closest.is_empty() {
+        return refusal;
+    }
+    let names: Vec<String> = closest
+        .iter()
+        .map(|candidate| format!("`{}`", ModelScalar::encode(candidate).as_str()))
+        .collect();
+    format!(
+        "{refusal}. Closest tools you may select: {}. Call mcp_select_tool with one of these exact names.",
+        names.join(", ")
+    )
 }
 
 #[cfg(test)]

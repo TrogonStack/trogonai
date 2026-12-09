@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogon_sandbox_wasm_machine::{ExecutionLocation, Machine};
 
 pub(super) const WINDOW: Duration = Duration::from_secs(30);
@@ -139,7 +140,7 @@ impl PcHistogram {
     }
 
     pub(super) fn from_environment() -> Result<Self, PcError> {
-        match std::env::var_os("SANDBOX_COLD_PC_HISTOGRAM_PATH") {
+        match SystemEnv.var_os("SANDBOX_COLD_PC_HISTOGRAM_PATH") {
             Some(path) => {
                 let path = PathBuf::from(path);
                 if !path.is_absolute() {

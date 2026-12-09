@@ -2,6 +2,7 @@ use trogon_aauth_verify::{StaticJwks, SystemTimeSource, TokenVerifier};
 use trogon_identity_types::aauth::federation::AsTokenRequest;
 
 use super::*;
+use crate::mint::nest_act;
 use crate::test_support::{jwk_set, key_fixture, mint_agent_jwt, mint_auth_jwt_raw, mint_resource_jwt, now_unix};
 use crate::trust::TrustBasisRecord;
 
@@ -353,72 +354,8 @@ async fn verify_request_rejects_subagent_parent_mismatch() {
 
 #[tokio::test]
 async fn verify_request_accepts_trusted_upstream_token_bound_to_intermediary() {
-    let now = now_unix();
+    let verified = verify_with_upstream_act(None).await.unwrap();
 
-    // The upstream (call-chaining) issuer must itself be trusted, alongside the PS.
-    let mut trust = TrustRegistry::from_entries([(PS_ISS.to_string(), TrustBasisRecord::PreEstablished)]).unwrap();
-    let upstream_issuer_key = key_fixture("upstream-as-kid");
-    trust.trust(
-        crate::trust::PsIssuer::new("https://upstream-as.example").unwrap(),
-        TrustBasisRecord::PreEstablished,
-    );
-
-    let mut jwks = StaticJwks::new();
-    let as_key = key_fixture("as-kid-2");
-    let ap_key = key_fixture("ap-kid-2");
-    let resource_key = key_fixture("resource-kid-2");
-    let agent_key = key_fixture("agent-key-2");
-
-    let agent_token = mint_agent_jwt(
-        &ap_key,
-        "ap-kid-2",
-        AP_ISS,
-        "aauth:intermediary@agent.example",
-        &agent_key.jwk_json,
-        None,
-        now,
-    );
-    let agent_jkt = trogon_aauth_verify::jwk_thumbprint(&agent_key.jwk_json).unwrap();
-    let resource_token = mint_resource_jwt(
-        &resource_key,
-        "resource-kid-2",
-        RESOURCE_ISS,
-        AS_ISS,
-        "aauth:intermediary@agent.example",
-        &agent_jkt,
-        "documents:read",
-        now,
-    );
-
-    // Upstream token's aud MUST equal the intermediary agent_token's iss (AP_ISS).
-    let upstream_token = mint_auth_jwt_raw(
-        &upstream_issuer_key,
-        "upstream-as-kid",
-        "https://upstream-as.example",
-        AP_ISS,
-        "user:alice",
-        "aauth:root@agent.example",
-        "root-jkt",
-        &serde_json::json!({"kty": "EC"}),
-        "documents:read",
-        None,
-        now,
-    );
-
-    jwks.insert("https://upstream-as.example", jwk_set(&[&upstream_issuer_key]));
-    jwks.insert(AP_ISS, jwk_set(&[&ap_key]));
-    jwks.insert(RESOURCE_ISS, jwk_set(&[&resource_key]));
-    jwks.insert(AS_ISS, jwk_set(&[&as_key]));
-    let verifier = TokenVerifier::new(jwks, SystemTimeSource);
-
-    let req = AsTokenRequest {
-        resource_token,
-        agent_token,
-        subagent_token: None,
-        upstream_token: Some(upstream_token),
-    };
-
-    let (verified, _) = verify_request(&verifier, &trust, AS_ISS, PS_ISS, &req).await.unwrap();
     let upstream = verified.upstream.expect("upstream present");
     assert_eq!(upstream.claims.iss, "https://upstream-as.example");
     assert_eq!(upstream.claims.aud, AP_ISS);
@@ -740,4 +677,109 @@ async fn verify_request_rejects_subagent_identifier_binding_mismatch() {
         err,
         RequestVerificationError::ResourceTokenSubagentIdentifierMismatch
     ));
+}
+
+/// Verifies a call-chaining request from `aauth:intermediary@agent.example`
+/// whose upstream token, from a trusted issuer and bound to the
+/// intermediary's agent provider, carries `act`.
+async fn verify_with_upstream_act(act: Option<serde_json::Value>) -> Result<VerifiedRequest, RequestVerificationError> {
+    let now = now_unix();
+    let upstream_iss = "https://upstream-as.example";
+    let mut trust = TrustRegistry::from_entries([(PS_ISS.to_string(), TrustBasisRecord::PreEstablished)]).unwrap();
+    trust.trust(
+        crate::trust::PsIssuer::new(upstream_iss).unwrap(),
+        TrustBasisRecord::PreEstablished,
+    );
+    let (upstream_key, as_key, ap_key, resource_key, agent_key) = (
+        key_fixture("upstream-as-kid-act"),
+        key_fixture("as-kid-act"),
+        key_fixture("ap-kid-act"),
+        key_fixture("resource-kid-act"),
+        key_fixture("agent-key-act"),
+    );
+    let intermediary = "aauth:intermediary@agent.example";
+    let agent_token = mint_agent_jwt(
+        &ap_key,
+        "ap-kid-act",
+        AP_ISS,
+        intermediary,
+        &agent_key.jwk_json,
+        None,
+        now,
+    );
+    let agent_jkt = trogon_aauth_verify::jwk_thumbprint(&agent_key.jwk_json).unwrap();
+    let resource_token = mint_resource_jwt(
+        &resource_key,
+        "resource-kid-act",
+        RESOURCE_ISS,
+        AS_ISS,
+        intermediary,
+        &agent_jkt,
+        "documents:read",
+        now,
+    );
+    let upstream_token = mint_auth_jwt_raw(
+        &upstream_key,
+        "upstream-as-kid-act",
+        upstream_iss,
+        AP_ISS,
+        "user:alice",
+        "aauth:root@agent.example",
+        "root-jkt",
+        &serde_json::json!({"kty": "EC"}),
+        "documents:read",
+        act,
+        now,
+    );
+    let jwks = StaticJwks::new()
+        .with(upstream_iss, jwk_set(&[&upstream_key]))
+        .with(AP_ISS, jwk_set(&[&ap_key]))
+        .with(RESOURCE_ISS, jwk_set(&[&resource_key]))
+        .with(AS_ISS, jwk_set(&[&as_key]));
+    let verifier = TokenVerifier::new(jwks, SystemTimeSource);
+    let req = AsTokenRequest {
+        resource_token,
+        agent_token,
+        subagent_token: None,
+        upstream_token: Some(upstream_token),
+    };
+    verify_request(&verifier, &trust, AS_ISS, PS_ISS, &req)
+        .await
+        .map(|(verified, _)| verified)
+}
+
+/// An `act` chain of `hops` valid agents, outermost first.
+fn act_chain(hops: usize) -> serde_json::Value {
+    let chain = (0..hops).fold(None, |inner, hop| {
+        Some(nest_act(format!("aauth:hop{hop}@agent.example"), inner))
+    });
+    serde_json::to_value(chain).unwrap()
+}
+
+#[tokio::test]
+async fn an_upstream_act_chain_naming_an_invalid_agent_is_refused() {
+    let act = serde_json::json!({ "agent": "aauth:hop@agent.example", "act": { "agent": "Not An Agent" } });
+
+    let Err(error) = verify_with_upstream_act(Some(act)).await else {
+        panic!("an upstream act chain naming an invalid agent was accepted");
+    };
+
+    assert!(
+        matches!(error, RequestVerificationError::UpstreamActChain(_)),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_upstream_act_chain_the_intermediary_hop_would_make_too_deep_is_refused() {
+    let longest = trogon_aauth_verify::constants::MAX_CHAIN_DEPTH;
+
+    let Err(error) = verify_with_upstream_act(Some(act_chain(longest))).await else {
+        panic!("an upstream act chain at the depth limit was accepted");
+    };
+    assert!(
+        matches!(error, RequestVerificationError::UpstreamActChain(_)),
+        "{error:?}"
+    );
+    assert!(verify_with_upstream_act(Some(act_chain(longest - 1))).await.is_ok());
 }

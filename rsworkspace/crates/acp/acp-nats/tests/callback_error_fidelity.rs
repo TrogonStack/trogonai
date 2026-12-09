@@ -251,7 +251,7 @@ async fn dispatch(suffix: &str, headers: HeaderMap, payload: Bytes, peer_error: 
     });
     let bridge = Arc::new(Bridge::new(
         nats.clone(),
-        (),
+        trogon_nats::jetstream::MockJetStreamClient::new(),
         SystemClock,
         &opentelemetry::global::meter("callback-error-contract"),
         Config::new(

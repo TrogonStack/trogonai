@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
 //! What a second reading of the policy does to a call that is about to run.
 
 use std::path::Path;

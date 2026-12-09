@@ -139,7 +139,7 @@ async fn a_childs_extension_calls_reach_the_client_by_exact_name_and_the_answer_
     let client = Arc::new(RecordingClient::default());
     let bridge = Arc::new(Bridge::new(
         nats.clone(),
-        (),
+        acp_nats::NatsJetStreamClient::new(async_nats::jetstream::new(nats.clone())),
         SystemClock,
         &opentelemetry::global::meter("acp-host-ext-round-trip"),
         Config::new(prefix.clone(), NatsConfig::from_url(server.address())),

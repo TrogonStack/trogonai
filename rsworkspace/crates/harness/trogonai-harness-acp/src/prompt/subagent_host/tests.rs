@@ -21,8 +21,8 @@ use trogonai_harness_host::memory::{GatedTransport, ScriptedReply, ScriptedTrans
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_subagent::child_limit::ChildLimit;
 use trogonai_harness_subagent::model_contract::{MessageInput, RequestInput, validate_request};
-use trogonai_harness_subagent::operation::OutcomeCode;
 use trogonai_harness_subagent::outcome::OutcomeReport;
+use trogonai_harness_subagent::tool_host::managed::ManagedExecutionResult;
 use trogonai_harness_telemetry::{CapturingTelemetrySink, SpanContext, TelemetryRecord};
 use trogonai_harness_types::ToolCallId;
 use trogonai_harness_types::{ModelId, ProviderId};
@@ -164,6 +164,23 @@ fn execute_create_command_is_not_host_unavailable() {
         OutcomeReport::Reached { .. } => None,
     };
     assert_ne!(code, Some("host_unavailable"));
+}
+
+#[test]
+fn a_create_receipt_reaches_the_model_in_the_tool_contract_s_shape() {
+    let (ctx, host, _provider) = bound_provider_state();
+    let bundle = host.as_deref().expect("a host bundle was installed");
+    let (outcome, _completion) = block_on(bundle.execute(
+        ctx.borrow().detached(),
+        &create_command("review auth flow"),
+        &ToolCallId::new("call-create-shape").expect("a tool call id"),
+        None,
+    ));
+    let rendered: serde_json::Value = serde_json::from_str(&outcome.render()).expect("the answer is JSON");
+    assert_eq!(rendered["ok"], true, "{rendered}");
+    assert_eq!(rendered["status"], "created", "{rendered}");
+    assert_eq!(rendered["requested"]["outcome"], "created", "{rendered}");
+    assert!(rendered["requested"]["next"].is_string(), "{rendered}");
 }
 
 fn hooked_host() -> (
@@ -497,22 +514,9 @@ fn execute_milestone_message_is_not_host_unavailable() {
 }
 
 #[test]
-fn outcome_from_envelope_defaults_failed_codes_to_host_failure() {
-    let outcome = outcome_from_envelope("inv-6", r#"{"ok":false}"#);
-    assert!(matches!(
-        outcome.report,
-        trogonai_harness_subagent::outcome::OutcomeReport::Refused {
-            code,
-            retryable: false,
-            ..
-        } if code.as_str() == "host_failure"
-    ));
-}
-
-#[test]
 fn a_managed_child_limit_refusal_reaches_the_model_as_not_retryable_with_its_guidance() {
     for limit in ChildLimit::ALL {
-        let outcome = outcome_from_managed(
+        let outcome = managed_outcome(
             "inv-limit",
             trogonai_harness_subagent::tool_host::managed::managed_error_result(limit.code()),
         );
@@ -529,134 +533,13 @@ fn a_managed_child_limit_refusal_reaches_the_model_as_not_retryable_with_its_gui
 }
 
 #[test]
-fn an_ordinary_running_cap_refusal_keeps_its_guidance_through_the_envelope() {
-    let envelope = trogonai_harness_subagent::tool_host::limit_refusal(
-        &trogonai_harness_subagent::name::OperationId::new("inv-cap").expect("an id"),
-        None,
-        ChildLimit::RunningChildren,
-        1 << 16,
-    );
-    let outcome = outcome_from_envelope("inv-cap", &envelope);
-    assert!(matches!(
-        &outcome.report,
-        trogonai_harness_subagent::outcome::OutcomeReport::Refused {
-            code,
-            retryable: false,
-            ..
-        } if code.as_str() == "too_many_running_children"
-    ));
-    assert!(outcome.render().contains(ChildLimit::RunningChildren.guidance()));
-}
-
-#[test]
-fn outcome_from_envelope_honors_explicit_retryable_refusals() {
-    let outcome = outcome_from_envelope("inv-7", r#"{"ok":false,"error_code":"child_busy","retryable":true}"#);
-    assert!(matches!(
-        outcome.report,
-        trogonai_harness_subagent::outcome::OutcomeReport::Refused {
-            code,
-            retryable: true,
-            ..
-        } if code.as_str() == "child_busy"
-    ));
-}
-
-#[test]
-fn outcome_from_envelope_reaches_even_when_child_id_is_omitted() {
-    let outcome = outcome_from_envelope("inv-8", r#"{"ok":true}"#);
-    assert!(outcome.child_id.is_none());
-    assert!(matches!(
-        outcome.report,
-        trogonai_harness_subagent::outcome::OutcomeReport::Reached { .. }
-    ));
-}
-
-#[test]
-fn outcome_from_envelope_honors_retryable_success_envelopes() {
-    let outcome = outcome_from_envelope("inv-9", r#"{"ok":true,"retryable":true}"#);
-    assert!(matches!(
-        outcome.report,
-        trogonai_harness_subagent::outcome::OutcomeReport::Reached { .. }
-    ));
-}
-
-#[test]
-fn outcome_from_envelope_refuses_malformed_json() {
-    let outcome = outcome_from_envelope("inv-1", "{not json");
-    assert!(matches!(
-        outcome.report,
-        trogonai_harness_subagent::outcome::OutcomeReport::Refused {
-            code,
-            retryable: true,
-            ..
-        } if code.as_str() == "host_failure"
-    ));
-}
-
-#[test]
-fn outcome_from_envelope_refuses_when_ok_is_missing() {
-    let outcome = outcome_from_envelope("inv-2", r#"{"child_id":"x"}"#);
-    assert!(matches!(
-        outcome.report,
-        trogonai_harness_subagent::outcome::OutcomeReport::Refused {
-            code,
-            retryable: true,
-            ..
-        } if code.as_str() == "host_failure"
-    ));
-}
-
-#[test]
-fn outcome_from_envelope_maps_error_codes_from_failed_envelopes() {
-    let outcome = outcome_from_envelope(
-        "inv-3",
-        r#"{"ok":false,"error_code":"child_missing","retryable":false}"#,
-    );
-    assert!(matches!(
-        outcome.report,
-        trogonai_harness_subagent::outcome::OutcomeReport::Refused {
-            code,
-            retryable: false,
-            ..
-        } if code.as_str() == "child_missing"
-    ));
-}
-
-#[test]
-fn outcome_from_envelope_reaches_with_child_id_and_operation_id() {
-    let envelope = r#"{"ok":true,"child_id":"00000000-0000-4000-8000-000000000002","operation_id":"op-1"}"#;
-    let outcome = outcome_from_envelope("inv-4", envelope);
-    assert_eq!(
-        outcome.child_id,
-        Some(SessionId::new("00000000-0000-4000-8000-000000000002").expect("a session id"))
-    );
-    assert_eq!(outcome.operation_id.as_str(), "op-1");
-    assert!(matches!(
-        outcome.report,
-        OutcomeReport::Reached {
-            status: trogonai_harness_subagent::outcome::OutcomeStatus::Reached(OutcomeCode::Created),
-            ..
-        }
-    ));
-}
-
-#[test]
-fn outcome_from_envelope_falls_back_to_invocation_operation_id() {
-    let outcome = outcome_from_envelope("inv-5", r#"{"ok":true}"#);
-    assert_eq!(
-        outcome.operation_id.as_str(),
-        OperationId::for_invocation("inv-5").as_str()
-    );
-}
-
-#[test]
 fn outcome_from_managed_omits_the_scheduler_envelope_on_both_arms() {
     // Counterfactual this guards against: a `.contains()` check on the failure sentence
     // alone cannot tell a flat body from one wrapped in the scheduler-identity envelope,
     // because `with_reason` writes the sentence into `requested` either way.
     let envelope_keys = ["retryable", "requested", "cursor", "operation_id", "child_id", "status"];
 
-    let ok = outcome_from_managed(
+    let ok = managed_outcome(
         "inv-ok",
         ManagedExecutionResult {
             success: true,
@@ -670,7 +553,7 @@ fn outcome_from_managed_omits_the_scheduler_envelope_on_both_arms() {
         assert!(!ok.contains(key), "success arm carries {key}: {ok}");
     }
 
-    let failed = outcome_from_managed(
+    let failed = managed_outcome(
         "inv-failed",
         ManagedExecutionResult {
             success: false,
@@ -1007,4 +890,8 @@ fn a_child_started_by_an_untraced_call_reports_nothing() {
     ));
 
     assert!(telemetry.records().is_empty());
+}
+
+fn managed_outcome(invocation_id: &str, result: ManagedExecutionResult) -> Outcome {
+    Outcome::from_managed(invocation_id, result.body)
 }

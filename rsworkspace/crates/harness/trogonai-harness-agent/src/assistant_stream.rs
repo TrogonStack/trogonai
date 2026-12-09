@@ -695,7 +695,7 @@ impl<'surface> StreamChunkContext<'surface> {
             return;
         }
         self.continuation_pending.push_str(chunk);
-        let Some(overlap) = self.continuation_overlap_if_resolved(false) else {
+        let Some(overlap) = self.continuation_overlap_if_resolved() else {
             return;
         };
         self.stream_novel_from_pending(overlap).await;
@@ -794,9 +794,7 @@ impl<'surface> StreamChunkContext<'surface> {
             return;
         }
         if !self.continuation_resolved {
-            let overlap = self
-                .continuation_overlap_if_resolved(true)
-                .expect("a final continuation probe always resolves");
+            let overlap = self.resolve_continuation_overlap();
             self.stream_novel_from_pending(overlap).await;
         }
         self.initial_line_prefix.clear();
@@ -897,23 +895,27 @@ impl<'surface> StreamChunkContext<'surface> {
     /// How much of what has arrived repeats what the last attempt sent.
     ///
     /// Answers nothing while more bytes could still lengthen the repeat, which
-    /// is what holds a chunk back rather than showing an opening twice. A final
-    /// chunk is always answered, because there is nothing left to wait for.
-    fn continuation_overlap_if_resolved(&mut self, final_chunk: bool) -> Option<usize> {
+    /// is what holds a chunk back rather than showing an opening twice.
+    fn continuation_overlap_if_resolved(&mut self) -> Option<usize> {
         let existing = &self.raw_text.as_bytes()[..self.continuation_prefix_len];
         let incoming = self.continuation_pending.as_bytes();
-        if !final_chunk {
-            let probe = probe_continuation_extension(existing, incoming, self.continuation_probe_remaining);
-            self.continuation_probe_remaining = self.continuation_probe_remaining.saturating_sub(probe.comparisons);
-            match probe.outcome {
-                ContinuationProbeOutcome::MayExtend | ContinuationProbeOutcome::BudgetExhausted => {
-                    return None;
-                }
-                ContinuationProbeOutcome::CannotExtend => {}
-            }
+        let probe = probe_continuation_extension(existing, incoming, self.continuation_probe_remaining);
+        self.continuation_probe_remaining = self.continuation_probe_remaining.saturating_sub(probe.comparisons);
+        match probe.outcome {
+            ContinuationProbeOutcome::MayExtend | ContinuationProbeOutcome::BudgetExhausted => None,
+            ContinuationProbeOutcome::CannotExtend => Some(self.resolve_continuation_overlap()),
         }
+    }
+
+    /// How much of what has arrived repeats what the last attempt sent, with
+    /// no more waiting.
+    ///
+    /// A final chunk takes this, because there is nothing left to wait for.
+    fn resolve_continuation_overlap(&mut self) -> usize {
+        let existing = &self.raw_text.as_bytes()[..self.continuation_prefix_len];
+        let incoming = self.continuation_pending.as_bytes();
         self.continuation_resolved = true;
-        Some(exact_continuation_overlap(existing, incoming))
+        exact_continuation_overlap(existing, incoming)
     }
 }
 

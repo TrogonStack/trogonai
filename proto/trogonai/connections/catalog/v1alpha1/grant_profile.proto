@@ -1,0 +1,126 @@
+edition = "2024";
+
+package trogonai.connections.catalog.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/empty.proto";
+import "trogonai/connections/catalog/v1alpha1/oauth_parameters.proto";
+import "trogonai/connections/types/v1alpha1/discovery.proto";
+import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
+
+// Immutable target of a grant at OAuthProfile.declared.exchange_url. Scope,
+// client authentication and response mapping come from that same OAuthProfile.
+// A missing audience or resource means omit that parameter. Custody verifies
+// the issued access is usable only for the reviewed recipient before release.
+message GrantAccessTarget {
+  option (buf.validate.message).cel = {
+    id: "grant_access_target.unique"
+    message: "resource indicators and fixed parameter names must be unique"
+    expression: "this.resources.map(r, r.value).unique() && this.fixed_parameters.map(p, p.key).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "grant_access_target.protocol_parameters"
+    message: "fixed parameters cannot supply grant-generated identities, types or targets"
+    expression: "this.fixed_parameters.all(p, !(p.key in ['audience', 'subject_token', 'subject_token_type', 'actor_token', 'actor_token_type', 'requested_token_type']))"
+  };
+  string expected_recipient = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      pattern: "^[^[:space:][:cntrl:]]+$"
+      max_len: 2048
+    }
+  ];
+  repeated trogonai.connections.types.v1alpha1.CanonicalResourceUri resources = 2 [(buf.validate.field).repeated.max_items = 10];
+  repeated string audiences = 3 [(buf.validate.field).repeated = {
+    unique: true
+    max_items: 10
+    items: {
+      string: {
+        pattern: "^[^[:space:][:cntrl:]]+$"
+        max_len: 2048
+      }
+    }
+  }];
+  repeated OAuthFixedParameter fixed_parameters = 4 [(buf.validate.field).repeated.max_items = 32];
+}
+
+// The format custody obtains from the approved source. RFC 8693 uses its
+// corresponding urn:ietf:params:oauth:token-type identifier. For opaque
+// access, independent trusted evidence must establish issuer, audience,
+// current owner and validity before the exchange.
+enum ExchangeAssertionKind {
+  EXCHANGE_ASSERTION_KIND_UNSPECIFIED = 0;
+  EXCHANGE_ASSERTION_KIND_ACCESS = 1;
+  EXCHANGE_ASSERTION_KIND_ID = 2;
+  EXCHANGE_ASSERTION_KIND_JWT = 3;
+}
+
+message ExchangeAssertionProfile {
+  trogonai.connections.types.v1alpha1.Issuer issuer = 1 [features.field_presence = LEGACY_REQUIRED];
+  string audience = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      pattern: "^[^[:space:][:cntrl:]]+$"
+      max_len: 2048
+    }
+  ];
+  ExchangeAssertionKind kind = 3 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+}
+
+// A linked user source must be an independently consented stored grant.
+// An actor source must qualify as a client-credentials release. Both use
+// current eligibility on the exact pinned release and role.
+message ExchangeSourceRole {
+  trogonai.connections.types.v1alpha1.ConnectorReleaseRef release = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.CredentialRoleName role = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message ExchangeActorProfile {
+  ExchangeSourceRole source = 1 [features.field_presence = LEGACY_REQUIRED];
+  ExchangeAssertionProfile assertion = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message Rfc8693Grant {
+  // Request an access token and require the same issued_token_type in the
+  // response, as well as the approved bearer type and recipient. Downstream
+  // injection accepts no other type of token from this exchange.
+  // An absent actor profile omits both actor parameters. A present one
+  // requires the independently verified, tenant-authorized actor every time.
+  ExchangeActorProfile actor = 1;
+}
+
+message UserExchangeProfile {
+  option (buf.validate.message).cel = {
+    id: "user_exchange_profile.jwt_subject"
+    message: "an RFC 7523 bearer grant requires a JWT assertion"
+    expression: "!has(this.jwt_bearer) || this.subject.kind == 3"
+  };
+  option (buf.validate.message).cel = {
+    id: "user_exchange_profile.own_client"
+    message: "own-grant consent requires a registered requester app"
+    expression: "!has(this.own_grant_role) || !this.allow_unregistered_requester"
+  };
+  GrantAccessTarget target = 1 [features.field_presence = LEGACY_REQUIRED];
+  ExchangeAssertionProfile subject = 2 [features.field_presence = LEGACY_REQUIRED];
+  oneof protocol {
+    option (buf.validate.oneof).required = true;
+    Rfc8693Grant token_exchange = 3;
+    google.protobuf.Empty jwt_bearer = 4;
+  }
+  oneof subject_source {
+    option (buf.validate.oneof).required = true;
+    google.protobuf.Empty federated_user = 5;
+    ExchangeSourceRole linked_grant = 6;
+    trogonai.connections.types.v1alpha1.CredentialRoleName own_grant_role = 7;
+  }
+  // Only an explicitly qualified provider may accept an exchange without a
+  // registered requesting client. Its OAuth profile must allow NONE.
+  bool allow_unregistered_requester = 8;
+}

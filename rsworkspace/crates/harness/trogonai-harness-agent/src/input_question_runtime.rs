@@ -182,6 +182,10 @@ pub fn cancel_question_prompt<T: QuestionTarget>(target: &mut T) -> Result<(), T
 /// # Errors
 ///
 /// Returns a target failure from transcript finalization or the worker handoff.
+#[expect(
+    clippy::expect_used,
+    reason = "this runs only once the prompt reports every question decided, so each has an answer"
+)]
 pub fn submit_question_batch<T: QuestionTarget>(target: &mut T) -> Result<(), T::Error> {
     let source = target.pending_question_batch_source();
     if source != QuestionPromptSource::RouteRecovery && source != QuestionPromptSource::McpElicitation {

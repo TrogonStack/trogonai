@@ -22,6 +22,7 @@ use trogon_sandbox_protocol::subjects;
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 use trogon_sandbox_providers::ContainerHardening;
 
+mod image_support;
 mod targeted_process_support;
 mod trusted_observer_support;
 use targeted_process_support::{Native as NativeAssets, Nats, fresh_id};

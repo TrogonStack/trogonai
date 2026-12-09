@@ -1,5 +1,6 @@
 //! Public configuration and offline-completion contracts.
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use serde_json::{Value, json};
 use std::io::Read;

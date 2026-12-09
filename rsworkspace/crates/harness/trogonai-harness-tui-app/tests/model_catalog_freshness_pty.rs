@@ -5,6 +5,7 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -301,6 +302,16 @@ impl TmuxTrogonai {
             r#"{"context":false,"session_titles":false,"permission_mode":"ask","models":{"gateway":"acme/original-model"},"notifications":{"turn_end":false,"attention_required":false,"max":false}}"#,
         )
         .expect("scratch settings are writable");
+        // The agent ignores a profile that group or others can write, which is
+        // what a umask of 002 would leave here.
+        for (path, mode) in [
+            (home.clone(), 0o700),
+            (home.join(".trogonai-agent"), 0o700),
+            (home.join(".trogonai-agent/settings.json"), 0o600),
+        ] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                .expect("the scratch profile can be made private");
+        }
         let home = home.canonicalize().expect("the scratch home exists");
         let socket = PathBuf::from(format!("/tmp/trogonai-tmux-{unique}"));
         std::fs::write(home.join("tmux.conf"), "set -g remain-on-exit on\nset -g status off\n")

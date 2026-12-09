@@ -3508,7 +3508,6 @@ fn application_accessors_return_the_shipped_prompt_and_commands() {
         app.prompt_policy().system_prompt(),
         builtin_prompt::gateway_system_prompt()
     );
-    assert!(app.prompt_policy().model_prompt_overlay("model").is_none());
     assert_eq!(app.slash_registry(), SLASH_REGISTRY);
     assert!(app.devbox_provider().is_some());
     assert!(Arc::ptr_eq(
@@ -3630,9 +3629,9 @@ fn application_runtime_forwarders_preserve_arguments_and_state() {
         snapshot_path: Some("/tmp/snapshot.png".to_owned()),
         snapshot_sha256: Some("digest".to_owned()),
     });
-    assert_eq!(app.peek_next_image_id(), 1);
-    assert_eq!(app.next_image_id(), 1);
-    assert_eq!(app.peek_next_image_id(), 2);
+    assert_eq!(app.peek_next_image_id(), Some(1));
+    assert_eq!(app.next_image_id(), Some(1));
+    assert_eq!(app.peek_next_image_id(), Some(2));
     app.clear_pending_images();
     assert!(app.pending_images.is_empty());
     assert_eq!(

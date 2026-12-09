@@ -12,7 +12,8 @@
 //! 4. the worker installs the seccomp filters and starts the payload.
 //!
 //! In a user namespace made here a root caller's payload ends with the full
-//! capability set.
+//! capability set. Any other caller's ends with none: a new user namespace
+//! resets the bounding set to full, so it is emptied again before the payload.
 
 use std::ffi::CString;
 use std::fs::OpenOptions;
@@ -161,6 +162,10 @@ fn init(args: NestedArgs, filters: Vec<seccompiler::BpfProgram>, made_user_names
         io::Error::last_os_error()
     );
 
+    if made_user_namespace && !nix::unistd::geteuid().is_root() {
+        drop_bounding_set()?;
+    }
+
     match unsafe { nix::unistd::fork() }.context("forking the payload")? {
         nix::unistd::ForkResult::Parent { child } => {
             forward_signals_to(child.as_raw());
@@ -175,6 +180,22 @@ fn init(args: NestedArgs, filters: Vec<seccompiler::BpfProgram>, made_user_names
             Err(err).with_context(|| format!("starting {binary}"))
         }
     }
+}
+
+/// Empties the bounding set, which a user namespace made here filled again.
+fn drop_bounding_set() -> anyhow::Result<()> {
+    for capability in 0..libc::c_ulong::from(u64::BITS) {
+        if unsafe { libc::prctl(libc::PR_CAPBSET_DROP, capability, 0, 0, 0) } == 0 {
+            continue;
+        }
+        let err = io::Error::last_os_error();
+        // EINVAL: past the last capability this kernel knows.
+        if err.raw_os_error() == Some(libc::EINVAL) {
+            return Ok(());
+        }
+        return Err(err).context("prctl(PR_CAPBSET_DROP)");
+    }
+    Ok(())
 }
 
 fn mount(source: &str, target: &str, fstype: &str, flags: libc::c_ulong) -> io::Result<()> {

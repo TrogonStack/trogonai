@@ -1,0 +1,26 @@
+package trogonstack:trogonai@0.1.0;
+
+/// The agent definition a host serves its guest, one named part at a time.
+///
+/// A part is text the guest runs under, such as one section of its system
+/// prompt. The guest asks for each part it knows by name and leaves out any
+/// part the host does not serve, so a host that serves nothing runs the guest
+/// with no system prompt. Where a part comes from, bytes built into the host,
+/// a file, or the network, is the host's choice and never visible to the guest.
+///
+/// The guest reads its definition once, when it starts, so a part that changes
+/// at its source does not change a guest already running.
+///
+/// A name is 1 to 64 bytes of lowercase ASCII letters, digits, and dashes; any
+/// other name is `invalid-name`. A part past the host's size limit is
+/// `too-large`. A host that serves no definitions answers every name as absent.
+interface definitions {
+  enum definition-error {
+    invalid-name,
+    unavailable,
+    too-large,
+    failed,
+  }
+
+  get: async func(name: string) -> result<option<string>, definition-error>;
+}

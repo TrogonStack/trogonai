@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used)]
+
 //! What a call is judged against when its path is not there.
 
 use std::path::PathBuf;

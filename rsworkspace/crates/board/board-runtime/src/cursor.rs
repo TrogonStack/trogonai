@@ -16,6 +16,15 @@ impl Cursor {
     }
 
     pub(crate) fn next_sequence(&self, board: &str) -> Result<u64> {
+        let sequence = self.position(board)?;
+        ensure!(sequence > 0, crate::InvalidRequest("invalid cursor sequence"));
+        sequence
+            .checked_add(1)
+            .ok_or_else(|| crate::InvalidRequest("cursor past end of sequence space").into())
+    }
+
+    /// The board stream position the cursor names, which is zero before the first event.
+    pub(crate) fn position(&self, board: &str) -> Result<u64> {
         let bytes = URL_SAFE_NO_PAD
             .decode(&self.0)
             .map_err(|_| crate::InvalidRequest("invalid board cursor"))?;
@@ -27,11 +36,9 @@ impl Cursor {
             .parse::<u64>()
             .map_err(|_| crate::InvalidRequest("invalid cursor sequence"))?;
         ensure!(
-            sequence > 0 && number == sequence.to_string(),
+            number == sequence.to_string(),
             crate::InvalidRequest("invalid cursor sequence")
         );
-        sequence
-            .checked_add(1)
-            .ok_or_else(|| crate::InvalidRequest("cursor past end of sequence space").into())
+        Ok(sequence)
     }
 }

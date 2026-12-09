@@ -8,6 +8,9 @@ impl BrokerCore {
     /// image-allowlist, and capability checks as any other lease.
     #[tracing::instrument(skip_all, fields(source_lease_id = %req.source_lease_id))]
     pub async fn handle_fork_request(&self, req: LeaseForkRequest) -> LeaseResponse {
+        // The client's fork timeout covers the checkpoint too, so the acquire
+        // wait counts from here, not from the launch.
+        let until = tokio::time::Instant::now() + self.config.lease_acquire_wait;
         let record = match self.active_leases.get(&req.source_lease_id).await {
             Ok(Some(r)) => r,
             Ok(None) => {
@@ -61,7 +64,10 @@ impl BrokerCore {
                     reason: "fork key is already bound to a host workspace".into(),
                 });
             }
-            Ok(Some(attempt)) => return self.attempt_response(attempt).await,
+            Ok(Some(attempt)) => {
+                let response = self.attempt_response(attempt).await;
+                return self.with_provider_capabilities(response).await;
+            }
             Ok(None) => (),
             Err(error) => {
                 return LeaseResponse::Denied(LeaseError::Backend {
@@ -124,7 +130,9 @@ impl BrokerCore {
             fallback_regions: Vec::new(),
         };
 
-        self.handle_lease_request(new_req).await
+        // The client repeats a fork with the same key, so it can be answered
+        // before a slow launch ends.
+        self.lease_request(new_req, Some(until)).await
     }
 
     /// Replaces the `network_policy` of an already-running lease in place. The
@@ -190,6 +198,7 @@ impl BrokerCore {
         match &response {
             NetworkPolicyUpdateResponse::Applied => {
                 info!(lease_id = %req.lease_id, "network policy updated");
+                lease_grants::log_network_grants(&req.lease_id, updated.spec.network_policy());
             }
             NetworkPolicyUpdateResponse::Denied(e) => {
                 warn!(lease_id = %req.lease_id, error = ?e, "network policy update denied by worker");
@@ -289,6 +298,13 @@ impl BrokerCore {
         if record.status != LeaseStatus::Running {
             warn!(lease_id = %req.lease_id, status = ?record.status, "extend timeout denied: lease is not running");
             return ExtendLeaseTimeoutResponse::Denied(LeaseError::LeaseNotRunning { lease_id: req.lease_id });
+        }
+
+        // Docker owns a second deadline and may delete the sandbox at the original TTL.
+        if record.provider == ProviderKind::DockerSandboxes {
+            return ExtendLeaseTimeoutResponse::Denied(LeaseError::InvalidSpec {
+                reason: "Docker Sandboxes does not support extending a running lease".to_owned(),
+            });
         }
 
         if record.spec.no_ttl().is_unbounded() {

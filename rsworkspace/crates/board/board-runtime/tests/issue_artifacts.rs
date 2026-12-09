@@ -2,7 +2,7 @@
 #[path = "../src/test_support.rs"]
 mod common;
 use board_domain::{
-    artifact::{ArtifactKind, ArtifactOutcome, ArtifactPatch, ArtifactRequest, NewArtifact},
+    artifact::{ArtifactKind, ArtifactPatch, ArtifactRequest, NewArtifact},
     board::{AccessContext, BoardAction, ChannelPattern, Grant, Grantee, Permission, Principal},
     issue::{IssueStatus, NewIssue},
 };
@@ -75,7 +75,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
     );
     let first = left.unwrap();
     assert_eq!(first, right.unwrap());
-    assert_eq!(first.version(), (1, 1));
+    assert_eq!(first.version().unwrap(), (1, 1));
     assert!(
         store
             .mutate_issue_artifact(
@@ -125,7 +125,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
     } else {
         ("Second", "two", b.unwrap())
     };
-    assert_eq!(result.version(), (1, 2));
+    assert_eq!(result.version().unwrap(), (1, 2));
     let (versions, cursor) = other.artifact_versions(BOARD, &owner, id, 1, 0, 1).await.unwrap();
     assert_eq!(versions[0].content.name, "Report");
     assert_eq!(cursor, Some(1));
@@ -147,7 +147,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
         .mutate_issue_artifact(BOARD, &owner, id, movement.clone(), Some("reorder"))
         .await
         .unwrap();
-    assert_eq!(moved.version(), (4, 1));
+    assert_eq!(moved.version().unwrap(), (4, 1));
     assert!(
         other
             .ordered_issue_artifacts(BOARD, &owner, id, 1, 3, Some(&order))
@@ -193,7 +193,7 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
         .mutate_issue_artifact(BOARD, &owner, id, remove.clone(), Some("del"))
         .await
         .unwrap();
-    assert_eq!(deleted, ArtifactOutcome::Deleted { number: 1, revision: 3 });
+    assert_eq!(deleted.version().unwrap(), (1, 3));
     let store = Store::open(js).await.unwrap();
     assert!(store.artifact_version(BOARD, &owner, id, 1, 1).await.is_err());
     let (ordered, _, _) = store
@@ -228,7 +228,8 @@ async fn artifacts_have_monotonic_issue_numbers_and_revision_guarded_replayable_
             .mutate_issue_artifact(BOARD, &owner, id, create(ArtifactKind::Generic, "Next"), None)
             .await
             .unwrap()
-            .version(),
+            .version()
+            .unwrap(),
         (5, 1)
     );
     let reader = caller("reader");

@@ -346,7 +346,7 @@ where
 
         let synthetic_call = ToolCall::local(
             ToolCallId::new(CHILD_TOOL_WORLD_CALL_ID).expect("a valid call id"),
-            ToolName::new("bash").expect("a valid tool name"),
+            const { ToolName::from_static("bash") },
             "{}".to_owned(),
         );
         let tool_machine_parts = self.ctx.tool_machine(&synthetic_call);
@@ -419,14 +419,10 @@ where
             host,
             tools,
             system_prompt: handles.cfg.prompt_policy.system_prompt().to_owned(),
-            model_prompt_overlay: handles
-                .cfg
-                .prompt_policy
-                .model_prompt_overlay(admission.model.as_str())
-                .map(str::to_owned),
             skills_prompt_section,
             explicit_skills_prompt_section: explicit_skills.text,
             turn_guidance: handles.cfg.prompt_policy.turn_guidance().to_owned(),
+            definition: Some(handles.cfg.prompt_policy.digest()),
             gateway_tools_json: gateway_tools.gateway_tools_json,
             custom_tool_guidance: gateway_tools.custom_tool_guidance,
             context_providers: &[],
@@ -476,6 +472,8 @@ where
                 turn: std::num::NonZeroU64::new(self.ctx.turn_id().get()),
             }),
             telemetry: self.ctx.child_telemetry(turn.child_id()),
+            // An ACP session has no run time limit to share.
+            run_clock: None,
         };
 
         let parent_prompter =

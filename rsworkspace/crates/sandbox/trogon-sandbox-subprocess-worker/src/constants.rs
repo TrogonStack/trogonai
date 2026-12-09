@@ -54,6 +54,17 @@ pub(crate) const INPUT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration:
 pub(crate) const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const DEFAULT_SHELL: &str = "/bin/sh";
+/// What the default shell starts with when the backend puts it in a PID
+/// namespace of its own. There the pseudo-terminal's foreground process group
+/// belongs to the launcher outside the namespace and reads back as 0. With job
+/// control on, dash gives the terminal back to that group when it exits, fails
+/// with ESRCH and leaves with status 2 whatever the user asked for. Job
+/// control stays off; the shell still runs interactively on the terminal. A
+/// backend without that namespace keeps job control.
+#[cfg(target_os = "linux")]
+pub(crate) const PID_NAMESPACE_SHELL_ARGS: &[&str] = &["+m"];
+#[cfg(target_os = "macos")]
+pub(crate) const PID_NAMESPACE_SHELL_ARGS: &[&str] = &[];
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) const DEFAULT_TERM: &str = "xterm-256color";
 

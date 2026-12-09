@@ -11,10 +11,8 @@ fn invalid_data(error: impl std::error::Error + Send + Sync + 'static) -> io::Er
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-#[cfg(target_os = "linux")]
 type Accepted = tokio::task::JoinHandle<io::Result<TcpStream>>;
 
-#[cfg(target_os = "linux")]
 async fn listening() -> Result<(SocketAddr, Accepted), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -27,6 +25,15 @@ async fn listening() -> Result<(SocketAddr, Accepted), Box<dyn std::error::Error
 #[cfg(target_os = "linux")]
 fn mark_of(stream: &TcpStream) -> Result<u32, Box<dyn std::error::Error>> {
     Ok(socket2::SockRef::from(stream).mark()?)
+}
+
+#[tokio::test]
+async fn dialed_sockets_send_small_writes_at_once() -> TestResult {
+    let (addr, accept) = listening().await?;
+    let stream = dial(UpstreamMarking::NotNeeded, addr).await?;
+    assert!(stream.nodelay()?, "the upstream leg must not wait on delayed ACKs");
+    accept.await??;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

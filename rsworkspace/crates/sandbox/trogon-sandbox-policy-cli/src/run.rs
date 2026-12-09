@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::signal::unix::{SignalKind, signal};
 use trogon_sandbox_policy_exec::{
-    ChildStdio, CommandSpec, DependencyCheck, HostPaths, PolicyExec, PolicyExecConfig, SandboxSettings, Signal,
+    ChildStdio, CommandSpec, DependencyCheck, Grant, HostPaths, PolicyExec, PolicyExecConfig, SandboxSettings, Signal,
     StdioMode,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -113,6 +113,9 @@ async fn prepare(args: &Args, debug: &Debug, env: &impl ReadEnv) -> Result<Prepa
 
     debug.log("Initializing sandbox...");
     let config = config_of(&workspace, &settings).map_err(fail)?;
+    for grant in Grant::of(&config) {
+        debug.log(format_args!("Grant: {grant}"));
+    }
 
     for warning in settings.warnings() {
         debug.log(format_args!("Warning: {warning}"));

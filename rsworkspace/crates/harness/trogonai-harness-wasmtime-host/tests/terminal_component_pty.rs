@@ -236,7 +236,7 @@ fn wait_for_eof(master: &OwnedFd) -> bool {
 fn spawn_host(component: &std::path::Path, home: &TempHome, slave: OwnedFd, configuration: Option<&str>) -> ChildGuard {
     let stdin = rustix::io::dup(&slave).expect("the PTY slave can be duplicated");
     let stdout = rustix::io::dup(&slave).expect("the PTY slave can be duplicated");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-harness-wasmtime-host"));
+    let mut command = Command::new(host_executable());
     command.args([
         "terminal",
         component.to_str().expect("the component path is UTF-8"),
@@ -454,3 +454,9 @@ fn terminal_component_restores_the_terminal_after_host_interruption() {
 #[cfg(target_os = "linux")]
 #[path = "support/linux_startup_work_tests.rs"]
 mod linux_startup_work_tests;
+
+/// Bazel bakes the binary in as a path relative to the runfiles root, so it is
+/// made absolute from the starting directory before any child changes its own.
+fn host_executable() -> std::path::PathBuf {
+    std::path::absolute(env!("CARGO_BIN_EXE_trogonai-harness-wasmtime-host")).expect("the host binary path resolves")
+}

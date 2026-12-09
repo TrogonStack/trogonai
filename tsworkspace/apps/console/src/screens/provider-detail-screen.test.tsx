@@ -86,6 +86,16 @@ describe('provider detail', () => {
     expect(await within(bindings).findByText('openai-prod-key-4')).toBeInTheDocument();
   });
 
+  it('defaults a replacement key to the scheme its protocols expect', async () => {
+    const user = userEvent.setup();
+    renderApp('/providers/anthropic-eval');
+    await user.click(await screen.findByRole('button', { name: 'Activate' }));
+
+    await user.click(await screen.findByRole('button', { name: 'Replace binding' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Authorization scheme')).toHaveDisplayValue('x-api-key');
+  });
+
   it('revokes a connection after confirmation', async () => {
     const user = userEvent.setup();
     renderApp('/providers/ollama-local');

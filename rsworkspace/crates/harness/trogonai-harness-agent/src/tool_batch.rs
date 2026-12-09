@@ -11,7 +11,6 @@ use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::trace_event;
 use trogonai_harness_tooling::mutation_apply::CommittedFileHandoff;
 use trogonai_harness_tooling::{OutputLimit, Registry, is_provider_search_alias};
-use trogonai_harness_types::ProviderReplay;
 use trogonai_harness_types::chat::{ArgumentIntegrity, Message, ToolCall, ToolStatus};
 use trogonai_harness_types::result::ToolDeferral;
 use trogonai_harness_types::{
@@ -351,6 +350,16 @@ impl<'clock> TurnSuffix<'clock> {
         &self.messages
     }
 
+    /// Whether this turn has asked for or run a tool so far.
+    #[must_use]
+    pub fn ran_tools(&self) -> bool {
+        self.messages.iter().any(|message| match message {
+            Message::Assistant { tool_calls, .. } => !tool_calls.is_empty(),
+            Message::ToolResult { .. } => true,
+            _ => false,
+        })
+    }
+
     /// The same messages, for a caller that appends steering guidance to them.
     pub fn messages_mut(&mut self) -> &mut Vec<Message> {
         &mut self.messages
@@ -525,18 +534,6 @@ impl<'clock> TurnSuffix<'clock> {
         self.messages.push(Message::user(text));
     }
 
-    /// Keeps an answer that would have ended the turn as a step, and asks the
-    /// model to go on from it with `text`.
-    pub fn send_answer_back(&mut self, content: Option<String>, provider_replay: Option<ProviderReplay>, text: &str) {
-        self.messages.push(Message::Assistant {
-            content,
-            tool_calls: Vec::new(),
-            provider_replay,
-            standalone_response: false,
-        });
-        self.append_user_continuation(text);
-    }
-
     /// Carries one of the runtime's own lines back to the model with the step's results.
     ///
     /// The session's own notices go to the model as well as to the transcript,
@@ -654,19 +651,18 @@ pub async fn assemble_parallel_tool_results(
             None => {
                 let attempt = attempts.get(attempt_index);
                 attempt_index += 1;
-                match attempt.and_then(ParallelToolAttempt::completed) {
-                    Some(result) => &result.execution,
-                    None => {
+                match attempt {
+                    Some(ParallelToolAttempt::Completed(result)) => &result.execution,
+                    other => {
                         if cancelled_call.is_none() {
                             cancelled_call = Some(call.clone());
                         }
-                        statuses.finish_denied_call(
-                            recording.rows,
-                            call,
-                            entry.start,
-                            None,
-                            &DeniedStatusLabel::Cancelled,
-                        )?;
+                        // A call stopped after it was dispatched may already have taken effect.
+                        let label = match other {
+                            Some(ParallelToolAttempt::Cancelled { dispatched: true }) => DeniedStatusLabel::Unknown,
+                            _ => DeniedStatusLabel::Cancelled,
+                        };
+                        statuses.finish_denied_call(recording.rows, call, entry.start, None, &label)?;
                         continue;
                     }
                 }
@@ -712,7 +708,12 @@ pub async fn assemble_parallel_tool_results(
                 "call_id={call_id} name={name} result_kind={result_kind} model_output_bytes={output_bytes}"
             );
             if let Some(telemetry) = recording.telemetry {
-                telemetry.tool_finished(call, ran_outcome(succeeded), recording.trace_context);
+                telemetry.tool_finished(
+                    call,
+                    ran_outcome(succeeded),
+                    execution.skill.as_ref(),
+                    recording.trace_context,
+                );
             }
             if let Some(recorder) = recording.activity {
                 let phase = if succeeded {

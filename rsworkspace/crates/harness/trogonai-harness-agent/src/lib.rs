@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The agent turn loop.
 //!
 //! The loop owns no I/O of its own. It drives a
@@ -44,6 +45,7 @@ pub mod context_compaction_transaction;
 pub mod context_contract;
 pub mod context_gate;
 pub mod context_overflow_retry;
+pub mod context_rule_report;
 pub mod contract_gate;
 pub mod credential_renewal;
 pub mod diagnostics;
@@ -74,6 +76,7 @@ pub mod loop_state;
 pub mod model_cache_runtime;
 pub mod model_catalog_metrics;
 pub mod network_record;
+pub mod notes_review;
 pub mod observation;
 pub mod parallel_execution;
 pub mod permission_ladder;
@@ -81,6 +84,7 @@ pub mod permission_recovery;
 pub mod permission_review;
 pub mod portable_journal;
 pub mod project_context;
+pub mod project_notes;
 pub mod prompt_context;
 pub mod prompt_queue;
 pub mod prompt_recovery;
@@ -94,6 +98,7 @@ pub mod question_tool;
 pub mod recovery;
 pub mod recovery_pause;
 pub mod render_metrics;
+pub mod repeated_reads;
 pub mod replay_ownership;
 pub mod request_image_budget;
 pub mod request_shape;
@@ -102,6 +107,7 @@ pub mod review_turn;
 pub mod route_recovery_line;
 pub mod route_recovery_record;
 pub mod route_status;
+pub mod run_clock;
 pub mod run_command_tool;
 pub mod runtime_config;
 pub mod runtime_context;
@@ -109,9 +115,11 @@ pub mod runtime_deps;
 pub mod runtime_execution_memory;
 pub mod runtime_preparation;
 pub mod script_progress;
+pub mod script_refusal;
 pub mod script_run;
 pub mod search_worker;
 pub mod session_events;
+pub mod session_history;
 pub mod skill_call_preparation;
 pub mod snapshot_ownership;
 pub mod startup_skills;
@@ -121,7 +129,6 @@ pub mod step_dispatch;
 pub mod step_epilogue;
 pub mod step_gate;
 pub mod step_journal;
-pub mod step_narration;
 pub mod step_run;
 pub mod stop_policy;
 pub mod stream_settled;
@@ -175,14 +182,15 @@ pub use diagnostics::SessionDiagnostics;
 pub use lifecycle::{
     AttentionRequiredCheckpoint, BlockedSettlement, LifecycleContext, PostTurnEndCheckpoint, PreToolUseCheckpoint,
     PreparedToolBlockKind, PreparedToolCall, StopCheckpoint, TurnCancelledError,
-    dispatch_attention_required_checkpoint, dispatch_post_turn_end_checkpoint, dispatch_session_end,
-    dispatch_session_start, dispatch_stop_checkpoint, dispatch_turn_start_checkpoint, prepare_tool_call,
+    dispatch_attention_required_checkpoint, dispatch_post_turn_end_checkpoint, dispatch_prepare_request_checkpoint,
+    dispatch_session_end, dispatch_session_start, dispatch_stop_checkpoint, dispatch_turn_start_checkpoint,
+    prepare_tool_call,
 };
 pub use loop_::{Agent, AgentError, AgentEvent, TurnLimit, TurnReport};
 pub use recovery::{
     AttemptState, ContinuationProbe, ContinuationProbeOutcome, Decision, Delivery, Evidence, FailureCause,
-    MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, OutputEvidence, PAUSE_RETRY_AFTER, RequiredAction, RetryPacing, Strategy,
-    ToolEvidence, decide, exact_continuation_overlap, probe_continuation_extension, retry_delay,
+    MAX_PROVIDER_ATTEMPTS, MAX_RATE_LIMIT_RETRIES, MAX_RETRY_AFTER, OutputEvidence, PAUSE_RETRY_AFTER, RequiredAction,
+    RetryPacing, Strategy, ToolEvidence, decide, exact_continuation_overlap, probe_continuation_extension, retry_delay,
     should_disable_fast_route,
 };
 pub use render_metrics::{Event as RenderEvent, Kind as RenderKind, RING_CAPACITY, RenderTrace};

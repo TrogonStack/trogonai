@@ -1,5 +1,5 @@
 use trogon_sandbox_contract::{DirectoryMarker, FsPathEntry, FsPolicy, GlobPattern, LiteralPath};
-use trogon_sandbox_protocol::{CompiledFsEntry, FsAccess, FsPolicyEvaluator};
+use trogon_sandbox_protocol::{CompiledFsEntry, CoveredEntry, FsAccess, FsPolicyEvaluator};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -271,5 +271,44 @@ fn an_entry_exposes_the_sample_that_stands_for_it() -> TestResult {
         CompiledFsEntry::new(&entry_glob("/a/*/b")?).sample_path(),
         Some(&lit("/a/x/b")?)
     );
+    Ok(())
+}
+
+#[test]
+fn a_name_inside_another_name_of_the_list_is_covered_by_it() -> TestResult {
+    let entries = [entry_lit("/work/build")?, entry_lit("/work")?, entry_lit("/srv")?];
+    assert_eq!(
+        CoveredEntry::first_in(&entries),
+        Some(CoveredEntry { covered: 0, by: 1 })
+    );
+    Ok(())
+}
+
+#[test]
+fn of_two_entries_naming_one_path_the_later_is_covered() -> TestResult {
+    let entries = [entry_lit("/work")?, entry_lit("/work")?];
+    assert_eq!(
+        CoveredEntry::first_in(&entries),
+        Some(CoveredEntry { covered: 1, by: 0 })
+    );
+    Ok(())
+}
+
+#[test]
+fn a_name_a_pattern_matches_is_covered_but_a_pattern_never_is() -> TestResult {
+    let entries = [entry_glob("/work/**/cache")?, entry_lit("/work/a/cache/tmp")?];
+    assert_eq!(
+        CoveredEntry::first_in(&entries),
+        Some(CoveredEntry { covered: 1, by: 0 })
+    );
+    let entries = [entry_lit("/work")?, entry_glob("/work/**/cache")?];
+    assert_eq!(CoveredEntry::first_in(&entries), None);
+    Ok(())
+}
+
+#[test]
+fn siblings_cover_nothing() -> TestResult {
+    let entries = [entry_lit("/work/a")?, entry_lit("/work/b")?, entry_lit("/work/ab")?];
+    assert_eq!(CoveredEntry::first_in(&entries), None);
     Ok(())
 }

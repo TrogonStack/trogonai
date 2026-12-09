@@ -7,15 +7,17 @@ use std::mem;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
-use trogonai_harness_contracts::provider::{EventStream, ProviderError, StreamEvent};
+use trogonai_harness_contracts::provider::{
+    Delivery, EventStream, NetworkFailure, NetworkFailureCause, ProviderError, StreamEvent,
+};
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::http::{HttpError, ResponseBody};
 use trogonai_harness_types::{HttpStatus, ToolCallId, ToolName};
 
 use crate::responses_reducer::{Reducer, ReducerError, ResponsesStreamSink, StreamLimits};
-use crate::responses_stream::{StreamFailureKind, failure_kind};
 use crate::sse::{SseError, SseReadError, SseReader, SseSource};
 use crate::stall::{StallWindow, StreamStallWatch};
+use crate::stream_failure::{StreamFailureKind, failure_kind};
 
 struct BufferSource<'a> {
     buffer: &'a [u8],
@@ -171,6 +173,15 @@ fn map_sse_error(error: SseError) -> ProviderError {
 fn map_reducer_error(error: ReducerError) -> ProviderError {
     match error {
         ReducerError::Cancelled => ProviderError::Cancelled,
+        // A body that ends before its terminal event is a connection that ended
+        // early, as on a configured provider: the turn loop's recovery decides it.
+        ReducerError::StreamIncomplete => ProviderError::Transport {
+            message: error.to_string(),
+            failure: NetworkFailure {
+                cause: NetworkFailureCause::TransportInterrupted,
+                delivery: Delivery::PossiblySent,
+            },
+        },
         other => ProviderError::Malformed(other.to_string()),
     }
 }

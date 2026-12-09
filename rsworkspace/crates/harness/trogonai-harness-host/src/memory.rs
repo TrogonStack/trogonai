@@ -264,7 +264,12 @@ impl ChildIndex {
                     .or_default()
                     .entry(name.to_os_string())
                     .and_modify(|count| {
-                        *count = count.checked_add(1).expect("memory child references fit usize");
+                        #[expect(
+                            clippy::expect_used,
+                            reason = "a count is bounded by the paths held in memory, so it cannot overflow"
+                        )]
+                        let more = count.checked_add(1).expect("a child count fits in memory");
+                        *count = more;
                     })
                     .or_insert(NonZeroUsize::MIN);
             }
@@ -272,16 +277,21 @@ impl ChildIndex {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "every path removed was added when it was stored, so its names are indexed"
+    )]
     fn remove(&mut self, path: &Path) {
         let mut child = path;
         while let Some(parent) = child.parent() {
             if let Some(name) = child.file_name() {
                 let children = self.0.get_mut(parent).expect("stored names are indexed");
                 let count = children.get_mut(name).expect("stored child is indexed");
-                if count.get() == 1 {
-                    children.remove(name);
-                } else {
-                    *count = NonZeroUsize::new(count.get() - 1).expect("other names retain the child");
+                match NonZeroUsize::new(count.get() - 1) {
+                    Some(fewer) => *count = fewer,
+                    None => {
+                        children.remove(name);
+                    }
                 }
                 if children.is_empty() {
                     self.0.remove(parent);
@@ -291,6 +301,9 @@ impl ChildIndex {
         }
     }
 }
+
+/// The lock file that serializes private-file mutations in one directory.
+const MUTATION_LOCK: LeafName = LeafName::from_static(".trogonai-private-mutation.lock");
 
 /// Everything the in-memory filesystem holds.
 #[derive(Debug, Default)]
@@ -312,9 +325,7 @@ struct Contents {
 
 impl Contents {
     fn validate_private_file_mutation(&self, path: &Path) -> Result<(), crate::private_state::DurableError> {
-        if path
-            .file_name()
-            .is_some_and(|name| name == ".trogonai-private-mutation.lock")
+        if path.file_name().is_some_and(|name| name == MUTATION_LOCK.as_str())
             || path.ancestors().any(|part| self.links.contains_key(part))
             || path.ancestors().skip(1).any(|part| self.files.contains_key(part))
             || self.is_directory(path)
@@ -579,20 +590,14 @@ impl MemoryFileSystem {
     /// Seeds a text file, bypassing the async trait for terse test setup.
     #[must_use]
     pub fn with_file(self, path: impl Into<PathBuf>, contents: impl AsRef<str>) -> Self {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .insert(path.into(), contents.as_ref().as_bytes().to_vec());
+        crate::lock(&self.contents).insert(path.into(), contents.as_ref().as_bytes().to_vec());
         self
     }
 
     /// Seeds a file from raw bytes, for contents that are not text.
     #[must_use]
     pub fn with_bytes(self, path: impl Into<PathBuf>, bytes: impl Into<Vec<u8>>) -> Self {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .insert(path.into(), bytes.into());
+        crate::lock(&self.contents).insert(path.into(), bytes.into());
         self
     }
 
@@ -602,7 +607,7 @@ impl MemoryFileSystem {
     /// stamp. Seed the file first.
     #[must_use]
     pub fn with_modified(self, path: impl AsRef<Path>, modified: SystemTime) -> Self {
-        if let Some(stored) = self.contents.lock().expect("fs poisoned").files.get_mut(path.as_ref()) {
+        if let Some(stored) = crate::lock(&self.contents).files.get_mut(path.as_ref()) {
             stored.modified = Some(modified);
         }
         self
@@ -611,10 +616,7 @@ impl MemoryFileSystem {
     /// Seeds a symbolic link, storing its target exactly as given.
     #[must_use]
     pub fn with_link(self, path: impl Into<PathBuf>, target: impl Into<PathBuf>) -> Self {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .link(path.into(), target.into());
+        crate::lock(&self.contents).link(path.into(), target.into());
         self
     }
 
@@ -623,9 +625,17 @@ impl MemoryFileSystem {
     /// The two names report the same identity, matching a filesystem hardlink.
     /// This is primarily for testing readers that accept hardlinks while
     /// durable writers reject them.
+    ///
+    /// # Panics
+    ///
+    /// When nothing is stored at `existing` yet.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "linking to a file that was never seeded is the caller's own mistake"
+    )]
     pub fn with_hard_link(self, existing: impl AsRef<Path>, link: impl Into<PathBuf>) -> Self {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         let stored = contents
             .files
             .get(existing.as_ref())
@@ -643,7 +653,7 @@ impl MemoryFileSystem {
     /// name that does not exist yet needs the directory above it to.
     #[must_use]
     pub fn with_directory(self, path: impl Into<PathBuf>) -> Self {
-        self.contents.lock().expect("fs poisoned").add_directory(path.into());
+        crate::lock(&self.contents).add_directory(path.into());
         self
     }
 
@@ -659,7 +669,7 @@ impl MemoryFileSystem {
     /// where a real one does, on the read.
     #[must_use]
     pub fn with_refused(self, path: impl Into<PathBuf>) -> Self {
-        self.contents.lock().expect("fs poisoned").refused.insert(path.into());
+        crate::lock(&self.contents).refused.insert(path.into());
         self
     }
 
@@ -670,7 +680,7 @@ impl MemoryFileSystem {
     /// carries an executable bit across a copy untestable.
     #[must_use]
     pub fn with_permissions(self, path: impl Into<PathBuf>, permissions: FilePermissions) -> Self {
-        if let Some(stored) = self.contents.lock().expect("fs poisoned").files.get_mut(&path.into()) {
+        if let Some(stored) = crate::lock(&self.contents).files.get_mut(&path.into()) {
             stored.permissions = permissions;
         }
         self
@@ -679,9 +689,7 @@ impl MemoryFileSystem {
     /// The bits a stored file carries, to assert on what a copy took with it.
     #[must_use]
     pub fn permissions(&self, path: impl AsRef<Path>) -> Option<FilePermissions> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        crate::lock(&self.contents)
             .files
             .get(path.as_ref())
             .map(|stored| stored.permissions)
@@ -690,9 +698,7 @@ impl MemoryFileSystem {
     /// Reads a file back synchronously, to assert on what a tool wrote.
     #[must_use]
     pub fn snapshot(&self, path: impl AsRef<Path>) -> Option<String> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        crate::lock(&self.contents)
             .files
             .get(path.as_ref())
             .map(|stored| String::from_utf8_lossy(&stored.bytes).into_owned())
@@ -701,13 +707,7 @@ impl MemoryFileSystem {
     /// Every path currently present, sorted.
     #[must_use]
     pub fn paths(&self) -> Vec<PathBuf> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .files
-            .keys()
-            .cloned()
-            .collect()
+        crate::lock(&self.contents).files.keys().cloned().collect()
     }
 }
 
@@ -721,7 +721,7 @@ impl FileSystem for MemoryFileSystem {
     /// and `read` about the literal string would make a caller that stats before
     /// it reads fail in a way no filesystem fails.
     async fn read(&self, path: &Path) -> Result<Vec<u8>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
         let landing = contents
             .resolve(path)
@@ -735,7 +735,7 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn read_prefix_bounded(&self, path: &Path, limit: crate::FileReadLimit) -> Result<Vec<u8>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
         let landing = contents
             .resolve(path)
@@ -754,7 +754,7 @@ impl FileSystem for MemoryFileSystem {
         offset: u64,
         limit: crate::FileReadLimit,
     ) -> Result<Vec<u8>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
         let landing = contents
             .resolve(path)
@@ -773,7 +773,7 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         contents.permitted(path)?;
         contents.insert(path.to_path_buf(), bytes.to_vec());
         Ok(())
@@ -785,17 +785,14 @@ impl FileSystem for MemoryFileSystem {
         within: Duration,
     ) -> Result<crate::private_state::PrivateFileLock, crate::private_state::LockError> {
         self.validate_private_file_mutation(path).await?;
-        let dir = self
-            .mutation_locks
-            .lock()
-            .expect("locks poisoned")
+        let dir = crate::lock(&self.mutation_locks)
             .entry(path.parent().unwrap_or(Path::new("")).to_path_buf())
             .or_insert_with(crate::private_state::memory::MemoryPrivateDir::new)
             .clone();
         let clock = FixedClock::new();
         PrivateStore::new(dir)
             .lock(
-                &LeafName::new(".trogonai-private-mutation.lock").expect("fixed leaf"),
+                &MUTATION_LOCK,
                 within,
                 &clock,
                 &FixedTimer::on(clock.clone()),
@@ -805,14 +802,11 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn validate_private_file_mutation(&self, path: &Path) -> Result<(), crate::private_state::DurableError> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .validate_private_file_mutation(path)
+        crate::lock(&self.contents).validate_private_file_mutation(path)
     }
 
     async fn replace_private_file(&self, path: &Path, bytes: &[u8]) -> Result<(), crate::private_state::DurableError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         contents.validate_private_file_mutation(path)?;
         let inode = contents.allocate();
         contents.put_file(
@@ -828,7 +822,7 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn create_dir_all(&self, path: &Path) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         let landing = contents.resolve(path).ok_or_else(|| FsError::Other {
             path: path.to_path_buf(),
             message: "the link chain never ended".to_owned(),
@@ -844,7 +838,7 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn metadata(&self, path: &Path) -> Result<Metadata, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         let path = &contents
             .resolve(path)
             .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
@@ -875,7 +869,7 @@ impl FileSystem for MemoryFileSystem {
     /// end reads as nothing being there, which is the answer a caller can act
     /// on.
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         let resolved = contents
             .resolve(path)
             .ok_or_else(|| FsError::NotFound(path.to_path_buf()))?;
@@ -887,10 +881,7 @@ impl FileSystem for MemoryFileSystem {
 
     /// What a seeded link says, or `None` for anything that is not one.
     async fn read_link(&self, path: &Path) -> Result<Option<PathBuf>, FsError> {
-        Ok(self
-            .contents
-            .lock()
-            .expect("fs poisoned")
+        Ok(crate::lock(&self.contents)
             .links
             .get(path)
             .map(|stored| stored.target.clone()))
@@ -902,7 +893,7 @@ impl FileSystem for MemoryFileSystem {
     /// answers to the same number every time it is asked, and a link answers as
     /// the link rather than as whatever it names.
     async fn entry_identity(&self, path: &Path) -> Result<FileIdentity, FsError> {
-        self.contents.lock().expect("fs poisoned").identity(path)
+        crate::lock(&self.contents).identity(path)
     }
 
     /// Every name one level down, links and empty directories included.
@@ -913,7 +904,7 @@ impl FileSystem for MemoryFileSystem {
     /// other distinguishes a directory holding nothing from a path holding
     /// nothing.
     async fn read_dir(&self, path: &Path) -> Result<Vec<PathBuf>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
         if contents.files.contains_key(path) || contents.links.contains_key(path) {
             return Err(FsError::WrongKind(path.to_path_buf()));
@@ -936,7 +927,7 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn read_dir_bounded(&self, path: &Path, limit: DirectoryEntryLimit) -> Result<DirectoryBatch, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(path)?;
         if path.as_os_str().is_empty() {
             return Err(FsError::NotFound(path.to_path_buf()));
@@ -968,7 +959,7 @@ impl FileSystem for MemoryFileSystem {
     /// on a name holding nothing would let a caller believe an install was
     /// runnable when nothing was ever written.
     async fn copy_permissions(&self, from: &Path, to: &Path) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         contents.permitted(from)?;
         contents.permitted(to)?;
         let permissions = contents
@@ -990,7 +981,7 @@ impl FileSystem for MemoryFileSystem {
     /// because that is the move a staged copy is committed with: the whole tree
     /// arrives under its new name at once or not at all.
     async fn rename(&self, from: &Path, to: &Path) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         if let Some(stored) = contents.take_file(from) {
             contents.put_file(to.to_path_buf(), stored);
             return Ok(());
@@ -1003,9 +994,7 @@ impl FileSystem for MemoryFileSystem {
     }
 
     async fn remove(&self, path: &Path) -> Result<(), FsError> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        crate::lock(&self.contents)
             .take_file(path)
             .map(|_| ())
             .ok_or_else(|| FsError::NotFound(path.to_path_buf()))
@@ -1018,7 +1007,7 @@ impl FileSystem for MemoryFileSystem {
     /// directory that still holds a name is what makes this double able to say
     /// what a real host says when a caller aims a delete at a tree.
     async fn remove_dir(&self, path: &Path) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         if contents.files.contains_key(path) || contents.links.contains_key(path) {
             return Err(FsError::WrongKind(path.to_path_buf()));
         }
@@ -1089,7 +1078,7 @@ impl OpenedRegularFile for MemoryOpenedRegularFile {
     }
 
     async fn state(&self) -> Result<EntryState, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         let stored = contents
             .files
             .values()
@@ -1114,7 +1103,7 @@ impl OpenedRegularFile for MemoryOpenedRegularFile {
     }
 
     async fn path_evidence(&self) -> Result<PathBuf, HandlePathUnavailableError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents
             .files
             .iter()
@@ -1136,7 +1125,7 @@ impl Directory for MemoryDirectory {
 
     async fn open_child(&self, name: &str) -> Result<Child, FsError> {
         let child = self.path.join(name);
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         if contents.links.contains_key(&child) {
             return Ok(Child::SymLink);
         }
@@ -1153,17 +1142,12 @@ impl Directory for MemoryDirectory {
     }
 
     async fn child_identity(&self, name: &str) -> Result<FileIdentity, FsError> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
-            .identity(&self.path.join(name))
+        crate::lock(&self.contents).identity(&self.path.join(name))
     }
 
     async fn read_child_link(&self, name: &str) -> Result<PathBuf, FsError> {
         let child = self.path.join(name);
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        crate::lock(&self.contents)
             .links
             .get(&child)
             .map(|stored| stored.target.clone())
@@ -1171,7 +1155,7 @@ impl Directory for MemoryDirectory {
     }
 
     async fn children(&self) -> Result<Vec<ChildEntry>, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         let mut named: BTreeMap<String, FileKind> = BTreeMap::new();
         for stored in contents.names() {
             let Ok(relative) = stored.strip_prefix(&self.path) else {
@@ -1201,7 +1185,7 @@ impl Directory for MemoryDirectory {
     }
 
     async fn children_bounded(&self, limit: DirectoryEntryLimit) -> Result<crate::DirectoryChildrenBatch, FsError> {
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(&self.path)?;
         if !contents.is_directory(&self.path) {
             return Err(if contents.occupied(&self.path) {
@@ -1246,7 +1230,7 @@ impl Directory for MemoryDirectory {
 
     async fn read_child_prefix(&self, name: &str, limit: usize) -> Result<Vec<u8>, FsError> {
         let child = self.path.join(name);
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(&child)?;
         if contents.links.contains_key(&child) || contents.is_directory(&child) {
             return Err(FsError::WrongKind(child));
@@ -1270,7 +1254,7 @@ impl Directory for MemoryDirectory {
         } else {
             self.path.join(path)
         };
-        let contents = self.contents.lock().expect("fs poisoned");
+        let contents = crate::lock(&self.contents);
         contents.permitted(&requested)?;
         let file_name = requested
             .file_name()
@@ -1309,16 +1293,16 @@ impl Directory for MemoryDirectory {
     }
 
     async fn identity(&self) -> Result<FileIdentity, FsError> {
-        self.contents.lock().expect("fs poisoned").identity(&self.path)
+        crate::lock(&self.contents).identity(&self.path)
     }
 
     async fn child_state(&self, name: &str) -> Result<EntryState, FsError> {
-        self.contents.lock().expect("fs poisoned").state(&self.path.join(name))
+        crate::lock(&self.contents).state(&self.path.join(name))
     }
 
     async fn create_child_dir(&self, name: &str) -> Result<(), FsError> {
         let child = self.path.join(name);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
         }
@@ -1328,7 +1312,7 @@ impl Directory for MemoryDirectory {
 
     async fn remove_child_dir(&self, name: &str) -> Result<(), FsError> {
         let child = self.path.join(name);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         if contents.files.contains_key(&child) || contents.links.contains_key(&child) {
             return Err(FsError::WrongKind(child));
         }
@@ -1347,7 +1331,7 @@ impl Directory for MemoryDirectory {
 
     async fn remove_child_file(&self, name: &str) -> Result<(), FsError> {
         let child = self.path.join(name);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         if contents.take_link(&child).is_some() || contents.take_file(&child).is_some() {
             return Ok(());
         }
@@ -1363,7 +1347,7 @@ impl Directory for MemoryDirectory {
         permissions: FilePermissions,
     ) -> Result<Box<dyn StagedFile>, FsError> {
         let child = self.path.join(name);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         contents.permitted(&child)?;
         if contents.occupied(&child) {
             return Err(FsError::AlreadyExists(child));
@@ -1415,7 +1399,7 @@ impl Directory for MemoryDirectory {
         }
         let source = self.path.join(from);
         let destination = destination.path.join(to);
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         if !replace && contents.occupied(&destination) {
             return Err(FsError::AlreadyExists(destination));
         }
@@ -1452,7 +1436,7 @@ struct MemoryStagedFile {
 #[async_trait]
 impl StagedFile for MemoryStagedFile {
     async fn write_all(&mut self, bytes: &[u8]) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         let stored = contents
             .files
             .get_mut(&self.path)
@@ -1462,7 +1446,7 @@ impl StagedFile for MemoryStagedFile {
     }
 
     async fn set_permissions(&mut self, permissions: FilePermissions) -> Result<(), FsError> {
-        let mut contents = self.contents.lock().expect("fs poisoned");
+        let mut contents = crate::lock(&self.contents);
         let stored = contents
             .files
             .get_mut(&self.path)
@@ -1477,13 +1461,11 @@ impl StagedFile for MemoryStagedFile {
     }
 
     async fn state(&self) -> Result<EntryState, FsError> {
-        self.contents.lock().expect("fs poisoned").state(&self.path)
+        crate::lock(&self.contents).state(&self.path)
     }
 
     async fn read_all(&self) -> Result<Vec<u8>, FsError> {
-        self.contents
-            .lock()
-            .expect("fs poisoned")
+        crate::lock(&self.contents)
             .files
             .get(&self.path)
             .map(|stored| stored.bytes.clone())
@@ -1650,7 +1632,7 @@ impl Stream for ScriptedBody {
             Some(ScriptedBodyFinish::Complete) | None => return Poll::Ready(None),
         };
         if let Some(failure) = failure {
-            self.failures.lock().expect("scripted transport poisoned").push(failure);
+            crate::lock(&self.failures).push(failure);
         }
         result
     }
@@ -1693,19 +1675,19 @@ impl ScriptedTransport {
     /// The requests that have been sent, oldest first.
     #[must_use]
     pub fn sent(&self) -> Vec<HttpRequest> {
-        self.sent.lock().expect("scripted transport poisoned").clone()
+        crate::lock(&self.sent).clone()
     }
 
     /// How many answers are still unclaimed.
     #[must_use]
     pub fn remaining(&self) -> usize {
-        self.replies.lock().expect("scripted transport poisoned").len()
+        crate::lock(&self.replies).len()
     }
 
     /// Faults actually reached by sending or reading, in observation order.
     #[must_use]
     pub fn served_failures(&self) -> Vec<ScriptedFailure> {
-        self.failures.lock().expect("scripted transport poisoned").clone()
+        crate::lock(&self.failures).clone()
     }
 
     /// Fails a test when an expected request never claimed its response.
@@ -1714,18 +1696,15 @@ impl ScriptedTransport {
     }
 
     fn push(&self, reply: Result<ScriptedReply, HttpError>) {
-        self.replies
-            .lock()
-            .expect("scripted transport poisoned")
-            .push_back(reply);
+        crate::lock(&self.replies).push_back(reply);
     }
 }
 
 #[async_trait]
 impl HttpTransport for ScriptedTransport {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
-        self.sent.lock().expect("scripted transport poisoned").push(request);
-        let next = self.replies.lock().expect("scripted transport poisoned").pop_front();
+        crate::lock(&self.sent).push(request);
+        let next = crate::lock(&self.replies).pop_front();
         let reply = next.ok_or_else(|| HttpError::Transport {
             message: "the script has no answer for this request".to_owned(),
             possibly_delivered: false,
@@ -1733,10 +1712,7 @@ impl HttpTransport for ScriptedTransport {
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
-                self.failures
-                    .lock()
-                    .expect("scripted transport poisoned")
-                    .push(ScriptedFailure::Request(error.clone()));
+                crate::lock(&self.failures).push(ScriptedFailure::Request(error.clone()));
                 return Err(error);
             }
         };
@@ -1894,20 +1870,22 @@ impl ScriptedPipeline {
     #[must_use]
     pub fn answering(events: Vec<PipelineEvent>) -> Self {
         let runner = Self::default();
-        runner
-            .script
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .push_back(events.into_iter().map(Ok).collect());
+        crate::lock(&runner.script).push_back(events.into_iter().map(Ok).collect());
         runner
     }
 
     /// The same script, with its last run ending in a failure.
+    ///
+    /// # Panics
+    ///
+    /// When no run was scripted before it.
     #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "a failure with no run to end is the caller's own mistake"
+    )]
     pub fn then_failing(self, error: ProcessError) -> Self {
-        self.script
-            .lock()
-            .expect("scripted pipeline poisoned")
+        crate::lock(&self.script)
             .back_mut()
             .expect("a failure belongs to a run that was scripted first")
             .push_back(Err(error));
@@ -1917,43 +1895,29 @@ impl ScriptedPipeline {
     /// The same script, with another run after the ones already scripted.
     #[must_use]
     pub fn then_answering(self, events: Vec<PipelineEvent>) -> Self {
-        self.script
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .push_back(events.into_iter().map(Ok).collect());
+        crate::lock(&self.script).push_back(events.into_iter().map(Ok).collect());
         self
     }
 
     /// The stages of every pipeline that has been started, in order.
     #[must_use]
     pub fn started(&self) -> Vec<Vec<Command>> {
-        self.started.lock().expect("scripted pipeline poisoned").clone()
+        crate::lock(&self.started).clone()
     }
 
     /// What every pipeline that has been started was fed, in order.
     #[must_use]
     pub fn fed(&self) -> Vec<Option<Vec<u8>>> {
-        self.fed.lock().expect("scripted pipeline poisoned").clone()
+        crate::lock(&self.fed).clone()
     }
 }
 
 #[async_trait]
 impl PipelineSpawn for ScriptedPipeline {
     async fn start(&self, pipeline: Pipeline) -> Result<PipelineEvents, ProcessError> {
-        self.started
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .push(pipeline.stages);
-        self.fed
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .push(pipeline.input);
-        let script = self
-            .script
-            .lock()
-            .expect("scripted pipeline poisoned")
-            .pop_front()
-            .unwrap_or_default();
+        crate::lock(&self.started).push(pipeline.stages);
+        crate::lock(&self.fed).push(pipeline.input);
+        let script = crate::lock(&self.script).pop_front().unwrap_or_default();
         Ok(Box::pin(Scripted(script)))
     }
 }
@@ -1992,14 +1956,14 @@ impl RecordingUrlOpener {
     /// What it has been handed, in order.
     #[must_use]
     pub fn asked(&self) -> Vec<String> {
-        self.asked.lock().expect("launcher poisoned").clone()
+        crate::lock(&self.asked).clone()
     }
 }
 
 #[async_trait]
 impl UrlOpener for RecordingUrlOpener {
     async fn launch(&self, target: &str) -> LaunchOutcome {
-        self.asked.lock().expect("launcher poisoned").push(target.to_owned());
+        crate::lock(&self.asked).push(target.to_owned());
         self.outcome
     }
 }
@@ -2056,14 +2020,11 @@ impl MemorySecretStore {
     /// What is stored under a key, if anything.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<String> {
-        self.entries.lock().expect("secret store poisoned").get(key).cloned()
+        crate::lock(&self.entries).get(key).cloned()
     }
 
     fn put(&self, key: &str, value: &str) {
-        self.entries
-            .lock()
-            .expect("secret store poisoned")
-            .insert(key.to_owned(), value.to_owned());
+        crate::lock(&self.entries).insert(key.to_owned(), value.to_owned());
     }
 }
 
@@ -2096,7 +2057,7 @@ impl SecretStore for MemorySecretStore {
         if self.refuse_writes {
             return Err(SecretError::WriteFailed("the store refuses writes".to_owned()));
         }
-        self.entries.lock().expect("secret store poisoned").remove(key);
+        crate::lock(&self.entries).remove(key);
         Ok(())
     }
 }
@@ -2187,11 +2148,11 @@ impl ScriptedLoopback {
     /// What it has been opened to answer, in order.
     #[must_use]
     pub fn openings(&self) -> Vec<Opening> {
-        self.state.opened.lock().expect("loopback poisoned").clone()
+        crate::lock(&self.state.opened).clone()
     }
 
     fn push(&self, target: Result<String, LoopbackError>) {
-        self.state.targets.lock().expect("loopback poisoned").push_back(target);
+        crate::lock(&self.state.targets).push_back(target);
     }
 }
 
@@ -2207,7 +2168,7 @@ impl LoopbackOpener for ScriptedLoopback {
         path: &str,
         acknowledgement: &str,
     ) -> Result<Box<dyn Loopback>, LoopbackError> {
-        self.state.opened.lock().expect("loopback poisoned").push(Opening {
+        crate::lock(&self.state.opened).push(Opening {
             port,
             path: path.to_owned(),
             acknowledgement: acknowledgement.to_owned(),
@@ -2234,10 +2195,7 @@ impl Loopback for BoundLoopback {
         if cancel.is_cancelled() {
             return Err(LoopbackError::Cancelled);
         }
-        self.state
-            .targets
-            .lock()
-            .expect("loopback poisoned")
+        crate::lock(&self.state.targets)
             .pop_front()
             .unwrap_or(Err(LoopbackError::TimedOut))
     }
@@ -2274,42 +2232,39 @@ impl ScriptedChild {
     /// The same child, writing `chunk` back after everything already scripted.
     #[must_use]
     pub fn saying(self, chunk: impl Into<Vec<u8>>) -> Self {
-        self.script
-            .lock()
-            .expect("scripted child poisoned")
-            .push_back(chunk.into());
+        crate::lock(&self.script).push_back(chunk.into());
         self
     }
 
     /// The same child, failing every write to its standard input.
     #[must_use]
     pub fn refusing_writes(self) -> Self {
-        self.record.lock().expect("scripted child poisoned").refuse_writes = true;
+        crate::lock(&self.record).refuse_writes = true;
         self
     }
 
     /// Everything written to the child's standard input, in order.
     #[must_use]
     pub fn written(&self) -> Vec<Vec<u8>> {
-        self.record.lock().expect("scripted child poisoned").written.clone()
+        crate::lock(&self.record).written.clone()
     }
 
     /// Whether the child's standard input was closed.
     #[must_use]
     pub fn input_closed(&self) -> bool {
-        self.record.lock().expect("scripted child poisoned").input_closed
+        crate::lock(&self.record).input_closed
     }
 
     /// Whether the child was told to end.
     #[must_use]
     pub fn terminated(&self) -> bool {
-        self.record.lock().expect("scripted child poisoned").terminated
+        crate::lock(&self.record).terminated
     }
 
     /// Whether the child was waited for.
     #[must_use]
     pub fn reaped(&self) -> bool {
-        self.record.lock().expect("scripted child poisoned").reaped
+        crate::lock(&self.record).reaped
     }
 }
 
@@ -2336,7 +2291,7 @@ struct ScriptedHandle {
 #[async_trait]
 impl AttachedProcess for ScriptedHandle {
     async fn write(&mut self, bytes: &[u8]) -> Result<(), ProcessError> {
-        let mut record = self.record.lock().expect("scripted child poisoned");
+        let mut record = crate::lock(&self.record);
         if record.refuse_writes {
             return Err(ProcessError::SpawnFailed(
                 "the scripted child refuses writes".to_owned(),
@@ -2352,15 +2307,15 @@ impl AttachedProcess for ScriptedHandle {
     }
 
     async fn close_input(&mut self) {
-        self.record.lock().expect("scripted child poisoned").input_closed = true;
+        crate::lock(&self.record).input_closed = true;
     }
 
     async fn terminate(&mut self) {
-        self.record.lock().expect("scripted child poisoned").terminated = true;
+        crate::lock(&self.record).terminated = true;
     }
 
     async fn reap(&mut self) -> Option<ExitStatus> {
-        self.record.lock().expect("scripted child poisoned").reaped = true;
+        crate::lock(&self.record).reaped = true;
         Some(ExitStatus::Code(0))
     }
 }
@@ -2374,7 +2329,7 @@ impl Stream for ScriptedOutput {
     type Item = Result<Bytes, ProcessError>;
 
     fn poll_next(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let next = self.script.lock().expect("scripted child poisoned").pop_front();
+        let next = crate::lock(&self.script).pop_front();
         Poll::Ready(next.map(|chunk| Ok(Bytes::from(chunk))))
     }
 }
@@ -2415,10 +2370,7 @@ impl ScriptedTerminalHandle {
     /// The same handle, reporting `event` after everything already scripted.
     #[must_use]
     pub fn saying(self, event: TerminalEvent) -> Self {
-        self.script
-            .lock()
-            .expect("scripted terminal poisoned")
-            .push_back(Ok(event));
+        crate::lock(&self.script).push_back(Ok(event));
         self
     }
 
@@ -2426,10 +2378,7 @@ impl ScriptedTerminalHandle {
     /// out.
     #[must_use]
     pub fn then_failing(self, error: TerminalSessionError) -> Self {
-        self.script
-            .lock()
-            .expect("scripted terminal poisoned")
-            .push_back(Err(error));
+        crate::lock(&self.script).push_back(Err(error));
         self
     }
 
@@ -2438,49 +2387,45 @@ impl ScriptedTerminalHandle {
     /// has ended.
     #[must_use]
     pub fn ended(self) -> Self {
-        self.record.lock().expect("scripted terminal poisoned").ended = true;
+        crate::lock(&self.record).ended = true;
         self
     }
 
     /// Everything written to the session's standard input, in order.
     #[must_use]
     pub fn written(&self) -> Vec<Vec<u8>> {
-        self.record.lock().expect("scripted terminal poisoned").written.clone()
+        crate::lock(&self.record).written.clone()
     }
 
     /// Whether terminal end-of-input was delivered.
     #[must_use]
     pub fn input_closed(&self) -> bool {
-        self.record.lock().expect("scripted terminal poisoned").input_closed
+        crate::lock(&self.record).input_closed
     }
 
     /// Every size the session was resized to, in order.
     #[must_use]
     pub fn resized(&self) -> Vec<TerminalSize> {
-        self.record.lock().expect("scripted terminal poisoned").resized.clone()
+        crate::lock(&self.record).resized.clone()
     }
 
     /// Every signal the session was sent, in order.
     #[must_use]
     pub fn signalled(&self) -> Vec<TerminalSignal> {
-        self.record
-            .lock()
-            .expect("scripted terminal poisoned")
-            .signalled
-            .clone()
+        crate::lock(&self.record).signalled.clone()
     }
 
     /// The grace period the session was closed with, if it was closed.
     #[must_use]
     pub fn closed(&self) -> Option<Duration> {
-        self.record.lock().expect("scripted terminal poisoned").closed
+        crate::lock(&self.record).closed
     }
 }
 
 #[async_trait]
 impl TerminalHandle for ScriptedTerminalHandle {
     fn events(&mut self) -> Option<TerminalEvents> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.events_taken {
             return None;
         }
@@ -2491,7 +2436,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn write(&self, bytes: &[u8]) -> Result<(), TerminalSessionError> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.ended {
             return Err(TerminalSessionError::Ended);
         }
@@ -2500,7 +2445,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn close_input(&self) -> Result<(), TerminalSessionError> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.ended {
             return Err(TerminalSessionError::Ended);
         }
@@ -2509,7 +2454,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn resize(&self, size: TerminalSize) -> Result<(), TerminalSessionError> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.ended {
             return Err(TerminalSessionError::Ended);
         }
@@ -2518,7 +2463,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn signal(&self, signal: TerminalSignal) -> Result<(), TerminalSessionError> {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         if record.ended {
             return Err(TerminalSessionError::Ended);
         }
@@ -2527,7 +2472,7 @@ impl TerminalHandle for ScriptedTerminalHandle {
     }
 
     async fn close(&self, grace: Duration) {
-        let mut record = self.record.lock().expect("scripted terminal poisoned");
+        let mut record = crate::lock(&self.record);
         record.closed = Some(grace);
         record.ended = true;
     }
@@ -2543,7 +2488,7 @@ impl Stream for ScriptedTerminalEvents {
     type Item = Result<TerminalEvent, TerminalSessionError>;
 
     fn poll_next(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Poll::Ready(self.script.lock().expect("scripted terminal poisoned").pop_front())
+        Poll::Ready(crate::lock(&self.script).pop_front())
     }
 }
 
@@ -2569,10 +2514,7 @@ impl ScriptedTerminalSessions {
     /// [`TerminalSessions::open`].
     #[must_use]
     pub fn answering(self, handle: ScriptedTerminalHandle) -> Self {
-        self.script
-            .lock()
-            .expect("scripted terminal poisoned")
-            .push_back(Ok(handle));
+        crate::lock(&self.script).push_back(Ok(handle));
         self
     }
 
@@ -2580,25 +2522,22 @@ impl ScriptedTerminalSessions {
     /// with `error`.
     #[must_use]
     pub fn then_refusing(self, error: TerminalSessionError) -> Self {
-        self.script
-            .lock()
-            .expect("scripted terminal poisoned")
-            .push_back(Err(error));
+        crate::lock(&self.script).push_back(Err(error));
         self
     }
 
     /// Every launch this seam was asked to open, in order.
     #[must_use]
     pub fn opened(&self) -> Vec<TerminalLaunch> {
-        self.opened.lock().expect("scripted terminal poisoned").clone()
+        crate::lock(&self.opened).clone()
     }
 }
 
 #[async_trait]
 impl TerminalSessions for ScriptedTerminalSessions {
     async fn open(&self, launch: TerminalLaunch) -> Result<Box<dyn TerminalHandle>, TerminalSessionError> {
-        self.opened.lock().expect("scripted terminal poisoned").push(launch);
-        match self.script.lock().expect("scripted terminal poisoned").pop_front() {
+        crate::lock(&self.opened).push(launch);
+        match crate::lock(&self.script).pop_front() {
             Some(Ok(handle)) => Ok(Box::new(handle)),
             Some(Err(error)) => Err(error),
             None => Err(TerminalSessionError::Unsupported),

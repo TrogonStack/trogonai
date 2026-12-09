@@ -1,0 +1,18 @@
+serviceImage:
+  tag: "0000000000000000000000000000000000000000"
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+board:
+  tenant: render-only-tenant
+  nats:
+    url: tls://nats.example.invalid:4222
+    credentialsSecret:
+      name: existing-board-nats
+      key: service.creds
+  oidc:
+    issuer: https://id.example.invalid
+    audience: board-render
+  spicedb:
+    endpoint: https://permissions.example.invalid
+    tokenSecret:
+      name: existing-board-spicedb
+      key: service-token

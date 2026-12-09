@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! The `trogonai` command line: the non-interactive command surface, the headless
 //! `trogonai-agent ask` runner, and the entry point that dispatches the launcher, capture,
 //! control, and explicit `trogonai-agent tui` modes before the command surface runs.
@@ -17,10 +18,12 @@ pub mod command_shell;
 mod constants;
 mod contract_approver_selection;
 mod contract_checker_selection;
+pub mod definitions_selection;
 pub mod doctor;
 pub mod entry;
 mod execution_backend;
 pub mod hook_component_selection;
+pub mod host_budget;
 pub mod host_context;
 pub mod http_capture;
 mod json_object;
@@ -28,6 +31,7 @@ pub mod lsp_component_selection;
 pub mod otlp_export_selection;
 pub mod replay;
 pub mod script_sandbox_selection;
+pub(crate) mod session_journal_selection;
 pub mod session_seams;
 pub mod surface;
 mod tls_roots_selection;

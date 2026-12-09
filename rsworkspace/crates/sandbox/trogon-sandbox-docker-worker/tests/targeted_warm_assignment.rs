@@ -11,6 +11,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::DispatchSigner;
 
+mod image_support;
 #[path = "targeted_process_support/snapshot.rs"]
 mod snapshot;
 mod targeted_process_support;

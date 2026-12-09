@@ -414,6 +414,7 @@ fn signals_an_interrupt_before_the_command_starts_stops_the_run() -> TestResult 
     send(watched.child.id(), libc::SIGINT)?;
     let mut fifo = std::fs::OpenOptions::new().write(true).open(&settings)?;
     std::io::Write::write_all(&mut fifo, WRITABLE_SETTINGS.as_bytes())?;
+    drop(fifo);
     let result = watched.finish()?;
     assert!(result.stderr.contains("interrupted by SIGINT"), "{}", result.stderr);
     assert!(!result.stdout.contains("RAN"), "{}", result.stdout);

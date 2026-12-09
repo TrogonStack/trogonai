@@ -25,7 +25,7 @@ pub fn generate_session_id(_clock: &dyn trogonai_harness_host::Clock, entropy: &
     entropy.fill(&mut random);
     let minted = encode_url_safe_no_pad(&random);
     debug_assert_eq!(minted.len(), 12);
-    SessionId::new(minted).expect("url-safe base64 names a directory")
+    minted_session_id(minted)
 }
 
 /// Mints an identifier for a terminal session.
@@ -39,7 +39,16 @@ pub fn generate_terminal_session_id(entropy: &dyn Entropy) -> SessionId {
     let encoded = encode_url_safe_no_pad(&random);
     debug_assert_eq!(encoded.len(), 22);
     let minted = format!("{TERMINAL_SESSION_ID_PREFIX}{encoded}");
-    SessionId::new(minted).expect("shell- plus url-safe base64 names a directory")
+    minted_session_id(minted)
+}
+
+/// A freshly minted identifier as a session id.
+#[expect(
+    clippy::expect_used,
+    reason = "minted ids are `shell-` or nothing followed by url-safe base64, which holds only letters, digits, `-` and `_`, far under the session id length limit"
+)]
+fn minted_session_id(minted: String) -> SessionId {
+    SessionId::new(minted).expect("url-safe base64 names a directory")
 }
 
 /// The directory a session's files live in.

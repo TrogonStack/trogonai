@@ -9,7 +9,7 @@ use axum::{
     },
 };
 use board_domain::{
-    board::{ChannelPath, Permission},
+    board::{ChannelPath, Permission, Principal},
     task::{TaskError, valid_vercel_assignee},
     thread::{Labels, ThreadError},
 };
@@ -31,10 +31,19 @@ use crate::vercel_reads::{
     identity::refresh_message_authors,
     scope::Scope,
     writes::{
-        INVALID, authenticate_write, canonical_client_id, parse_body, parse_content, validates_channel,
+        INVALID, authenticate_write, canonical_client_id, labels, parse_body, parse_content, validates_channel,
         validates_labels, write_error,
     },
 };
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuarantinedBatchItem {
+    id: String,
+    status: &'static str,
+    error: &'static str,
+    item_index: usize,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -50,7 +59,7 @@ struct Create {
 struct TaskInput {
     key: Option<String>,
     text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     labels: Labels,
     #[serde(default)]
     no_sync: bool,
@@ -137,9 +146,15 @@ pub(in crate::vercel_reads) async fn create(
     let actor = caller.actor();
     let actor_profile = caller.actor_profile();
     for task in input.tasks {
-        let assignee = task
-            .assignee
-            .map(|assignee| native_assignee(&actor, actor_profile.as_ref(), assignee));
+        let assignee = task.assignee.map(|assignee| {
+            native_assignee(
+                &reads,
+                &actor,
+                Some(matches!(caller.access.principal, Principal::Workload(_))),
+                actor_profile.as_ref(),
+                assignee,
+            )
+        });
         if task.needs.len() > NEEDS_MAX {
             return Err(INVALID_NEEDS);
         }
@@ -263,14 +278,23 @@ async fn view(
     }
     let mut tasks = Vec::with_capacity(receipt.threads.len());
     let mut blocks = None;
-    for thread in receipt.threads {
+    for (index, thread) in receipt.threads.into_iter().enumerate() {
+        if receipt.quarantined_item_indexes.contains(&(index as u32)) {
+            tasks.push(super::super::wire::encode(QuarantinedBatchItem {
+                id: thread,
+                status: "quarantined",
+                error: "historical_root_conflict",
+                item_index: index,
+            })?);
+            continue;
+        }
         let history = store
             .read_thread_history(&reads.board, reader, &thread)
             .await
             .map_err(lookup_error)?;
         let root = history.state.root().ok_or(NOT_A_TASK)?;
         load_block_reader(reads, &mut blocks, [root]).await?;
-        tasks.push(message_view(&history, &thread, root, blocks.as_ref()));
+        tasks.push(message_view(reads, &history, &thread, root, blocks.as_ref()));
     }
     refresh_message_authors(reads, caller, scope, &mut tasks).await?;
     Ok(Json(super::super::wire::encode(

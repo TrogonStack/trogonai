@@ -232,7 +232,7 @@
     "protocol": "openai-chat",
     "streamed_text": "Partial",
     "reasoning": null,
-    "error": "malformed provider response: chat completions stream ended before completion"
+    "error": "transport failure: chat completions stream ended before completion"
   },
   "responses_failed": {
     "protocol": "openai-responses",
@@ -341,6 +341,6 @@
     "protocol": "openai-responses",
     "streamed_text": "Partial",
     "reasoning": null,
-    "error": "malformed provider response: responses stream ended before completion"
+    "error": "transport failure: responses stream ended before completion"
   }
 }

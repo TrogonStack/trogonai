@@ -19,7 +19,14 @@ import {
   relativeTimeFromUnixSeconds,
   summarizeImage,
 } from '../output.js';
-import { parseImageReference, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import {
+  parseCelestoMemoryMib,
+  parseCelestoTemplate,
+  parseImageReference,
+  parseInstaboxTemplate,
+  parseKeyValueFlags,
+  validateTagCount,
+} from '../parsing.js';
 import { parsePorts } from '../ports.js';
 import { readNativeSnapshot } from '../snapshot-input.js';
 import { readWorkspaceReservation, type WorkspaceReservation } from '../workspace-reservation.js';
@@ -34,6 +41,9 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'vercel',
   'space',
   'agent37',
+  'instabox',
+  'celesto',
+  'docker_sandboxes',
   'hyperlight',
   'v8_wasm',
   'wasmcloud',
@@ -106,7 +116,7 @@ export function registerCreateCommand(program: Command): void {
   program
     .command('create')
     .description('Create a new sandbox lease')
-    .option('--image <ref>', 'OCI image reference, e.g. docker.io/library/alpine:latest')
+    .option('--image <ref>', 'OCI image reference, or the configured template with --provider instabox')
     .option('--from-snapshot <file>', 'provider-native snapshot receipt or reference JSON file')
     .option('--port <number>', 'expose a guest port (repeatable, distinct ports from 1 to 65535)', collectFlag, [])
     .option('--name <name>', 'sandbox name (persistent identity across forks/restarts)')
@@ -118,7 +128,10 @@ export function registerCreateCommand(program: Command): void {
     .option('--darwin-git-fetch-relay', 'allow the managed Darwin workspace Git fetch relay')
     .option('--darwin-git-push-relay', 'allow the managed Darwin workspace Git push relay')
     .option('--cpu-seconds <n>', 'CPU seconds quota')
-    .option('--require-cpu-time-limit', 'require cumulative CPU time enforcement for all guest work')
+    .option(
+      '--require-cpu-time-limit',
+      'require cumulative CPU time enforcement; native Darwin currently refuses this requirement',
+    )
     .option('--memory-mib <n>', 'memory quota in MiB')
     .option('--working-dir <path>', 'default working directory inside the guest')
     .option('--workspace-reservation <file>', 'mount the workspace from a local Darwin slot reservation JSON file')
@@ -196,8 +209,19 @@ export function registerCreateCommand(program: Command): void {
         for (const provider of opts.provider) {
           assertProviderKind(provider);
         }
+        const celestoOnly = opts.provider.includes('celesto');
+        if (celestoOnly && opts.provider.some((provider) => provider !== 'celesto')) {
+          throw new Error('--provider celesto cannot be combined with other providers');
+        }
 
-        const reference = opts.image === undefined ? undefined : parseImageReference(opts.image);
+        const reference =
+          opts.image === undefined
+            ? undefined
+            : celestoOnly
+              ? parseCelestoTemplate(opts.image)
+              : opts.provider.includes('instabox')
+                ? parseInstaboxTemplate(opts.image)
+                : parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
         const networkPolicy: NetworkPolicy | CreateOptions['networkPolicy'] = hasDarwinRelay
           ? {
@@ -214,6 +238,7 @@ export function registerCreateCommand(program: Command): void {
 
         const spec: SandboxSpec | undefined =
           reservation !== undefined ||
+          celestoOnly ||
           opts.cpuSeconds !== undefined ||
           opts.memoryMib !== undefined ||
           opts.workingDir !== undefined
@@ -225,7 +250,11 @@ export function registerCreateCommand(program: Command): void {
                 workspace: reservation ? { host_mount: { path: reservation.path, readonly: false } } : { empty: {} },
                 env: resolvedEnv,
                 cpu_seconds: opts.cpuSeconds !== undefined ? Number(opts.cpuSeconds) : 3600,
-                memory_mib: opts.memoryMib !== undefined ? Number(opts.memoryMib) : 512,
+                memory_mib: celestoOnly
+                  ? parseCelestoMemoryMib(opts.memoryMib)
+                  : opts.memoryMib !== undefined
+                    ? Number(opts.memoryMib)
+                    : 512,
                 working_dir: opts.workingDir ?? (reservation ? '/workspace' : undefined),
               }
             : undefined;
@@ -246,13 +275,16 @@ export function registerCreateCommand(program: Command): void {
           providerPref:
             reservation || hasDarwinRelay
               ? ['darwin_vm']
-              : opts.provider.length > 0
-                ? (opts.provider as ProviderKind[])
-                : snapshot === undefined
-                  ? undefined
-                  : [snapshot.reference.provider],
+              : celestoOnly
+                ? ['celesto']
+                : opts.provider.length > 0
+                  ? (opts.provider as ProviderKind[])
+                  : snapshot === undefined
+                    ? undefined
+                    : [snapshot.reference.provider],
           monitoring: opts.monitoring,
           snapshots: reservation ? false : opts.snapshots,
+          ...(celestoOnly ? { persistent: false } : {}),
           ...(reservation ? { idempotencyKey: reservation.id, persistent: false } : {}),
         });
 

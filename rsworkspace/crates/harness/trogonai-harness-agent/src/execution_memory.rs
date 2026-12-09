@@ -295,7 +295,7 @@ pub fn mark_stale_file_evidence(files: &mut [FileEvidence]) {
 }
 
 /// Whether this action leaves the file different from how it was read.
-const fn is_mutation(action: FileEvidenceAction) -> bool {
+pub(crate) const fn is_mutation(action: FileEvidenceAction) -> bool {
     matches!(action, FileEvidenceAction::Write | FileEvidenceAction::Edit)
 }
 

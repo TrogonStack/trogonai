@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-#MISE description="Load the workspace Bazel packages and lint GitHub workflows before merge"
+#MISE description="Load the workspace Bazel packages, check member crates use the workspace pins, and lint GitHub workflows before merge"
 set -euo pipefail
 
 bazel query --config=ci //... --output=label >/dev/null
+mise run --skip-tools rust:workspace-pins
 exec bazel test --config=ci //.github:actionlint_test

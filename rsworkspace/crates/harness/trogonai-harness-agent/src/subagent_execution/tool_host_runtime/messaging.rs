@@ -174,6 +174,10 @@ impl Runtime<'_> {
 }
 
 /// The name an operation issued for this invocation and epoch is filed under.
+#[expect(
+    clippy::expect_used,
+    reason = "an operation id trogonai issued itself is an admissible operation id"
+)]
 fn issued_operation_id(invocation_id: &str, source: OperationIdentitySource, epoch: u64) -> OperationId {
     let issued = BoundOperationId::issued(invocation_id, source.into(), epoch).to_string();
     OperationId::new(issued).expect("an operation id trogonai issued itself")

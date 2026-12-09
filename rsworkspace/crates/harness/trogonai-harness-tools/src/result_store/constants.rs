@@ -1,10 +1,16 @@
 pub(super) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
 
 /// Above this, a result is written out of line rather than kept in the transcript.
+///
+/// File reads get no higher threshold. Keeping a `read_file` result whole up to
+/// 32 KiB was tried: on qwen3.6-35b-a3b the model then paged a 25 KB log in
+/// whole 400-line reads that every later request carried, and input across 27
+/// small tasks rose 65% (2.32M to 3.84M tokens) while passes fell from 27 to 24.
+/// The preview is what turns it to `grep` instead.
 pub const LARGE_RESULT_THRESHOLD_BYTES: usize = trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES;
 
 /// How much of an out-of-line result is shown in its place.
-pub const PREVIEW_BYTES: usize = 4 * 1024;
+pub const PREVIEW_BYTES: usize = 3 * 1024;
 
 /// How much of a stored result one pass of a whole-file read takes.
 pub const FULL_READ_CHUNK_BYTES: usize = 64 * 1024;

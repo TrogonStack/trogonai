@@ -32,8 +32,6 @@ use trogonai_harness_subagent::command::Command;
 use trogonai_harness_subagent::execution::recovery::RunOutcome;
 use trogonai_harness_subagent::execution::services::ServiceError;
 use trogonai_harness_subagent::model_contract::{ModelRequest, managed_request_from_command};
-use trogonai_harness_subagent::name::OperationId;
-use trogonai_harness_subagent::tool_host::managed::ManagedExecutionResult;
 use trogonai_harness_subagent::tool_host::options::{CatalogSnapshotResolver, Defaults, ExecuteOptions};
 use trogonai_harness_subagent::tool_host::status_publisher::ProgressSink;
 use trogonai_harness_subagent::{AdmissionSnapshot, Outcome, QueuedMessage};
@@ -350,7 +348,7 @@ impl<T: HttpTransport + Clone + 'static> SubagentHostBundle<T> {
         let access = self.resume_access();
         let mut command = command.clone();
         let envelope = runtime.execute_owned(&runner, &access, &mut command, options).await;
-        (outcome_from_envelope(invocation_id.as_str(), &envelope), None)
+        (Outcome::from_rendered(invocation_id.as_str(), envelope), None)
     }
 
     /// The runner for one call: it owns the call's context and reaches the
@@ -385,7 +383,7 @@ impl<T: HttpTransport + Clone + 'static> SubagentHostBundle<T> {
             Ok(result) => {
                 let completion = result.final_status.clone();
                 (
-                    outcome_from_managed(invocation_id.as_str(), result),
+                    Outcome::from_managed(invocation_id.as_str(), result.body),
                     completion,
                 )
             }
@@ -421,95 +419,6 @@ pub(crate) fn try_install_subagent_host<T: HttpTransport + Clone + 'static>(
         Rc::new(NativeFamily(connection.subagent_store.clone()?)) as Rc<dyn SubagentBackendFamily>
     };
     Some(Rc::new(SubagentHostBundle::with_family(handles, family, root_id)))
-}
-
-/// Maps a managed dispatch's flat `{"ok":...,"result":...,"error_code":...}`
-/// body straight to the [`Outcome`] the model sees.
-fn outcome_from_managed(invocation_id: &str, result: ManagedExecutionResult) -> Outcome {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&result.body) else {
-        return Outcome::refused(invocation_id, "host_failure", true);
-    };
-    let Some(ok) = value.get("ok").and_then(serde_json::Value::as_bool) else {
-        return Outcome::refused(invocation_id, "host_failure", true);
-    };
-    if !ok {
-        let code = value
-            .get("error_code")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("host_failure");
-        let retryable = value
-            .get("retryable")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        let reason = value
-            .get("result")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        return Outcome::refused(invocation_id, code, retryable)
-            .with_reason(reason)
-            .with_verbatim(result.body);
-    }
-    Outcome {
-        operation_id: OperationId::for_invocation(invocation_id),
-        child_id: None,
-        cursor: None,
-        report: trogonai_harness_subagent::outcome::OutcomeReport::Reached {
-            status: trogonai_harness_subagent::outcome::OutcomeStatus::Reached(
-                trogonai_harness_subagent::operation::OutcomeCode::Created,
-            ),
-            requested: result.body,
-            verbatim: true,
-        },
-    }
-}
-
-fn outcome_from_envelope(invocation_id: &str, envelope: &str) -> Outcome {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(envelope) else {
-        return Outcome::refused(invocation_id, "host_failure", true);
-    };
-    let Some(ok) = value.get("ok").and_then(serde_json::Value::as_bool) else {
-        return Outcome::refused(invocation_id, "host_failure", true);
-    };
-    if !ok {
-        let code = value
-            .get("error_code")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("host_failure");
-        let retryable = value
-            .get("retryable")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        // A refusal rendered by `Outcome::render` carries its reason under `requested`.
-        let reason = value
-            .get("result")
-            .and_then(serde_json::Value::as_str)
-            .or_else(|| value.get("requested").and_then(serde_json::Value::as_str))
-            .map(str::to_owned);
-        return Outcome::refused(invocation_id, code, retryable).with_reason(reason);
-    }
-    let operation_id = value
-        .get("operation_id")
-        .and_then(serde_json::Value::as_str)
-        .map_or_else(
-            || OperationId::for_invocation(invocation_id),
-            |text| OperationId::new(text).unwrap_or_else(|_| OperationId::for_invocation(invocation_id)),
-        );
-    let child_id = value
-        .get("child_id")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|text| SessionId::new(text).ok());
-    Outcome {
-        operation_id,
-        child_id,
-        cursor: None,
-        report: trogonai_harness_subagent::outcome::OutcomeReport::Reached {
-            status: trogonai_harness_subagent::outcome::OutcomeStatus::Reached(
-                trogonai_harness_subagent::operation::OutcomeCode::Created,
-            ),
-            requested: envelope.to_owned(),
-            verbatim: false,
-        },
-    }
 }
 
 #[cfg(test)]

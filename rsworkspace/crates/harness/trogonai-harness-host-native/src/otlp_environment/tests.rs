@@ -52,6 +52,10 @@ fn a_base_endpoint_gains_each_signal_path() {
         config.metrics_endpoint.as_deref(),
         Some("https://collector.example/v1/metrics")
     );
+    assert_eq!(
+        config.logs_endpoint.as_deref(),
+        Some("https://collector.example/v1/logs")
+    );
     assert_eq!(config.timeout, DEFAULT_TIMEOUT);
 }
 
@@ -69,6 +73,21 @@ fn a_signal_endpoint_is_used_exactly_as_given_and_none_turns_a_signal_off() {
         config.metrics_endpoint.as_deref(),
         Some("https://metrics.example/ingest")
     );
+}
+
+#[test]
+fn a_protocol_named_for_a_signal_with_nowhere_to_go_is_ignored() {
+    let environment = on()
+        .with("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://traces.example/ingest")
+        .with("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+        .with("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+        .with("OTEL_METRICS_EXPORTER", "none");
+
+    let config = read(&environment)
+        .expect("traces have an endpoint and a protocol")
+        .expect("traces export");
+    assert_eq!(config.traces_endpoint.as_deref(), Some("https://traces.example/ingest"));
+    assert_eq!(config.logs_endpoint, None);
 }
 
 #[test]
@@ -155,4 +174,17 @@ fn without_a_named_component_the_embedded_one_is_used() {
     let missing = exporter_component(&on(), None).unwrap_err();
     assert!(matches!(missing, SelectionError::NoComponent));
     assert!(!missing.stops_launch());
+}
+
+#[test]
+fn logs_alone_are_enough_to_export_and_none_turns_them_off() {
+    let only_logs = on().with("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "https://logs.example/ingest");
+    let config = read(&only_logs).unwrap().expect("exporting");
+    assert_eq!(config.logs_endpoint.as_deref(), Some("https://logs.example/ingest"));
+    assert_eq!(config.traces_endpoint, None);
+
+    let without_logs = on()
+        .with("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector.example")
+        .with("OTEL_LOGS_EXPORTER", "none");
+    assert_eq!(read(&without_logs).unwrap().expect("exporting").logs_endpoint, None);
 }

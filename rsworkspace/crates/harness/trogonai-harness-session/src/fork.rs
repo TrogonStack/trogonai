@@ -155,7 +155,7 @@ impl SessionStore {
         if crate::conversation_storage::read_conversation_metadata(&PrivateStore::new(Arc::clone(&source_dir)))
             .await
             .map_err(|_| SessionRecoveryError::BoundaryInvalid)?
-            .is_some_and(|metadata| metadata.schema_version >= crate::logical_read::METADATA_SCHEMA)
+            .is_some_and(|metadata| metadata.needs_logical_reader())
         {
             return Err(SessionRecoveryError::BoundaryInvalid.into());
         }

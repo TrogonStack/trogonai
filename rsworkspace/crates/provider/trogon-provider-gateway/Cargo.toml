@@ -20,10 +20,10 @@ workspace = true
 [dependencies]
 axum = { workspace = true, features = ["http2"] }
 clap = { workspace = true }
-http-body = "=1.1.0"
+http-body = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
-pin-project-lite = "=0.2.17"
+pin-project-lite = "=0.2.19"
 serde = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "net", "signal"] }

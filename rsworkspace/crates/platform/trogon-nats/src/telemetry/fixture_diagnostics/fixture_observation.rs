@@ -7,6 +7,12 @@ pub(super) enum FixtureObservation<'a> {
     StartupResult {
         startup_result: StartupOutcome,
         client_phase: &'static str,
+        /// Which Docker call failed, never its message, which can carry caller text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        client_operation: Option<&'static str>,
+        /// The status code the Docker daemon answered with, when it answered.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        docker_status: Option<i64>,
     },
     Collection {
         operation: CollectionOperation,

@@ -87,7 +87,12 @@ fn source_line_byte(source: &TranscriptPreparationSource, line: usize) -> usize 
 
 fn remap_publication_byte(source: &TranscriptPreparationSource, positions: &[usize], byte: usize) -> usize {
     if byte >= source.bytes.len() {
-        return *positions.last().expect("positions non-empty");
+        #[expect(
+            clippy::expect_used,
+            reason = "positions holds one entry per line plus one for the end of the text"
+        )]
+        let end = *positions.last().expect("positions non-empty");
+        return end;
     }
     let mut line = 0;
     for (index, start) in source.hard_line_starts.iter().enumerate() {

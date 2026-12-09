@@ -1,4 +1,4 @@
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1 as api;
 
 pub(super) const COLUMNS: [api::IssueStatus; 7] = [
     api::IssueStatus::Backlog,

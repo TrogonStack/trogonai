@@ -1,4 +1,5 @@
 //! Typed denial provenance survives canonical save and reopen.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use futures_executor::block_on;
 use std::sync::Arc;

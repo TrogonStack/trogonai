@@ -17,9 +17,9 @@ use crate::chat_completions_protocol::ChatCompletionsProtocolError;
 use crate::chat_completions_reducer::{Limits, Reducer, ReducerError};
 use crate::chat_stream_types::{ChatEventStream, ChatStreamError, ConfiguredStreamTiming};
 use crate::openai_responses_error::OpenaiResponsesProtocolError;
-use crate::responses_stream::StreamFailureKind;
 use crate::retry::AGENT_STREAM_STALL_TIMEOUT;
 use crate::sse::{SseError, SseReader};
+use crate::stream_failure::StreamFailureKind;
 
 /// Masks `credential` in a provider's in-stream error detail.
 ///
@@ -374,13 +374,7 @@ fn failed_turn(error: &ChatStreamError, usage: ProviderUsage) -> Option<Provider
         {
             (Some(FinishReason::ProviderError), None, failure.detail.clone())
         }
-        ChatStreamError::Protocol(ChatCompletionsProtocolError::Reducer(ReducerError::IncompleteStream))
-        | ChatStreamError::AnthropicProtocol(AnthropicMessagesProtocolError::Stream(
-            AnthropicReducerError::IncompleteStream,
-        ))
-        | ChatStreamError::ResponsesProtocol(OpenaiResponsesProtocolError::Stream(
-            crate::responses_reducer::ReducerError::StreamIncomplete,
-        )) => (None, None, error.to_string()),
+        _ if error.ended_before_finishing() => (None, None, error.to_string()),
         _ => return None,
     };
     Some(ProviderCompletion {

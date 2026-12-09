@@ -1,4 +1,7 @@
 //! Noncontinuable checkpoints cannot reopen an execution loop.
+
+#![allow(clippy::unwrap_used)]
+
 use std::num::{NonZeroU64, NonZeroUsize};
 use trogonai_harness_agent::loop_state::{TurnLoopStart, TurnLoopStartError, TurnLoopState};
 use trogonai_harness_agent::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt, QueuedRecovery};
@@ -59,6 +62,7 @@ fn history_only_recovery_is_refused_before_a_loop_can_be_opened() {
         turn_context: TraceContext::default(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     });
     assert!(
         matches!(result, Err(TurnLoopStartError::NoncontinuableRecovery)),

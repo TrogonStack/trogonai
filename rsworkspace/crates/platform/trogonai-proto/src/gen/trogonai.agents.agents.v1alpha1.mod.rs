@@ -2,10 +2,12 @@
 
 include!("trogonai.agents.agents.v1alpha1.identity.rs");
 include!("trogonai.agents.agents.v1alpha1.digest.rs");
-include!("trogonai.agents.agents.v1alpha1.editable_surface.rs");
 include!("trogonai.agents.agents.v1alpha1.configuration_artifact.rs");
-include!("trogonai.agents.agents.v1alpha1.model_selection.rs");
+include!("trogonai.agents.agents.v1alpha1.version_snapshot_reference.rs");
+include!("trogonai.agents.agents.v1alpha1.agent_revision.rs");
 include!("trogonai.agents.agents.v1alpha1.dependencies.rs");
+include!("trogonai.agents.agents.v1alpha1.editable_surface.rs");
+include!("trogonai.agents.agents.v1alpha1.model_selection.rs");
 include!("trogonai.agents.agents.v1alpha1.implementation.rs");
 include!("trogonai.agents.agents.v1alpha1.variables.rs");
 #[allow(
@@ -27,15 +29,18 @@ pub mod __buffa {
         use super::*;
         include!("trogonai.agents.agents.v1alpha1.identity.__view.rs");
         include!("trogonai.agents.agents.v1alpha1.digest.__view.rs");
-        include!("trogonai.agents.agents.v1alpha1.editable_surface.__view.rs");
         include!("trogonai.agents.agents.v1alpha1.configuration_artifact.__view.rs");
-        include!("trogonai.agents.agents.v1alpha1.model_selection.__view.rs");
+        include!("trogonai.agents.agents.v1alpha1.version_snapshot_reference.__view.rs");
+        include!("trogonai.agents.agents.v1alpha1.agent_revision.__view.rs");
         include!("trogonai.agents.agents.v1alpha1.dependencies.__view.rs");
+        include!("trogonai.agents.agents.v1alpha1.editable_surface.__view.rs");
+        include!("trogonai.agents.agents.v1alpha1.model_selection.__view.rs");
         include!("trogonai.agents.agents.v1alpha1.implementation.__view.rs");
         include!("trogonai.agents.agents.v1alpha1.variables.__view.rs");
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
+            include!("trogonai.agents.agents.v1alpha1.agent_revision.__view_oneof.rs");
             include!("trogonai.agents.agents.v1alpha1.dependencies.__view_oneof.rs");
             include!("trogonai.agents.agents.v1alpha1.implementation.__view_oneof.rs");
             include!("trogonai.agents.agents.v1alpha1.variables.__view_oneof.rs");
@@ -44,6 +49,7 @@ pub mod __buffa {
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
+        include!("trogonai.agents.agents.v1alpha1.agent_revision.__oneof.rs");
         include!("trogonai.agents.agents.v1alpha1.dependencies.__oneof.rs");
         include!("trogonai.agents.agents.v1alpha1.implementation.__oneof.rs");
         include!("trogonai.agents.agents.v1alpha1.variables.__oneof.rs");
@@ -54,18 +60,13 @@ pub mod __buffa {
         reg.register_json_any(super::__ED25519PUBLIC_JWK_JSON_ANY);
         reg.register_json_any(super::__AGENT_IDENTITY_JSON_ANY);
         reg.register_json_any(super::__DIGEST_JSON_ANY);
-        reg.register_json_any(super::__EDITABLE_SURFACE_JSON_ANY);
-        reg.register_json_any(super::__EDITABLE_SETTINGS_PATH_JSON_ANY);
-        reg.register_json_any(super::__EDIT_CAPS_JSON_ANY);
         reg.register_json_any(super::__CONFIGURATION_CONTRACT_REF_JSON_ANY);
         reg.register_json_any(super::__NATIVE_CONFIGURATION_JSON_ANY);
         reg.register_json_any(super::__AGENT_CONFIGURATION_REF_JSON_ANY);
         reg.register_json_any(super::__STORED_AGENT_CONFIGURATION_JSON_ANY);
-        reg.register_json_any(super::__MODEL_VERSION_REF_JSON_ANY);
-        reg.register_json_any(super::__MODEL_SELECTION_JSON_ANY);
-        reg.register_json_any(super::__MODEL_ROLE_JSON_ANY);
-        reg.register_json_any(super::__AUXILIARY_MODEL_SELECTION_JSON_ANY);
-        reg.register_json_any(super::__MODEL_SELECTIONS_JSON_ANY);
+        reg.register_json_any(super::__AGENT_VERSION_SNAPSHOT_REF_JSON_ANY);
+        reg.register_json_any(super::__AGENT_REVISION_REF_JSON_ANY);
+        reg.register_json_any(super::__AGENT_REVISION_JSON_ANY);
         reg.register_json_any(super::__AGENT_DEPENDENCIES_JSON_ANY);
         reg.register_json_any(super::__SKILL_DECLARATION_JSON_ANY);
         reg.register_json_any(super::__SKILL_VERSION_REF_JSON_ANY);
@@ -79,6 +80,14 @@ pub mod __buffa {
         reg.register_json_any(super::__MEMORY_KIND_SELECTOR_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_DECLARATION_JSON_ANY);
         reg.register_json_any(super::__CONNECTION_SELECTOR_JSON_ANY);
+        reg.register_json_any(super::__EDITABLE_SURFACE_JSON_ANY);
+        reg.register_json_any(super::__EDITABLE_SETTINGS_PATH_JSON_ANY);
+        reg.register_json_any(super::__EDIT_CAPS_JSON_ANY);
+        reg.register_json_any(super::__MODEL_VERSION_REF_JSON_ANY);
+        reg.register_json_any(super::__MODEL_SELECTION_JSON_ANY);
+        reg.register_json_any(super::__MODEL_ROLE_JSON_ANY);
+        reg.register_json_any(super::__AUXILIARY_MODEL_SELECTION_JSON_ANY);
+        reg.register_json_any(super::__MODEL_SELECTIONS_JSON_ANY);
         reg.register_json_any(super::__PLATFORM_HARNESS_VERSION_REF_JSON_ANY);
         reg.register_json_any(super::__REGISTERED_EXTENSION_VERSION_REF_JSON_ANY);
         reg.register_json_any(super::__ASK_USER_CAPABILITY_JSON_ANY);
@@ -115,18 +124,6 @@ pub use self::__buffa::view::DigestView;
 #[doc(inline)]
 pub use self::__buffa::view::DigestOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::EditableSurfaceView;
-#[doc(inline)]
-pub use self::__buffa::view::EditableSurfaceOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EditableSettingsPathView;
-#[doc(inline)]
-pub use self::__buffa::view::EditableSettingsPathOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::EditCapsView;
-#[doc(inline)]
-pub use self::__buffa::view::EditCapsOwnedView;
-#[doc(inline)]
 pub use self::__buffa::view::ConfigurationContractRefView;
 #[doc(inline)]
 pub use self::__buffa::view::ConfigurationContractRefOwnedView;
@@ -143,25 +140,17 @@ pub use self::__buffa::view::StoredAgentConfigurationView;
 #[doc(inline)]
 pub use self::__buffa::view::StoredAgentConfigurationOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::ModelVersionRefView;
+pub use self::__buffa::view::AgentVersionSnapshotRefView;
 #[doc(inline)]
-pub use self::__buffa::view::ModelVersionRefOwnedView;
+pub use self::__buffa::view::AgentVersionSnapshotRefOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::ModelSelectionView;
+pub use self::__buffa::view::AgentRevisionRefView;
 #[doc(inline)]
-pub use self::__buffa::view::ModelSelectionOwnedView;
+pub use self::__buffa::view::AgentRevisionRefOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::ModelRoleView;
+pub use self::__buffa::view::AgentRevisionView;
 #[doc(inline)]
-pub use self::__buffa::view::ModelRoleOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::AuxiliaryModelSelectionView;
-#[doc(inline)]
-pub use self::__buffa::view::AuxiliaryModelSelectionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::ModelSelectionsView;
-#[doc(inline)]
-pub use self::__buffa::view::ModelSelectionsOwnedView;
+pub use self::__buffa::view::AgentRevisionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::AgentDependenciesView;
 #[doc(inline)]
@@ -214,6 +203,38 @@ pub use self::__buffa::view::ConnectionDeclarationOwnedView;
 pub use self::__buffa::view::ConnectionSelectorView;
 #[doc(inline)]
 pub use self::__buffa::view::ConnectionSelectorOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::EditableSurfaceView;
+#[doc(inline)]
+pub use self::__buffa::view::EditableSurfaceOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::EditableSettingsPathView;
+#[doc(inline)]
+pub use self::__buffa::view::EditableSettingsPathOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::EditCapsView;
+#[doc(inline)]
+pub use self::__buffa::view::EditCapsOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ModelVersionRefView;
+#[doc(inline)]
+pub use self::__buffa::view::ModelVersionRefOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ModelSelectionView;
+#[doc(inline)]
+pub use self::__buffa::view::ModelSelectionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ModelRoleView;
+#[doc(inline)]
+pub use self::__buffa::view::ModelRoleOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AuxiliaryModelSelectionView;
+#[doc(inline)]
+pub use self::__buffa::view::AuxiliaryModelSelectionOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ModelSelectionsView;
+#[doc(inline)]
+pub use self::__buffa::view::ModelSelectionsOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::PlatformHarnessVersionRefView;
 #[doc(inline)]

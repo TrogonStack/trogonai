@@ -46,18 +46,15 @@ fn rlimit_only_reports_rlimit_mechanism() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[test]
-fn rlimit_plan_covers_cpu_memory_and_processes() -> Result<(), Box<dyn std::error::Error>> {
+fn rlimit_plan_covers_cpu_and_memory_and_defers_processes() -> Result<(), Box<dyn std::error::Error>> {
     let limits = ResourceLimits::from_spec(3, 16);
     let prepared = ResourceEnforcer::rlimit_only().prepare(&limits)?;
     let resources: Vec<libc::c_int> = prepared.rlimits.iter().map(|s| s.resource).collect();
     assert_eq!(
         resources,
-        vec![
-            libc::RLIMIT_CPU as libc::c_int,
-            libc::RLIMIT_DATA as libc::c_int,
-            libc::RLIMIT_NPROC as libc::c_int,
-        ]
+        vec![libc::RLIMIT_CPU as libc::c_int, libc::RLIMIT_DATA as libc::c_int,]
     );
+    assert_eq!(prepared.rlimit_processes(), Some(u64::from(limits.processes.count())));
     Ok(())
 }
 

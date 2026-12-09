@@ -1164,6 +1164,8 @@ fn a_row_stands_even_when_the_line_under_it_never_goes_out() {
 fn the_word_a_row_closes_under_says_how_it_ended() {
     assert_eq!(DeniedStatusLabel::Cancelled.text(), "Cancelled");
     assert_eq!(DeniedStatusLabel::Cancelled.outcome_kind(), ToolOutcomeKind::Cancelled);
+    assert_eq!(DeniedStatusLabel::Unknown.text(), "May have executed");
+    assert_eq!(DeniedStatusLabel::Unknown.outcome_kind(), ToolOutcomeKind::Unknown);
     assert_eq!(DeniedStatusLabel::Failed.text(), "Failed");
     assert_eq!(DeniedStatusLabel::Failed.outcome_kind(), ToolOutcomeKind::Failed);
     let refused = DeniedStatusLabel::Denied("Not permitted".to_owned());

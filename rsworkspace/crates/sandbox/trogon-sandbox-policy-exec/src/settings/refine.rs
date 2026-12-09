@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use super::SettingsError;
 use super::domain_rules::{is_ip, split_port};
+use super::fs_lists::inert_deny_glob_message;
 use super::host_paths::has_glob_chars;
-use super::inert_deny_glob_message;
 
 /// The issues the document-wide checks raise, in the order the checks run.
 pub(super) fn issues(document: &Value) -> Vec<SettingsError> {

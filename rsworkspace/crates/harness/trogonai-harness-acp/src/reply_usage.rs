@@ -10,6 +10,20 @@ use crate::active_session::ActiveSessionState;
 use crate::server::ServerHost;
 
 impl ActiveSessionState {
+    /// Records what each of several provider replies cost, in order, as
+    /// replies of their own.
+    pub(crate) async fn persist_provider_usage(
+        &self,
+        host: &ServerHost,
+        replies: Vec<trogonai_harness_types::ProviderUsage>,
+    ) -> Result<(), UsagePersistenceError> {
+        for usage in replies {
+            let id = trogonai_harness_session::event_log::EventIdentifier::generate(host.entropy.as_ref());
+            self.persist_reply_usage(host, ReplyUsage { id, usage }).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn persist_reply_usage(
         &self,
         host: &ServerHost,

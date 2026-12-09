@@ -3,6 +3,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum BoardError {
+    #[error("authorization change {0} is pending until active transfers have a durable decision")]
+    AuthorizationChangePending(u64),
     #[error(transparent)]
     Watcher(#[from] WatcherError),
     #[error("invalid channel path")]
@@ -13,6 +15,8 @@ pub enum BoardError {
     BoardExists,
     #[error("board does not exist")]
     BoardMissing,
+    #[error("board state is invalid")]
+    InvalidState,
     #[error("channel already exists")]
     ChannelExists,
     #[error("grant id already exists")]
@@ -25,4 +29,8 @@ pub enum BoardError {
     ConnectorSyncChannelMissing,
     #[error("connector sync key already belongs to another workload in this channel")]
     ConnectorSyncConflict,
+    #[error("connector source requires a matching channel sync opt-in")]
+    ConnectorSourceOptInMissing,
+    #[error("connector source already belongs to a different native channel")]
+    ConnectorSourceConflict,
 }

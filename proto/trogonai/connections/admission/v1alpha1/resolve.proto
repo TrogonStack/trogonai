@@ -6,6 +6,7 @@ import "buf/validate/validate.proto";
 import "trogonai/agents/agents/v1alpha1/agent_revision.proto";
 import "trogonai/agents/agents/v1alpha1/dependencies.proto";
 import "trogonai/connections/admission/v1alpha1/resolution.proto";
+import "trogonai/connections/types/v1alpha1/mcp_executor_profile.proto";
 import "trogonai/connections/types/v1alpha1/operation.proto";
 import "trogonai/connections/types/v1alpha1/proxy.proto";
 import "trogonai/projects/projects/v1alpha1/identity.proto";
@@ -54,6 +55,11 @@ message ResolveConnectionDeclarationsRequest {
 
 message ConnectionBindingSelection {
   option (buf.validate.message).cel = {
+    id: "connection_binding_selection.mcp_executor_profile"
+    message: "only MCP_SESSION selections carry an explicit MCP executor profile"
+    expression: "has(this.mcp_executor_profile) == (this.mode == 4)"
+  };
+  option (buf.validate.message).cel = {
     id: "connection_binding_selection.http_destination"
     message: "an explicit API destination applies only to HTTP_PROXY"
     expression: "!has(this.api_destination_id) || this.mode == 3"
@@ -75,6 +81,15 @@ message ConnectionBindingSelection {
   // Absent HTTP selection requires the unique declared default; a sole
   // nondesignated destination is not silently promoted into the default.
   trogonai.connections.types.v1alpha1.ApiDestinationId api_destination_id = 3;
+  // No implicit profile or downgrade. Must be release-declared and actually
+  // supported by every participant; otherwise admission fails NOT_PERMITTED.
+  trogonai.connections.types.v1alpha1.McpExecutorProfile mcp_executor_profile = 4 [(buf.validate.field).enum = {
+    defined_only: true
+    in: [
+      1,
+      2
+    ]
+  }];
 }
 
 // One entry per declaration, in request order. The request succeeds only when

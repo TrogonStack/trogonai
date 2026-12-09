@@ -1,4 +1,5 @@
 //! Guidance remains part of the history budget after durable recovery.
+#![allow(clippy::expect_used)]
 
 use trogonai_harness_session::compaction::estimate_history_turn_tokens;
 use trogonai_harness_session::{

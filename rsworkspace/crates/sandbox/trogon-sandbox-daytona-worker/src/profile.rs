@@ -98,6 +98,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
         },
         resources: ResourceCapability {
             vcpu_millis: None,
+            memory_mib: None,
             disk_mib: None,
             reports_usage_gauges: off,
             enforces_cpu_time_limit: off,

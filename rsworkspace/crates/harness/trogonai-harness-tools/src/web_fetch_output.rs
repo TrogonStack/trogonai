@@ -241,7 +241,7 @@ pub fn artifact_state(view: &FetchView) -> WebFetchArtifactState {
 }
 
 fn tool_name() -> ToolName {
-    ToolName::new(TOOL).expect("static name")
+    const { ToolName::from_static(TOOL) }
 }
 
 #[cfg(test)]

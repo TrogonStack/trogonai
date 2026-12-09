@@ -136,6 +136,10 @@ fn every_reason_has_a_snake_case_name() -> TestResult {
             EgressViolationReason::SecretSigv4Unsignable,
             json!("secret_sigv4_unsignable"),
         ),
+        (
+            EgressViolationReason::SecretSigv4ForeignKey,
+            json!("secret_sigv4_foreign_key"),
+        ),
         (EgressViolationReason::SecretJwtMalformed, json!("secret_jwt_malformed")),
         (
             EgressViolationReason::SecretJwtClaimsUnmatched,
@@ -401,6 +405,7 @@ fn a_decide_request_is_tagged_by_its_method() -> TestResult {
         host: Host::new("example.com")?,
         port: Port::new(443)?,
         method: None,
+        activity: None,
     };
     let wire = json!({"lease_id": "lease-1", "host": "example.com", "port": 443});
     assert_eq!(serde_json::to_value(&bare)?, wire);
@@ -490,6 +495,8 @@ fn a_request_decide_request_omits_empty_parts() -> TestResult {
         query: None,
         headers: BTreeMap::new(),
         body: None,
+        activity: None,
+        hold: None,
     };
     let wire = json!({"lease_id": "lease-1", "method": "GET", "host": "example.com", "port": 443, "path": "/"});
     assert_eq!(serde_json::to_value(&minimal)?, wire);

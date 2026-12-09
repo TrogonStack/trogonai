@@ -467,6 +467,39 @@ fn a_session_copied_back_into_place_is_still_the_one_a_latest_resume_opens() {
 }
 
 #[test]
+fn a_run_killed_after_a_bookkeeping_commit_is_still_the_one_a_latest_resume_opens() {
+    let (home, _sessions) = home();
+    let store = store_in(&home, "/projects/trogonai");
+    let harness = Harness::new();
+    started(&store, &harness, "s1");
+    harness.advance(Duration::from_millis(50));
+    let mut session = block_on(start_writable_session(
+        &store,
+        state("s2"),
+        &Options::default(),
+        harness.wait(),
+        &harness.host(),
+    ))
+    .expect("a fresh session");
+    block_on(session.append_event(
+        crate::event_log::Event::RecoveryCheckpointCleared,
+        UnixMillis::new(900),
+        crate::log::FailedTailDisposition::RetryExpectedTail,
+        &Options::default(),
+        &harness.host(),
+    ))
+    .expect("a bookkeeping commit that lands");
+    // The run is killed here: nothing settles, so the pointer still carries the
+    // time of the last listing commit while the log has moved past it.
+    drop(session);
+
+    let resumed = latest(&store, &harness).expect("the session this project was last in");
+
+    assert_eq!(resumed.state().id.as_str(), "s2");
+    assert_eq!(resumed.state().updated_at, UnixMillis::new(900));
+}
+
+#[test]
 fn a_project_that_has_never_had_a_session_has_none_to_go_back_to() {
     let (home, _sessions) = home();
     let store = store_in(&home, "/projects/trogonai");

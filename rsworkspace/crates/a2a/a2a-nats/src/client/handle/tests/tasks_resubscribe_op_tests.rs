@@ -1,3 +1,4 @@
+use a2a::event::StreamResponse;
 use a2a::types::{Task, TaskState, TaskStatus};
 use bytes::Bytes;
 use jsonrpc_nats::{Message, ResponseId, encode};
@@ -25,7 +26,7 @@ fn task_snapshot(task_id: &str) -> (async_nats::HeaderMap, Bytes) {
     };
     let encoded = encode(&Message::Success {
         id: ResponseId::String("any".into()),
-        result: serde_json::json!(task),
+        result: serde_json::json!(StreamResponse::Task(task)),
     })
     .unwrap();
     (encoded.headers, encoded.body)
@@ -52,7 +53,7 @@ async fn tasks_resubscribe_returns_snapshot_and_stream() {
     js.add_consumer(consumer);
     let client = A2aClient::new(prefix(), agent_id(), caller(), nats, js);
     let (snapshot, stream) = client.tasks_resubscribe(&task_id(), 42).await.unwrap();
-    assert_eq!(snapshot.id, "task-resub-1");
+    assert!(matches!(snapshot, StreamResponse::Task(t) if t.id == "task-resub-1"));
     assert_eq!(stream.last_seq(), 42);
 }
 
@@ -71,7 +72,7 @@ async fn tasks_resubscribe_targets_gateway_subject_under_gateway_routing() {
     let jwt = MintedUserJwt::new("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjk5OTk5OTk5OTl9.signature").unwrap();
     let client = A2aClient::new(prefix(), agent_id(), caller(), nats, js).routing_via_gateway_ingress(jwt);
     let (snapshot, _stream) = client.tasks_resubscribe(&task_id(), 0).await.unwrap();
-    assert_eq!(snapshot.id, "task-gw");
+    assert!(matches!(snapshot, StreamResponse::Task(t) if t.id == "task-gw"));
 }
 
 #[tokio::test]

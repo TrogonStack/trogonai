@@ -1,5 +1,5 @@
 use clap::Parser;
-use clap::error::ErrorKind;
+use clap::error::{ContextKind, ErrorKind};
 
 use super::*;
 
@@ -111,5 +111,37 @@ fn the_supervisor_and_its_digest_come_together() -> Result<(), clap::Error> {
         let alone = parse(&extra);
         assert!(matches!(alone, Err(ref error) if error.kind() == ErrorKind::MissingRequiredArgument));
     }
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        error_string_comparison,
+        reason = "the property under test is that the rendered message omits the secret"
+    )
+)]
+fn a_rejected_key_is_not_echoed_in_the_error() -> Result<(), &'static str> {
+    let near_miss = "dtn_live_0123456789\u{1}";
+
+    let rejected = WorkerArgs::try_parse_from(["trogon-sandbox-daytona-worker", "--api-key", near_miss]);
+
+    let error = rejected.err().ok_or("a key with a control character was accepted")?;
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    assert!(error.get(ContextKind::InvalidValue).is_none());
+    assert!(
+        error
+            .get(ContextKind::InvalidArg)
+            .is_some_and(|arg| arg.to_string().contains("--api-key")),
+        "the rejection names the argument"
+    );
+    assert!(
+        error
+            .context()
+            .all(|(_, value)| !value.to_string().contains("dtn_live_0123456789"))
+    );
+    let rendered = error.to_string();
+    assert!(!rendered.contains("dtn_live_0123456789"), "{rendered}");
     Ok(())
 }

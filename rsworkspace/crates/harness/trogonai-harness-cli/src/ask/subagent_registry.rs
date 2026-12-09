@@ -17,6 +17,10 @@ use trogonai_harness_tools::subagent::SubagentTool;
 )]
 pub(crate) fn register_subagent_tool(registry: &mut Registry, provider: Arc<dyn SubagentProvider>, worktrees: bool) {
     let tool = SubagentTool::new().offering_worktrees(worktrees).managed_by(provider);
+    #[expect(
+        clippy::expect_used,
+        reason = "the subagent tool's shipped name is distinct from every other tool's"
+    )]
     registry
         .register(Arc::new(tool))
         .expect("the subagent tool has a distinct shipped name");

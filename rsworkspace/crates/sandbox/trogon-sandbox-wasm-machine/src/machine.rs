@@ -1,3 +1,6 @@
+mod metal;
+mod runtime;
+
 use std::num::NonZeroU32;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,7 +24,7 @@ pub struct Machine {
     memory_budget: usize,
     runtime_digest: [u8; 32],
     poisoned: bool,
-    metal: Option<crate::metal::Metal>,
+    metal: Option<metal::Metal>,
 }
 
 impl Machine {
@@ -81,7 +84,7 @@ impl Machine {
             machine.check(code)
         })?;
         if runtime.metal {
-            machine.metal = Some(crate::metal::Metal::open(&mut machine)?);
+            machine.metal = Some(metal::Metal::open(&mut machine)?);
         }
         Ok(machine)
     }
@@ -140,7 +143,7 @@ impl Machine {
     pub(crate) fn metal_memory(&mut self) -> Result<&mut [u8], MachineError> {
         let ptr = self.call::<_, u32>("vm_metal_shm_ptr", ())? as usize;
         let len = self.call::<_, u32>("vm_metal_shm_len", ())? as usize;
-        if len > crate::metal::SHARED_BYTES {
+        if len > metal::SHARED_BYTES {
             return Err(MachineError::InvalidBuffer);
         }
         let end = ptr.checked_add(len).ok_or(MachineError::InvalidBuffer)?;
@@ -364,7 +367,7 @@ impl Machine {
     }
 
     pub fn checkpoint(&mut self) -> Result<Vec<u8>, MachineError> {
-        if self.metal.as_ref().is_some_and(crate::metal::Metal::busy) {
+        if self.metal.as_ref().is_some_and(metal::Metal::busy) {
             return Err(MachineError::ComputeBusy);
         }
         self.store.set_fuel(self.fuel)?;

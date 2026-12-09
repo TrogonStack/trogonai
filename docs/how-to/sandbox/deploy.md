@@ -13,15 +13,31 @@ This guide installs the sandbox control plane from the umbrella chart at `devops
 
 ### From the published chart
 
-Every push to `main` publishes the chart as `0.0.0-sha-<commit>`, and its default images are the ones built from that commit:
+The canary workflow publishes images for a commit on `main` with the `canary` and `<main-sha>` tags on a schedule and on manual dispatch. It publishes the chart for that commit as `0.0.0-sha-<main-sha>`, with default images built from the same commit:
 
 ```bash
 kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
 
 helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
-  --version 0.0.0-sha-<full commit> \
+  --version 0.0.0-sha-<full main commit> \
   --namespace sandbox
 ```
+
+### From a PR preview chart
+
+For an open, same-repository pull request, add the `preview` label. The PR preview workflow builds the pull request head SHA and publishes images tagged `pr-<number>-<head-sha>` and charts versioned `0.0.0-pr-<number>-<head-sha>`. It runs when the label is added and on later synchronize or reopened events while the label remains.
+
+```bash
+: "${PR_NUMBER:?Set the pull request number}"
+: "${PR_HEAD_SHA:?Set the full pull request head SHA}"
+kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
+
+helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
+  --version "0.0.0-pr-${PR_NUMBER}-${PR_HEAD_SHA}" \
+  --namespace sandbox
+```
+
+Preview charts default to the images built from the same pull request head SHA. Previews never publish the `canary` image tag or a `0.0.0-sha-<main-sha>` chart version, and they do not set the `canary/published` commit status.
 
 ### From a checkout
 
@@ -29,7 +45,7 @@ The chart in a checkout carries no tag or digest for the images of this reposito
 
 ```bash
 COMMIT=<full commit sha> mise run --skip-tools \
-  github:workflows:canary-container-images:chart-image-pins > /tmp/sandbox-pins.yaml
+  github:workflows:container-artifacts:chart-image-pins > /tmp/sandbox-pins.yaml
 
 helm dependency update devops/helm/charts/trogon-sandbox
 helm lint devops/helm/charts/trogon-sandbox -f /tmp/sandbox-pins.yaml
@@ -246,7 +262,17 @@ Most control-plane binaries are NATS-only and expose no `/healthz`. The chart us
 
 The snapshot builder creates the JetStream stream and durable consumer named `sandbox-snapshot-tag-recovery` before it accepts lease releases. The consumer first requests durable accounting confirmation from a broker on `sandbox.snapshot.account.published`, then retries the tag update with its original release time and retention policy. A refused, malformed, mismatched, unanswered or timed-out confirmation keeps the queued obligation. Recovery never re-exports the snapshot or republishes an event that is already queued.
 
-Builder replicas share the `sandbox-snapshot-builders` release queue group and the same durable consumer, with at most 64 unacknowledged events.
+Builder replicas share the same tag recovery consumer, with at most 64 unacknowledged events.
+
+## Lease releases wait for a builder
+
+The broker creates the `sandbox-lease-releases` stream on `sandbox.lease.released.>` at startup. Snapshot builder replicas all read it through the durable consumer `trogon-sandbox-snapshot-builders`. A release published while no builder runs waits in the stream, for up to seven days, until a builder starts. The broker counts a release as announced only once the stream has stored it, and retries the announcement until then, so a JetStream outage delays releases instead of losing them. The broker's `Nats-Msg-Id` keeps one copy of a release announced twice within two minutes.
+
+A builder heartbeats each release it works on and acknowledges it once its capture status is recorded. A release whose builder stops is delivered again after 30 seconds. If its capture was reserved but never bound to an export, the builder abandons that reservation and records the capture as failed, without asking the worker to export again, so the tenant's snapshot deletions are no longer refused. A capture whose accounting or snapshot metadata store was unavailable goes back to the stream instead of failing, first for 5 seconds and then for twice as long each time up to 5 minutes, and its next delivery picks up from the capture's record without exporting again. A release still unsettled after 20 deliveries, about 80 minutes, is recorded as failed, except one still waiting to abandon a capture reservation, which keeps coming back so the tenant's deletions are not refused.
+
+```bash
+nats --server "$NATS_URL" consumer info sandbox-lease-releases trogon-sandbox-snapshot-builders
+```
 
 With the NATS CLI and a reachable `NATS_URL`, inspect pending work:
 

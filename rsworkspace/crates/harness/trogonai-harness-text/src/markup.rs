@@ -90,6 +90,47 @@ impl fmt::Display for ModelScalar<'_> {
     }
 }
 
+/// Reverses [`ModelScalar::encode`] and [`ModelBody::encode`], for a caller
+/// reading values back out of markup this module wrote. Text that is not a
+/// complete entity passes through unchanged.
+#[must_use]
+pub fn decode_model_text(value: &str) -> Cow<'_, str> {
+    if !value.contains('&') {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let decoded = rest.find(';').and_then(|end| {
+            let character = match &rest[1..end] {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                entity => entity
+                    .strip_prefix("#x")
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .and_then(char::from_u32),
+            }?;
+            Some((character, end + 1))
+        });
+        match decoded {
+            Some((character, consumed)) => {
+                out.push(character);
+                rest = &rest[consumed..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
 fn needs_escape(character: char) -> bool {
     matches!(character, '&' | '<' | '>' | '"' | '\u{85}' | '\u{2028}' | '\u{2029}') || needs_hex_escape(character)
 }

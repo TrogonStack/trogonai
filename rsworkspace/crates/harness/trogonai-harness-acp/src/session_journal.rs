@@ -319,8 +319,11 @@ impl SessionJournal {
             *self.active_input.borrow_mut() = None;
             return Ok(());
         }
-        if state.open_turn().is_some() {
-            return Err(JournalError::Invalid);
+        if let Some(open) = state.open_turn() {
+            return Err(match open.ambiguous_calls().next() {
+                Some(call) => JournalError::UnresolvedToolCall(call.id.clone()),
+                None => JournalError::Invalid,
+            });
         }
         let text = serde_json::to_string(params.get("prompt").ok_or(JournalError::Invalid)?)
             .map_err(|_| JournalError::Invalid)?;

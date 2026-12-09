@@ -3,6 +3,7 @@
 //! Included by `#[path]` into more than one test binary, each of which only
 //! uses the part of the client its own scenarios need.
 #![allow(dead_code)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -52,7 +53,14 @@ impl AcpClient {
     }
 
     pub fn spawn_version(profile: &Profile, cwd: &Path, version: u16) -> Self {
-        let mut child = Self::command(profile, cwd)
+        Self::spawn_with(profile, cwd, version, |_| {})
+    }
+
+    /// The binary, with `configure` adding to its command before it starts.
+    pub fn spawn_with(profile: &Profile, cwd: &Path, version: u16, configure: impl FnOnce(&mut Command)) -> Self {
+        let mut command = Self::command(profile, cwd);
+        configure(&mut command);
+        let mut child = command
             .args(["acp", "--model", "pty/model"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

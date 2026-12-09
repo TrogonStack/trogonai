@@ -3,7 +3,7 @@ use trogon_identity_types::SubjectPrincipal;
 use crate::a2a_prefix::A2aPrefix;
 use crate::agent_id::A2aAgentId;
 
-/// `tasks/pushNotificationConfig/get` — read a single push notification configuration.
+/// `GetTaskPushNotificationConfig` — read a single push notification configuration.
 #[derive(Debug)]
 pub struct PushGetSubject {
     prefix: A2aPrefix,

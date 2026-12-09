@@ -194,6 +194,61 @@ impl Outcome {
         self
     }
 
+    /// The answer a host shows for a receipt the runtime already rendered with
+    /// [`Outcome::render`], such as the envelope `execute_owned` returns.
+    ///
+    /// A success passes through unchanged, so its fields sit where the tool
+    /// contract puts them and its `status` names the operation that ran. A
+    /// refusal is rebuilt from the envelope's code, retry flag and reason.
+    #[must_use]
+    pub fn from_rendered(invocation_id: &str, envelope: impl Into<String>) -> Self {
+        let envelope = envelope.into();
+        let value = match read_answer(invocation_id, &envelope) {
+            AnswerRead::Reached(value) => value,
+            AnswerRead::Refused(refusal) | AnswerRead::Unreadable(refusal) => return refusal,
+        };
+        let operation_id = value
+            .get("operation_id")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| OperationId::new(text).ok())
+            .unwrap_or_else(|| OperationId::for_invocation(invocation_id));
+        let child_id = value
+            .get("child_id")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| SessionId::new(text).ok());
+        Self::shown_as(operation_id, child_id, envelope)
+    }
+
+    /// The answer a host shows for a managed dispatch's flat
+    /// `{"ok":...,"result":...,"error_code":...}` body.
+    ///
+    /// The body is shown as it stands on both arms, with no scheduler-identity
+    /// envelope around it. Only a body that cannot be read is replaced.
+    #[must_use]
+    pub fn from_managed(invocation_id: &str, body: impl Into<String>) -> Self {
+        let body = body.into();
+        match read_answer(invocation_id, &body) {
+            AnswerRead::Reached(_) => Self::shown_as(OperationId::for_invocation(invocation_id), None, body),
+            AnswerRead::Refused(refusal) => refusal.with_verbatim(body),
+            AnswerRead::Unreadable(refusal) => refusal,
+        }
+    }
+
+    /// A success shown to the model exactly as `body`.
+    fn shown_as(operation_id: OperationId, child_id: Option<SessionId>, body: String) -> Self {
+        Self {
+            operation_id,
+            child_id,
+            cursor: None,
+            report: OutcomeReport::Reached {
+                // Never rendered: a verbatim report shows the body's own status.
+                status: OutcomeStatus::Inspected,
+                requested: body,
+                verbatim: true,
+            },
+        }
+    }
+
     /// Whether this answer reports the request as carried out.
     #[must_use]
     pub const fn ok(&self) -> bool {
@@ -244,6 +299,43 @@ impl Outcome {
         out.push('}');
         out
     }
+}
+
+/// What a host made of a body some other layer already wrote.
+enum AnswerRead {
+    /// The body says the request was carried out.
+    Reached(serde_json::Value),
+    /// The body is a well-formed refusal, rebuilt here.
+    Refused(Outcome),
+    /// The body is not an answer at all.
+    Unreadable(Outcome),
+}
+
+fn read_answer(invocation_id: &str, body: &str) -> AnswerRead {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return AnswerRead::Unreadable(Outcome::refused(invocation_id, "invalid_json", true));
+    };
+    let Some(ok) = value.get("ok").and_then(serde_json::Value::as_bool) else {
+        return AnswerRead::Unreadable(Outcome::refused(invocation_id, "invalid_envelope", true));
+    };
+    if ok {
+        return AnswerRead::Reached(value);
+    }
+    let code = value
+        .get("error_code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("host_failure");
+    let retryable = value
+        .get("retryable")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    // A managed body names its reason `result`; one rendered by `render` names it `requested`.
+    let reason = value
+        .get("result")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| value.get("requested").and_then(serde_json::Value::as_str))
+        .map(str::to_owned);
+    AnswerRead::Refused(Outcome::refused(invocation_id, code, retryable).with_reason(reason))
 }
 
 fn write_optional_string(out: &mut String, value: Option<&str>) {

@@ -19,12 +19,14 @@ pub const DEFAULT_LINEAR_TIMESTAMP_TOLERANCE_SECS: u64 = 60;
 pub const DEFAULT_INCIDENTIO_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
 pub const DEFAULT_ZOOM_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
 pub const DEFAULT_PLAID_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
+/// LiveKit's own `tokenLeeway`, applied to the `exp` and `nbf` of the webhook token.
+pub const DEFAULT_LIVEKIT_TOKEN_LEEWAY_SECS: u64 = 60;
 
 pub const SENTRY_MAX_ACK_TIMEOUT_SECS: u64 = 1;
 
 pub const SLACK_RESTART_BACKOFF: RestartBackoff = RestartBackoff::new(Duration::from_secs(1), Duration::from_secs(30));
 
-pub const METER_NAME: &str = "trogon-gateway";
+pub const METER_NAME: &str = "trogonai-gateway";
 
 pub const CREDENTIAL_MANAGEMENT_ADMIN_TOKEN: &str = "TROGON_GATEWAY_CREDENTIAL_MANAGEMENT_ADMIN_TOKEN";
 pub const OPENBAO_ADDR: &str = "OPENBAO_ADDR";

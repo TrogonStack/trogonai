@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::io::Write as _;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
+use trogon_sandbox_wasm_machine::{ColdBoot, Initrd};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use trogon_sandbox_wasm_machine::{Compression, MachineDisposition, MachineError, MachineLimits, Runtime, SparseDisk};
 
@@ -36,10 +39,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 #[test]
 #[ignore = "requires the compiled Rust ARM64 core and assembled console firmware"]
 fn independent_arm64_firmware_runs_and_forks_on_wasmtime() -> TestResult {
-    use trogon_sandbox_wasm_machine::{ColdBoot, Initrd};
-    let module = std::fs::read(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?)?;
-    let firmware = std::fs::read(std::env::var_os("SANDBOX_ARM64_FIRMWARE").ok_or("missing firmware")?)?;
-    use std::io::Write as _;
+    let module = std::fs::read(SystemEnv.var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?)?;
+    let firmware = std::fs::read(SystemEnv.var_os("SANDBOX_ARM64_FIRMWARE").ok_or("missing firmware")?)?;
     let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
     encoder.write_all(&[b'D'; 4096])?;
     let image = SparseDisk::new(
@@ -191,9 +192,12 @@ fn guest_cannot_return_console_outside_linear_memory() -> TestResult {
 #[test]
 #[ignore = "requires the compiled Rust ARM64 core and freestanding HTTP guest"]
 fn arm64_guest_uses_virtio_ethernet_for_a_wisp_http_exchange() -> TestResult {
-    use trogon_sandbox_wasm_machine::{ColdBoot, Initrd};
-    let module = std::fs::read(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?)?;
-    let guest = std::fs::read(std::env::var_os("SANDBOX_ARM64_NETWORK_FIRMWARE").ok_or("missing HTTP guest")?)?;
+    let module = std::fs::read(SystemEnv.var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?)?;
+    let guest = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_ARM64_NETWORK_FIRMWARE")
+            .ok_or("missing HTTP guest")?,
+    )?;
     let runtime = Runtime::compile(
         &module,
         MachineLimits {
@@ -303,10 +307,12 @@ fn cold_disk_api_uses_distinct_envelope_and_rejects_old_core() -> TestResult {
 #[test]
 #[ignore = "requires a freshly compiled core and virtio-block.S built with COLD_DISK_RESTORE; synthetic firmware only"]
 fn actual_wasm_cold_disk_restore_preserves_writes_and_fork_isolation() -> TestResult {
-    use trogon_sandbox_wasm_machine::{ColdBoot, Initrd};
-    let module = std::fs::read(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?)?;
-    let firmware =
-        std::fs::read(std::env::var_os("SANDBOX_ARM64_COLD_DISK_FIRMWARE").ok_or("missing cold disk firmware")?)?;
+    let module = std::fs::read(SystemEnv.var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?)?;
+    let firmware = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_ARM64_COLD_DISK_FIRMWARE")
+            .ok_or("missing cold disk firmware")?,
+    )?;
     let disk = SparseDisk::new(
         8192,
         4096,

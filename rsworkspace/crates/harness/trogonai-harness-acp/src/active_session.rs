@@ -294,6 +294,16 @@ pub struct ActiveSessionState {
     /// The MCP prompt hooks the client configured for this session, and what
     /// they delivered so far.
     pub prompt_hooks: Rc<RefCell<Option<Rc<crate::prompt_hooks::PromptHooks>>>>,
+    /// The project's earlier sessions, once a prompt has read them for the
+    /// `session_history` or `notes_review` setting.
+    pub earlier_sessions: Rc<RefCell<Option<crate::prompt::session_history::EarlierSessions>>>,
+    /// The last request one of this session's turns sent its model, so a
+    /// `/compact` can repeat it and let the provider read the conversation
+    /// from its prompt cache. Cleared when a compaction replaces the history.
+    pub last_turn_request: crate::prompt::context_compaction::LastTurnRequest,
+    /// Keeps the provider's prompt cache warm while the session is idle,
+    /// when the `prompt_cache_keepalive` setting asks for it.
+    pub cache_keepalive: crate::prompt::cache_keepalive::CacheKeepAlive,
 }
 
 impl std::fmt::Debug for ActiveSessionState {
@@ -604,6 +614,9 @@ impl ActiveSessionState {
             contract_request: Rc::default(),
             contract_started: Rc::default(),
             prompt_hooks: Rc::default(),
+            earlier_sessions: Rc::default(),
+            last_turn_request: Default::default(),
+            cache_keepalive: Default::default(),
         }
     }
 

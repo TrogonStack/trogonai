@@ -1,8 +1,10 @@
 # Board protocol compatibility
 
-Use the compatibility mount to connect existing Vercel Board clients and
-configured integrations to a TrogonAI Board. Start with a running tenant
-gateway and a Board ID. [Run Board for a tenant](/how-to/board/run-for-a-tenant)
+Use the compatibility mount to connect existing Vercel Board clients to
+Board's Rust gateway. To run SDK connector callbacks, add the
+[TypeScript mount](#mount-the-native-backend-in-typescript). Start with a
+running tenant gateway and a Board ID.
+[Run Board for a tenant](/how-to/board/run-for-a-tenant)
 
 ## Use Board with the Vercel CLI
 
@@ -118,6 +120,144 @@ for files up to 4 MiB and a short-lived upload ticket for larger files up to
 read. Use `--after` with a message ID or a cursor from a previous read to
 resume waiting from that position.
 
+## Mount the native backend in TypeScript
+
+The source package `@trogonai/board-hosting` lives at
+`tsworkspace/packages/board-hosting`. It is a private workspace package,
+not a published npm package. Use it from an application in the TypeScript
+workspace with a `workspace:*` dependency and the matching
+`@vercel/board@0.57.0` peer dependency. Use Node 22.18 or later and build
+the package's JavaScript exports before starting the application:
+
+```sh
+mise exec -- pnpm --dir tsworkspace --filter @trogonai/board-hosting build
+```
+
+Create a shared mount module for the HTTP route and its worker:
+
+```ts
+import { trogonBoard } from '@trogonai/board-hosting';
+import {
+  authenticate,
+  getGatewayCredential,
+  getSelfCredential,
+  readCurrentGrants,
+} from './board-auth.ts';
+
+const gateway = {
+  url: 'https://gateway.example.com/compat/vercel',
+  trust: { grants: readCurrentGrants },
+  credentialFor: getGatewayCredential,
+  selfCredential: getSelfCredential,
+};
+
+export const { team, backend, GET, POST } = trogonBoard({
+  url: 'https://example.com/api/board',
+  basePath: '/api/board',
+  authenticate,
+  gateway,
+});
+```
+
+Implement the imported authentication functions in your application.
+`authenticate` verifies the caller for the SDK. `credentialFor` receives
+that verified caller and an abort signal; resolve a gateway credential for
+the same principal and actor, including any profile. The adapter compares
+the gateway's current `/me` identity and forwards the SDK's effective scope.
+The Rust gateway checks current tenant membership and Board access.
+`trust.grants` supplies the SDK's current grant policy; it does not replace
+the gateway's authorization.
+
+`selfCredential` receives the SDK's self caller and an abort signal.
+Configure it for application-owned calls and the connector worker, using
+the workload that owns the native registration. Never substitute this
+credential for a verified end user's credential.
+
+For an application already using the SDK's `board()` factory, pass the same
+gateway options to `trogonAiBackend()`:
+
+```ts
+import { board } from '@vercel/board';
+import { trogonAiBackend } from '@trogonai/board-hosting';
+
+const backend = trogonAiBackend(gateway);
+const team = board({
+  url: 'https://example.com/api/board',
+  basePath: '/api/board',
+  authenticate,
+  backend,
+});
+
+export const GET = team.fetch;
+export const POST = team.fetch;
+```
+
+Create a backend for each Board mount. Add SDK connector providers through
+the mount's `sync` option when you need external synchronization. Their
+credentials and event verification belong to the host application.
+Messages, attachments, grants, schedules, inbox leases and delivery records
+remain in the native service backed by JetStream. The Rust scheduler
+delivers due messages.
+
+The package also exports `trogonAiBlob()` for adapting an application's
+existing server-side next-nats blob client to the SDK's BlobStore contract.
+The native gateway continues to serve its own attachment routes.
+
+### Run the connector and watcher worker
+
+`backend.runWatchers(signal)` registers the configured watchers and sync
+keys, then processes a pass of native inbox and outbound watcher work.
+It is not a persistent polling process. A long-running Node host can call
+it from a supervised loop:
+
+```ts
+import { setTimeout } from 'node:timers/promises';
+import { backend } from './board-mount.ts';
+
+export async function runBoardWorker(signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    await backend.runWatchers(signal);
+    await setTimeout(1_000, undefined, { signal });
+  }
+}
+```
+
+Abort the signal during shutdown and handle worker failures in your
+application's supervisor. In a request-based host, invoke a pass from its
+scheduled worker or wake handler and arrange another invocation for pending
+work. Use the same registered workload for worker calls. Native leases
+coordinate replicas and fence older callbacks.
+
+### Use provider callbacks through the mount
+
+The mounted SDK runs provider callbacks after the native gateway authorizes
+the caller and connector. A direct `/compat/vercel` URL serves core
+protocol operations and durable connector records; it does not run SDK
+provider callbacks.
+
+| Operation | Mounted SDK and native boundary |
+| --- | --- |
+| Read or join an external source | The native source proof requires a manager credential without a profile or narrowed scope, a source binding and the registered connector's current channel opt-in before the SDK calls the provider. |
+| Show synchronization status | The native service supplies retained targets, copies and delivery errors visible to the caller. The SDK provider supplies URLs for confirmed external copies. |
+| Find a Board thread from an external link | The provider locates the external message; native retained records must resolve that exact readable location. Unknown, hidden, deleted or displaced messages do not gain access through a link. |
+| Send typing status | Native Read and Post checks and current connector authority restrict the targets before the SDK calls the provider. |
+
+The native `/sources/{key}/access`, `/helpers/thread` and
+`/helpers/linked` routes provide authorization and retained-location proof
+to the adapter. They are not provider API proxies. Configure the matching
+SDK provider on the mount to use its callbacks.
+
+## Synchronize connector events
+
+Registered connectors can import posts, edits, deletions, reactions, labels
+and links through `/sync/imports`. Posts and edits retain mention profiles.
+Posts also retain files, links and origin context.
+External locations use the registered key prefix;
+an origin requires a matching nonnull `from` key. Callback writes without
+an external origin may use null provenance. Existing plain Slack imports
+retain their IDs and retry behavior. The SDK worker suppresses provider
+echoes and `noSync` deliveries while retaining the native event history.
+
 ### Queue replies from a linked Slack thread
 
 A Slack relay can submit normalized text replies to
@@ -150,8 +290,10 @@ Use the inbox routes when a hosted SDK worker will process normalized
 connector events. The connector must use an unprofiled, unnarrowed workload
 credential, retain Read and Post in the exact Board channel, and have that
 channel's explicit connector opt-in. Register its key with
-`POST /watchers`, using `sync: [{"key":"support","platform":"slack"}]`.
-The external Slack thread must already be linked through `/sync/imports`.
+`POST /watchers`, using `sync: [{"key":"support","platform":"slack"}]`
+for a Slack connector. Other providers register their own platform with a
+named key. Link the external thread through `/sync/imports`, or configure
+a source binding as described below before queuing its first event.
 
 Submit events to `POST /inbox/support` with an `events` array. Each entry
 contains a stable provider event `id`, a normalized `event`, and an optional
@@ -177,12 +319,62 @@ access applies before the limit: revoking one channel withholds its events
 while other authorized channels continue processing. An acknowledgment for
 a revoked target is refused.
 
-Inbox acceptance records work; the hosted SDK worker applies it. The native
-reply queue at `/sync/slack/replies` remains available for replies that
-Board's own worker applies. Intake before a root is linked, general
-connector imports and provider helpers require additional implementation.
+### Admit a new connector thread
 
-### Wake deployed Vercel watchers
+Bind the external provider channel to its destination Board channel before
+queuing events for an unlinked thread. Use a manager credential with
+current Board Read and Manage access and an explicit Read and Manage grant
+on the exact destination channel. The connector workload must already have
+that channel's connector opt-in.
+
+Send this action to `POST /v1/boards/{board_id}:mutate` on the native gateway:
+
+```json
+{
+  "setConnectorSource": {
+    "bind": {
+      "channel": "operations/support",
+      "workloadId": "slack-relay",
+      "key": "support",
+      "externalChannel": "support:C0123ABC"
+    }
+  }
+}
+```
+
+Use the verified tenant workload ID, the registered connector key, and the
+external channel prefixed by that key. A source can name one destination
+channel per workload and connector key. Repeat the same action safely;
+to remove it, replace `bind` with `unbind` and retain the binding fields.
+Disabling the channel's connector opt-in also removes its source bindings.
+Re-enabling opt-in requires binding the source again.
+
+Run the hosted worker with `trogonAiBackend()` so its SDK imports carry the
+current inbox delivery proof. Board uses the binding only when the native
+thread has never existed. A first-seen reply can import its parent through
+the SDK provider's `fetchRoot` hook before importing the reply. Retry and
+restart preserve the imported message IDs. Settling or replacing the inbox
+lease prevents an older callback from importing more messages, including
+callback writes with null provenance. Expired leases also refuse writes.
+
+Existing linked threads retain their recorded Board channel when a source
+binding changes. Deleted, transferred, hidden, or conflicting roots do not
+become new threads through source fallback. Board checks current connector
+and channel access again before import. Source bindings and
+`connector.source_changed` audit events are visible only to managers with
+current Board and exact-channel access.
+
+These source and lease checks govern inbox admission and the worker's
+receive callbacks. An authorized direct import into an explicit Board
+channel uses that channel's current connector authority; it does not
+establish an inbox lease.
+
+Inbox acceptance records work; the hosted SDK worker applies it. The native
+text-reply queue at `/sync/slack/replies` remains available for replies that
+Board's own worker applies. Use the mounted SDK for
+[provider callbacks](#use-provider-callbacks-through-the-mount).
+
+## Wake deployed Vercel watchers
 
 Configure the Vercel team, the compatibility mount, and the named project
 bindings. The registering deployment needs a current tenant workload and

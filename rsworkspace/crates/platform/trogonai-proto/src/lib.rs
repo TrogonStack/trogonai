@@ -10,6 +10,9 @@
 )]
 #[cfg(any(
     feature = "gateway",
+    feature = "board",
+    feature = "board-issues",
+    feature = "tenants",
     feature = "schedules",
     feature = "decider",
     feature = "peers",
@@ -22,7 +25,13 @@
 ))]
 mod r#gen;
 
-#[cfg(any(feature = "gateway", feature = "schedules", feature = "peers"))]
+#[cfg(any(
+    feature = "gateway",
+    feature = "board",
+    feature = "tenants",
+    feature = "schedules",
+    feature = "peers"
+))]
 mod codec;
 
 pub mod constants;
@@ -47,8 +56,15 @@ pub mod convert;
 #[cfg(feature = "gateway")]
 pub mod gateway;
 
+#[cfg(feature = "board")]
+pub mod board;
+
+#[cfg(feature = "board-issues")]
+pub mod issues;
 #[cfg(feature = "schedules")]
 pub mod scheduler;
+#[cfg(feature = "tenants")]
+pub mod tenants;
 
 #[cfg(feature = "decider")]
 pub mod decider;
@@ -79,7 +95,7 @@ pub use crate::r#gen::trogonai::model_access;
 #[cfg(feature = "audit")]
 pub use crate::r#gen::trogonai::platform;
 
-#[cfg(any(feature = "audit", feature = "evaluation"))]
+#[cfg(any(feature = "audit", feature = "credential-broker", feature = "evaluation"))]
 pub use crate::r#gen::trogonai::session;
 
 #[cfg(feature = "secrets-exchange")]
@@ -90,6 +106,9 @@ pub mod evaluation;
 
 #[cfg(any(feature = "policy", feature = "model-access"))]
 pub use crate::r#gen::trogonai::connections;
+
+#[cfg(feature = "credential-broker")]
+pub use crate::r#gen::trogonai::tools;
 
 #[cfg(any(feature = "policy", feature = "model-access"))]
 pub use crate::r#gen::trogonai::projects;

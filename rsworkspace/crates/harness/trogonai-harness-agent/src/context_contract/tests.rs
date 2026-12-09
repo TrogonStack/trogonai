@@ -29,6 +29,7 @@ impl ContextProvider for AcknowledgingProvider {
 
     async fn gather_project_context(&self, input: &InitialContextInput<'_>) -> ProviderContext {
         ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: Vec::new(),
             content: Some("initial rules".to_owned()),
@@ -41,6 +42,7 @@ impl ContextProvider for AcknowledgingProvider {
 
     async fn select_applicable_project_context(&self, input: &LaterContextInput<'_>) -> ProviderContext {
         ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: Vec::new(),
             content: Some("later rules".to_owned()),
@@ -75,6 +77,7 @@ impl ContextProvider for StubProvider {
 
     async fn gather_project_context(&self, _input: &InitialContextInput<'_>) -> ProviderContext {
         ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: Vec::new(),
             content: Some(self.gathered.clone()),
@@ -87,6 +90,7 @@ impl ContextProvider for StubProvider {
 
     async fn select_applicable_project_context(&self, _input: &LaterContextInput<'_>) -> ProviderContext {
         ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: Vec::new(),
             content: Some(self.applicable.clone()),
@@ -115,6 +119,7 @@ impl ContextProvider for SilentProvider {
 
     async fn gather_project_context(&self, _input: &InitialContextInput<'_>) -> ProviderContext {
         ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: Vec::new(),
             content: Some(String::new()),

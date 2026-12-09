@@ -48,6 +48,25 @@ fn a_hook_reads_its_server_tool_points_and_default_timeout() {
 }
 
 #[test]
+fn wake_every_is_the_idle_wake_interval_and_absent_by_default() {
+    let read = |value: Value| {
+        PromptHookConfig::from_params(Some(&params(value)))
+            .expect("valid")
+            .expect("present")
+            .wake_every
+    };
+    assert_eq!(read(json!({"hooks": [hook(&["wake"])]})), None);
+    assert_eq!(
+        read(json!({"hooks": [hook(&["wake"])], "wakeEveryMs": 250})),
+        Some(MIN_WAKE_EVERY)
+    );
+    assert_eq!(
+        read(json!({"hooks": [hook(&["wake"])], "wakeEveryMs": 3_600_000})),
+        Some(MAX_WAKE_EVERY)
+    );
+}
+
+#[test]
 fn malformed_options_are_refused_with_the_member_they_name() {
     let missing = |path: &str| PromptHookConfigError::Missing { path: path.to_owned() };
     let timeout = PromptHookConfigError::Timeout {
@@ -89,6 +108,22 @@ fn malformed_options_are_refused_with_the_member_they_name() {
         (
             json!({"hooks": [{"server": "s", "tool": "t", "points": ["stop"], "timeoutMs": 30001}]}),
             timeout,
+        ),
+        (
+            json!({"hooks": [hook(&["wake"])], "wakeEveryMs": 249}),
+            PromptHookConfigError::WakeEvery,
+        ),
+        (
+            json!({"hooks": [hook(&["wake"])], "wakeEveryMs": 3_600_001}),
+            PromptHookConfigError::WakeEvery,
+        ),
+        (
+            json!({"hooks": [hook(&["wake"])], "wakeEveryMs": "1000"}),
+            PromptHookConfigError::WakeEvery,
+        ),
+        (
+            json!({"hooks": [hook(&["turn_start", "stop"])], "wakeEveryMs": 1000}),
+            PromptHookConfigError::WakeEveryWithoutWakeHook,
         ),
         (
             json!({"hooks": [{"server": "s", "tool": "t", "points": ["stop"], "contextPointer": "a"}]}),
@@ -224,6 +259,7 @@ fn a_context_pointer_picks_the_value_and_requires_json() {
 fn the_same_context_is_delivered_once_per_hook() {
     let hooks = PromptHooks::new(PromptHookConfig {
         hooks: vec![parsed(&["tool_result"]), parsed(&["stop"])],
+        ..PromptHookConfig::default()
     });
     let first = map_result(&hooks.config().hooks[0], &HookToolResult::text("batch-1")).expect("context");
     assert!(hooks.first_delivery(0, &first));

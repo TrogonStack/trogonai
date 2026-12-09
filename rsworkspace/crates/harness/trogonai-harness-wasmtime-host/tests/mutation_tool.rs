@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::os::unix::fs::symlink;
 use support::required_component;
 use trogonai_harness_wasmtime_host::tool_role::bindings::trogonstack::trogonai_tool::types::{
-    ActivityKind, ApprovalPolicy, CallError, FileMutation, PermissionTarget, Risk,
+    ActivityKind, ApprovalPolicy, CallError, FileMutation, HostEffect, HostReplayPolicy, PermissionTarget, Risk,
 };
 use trogonai_harness_wasmtime_host::tool_role::{
     ToolRoleCall, ToolRoleRun, ToolRoleState, describe_and_call, load_tool_component,
@@ -159,6 +159,11 @@ async fn the_write_and_edit_roles_describe_the_native_tool_contracts() -> anyhow
         assert!(matches!(definition.approval_policy, ApprovalPolicy::Standard));
         assert!(definition.requires_approval && !definition.runs_in_parallel);
         assert!(definition.available && !definition.provider_executed);
+        let policy = definition
+            .execution_policy
+            .expect("a mutation declares its execution policy");
+        assert!(matches!(policy.effect, HostEffect::Write));
+        assert!(matches!(policy.replay, HostReplayPolicy::Never));
         let schema: serde_json::Value = serde_json::from_str(&definition.input_schema_json)?;
         if name == WRITE {
             assert!(matches!(

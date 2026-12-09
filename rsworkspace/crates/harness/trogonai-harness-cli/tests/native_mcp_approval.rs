@@ -1,4 +1,5 @@
 //! Bulk approval must retain the scope the person could inspect.
+#![allow(clippy::unwrap_used)]
 
 use std::process::Command;
 

@@ -1,5 +1,7 @@
 //! Global instruction links use the home authority without widening project rules.
 
+#![allow(clippy::expect_used)]
+
 use std::path::Path;
 use std::sync::Arc;
 

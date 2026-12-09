@@ -183,6 +183,9 @@ pub const INCIDENTIO_WEBHOOK: &str = "incidentio.webhook";
 /// Linear webhook ingestion
 pub const LINEAR_WEBHOOK: &str = "linear.webhook";
 
+/// LiveKit webhook ingestion
+pub const LIVEKIT_WEBHOOK: &str = "livekit.webhook";
+
 /// Microsoft Graph webhook ingestion
 pub const MICROSOFT_GRAPH_WEBHOOK: &str = "microsoft_graph.webhook";
 

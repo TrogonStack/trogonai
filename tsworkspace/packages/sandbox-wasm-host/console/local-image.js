@@ -26,7 +26,8 @@ export async function openImage(files) {
     module = file('runtime.wasm');
   } else {
     const response = await fetch(new URL('../trogon-sandbox-arm64-core.wasm', import.meta.url), { redirect: 'error' });
-    if (!response.ok) throw new Error('The bundled core is unavailable. Add a compatible runtime.wasm to the image directory.');
+    if (!response.ok)
+      throw new Error('The bundled core is unavailable. Add a compatible runtime.wasm to the image directory.');
     module = await response.blob();
   }
   return {

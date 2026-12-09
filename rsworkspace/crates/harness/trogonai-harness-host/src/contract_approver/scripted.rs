@@ -25,20 +25,14 @@ impl ScriptedContractApprover {
     /// Every draft reviewed, in order.
     #[must_use]
     pub fn reviewed(&self) -> Vec<TaskContract> {
-        self.reviewed
-            .lock()
-            .expect("scripted contract approver poisoned")
-            .clone()
+        crate::lock(&self.reviewed).clone()
     }
 }
 
 #[async_trait(?Send)]
 impl ContractApprover for ScriptedContractApprover {
     async fn review(&self, draft: &TaskContract) -> Option<ApprovalDecision> {
-        self.reviewed
-            .lock()
-            .expect("scripted contract approver poisoned")
-            .push(draft.clone());
+        crate::lock(&self.reviewed).push(draft.clone());
         self.answer.clone()
     }
 }

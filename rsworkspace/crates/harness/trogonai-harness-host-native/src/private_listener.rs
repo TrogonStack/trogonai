@@ -148,7 +148,12 @@ impl PrivateConnection for NativePrivateConnection {
                     ));
                 }
                 Ok(count) => filled += count,
-                Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) =>
+                {
                     yield_once().await
                 }
                 Err(error) => return Err(PrivateListenerError::Failed(error.to_string())),
@@ -158,15 +163,32 @@ impl PrivateConnection for NativePrivateConnection {
     }
 
     async fn receive(&mut self, within: Duration) -> Result<Received, PrivateListenerError> {
-        set_read_deadline(&self.stream, within)?;
+        let deadline = Instant::now() + within;
         let mut buffer = [0_u8; 4096];
-        match self.stream.read(&mut buffer) {
-            Ok(0) => Ok(Received::Closed),
-            Ok(count) => Ok(Received::Bytes(buffer[..count].to_vec())),
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                Ok(Received::TimedOut)
+        loop {
+            // Read in short slices and yield between them, as `receive_exact`
+            // does, so a cancel or a deadline sharing this thread gets to run
+            // while the relay is quiet.
+            set_read_deadline(
+                &self.stream,
+                READ_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
+            )?;
+            match self.stream.read(&mut buffer) {
+                Ok(0) => return Ok(Received::Closed),
+                Ok(count) => return Ok(Received::Bytes(buffer[..count].to_vec())),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    yield_once().await;
+                    if Instant::now() >= deadline {
+                        return Ok(Received::TimedOut);
+                    }
+                }
+                Err(error) => return Err(PrivateListenerError::Failed(error.to_string())),
             }
-            Err(error) => Err(PrivateListenerError::Failed(error.to_string())),
         }
     }
 

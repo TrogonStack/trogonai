@@ -199,6 +199,21 @@ pub(crate) const SNAPSHOT_TAG_RETENTION: std::time::Duration = std::time::Durati
 /// Most audit events one tag history read returns.
 pub(crate) const SNAPSHOT_TAG_AUDIT_FETCH_LIMIT: usize = 10_000;
 
+/// How long the lease release stream keeps a release no snapshot builder took.
+pub(crate) const LEASE_RELEASE_STREAM_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Most releases the lease release stream keeps; the oldest goes first.
+pub(crate) const LEASE_RELEASE_STREAM_MAX_MESSAGES: i64 = 100_000;
+
+/// Capacity of the lease release stream.
+pub(crate) const LEASE_RELEASE_STREAM_MAX_BYTES: i64 = 256 * 1024 * 1024;
+
+/// Largest release the lease release stream stores.
+pub(crate) const LEASE_RELEASE_MAX_MESSAGE_BYTES: i32 = 1024 * 1024;
+
+/// Window in which a release announced again under the same `Nats-Msg-Id` is kept once.
+pub(crate) const LEASE_RELEASE_DUPLICATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Name of the work-queue stream that carries snapshot publication intents.
 pub const SNAPSHOT_PUBLICATION_STREAM: &str = "sandbox-snapshot-tag-recovery";
 

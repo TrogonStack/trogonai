@@ -1,4 +1,5 @@
 //! Real native turns distinguish exhausted quota from temporary throttling.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::io::Read;
 use std::process::{Command, Output, Stdio};

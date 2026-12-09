@@ -4,10 +4,6 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 cargo_build_script(
     name = "trogonai-harness-wasmtime-host_bs",
     srcs = ["build.rs"],
-    # Bazel does not build the wasm components (`mise run harness:components`
-    # does, with cargo), so the tests that run them are marked ignored here,
-    # each naming the component it needs.
-    build_script_env = {"TROGONAI_AGENT_SKIP_COMPONENT_TESTS": "1"},
     edition = "2024",
 )
 
@@ -19,23 +15,70 @@ workspace_crate(
         "//rsworkspace:wit",
         "src/storage.rs",
     ],
-    data = ["tests/fixtures/**"],
+    # The tests that run a guest component read it, and the WIT tree it was
+    # built from, relative to the runfiles root. Bazel builds the components
+    # from the same sources and records the provenance the tests check.
+    data = [
+        "tests/fixtures/**",
+        "//rsworkspace:wit",
+        "//rsworkspace/crates/harness:components",
+    ],
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
     integration_tests = {
+        # These embed WIT and source files with include_str!, which resolves the
+        # path against the source file unless the manifest directory is absolute.
+        "artifact_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
+        "auth_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
+        "context_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
+        "execution_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
+        "hook_trace_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
+        "mcp_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
+        "provider_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
+        # These load built guest components and do not yet pass under Bazel. The
+        # unoptimized wasmtime of a Bazel test build runs them past the test
+        # timeout, and the terminal tests link a component that imports
+        # host-provider-binding because the durable-bound-worker feature of the
+        # core component leaks into the shared guest runtime build. They pass
+        # under `cargo test` and stay in the Cargo-only component test run.
+        "acp_component": {"tags": ["manual"]},
+        "acp_mcp_component": {"tags": ["manual"]},
+        "denial_status_replay": {"tags": ["manual"]},
+        "durable_component_lifecycle": {"tags": ["manual"]},
+        "embedding_surface": {"tags": ["manual"]},
+        "explicit_recovery_acceptance": {"tags": ["manual"]},
+        "failure_modes": {"tags": ["manual"]},
+        "guest_journal": {"tags": ["manual"]},
+        "guest_queue_crash_acceptance": {"tags": ["manual"]},
+        "headless_acp_process": {"tags": ["manual"]},
+        "headless_file_rules": {"tags": ["manual"]},
+        "headless_mode": {"tags": ["manual"]},
+        "http_tool": {"tags": ["manual"]},
+        "import_guard": {"tags": ["manual"]},
+        "lifecycle": {"tags": ["manual"]},
+        "link": {"tags": ["manual"]},
+        "mutation_tool_component": {"tags": ["manual"]},
+        "native_composition": {"tags": ["manual"]},
+        "process_tool_component": {"tags": ["manual"]},
+        "pty_tool": {"tags": ["manual"]},
+        "recovery_image_checkpoint": {"tags": ["manual"]},
+        "search_tool_component": {"tags": ["manual"]},
+        "terminal_component_pty": {"tags": ["manual"]},
+        "terminal_full_transcript_component": {"tags": ["manual"]},
+        "terminal_history_component": {"tags": ["manual"]},
+        "terminal_mcp_component": {"tags": ["manual"]},
+        "terminal_parity_acceptance": {"tags": ["manual"]},
+        "terminal_tools_acceptance": {"tags": ["manual"]},
+        "terminal_usage_component": {"tags": ["manual"]},
+        "tool_component": {"tags": ["manual"]},
+        "typed_embedding": {"tags": ["manual"]},
+        "typed_embedding_permissions": {"tags": ["manual"]},
+        "wasm_compaction_acceptance": {"tags": ["manual"]},
+        "wasm_content_acceptance": {"tags": ["manual"]},
+        "wasm_resource_acceptance": {"tags": ["manual"]},
+        "wasm_restart_acceptance": {"tags": ["manual"]},
         # This runs the harness component tasks under .config/mise/tasks, outside
         # this package. It passes under `cargo test`.
         "component_provenance": {"tags": ["manual"]},
-        # This starts the host binary from a scratch directory, where its
-        # runfiles-relative path does not resolve. It passes under `cargo test`.
-        "headless_acp_process": {"tags": ["manual"]},
-        # Two of these run trogonai-http-tool.wasm whatever the build, and Bazel
-        # does not build it (`mise run harness:components` does, with cargo).
-        # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
-        # cargo after building the components.
-        "http_tool": {"tags": ["manual"]},
-        # This keeps its fixtures under the checkout's .trogonai directory, which
-        # the Bazel sandbox does not let a test write. It passes under
-        # `cargo test`.
-        "pipeline_stopped_child": {"tags": ["manual"]},
     },
     unit_test_args = [
         # This looks up the identity of a running process by id, which the Bazel

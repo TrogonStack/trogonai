@@ -1,2 +1,0 @@
-pub(super) const FILTER: &str = "board.v1.events.*.issue_relationships.relationships";
-pub(super) const SNAPSHOT: &str = "tenant.issue_relationships.v1";

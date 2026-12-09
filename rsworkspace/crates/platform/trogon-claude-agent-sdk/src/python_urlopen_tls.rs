@@ -19,7 +19,6 @@ use crate::python_urlopen_tls_gate::{Gate, GateFailureError, alert_text};
 use crate::remote_schema_error::url_error;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{Resumption, Tls12Resumption, WebPkiServerVerifier};
-use rustls::crypto::aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519, X25519MLKEM768};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{
@@ -31,6 +30,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::Arc;
+use trogon_std::post_quantum_preferred_provider;
 
 /// Why the certificate was rejected, in OpenSSL's words.
 #[derive(Debug, thiserror::Error)]
@@ -254,9 +254,7 @@ impl UrlopenTls {
         trusted: Option<&[Vec<u8>]>,
         environment: &dyn EnvironmentVariable,
     ) -> Result<Self, RemoteSchemaError> {
-        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
-        provider.kx_groups = vec![X25519MLKEM768, X25519, SECP256R1, SECP384R1];
-        Self::with_provider(trusted, environment, provider)
+        Self::with_provider(trusted, environment, post_quantum_preferred_provider())
     }
 
     /// The context over `provider`. Only a provider without cipher suites or groups, which a test builds, fails.

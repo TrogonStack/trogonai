@@ -73,6 +73,7 @@ fn a_state(config: &RuntimeConfig, job: &QueuedPrompt) -> TurnLoopState {
         turn_context: TraceContext::new(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     })
     .expect("a prompt that could be started")
 }
@@ -102,6 +103,16 @@ fn opened(
     tracer: &Tracer,
     suffix: &[Message],
 ) -> Result<OpenedStep, TurnCancelledError> {
+    opened_with_time(config, state, tracer, suffix, None)
+}
+
+fn opened_with_time(
+    config: &RuntimeConfig,
+    state: &mut TurnLoopState,
+    tracer: &Tracer,
+    suffix: &[Message],
+    time_guidance: Option<String>,
+) -> Result<OpenedStep, TurnCancelledError> {
     let machine = Machine;
     let prompt = Message::user("rename the file");
     block_on(open_step(
@@ -110,6 +121,8 @@ fn opened(
             tracer,
             surface: &machine,
             contract_guidance: None,
+            time_guidance,
+            report_due: false,
         },
         state,
         TurnId::new(1),
@@ -238,6 +251,25 @@ fn a_step_lays_out_its_request_with_the_prompt_where_it_says_it_is() {
     );
     assert_eq!(state.last_gateway_message_count, messages.len());
     assert_eq!(state.current_step_index, 1);
+}
+
+#[test]
+fn a_step_of_a_timed_run_carries_what_it_is_told_about_its_time() {
+    let config = a_config(CancelToken::new());
+    let job = a_job();
+    let mut state = a_state(&config, &job);
+    let tracer = Tracer::disabled();
+    let told = crate::run_clock::RunClock::new(std::time::Duration::ZERO, std::time::Duration::from_secs(3600))
+        .guidance(std::time::Duration::from_secs(50 * 60));
+
+    let step = opened_with_time(&config, &mut state, &tracer, &[], Some(told.clone())).expect("a turn nobody stopped");
+
+    assert!(
+        step.request.messages().iter().any(|message| matches!(message,
+            Message::User { content, .. } | Message::ToolResult { content, .. } if content.contains(&told)
+        )),
+        "the request never carried the time note"
+    );
 }
 
 #[test]
@@ -554,13 +586,15 @@ fn an_answer_already_settled_stays_in_front_of_the_one_that_was_cut_off() {
 
 #[test]
 fn recoverys_last_word_that_said_nothing_ends_the_turn_on_the_block() {
-    let mut silent = SilentSteps::new();
+    let mut silent = SilentAsks::new();
 
     let ending = SilentStepEnding::of(
         &mut silent,
         "  ",
         Disposition::Completed,
         Some(LastWord::PermissionRecovery),
+        true,
+        true,
     );
 
     assert_eq!(
@@ -571,42 +605,111 @@ fn recoverys_last_word_that_said_nothing_ends_the_turn_on_the_block() {
 
 #[test]
 fn recoverys_last_word_that_said_something_is_the_answer_the_turn_ends_on() {
-    let mut silent = SilentSteps::new();
+    let mut silent = SilentAsks::new();
 
     let ending = SilentStepEnding::of(
         &mut silent,
         "I cannot do that",
         Disposition::Completed,
         Some(LastWord::PermissionRecovery),
+        true,
+        true,
     );
 
     assert_eq!(ending, SilentStepEnding::Settles);
 }
 
 #[test]
-fn a_model_that_worked_in_silence_is_asked_what_it_did_once() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
+fn a_due_report_that_said_nothing_is_asked_for_once_more_and_only_once() {
+    let mut silent = SilentAsks::new();
 
     assert_eq!(
-        SilentStepEnding::of(&mut silent, "", Disposition::Completed, None),
+        SilentStepEnding::of(
+            &mut silent,
+            "",
+            Disposition::Completed,
+            Some(LastWord::ReportDue),
+            true,
+            true
+        ),
+        SilentStepEnding::LastWordAskedAgain(LastWord::ReportDue)
+    );
+    assert_eq!(
+        SilentStepEnding::of(
+            &mut silent,
+            "",
+            Disposition::Completed,
+            Some(LastWord::ReportDue),
+            true,
+            true
+        ),
+        SilentStepEnding::LastWordFellThrough(LastWord::ReportDue)
+    );
+}
+
+#[test]
+fn a_due_report_with_no_step_left_is_not_asked_again() {
+    let mut silent = SilentAsks::new();
+
+    assert_eq!(
+        SilentStepEnding::of(
+            &mut silent,
+            "",
+            Disposition::Completed,
+            Some(LastWord::ReportDue),
+            false,
+            true
+        ),
+        SilentStepEnding::LastWordFellThrough(LastWord::ReportDue)
+    );
+}
+
+#[test]
+fn a_wrap_up_that_said_nothing_is_not_asked_again() {
+    let mut silent = SilentAsks::new();
+
+    assert_eq!(
+        SilentStepEnding::of(
+            &mut silent,
+            "",
+            Disposition::Completed,
+            Some(LastWord::StepLimitWrapUp),
+            true,
+            true
+        ),
+        SilentStepEnding::LastWordFellThrough(LastWord::StepLimitWrapUp)
+    );
+}
+
+#[test]
+fn a_model_that_worked_in_silence_is_asked_what_it_did_once() {
+    let mut silent = SilentAsks::new();
+
+    assert_eq!(
+        SilentStepEnding::of(&mut silent, "", Disposition::Completed, None, true, true),
         SilentStepEnding::AsksForAnAccount
     );
     assert_eq!(
-        SilentStepEnding::of(&mut silent, "", Disposition::Completed, None),
+        SilentStepEnding::of(&mut silent, "", Disposition::Completed, None, true, true),
         SilentStepEnding::Settles,
         "a turn that keeps asking the same thing is a turn that never ends"
     );
 }
 
 #[test]
-fn a_step_the_provider_cut_short_is_not_asked_for_an_account() {
-    let mut silent = SilentSteps::new();
-    silent.stepped(false);
-    silent.stepped(false);
+fn a_model_that_worked_in_silence_with_no_step_left_is_not_asked_what_it_did() {
+    let mut silent = SilentAsks::new();
 
-    let ending = SilentStepEnding::of(&mut silent, "", Disposition::LengthLimited, None);
+    let ending = SilentStepEnding::of(&mut silent, "", Disposition::Completed, None, false, true);
+
+    assert_eq!(ending, SilentStepEnding::Settles);
+}
+
+#[test]
+fn a_step_the_provider_cut_short_is_not_asked_for_an_account() {
+    let mut silent = SilentAsks::new();
+
+    let ending = SilentStepEnding::of(&mut silent, "", Disposition::LengthLimited, None, true, true);
 
     assert_eq!(ending, SilentStepEnding::Settles);
 }

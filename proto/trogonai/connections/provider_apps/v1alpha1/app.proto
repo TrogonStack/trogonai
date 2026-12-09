@@ -36,7 +36,31 @@ message ProviderAppKind {
     ClientIdMetadataDocumentApp client_id_metadata_document = 2;
     KeyedApp installation_app = 3;
     DynamicClient dynamic_client = 4;
+    GrantClientApp grant_client = 5;
   }
+}
+
+// A preregistered confidential client used only at the pinned token endpoint.
+// Its bindings name the same client-secret or signing-key roles as an OAuth
+// client. It is ineligible for authorization-code and MCP browser flows.
+message GrantClientApp {
+  option (buf.validate.message).cel = {
+    id: "grant_client_app.scope_ceiling"
+    message: "grant client scope ceilings cannot repeat a scope"
+    expression: "this.scope_ceiling.map(s, s.value).unique()"
+  };
+  string client_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  trogonai.connections.types.v1alpha1.Issuer issuer = 2 [features.field_presence = LEGACY_REQUIRED];
+  oneof client_authentication {
+    option (buf.validate.oneof).required = true;
+    trogonai.secrets.v1alpha1.SecretRef client_secret_basic = 3;
+    trogonai.secrets.v1alpha1.SecretRef client_secret_post = 4;
+    trogonai.secrets.v1alpha1.SecretRef signing_key = 5;
+  }
+  repeated trogonai.connections.types.v1alpha1.ProviderScope scope_ceiling = 6;
 }
 
 // A preregistered OAuth client (ADR#0092 Decision 3). The client secret is

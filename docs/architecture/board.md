@@ -17,6 +17,23 @@ that fences an earlier worker after expiry or reassignment. Workers coordinate
 dependencies, lease expiry, scheduled delivery, and watcher delivery outside
 the originating command.
 
+### Moving an issue between boards
+
+A transfer changes which board accepts edits. The issue keeps its ID and
+receives a number from the destination board. Its old number remains an
+alias. Resolving that alias checks read access on both boards.
+
+The source records a transfer lock against the issue revision. A competing
+edit or transfer must observe the lock. The destination checks its own
+grants, prepares the issue's discussion and artifacts, and records its
+decision under the same transfer identity. Acceptance assigns the number
+and makes the destination the writer. The source then records departure.
+
+If the destination rejects the transfer, its durable rejection allows the
+source to release the lock. If a reply is lost, the source keeps the lock
+and retries with the same identity to learn the recorded decision. An
+acceptance may already have committed when a network request times out.
+
 ## Event log and views
 
 Each tenant uses its own NATS account. Within the account, `BOARD_EVENTS`
@@ -49,6 +66,13 @@ The native service exposes ConnectRPC, gRPC, resource HTTP endpoints, and
 NATS RPC. The CLI and stdio MCP server use the same native API. The browser
 uses authorized resource HTTP calls.
 
-- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/board/v1/board.proto)
+An optional TypeScript mount adapts the SDK Backend interface to the Rust
+gateway. The host runs connector callbacks and polls native inbox and
+watcher leases; JetStream retains the authoritative records. Provider links,
+source reads and typing callbacks require that configured mount and current
+native authorization.
+[Mount the native backend](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
+
+- [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/trogonai/board/v1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)
 - [Run Board for a tenant](/how-to/board/run-for-a-tenant)

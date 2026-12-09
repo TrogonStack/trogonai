@@ -143,20 +143,9 @@ impl<S: WasmSessionStore> TurnWriter for WasmTurnWriter<'_, S> {
             return Err(TurnWriteError::Invalid);
         }
         let mut next = self.session.state.clone();
-        if let Some(prefix) = prefix {
-            next.history.push(HistoryTurn::Assistant(Box::new(prefix)));
-        }
-        let retained = if let Some(cut) = cut {
-            trogonai_harness_session::context_history::prepare_compacted_history(next.history.context(), summary, cut)
-                .map_err(|_| TurnWriteError::Invalid)?
-        } else {
-            vec![HistoryTurn::CompactedSummary(summary)]
-        };
-        let context_start = next.history.len();
-        for turn in retained {
-            next.history.push(turn);
-        }
-        next.history.start_context_at(context_start);
+        next.history
+            .compact(summary, prefix, cut)
+            .map_err(|_| TurnWriteError::Invalid)?;
         next.updated_at = UnixMillis::new(timestamp_ms);
         self.persist(next).await
     }

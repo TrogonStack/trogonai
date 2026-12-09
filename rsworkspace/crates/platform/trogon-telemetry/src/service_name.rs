@@ -21,6 +21,8 @@ pub enum ServiceName {
     ChannelBridgeDiscord,
     ChannelBridgeSlack,
     ChannelDownloaderTelegram,
+    ChannelDownloaderDiscord,
+    ChannelDownloaderSlack,
     TrogonDeciderNatsServer,
     TrogonEgressProxy,
 }
@@ -34,7 +36,7 @@ impl ServiceName {
             Self::AcpHost => "acp-host",
             Self::McpNatsStdio => "mcp-nats-stdio",
             Self::McpNatsServer => "mcp-nats-server",
-            Self::TrogonGateway => "trogon-gateway",
+            Self::TrogonGateway => "trogonai-gateway",
             Self::TrogonProviderGateway => "trogon-provider-gateway",
             Self::TrogonSourceDiscord => "trogon-source-discord",
             Self::TrogonSourceGithub => "trogon-source-github",
@@ -46,6 +48,8 @@ impl ServiceName {
             Self::ChannelBridgeDiscord => "channel-bridge-discord",
             Self::ChannelBridgeSlack => "channel-bridge-slack",
             Self::ChannelDownloaderTelegram => "channel-downloader-telegram",
+            Self::ChannelDownloaderDiscord => "channel-downloader-discord",
+            Self::ChannelDownloaderSlack => "channel-downloader-slack",
             Self::TrogonDeciderNatsServer => "trogon-decider-nats-server",
             Self::TrogonEgressProxy => "trogon-egress-proxy",
         }

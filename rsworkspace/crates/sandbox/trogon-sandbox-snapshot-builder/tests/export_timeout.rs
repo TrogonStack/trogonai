@@ -7,8 +7,7 @@
 use std::num::NonZeroUsize;
 use std::time::{Duration, SystemTime};
 
-use async_nats::{Request, RequestErrorKind, jetstream};
-use bytes::Bytes;
+use async_nats::jetstream;
 use futures::StreamExt;
 use prometheus::Registry as MetricsRegistry;
 use tokio_util::sync::CancellationToken;
@@ -97,7 +96,6 @@ async fn a_timed_out_export_does_not_block_tenant_deletions() -> TestResult {
         restored_from: None,
         released_at: Some(SystemTime::now()),
     };
-    wait_for_release_subscription(&nats, &lease_released(&lease_id)).await?;
     nats.publish(lease_released(&lease_id), serde_json::to_vec(&event)?.into())
         .await?;
 
@@ -136,24 +134,4 @@ async fn a_timed_out_export_does_not_block_tenant_deletions() -> TestResult {
         "a deletion claim after the failed capture is refused: {claim:?}"
     );
     Ok(())
-}
-
-/// Waits until a builder listens on `subject`, which a probe that nobody answers can tell from no listener at all.
-async fn wait_for_release_subscription(nats: &async_nats::Client, subject: &str) -> TestResult {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let request = Request::new()
-                .payload(Bytes::from_static(b"{}"))
-                .timeout(Some(Duration::from_millis(50)));
-            match nats.send_request(subject.to_string(), request).await {
-                Err(error) if error.kind() == RequestErrorKind::TimedOut => return Ok(()),
-                Err(error) if error.kind() == RequestErrorKind::NoResponders => {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                other => return Err(format!("unexpected release subscription probe result: {other:?}")),
-            }
-        }
-    })
-    .await?
-    .map_err(Into::into)
 }

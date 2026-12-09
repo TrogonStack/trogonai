@@ -441,3 +441,9 @@ fn a_clipped_result_with_nowhere_to_save_says_so_instead_of_naming_a_handle() {
         assert!(!shown.contains("read_tool_result"), "{case}: {shown}");
     }
 }
+
+#[test]
+fn the_cut_wait_notice_names_the_run_cap() {
+    let cap = trogonai_harness_tooling::managed_execution_contract::MAX_YIELD_TIME_MS;
+    assert!(SHORTENED_RUN_NOTICE.contains(&format!("at most {cap} ms")));
+}

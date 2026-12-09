@@ -36,6 +36,7 @@ on:
       - '.config/typos/harness.toml'
       - '.config/mise/tasks/tla/harness-traces'
       - '.config/mise/tasks/github/workflows/ci-harness/**'
+      - '.config/mise/lib/harness-host-independent.sh'
       - '.github/actions/setup-rust/**'
       - '.github/workflows/ci-harness.yml'
   pull_request:
@@ -124,13 +125,14 @@ jobs:
         with:
           prefix-key: v1-harness-wasm
           workspaces: rsworkspace -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Build for wasm32-unknown-unknown
         run: mise run --skip-tools github:workflows:ci-harness:wasm-build
 
-      - name: Keep the std clock out of component code
-        run: mise run --skip-tools github:workflows:ci-harness:wasm-clock-guard
+      - name: Keep the OS, the std clock and async runtimes out of host-independent crates
+        run: mise run --skip-tools github:workflows:ci-harness:wasm-host-guard
 
   fuzz-check:
     name: Fuzz seeds and Markdown smoke runs
@@ -152,7 +154,8 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace/fuzz/trogonai-harness-fuzz -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Replay the seeds and fuzz the Markdown targets
         run: mise run --skip-tools github:workflows:ci-harness:fuzz-check
@@ -225,7 +228,8 @@ jobs:
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Record the walks and check them against the model
         run: mise run --skip-tools github:workflows:ci-harness:tla-traces

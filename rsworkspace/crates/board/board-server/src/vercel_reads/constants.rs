@@ -235,3 +235,29 @@ pub(super) const LISTS_INVALID_CHANNEL_CREATION: ReadError = ReadError(
     "invalid_request",
     "invalid channel creation request",
 );
+
+pub(super) const CONNECTOR_RECORDS_INVALID: ReadError =
+    ReadError(StatusCode::BAD_REQUEST, "invalid_request", "invalid connector import");
+
+pub(super) const CONNECTOR_RECORDS_FORBIDDEN: ReadError =
+    ReadError(StatusCode::FORBIDDEN, "forbidden", "connector access is required");
+
+pub(super) const CONNECTOR_RECORDS_UNSUPPORTED: ReadError = ReadError(
+    StatusCode::NOT_IMPLEMENTED,
+    "not_supported",
+    "unsupported connector import",
+);
+
+pub(super) const PROVIDER_SOURCES_CONNECTOR_AUTHORIZATION: &str = "x-board-connector-authorization";
+
+pub(super) const PROVIDER_SOURCES_FORBIDDEN: ReadError = ReadError(
+    StatusCode::FORBIDDEN,
+    "forbidden",
+    "provider source access is forbidden",
+);
+
+pub(super) const PROVIDER_THREADS_FORBIDDEN: ReadError = ReadError(
+    StatusCode::FORBIDDEN,
+    "forbidden",
+    "provider helper access is forbidden",
+);

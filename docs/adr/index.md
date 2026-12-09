@@ -99,3 +99,8 @@ future implementation work.
 - [ADR#0098: Workload Identity Requires Attested Issuance, Rotating X.509 Credentials and Independent Authorization (Draft)](./0098-attested-workload-identity.md)
 - [ADR#0099: Bazel Builds and Tests the JavaScript and TypeScript Projects with rules_js, on the Node.js mise Installs (Draft)](./0099-bazel-javascript-with-rules-js-and-mise-node.md)
 - [ADR#0100: The ACP COMMANDS Stream Is a Work Queue, and Every Agent Durable Delivers What It Holds (Draft)](./0100-acp-commands-is-a-work-queue.md)
+- [ADR#0101: Shared Context Is Checked Before a Turn Finishes, and Its Effects Wait for the Check (Draft)](./0101-shared-context-is-checked-before-a-turn-finishes.md)
+- [ADR#0102: One Host Budget Admits Every Build and Test an Agent Runs: Reserved Slots for Big Work, a Shared Jobserver Pool for Small Work (Draft)](./0102-one-host-budget-admits-builds-and-agent-commands.md)
+- [ADR#0103: Model Differences Live in Data Profiles, and Guidance Stays Shared Unless a Measurement Says Otherwise (Draft)](./0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
+- [ADR#0104: A Recorded Step Replaces a Model Call Only as a Measured Candidate, and Passes Every Gate a Chosen Call Does (Draft)](./0104-recorded-steps-replace-model-calls-only-as-measured-candidates.md)
+- [ADR#0105: A Code-Mode Program Calls the Model Only Through a Child Session, and Keeps Values Only Within Its Own Session (Draft)](./0105-programs-call-the-model-through-child-sessions-and-keep-session-scoped-values.md)

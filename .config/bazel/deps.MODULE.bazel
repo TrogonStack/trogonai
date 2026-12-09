@@ -15,6 +15,69 @@ single_version_override(
     ],
 )
 
+bazel_dep(name = "toolchains_llvm", version = "1.13.0")
+
+# Bazel's autodetected C toolchain on Linux embeds the host compiler's version
+# and paths in the inputs of every Rust action, so the same source got a
+# different remote cache key on each host. Linux builds use a pinned LLVM and a
+# pinned Debian sysroot instead, so the compiler, the headers and the libraries
+# are the same everywhere. Only Linux is listed, so macOS keeps Xcode's clang.
+llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
+llvm.toolchain(
+    name = "llvm_toolchain",
+    cxx_include_layout = {
+        "linux-aarch64": "debian",
+        "linux-x86_64": "debian",
+    },
+    llvm_versions = {
+        "linux-aarch64": "21.1.8",
+        "linux-x86_64": "21.1.8",
+    },
+    # The LLVM release's own ld.lld loads the host's libxml2, which is the kind
+    # of host dependency this toolchain removes. mold is a static binary.
+    linker_version = "3.0.0",
+    linker = {
+        "linux-aarch64": "mold",
+        "linux-x86_64": "mold",
+    },
+    # The Debian sysroot carries libstdc++.so but no static libstdc++.a.
+    stdlib = {
+        "linux-aarch64": "dynamic-stdc++",
+        "linux-x86_64": "dynamic-stdc++",
+    },
+)
+llvm.sysroot(
+    name = "llvm_toolchain",
+    label = "@debian_sysroot_linux_x86_64//sysroot",
+    targets = ["linux-x86_64"],
+)
+llvm.sysroot(
+    name = "llvm_toolchain",
+    label = "@debian_sysroot_linux_aarch64//sysroot",
+    targets = ["linux-aarch64"],
+)
+use_repo(llvm, "llvm_toolchain")
+
+sysroot = use_repo_rule("@toolchains_llvm//toolchain:sysroot.bzl", "sysroot")
+
+# The Chromium project's Debian 11 (bullseye) sysroots, from
+# build/linux/sysroot_scripts/sysroots.json in Chromium. The blobs are named by
+# their SHA-256, so the URLs never change content. Debian 9 predates glibc 2.30
+# and lacks memfd_create and gettid, which the sandbox crates call.
+sysroot(
+    name = "debian_sysroot_linux_x86_64",
+    sha256 = "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
+    urls = ["https://commondatastorage.googleapis.com/chrome-linux-sysroot/f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e"],
+)
+
+sysroot(
+    name = "debian_sysroot_linux_aarch64",
+    sha256 = "278c36fe3a785d7f89fbe3f46956899a3bd49fe665f68dc667d6f626a951fcd6",
+    urls = ["https://commondatastorage.googleapis.com/chrome-linux-sysroot/278c36fe3a785d7f89fbe3f46956899a3bd49fe665f68dc667d6f626a951fcd6"],
+)
+
+register_toolchains("@llvm_toolchain//:all")
+
 bazel_dep(name = "rules_go", version = "0.65.0")
 bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "rules_cc", version = "0.2.17")
@@ -110,6 +173,28 @@ crate.annotation(
     repositories = ["crates"],
 )
 
+# libsqlite3-sys bakes env!("CARGO_MANIFEST_DIR") into its build script, and rules_rust
+# resolves it to the sandbox's absolute path, which differs per run and per host, so the
+# build script binary never hashed the same twice. Actions run from the execution root, so
+# the relative path reaches the same directory.
+crate.annotation(
+    build_script_rustc_env = {"CARGO_MANIFEST_DIR": "external/rules_rust++crate+crates__libsqlite3-sys-0.40.0"},
+    crate = "libsqlite3-sys",
+    repositories = ["crates"],
+)
+
+# tikv-jemalloc-sys runs jemalloc's autoconf configure, which links test programs.
+# Its build script replaces LDFLAGS with its C flags, dropping the toolchain linker
+# rules_rust passes there, so clang falls back to the host's ld, which mixes the
+# Debian sysroot's libc with the host's loader and fails ("C compiler cannot create
+# executables"). The patch appends the environment's LDFLAGS instead.
+crate.annotation(
+    crate = "tikv-jemalloc-sys",
+    patch_args = ["-p1"],
+    patches = ["@@//.config/bazel:patches/tikv-jemalloc-sys-ldflags.patch"],
+    repositories = ["crates"],
+)
+
 # The v8 build script downloads its prebuilt static library into a directory
 # above OUT_DIR, which a sandboxed Bazel action does not keep, and points rustc
 # at bindings under its own runfiles, which rustc never sees. Bazel fetches the
@@ -184,6 +269,72 @@ crate.annotation(
     repositories = ["crates"],
 )
 
+# The egress proxy generates an RSA-2048 key as it starts, and the key search
+# is the cost of the whole start. Cargo builds num-bigint-dig optimized for
+# that (profile.dev.package in rsworkspace/Cargo.toml), which Bazel does not
+# read. Unoptimized, a start took anywhere from seconds to past the ten seconds
+# a lease waits for its proxy.
+crate.annotation(
+    crate = "num-bigint-dig",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+
+# Cargo builds these optimized (profile.dev.package in rsworkspace/Cargo.toml),
+# which Bazel does not read. They sit on the hot path of tests that hash, parse,
+# or compress megabytes: a 64 MiB checkpoint, a snapshot rootfs a worker unpacks
+# inside a ten second request. Unoptimized, those tests ran for minutes or timed out.
+crate.annotation(
+    crate = "sha2",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "serde_json",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "serde_core",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "memchr",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "bytes",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "flate2",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "miniz_oxide",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "zlib-rs",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "crc32fast",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+crate.annotation(
+    crate = "tar",
+    repositories = ["crates"],
+    rustc_flags = ["-Copt-level=3"],
+)
+
 # Resolve Rust dependencies from the Cargo workspace lockfile. crate_universe
 # discovers workspace members from the root manifest.
 crate.from_cargo(
@@ -217,6 +368,16 @@ crate.from_specs(
     ],
 )
 crate.spec(
+    package = "async-trait",
+    repositories = ["crates_wasm"],
+    version = "=0.1.92",
+)
+crate.spec(
+    package = "base64",
+    repositories = ["crates_wasm"],
+    version = "=0.23.1",
+)
+crate.spec(
     features = ["json"],
     package = "buffa",
     repositories = ["crates_wasm"],
@@ -232,6 +393,11 @@ crate.spec(
     package = "buffa-types",
     repositories = ["crates_wasm"],
     version = "=0.9.2",
+)
+crate.spec(
+    package = "bytes",
+    repositories = ["crates_wasm"],
+    version = "=1.12.2",
 )
 crate.spec(
     default_features = False,
@@ -251,20 +417,90 @@ crate.spec(
     version = "=0.17.0",
 )
 crate.spec(
+    package = "flate2",
+    repositories = ["crates_wasm"],
+    version = "=1.1.11",
+)
+crate.spec(
+    default_features = False,
+    features = ["std"],
+    package = "futures-channel",
+    repositories = ["crates_wasm"],
+    version = "=0.3.34",
+)
+crate.spec(
+    default_features = False,
+    features = ["alloc"],
+    package = "futures-core",
+    repositories = ["crates_wasm"],
+    version = "=0.3.34",
+)
+crate.spec(
+    package = "futures-executor",
+    repositories = ["crates_wasm"],
+    version = "=0.3.34",
+)
+crate.spec(
+    features = ["std"],
+    package = "futures-util",
+    repositories = ["crates_wasm"],
+    version = "=0.3.34",
+)
+crate.spec(
+    default_features = False,
+    features = ["gif", "jpeg", "png", "webp"],
+    package = "image",
+    repositories = ["crates_wasm"],
+    version = "=0.25.10",
+)
+crate.spec(
+    default_features = False,
+    features = ["std", "tz-system", "tzdb-zoneinfo"],
+    package = "jiff",
+    repositories = ["crates_wasm"],
+    version = "=1.0.3",
+)
+crate.spec(
+    package = "regex",
+    repositories = ["crates_wasm"],
+    version = "=1.12.3",
+)
+crate.spec(
+    package = "ruzstd",
+    repositories = ["crates_wasm"],
+    version = "=0.9.1",
+)
+crate.spec(
+    package = "self_cell",
+    repositories = ["crates_wasm"],
+    version = "=1.3.0",
+)
+crate.spec(
     features = ["derive"],
     package = "serde",
     repositories = ["crates_wasm"],
     version = "=1.0.229",
 )
 crate.spec(
+    features = ["preserve_order"],
     package = "serde_json",
     repositories = ["crates_wasm"],
-    version = "=1.0.154",
+    version = "=1.0.157",
+)
+crate.spec(
+    package = "sha2",
+    repositories = ["crates_wasm"],
+    version = "=0.11.1",
 )
 crate.spec(
     package = "thiserror",
     repositories = ["crates_wasm"],
     version = "=2.0.21",
+)
+crate.spec(
+    package = "url",
+    repositories = ["crates_wasm"],
+    version = "=2.5.9",
 )
 crate.spec(
     default_features = False,
@@ -273,9 +509,15 @@ crate.spec(
     version = "=1.24.0",
 )
 crate.spec(
+    features = ["async-spawn", "inter-task-wakeup"],
     package = "wit-bindgen",
     repositories = ["crates_wasm"],
     version = "=0.63.0",
+)
+crate.spec(
+    package = "zeroize",
+    repositories = ["crates_wasm"],
+    version = "=1.8.2",
 )
 use_repo(crate, "crates", "crates_wasm")
 

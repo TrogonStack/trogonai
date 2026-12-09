@@ -9,11 +9,24 @@ use support::{
     MockSandboxBackend, TestResult, api_key, call, call_err, call_ok, connect_with_token, lease_request, open_socket,
     read_event, read_response, send, serve, session_token, test_state,
 };
-use trogon_sandbox_contract::{LeaseId, LogChunk, OutputStream};
-use trogon_sandbox_ws_gateway::API_KEY_HEADER;
+use trogon_sandbox_contract::{IsolationTier, LeaseId, LogChunk, OutputStream, ProviderKind};
+use trogon_sandbox_ws_gateway::{API_KEY_HEADER, CapabilityRegistry};
 
 fn digest(fill: &str) -> String {
     format!("sha256:{}", fill.repeat(64))
+}
+
+#[tokio::test]
+async fn celesto_is_discovered_as_an_explicit_microvm_provider() -> TestResult {
+    let capabilities = CapabilityRegistry::new().snapshot().await;
+    let celesto = capabilities
+        .providers
+        .iter()
+        .find(|entry| entry.kind == ProviderKind::Celesto)
+        .ok_or("Celesto missing from gateway discovery")?;
+
+    assert_eq!(celesto.isolation_tiers, vec![IsolationTier::MicroVm]);
+    Ok(())
 }
 
 #[tokio::test]

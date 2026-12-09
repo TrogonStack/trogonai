@@ -16,7 +16,7 @@ function that writes to a `Console`; the binary only parses flags and dispatches
 - `credential set | list | rotate | revoke-token` manage sealed credentials.
 - `tag set | get | list | history | clear` manage snapshot tags and read their audit trail.
 - `prewarm set | show | clear` manage warm templates.
-- `snapshot delete | status` remove a snapshot artifact or read a capture result.
+- `snapshot delete | status | checkpoint-keys` remove a snapshot artifact, read a capture result, or list Docker live checkpoints by the key that sealed them.
 - `substrate prebuild` builds a substrate template.
 
 ## Connection

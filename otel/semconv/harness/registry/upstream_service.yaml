@@ -1,0 +1,25 @@
+# Mirrored from the OpenTelemetry semantic conventions for service resources
+# (Stable), with only the resource attributes the harness writes. The
+# upstream definitions win: when they change, change these to match. Groups
+# here have ids starting `upstream.` (see policies/naming.rego).
+groups:
+  - id: upstream.registry.service
+    type: attribute_group
+    display_name: Service attributes (mirrored)
+    brief: The upstream service resource attributes on everything the harness exports.
+    attributes:
+      - id: service.name
+        type: string
+        stability: stable
+        brief: Logical name of the service. `trogonai` unless `OTEL_SERVICE_NAME` or `OTEL_RESOURCE_ATTRIBUTES` names another.
+        examples: ["trogonai"]
+      - id: service.version
+        type: string
+        stability: stable
+        brief: The version of the agent that exported.
+        examples: ["0.1.0"]
+      - id: service.instance.id
+        type: string
+        stability: stable
+        brief: The ID of the instance of the service; the harness generates one per process.
+        examples: ["627cc493f31047de96bd71410b7dec09"]

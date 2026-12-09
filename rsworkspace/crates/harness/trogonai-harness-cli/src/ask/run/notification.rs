@@ -14,6 +14,10 @@ use trogonai_harness_contracts::hook::{
 };
 use trogonai_harness_types::lifecycle::TurnPresentationOutcome;
 
+#[expect(
+    clippy::expect_used,
+    reason = "only called with the fixed handler names written below, which are valid"
+)]
 fn handler_name(name: &str) -> HandlerName {
     HandlerName::new(name).expect("the built-in ask notification handler names are valid")
 }

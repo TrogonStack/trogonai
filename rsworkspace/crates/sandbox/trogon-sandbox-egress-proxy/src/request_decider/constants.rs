@@ -1,7 +1,5 @@
 pub const MAX_REQUEST_BODY: u64 = 32 << 20;
 
-pub const MAX_REPLY_FRAME: usize = 1 << 20;
-
 pub(crate) const MAX_HEADER_ENTRIES: usize = 190;
 
 pub(crate) const MAX_HEADER_BYTES: usize = 64 << 10;

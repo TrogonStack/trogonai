@@ -189,7 +189,7 @@ impl ProtocolVersion {
 // it. So both revisions are sent the `_` names.
 
 mod constants;
-pub use constants::{HOOK_METHOD, TOOL_CALL_METHOD};
+pub use constants::{CONTEXT_PENDING_METHOD, HOOK_METHOD, TOOL_CALL_METHOD};
 
 /// The optional session methods `initialize` can advertise.
 ///

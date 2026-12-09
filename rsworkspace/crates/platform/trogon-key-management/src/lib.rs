@@ -21,6 +21,21 @@ pub use wrapped_dek::{WrappedDek, WrappedDekError};
 mod dek;
 pub use dek::{Dek, DekError};
 
+mod key_usage;
+pub use key_usage::KeyUsage;
+mod key_state;
+pub use key_state::KeyState;
+mod key_admission;
+pub use key_admission::KeyAdmission;
+mod key_backend_lifecycle;
+pub use key_backend_lifecycle::KeyBackendLifecycle;
+mod key_capability;
+pub use key_capability::KeyCapability;
+mod key_binding;
+pub use key_binding::KeyBinding;
+mod key_admission_view;
+pub use key_admission_view::{KeyAdmissionView, authorize_key_use};
+
 mod key_use_denial_reason;
 pub use key_use_denial_reason::KeyUseDenialReason;
 mod key_operation_error;

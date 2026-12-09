@@ -1,4 +1,4 @@
-import { AuthorizationScheme, ProviderAccessScope } from '@trogonai/proto';
+import { AuthorizationScheme, ProviderAccessScope, ProviderProtocol } from '@trogonai/proto';
 import { z } from 'zod';
 
 import type { AuthenticationDraft, BindingDraft } from '../domain/draft';
@@ -30,6 +30,41 @@ export const emptyBindingValues: BindingFormValues = {
   authorization: AuthorizationScheme.BEARER_TOKEN,
   gatewayMode: 'configured-key',
 };
+
+// Where each provider API expects a stored API key. Anthropic reads x-api-key;
+// Google reads x-goog-api-key and treats Authorization: Bearer as an OAuth
+// access token. Other protocols take the key as a bearer token.
+const protocolAuthorization: Partial<Record<ProviderProtocol, AuthorizationScheme>> = {
+  [ProviderProtocol.ANTHROPIC_MESSAGES]: AuthorizationScheme.X_API_KEY,
+  [ProviderProtocol.GEMINI_GENERATE_CONTENT]: AuthorizationScheme.X_GOOG_API_KEY,
+  [ProviderProtocol.GOOGLE_GENERATE_CONTENT]: AuthorizationScheme.X_GOOG_API_KEY,
+};
+
+// The scheme the selected protocols agree on, or undefined when none are
+// selected or they disagree.
+export function defaultAuthorization(protocols: readonly ProviderProtocol[]): AuthorizationScheme | undefined {
+  const schemes = new Set(
+    protocols.map((protocol) => protocolAuthorization[protocol] ?? AuthorizationScheme.BEARER_TOKEN),
+  );
+  return schemes.size === 1 ? [...schemes][0] : undefined;
+}
+
+// Applies the protocol default to a stored API key binding. Callers skip this
+// once the user has picked a scheme themselves.
+export function withProtocolAuthorization(
+  binding: BindingFormValues,
+  protocols: readonly ProviderProtocol[],
+): BindingFormValues {
+  const suggested = defaultAuthorization(protocols);
+  if (
+    binding.authenticationKind !== 'stored-api-key' ||
+    suggested === undefined ||
+    suggested === binding.authorization
+  ) {
+    return binding;
+  }
+  return { ...binding, authorization: suggested };
+}
 
 export type AddIssue = (path: (string | number)[], message: string) => void;
 

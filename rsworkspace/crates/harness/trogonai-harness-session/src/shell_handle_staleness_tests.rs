@@ -36,6 +36,7 @@ fn collect_referenced_shell_ids_extracts_raw_and_escaped_envelopes() {
         )));
     }
     let tool_turn = HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+        definition: None,
         user: UserTurn::new("stop it"),
         assistant: None,
         tool_call: Some(ToolCall::provider_executed(

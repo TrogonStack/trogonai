@@ -312,6 +312,14 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
             "lease lease-1 is waking; retry in 500ms",
         ),
         (
+            LeaseError::LeaseLaunching {
+                lease_id: lease(),
+                retry_after_ms: 1000,
+            },
+            json!({ "kind": "lease_launching", "lease_id": "lease-1", "retry_after_ms": 1000 }),
+            "lease lease-1 is still launching; retry in 1000ms",
+        ),
+        (
             LeaseError::SuspendArtifactLost { lease_id: lease() },
             json!({ "kind": "suspend_artifact_lost", "lease_id": "lease-1" }),
             "the suspend artifact of lease lease-1 is lost",
@@ -332,7 +340,7 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
 #[test]
 fn every_lease_error_is_tagged_by_kind_and_keeps_its_message() -> TestResult {
     let cases = cases()?;
-    assert_eq!(cases.len(), 43);
+    assert_eq!(cases.len(), 44);
     for (error, wire, message) in cases {
         assert_eq!(error.to_string(), message);
         assert_eq!(serde_json::to_value(&error)?, wire, "{message}");

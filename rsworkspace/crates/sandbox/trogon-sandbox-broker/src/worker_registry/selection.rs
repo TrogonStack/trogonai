@@ -79,6 +79,27 @@ async fn candidate(
         let mut workers = registry.eligible_for(provider, requirements).await;
         workers.retain(|worker| {
             worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
+                && (provider != ProviderKind::Celesto
+                    || (worker.profile.provider == ProviderKind::Celesto
+                        && constraints.guest_spec.is_none_or(|(_, spec)| {
+                            let memory_mib = spec.memory_mib().get();
+                            let memory_matches = worker
+                                .profile
+                                .resources
+                                .memory_mib
+                                .is_some_and(|range| range.min() == memory_mib && range.max() == memory_mib);
+                            let template_matches =
+                                worker.profile.placement.template.as_deref().is_some_and(|template| {
+                                    matches!(
+                                        spec.image(),
+                                        trogon_sandbox_contract::SandboxImage::Registry {
+                                            reference,
+                                            pull_secret: None
+                                        } if reference.allowlist_string() == template
+                                    )
+                                });
+                            memory_matches && template_matches
+                        })))
                 && constraints.guest.is_none_or(|target| {
                     constraints.guest_spec.is_none_or(|(tenant, spec)| {
                         match worker.profile.placement.guest_boot.as_ref() {
@@ -105,12 +126,20 @@ async fn candidate(
                         && (!cached_only || heartbeat_has_cached_digest(worker, digest))
                 })
         });
-        workers.sort_by(|left, right| {
-            (u64::from(left.capacity.current_leases) * u64::from(right.capacity.max_concurrent_leases))
-                .cmp(&(u64::from(right.capacity.current_leases) * u64::from(left.capacity.max_concurrent_leases)))
-                .then_with(|| left.worker_id.cmp(&right.worker_id))
-        });
-        let selected = workers.first().map(|worker| ProviderSelection {
+        let leases = |worker: &trogon_sandbox_contract::WorkerHeartbeat| {
+            u64::from(worker.capacity.current_leases)
+                + constraints.reserved.map_or(0, |reserved| reserved.uncounted(worker))
+        };
+        let selected = workers
+            .iter()
+            .map(|worker| (leases(worker), worker))
+            .min_by(|(left_leases, left), (right_leases, right)| {
+                (left_leases * u64::from(right.capacity.max_concurrent_leases))
+                    .cmp(&(right_leases * u64::from(left.capacity.max_concurrent_leases)))
+                    .then_with(|| left.worker_id.cmp(&right.worker_id))
+            })
+            .map(|(_, worker)| worker);
+        let selected = selected.map(|worker| ProviderSelection {
             provider,
             locality_hit: cached_only,
             worker_id: Some(worker.worker_id.clone()),
@@ -222,7 +251,9 @@ pub async fn select_provider_with_constraints(
     }
 
     if let Some(req) = requirements {
-        Err(ProviderSelectionError::NoWorkerSatisfiesCapabilities(req.clone()))
+        Err(ProviderSelectionError::NoWorkerSatisfiesCapabilities(Box::new(
+            req.clone(),
+        )))
     } else {
         Err(ProviderSelectionError::NoProviderAvailable)
     }

@@ -86,11 +86,14 @@ fn a_refused_built_in_component_fails_the_launch() {
 }
 
 /// A scratch directory for one cache case, removed first so a rerun starts clean.
+///
+/// The path is resolved, because the cache refuses a profile reached through
+/// a link and the temp directory can sit behind one (`/var` on macOS).
 fn scratch(case: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("trogonai-tool-component-cache-{case}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a scratch directory");
-    root
+    root.canonicalize().expect("a resolved scratch directory")
 }
 
 #[test]

@@ -166,6 +166,7 @@ pub async fn migrate_legacy(
         child_capability: None,
         freshly_started: false,
         state_replacement_pending: false,
+        listing_behind: false,
         projection_status: ProjectionStatus::Current,
         namespace_confirmation_required: false,
         degraded_tail: None,

@@ -1,5 +1,6 @@
 //! Retained writers after an archive rename on native storage.
 #![cfg(unix)]
+#![allow(clippy::unwrap_used)]
 
 #[path = "support/archive_replacement_boundary.rs"]
 mod support;

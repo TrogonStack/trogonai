@@ -527,6 +527,8 @@ impl<Clock: EpochClock> Proxy<Clock> {
                 .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
             match attempt {
                 Ok(stream) => {
+                    // As on the client side (server.rs): no Nagle delay inside a tunnel.
+                    let _ = stream.set_nodelay(true);
                     let _ = selected.set(target.ip());
                     let (policy_revision, standing) = self.observe_authority(peer, destination, *target)?;
                     return Ok(Some(ObservedUpstream {

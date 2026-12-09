@@ -8,6 +8,49 @@ use board_domain::{
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn vercel_task_hold_reason_preserves_the_stock_wire_order() -> anyhow::Result<()> {
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
+    let http = reqwest::Client::new();
+    let task: Value = http
+        .post(format!("{}/tasks", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"channel":"dev/tasks","text":"Approval request"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let id = task["task"]["id"].as_str().unwrap();
+    let blocked: Value = http
+        .post(format!("{}/tasks/{id}/block", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"kind":"awaiting_approval","reason":"Approval required"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(blocked["task"]["task"]["state"], "blocked");
+    assert_eq!(
+        serde_json::to_string(&blocked["task"]["task"]["blocked"])?,
+        r#"{"kind":"awaiting_approval","reason":"Approval required"}"#
+    );
+    let read: Value = http
+        .get(format!("{}/messages/{id}", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(
+        serde_json::to_string(&read["message"]["task"]["blocked"])?,
+        r#"{"kind":"awaiting_approval","reason":"Approval required"}"#
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn vercel_create_and_claim_commits_readiness_and_lease_together() -> anyhow::Result<()> {
     let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();

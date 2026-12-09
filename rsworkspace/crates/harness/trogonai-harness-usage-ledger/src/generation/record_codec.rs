@@ -14,10 +14,8 @@ use trogonai_harness_types::{
     GatewayTimestamp, GenerationCost, GenerationId, GenerationRecord, GenerationTokens, ModelId,
 };
 
+use crate::WRITE_CANNOT_FAIL;
 use crate::report::is_reportable_model;
-
-mod constants;
-use constants::WRITE_CANNOT_FAIL;
 
 /// What was stored is not an account of a generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -87,13 +85,7 @@ pub fn parse(value: &Value) -> Result<GenerationRecord, MalformedRecordError> {
         _ => Some(count(fields, "reasoning_tokens")?),
     };
 
-    let prompt = input
-        .checked_sub(cache_read)
-        .and_then(|uncached| uncached.checked_sub(cache_write))
-        .ok_or(MalformedRecordError)?;
-    let completion = output.checked_sub(reasoning.unwrap_or(0)).ok_or(MalformedRecordError)?;
-    let tokens =
-        GenerationTokens::new(prompt, completion, cache_read, cache_write, reasoning).ok_or(MalformedRecordError)?;
+    let tokens = tokens_from_totals(input, output, cache_read, cache_write, reasoning).ok_or(MalformedRecordError)?;
 
     Ok(GenerationRecord {
         id,
@@ -106,6 +98,20 @@ pub fn parse(value: &Value) -> Result<GenerationRecord, MalformedRecordError> {
             None => 0,
         },
     })
+}
+
+/// Token parts from the totals they are stored as: the input with both cache counts folded in,
+/// and the output with the reasoning folded in. `None` when the parts do not fit the totals.
+pub(crate) fn tokens_from_totals(
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    reasoning: Option<u64>,
+) -> Option<GenerationTokens> {
+    let prompt = input.checked_sub(cache_read)?.checked_sub(cache_write)?;
+    let completion = output.checked_sub(reasoning.unwrap_or(0))?;
+    GenerationTokens::new(prompt, completion, cache_read, cache_write, reasoning)
 }
 
 /// Writes a JSON string, escaping whatever the text happens to hold.

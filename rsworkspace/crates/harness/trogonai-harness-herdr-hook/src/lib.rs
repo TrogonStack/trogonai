@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! Reports what the agent is doing to the Herdr terminal multiplexer.
 //!
 //! A `status-hook` component: it owns Herdr's request format and reaches

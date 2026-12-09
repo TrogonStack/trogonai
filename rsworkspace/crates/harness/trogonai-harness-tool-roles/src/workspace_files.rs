@@ -740,10 +740,7 @@ impl WorkspaceFiles {
 
     /// The components of `path` inside the admitted workspace `workspace_id`.
     fn components(&self, workspace_id: &str, path: &str) -> Result<Vec<String>, WorkspaceFileError> {
-        let components = match self.root_paths.get(workspace_id) {
-            Some(root) => relative_components(&relative_to_root(path, root))?,
-            None => relative_components(path)?,
-        };
+        let components = self.rooted_components(workspace_id, path)?;
         // A target grant reaches its one path: the file's own name below the
         // parent it was admitted through, or the directory itself.
         match self.target_grants.get(workspace_id) {
@@ -752,6 +749,12 @@ impl WorkspaceFiles {
             Some(TargetGrant::Directory) if components.is_empty() => Ok(components),
             Some(_) => Err(WorkspaceFileError::EscapedRoot),
         }
+    }
+
+    /// The components of `path` below the root of `workspace_id`, read as a
+    /// model writes it: relative to the root, or absolute and inside it.
+    pub(crate) fn rooted_components(&self, workspace_id: &str, path: &str) -> Result<Vec<String>, WorkspaceFileError> {
+        rooted_components(self.root_paths.get(workspace_id).map(PathBuf::as_path), path)
     }
 
     /// Refuses an operation a target grant does not carry.
@@ -2167,13 +2170,32 @@ pub(crate) fn relative_to_root(path: &str, root: &Path) -> String {
     if !candidate.is_absolute() {
         return path.to_owned();
     }
-    let canonical = fs::canonicalize(root).ok();
-    [Some(root), canonical.as_deref()]
-        .into_iter()
-        .flatten()
-        .find_map(|root| candidate.strip_prefix(root).ok())
-        .and_then(Path::to_str)
-        .map_or_else(|| path.to_owned(), str::to_owned)
+    // The root is usually admitted canonical already, so it is resolved only
+    // when the path does not sit under it as named.
+    let inside = |root: &Path| {
+        candidate
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+            .map(str::to_owned)
+    };
+    inside(root)
+        .or_else(|| inside(&fs::canonicalize(root).ok()?))
+        .unwrap_or_else(|| path.to_owned())
+}
+
+/// The components of `path` below `root`, read as a model writes it: relative
+/// to the root, or absolute and inside it. With no root, `path` must be
+/// relative.
+///
+/// # Errors
+///
+/// Refuses a path that leaves the root, as [`relative_components`] does.
+pub(crate) fn rooted_components(root: Option<&Path>, path: &str) -> Result<Vec<String>, WorkspaceFileError> {
+    match root {
+        Some(root) => relative_components(&relative_to_root(path, root)),
+        None => relative_components(path),
+    }
 }
 
 /// Splits a workspace-relative path into its components, resolving `.` and

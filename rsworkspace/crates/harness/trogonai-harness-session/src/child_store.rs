@@ -247,7 +247,7 @@ impl From<HostFailureError> for ChildStoreError {
 /// and put in front of people in reports, so they are kept to the bytes that
 /// mean the same thing on every filesystem the runtime runs on.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ManagedName(String);
+pub struct ManagedName(LeafName);
 
 impl ManagedName {
     /// The name, if it is one the runtime gives a managed child.
@@ -268,25 +268,27 @@ impl ManagedName {
         {
             return Err(ChildStoreError::InvalidName(name));
         }
-        Ok(Self(name))
+        LeafName::new(name)
+            .map(Self)
+            .map_err(|refused| ChildStoreError::InvalidName(refused.0))
     }
 
     /// The name as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
     /// The name as the host asks for it.
     #[must_use]
     pub fn leaf(&self) -> LeafName {
-        LeafName::new(self.0.clone()).expect("a managed name names an entry")
+        self.0.clone()
     }
 }
 
 impl fmt::Display for ManagedName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.0.as_str())
     }
 }
 
@@ -848,17 +850,17 @@ impl SessionChildCapability {
 
     /// The branch directory a write is about to land in.
     async fn writable_route(&mut self, kind: ManagedChildKind) -> Result<Arc<dyn PrivateDirHandle>, ChildStoreError> {
-        let route = self.route(kind, true).await?;
-        Ok(route.expect("a route asked to be made is there"))
+        // A route asked to create what is missing answers None only if it could not reach it.
+        self.route(kind, true).await?.ok_or(ChildStoreError::PathUnsafe)
     }
 
     async fn ensure_component(
         &self,
         parent: &dyn PrivateDirHandle,
-        name: &str,
+        name: &'static str,
         create_if_missing: bool,
     ) -> Result<Option<Arc<dyn PrivateDirHandle>>, ChildStoreError> {
-        let leaf = LeafName::new(name).expect("a route names entries");
+        let leaf = crate::own_names::fixed_leaf(name);
         if let Some(dir) = parent.open_child_dir(&leaf).await? {
             self.claim_component(dir.as_ref()).await?;
             return Ok(Some(dir));

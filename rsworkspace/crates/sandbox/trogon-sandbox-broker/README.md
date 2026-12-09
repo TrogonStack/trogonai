@@ -20,6 +20,13 @@ policies.
 - **Admission.** `quota`, `limits`, `placement_gate`, and the `*_policy` modules
   decide whether a request may proceed. Lease requests are matched against the
   worker capability profiles registered through `worker_registry`.
+- **Effective grants.** When a lease is created, the broker logs one
+  `effective grant` line per access the lease starts with that no runtime
+  decision covers (`LeaseGrant::of` in the contract): uninspected egress, a
+  privileged sandbox, exposed ports, writable mounts and drives, secret
+  bindings with their hosts, and WASI preopens and egress. A spec with no
+  network policy reaches every destination. A network policy update logs the
+  new network grants.
 - **Dispatch.** `signing_bus` and `worker_authority` sign operations with the
   protocol crate's dispatch signer, and `worker_fence` rejects stale worker epochs.
 - **Commands and files.** `command_launch`, `command_logs`, and the `core`

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::slack_channel_id::SlackChannelId;
+use channel_slack::SlackChannelId;
 
 /// The bot's place in Slack's rate limits, shared by every conversation it is
 /// answering. Each conversation paces its own edits, but the limits are wider
@@ -36,9 +36,6 @@ struct Slots {
 pub enum Limit {
     Update,
     Post(SlackChannelId),
-    /// Calls with a generous limit of their own, such as `auth.test`, which
-    /// only wait out a pause.
-    Unpaced,
 }
 
 impl Pace {
@@ -82,7 +79,6 @@ impl Pace {
                 slots.next_post.retain(|_, next| *next > now);
                 at
             }
-            Limit::Unpaced => floor,
         }
     }
 

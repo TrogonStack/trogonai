@@ -9,6 +9,7 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RoleServer};
 use tracing::warn;
+use trogon_channel::MimeType;
 use trogon_channel::media_tool::OPEN_ATTACHMENT_TOOL;
 use trogon_nats::jetstream::ObjectStoreGet;
 
@@ -42,15 +43,16 @@ fn tool() -> Tool {
 
 /// The file as content the agent's model can take in: an image or audio as
 /// itself, text as text, anything else as a blob.
-fn content(key: &str, mime: &str, bytes: Vec<u8>) -> ContentBlock {
+fn content(key: &str, mime: &MimeType, bytes: Vec<u8>) -> ContentBlock {
     let encoded = || base64::engine::general_purpose::STANDARD.encode(&bytes);
     let uri = format!("trogon-media:{key}");
-    if mime.starts_with("image/") {
+    let top_level = mime.top_level();
+    let mime = mime.as_str();
+    if top_level == "image" {
         ContentBlock::image(encoded(), mime)
-    } else if mime.starts_with("audio/") {
+    } else if top_level == "audio" {
         ContentBlock::audio(encoded(), mime)
-    } else if let Some(text) = mime
-        .starts_with("text/")
+    } else if let Some(text) = (top_level == "text")
         .then(|| std::str::from_utf8(&bytes).ok())
         .flatten()
     {
@@ -65,9 +67,7 @@ fn content(key: &str, mime: &str, bytes: Vec<u8>) -> ContentBlock {
 pub fn result(opened: Opened) -> CallToolResult {
     let explain = |text: String| CallToolResult::error(vec![ContentBlock::text(text)]);
     match opened {
-        Opened::File { key, mime, bytes } => {
-            CallToolResult::success(vec![content(&key.to_string(), mime.as_str(), bytes)])
-        }
+        Opened::File { key, mime, bytes } => CallToolResult::success(vec![content(&key.to_string(), &mime, bytes)]),
         Opened::TooLarge { max } => explain(format!(
             "The file is larger than the {max} bytes that can be opened here."
         )),

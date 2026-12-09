@@ -1,5 +1,6 @@
 //! A model that was advertised one MCP tool must never see a different tool
 //! run under that advertisement, whatever the server did in between.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;

@@ -182,7 +182,7 @@ impl Gateway {
                     .await
                     .map_err(service_error)?;
                 if !thread
-                    .task
+                    .task()
                     .is_some_and(|task| task.workload_only() && task.assignee() == Some(target.as_str()))
                 {
                     return Err(e);

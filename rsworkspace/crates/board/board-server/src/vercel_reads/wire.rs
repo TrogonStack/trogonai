@@ -179,7 +179,7 @@ pub(super) struct SlackThreadResponse<A, B> {
     pub thread: String,
     pub root: String,
     pub channel: A,
-    pub targets: [String; 1],
+    pub targets: Vec<String>,
     pub external: B,
 }
 

@@ -19,10 +19,11 @@ impl ImageReadinessChecker for OciImageReadinessChecker {
     async fn check(&self, image: &OciImageRef) -> anyhow::Result<ImageReadiness> {
         match self.client.resolve_image_readiness(image).await {
             Ok(readiness) => Ok(readiness),
-            // Not found or unreachable: the image may still be propagating to the
-            // registry, or the registry is having a bad moment. Neither rules out
-            // the lease ever succeeding, so surface it as a retryable state rather
-            // than a hard failure.
+            // The image may still be propagating to the registry, or the request
+            // failed in flight; neither rules out the lease ever succeeding, so
+            // the lease is refused as still preparing. Any other error is
+            // returned, and the lease policy treats a failed check as ready
+            // (fail-open).
             Err(e @ (OciError::NotFound(_) | OciError::Network(_))) => {
                 Ok(ImageReadiness::Preparing { reason: e.to_string() })
             }

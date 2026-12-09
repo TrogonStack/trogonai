@@ -25,16 +25,18 @@ use super::{
     lookup_error, state, visible_candidates, visible_history,
 };
 use crate::vercel_reads::{
-    identity::actor_ref,
+    identity::bound_actor_ref,
     scope::Scope,
-    writes::{FORBIDDEN, INVALID, authenticate_write, parse_body, validates_channel, validates_labels, write_error},
+    writes::{
+        FORBIDDEN, INVALID, authenticate_write, labels, parse_body, validates_channel, validates_labels, write_error,
+    },
 };
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     channel: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     label: Labels,
     #[serde(default)]
     from: Vec<String>,
@@ -182,14 +184,13 @@ impl Queue {
             let Some(history) = visible_history(store, board, caller, &thread, head).await? else {
                 continue;
             };
-            let (Some(root), Some(task), Some(origin)) = (
-                history.state.root(),
-                history.state.task.as_ref(),
-                history.task_origin.as_ref(),
-            ) else {
+            let (Some(root), Some(task), Some(origin)) =
+                (history.state.root(), history.state.task(), history.task_origin.as_ref())
+            else {
                 continue;
             };
-            if root.is_deleted()
+            if history.state.task_quarantine.is_set()
+                || root.is_deleted()
                 || state(&history) != Some("ready")
                 || task.workload_only() && !matches!(caller.access.principal, Principal::Workload(_))
             {
@@ -211,7 +212,12 @@ impl Queue {
             }
             let (owner, _) = author_parts(&origin.actor);
             let assigned = task.assignee() == Some(actor.as_str()) && owner == principal;
-            let public_actor = actor_ref(&origin.actor, origin.actor_profile.as_ref());
+            let public_actor = bound_actor_ref(
+                reads,
+                &origin.actor,
+                origin.actor_is_workload,
+                origin.actor_profile.as_ref(),
+            );
             let (public_owner, _) = author_parts(&public_actor);
             if assigned
                 || (task.assignee().is_none()
@@ -256,6 +262,7 @@ impl Queue {
                                 cause.downcast_ref::<ThreadError>(),
                                 Some(
                                     ThreadError::RevisionConflict
+                                        | ThreadError::HistoricalRootConflict { .. }
                                         | ThreadError::Locked
                                         | ThreadError::Deleted
                                         | ThreadError::NoThread

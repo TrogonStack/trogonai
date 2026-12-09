@@ -1,4 +1,5 @@
 //! Probes the actual shipped binary through the public upgrade installer.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

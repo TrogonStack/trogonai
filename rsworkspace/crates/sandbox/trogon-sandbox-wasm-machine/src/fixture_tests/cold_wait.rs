@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::Serialize;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogon_sandbox_wasm_machine::{ExecutionLocation, MachineDisposition, MachineStep};
 
 use super::TestResult;
@@ -249,7 +250,7 @@ pub(super) struct ColdWaitJournal {
 
 impl ColdWaitJournal {
     pub(super) fn from_environment() -> Result<Self, Box<dyn Error>> {
-        match std::env::var_os("SANDBOX_COLD_WAIT_PATH") {
+        match SystemEnv.var_os("SANDBOX_COLD_WAIT_PATH") {
             Some(path) => Ok(Self::open(Path::new(&path))?),
             None => Ok(Self::disabled()),
         }

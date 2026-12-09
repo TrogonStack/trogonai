@@ -12,6 +12,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::AttemptLedger;
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 
+mod image_support;
 mod inspect_failure_support;
 mod targeted_process_support;
 use inspect_failure_support::{Proxy, Worker};

@@ -33,7 +33,7 @@ impl Gateway {
                 (!issue.silent_mentions.contains(&actor)
                     && (board_domain::thread::mentioned_handles(&issue.data.body).contains(&actor)
                         || board_domain::thread::mentioned_handles(&issue.data.title).contains(&actor)))
-                    || thread.messages.values().any(|message| {
+                    || thread.messages().any(|message| {
                         message.id != issue.id && !message.is_deleted() && message.mentions.contains(&actor)
                     })
             }

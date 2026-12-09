@@ -69,6 +69,16 @@ fn action_specific_observation_defaults_apply_when_yield_time_is_omitted() {
 }
 
 #[test]
+fn a_run_keeps_a_wait_past_its_cap_so_the_run_can_say_it_was_cut() {
+    let run = try_decode(&json!({ "action": "run", "command": "true", "yield_time_ms": 180_000 }))
+        .expect("a run asking to wait past the cap still decodes");
+    assert_eq!(run.yield_time_ms, 180_000);
+    let run = try_decode(&json!({ "action": "run", "command": "true", "yield_time_ms": 900_000 }))
+        .expect("a run asking past the interact ceiling still decodes");
+    assert_eq!(run.yield_time_ms, 300_000);
+}
+
+#[test]
 fn a_composite_shell_sent_as_a_string_is_read_as_what_it_describes() {
     let input = try_decode(&json!({
         "action": "run",

@@ -218,15 +218,14 @@ pub async fn run_with_output(
 
     let mut summary = String::new();
     if opts.json {
-        write!(
+        let _ = write!(
             summary,
             "{{\"cols\":{},\"rows\":{},\"epoch_ms\":{},\"version\":{}",
             header.cols,
             header.rows,
             header.epoch_ms,
             json_escape(header.version),
-        )
-        .expect("writing to a String never fails");
+        );
         summary.push_str(",\"frames\":[");
     }
 
@@ -279,14 +278,13 @@ pub async fn run_with_output(
                 summary.push(',');
             }
             first_json_frame = false;
-            write!(
+            let _ = write!(
                 summary,
                 "{{\"delta_ms\":{},\"kind\":{},\"len\":{}}}",
                 frame.delta_ms,
                 json_escape(frame_kind_name(frame.kind)),
                 frame.payload.len(),
-            )
-            .expect("writing to a String never fails");
+            );
         }
 
         if opts.frames && frame.kind != Kind::Marker {
@@ -325,11 +323,10 @@ pub async fn run_with_output(
     }
 
     if opts.json {
-        writeln!(
+        let _ = writeln!(
             summary,
             "],\"frame_count\":{frame_count},\"resize_count\":{resize_count},\"stdout_bytes\":{stdout_bytes}}}",
-        )
-        .expect("writing to a String never fails");
+        );
         output.write_stdout(&summary)?;
     }
     if ignored_incomplete_tail {
@@ -398,7 +395,7 @@ async fn write_frame_artifacts(
     let cursor = rendered.cursor();
 
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "{{\"index\":{index},\"delta_ms\":{},\"elapsed_ms\":{elapsed_ms},\"kind\":{},\"payload_len\":{},\"size\":{{\"cols\":{},\"rows\":{}}},\"cursor\":{{\"row\":{},\"col\":{},\"visible\":{}}},\"footer_candidates\":",
         frame.delta_ms,
@@ -409,8 +406,7 @@ async fn write_frame_artifacts(
         cursor.row,
         cursor.column,
         cursor.visible,
-    )
-    .expect("writing to a String never fails");
+    );
     write_footer_candidates(&mut out, snapshot);
     out.push_str(",\"visible_markers\":");
     write_visible_markers(&mut out, snapshot, markers);
@@ -429,20 +425,18 @@ async fn write_frames_manifest(
     stdout_bytes: usize,
 ) -> Result<(), FsError> {
     let mut out = String::new();
-    write!(
+    let _ = write!(
         out,
         "{{\"cols\":{},\"rows\":{},\"epoch_ms\":{},\"version\":{}",
         header.cols,
         header.rows,
         header.epoch_ms,
         json_escape(header.version),
-    )
-    .expect("writing to a String never fails");
-    writeln!(
+    );
+    let _ = writeln!(
         out,
         ",\"frame_count\":{frame_count},\"resize_count\":{resize_count},\"stdout_bytes\":{stdout_bytes},\"frames_dir\":\"frames\"}}",
-    )
-    .expect("writing to a String never fails");
+    );
     files
         .write(&Path::new(root).join("manifest.json"), out.as_bytes())
         .await
@@ -466,13 +460,12 @@ fn write_footer_candidates(out: &mut String, snapshot: &str) {
             out.push(',');
         }
         first = false;
-        write!(
+        let _ = write!(
             out,
             "{{\"top_divider\":{i},\"input\":{},\"bottom_divider\":{}}}",
             i + 1,
             i + 2,
-        )
-        .expect("writing to a String never fails");
+        );
     }
     out.push(']');
 }
@@ -530,7 +523,7 @@ fn fs_error_code(error: &FsError) -> &'static str {
 }
 
 fn json_escape(text: &str) -> String {
-    serde_json::to_string(text).expect("a string always serializes")
+    serde_json::Value::from(text).to_string()
 }
 
 fn reply_error(output: &mut dyn ReplayOutput, json: bool, code: &str, message: &str) -> Result<u8, std::io::Error> {

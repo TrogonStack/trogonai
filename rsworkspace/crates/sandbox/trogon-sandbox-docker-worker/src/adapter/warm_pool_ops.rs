@@ -60,6 +60,12 @@ impl DockerWorkerProvider {
             disk_mib: None,
             labels: self.inner.owner_labels("warm", None, None),
         };
+        // The warm image is the operator's configured default, not a tenant's choice.
+        self.inner
+            .engine()
+            .ensure_image(&run_spec.image)
+            .await
+            .context("warm image pull failed")?;
         let container_id = self
             .inner
             .engine()

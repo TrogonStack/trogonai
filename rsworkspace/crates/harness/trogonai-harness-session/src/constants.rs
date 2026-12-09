@@ -33,8 +33,6 @@ pub(crate) const MS_PER_HOUR: i64 = 60 * MS_PER_MINUTE;
 
 pub(crate) const MS_PER_DAY: i64 = 24 * MS_PER_HOUR;
 
-pub(crate) const CATALOG_CACHE_WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";
-
 /// The magic prefix every cache file begins with.
 pub(crate) const CATALOG_CACHE_MAGIC: &[u8] = b"trogonai-resume-catalog-v4\n";
 
@@ -78,6 +76,15 @@ pub(crate) const SUMMARY_MAX_LINE_CHARS: usize = 160;
 pub(crate) const SUMMARY_MAX_BULLET_CHARS: usize = SUMMARY_MAX_LINE_CHARS - 4;
 
 pub(crate) const SUMMARY_MAX_USER_REQUESTS: usize = 4;
+
+/// How much of a trimmed call's arguments the budget note keeps.
+pub(crate) const EVIDENCE_ARGUMENTS_MAX_CHARS: usize = 32;
+
+/// How much of a trimmed result's stored preview the budget note keeps.
+pub(crate) const EVIDENCE_PREVIEW_MAX_CHARS: usize = 24;
+
+/// The tool that opens a stored result by its handle.
+pub(crate) const READ_TOOL_RESULT: &str = "read_tool_result";
 
 /// The characters that begin and end nothing.
 pub(crate) const BLANKS: [char; 4] = [' ', '\t', '\r', '\n'];
@@ -161,8 +168,6 @@ pub(crate) const CANONICAL_LOG_LARGE_BYTES: u64 = 128 * 1024 * 1024;
 /// The most a stored model name may be.
 pub(crate) const MAX_MODEL_BYTES: usize = 1024;
 
-pub(crate) const DURABLE_STATE_CODEC_WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";
-
 /// The fields a result carries, per schema version.
 pub(crate) const RESULT_KEYS_V1: [&str; 11] = [
     "tool_call_id",
@@ -237,9 +242,6 @@ pub(crate) const COMMITTED_FILE_SNAPSHOT_WRITE_ATTEMPTS: u32 = 3;
 
 pub(crate) const FORK_MARK: &str = " (fork)";
 
-/// Writing into a `String` has no failure to handle.
-pub(crate) const HISTORY_CONTEXT_WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";
-
 /// What a compacted session is told about where its summary came from.
 pub(crate) const COMPACT_CONTINUATION_PREAMBLE: &str = concat!(
     "This session is being continued from earlier compacted context. ",
@@ -275,8 +277,6 @@ pub(crate) const DIGEST_DOMAIN: &str = "trogonai.history-page-prefix.v2\0";
 /// The prefix a checkpoint-scoped history cursor is written under.
 pub(crate) const CONVERSATION_CURSOR_PREFIX: &str = "v3";
 
-pub(crate) const HISTORY_REPORT_WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
-
 pub(crate) const MAX_OBSERVATION_BYTES: usize = 1024 * 1024;
 
 /// The scripts that are decided by counting, and the tag each one answers with.
@@ -291,8 +291,6 @@ pub(crate) const SCORED: [(Script, &str); 8] = [
     (Script::Latin, "und-Latn"),
 ];
 
-pub(crate) const LATEST_POINTER_WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
-
 /// The directory under the sessions directory holding every project's pointer.
 pub const LATEST_SESSIONS_DIR: &str = "latest";
 
@@ -301,6 +299,9 @@ pub const LATEST_SESSIONS_LOCK_FILE: &str = "latest.lock";
 
 /// The version of the record this module writes and is willing to read.
 pub(crate) const LATEST_POINTER_SCHEMA_VERSION: i64 = 2;
+
+/// What follows the workspace digest in a pointer file's name.
+pub(crate) const LATEST_POINTER_SUFFIX: &str = ".json";
 
 /// More than a pointer is ever allowed to be.
 pub const MAX_LATEST_POINTER_BYTES: usize = 8 * 1024;
@@ -369,8 +370,6 @@ pub(crate) const SOURCE_FILES: [&str; 6] = [
 pub(crate) const LOADED_WRITABLE_TRACE_SCOPE: &str = "session";
 
 pub(crate) const LOG_TRACE_SCOPE: &str = "session";
-
-pub(crate) const LOG_MARKERS_WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";
 
 /// The only storage format these markers describe.
 pub(crate) const STORAGE_FORMAT: &str = "event_log_v1";
@@ -602,6 +601,11 @@ pub const CANONICAL_CHECKPOINT_METADATA_SCHEMA_VERSION: u8 = 7;
 /// Reader requirement for complete typed tool-image and coverage memory.
 pub const TOOL_MEMORY_METADATA_SCHEMA_VERSION: u8 = 9;
 
+/// Reader requirement for turns that name the agent definition they ran under.
+///
+/// Carries everything [`TOOL_MEMORY_METADATA_SCHEMA_VERSION`] requires, tool memory included.
+pub const TURN_DEFINITION_METADATA_SCHEMA_VERSION: u8 = 10;
+
 /// The most a metadata record may hold, read or written.
 pub const MAX_SESSION_METADATA_BYTES: usize = 64 * 1024;
 
@@ -632,10 +636,6 @@ pub(crate) const SHELL_ID_KEY_ESCAPED: &str = "\\\"session_id\\\":\\\"shell-";
 
 pub(crate) const SHELL_PREFIX: &str = "shell-";
 
-pub(crate) const SNAPSHOT_WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
-
-pub(crate) const SERIALIZE_CANNOT_FAIL: &str = "a snapshot document is always serializable";
-
 pub(crate) const TERMINAL_SAFE_NO_CEILING: usize = usize::MAX;
 
 /// Where a session's snapshotted images are kept inside its own directory.
@@ -657,8 +657,6 @@ pub const AUTOMATIC_LEGACY_MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 /// What a title falls back to when the session has none.
 pub const FALLBACK_TITLE: &str = "Untitled session";
-
-pub(crate) const SUMMARY_INDEX_WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";
 
 /// The file inside the sessions directory holding the index.
 pub const INDEX_FILE: &str = "index.json";
@@ -786,5 +784,6 @@ pub(crate) const WRITABLE_TRACE_SCOPE: &str = "session";
 /// Which question this module asks of every directory it walks.
 pub(crate) const MODE: DiscoveryMode = DiscoveryMode::WorkspaceWritableLast;
 
-/// A schema-v3 manifest always names the project it was written in.
-pub(crate) const MANIFEST_NAMES_A_PROJECT: &str = "a manifest names the project it was written in";
+/// When history trimming has to cut, it cuts this share of the budget more than
+/// it must, so the next turns fit without another cut.
+pub(crate) const HISTORY_TRIM_HEADROOM_DIVISOR: usize = 4;

@@ -19,6 +19,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use serde::{Deserialize, Serialize};
 use trogon_sandbox_wasm_machine::pack_raw_disk;
@@ -538,12 +539,17 @@ fn native_windows_console_detaches_restores_and_preserves_console_modes() -> Res
     fs::write(&initrd, [0])?;
     let config = Configuration {
         console: fs::canonicalize(
-            std::env::var_os("SANDBOX_CONSOLE_NATIVE")
+            SystemEnv
+                .var_os("SANDBOX_CONSOLE_NATIVE")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-console"))),
         )?,
-        core: fs::canonicalize(std::env::var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?)?,
-        firmware: fs::canonicalize(std::env::var_os("SANDBOX_ARM64_FIRMWARE").ok_or("missing A64 ready firmware")?)?,
+        core: fs::canonicalize(SystemEnv.var_os("SANDBOX_ARM64_CORE").ok_or("missing core")?)?,
+        firmware: fs::canonicalize(
+            SystemEnv
+                .var_os("SANDBOX_ARM64_FIRMWARE")
+                .ok_or("missing A64 ready firmware")?,
+        )?,
         digest: hex::encode(pack_raw_disk(&raw, &packed, 4096)?),
         packed,
         initrd,

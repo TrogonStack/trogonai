@@ -48,8 +48,8 @@ async fn a_relayed_body_is_flushed_to_a_parent_proxy_before_the_response_is_awai
     let (parent, mut peer) = duplex(64 * 1024);
     let mut upstream = HeldWrites::new(parent);
     upstream.write_all(b"hello").await?;
-    let relayed = flush_relayed_body(&mut upstream, Ok(5)).await?;
-    assert_eq!(relayed, 5);
+    let relayed = flush_relayed_body(&mut upstream, Ok(RelayedBody::unscanned(5))).await?;
+    assert_eq!(relayed.sent, 5);
     expect_bytes(&mut peer, b"hello", "the body").await;
     Ok(())
 }

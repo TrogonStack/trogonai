@@ -15,6 +15,7 @@ use futures::FutureExt;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+mod image_support;
 mod trusted_observer_support;
 use trusted_observer_support::{
     Binding, Identity, Native, Observer, Operation, Proof, Refusal, Request, Response, Rpc, TrackedState, absent,
@@ -67,8 +68,7 @@ struct Workload {
 
 impl Workload {
     async fn create(docker: Docker) -> anyhow::Result<Self> {
-        let image = docker
-            .inspect_image(PYTHON)
+        let image = image_support::ensure_image(&docker, PYTHON)
             .await?
             .id
             .context("cached immutable Python image required")?;
@@ -271,8 +271,7 @@ async fn trusted_readonly_observer_kernel_rpc_and_namespace_preflight() -> anyho
         "set SANDBOX_DOCKER_TRUSTED_OBSERVER=1 for owned native fixture preflight"
     );
     let docker = Docker::connect_with_defaults()?.with_timeout(Duration::from_secs(20));
-    let node = docker
-        .inspect_image(NODE)
+    let node = image_support::ensure_image(&docker, NODE)
         .await?
         .id
         .context("cached immutable Node observer image required")?;

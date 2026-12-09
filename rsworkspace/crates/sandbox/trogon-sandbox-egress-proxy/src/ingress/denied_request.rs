@@ -10,8 +10,9 @@ pub(super) fn denied_request(
     target: ConnectTarget,
     dest_ip: Option<IpAddr>,
     request: RefusedRequest,
+    reason: EgressViolationReason,
 ) -> IngressOutcome {
-    let denial = Denial::new(Some(target.host().to_string()), EgressViolationReason::RequestDenied).refusing(request);
+    let denial = Denial::new(Some(target.host().to_string()), reason).refusing(request);
     IngressOutcome::Proxied {
         target,
         dest_ip,

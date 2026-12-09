@@ -236,13 +236,13 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
-  trogon-gateway:
+  trogonai-gateway:
     build:
       context: ../../..
-      dockerfile: devops/docker/images/trogon-gateway/Dockerfile
+      dockerfile: devops/docker/images/trogonai-gateway/Dockerfile
     command:
       - "--config"
-      - "/etc/trogon-gateway/gateway.toml"
+      - "/etc/trogonai-gateway/gateway.toml"
     env_file:
       - path: .env
         required: false
@@ -255,13 +255,16 @@ services:
       RUST_LOG: "${RUST_LOG:-info}"
       TROGON_GATEWAY_PORT: "${TROGON_GATEWAY_PORT:-8080}"
     volumes:
-      - ./services/trogon-gateway/gateway.toml:/etc/trogon-gateway/gateway.toml:ro
+      - ./services/trogonai-gateway/gateway.toml:/etc/trogonai-gateway/gateway.toml:ro
       - type: volume
         source: dev_secrets
         target: /run/secrets/nats
         read_only: true
         volume:
           subpath: clients/trogon-gateway
+    networks:
+      default:
+        aliases: [trogon-gateway]
     depends_on:
       nats:
         condition: service_healthy
@@ -444,12 +447,12 @@ services:
       - path: .env
         required: false
     environment:
-      GATEWAY_ADDR: "trogon-gateway:${TROGON_GATEWAY_PORT:-8080}"
+      GATEWAY_ADDR: "trogonai-gateway:${TROGON_GATEWAY_PORT:-8080}"
     entrypoint:
       - /bin/sh
       - -c
       - |
-        echo "ngrok: WARNING: this exposes the local stack to the public internet; anyone with the tunnel URL can reach trogon-gateway." >&2
+        echo "ngrok: WARNING: this exposes the local stack to the public internet; anyone with the tunnel URL can reach trogonai-gateway." >&2
         cat > /tmp/ngrok.yml <<EOF
         version: 3
         tunnels:
@@ -459,7 +462,7 @@ services:
         EOF
         exec ngrok start --all --config /tmp/ngrok.yml
     depends_on:
-      trogon-gateway:
+      trogonai-gateway:
         condition: service_healthy
     restart: unless-stopped
     profiles:

@@ -18,7 +18,7 @@ use trogonai_harness_types::{
 use crate::assistant_wrap::{
     gutter_width, prefix_structural_rows, wrap_transcript_assistant_text_with_finality_interruptible,
 };
-use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError};
+use crate::build_checkpoint::{self, BuildCheckpoint, BuildCheckpointError, Uninterrupted};
 use crate::code_highlight::{self, DiffMarkers, Theme as CodeHighlightTheme};
 use crate::code_highlight_languages::{self, Painting};
 use crate::sgr_state::SgrState;
@@ -654,12 +654,10 @@ fn ansi_end(bytes: &[u8], start: usize) -> usize {
 }
 
 fn byte_unit(bytes: &[u8], start: usize) -> (usize, usize) {
-    let suffix = &bytes[start..];
-    let valid = std::str::from_utf8(suffix).map_or_else(|error| error.valid_up_to(), str::len);
-    if valid == 0 {
+    let text = bytes[start..].utf8_chunks().next().map_or("", |chunk| chunk.valid());
+    if text.is_empty() {
         return (1, 1);
     }
-    let text = std::str::from_utf8(&suffix[..valid]).expect("valid UTF-8 prefix");
     let unit = display_unit_at(text, 0);
     (unit.byte_len(), unit.cell_width())
 }
@@ -989,11 +987,10 @@ fn diff_prefix(line: &[u8]) -> Option<(usize, u16)> {
 pub(crate) fn strip_ansi(text: &str) -> String {
     let mut plain = String::new();
     let mut cursor = 0;
-    while cursor < text.len() {
-        if text.as_bytes()[cursor] == 0x1b {
+    while let Some(scalar) = text[cursor..].chars().next() {
+        if scalar == '\x1b' {
             cursor = ansi_sequence_end(text, cursor);
         } else {
-            let scalar = text[cursor..].chars().next().expect("character");
             plain.push(scalar);
             cursor += scalar.len_utf8();
         }
@@ -1690,31 +1687,29 @@ pub fn render_entry_to_block(entry: &TranscriptEntry, cols: u16, styles: Styles<
         PresentationMode::Legacy,
         None,
     )
-    .expect("no checkpoint can report pending input")
+    .uninterrupted()
 }
 
 #[derive(Default)]
 struct BlockSequenceState {
+    /// The last block emitted, or `None` before any.
     previous_kind: Option<TranscriptBlockKind>,
     previous_ends_with_newline: bool,
-    emitted_any: bool,
     final_tail_newlines: usize,
 }
 
 impl BlockSequenceState {
     fn separator_newlines(&self, next: TranscriptBlockKind) -> u16 {
-        if !self.emitted_any {
+        let Some(previous_kind) = self.previous_kind else {
             return 0;
-        }
-        block_separator_newline_count(self.previous_kind.expect("previous kind"), next)
-            .saturating_sub(u16::from(self.previous_ends_with_newline))
+        };
+        block_separator_newline_count(previous_kind, next).saturating_sub(u16::from(self.previous_ends_with_newline))
     }
 
     fn observe(&mut self, block: &RenderedBlock, ends_with_newline: bool) {
         self.previous_kind = Some(block.kind);
         self.previous_ends_with_newline = ends_with_newline;
         self.final_tail_newlines = block.stored_tail_newlines;
-        self.emitted_any = true;
     }
 }
 
@@ -1801,8 +1796,10 @@ where
         }
         let newlines = sequence.separator_newlines(block.kind);
         output.resize(output.len() + usize::from(newlines), b'\n');
-        if options.capture_provenance && sequence.emitted_any {
-            for _ in 0..block_gap_rows_between(sequence.previous_kind.expect("previous kind"), block.kind) {
+        if options.capture_provenance
+            && let Some(previous_kind) = sequence.previous_kind
+        {
+            for _ in 0..block_gap_rows_between(previous_kind, block.kind) {
                 provenance.push(LineProvenance::BlockSeparator);
             }
         }
@@ -1847,7 +1844,7 @@ where
         }
         sequence.observe(&block, false);
     }
-    if sequence.emitted_any {
+    if sequence.previous_kind.is_some() {
         output.resize(
             output.len() + usize::from(final_block_tail_newline_count(sequence.final_tail_newlines)),
             b'\n',
@@ -1881,7 +1878,7 @@ fn default_options() -> RenderOptions<'static> {
 #[must_use]
 pub fn render_entries_to_bytes(entries: &[TranscriptEntry], cols: u16, styles: Styles<'_>) -> Vec<u8> {
     render_entries_interruptible::<fn() -> bool>(entries, cols, styles, default_options(), None)
-        .expect("no checkpoint can report pending input")
+        .uninterrupted()
         .bytes
 }
 
@@ -1899,7 +1896,7 @@ pub fn render_entries_with_projection_to_bytes(
     options.entry_actions = actions;
     options.mode = mode;
     render_entries_interruptible::<fn() -> bool>(entries, cols, styles, options, None)
-        .expect("no checkpoint can report pending input")
+        .uninterrupted()
         .bytes
 }
 
@@ -1914,7 +1911,7 @@ pub fn rendered_entry_start_line(
     let mut options = default_options();
     options.target_entry_id = Some(entry_id);
     render_entries_interruptible::<fn() -> bool>(entries, cols, styles, options, None)
-        .expect("no checkpoint can report pending input")
+        .uninterrupted()
         .target_entry_start_line
 }
 
@@ -1967,8 +1964,7 @@ pub fn render_entries_to_flow_bytes_for_entry(
 ) -> TranscriptFlowBytes {
     let mut options = default_options();
     options.target_entry_id = target_entry_id;
-    let rendered = render_entries_interruptible::<fn() -> bool>(entries, cols, styles, options, None)
-        .expect("no checkpoint can report pending input");
+    let rendered = render_entries_interruptible::<fn() -> bool>(entries, cols, styles, options, None).uninterrupted();
     let (content, rows) = split_trailing_boundary_rows(&rendered.bytes);
     TranscriptFlowBytes {
         bytes: rendered.bytes[..content].to_vec(),
@@ -2129,7 +2125,7 @@ where
             sequence.final_tail_newlines = 0;
         }
     }
-    if sequence.emitted_any {
+    if sequence.previous_kind.is_some() {
         output.resize(
             output.len() + usize::from(final_block_tail_newline_count(sequence.final_tail_newlines)),
             b'\n',

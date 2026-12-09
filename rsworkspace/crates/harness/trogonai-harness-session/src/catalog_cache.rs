@@ -2,9 +2,9 @@
 
 use crate::constants::CATALOG_CACHE_MAGIC as MAGIC;
 pub use crate::constants::CATALOG_CACHE_MAX_RECORDS as MAX_RECORDS;
-use crate::constants::CATALOG_CACHE_WRITE_CANNOT_FAIL as WRITE_CANNOT_FAIL;
 pub use crate::constants::CATALOG_FILE;
 pub use crate::constants::MAX_BYTES;
+use crate::own_names::{fixed_leaf, session_dir_leaf, watermark_leaf};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -34,7 +34,7 @@ use crate::store_types::SessionSummary;
 /// for session discovery.
 pub async fn catalog_file_exists(sessions: &PrivateStore) -> bool {
     matches!(
-        sessions.handle().stat_child(&leaf(CATALOG_FILE)).await,
+        sessions.handle().stat_child(&fixed_leaf(CATALOG_FILE)).await,
         Ok(Some(stat)) if stat.kind == FileKind::File
     )
 }
@@ -317,7 +317,7 @@ impl<'a> CatalogWriter<'a> {
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&digest);
         out.extend_from_slice(payload.as_bytes());
-        self.sessions.replace(&leaf(CATALOG_FILE), &out).await?;
+        self.sessions.replace(&fixed_leaf(CATALOG_FILE), &out).await?;
         Ok(())
     }
 }
@@ -372,12 +372,12 @@ pub async fn fingerprint(sessions: &PrivateStore, id: &SessionId) -> Result<Opti
         Some(dir) => dir,
         None => return Ok(None),
     };
-    let session_stat = match stat_named_child(session_dir.as_ref(), "session.json").await? {
+    let session_stat = match stat_named_child(session_dir.as_ref(), &fixed_leaf("session.json")).await? {
         Some(stat) if stat.is_lone_file() => stat,
         _ => return Ok(None),
     };
     add_stat(&mut digest, session_stat);
-    if let Some(stat) = stat_named_child(session_dir.as_ref(), "events.jsonl").await? {
+    if let Some(stat) = stat_named_child(session_dir.as_ref(), &fixed_leaf("events.jsonl")).await? {
         if !stat.is_lone_file() {
             return Ok(None);
         }
@@ -387,7 +387,7 @@ pub async fn fingerprint(sessions: &PrivateStore, id: &SessionId) -> Result<Opti
         digest.update([0]);
     }
     for name in ["authority.json", "authority.pending.json", "display.json"] {
-        if let Some(stat) = stat_named_child(session_dir.as_ref(), name).await? {
+        if let Some(stat) = stat_named_child(session_dir.as_ref(), &fixed_leaf(name)).await? {
             if !stat.is_lone_file() {
                 return Ok(None);
             }
@@ -397,7 +397,7 @@ pub async fn fingerprint(sessions: &PrivateStore, id: &SessionId) -> Result<Opti
             digest.update([0]);
         }
     }
-    let child = stat_named_child(session_dir.as_ref(), "subagent").await?;
+    let child = stat_named_child(session_dir.as_ref(), &fixed_leaf("subagent")).await?;
     if let Some(stat) = child {
         if stat.kind != FileKind::Directory {
             return Ok(None);
@@ -406,7 +406,7 @@ pub async fn fingerprint(sessions: &PrivateStore, id: &SessionId) -> Result<Opti
         add_stat(&mut digest, stat);
         if let Some(subagent_dir) = open_named_child_dir(session_dir.as_ref(), "subagent").await? {
             for name in ["owner.json", "control.json"] {
-                if let Some(marker) = stat_named_child(subagent_dir.as_ref(), name).await? {
+                if let Some(marker) = stat_named_child(subagent_dir.as_ref(), &fixed_leaf(name)).await? {
                     if !marker.is_lone_file() {
                         return Ok(None);
                     }
@@ -473,15 +473,14 @@ pub async fn ranking_fingerprint_for_open_session(
         "session.legacy.json",
         "checkpoint.json",
     ] {
-        if !add_ranking_file(&mut hash, session_dir, name).await? {
+        if !add_ranking_file(&mut hash, session_dir, &fixed_leaf(name)).await? {
             return Ok(None);
         }
     }
-    let watermark = format!("commit.{generation}.json");
-    if !add_ranking_file(&mut hash, session_dir, &watermark).await? {
+    if !add_ranking_file(&mut hash, session_dir, &watermark_leaf(generation)).await? {
         return Ok(None);
     }
-    let child_stat = stat_named_child(session_dir, "subagent").await?;
+    let child_stat = stat_named_child(session_dir, &fixed_leaf("subagent")).await?;
     if let Some(child_stat) = child_stat {
         if child_stat.kind != FileKind::Directory {
             return Ok(None);
@@ -497,11 +496,11 @@ pub async fn ranking_fingerprint_for_open_session(
             return Ok(None);
         }
         for name in ["owner.json", "control.json"] {
-            if !add_ranking_file(&mut hash, child.as_ref(), name).await? {
+            if !add_ranking_file(&mut hash, child.as_ref(), &fixed_leaf(name)).await? {
                 return Ok(None);
             }
         }
-        let after_child = stat_named_child(session_dir, "subagent").await?;
+        let after_child = stat_named_child(session_dir, &fixed_leaf("subagent")).await?;
         if after_child != Some(child_stat) {
             return Ok(None);
         }
@@ -752,25 +751,23 @@ fn write_row(
     }
     let hex = fingerprint_hex(&fingerprint);
     payload.push('{');
-    write!(
+    let _ = write!(
         payload,
         "\"id\":\"{}\",\"fingerprint\":\"{}\",\"value\":",
         entry.id().as_str(),
         hex
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     match &entry.value {
         CacheWriteValue::Visible(summary) => write_visible_summary(payload, summary)?,
         CacheWriteValue::Excluded(_) => payload.push_str("\"excluded\""),
         CacheWriteValue::LegacyRanking(ranking) => {
             payload.push_str("{\"legacy_ranking\":{");
-            write!(
+            let _ = write!(
                 payload,
                 "\"workspace_root\":{},\"updated_at_ms\":{},\"generation\":",
                 json_string(ranking.workspace_root.as_str()),
                 ranking.updated_at_ms.as_millis()
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             write_generation_array(payload, ranking.generation);
             payload.push_str("}}");
         }
@@ -792,13 +789,12 @@ fn append_existing_row(payload: &mut String, written: &mut usize, row: &ParsedRo
     }
     let hex = fingerprint_hex(&row.fingerprint);
     payload.push('{');
-    write!(
+    let _ = write!(
         payload,
         "\"id\":\"{}\",\"fingerprint\":\"{}\",\"value\":",
         row.id.as_str(),
         hex
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     match &row.value {
         ParsedRowValue::Visible(summary) => {
             write_visible_fields(payload, &row.id, summary)?;
@@ -810,13 +806,12 @@ fn append_existing_row(payload: &mut String, written: &mut usize, row: &ParsedRo
             generation,
         } => {
             payload.push_str("{\"legacy_ranking\":{");
-            write!(
+            let _ = write!(
                 payload,
                 "\"workspace_root\":{},\"updated_at_ms\":{},\"generation\":",
                 json_string(workspace_root.as_str()),
                 updated_at_ms.as_millis()
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             write_generation_array(payload, *generation);
             payload.push_str("}}");
         }
@@ -867,7 +862,7 @@ fn write_visible_fields(
     )?;
     write_optional_string_field(payload, "title", summary.title.as_deref())?;
     write_optional_string_field(payload, "preview", summary.preview.as_deref())?;
-    write!(
+    let _ = write!(
         payload,
         "\"display_metadata_present\":{},\"created_at_ms\":{},\"updated_at_ms\":{},\"history_len\":{},\"language\":{},\"has_checkpoint\":{},\"has_managed_children\":{}}}",
         summary.display_metadata_present,
@@ -877,17 +872,18 @@ fn write_visible_fields(
         json_string(summary.language.as_str()),
         summary.has_checkpoint,
         summary.has_managed_children
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     Ok(())
 }
 
 fn write_optional_string_field(payload: &mut String, name: &str, value: Option<&str>) -> Result<(), CatalogCacheError> {
     match value {
         Some(text) => {
-            write!(payload, "\"{name}\":{},", json_string(text)).expect(WRITE_CANNOT_FAIL);
+            let _ = write!(payload, "\"{name}\":{},", json_string(text));
         }
-        None => write!(payload, "\"{name}\":null,").expect(WRITE_CANNOT_FAIL),
+        None => {
+            let _ = write!(payload, "\"{name}\":null,");
+        }
     }
     Ok(())
 }
@@ -898,13 +894,13 @@ fn write_generation_array(payload: &mut String, generation: EventIdentifier) {
         if index != 0 {
             payload.push(',');
         }
-        write!(payload, "{byte}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(payload, "{byte}");
     }
     payload.push(']');
 }
 
 fn json_string(text: &str) -> String {
-    serde_json::to_string(text).expect("a stored string is JSON-safe")
+    serde_json::Value::String(text.to_owned()).to_string()
 }
 
 fn fingerprint_hex(fingerprint: &Fingerprint) -> String {
@@ -925,7 +921,7 @@ fn parse_hex_fingerprint(text: &str) -> Option<Fingerprint> {
 async fn open_verified(
     sessions: &PrivateStore,
 ) -> Result<Option<Box<dyn trogonai_harness_host::PrivateFileHandle>>, CatalogCacheError> {
-    let file = match sessions.handle().open_child_file(&leaf(CATALOG_FILE)).await {
+    let file = match sessions.handle().open_child_file(&fixed_leaf(CATALOG_FILE)).await {
         Ok(Some(file)) => file,
         Ok(None) | Err(HostFailureError::NotFound) => return Ok(None),
         Err(failure) => return Err(failure.into()),
@@ -937,7 +933,7 @@ async fn open_verified(
 }
 
 async fn stat_child(sessions: &PrivateStore, id: &SessionId) -> Result<Option<Stat>, CatalogCacheError> {
-    match sessions.handle().stat_child(&leaf(id.as_str())).await {
+    match sessions.handle().stat_child(&session_dir_leaf(id)).await {
         Ok(stat) => Ok(stat),
         Err(HostFailureError::NotFound) => Ok(None),
         Err(failure) => Err(failure.into()),
@@ -948,7 +944,7 @@ async fn open_child_dir(
     sessions: &PrivateStore,
     id: &SessionId,
 ) -> Result<Option<Arc<dyn PrivateDirHandle>>, CatalogCacheError> {
-    match sessions.handle().open_child_dir(&leaf(id.as_str())).await {
+    match sessions.handle().open_child_dir(&session_dir_leaf(id)).await {
         Ok(dir) => Ok(dir),
         Err(HostFailureError::NotFound) => Ok(None),
         Err(failure) => Err(failure.into()),
@@ -957,17 +953,17 @@ async fn open_child_dir(
 
 async fn open_named_child_dir(
     dir: &dyn PrivateDirHandle,
-    name: &str,
+    name: &'static str,
 ) -> Result<Option<Arc<dyn PrivateDirHandle>>, CatalogCacheError> {
-    match dir.open_child_dir(&leaf(name)).await {
+    match dir.open_child_dir(&fixed_leaf(name)).await {
         Ok(child) => Ok(child),
         Err(HostFailureError::NotFound) => Ok(None),
         Err(failure) => Err(failure.into()),
     }
 }
 
-async fn stat_named_child(dir: &dyn PrivateDirHandle, name: &str) -> Result<Option<Stat>, CatalogCacheError> {
-    match dir.stat_child(&leaf(name)).await {
+async fn stat_named_child(dir: &dyn PrivateDirHandle, name: &LeafName) -> Result<Option<Stat>, CatalogCacheError> {
+    match dir.stat_child(name).await {
         Ok(stat) => Ok(stat),
         Err(HostFailureError::NotFound) => Ok(None),
         Err(failure) => Err(failure.into()),
@@ -977,9 +973,9 @@ async fn stat_named_child(dir: &dyn PrivateDirHandle, name: &str) -> Result<Opti
 async fn add_ranking_file(
     hash: &mut Sha256,
     dir: &dyn PrivateDirHandle,
-    name: &str,
+    name: &LeafName,
 ) -> Result<bool, CatalogCacheError> {
-    hash.update(name.as_bytes());
+    hash.update(name.as_str().as_bytes());
     hash.update([0]);
     if let Some(stat) = stat_named_child(dir, name).await? {
         if !stat.is_lone_file() {
@@ -1030,10 +1026,6 @@ fn same_stat(left: Stat, right: Stat) -> bool {
         && left.mode == right.mode
         && left.modified_ns == right.modified_ns
         && left.changed_ns == right.changed_ns
-}
-
-fn leaf(name: &str) -> LeafName {
-    LeafName::new(name).expect("a name trogonai chose itself is a leaf name")
 }
 
 #[cfg(test)]

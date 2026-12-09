@@ -29,6 +29,9 @@ impl ReleasedValue {
         service: &ServiceXkey,
         now: SystemTime,
     ) -> Result<Self, ReleaseError> {
+        if access.delivery_profile.is_some() {
+            return Err(InvalidReleaseResponseError::UnsupportedDeliveryProfile.into());
+        }
         if access.xkey_sealed_value.is_empty() {
             return Err(InvalidReleaseResponseError::EmptySealedValue.into());
         }

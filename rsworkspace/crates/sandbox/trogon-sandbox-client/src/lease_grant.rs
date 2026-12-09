@@ -1,3 +1,5 @@
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
@@ -12,42 +14,86 @@ use crate::constants::QUICK_VERB_TIMEOUT;
 use crate::{ClientError, SandboxClient};
 
 impl SandboxClient {
+    /// Asks the broker for a lease, waiting up to `timeout` in all. A broker
+    /// that answers the sandbox is still launching is asked again; see
+    /// [`Self::ask_until_launched`].
     pub async fn lease(&self, request: &LeaseRequest, timeout: Duration) -> Result<LeaseGranted, ClientError> {
         match self
-            .send::<_, LeaseResponse>(subjects::LEASE_REQUEST, request, timeout)
+            .ask_until_launched(subjects::LEASE_REQUEST, request, timeout)
             .await?
         {
-            LeaseResponse::Granted(granted) => {
-                if let Some(requirements) = request
-                    .required_capabilities
-                    .as_ref()
-                    .filter(|r| r.needs_cpu_time_limit.is_required())
-                    && !granted
-                        .capabilities
-                        .iter()
-                        .any(|f| f == SdkFeature::CpuTimeLimit.as_str())
-                {
-                    if granted.created.is_created() {
-                        let _ = self
-                            .call_bytes(
-                                &subjects::lease_cancel(&granted.lease_id),
-                                Vec::new(),
-                                QUICK_VERB_TIMEOUT,
-                            )
-                            .await;
-                        return Err(crate::TransportError::UnconfirmedCapabilityCleanup {
-                            lease_id: granted.lease_id,
-                        }
-                        .into());
-                    }
-                    return Err(ClientError::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
-                        requirements: Box::new(requirements.clone()),
-                    }));
-                }
-                Ok(granted)
+            (LeaseResponse::Granted(granted), retried) => {
+                let created = retried || granted.created.is_created();
+                self.checked_grant(request, granted, created).await
             }
-            LeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
+            (LeaseResponse::Denied(error), _) => Err(ClientError::Denied(error)),
         }
+    }
+
+    /// Sends `request` to `subject` and, while the broker answers the sandbox
+    /// is still launching, sends the same request again, idempotency key
+    /// included, after the hinted delay with jitter, until another answer
+    /// arrives or `timeout` runs out. Also says whether it asked again: a
+    /// grant reached that way reads as existing, though this call started it.
+    pub(crate) async fn ask_until_launched<R: serde::Serialize + Sync>(
+        &self,
+        subject: &str,
+        request: &R,
+        timeout: Duration,
+    ) -> Result<(LeaseResponse, bool), ClientError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut retried = false;
+        let mut wait = timeout;
+        loop {
+            let response = self.send::<_, LeaseResponse>(subject, request, wait).await?;
+            let LeaseResponse::Denied(LeaseError::LeaseLaunching { retry_after_ms, .. }) = &response else {
+                return Ok((response, retried));
+            };
+            let delay = jittered(*retry_after_ms);
+            if tokio::time::Instant::now() + delay >= deadline {
+                return Ok((response, retried));
+            }
+            retried = true;
+            tokio::time::sleep(delay).await;
+            wait = deadline.saturating_duration_since(tokio::time::Instant::now());
+        }
+    }
+
+    /// `granted`, unless the request required a CPU time limit the grant does
+    /// not confirm; a lease this call `created` without it is cancelled.
+    async fn checked_grant(
+        &self,
+        request: &LeaseRequest,
+        granted: LeaseGranted,
+        created: bool,
+    ) -> Result<LeaseGranted, ClientError> {
+        if let Some(requirements) = request
+            .required_capabilities
+            .as_ref()
+            .filter(|r| r.needs_cpu_time_limit.is_required())
+            && !granted
+                .capabilities
+                .iter()
+                .any(|f| f == SdkFeature::CpuTimeLimit.as_str())
+        {
+            if created {
+                let _ = self
+                    .call_bytes(
+                        &subjects::lease_cancel(&granted.lease_id),
+                        Vec::new(),
+                        QUICK_VERB_TIMEOUT,
+                    )
+                    .await;
+                return Err(crate::TransportError::UnconfirmedCapabilityCleanup {
+                    lease_id: granted.lease_id,
+                }
+                .into());
+            }
+            return Err(ClientError::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements.clone()),
+            }));
+        }
+        Ok(granted)
     }
 
     /// Creates (or restores, when the image is a snapshot) as a durable
@@ -134,4 +180,12 @@ impl SandboxClient {
             ExtendLeaseTimeoutResponse::Denied(error) => Err(ClientError::Denied(error)),
         }
     }
+}
+
+/// `retry_after_ms` spread over half to one and a half times its value, so
+/// callers told to come back together do not.
+fn jittered(retry_after_ms: u64) -> Duration {
+    let random = RandomState::new().build_hasher().finish();
+    let base = retry_after_ms.max(1);
+    Duration::from_millis(base / 2 + random % base)
 }

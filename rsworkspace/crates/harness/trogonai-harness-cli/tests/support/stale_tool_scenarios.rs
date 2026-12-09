@@ -1,5 +1,6 @@
 //! Scenarios shared by every entry point that must refuse to run an MCP tool
 //! under an advertisement the server has since changed.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
 
@@ -18,8 +19,14 @@ pub fn frames(wire: &Path) -> Vec<Value> {
 }
 
 pub fn fixture() -> PathBuf {
-    // Both crates that include this sit two levels below `crates/`.
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py")
+    // Both crates that include this sit beside trogonai-harness-cli. Bazel names
+    // the manifest directory relative to the runfiles root, and the agent starts
+    // the server from its own workspace, so the path is made absolute here.
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the crate sits in a crates directory");
+    std::path::absolute(crates.join("trogonai-harness-cli/tests/fixtures/mcp_wire_server.py"))
+        .expect("the current directory resolves")
 }
 
 pub fn prepared_profile(label: &str, provider: &Provider) -> Profile {

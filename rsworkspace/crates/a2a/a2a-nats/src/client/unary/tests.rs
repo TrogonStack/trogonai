@@ -52,7 +52,7 @@ async fn success_response_deserializes_result() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.agents.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_secs(5),
@@ -72,7 +72,7 @@ async fn task_not_found_error_code_maps_to_typed_error() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.agents.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_secs(5),
@@ -92,7 +92,7 @@ async fn agent_unavailable_code_maps_to_typed_error() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.agents.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_secs(5),
@@ -111,7 +111,7 @@ async fn transport_failure_returns_transport_error() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.agents.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_secs(5),
@@ -130,7 +130,7 @@ async fn hang_returns_timeout_error() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.agents.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_millis(10),
@@ -153,7 +153,7 @@ async fn malformed_response_returns_a_codec_error() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.agents.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_secs(5),
@@ -173,7 +173,7 @@ async fn unknown_error_code_maps_to_generic_jsonrpc_error() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.agents.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_secs(5),
@@ -194,7 +194,7 @@ async fn gateway_jwt_attaches_caller_jwt_header() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.gateway.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_secs(5),
@@ -212,7 +212,7 @@ async fn gateway_expired_jwt_returns_expired_error() {
     let result: Result<Response, _> = send_unary(
         &mock,
         "a2a.v1.gateway.bot.person.alice.tasks.get",
-        "tasks/get",
+        "GetTask",
         &Params { x: 1 },
         &req_id(),
         Duration::from_secs(5),

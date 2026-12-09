@@ -25,7 +25,7 @@ trogon-identity-types = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-rand_core = { version = "=0.6.4", features = ["getrandom"] }
+rand_core = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros"] }
 tower = { workspace = true, features = ["util"] }
 trogon-aauth-verify = { workspace = true }

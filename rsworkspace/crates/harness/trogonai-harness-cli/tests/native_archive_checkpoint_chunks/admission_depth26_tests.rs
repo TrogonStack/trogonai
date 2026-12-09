@@ -1,4 +1,5 @@
 //! Checkpoint admission depth journeys for native checkpoint publication.
+#![allow(clippy::panic, clippy::unwrap_used)]
 use super::*;
 use std::time::Duration;
 use trogonai_harness_host::memory::{FixedClock, FixedEntropy, FixedTimer};

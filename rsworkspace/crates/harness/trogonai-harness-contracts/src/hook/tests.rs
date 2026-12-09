@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn every_hook_says_what_it_is_for_and_where_it_runs() {
-    assert_eq!(HookKind::ALL.len(), 7);
+    assert_eq!(HookKind::ALL.len(), 8);
     assert_eq!(
         HookKind::ALL.map(HookKind::lifecycle_event),
         [
@@ -13,6 +13,7 @@ fn every_hook_says_what_it_is_for_and_where_it_runs() {
             "TurnStart",
             "SessionStart",
             "SessionEnd",
+            "PrepareRequest",
         ],
     );
     for kind in HookKind::ALL {
@@ -22,9 +23,12 @@ fn every_hook_says_what_it_is_for_and_where_it_runs() {
 }
 
 #[test]
-fn only_the_two_hooks_with_an_answer_can_change_it() {
+fn only_the_hooks_with_an_answer_can_change_it() {
     let mutating: Vec<HookKind> = HookKind::ALL.into_iter().filter(|kind| kind.can_mutate()).collect();
-    assert_eq!(mutating, vec![HookKind::PreToolUse, HookKind::Stop]);
+    assert_eq!(
+        mutating,
+        vec![HookKind::PreToolUse, HookKind::Stop, HookKind::PrepareRequest]
+    );
 }
 
 #[test]

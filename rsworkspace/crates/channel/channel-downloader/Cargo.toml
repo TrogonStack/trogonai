@@ -1,0 +1,29 @@
+[package]
+name = "channel-downloader"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "The platform-neutral half of a channel media downloader (ADR#0044): read a platform's raw stream, fetch each attachment in a linked chat, store it and record its outcome."
+
+[lints]
+workspace = true
+
+[dependencies]
+acp-nats = { workspace = true }
+channel-acp-port = { workspace = true }
+trogon-channel = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-std = { workspace = true, features = ["signal"] }
+
+anyhow = { workspace = true }
+async-nats = { workspace = true, features = ["jetstream", "kv", "object-store"] }
+futures = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+serde_json = { workspace = true }
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["test-support"] }

@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use trogonai_harness_permissions::classification::{
-    Action, CommandAction, FileMutationAction, Preimage, ProvenBindings, ReviewRequest, ReviewTurnContext,
-    ShellInputAction, ShellInputReceiver, ToolAction, ToolSchema,
+    Action, CommandAction, ProvenBindings, ReviewRequest, ReviewTurnContext, ShellInputAction, ShellInputReceiver,
+    ToolAction, ToolSchema,
 };
 use trogonai_harness_permissions::prior_tool_results::PriorToolResults;
 use trogonai_harness_permissions::target::CallTargets;
@@ -11,7 +11,6 @@ use trogonai_harness_types::ToolCall;
 
 use crate::call_target::{CallJudgement, CallTargetError};
 use crate::command_admission::CommandContext;
-use crate::mutation::PreparedFileMutation;
 use crate::run_command::run_command_context;
 
 mod constants;
@@ -20,10 +19,6 @@ pub use constants::{COMMAND_ESCALATION, DYNAMIC_ESCALATION, TOOL_ESCALATION};
 /// Why a review request could not be built.
 #[derive(Debug, thiserror::Error)]
 pub enum ReviewSubjectError {
-    /// The call is a file mutation and nothing was prepared, so there is no
-    /// change to show a reviewer.
-    #[error("a file mutation is reviewed as its prepared change")]
-    FileMutationNotPrepared,
     /// The call names a command that could not be settled.
     #[error(transparent)]
     Subject(#[from] CallTargetError),
@@ -90,16 +85,10 @@ pub enum ReviewSubject {
         /// unavailable.
         receiver: Option<ShellInputReviewReceiver>,
     },
-    /// A change to a file, which the caller holds prepared.
-    FileMutation,
 }
 
 impl ReviewSubject {
     /// What this call is, for review purposes.
-    ///
-    /// A prepared change outranks everything else: a tool that writes a file is
-    /// reviewed as the change it would make, never as the arguments that
-    /// describe it, even when the same tool could also run a command.
     ///
     /// # Errors
     ///
@@ -109,9 +98,8 @@ impl ReviewSubject {
         judgement: &CallJudgement<'_>,
         call: &ToolCall,
         arguments: &serde_json::Value,
-        file_authorized: bool,
     ) -> Result<Self, ReviewSubjectError> {
-        Self::of_with_shell_input_observer(judgement, call, arguments, file_authorized, None).await
+        Self::of_with_shell_input_observer(judgement, call, arguments, None).await
     }
 
     /// What this call is when a terminal receiver can be inspected.
@@ -123,12 +111,8 @@ impl ReviewSubject {
         judgement: &CallJudgement<'_>,
         call: &ToolCall,
         arguments: &serde_json::Value,
-        file_authorized: bool,
         shell_input_observer: Option<&dyn ShellInputReviewObserver>,
     ) -> Result<Self, ReviewSubjectError> {
-        if file_authorized {
-            return Ok(Self::FileMutation);
-        }
         let dynamic = judgement.registry.get(&call.name).is_none();
         if dynamic {
             return Ok(Self::Tool {
@@ -177,29 +161,21 @@ impl ReviewSubject {
         match self {
             Self::Command(_) => COMMAND_ESCALATION,
             Self::Tool { dynamic: true, .. } => DYNAMIC_ESCALATION,
-            Self::Tool { dynamic: false, .. } | Self::ShellInput { .. } | Self::FileMutation => TOOL_ESCALATION,
+            Self::Tool { dynamic: false, .. } | Self::ShellInput { .. } => TOOL_ESCALATION,
         }
     }
 
     /// The one thing the review is about.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ReviewSubjectError::FileMutationNotPrepared`] when the call
-    /// writes a file and no prepared change was handed in.
-    pub fn action<'a>(
-        &'a self,
-        call: &'a ToolCall,
-        prepared: Option<&'a PreparedFileMutation<'a>>,
-    ) -> Result<Action<'a>, ReviewSubjectError> {
+    #[must_use]
+    pub fn action<'a>(&'a self, call: &'a ToolCall) -> Action<'a> {
         match self {
-            Self::Command(context) => Ok(Action::Command(CommandAction {
+            Self::Command(context) => Action::Command(CommandAction {
                 command: &context.command,
                 resolved_cwd: &context.resolved_cwd,
                 background: context.background,
                 target_os: context.target_os,
-            })),
-            Self::Tool { schema, dynamic } => Ok(Action::Tool(ToolAction {
+            }),
+            Self::Tool { schema, dynamic } => Action::Tool(ToolAction {
                 tool_name: &call.name,
                 arguments_json: &call.arguments_json,
                 schema: schema.as_deref().map_or(
@@ -210,8 +186,8 @@ impl ReviewSubject {
                     },
                     ToolSchema::Known,
                 ),
-            })),
-            Self::ShellInput { receiver } => Ok(Action::ShellInput(ShellInputAction {
+            }),
+            Self::ShellInput { receiver } => Action::ShellInput(ShellInputAction {
                 arguments_json: &call.arguments_json,
                 receiver: receiver.as_ref().map(|receiver| ShellInputReceiver {
                     session_id: &receiver.session_id,
@@ -219,57 +195,38 @@ impl ReviewSubject {
                     cwd: &receiver.cwd,
                     screen: &receiver.screen,
                 }),
-            })),
-            Self::FileMutation => {
-                let prepared = prepared.ok_or(ReviewSubjectError::FileMutationNotPrepared)?;
-                Ok(Action::FileMutation(FileMutationAction {
-                    tool_name: &call.name,
-                    display_path: prepared.display_path(),
-                    preimage: match prepared.preimage() {
-                        trogonai_harness_contracts::Preimage::Absent => Preimage::Absent,
-                        trogonai_harness_contracts::Preimage::Present { .. } => Preimage::Present,
-                    },
-                    review: prepared.review(),
-                }))
-            }
+            }),
         }
     }
 
     /// The complete question, ready to put to a reviewer.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ReviewSubjectError::FileMutationNotPrepared`] for the same
-    /// reason [`ReviewSubject::action`] does.
+    #[must_use]
     pub fn request<'a>(
         &'a self,
         call: &'a ToolCall,
-        prepared: Option<&'a PreparedFileMutation<'a>>,
         review_turn: ReviewTurnContext<'a>,
         targets: &'a CallTargets,
         proven_bindings: ProvenBindings,
-    ) -> Result<ReviewRequest<'a>, ReviewSubjectError> {
-        Ok(ReviewRequest {
+    ) -> ReviewRequest<'a> {
+        ReviewRequest {
             review_turn,
             proven_bindings,
             targets,
-            action: self.action(call, prepared)?,
+            action: self.action(call),
             prior_tool_results: PriorToolResults::default(),
-        })
+        }
     }
 
     /// Builds the complete question, including bindings admission could prove.
     pub async fn request_with_proven_bindings<'a>(
         &'a self,
         call: &'a ToolCall,
-        prepared: Option<&'a PreparedFileMutation<'a>>,
         review_turn: ReviewTurnContext<'a>,
         targets: &'a CallTargets,
         files: &dyn trogonai_harness_host::FileSystem,
-    ) -> Result<ReviewRequest<'a>, ReviewSubjectError> {
-        let action = self.action(call, prepared)?;
-        let proven_bindings = crate::proven_bindings::proven_bindings_for_action(&action, files).await;
-        self.request(call, prepared, review_turn, targets, proven_bindings)
+    ) -> ReviewRequest<'a> {
+        let proven_bindings = crate::proven_bindings::proven_bindings_for_action(&self.action(call), files).await;
+        self.request(call, review_turn, targets, proven_bindings)
     }
 }
 

@@ -1,11 +1,11 @@
 use trogon_sandbox_wasm_machine::MachineError;
 
-use super::capture_id::InvalidCaptureId;
+use super::capture_id::InvalidCaptureIdError;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CaptureError {
     #[error(transparent)]
-    InvalidId(#[from] InvalidCaptureId),
+    InvalidId(#[from] InvalidCaptureIdError),
     #[error("capture requires a completed guest filesystem flush")]
     GuestNotSynced,
     #[error("cold disk capture is not configured")]

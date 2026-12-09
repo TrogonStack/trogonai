@@ -2,6 +2,7 @@
 name = "board-domain"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 
 [lints]
@@ -9,11 +10,14 @@ workspace = true
 
 [dependencies]
 base64 = { workspace = true }
+buffa = { workspace = true }
+buffa-types = { workspace = true }
 chrono = { workspace = true, features = ["std"] }
 emojis = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-scheduler-domain = { workspace = true }
+trogonai-proto = { workspace = true, features = ["board", "board-issues", "tenants"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -23,5 +27,6 @@ subtle = { workspace = true }
 url = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+trogon-decider = { workspace = true, features = ["test-support"] }
 trogon-decider-nats = { workspace = true }
 trogon-scheduler = { workspace = true }

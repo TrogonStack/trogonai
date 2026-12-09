@@ -1,4 +1,5 @@
 mod boot_diagnostic;
+mod command_output;
 mod control_bridge;
 mod managed_snapshot;
 
@@ -62,6 +63,8 @@ struct Args {
 
 #[derive(Debug, thiserror::Error)]
 enum HostError {
+    #[error("command output encoding failed: {0}")]
+    Output(#[from] serde_json::Error),
     #[error("host I/O failed: {0}")]
     Io(#[from] io::Error),
     #[error("machine failed: {0}")]
@@ -132,13 +135,7 @@ fn run(args: &Args) -> Result<(), HostError> {
     if args.doctor {
         let mut machine = load_machine(args)?;
         let snapshots = machine.supports_disk_checkpoints() && machine.disk_checkpoint().is_ok();
-        println!(
-            "{}",
-            serde_json::json!({
-                "backend":"wasmtime","available":true,"guest_arch":"arm64",
-                "cold_disk_snapshot":snapshots,"live_mount":false,"metal":false,"memory_restore":false
-            })
-        );
+        command_output::doctor(snapshots)?;
         return Ok(());
     }
     let (_lock, commands) = supervise(args.state_dir.as_deref().ok_or(HostError::Configuration)?)?;
@@ -154,10 +151,7 @@ fn run(args: &Args) -> Result<(), HostError> {
     let mut diagnostic = boot_diagnostic::BootDiagnostic::new(args.boot_diagnostics.as_deref() == Some("1"));
     bridge.enable_diagnostics(diagnostic.enabled());
     let diagnostic_epoch = std::time::Instant::now();
-    println!(
-        "{}",
-        serde_json::json!({"state": "running", "control_port": bridge.port()?})
-    );
+    command_output::running(bridge.port()?)?;
     let steps = NonZeroU32::new(150_000).ok_or(HostError::Configuration)?;
     loop {
         if let Ok(command) = commands.try_recv() {
@@ -193,12 +187,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             if args.doctor {
-                println!(
-                    "{}",
-                    serde_json::json!({"backend":"wasmtime","available":false,"reason":e.to_string()})
-                );
+                if let Err(output_error) = command_output::unavailable(&e) {
+                    command_output::failure(&output_error);
+                }
             } else {
-                eprintln!("{e}");
+                command_output::failure(&e);
             }
             ExitCode::FAILURE
         }

@@ -8,6 +8,8 @@ secrets service's release path is the one consumer bound to an identity so far:
 it logs in with an AppRole and reads through per-request child tokens, as
 described under [Secrets Service Release Reads](#secrets-service-release-reads).
 The other roles still wait on the auth-method decision for their identity half.
+The OAuth token-set role is written for the same secrets-service identity, but
+its auth-role binding is also still a deployment dependency.
 
 ## Path Convention
 
@@ -27,7 +29,7 @@ Two consequences drive the rules below:
 
 1. **The credential position is one segment.** The credential id is a
    canonical UUID, which never contains a `/`. The policies glob that position
-   with a trailing `*`, which matches the one segment.
+   with a trailing `*`, which is sufficient because only one segment is used.
 2. **The owner position is also exactly one segment**, so `+` is correct
    there and owner subtrees cannot be crossed. That holds because
    `CredentialOwnerId` admits only alphanumerics, `-`, `_`, `.`, and `:`, and
@@ -40,6 +42,24 @@ by the router rather than resolving upward.
 
 The mount is configurable (`OpenBaoMount`, default `secret`). These files
 hardcode `secret/`; change the prefix if the deployment mounts elsewhere.
+
+## Token-Set Paths
+
+[ADR#0095](../../../docs/adr/0095-connection-credential-custody-and-refresh.md)
+Decision 6 puts OAuth token sets on a sibling subtree of credentials:
+
+```text
+trogonai/{owner_id}/token-sets/{secret_ref}
+trogonai/{owner_id}/token-sets/staged/{attempt_id}
+```
+
+The trailing `*` spans path separators, so the live glob also covers the staged
+path two levels below. `+` keeps the owner to one segment.
+The live key is provisioned with `max_versions = 2` and `cas_required = true`,
+then first written with `options.cas = 0`. The staged key is provisioned with
+`max_versions = 1` and first written with `options.cas = 0`. `token_set_runtime`
+is the only runtime role with token-set values; `control_plane_write` and
+`gateway_read` have no token-set grant at all.
 
 ## Endpoints Per Store Trait
 
@@ -54,9 +74,30 @@ the secrets service does not reshuffle these policies.
 | `SecretStoreMetadata`  | `GET metadata`                                        | all reading roles          |
 | `SecretStoreRevoke`    | `GET metadata`, `POST delete`                         | `lifecycle_worker_cleanup` |
 | `SecretStoreDestroy`   | `POST destroy`                                        | `lifecycle_worker_cleanup` |
+| token-set CAS writes   | `GET/POST metadata`, `POST data` with `options.cas`, `POST destroy` | `token_set_runtime` |
 
 `get` and `rotate` both read metadata before touching data, so a read grant on
 `metadata/` is load-bearing for those roles rather than a convenience.
+
+## Token-Set Roles
+
+Every row applies to both live and staged token-set paths.
+
+| Role                       | Token-set access                                                  |
+| -------------------------- | ----------------------------------------------------------------- |
+| `token_set_runtime`        | data create, read, update; metadata create, read, update; destroy; undelete denied |
+| `control_plane_write`      | none                                                              |
+| `gateway_read`             | none                                                              |
+| `lifecycle_worker_cleanup` | metadata read and list, delete, destroy; data read and undelete denied |
+| `audit_read`               | metadata read and list; data and subkeys denied                   |
+| `break_glass_admin`        | full control, including undelete                                  |
+
+The runtime role may write the metadata that enforces CAS, but a policy cannot
+provision that metadata. A live key is CAS-only only after its metadata carries
+`cas_required = true`; without that, the grant permits an unconditional write.
+The runtime must also set `max_versions = 2` so the current version and its
+predecessor survive a refresh. A staged key sets `max_versions = 1` and relies
+on `options.cas = 0` being create-only.
 
 ## Acceptance Criteria Status
 
@@ -70,9 +111,15 @@ Each claim below is asserted by `verify.sh`, not argued from the file contents.
   wildcards cannot escape `trogonai/+/credentials/`, and undelete is denied so
   reversing a revocation stays a break-glass action.
 - **Audit roles cannot read raw secret values.** Covered, and denied explicitly
-  rather than merely ungranted.
+  rather than merely ungranted, for credentials and token sets.
 - **OpenBao paths are deterministic and reconcilable.** Covered by the
   convention above plus list capability for the orphan-scan direction.
+- **Token-set writes are compare-and-set and bounded.** Covered: `verify.sh`
+  asserts `cas_required`, two retained live versions, stale-CAS refusal, and
+  unconditional-write refusal.
+- **Token-set values are isolated from ordinary control-plane and gateway
+  roles.** Covered for live and staged paths. Cleanup and audit reach metadata
+  without data read, and the runtime role cannot reach the credential subtree.
 - **Gateway can read only active refs it is authorized to resolve.** *Partly.*
   A path policy scopes *which* credentials a role can reach; it cannot express
   *active*, because activeness lives in the aggregate, not the path. Fail-closed
@@ -128,6 +175,24 @@ The `OpenBaoReleaseReader` container tests in `trogon-secret-store` load both
 reads nothing, that a child reads only under `trogonai/+/credentials/` and only
 twice, and that the audit entry for a read carries the correlation id.
 
+## Deployment Dependencies
+
+These files are policies, not a deployment. The deployed Linear acceptance path
+still needs:
+
+- An auth role bound to the secrets-service identity with `token_set_runtime`,
+  separate from the login/release-read roles and from any ProviderApp
+  registration role. Policy upload and auth-role registration are operator
+  actions; `verify.sh` uses the dev root token for them and registers no auth
+  role.
+- Runtime metadata provisioning for every live key (`cas_required = true`,
+  `max_versions = 2`) before its first `options.cas = 0` write, and for every
+  staged key (`max_versions = 1`). The policy permits that metadata write but
+  does not perform it.
+- A separately reviewed path and role for ProviderApp registration material
+  (`client_secret` and `registration_access_token`). `token_set_runtime` does
+  not cover that material, and no such path is asserted here.
+
 ## Applying
 
 ```sh
@@ -146,11 +211,14 @@ substitution above is what reconciles the two.
 ./verify.sh
 ```
 
-Starts a throwaway dev OpenBao on port 18201, applies every policy here, mints
-one token per role, and asserts the allow/deny outcomes against the real
-percent-encoded paths, including escape checks (other subtree, `sys/`, and
-outside `credentials/` for both the control plane and the cleanup worker).
-Needs Docker. Run it after editing any `.hcl` in this
-directory: the first draft of these policies parsed and uploaded cleanly while
-denying every single legitimate request, and only an end-to-end request caught
-it.
+Starts a uniquely named throwaway dev OpenBao on an ephemeral loopback port,
+applies every policy here, mints one token per role, and asserts the allow/deny
+outcomes against the real percent-encoded paths, including escape checks
+(other subtree, `sys/`, and outside `credentials/` for both the control plane
+and the cleanup worker). It provisions the live and staged CAS metadata, checks
+stale and unconditional writes, confirms the two-version retention, and covers
+live/staged read and cleanup isolation plus the policy-upload and auth-role
+boundaries. The container is removed on exit and token values are never printed.
+Needs Docker and `jq`. Run it after editing any `.hcl` in this directory: the
+first draft of these policies parsed and uploaded cleanly while denying every
+single legitimate request, and only an end-to-end request caught it.

@@ -79,6 +79,15 @@ describe('client-wide request deadline', () => {
     await expect(client.fork(LEASE, 60, 'fork-key')).resolves.toBeDefined();
   });
 
+  it('adds the ordinary delete wait without extending workspace deletion', async () => {
+    onRequest(ctx, (frame, socket) => {
+      setTimeout(() => respond(socket, frame, { outcome: 'deleted', lease_id: LEASE }), 150);
+    });
+    client = await connectWithDeadline(ctx, 50);
+    await expect(client.deleteLease(LEASE, { creationKey: 'workspace' })).rejects.toBeInstanceOf(TimeoutError);
+    await expect(client.deleteLease(LEASE)).resolves.toMatchObject({ outcome: 'deleted' });
+  });
+
   it('gives a terminal open time for a cold provider on top of the default', async () => {
     onRequest(ctx, (frame, socket) => {
       setTimeout(() => respond(socket, frame, { outcome: 'opened', terminal_id: 'term-1' }), 150);

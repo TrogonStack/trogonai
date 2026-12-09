@@ -6,6 +6,7 @@ pub mod counting;
 pub mod memory;
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ pub struct UnsafeLeafNameError(pub String);
 /// A type carries the check to every one of them at once, including the ones that are written
 /// later.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct LeafName(String);
+pub struct LeafName(Cow<'static, str>);
 
 impl LeafName {
     /// The name, if it names an entry rather than a path or a place in the tree.
@@ -38,10 +39,22 @@ impl LeafName {
     /// from a file written on another one.
     pub fn new(name: impl Into<String>) -> Result<Self, UnsafeLeafNameError> {
         let name = name.into();
-        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        if !is_leaf(name.as_bytes()) {
             return Err(UnsafeLeafNameError(name));
         }
-        Ok(Self(name))
+        Ok(Self(Cow::Owned(name)))
+    }
+
+    /// A name fixed in the source, checked when the program is compiled.
+    ///
+    /// # Panics
+    ///
+    /// When `name` would be refused by [`Self::new`]; in a `const` this stops
+    /// the build instead.
+    #[must_use]
+    pub const fn from_static(name: &'static str) -> Self {
+        assert!(is_leaf(name.as_bytes()), "a fixed leaf name must name a single entry");
+        Self(Cow::Borrowed(name))
     }
 
     /// The name as text.
@@ -49,6 +62,22 @@ impl LeafName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Whether `name` is nonempty, is not `.` or `..`, and holds no separator in
+/// either slash direction.
+const fn is_leaf(name: &[u8]) -> bool {
+    if matches!(name, b"" | b"." | b"..") {
+        return false;
+    }
+    let mut index = 0;
+    while index < name.len() {
+        if name[index] == b'/' || name[index] == b'\\' {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 impl std::fmt::Display for LeafName {
@@ -655,7 +684,7 @@ impl std::fmt::Debug for PrivateFileLock {
 #[derive(Clone)]
 pub struct PrivateStore {
     dir: Arc<dyn PrivateDirHandle>,
-    profile: Option<trogonai_harness_types::Profile>,
+    profile: Option<(trogonai_harness_types::Profile, LeafName)>,
 }
 
 impl PrivateStore {
@@ -683,27 +712,22 @@ impl PrivateStore {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(DurableError::PathUnsafe)?;
-        LeafName::new(name).map_err(|_| DurableError::PathUnsafe)?;
-        self.profile = Some(profile.clone());
+        let leaf = LeafName::new(name).map_err(|_| DurableError::PathUnsafe)?;
+        self.profile = Some((profile.clone(), leaf));
         Ok(self)
     }
 
     /// The selected root, when this handle was explicitly composed as its parent.
     #[must_use]
     pub fn profile(&self) -> Option<&trogonai_harness_types::Profile> {
-        self.profile.as_ref()
+        self.profile.as_ref().map(|(profile, _)| profile)
     }
 
     /// The profile leaf beneath this parent, with the historical default retained.
     #[must_use]
     pub fn profile_directory(&self) -> LeafName {
-        let name = self
-            .profile
-            .as_ref()
-            .and_then(|profile| profile.root().file_name())
-            .and_then(|name| name.to_str())
-            .unwrap_or(trogonai_harness_types::Profile::DIR_NAME);
-        LeafName::new(name).expect("a composed profile has a validated directory leaf")
+        const DEFAULT: LeafName = LeafName::from_static(trogonai_harness_types::Profile::DIR_NAME);
+        self.profile.as_ref().map_or(DEFAULT, |(_, leaf)| leaf.clone())
     }
 
     /// The directory itself, for callers that need to reach past these rules.

@@ -7,7 +7,7 @@ use board_domain::{
 use board_runtime::{Store, lookup::Lookups};
 use connectrpc::{ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 
-use super::{Gateway, api, invalid, message_with_reactions, service_error, task_out};
+use super::{Gateway, api, invalid, message_with_reactions, service_error, task_out, thread_reactions};
 
 impl Gateway {
     pub(super) async fn handle_list_tasks(
@@ -89,7 +89,7 @@ impl Gateway {
             };
             let (Some(root), Some(task), Some(origin), Some(channel)) = (
                 history.state.root(),
-                history.state.task.as_ref(),
+                history.state.task(),
                 history.task_origin.as_ref(),
                 history.state.channel.as_deref(),
             ) else {
@@ -132,7 +132,7 @@ impl Gateway {
                     channel: channel.to_owned(),
                     root: buffa::MessageField::some(message_with_reactions(
                         root,
-                        history.state.conversation.reactions.get(&root.id),
+                        Some(&thread_reactions(history.state.conversation(), &root.id)),
                         &actor,
                     )?),
                     task: buffa::MessageField::some(projected_task),

@@ -107,6 +107,35 @@ body {
   }
 }
 
+.stack-page {
+  --stack-paper: #f5f0e3;
+  --stack-ink: #1c2c22;
+  --stack-muted: #46594c;
+  --stack-rule: #b4b6a3;
+  --stack-accent: #28563d;
+  --vp-c-bg: var(--stack-paper);
+  --vp-c-bg-alt: var(--stack-paper);
+  --vp-c-brand-1: var(--stack-accent);
+  --vp-c-brand-2: var(--stack-accent);
+  --vp-c-divider: var(--stack-rule);
+  --vp-c-text-1: var(--stack-ink);
+  --vp-c-text-2: var(--stack-muted);
+  --vp-code-bg: color-mix(in srgb, var(--stack-accent) 9%, var(--stack-paper));
+  --vp-code-color: var(--stack-accent);
+  --vp-local-nav-bg-color: var(--stack-paper);
+  --vp-nav-bg-color: var(--stack-paper);
+  background: var(--stack-paper);
+  color: var(--stack-ink);
+}
+
+.dark .stack-page {
+  --stack-paper: #14241c;
+  --stack-ink: #f4eedf;
+  --stack-muted: #b7c6b9;
+  --stack-rule: #516359;
+  --stack-accent: #bfd692;
+}
+
 @media (min-width: 960px) {
   .wide-page .VPDoc .container,
   .wide-page .VPDoc .content {
@@ -115,5 +144,9 @@ body {
 
   .wide-page .VPDoc .content-container {
     max-width: 1040px;
+  }
+
+  .stack-page .VPDoc:not(.has-sidebar) .container > .content {
+    max-width: 1104px;
   }
 }

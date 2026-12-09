@@ -3,6 +3,7 @@
 use crate::build_checkpoint::{BuildCheckpoint, BuildCheckpointError, tick};
 use crate::transcript_blocks::{CommandOutputStream, TranscriptBlockKind};
 use crate::transcript_measure::visual_rows_for_line;
+use crate::widen::usize_from_u32;
 
 /// A byte range identifying one hard line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,10 +18,9 @@ impl LineRef {
     /// Resolves this range against its source buffer.
     #[must_use]
     pub fn resolve(self, buffer: &[u8]) -> &[u8] {
-        let start = self.start as usize;
-        let end = start
-            .checked_add(self.len as usize)
-            .expect("line reference end must fit usize");
+        let start = usize_from_u32(self.start);
+        // An end past usize cannot be inside the buffer, so the assertion still refuses it.
+        let end = start.saturating_add(usize_from_u32(self.len));
         assert!(end <= buffer.len());
         &buffer[start..end]
     }
@@ -369,10 +369,7 @@ pub fn hard_line_ref_at(lines: &HardLineStarts, total_len: usize, index: usize) 
     } else {
         total_len
     };
-    LineRef {
-        start: u32::try_from(start).expect("hard-line start must fit u32"),
-        len: u32::try_from(end - start).expect("hard-line length must fit u32"),
-    }
+    line_ref(start, end)
 }
 
 /// Returns the hard-line index containing a byte offset under the viewport policy.
@@ -394,9 +391,17 @@ pub fn transcript_line_at(starts: &[usize], total_len: usize, index: usize) -> L
     } else {
         total_len
     };
+    line_ref(start, end)
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "line references keep u32 offsets so line indexes stay compact, and the renderer does not index a transcript past 4 GiB"
+)]
+fn line_ref(start: usize, end: usize) -> LineRef {
     LineRef {
-        start: u32::try_from(start).expect("transcript-line start must fit u32"),
-        len: u32::try_from(end - start).expect("transcript-line length must fit u32"),
+        start: u32::try_from(start).expect("a line start within 4 GiB"),
+        len: u32::try_from(end - start).expect("a line length within 4 GiB"),
     }
 }
 
@@ -435,9 +440,9 @@ pub fn hard_line_at(bytes: &[u8], index: usize) -> &[u8] {
 /// Sums visual rows over a half-open line range, clamped to `u16::MAX`.
 #[must_use]
 pub fn sum_visual_rows(line_visual_rows: &[u16], start_line: usize, end_line: usize) -> u16 {
-    let total = line_visual_rows[start_line..end_line].iter().fold(0_u32, |sum, rows| {
-        sum.checked_add(u32::from(*rows)).expect("visual row sum must fit u32")
-    });
+    let total = line_visual_rows[start_line..end_line]
+        .iter()
+        .fold(0_u32, |sum, rows| sum.saturating_add(u32::from(*rows)));
     total.min(u32::from(u16::MAX)) as u16
 }
 
@@ -645,9 +650,8 @@ fn unused_rows_budget_for_split(
         let Some(source_line) = mapping.source_line_for_selected(selected_index) else {
             return 0;
         };
-        used = used
-            .checked_add(u32::from(line_visual_rows[source_line]))
-            .expect("visual row sum must fit u32");
+        // Below `visible_rows` before this line, so adding one more u16 stays far inside u32.
+        used += u32::from(line_visual_rows[source_line]);
         if used >= u32::from(visible_rows) {
             return 0;
         }

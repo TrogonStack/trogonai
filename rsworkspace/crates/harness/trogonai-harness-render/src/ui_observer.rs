@@ -265,25 +265,23 @@ impl UiObserver {
             input.plan.footer_band.bottom,
             activity_json(input.activity)?,
         );
-        write!(
+        let _ = write!(
             output,
             ",\"stream_active\":{},\"completed_assistant_presentation_tail\":{},\"visible_rows\":[",
             input.stream_active, input.completed_assistant_presentation_tail
-        )
-        .expect("writing to a string cannot fail");
+        );
         for observed in observed_rows(input)? {
             if observed.row > 1 {
                 output.push(',');
             }
-            write!(
+            let _ = write!(
                 output,
                 "{{\"row\":{},\"owner\":\"{}\",\"text\":{},\"provenance\":{}}}",
                 observed.row,
                 observed.owner.name(),
                 serde_json::to_string(&observed.text)?,
                 provenance_json(observed.provenance)?
-            )
-            .expect("writing to a string cannot fail");
+            );
         }
         output.push_str("]}\n");
         self.write_frame_bytes(files, output.as_bytes()).await
@@ -390,12 +388,12 @@ impl UiObserver {
             input.completed_assistant_presentation_tail,
         );
         for observed in observed_rows(input)? {
-            write!(summary, "{: >3} {}", observed.row, observed.owner.name()).expect("writing to a string cannot fail");
+            let _ = write!(summary, "{: >3} {}", observed.row, observed.owner.name());
             if let Some(source) = observed.provenance {
-                write!(summary, " {}", provenance_summary(source)).expect("writing to a string cannot fail");
+                let _ = write!(summary, " {}", provenance_summary(source));
             }
             if !observed.text.is_empty() {
-                write!(summary, " {}", observed.text).expect("writing to a string cannot fail");
+                let _ = write!(summary, " {}", observed.text);
             }
             summary.push('\n');
         }

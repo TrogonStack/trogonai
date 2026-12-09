@@ -100,8 +100,13 @@ impl PortForward {
                         tokio::select! {
                             _ = stop.cancelled() => {}
                             result = bridge(connector.as_ref(), port, stream) => {
-                                if let Err(e) = result {
-                                    debug!(error = %e, port, "port forward bridge ended");
+                                match result {
+                                    // A closed port is the ordinary answer to a probe.
+                                    Err(e) if e.kind() != io::ErrorKind::ConnectionRefused => {
+                                        warn!(error = %e, kind = ?e.kind(), port, "port forward bridge failed");
+                                    }
+                                    Err(e) => debug!(error = %e, port, "port forward bridge ended"),
+                                    Ok(()) => {}
                                 }
                             }
                         }

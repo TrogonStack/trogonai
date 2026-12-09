@@ -75,15 +75,15 @@ fn find_subagent_history_call<'a>(
 }
 
 fn shell_name() -> ToolName {
-    ToolName::new("shell").expect("shell")
+    const { ToolName::from_static("shell") }
 }
 
 fn terminal_name() -> ToolName {
-    ToolName::new("terminal").expect("terminal")
+    const { ToolName::from_static("terminal") }
 }
 
 fn subagent_name() -> ToolName {
-    ToolName::new("subagent").expect("subagent")
+    const { ToolName::from_static("subagent") }
 }
 
 fn clone_message(message: &Message) -> Message {

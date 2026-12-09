@@ -1,0 +1,1 @@
+pub const REGISTRY_FORMAT_VERSION: u8 = 1;

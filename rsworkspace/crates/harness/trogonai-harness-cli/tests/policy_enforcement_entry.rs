@@ -1,5 +1,6 @@
 //! Drives the real `trogonai-agent` binary through `trogonai-agent ask` and `trogonai-agent acp` against the
 //! scripted provider and observes whether an effect happened.
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

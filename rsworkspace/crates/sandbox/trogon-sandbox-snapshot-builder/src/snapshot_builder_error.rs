@@ -1,10 +1,10 @@
-use async_nats::{ConnectError, SubscribeError};
+use async_nats::ConnectError;
 use tokio::task::JoinError;
 use trogon_sandbox_broker::snapshot_accounting::SnapshotAccountingError;
 use trogon_sandbox_broker::snapshot_capture_status::SnapshotCaptureStatusError;
 use trogon_sandbox_broker::snapshot_tag::{SnapshotTagAuditError, SnapshotTagStoreError};
 
-use crate::{SnapshotKvError, TagRecoveryError};
+use crate::{ReleaseStreamError, SnapshotKvError, TagRecoveryError};
 
 /// Why the builder could not start or had to stop.
 #[derive(Debug, thiserror::Error)]
@@ -25,8 +25,8 @@ pub enum SnapshotBuilderError {
     Accounting(#[from] SnapshotAccountingError),
     #[error("snapshot capture status store unavailable: {0}")]
     CaptureStatus(#[from] SnapshotCaptureStatusError),
-    #[error("failed to subscribe to lease releases: {0}")]
-    Subscribe(#[from] SubscribeError),
+    #[error(transparent)]
+    Releases(#[from] ReleaseStreamError),
     #[error(transparent)]
     Recovery(#[from] TagRecoveryError),
     #[error("snapshot tag recovery task failed: {0}")]

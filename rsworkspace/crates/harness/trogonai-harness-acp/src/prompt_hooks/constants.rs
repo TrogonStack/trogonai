@@ -18,6 +18,12 @@ pub const MAX_TIMEOUT: Duration = Duration::from_secs(30);
 /// character boundary.
 pub const MAX_CONTEXT_BYTES: usize = trogonai_harness_contracts::MAX_HOOK_CONTEXT_BYTES;
 
+/// Shortest `wakeEveryMs`, so an idle session cannot hammer its hook server.
+pub(super) const MIN_WAKE_EVERY: Duration = Duration::from_millis(250);
+
+/// Longest `wakeEveryMs`.
+pub(super) const MAX_WAKE_EVERY: Duration = Duration::from_secs(3_600);
+
 /// How many delivered keys each hook remembers for de-duplication.
 pub(super) const MAX_REMEMBERED: usize = 256;
 

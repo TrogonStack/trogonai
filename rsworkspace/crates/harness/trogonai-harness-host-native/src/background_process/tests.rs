@@ -130,8 +130,28 @@ fn a_process_id_nothing_could_be_running_under_is_not_running() {
     assert!(!is_pid_running(-1));
 }
 
+/// The name of the program running as `pid` right now.
+#[cfg(target_os = "linux")]
+fn program_of(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()
+}
+
+/// The name of the program running as `pid` right now.
+#[cfg(not(target_os = "linux"))]
+fn program_of(pid: u32) -> Option<String> {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// A parent that never reaps: `sh` backgrounds a `sleep`, records it, then
 /// becomes a `sleep` itself, which never waits for its child.
+///
+/// Returns only once the parent has become that `sleep`. Until then it is
+/// still a shell, and a shell reaps a background job that dies, so a child
+/// killed in that gap would vanish instead of waiting as a zombie.
 fn never_reaping_parent(tree: &TempTree) -> (std::process::Child, i32) {
     let record = tree.path("child.pid");
     let parent = std::process::Command::new("sh")
@@ -151,6 +171,10 @@ fn never_reaping_parent(tree: &TempTree) -> (std::process::Child, i32) {
         assert!(Instant::now() < deadline, "the child never started");
         std::thread::sleep(Duration::from_millis(5));
     };
+    while !program_of(parent.id()).is_some_and(|program| program.trim().ends_with("sleep")) {
+        assert!(Instant::now() < deadline, "the parent never became a sleep");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     (parent, child)
 }
 

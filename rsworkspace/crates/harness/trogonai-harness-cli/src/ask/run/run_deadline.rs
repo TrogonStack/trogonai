@@ -13,10 +13,26 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use constants::POLL_INTERVAL;
+use trogonai_harness_agent::run_clock::RunClock;
 use trogonai_harness_host::cancel::CancelToken;
+
+/// How long a run was given, and when that time began.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TimeLimit {
+    limit: Duration,
+    started: Instant,
+}
+
+impl TimeLimit {
+    /// The same limit on the host clock the turn reads, which says `now`.
+    pub(crate) fn on_host_clock(self, now: Duration) -> RunClock {
+        RunClock::new(now.saturating_sub(self.started.elapsed()), self.limit)
+    }
+}
 
 /// An armed deadline for one run; dropping it disarms it.
 pub(crate) struct RunDeadline {
+    time: TimeLimit,
     expired: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -48,10 +64,16 @@ impl RunDeadline {
             })
             .ok();
         Self {
+            time: TimeLimit { limit, started },
             expired,
             stopped,
             thread,
         }
+    }
+
+    /// The limit this deadline holds the run to, when it is holding it to one.
+    pub(crate) fn time_limit(&self) -> Option<TimeLimit> {
+        self.armed().then_some(self.time)
     }
 
     /// Whether a watcher is running for this deadline.

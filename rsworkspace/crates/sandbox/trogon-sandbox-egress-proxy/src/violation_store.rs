@@ -421,6 +421,9 @@ impl StoreViolationSink {
                 );
             }
             EgressViolationReason::RequestDenied => "request refused by filter".to_string(),
+            EgressViolationReason::CallLimitReached => {
+                "request refused: the rule's call limit is spent for this window".to_string()
+            }
             EgressViolationReason::DestinationAddressDenied(class) => violation
                 .host
                 .as_deref()
@@ -463,6 +466,9 @@ impl StoreViolationSink {
             ),
             EgressViolationReason::SecretSigv4Unsignable => {
                 "the request cannot be re-signed after substituting a masked AWS credential".to_string()
+            }
+            EgressViolationReason::SecretSigv4ForeignKey => {
+                "the request is signed with an AWS key the sandbox was not given".to_string()
             }
             EgressViolationReason::SecretJwtMalformed => "a masked JWT credential is malformed".to_string(),
             EgressViolationReason::SecretJwtClaimsUnmatched => {

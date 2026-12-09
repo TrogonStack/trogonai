@@ -5,7 +5,8 @@ use super::*;
 
 /// `Nats-Msg-Id` of a lease's `lease_released` event. A lease is released
 /// once, so every publish of its event, a retry or a reconciler's re-announce
-/// included, carries the same id and dedupes as one message.
+/// included, carries the same id, and the lease release stream keeps one
+/// within its duplicate window.
 pub fn lease_released_msg_id(lease_id: &LeaseId) -> String {
     format!("lease_released.{}", lease_id.as_str())
 }
@@ -20,6 +21,34 @@ pub(super) fn freeze_settle_backoff(attempts: u32) -> Duration {
 }
 
 /// Wraps any displayable failure as a backend lease error.
+/// The answer of a lease request task; a task that panicked is a backend
+/// failure.
+pub(super) fn joined(finished: Result<LeaseResponse, tokio::task::JoinError>) -> LeaseResponse {
+    finished.unwrap_or_else(|error| {
+        LeaseResponse::Denied(LeaseError::Backend {
+            message: format!("lease request task failed: {error}"),
+        })
+    })
+}
+
+/// Whether `record`'s dispatch is journaled, so the reconciler re-sends it
+/// until it settles.
+pub(super) fn dispatch_journaled(record: &LeaseRecord) -> bool {
+    record
+        .dispatch_attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.pending_dispatch.is_some())
+}
+
+/// The answer for a lease whose sandbox is still launching: the caller asks
+/// again with the same key after the usual delay.
+pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::LeaseLaunching {
+        lease_id,
+        retry_after_ms: super::constants::LAUNCH_RETRY_AFTER_MS,
+    })
+}
+
 pub(super) fn backend(error: impl std::fmt::Display) -> LeaseError {
     LeaseError::Backend {
         message: error.to_string(),
@@ -64,33 +93,35 @@ pub(super) fn foreground_run_command_timeout(
 }
 
 /// How long the broker waits on the worker for a dispatch of `req` starting at `at`.
-pub(super) fn run_command_dispatch_timeout(
-    lease_deadline: SystemTime,
-    req: &RunCommandRequest,
-    at: SystemTime,
-) -> Duration {
+pub(super) fn run_command_dispatch_timeout(record: &LeaseRecord, req: &RunCommandRequest, at: SystemTime) -> Duration {
     if matches!(
         req.execution,
         trogon_sandbox_contract::CommandExecution::Detached { .. }
     ) {
-        detached_start_timeout(lease_deadline, at)
-    } else {
-        foreground_run_command_timeout(req.timeout_seconds, lease_deadline, at)
+        return detached_start_timeout(record.deadline, at);
     }
+    if record.provider == ProviderKind::DockerSandboxes {
+        // Docker owns the lease deadline. Its worker can spend the full command timeout
+        // receiving an exec result and then needs time to confirm deletion.
+        return Duration::from_secs(u64::from(req.timeout_seconds.max(1)))
+            + trogon_sandbox_protocol::DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT
+            + PROVIDER_RUN_COMMAND_GRACE;
+    }
+    foreground_run_command_timeout(req.timeout_seconds, record.deadline, at)
 }
 
 /// Whether a pending launch is past any timeout its dispatch could still be
 /// inside. The timeout is the one its dispatch started with, at the claim's
 /// stamp, because a lease deadline caps one computed later by more.
 pub(super) fn launch_lost(
-    lease_deadline: SystemTime,
+    record: &LeaseRecord,
     req: &RunCommandRequest,
     launch: &CommandLaunch,
     now: SystemTime,
 ) -> bool {
     launch.recorded_at.is_some_and(|at| {
         launch.older_than(
-            run_command_dispatch_timeout(lease_deadline, req, at) + LAUNCH_KEY_LOST_GRACE,
+            run_command_dispatch_timeout(record, req, at) + LAUNCH_KEY_LOST_GRACE,
             now,
         )
     })

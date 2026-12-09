@@ -1,0 +1,38 @@
+edition = "2024";
+
+package trogonai.board.views.v1;
+
+import "trogonai/board/views/v1/values.proto";
+
+// ViewCatalogEvent is one saved view catalog's persisted event stream. Each
+// stream holds one personal or shared catalog.
+message ViewCatalogEvent {
+  oneof event {
+    ViewSaved saved = 1;
+    ViewRemoved removed = 2;
+    ViewPinsReplaced pins_replaced = 3;
+    ViewCatalogImported imported = 4;
+  }
+}
+
+// ViewSaved creates or replaces one view. The view revision is the new catalog
+// sequence.
+message ViewSaved {
+  SavedView saved_view = 1 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ViewRemoved deletes one view and advances the catalog sequence to revision.
+message ViewRemoved {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+// ViewPinsReplaced replaces the catalog owner's pinned views.
+message ViewPinsReplaced {
+  repeated ViewPin pins = 1;
+}
+
+// ViewCatalogImported copies a legacy stored catalog once into a new stream.
+message ViewCatalogImported {
+  ViewCatalog catalog = 1 [features.field_presence = LEGACY_REQUIRED];
+}

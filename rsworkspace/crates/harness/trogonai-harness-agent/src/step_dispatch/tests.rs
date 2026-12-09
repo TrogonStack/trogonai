@@ -25,7 +25,7 @@ use crate::parallel_execution::ToolRunError;
 use crate::runtime_deps::LiveToolAuthorityDecision;
 use crate::runtime_deps::TextEmission;
 use crate::tool_admission::PermissionRequestFailedError;
-use crate::tool_batch::tests::{Heard, Publisher, Rows, batch_recording, call, markers, preparation, rows};
+use crate::tool_batch::tests::{Heard, Publisher, Rows, batch_recording, call, ended, markers, preparation, rows};
 use crate::tool_contracts::LiveToolAuthority;
 use crate::tool_contracts::{
     SecondaryPublicationReport, SecondarySinkOutcome, SelectedDynamicTool, ToolExecutionRequest, ToolExecutionResult,
@@ -687,6 +687,54 @@ fn a_step_asking_about_a_call_one_at_a_time_asks_about_each_and_runs_it() {
     );
 }
 
+/// A tool that is stopped while it runs: the turn is cancelled out from under it.
+struct StoppedWhileRunning<'a> {
+    stop: &'a CancelToken,
+}
+
+#[async_trait(?Send)]
+impl ToolExecutor for StoppedWhileRunning<'_> {
+    async fn execute(&self, _request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
+        self.stop.cancel();
+        Err(ToolRunError::Cancelled)
+    }
+
+    fn format_error(&self, _tool_name: &ToolName, error: &ToolRunError) -> String {
+        error.label().to_owned()
+    }
+}
+
+#[test]
+fn a_call_stopped_while_it_ran_is_shown_as_one_that_may_have_run() {
+    let sink = Rows::default();
+    let heard = Heard::default();
+    let shown = Surfaces::default();
+    let permission = Allows::default();
+    let cancel = CancelToken::new();
+    let runner = StoppedWhileRunning { stop: &cancel };
+    let calls = [call("a-call", "peek_file")];
+    let watched = Watched {
+        rows: &sink,
+        heard: &heard,
+        shown: &shown,
+        cancel: &cancel,
+    };
+
+    let (dispatched, _) = dispatch_under(
+        None,
+        &watched,
+        &permission,
+        &runner,
+        PermissionMode::Ask,
+        &calls,
+        StepAdvertisedDynamic::none(),
+    )
+    .expect("a stopped step is not an error");
+
+    assert!(matches!(dispatched, StepDispatch::Stopped(_)), "{dispatched:?}");
+    assert_eq!(ended(&sink), vec![("a-call".to_owned(), ToolOutcomeKind::Unknown)]);
+}
+
 /// Subagents where the slow one waits to see its sibling's finished row
 /// before it answers, and may be stopped once it has.
 struct GatedChildren<'a> {
@@ -766,21 +814,7 @@ fn a_child(id: &str, task: &str) -> ToolCall {
     )
 }
 
-/// Which call each row that ended belongs to, in the order they ended.
-fn ended(sink: &Rows) -> Vec<(String, ToolOutcomeKind)> {
-    sink.events
-        .lock()
-        .expect("no panic held the rows")
-        .iter()
-        .filter_map(|event| match event {
-            ToolLifecycleEvent::Terminal(finished) => {
-                Some((finished.id.call.as_str().to_owned(), finished.outcome.kind))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
+/// Where the first row that ended sits among all the rows.
 fn first_ending(sink: &Rows) -> usize {
     sink.events
         .lock()

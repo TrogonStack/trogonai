@@ -558,6 +558,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     /// history, the permission state and the conversation language. Panics if no session is
     /// open for writing, matching every
     /// caller here, which only reaches this after confirming one is.
+    #[expect(
+        clippy::expect_used,
+        reason = "every caller holds a writable session open, and a live session's context start never runs past its own history"
+    )]
     fn current_ask_state(&self, now_ms: UnixMillis) -> DurableSessionState {
         let mut state = self
             .writable
@@ -583,6 +587,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         F: FnOnce(NativeWritableSession) -> Fut,
         Fut: std::future::Future<Output = (NativeWritableSession, R)>,
     {
+        #[expect(
+            clippy::expect_used,
+            reason = "every caller holds a writable session open, and each use puts it back before the next"
+        )]
         let writable = self
             .writable
             .lock()
@@ -635,23 +643,28 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         Ok(())
     }
 
+    /// Brings the session listing up to the session as the run settles, when
+    /// bookkeeping commits left it behind.
+    pub(crate) async fn publish_ask_listing_if_behind(&self) {
+        let host = self.session_host();
+        self.with_writable_session(|mut writable| async move {
+            writable.publish_listing_if_behind(&self.log_options, &host).await;
+            (writable, ())
+        })
+        .await;
+    }
+
     /// Lands as an inherent method rather than a [`TurnClosing`] impl for the same `&self`-versus-`&mut self` reason [`Self::finalize_turn`] does: see the module doc comment.
     pub(crate) async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
         self.session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .append_history_entry(turn.clone());
-        if self
-            .writable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_none()
-        {
-            return Ok(());
-        }
         {
             let mut writable_guard = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let writable = writable_guard.as_mut().expect("checked above");
+            let Some(writable) = writable_guard.as_mut() else {
+                return Ok(());
+            };
             if let NativeWritableSession::Conversation(session) = writable {
                 retain_external_root_user_turn(session, &turn);
             }
@@ -664,6 +677,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         )
         .then(trogonai_harness_host::CancelToken::new);
         let cancel = settlement.as_ref().unwrap_or(&self.cancel);
+        #[expect(
+            clippy::expect_used,
+            reason = "the writable session checked above stays open: `with_writable_session` always puts it back"
+        )]
         let degraded = self
             .writable
             .lock()
@@ -695,6 +712,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         let now_ms = UnixMillis::from_system_time(self.clock.now()).unwrap_or(UnixMillis::new(0));
         let (total_input_tokens, total_output_tokens) = {
             let writable_guard = self.writable.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            #[expect(
+                clippy::expect_used,
+                reason = "the writable session checked above stays open: `with_writable_session` always puts it back"
+            )]
             let state = writable_guard.as_ref().expect("checked above").state();
             (state.total_input_tokens, state.total_output_tokens)
         };
@@ -931,13 +952,16 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         let Some(mut pending) = self.take_pending_tool_progress(call_id) else {
             return;
         };
+        const {
+            assert!(
+                ToolDeferral::ContextChanged.status_label().is_some(),
+                "ContextChanged always carries a status label"
+            );
+        }
         let context_deferred = outcome.kind == ToolOutcomeKind::Deferred
-            && outcome.summary.starts_with(&format!(
-                "{} ",
-                ToolDeferral::ContextChanged
-                    .status_label()
-                    .expect("ContextChanged always carries a status label")
-            ));
+            && ToolDeferral::ContextChanged
+                .status_label()
+                .is_some_and(|label| outcome.summary.starts_with(&format!("{label} ")));
         let legacy_deferred = outcome.kind == ToolOutcomeKind::Denied
             && outcome
                 .summary
@@ -1163,6 +1187,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> SurfaceContext for AskContext<'ct
 #[async_trait(?Send)]
 impl<'ctx, T: HttpTransport + Clone + 'static> TurnProviders for AskContext<'ctx, T> {
     fn serving(&self) -> Arc<dyn StreamProvider> {
+        #[expect(
+            clippy::expect_used,
+            reason = "queued prompts validate their provider credential before execution"
+        )]
         let credential = self
             .provider_credential()
             .expect("queued prompts validate their provider credential before execution");
@@ -1487,6 +1515,18 @@ impl<'ctx, T: HttpTransport + Clone + 'static> GatewayCredentialRefresher for As
 impl<'ctx, T: HttpTransport + Clone + 'static> FullDetailRecordPublisher for AskContext<'ctx, T> {
     async fn push_full_detail_record(&self, notice: trogonai_harness_types::SemanticNotice) {
         self.append_full_detail_record(notice).await;
+    }
+}
+
+/// A tool's own model spend, such as a search worker's or an image
+/// describer's, counts toward the turn's token totals.
+impl<T: HttpTransport + Clone + 'static> trogonai_harness_agent::parallel_execution::InnerToolUsageSink
+    for AskContext<'_, T>
+{
+    fn record(&self, _tool_name: &trogonai_harness_types::ToolName, usage: &trogonai_harness_types::ToolUsage) {
+        let mut total = self.turn_usage.get();
+        total.observe((*usage).into());
+        self.turn_usage.set(total);
     }
 }
 
@@ -2130,7 +2170,7 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
         rejected: Some(ctx),
         failed: Some(ctx),
         full_detail: Some(ctx),
-        inner_usage: None,
+        inner_usage: Some(ctx),
         activity: None,
         preparation: OutputPreparation {
             store_available: false,

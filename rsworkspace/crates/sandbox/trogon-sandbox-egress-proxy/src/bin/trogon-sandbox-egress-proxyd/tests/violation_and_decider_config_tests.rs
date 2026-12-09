@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// A configuration that reports violations for `lease-1`, plus `extra`.
+pub(super) fn decider_env(extra: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
+    let mut pairs = vec![
+        (POLICY_FILE_ENV_VAR, "/policy.json"),
+        (VIOLATION_NATS_URL_ENV_VAR, "nats://localhost:4222"),
+        (VIOLATION_LEASE_ID_ENV_VAR, "lease-1"),
+    ];
+    pairs.extend_from_slice(extra);
+    env_map(&pairs)
+}
+
 #[test]
 fn violation_events_config_requires_both_vars() -> TestResult {
     let get_env = env_map(&[
@@ -48,7 +59,6 @@ fn decider_config_reads_timeout_and_defaults_the_cap() -> TestResult {
     assert_eq!(
         config.decider,
         Some(DeciderConfig {
-            nats_url: "nats://localhost:4222".to_string(),
             lease_id: LeaseId::new("lease-1"),
             limits: DeciderLimits {
                 timeout: Duration::from_millis(1500),

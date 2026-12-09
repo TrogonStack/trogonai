@@ -399,13 +399,69 @@ impl AttemptLedger {
         Fut: Future<Output = Result<ProviderLease, E>>,
         E: From<AttemptLedgerError>,
     {
+        self.dispatch_inner(identity, tenant, true, allocate).await
+    }
+
+    /// Like [`AttemptLedger::dispatch`], but records only the dispatch until the allocator calls
+    /// [`AttemptLedger::start_allocation`] immediately before attempting the backend operation.
+    pub async fn dispatch_with_deferred_start<F, Fut, E>(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        tenant: &TenantId,
+        allocate: F,
+    ) -> Result<ProviderLease, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<ProviderLease, E>>,
+        E: From<AttemptLedgerError>,
+    {
+        self.dispatch_inner(identity, tenant, false, allocate).await
+    }
+
+    async fn dispatch_inner<F, Fut, E>(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        tenant: &TenantId,
+        allocation_started: bool,
+        allocate: F,
+    ) -> Result<ProviderLease, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<ProviderLease, E>>,
+        E: From<AttemptLedgerError>,
+    {
         self.validate(identity)?;
         let _gate = self.gate(&identity.lease_id).lock_owned().await;
-        if let Some(receipt) = self.begin_attempt(identity, tenant).await? {
+        if let Some(receipt) = self.begin_attempt(identity, tenant, allocation_started).await? {
             return Ok(receipt);
         }
         let receipt = allocate().await?;
         Ok(self.finish_attempt(identity, receipt).await?)
+    }
+
+    /// Durably authorizes the backend operation for a deferred dispatch. Cleanup that was requested first
+    /// prevents the backend operation. A crash after this marker leaves the outcome unknown until reconciled.
+    pub async fn start_allocation(&self, identity: &LeaseAttemptIdentity) -> Result<(), AttemptLedgerError> {
+        self.validate(identity)?;
+        self.check_backing_file()?;
+        let mut database = self.database.lock().await;
+        let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut state = self
+            .read(&tx, &identity.target.attempt_id)?
+            .ok_or(AttemptLedgerError::AttemptDisappeared)?;
+        if state.identity != *identity {
+            return Err(AttemptLedgerError::AttemptIdentityReused);
+        }
+        if state.phase != AttemptPhase::Starting || state.backend_cleaned {
+            return Err(AttemptLedgerError::CancelledDuringAllocation);
+        }
+        if state.allocation_started {
+            return Err(AttemptLedgerError::AlreadyStarted);
+        }
+        state.allocation_started = true;
+        write_state(&tx, &state)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Durably records the start of a new attempt, or returns the receipt of one already allocated.
@@ -413,6 +469,7 @@ impl AttemptLedger {
         &self,
         identity: &LeaseAttemptIdentity,
         tenant: &TenantId,
+        allocation_started: bool,
     ) -> Result<Option<ProviderLease>, AttemptLedgerError> {
         self.check_backing_file()?;
         let mut database = self.database.lock().await;
@@ -434,7 +491,7 @@ impl AttemptLedger {
             &tx,
             &CleanupState {
                 identity: identity.clone(),
-                allocation_started: true,
+                allocation_started,
                 receipt: None,
                 phase: AttemptPhase::Starting,
                 intent: CancelIntent::Release,
@@ -460,6 +517,9 @@ impl AttemptLedger {
         let mut state = self
             .read(&tx, &identity.target.attempt_id)?
             .ok_or(AttemptLedgerError::AttemptDisappeared)?;
+        if !state.allocation_started {
+            return Err(AttemptLedgerError::ReceiptWithoutAttempt);
+        }
         if state
             .receipt
             .as_ref()

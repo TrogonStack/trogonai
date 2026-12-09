@@ -15,6 +15,27 @@ fn canonical_nested_arguments_are_left_alone() {
 }
 
 #[test]
+fn a_request_nested_inside_command_is_unwrapped() {
+    // The shape qwen sent first in every children-fanout replay run.
+    assert_eq!(
+        normalize_subagent_request_arguments(
+            r#"{"command":{"request":{"action":"run","task":"sum parts/east.txt","isolation":"shared"}}}"#
+        ),
+        Some(r#"{"request":{"action":"run","task":"sum parts/east.txt","isolation":"shared"}}"#.to_owned())
+    );
+}
+
+#[test]
+fn a_request_beside_a_command_branch_is_not_guessed_at() {
+    for arguments in [
+        r#"{"command":{"request":{"action":"run","task":"x"},"create":{"name":"a"}}}"#,
+        r#"{"command":{"request":{"action":"run","task":"x"}},"isolation":"shared"}"#,
+    ] {
+        assert!(normalize_subagent_request_arguments(arguments).is_none(), "{arguments}");
+    }
+}
+
+#[test]
 fn legacy_command_shapes_are_not_normalized() {
     assert!(
         normalize_subagent_request_arguments(r#"{"command":{"lifecycle":{"id":"child-4","action":"cancel"}}}"#)
@@ -33,6 +54,10 @@ fn legacy_subagent_command_branches_are_named() {
         Some("unknown")
     );
     assert!(legacy_subagent_action(r#"{"action":"run"}"#).is_none());
+    assert!(
+        legacy_subagent_action(r#"{"command":{"request":{"action":"run","task":"x"}}}"#).is_none(),
+        "a request inside command is kept for the normalizer to unwrap, not dropped as a removed command"
+    );
 }
 
 #[test]

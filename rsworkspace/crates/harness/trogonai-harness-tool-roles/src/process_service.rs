@@ -645,7 +645,7 @@ impl<D: 'static> StreamProducer<D> for EventProducer {
             self.receiver.take();
             return Poll::Ready(Ok(StreamResult::Cancelled));
         }
-        if destination.remaining(&mut store).unwrap_or(1) == 0 {
+        if destination.remaining(&mut store)? == Some(0) {
             return Poll::Ready(Ok(StreamResult::Completed));
         }
         let Some(receiver) = &mut self.receiver else {

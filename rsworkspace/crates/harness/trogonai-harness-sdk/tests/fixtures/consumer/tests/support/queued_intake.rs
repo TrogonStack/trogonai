@@ -334,7 +334,7 @@ impl StreamProvider for Provider {
                 assert_eq!(
                     messages.len(),
                     6,
-                    "exact retained prefix, file evidence, final answer, and fresh user input"
+                    "exact retained prefix, final answer, file evidence, and fresh user input"
                 );
                 let proof = std::fs::read_to_string(&self.proof).unwrap();
                 assert_eq!(
@@ -343,7 +343,7 @@ impl StreamProvider for Provider {
                     "fresh process must send the exact original typed user/call/result messages"
                 );
                 assert_eq!(
-                    messages[3],
+                    messages[4],
                     &Message::User {
                         content: "Session file evidence from previous tool execution. Re-read stale paths before relying on exact contents:\n- action=read status=success path=proof.txt model_view=full tool=read_file".to_owned(),
                         images: Vec::new(),
@@ -351,7 +351,7 @@ impl StreamProvider for Provider {
                     "retain the exact safety annotation also observed without persistence"
                 );
                 assert!(
-                    matches!(messages[4],Message::Assistant{content:Some(content),tool_calls,..}
+                    matches!(messages[3],Message::Assistant{content:Some(content),tool_calls,..}
                     if content==FIRST_FINAL&&tool_calls.is_empty())
                 );
                 assert!(

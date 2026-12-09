@@ -72,3 +72,41 @@ async fn push_and_pull_record_metrics() -> TestResult {
     assert!(text.contains("pull_bytes_total"), "{text}");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_pushed_artifact_is_found_by_its_staging_tag_with_its_layer_annotations() -> TestResult {
+    let registry = FakeRegistry::start().await?;
+    let client = registry.client()?;
+    let mut annotated = layer(b"checkpoint");
+    annotated
+        .annotations
+        .insert("trogon.example.key-id".into(), "72cd6e8422c407fb".into());
+    let layers = vec![layer(b"plain"), annotated];
+    let target = build_push_target(
+        &registry.address,
+        "snapshots/acme",
+        ArtifactType::SandboxRootfsV1,
+        &layers,
+        &BTreeMap::new(),
+    )?;
+    client.push_artifact(&target, layers, BTreeMap::new()).await?;
+
+    let digests: Vec<_> = client
+        .list_tags(&registry.host()?, "snapshots/acme")
+        .await?
+        .iter()
+        .filter_map(|tag| trogon_sandbox_oci::digest_from_staging_tag(tag))
+        .collect();
+    assert_eq!(digests, std::slice::from_ref(&target.digest));
+
+    let expected = vec![
+        BTreeMap::new(),
+        BTreeMap::from([("trogon.example.key-id".to_string(), "72cd6e8422c407fb".to_string())]),
+    ];
+    assert_eq!(client.head_manifest(&target).await?.layer_annotations, expected);
+    assert_eq!(
+        client.pull_artifact(&target).await?.manifest.layer_annotations,
+        expected
+    );
+    Ok(())
+}

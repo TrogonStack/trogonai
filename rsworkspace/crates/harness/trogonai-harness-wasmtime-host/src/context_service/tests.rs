@@ -33,6 +33,7 @@ impl HostContextProvider for EchoProvider {
                 content_revision: [7; 32],
                 start_byte: 0,
                 end_byte: content.len(),
+                included_bytes: content.len(),
             }],
             omissions: vec![ContextOmissionInput {
                 source: "/workspace/missing/AGENTS.md".to_owned(),
@@ -43,6 +44,7 @@ impl HostContextProvider for EchoProvider {
                 observed_bytes: 20,
                 included_bytes: content.len(),
             }],
+            home_root: None,
         }
     }
 
@@ -330,11 +332,13 @@ async fn host_adapter_keeps_global_home_link_authority_out_of_project_rules() {
     assert_eq!(native.content.as_deref(), Some(text));
     assert_eq!(text.matches("SHARED_GLOBAL_RULE").count(), 1);
     assert_eq!(host.included.len(), 1);
-    assert_eq!(host.included[0].source.label, "profile/AGENTS.md");
+    assert_eq!(host.included[0].source.label, "~/.trogonai-agent/AGENTS.md");
     assert!(matches!(host.included[0].scope, wit::InstructionScope::Global));
-    assert!(host.omissions.iter().any(|omission| {
-        omission.source.label == "/home/dev/repo/AGENTS.md" && omission.reason == wit::OmissionReason::Symlink
-    }));
+    assert!(
+        host.omissions.iter().any(|omission| {
+            omission.source.label == "AGENTS.md" && omission.reason == wit::OmissionReason::Symlink
+        })
+    );
     assert!(!text.contains("/home/dev/dotfiles/rules.md"));
 
     let escaped = MemoryFileSystem::new()
@@ -344,8 +348,7 @@ async fn host_adapter_keeps_global_home_link_authority_out_of_project_rules() {
     let (_, host) = compare(escaped, "/home/dev/repo", Some("/home/dev"), ContextLimits::default()).await;
     assert!(host.included.is_empty());
     assert!(host.omissions.iter().any(|omission| {
-        omission.source.label == "/home/dev/.trogonai-agent/AGENTS.md"
-            && omission.reason == wit::OmissionReason::Symlink
+        omission.source.label == "~/.trogonai-agent/AGENTS.md" && omission.reason == wit::OmissionReason::Symlink
     }));
     assert!(
         !host
@@ -372,7 +375,7 @@ async fn host_adapter_matches_native_instruction_fixtures() {
             .iter()
             .map(|item| item.source.label.as_str())
             .collect::<Vec<_>>(),
-        vec!["profile/AGENTS.md", "AGENTS.md"]
+        vec!["~/.trogonai-agent/AGENTS.md", "AGENTS.md"]
     );
 
     let outside = MemoryFileSystem::new()
@@ -876,7 +879,7 @@ async fn unreadable_sources_and_unrelated_or_hostile_ids_do_not_withdraw_authori
     let turn = service.open().unwrap();
     let initial = service.gather_initial(turn, request()).await.unwrap();
     service.acknowledge(initial).unwrap();
-    let source_id = safe_source(service.active_service().unwrap(), "/workspace/src/AGENTS.md").id;
+    let source_id = safe_source(service.active_service().unwrap(), None, "/workspace/src/AGENTS.md").id;
     let stamp = |source_id| wit::InstructionSourceStamp {
         source_id,
         content_revision: wit::Revision { value: vec![7; 32] },
@@ -1111,4 +1114,20 @@ async fn dropping_a_turn_during_discovery_cannot_resurrect_a_selection() {
         .expect("resource state");
     assert!(resources.turns.is_empty());
     assert!(resources.selections.is_empty());
+}
+
+#[tokio::test]
+async fn ancestor_rules_keep_distinct_labels_that_name_no_location() {
+    let files = MemoryFileSystem::new()
+        .with_file("/home/dev/AGENTS.md", "Home rule.\n")
+        .with_file("/home/dev/work/AGENTS.md", "Work rule.\n")
+        .with_directory("/home/dev/work/repo");
+    let (_, host) = compare(files, "/home/dev/work/repo", Some("/home"), ContextLimits::default()).await;
+
+    let labels = host
+        .included
+        .iter()
+        .map(|item| item.source.label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["../../AGENTS.md", "../AGENTS.md"]);
 }

@@ -1,41 +1,7 @@
-use std::fs::File;
-use std::io::{self, Read as _};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
 
-use crate::{ColdBoot, Initrd, Machine, MachineError, MachineLimits, Runtime, SparseDisk, packed_disk};
-
-#[derive(Debug, thiserror::Error)]
-pub enum ArtifactError {
-    #[error("host I/O failed: {0}")]
-    Io(#[from] io::Error),
-    #[error("machine failed: {0}")]
-    Machine(#[from] MachineError),
-    #[error("invalid disk manifest: {0}")]
-    Manifest(#[from] serde_json::Error),
-    #[error("invalid packed disk geometry or layout")]
-    Disk,
-    #[error("packed disk content digest mismatch")]
-    Digest,
-    #[error("invalid or unsupported machine configuration")]
-    Configuration,
-    #[error("invalid artifact size or type: {0}")]
-    Artifact(std::path::PathBuf),
-}
-
-pub fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, ArtifactError> {
-    let f = File::open(path)?;
-    let meta = f.metadata()?;
-    if !meta.is_file() || meta.len() > limit {
-        return Err(ArtifactError::Artifact(path.into()));
-    }
-    let mut bytes = Vec::new();
-    f.take(limit + 1).read_to_end(&mut bytes)?;
-    if bytes.is_empty() || bytes.len() as u64 > limit {
-        return Err(ArtifactError::Artifact(path.into()));
-    }
-    Ok(bytes)
-}
+use crate::{ArtifactError, ColdBoot, Initrd, Machine, MachineLimits, Runtime, SparseDisk, packed_disk, read_limited};
 
 pub struct MachineAssets {
     runtime: Runtime,

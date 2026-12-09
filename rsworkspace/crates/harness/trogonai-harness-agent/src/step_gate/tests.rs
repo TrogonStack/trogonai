@@ -325,6 +325,7 @@ impl ContextProvider for RulesFor {
             return ProviderContext::default();
         }
         ProviderContext {
+            rule_reports: Vec::new(),
             unavailable_sources: Vec::new(),
             source_stamps: Vec::new(),
             content: Some("the rules for this project".to_owned()),
@@ -429,6 +430,8 @@ impl Gate {
                     rows: &rows,
                     output: preparation(),
                     tracer: &tracer,
+                    telemetry: None,
+                    trace_context: trogonai_harness_host::TraceContext::new(),
                 },
                 config,
                 prepared,

@@ -15,8 +15,8 @@ test-support = ["dep:aws-lc-rs"]
 
 [dependencies]
 thiserror = { workspace = true }
-zeroize = "=1.8.2"
-aws-lc-rs = { version = "=1.18.1", optional = true }
+zeroize = { workspace = true }
+aws-lc-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "sync"] }

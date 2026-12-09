@@ -7,6 +7,7 @@ import "google/protobuf/empty.proto";
 import "trogonai/connections/account_claims/v1alpha1/lifecycle.proto";
 import "trogonai/connections/types/v1alpha1/account.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/provisioning.proto";
 import "trogonai/connections/types/v1alpha1/resource_parent.proto";
 
 // The present fold retains its immutable resource_parent from genesis. A
@@ -25,8 +26,8 @@ message State {
 }
 
 // The fingerprint is fixed at genesis; a later hold must repeat it. The holder
-// is present exactly while the claim is Held or Bound, and the holding attempt
-// exactly while it is Held. A Released claim keeps neither, so the next holder
+// is present exactly while the claim is Held or Bound, and its attempt or
+// provisioning reference exactly while Held. A Released claim keeps neither, so the next holder
 // starts clean. The state holds no account id and no personal data (ADR#0092
 // Decision 6).
 message ProviderAccountClaim {
@@ -37,8 +38,13 @@ message ProviderAccountClaim {
   };
   option (buf.validate.message).cel = {
     id: "provider_account_claim_state.holding_attempt"
-    message: "a holding attempt is present exactly while the claim is Held"
-    expression: "(this.lifecycle == 1) == has(this.holding_attempt_id)"
+    message: "a Held claim records exactly one attempt or provisioning reference"
+    expression: "(this.lifecycle == 1 ? has(this.holding_attempt_id) != has(this.provisioning) : !has(this.holding_attempt_id) && !has(this.provisioning))"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_account_claim_state.provisioned_holder"
+    message: "the provisioning evidence identifies the initial holder and custody parent"
+    expression: "!has(this.provisioning) || (this.provisioning.authorization_generation == 1u && this.provisioning.connection.connection_id == this.holder && this.provisioning.connection.resource_parent == this.resource_parent)"
   };
 
   trogonai.connections.types.v1alpha1.ProviderAccountClaimId claim_id = 1 [features.field_presence = LEGACY_REQUIRED];
@@ -54,4 +60,5 @@ message ProviderAccountClaim {
   trogonai.connections.types.v1alpha1.AuthorizationAttemptId holding_attempt_id = 5;
 
   trogonai.connections.types.v1alpha1.ProjectResourceParent resource_parent = 6 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.ProvisioningRef provisioning = 7;
 }

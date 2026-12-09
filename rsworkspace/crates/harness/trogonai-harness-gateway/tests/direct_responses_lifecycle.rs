@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures_core::Stream;
 use futures_util::task::{ArcWake, waker};
-use trogonai_harness_contracts::provider::{EventStream, ProviderError, StreamEvent};
+use trogonai_harness_contracts::provider::{Delivery, EventStream, NetworkFailureCause, ProviderError, StreamEvent};
 use trogonai_harness_gateway::{openai_codex, xai_grok};
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
@@ -181,7 +181,8 @@ fn truncated_eof_is_not_success(route: Route) {
     ));
     assert!(matches!(
         events.as_mut().poll_next(&mut context),
-        Poll::Ready(Some(Err(ProviderError::Malformed(_))))
+        Poll::Ready(Some(Err(ProviderError::Transport { failure, .. })))
+            if failure.cause == NetworkFailureCause::TransportInterrupted && failure.delivery == Delivery::PossiblySent
     ));
     assert!(matches!(events.as_mut().poll_next(&mut context), Poll::Ready(None)));
 }
@@ -254,7 +255,8 @@ fn a_done_sentinel_without_a_terminal_response_is_an_error_before_eof() {
         ));
         assert!(matches!(
             events.as_mut().poll_next(&mut context),
-            Poll::Ready(Some(Err(ProviderError::Malformed(_))))
+            Poll::Ready(Some(Err(ProviderError::Transport { failure, .. })))
+                if failure.cause == NetworkFailureCause::TransportInterrupted
         ));
         assert!(dropped.load(Ordering::SeqCst));
         assert!(matches!(events.as_mut().poll_next(&mut context), Poll::Ready(None)));

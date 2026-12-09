@@ -546,7 +546,10 @@ impl DockerWorkerProvider {
         for control in controls {
             control.controller.close();
         }
-        self.port_forwards.lock().await.remove(lease_id.as_str());
+        let forwards = self.port_forwards.lock().await.remove(lease_id.as_str());
+        for forward in forwards.into_iter().flat_map(|forwards| forwards.into_values()) {
+            forward.stop().await;
+        }
         let tasks = {
             let mut executions = self.executions.lock().await;
             let tasks: Vec<_> = executions

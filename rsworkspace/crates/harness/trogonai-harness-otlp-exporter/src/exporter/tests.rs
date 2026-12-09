@@ -1,3 +1,4 @@
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value};
@@ -7,16 +8,20 @@ use prost::Message;
 
 use super::*;
 use crate::model::{
-    ModelCall, ModelCallFailure, ModelPurpose, NetworkCall, NetworkCallKind, Scope, SpanContext, SpanPosition,
-    TokenUsage, ToolCall, ToolKind, ToolOutcome, TurnFinished, TurnOutcome,
+    ContextRule, ModelCall, ModelCallFailure, ModelPurpose, NetworkCall, NetworkCallKind, Scope, SpanContext,
+    SpanPosition, TokenUsage, ToolCall, ToolKind, ToolOutcome, TurnFinished, TurnOutcome,
 };
 
 const SECOND: u64 = 1_000_000_000;
+const VERSION: &str = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+/// The profile an Anthropic model's turn runs under.
+const PROFILE: &str = "family/anthropic";
 
 fn config() -> Config {
     Config {
         traces_endpoint: Some(Endpoint::parse("https://collector.example/v1/traces").unwrap()),
         metrics_endpoint: Some(Endpoint::parse("https://collector.example/v1/metrics").unwrap()),
+        logs_endpoint: Some(Endpoint::parse("https://collector.example/v1/logs").unwrap()),
         headers: Vec::new(),
         timeout_millis: 10_000,
         resource: vec![
@@ -69,6 +74,8 @@ fn started() -> Record {
             span_id: [9; 8],
             flags: 0x01,
         }),
+        agent_version: Some(VERSION.to_owned()),
+        model_profile: Some(PROFILE.to_owned()),
     })
 }
 
@@ -79,6 +86,8 @@ fn finished(outcome: TurnOutcome) -> Record {
         started_at: 100 * SECOND,
         duration: 12 * SECOND,
         outcome,
+        agent_version: Some(VERSION.to_owned()),
+        model_profile: Some(PROFILE.to_owned()),
     })
 }
 
@@ -111,6 +120,22 @@ fn tool_call(span: u8, outcome: ToolOutcome) -> Record {
         call_id: "call-1".to_owned(),
         kind: ToolKind::Builtin,
         outcome,
+        skill: None,
+    })
+}
+
+/// A `skill` call that loaded `code-review`, or read `resource` of it.
+fn skill_call(span: u8, resource: Option<&str>) -> Record {
+    let Record::ToolCall(call) = tool_call(span, ToolOutcome::Succeeded) else {
+        unreachable!("a tool call");
+    };
+    Record::ToolCall(ToolCall {
+        tool: "skill".to_owned(),
+        skill: Some(crate::model::SkillUse {
+            name: "code-review".to_owned(),
+            resource: resource.map(str::to_owned),
+        }),
+        ..call
     })
 }
 
@@ -227,6 +252,16 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
         Some("session-1")
     );
     assert_eq!(
+        string(&turn.attributes, "gen_ai.agent.version").as_deref(),
+        Some(VERSION)
+    );
+    assert_eq!(string(&chat.attributes, "gen_ai.agent.version"), None);
+    assert_eq!(
+        string(&turn.attributes, "trogonai.model_profile.id").as_deref(),
+        Some(PROFILE)
+    );
+    assert_eq!(string(&chat.attributes, "trogonai.model_profile.id"), None);
+    assert_eq!(
         string(&chat.attributes, "gen_ai.provider.name").as_deref(),
         Some("anthropic")
     );
@@ -238,13 +273,17 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
         attribute(&chat.attributes, "gen_ai.response.finish_reasons"),
         Some(any_value::Value::ArrayValue(array)) if array.values.len() == 1
     ));
-    assert_eq!(chat.events.len(), 1);
-    assert_eq!(chat.events[0].name, "trogonai.first_output");
+    assert!(chat.events.is_empty(), "first output is a log record, not a span event");
+    let logs = ExportLogsServiceRequest::decode(outgoing.logs[0].0.as_slice()).unwrap();
+    let first = &logs.resource_logs[0].scope_logs[0].log_records[0];
+    assert_eq!(first.event_name, "trogonai.first_output");
+    assert_eq!(first.span_id, chat.span_id);
     assert!(chat.status.is_none());
     assert_eq!(
         string(&tool.attributes, "gen_ai.tool.type").as_deref(),
         Some("function")
     );
+    assert_eq!(string(&tool.attributes, "gen_ai.skill.name"), None);
 
     let request = ExportTraceServiceRequest::decode(outgoing.traces[0].0.as_slice()).unwrap();
     let resource = request.resource_spans[0].resource.as_ref().unwrap();
@@ -255,6 +294,61 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
     let scope = &request.resource_spans[0].scope_spans[0];
     assert_eq!(scope.scope.as_ref().unwrap().name, "trogonai-harness");
     assert_eq!(scope.schema_url, crate::conventions::SCHEMA_URL);
+}
+
+#[test]
+fn a_call_that_loaded_a_skill_is_named_for_it_and_carries_its_name() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![skill_call(3, None)], SECOND);
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].name, "execute_tool skill code-review");
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.name").as_deref(),
+        Some("code-review")
+    );
+    assert_eq!(string(&spans[0].attributes, "gen_ai.skill.resource.name"), None);
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.tool.name").as_deref(),
+        Some("skill")
+    );
+    // The conventions put the skill's name on the span only, not on the metric.
+    let metrics = metrics_of(&outgoing);
+    let duration = named(&metrics, "gen_ai.execute_tool.duration");
+    let Some(metric::Data::Histogram(histogram)) = &duration.data else {
+        unreachable!("the duration is a histogram");
+    };
+    assert!(
+        histogram
+            .data_points
+            .iter()
+            .flat_map(|point| &point.attributes)
+            .all(|pair| pair.key != "gen_ai.skill.name")
+    );
+}
+
+#[test]
+fn a_read_of_a_skill_resource_is_named_for_the_skill_and_the_resource() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![skill_call(3, Some("references/review_policy.md"))], SECOND);
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(
+        spans[0].name, "execute_tool skill code-review references/review_policy.md",
+        "the conventions' `read_skill_resource` refinement never names it for the skill alone"
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.name").as_deref(),
+        Some("code-review")
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.resource.name").as_deref(),
+        Some("references/review_policy.md")
+    );
 }
 
 #[test]
@@ -377,7 +471,58 @@ fn a_turn_still_open_at_shutdown_is_closed_as_abandoned() {
         attribute(&spans[0].attributes, "trogonai.turn.abandoned"),
         Some(&any_value::Value::BoolValue(true))
     );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.agent.version").as_deref(),
+        Some(VERSION)
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "trogonai.model_profile.id").as_deref(),
+        Some(PROFILE)
+    );
     assert!(spans_of(&exporter.close(131 * SECOND)).is_empty());
+}
+
+#[test]
+fn a_turn_under_no_served_definition_names_no_agent_version() {
+    let mut exporter = Exporter::new(config(), 0);
+    let Record::TurnFinished(turn) = finished(TurnOutcome::Completed) else {
+        unreachable!("a finished turn");
+    };
+
+    let outgoing = exporter.take(
+        vec![Record::TurnFinished(TurnFinished {
+            agent_version: None,
+            ..turn
+        })],
+        113 * SECOND,
+    );
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(string(&spans[0].attributes, "gen_ai.agent.version"), None);
+}
+
+#[test]
+fn a_turn_whose_opening_was_never_seen_still_names_its_model_profile() {
+    let mut exporter = Exporter::new(config(), 0);
+    let Record::TurnFinished(turn) = finished(TurnOutcome::Completed) else {
+        unreachable!("a finished turn");
+    };
+
+    let outgoing = exporter.take(
+        vec![Record::TurnFinished(TurnFinished {
+            model_profile: Some("model/zai/glm-5.2".to_owned()),
+            ..turn
+        })],
+        113 * SECOND,
+    );
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(
+        string(&spans[0].attributes, "trogonai.model_profile.id").as_deref(),
+        Some("model/zai/glm-5.2")
+    );
 }
 
 #[test]
@@ -489,4 +634,45 @@ fn a_tools_request_is_a_client_span_under_its_call_and_counts_as_an_http_request
 
     let metrics = metrics_of(&outgoing);
     assert_eq!(histogram_count(named(&metrics, "http.client.request.duration")), 3);
+}
+
+fn context_rule() -> Record {
+    Record::ContextRule(ContextRule {
+        within: context(1),
+        scope: scope(),
+        at: 100 * SECOND,
+        path: "AGENTS.md".to_owned(),
+        rule_scope: Some("workspace"),
+        load_reason: "turn_start",
+        action: "loaded",
+        omission_reason: None,
+        bytes: Some(10),
+        observed_bytes: None,
+        revision: Some("00".repeat(32)),
+    })
+}
+
+#[test]
+fn an_instruction_file_event_goes_out_as_a_log_record_and_adds_no_span_or_metric() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![context_rule(), context_rule()], SECOND);
+
+    assert_eq!(outgoing.logs.len(), 1);
+    assert_eq!(outgoing.logs[0].1, 2);
+    assert!(spans_of(&outgoing).is_empty());
+    assert!(outgoing.metrics.is_none(), "an event counts nothing");
+}
+
+#[test]
+fn events_are_not_sent_without_a_logs_endpoint() {
+    let mut exporter = Exporter::new(
+        Config {
+            logs_endpoint: None,
+            ..config()
+        },
+        0,
+    );
+
+    assert!(exporter.take(vec![context_rule()], SECOND).logs.is_empty());
 }

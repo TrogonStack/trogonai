@@ -1,0 +1,24 @@
+# Copy these settings and supply the tenant's actual endpoints and existing Secret names.
+# Source charts also require serviceImage.tag and serviceImage.digest from the published image.
+board:
+  tenant: TENANT_ACCOUNT
+  nats:
+    url: tls://nats.example.invalid:4222
+    credentialsSecret:
+      name: board-nats-credentials
+      key: credentials.creds
+  oidc:
+    issuer: https://identity.example.invalid
+    audience: board
+  spicedb:
+    endpoint: https://permissions.example.invalid
+    tokenSecret:
+      name: board-spicedb-token
+      key: token
+  telemetry:
+    otlpMetricsEndpoint: ""
+ingress:
+  enabled: true
+  className: nginx
+  host: board.example.invalid
+  tlsSecretName: board-tls

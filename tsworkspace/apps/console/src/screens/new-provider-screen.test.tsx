@@ -117,6 +117,25 @@ describe('registration form', () => {
     expect(screen.queryByLabelText('OpenAI output limit field')).not.toBeInTheDocument();
   });
 
+  it('defaults the authorization scheme from the selected protocols until the user picks one', async () => {
+    const user = userEvent.setup();
+    renderApp('/providers/new');
+    await screen.findByRole('form', { name: 'Register provider connection' });
+    const scheme = screen.getByLabelText('Authorization scheme');
+
+    expect(scheme).toHaveDisplayValue('Bearer token');
+    await user.click(screen.getByRole('checkbox', { name: 'Gemini generateContent' }));
+    expect(scheme).toHaveDisplayValue('x-goog-api-key');
+    await user.click(screen.getByRole('checkbox', { name: 'Gemini generateContent' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Anthropic Messages' }));
+    expect(scheme).toHaveDisplayValue('x-api-key');
+
+    await user.selectOptions(scheme, 'Bearer token');
+    await user.click(screen.getByRole('checkbox', { name: 'Anthropic Messages' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Gemini generateContent' }));
+    expect(scheme).toHaveDisplayValue('Bearer token');
+  });
+
   it('rejects an http base URL and a pasted credential reference', async () => {
     const user = userEvent.setup();
     renderApp('/providers/new');

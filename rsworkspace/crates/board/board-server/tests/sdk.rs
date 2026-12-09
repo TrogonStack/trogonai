@@ -13,12 +13,20 @@ mod cloning_tests;
 #[path = "sdk/comments.rs"]
 mod comments_tests;
 use board_runtime::test_support as common;
+#[path = "sdk/configured_identity.rs"]
+mod configured_identity_tests;
+#[path = "sdk/configured_projects.rs"]
+mod configured_projects_tests;
+#[path = "sdk/connector_sources.rs"]
+mod connector_sources_tests;
 #[path = "sdk/connector_sync_access.rs"]
 mod connector_sync_access_tests;
 #[path = "sdk/discovery.rs"]
 mod discovery_tests;
 #[path = "sdk/forms_public.rs"]
 mod forms_public_tests;
+#[path = "sdk/generic_sync_records.rs"]
+mod generic_sync_records_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]
@@ -29,16 +37,22 @@ mod issue_api_tests;
 mod message_reactions_tests;
 #[path = "sdk/multi_select.rs"]
 mod multi_select_tests;
+#[path = "sdk/provider_sources.rs"]
+mod provider_sources_tests;
 #[path = "sdk/slack_delivery.rs"]
 mod slack_delivery_tests;
 #[path = "sdk/slack_inbound.rs"]
 mod slack_inbound_tests;
 #[path = "sdk/slack_sdk.rs"]
 mod slack_sdk_tests;
+#[path = "sdk/source_import.rs"]
+mod source_import_tests;
 #[path = "sdk/suggestions.rs"]
 mod suggestions_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
+#[path = "sdk/trogonai_source_backend.rs"]
+mod trogonai_source_backend_tests;
 #[path = "sdk/trogonai_sync_backend.rs"]
 mod trogonai_sync_backend_tests;
 #[path = "sdk/vercel_attachments.rs"]
@@ -79,7 +93,7 @@ mod vercel_watchers_tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1 as api;
 use board_domain::board::{AccessContext, Permission, Principal};
 use board_runtime::{Store, access::Caller};
 use board_server::{Gateway, auth::Authority};
@@ -419,7 +433,7 @@ async fn check_stream_transports(
     };
     let inbox = nats.new_inbox();
     let mut replies = nats.subscribe(inbox.clone()).await.unwrap();
-    nats.publish_with_reply_and_headers("board.v1.Tail", inbox, headers, request.encode_to_vec().into())
+    nats.publish_with_reply_and_headers("trogonai.board.v1.Tail", inbox, headers, request.encode_to_vec().into())
         .await
         .unwrap();
     let message = tokio::time::timeout(Duration::from_secs(10), replies.next())

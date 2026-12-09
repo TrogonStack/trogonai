@@ -1,17 +1,14 @@
 use crate::{
-    board::{ChannelPath, GrantScope},
+    board::{ChannelPath, GrantScope, Principal},
     thread::{ActorProfile, Content, Labels},
     watcher::Owner,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    convert::Infallible,
     num::{NonZeroU32, NonZeroU64},
     time::Duration,
 };
-use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
-};
+use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::EventIdentity;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +67,8 @@ pub struct VercelSchedule {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleCancellation {
     pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub principal: Option<Principal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_repository_id: Option<String>,
     pub reason: ScheduleCancellationReason,
@@ -133,38 +132,6 @@ impl ScheduleEvent {
     }
 }
 impl EventIdentity for ScheduleEvent {}
-impl EventType for ScheduleEvent {
-    type Error = Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        Ok(self.kind())
-    }
-}
-impl EventEncode for ScheduleEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        serde_json::to_vec(self)
-    }
-}
-impl EventDecode for ScheduleEvent {
-    type Error = serde_json::Error;
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if !matches!(
-            data.event_type,
-            "schedule.created"
-                | "schedule.started"
-                | "schedule.delivered"
-                | "schedule.canceled"
-                | "schedule.access_revoked"
-        ) {
-            return Ok(EventDecodeOutcome::Skipped);
-        }
-        let event: Self = serde_json::from_slice(data.payload)?;
-        if event.kind() != data.event_type {
-            return Err(serde::de::Error::custom("schedule event type mismatch"));
-        }
-        Ok(EventDecodeOutcome::Decoded(event))
-    }
-}
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ScheduleError {
@@ -182,6 +149,7 @@ pub enum ScheduleError {
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleState(pub Option<ScheduleView>);
+
 impl Evolve<ScheduleEvent> for ScheduleState {
     type Error = ScheduleError;
     fn evolve(mut self, event: &ScheduleEvent) -> Result<Self, ScheduleError> {
@@ -286,5 +254,8 @@ impl Decider for ScheduleCommand {
     }
 }
 
+mod proto;
 #[cfg(test)]
 mod tests;
+
+pub use proto::{ScheduleEventDecodeError, ScheduleProtoError, ScheduleSnapshotDecodeError};

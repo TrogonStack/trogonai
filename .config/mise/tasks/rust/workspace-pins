@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#MISE description="Fail if a workspace member pins its own version of a crate the workspace already pins"
+#MISE dir="rsworkspace"
+#
+# A member that pins `foo = "=1.2.3"` while the workspace pins foo too stops
+# resolving the moment Dependabot moves the workspace pin, which is how
+# Dependabot's #1745 broke. Members use `foo = { workspace = true }`, adding
+# features or `optional` as they need. Path dependencies are not checked.
+set -euo pipefail
+
+exec python3 - "$@" <<'PY'
+import json
+import pathlib
+import subprocess
+import sys
+import tomllib
+
+# (manifest relative to rsworkspace, dependency) -> why it keeps its own pin.
+ALLOWED = {
+    ("crates/platform/trogon-gateway/Cargo.toml", "base64"): "uses the base64 0.22 API; the workspace is on 0.23",
+    ("crates/platform/trogon-webhooks/Cargo.toml", "base64"): "uses the base64 0.22 API; the workspace is on 0.23",
+    ("crates/peers/trogon-peer/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
+    ("crates/peers/trogon-peer-service/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
+    ("crates/platform/trogonai-proto/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
+    ("crates/scheduler/trogon-scheduler-domain/Cargo.toml", "chrono"): "turns default features off; the workspace entry turns them on",
+    ("crates/scheduler/trogon-scheduler-domain/Cargo.toml", "uuid"): "turns default features off; the workspace entry turns them on",
+}
+TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+
+root = pathlib.Path.cwd()
+pinned = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["dependencies"]
+meta = json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
+members = set(meta["workspace_members"])
+
+violations = []
+for package in meta["packages"]:
+    if package["id"] not in members:
+        continue
+    manifest_path = pathlib.Path(package["manifest_path"])
+    manifest = tomllib.loads(manifest_path.read_text())
+    relative = manifest_path.relative_to(root).as_posix()
+    tables = [(name, manifest.get(name, {})) for name in TABLES]
+    for target, sections in manifest.get("target", {}).items():
+        tables += [(f"target.{target}.{name}", sections.get(name, {})) for name in TABLES]
+    for table, dependencies in tables:
+        for name, spec in dependencies.items():
+            if name not in pinned or (relative, name) in ALLOWED:
+                continue
+            if isinstance(spec, dict) and (spec.get("workspace") or "path" in spec or "git" in spec or "package" in spec):
+                continue
+            violations.append(f"{relative} [{table}] {name}: use {name} = {{ workspace = true }}")
+
+if violations:
+    print("These members pin their own version of a crate the workspace pins:", file=sys.stderr)
+    print("\n".join(violations), file=sys.stderr)
+    sys.exit(1)
+PY

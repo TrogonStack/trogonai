@@ -70,6 +70,8 @@ jobs:
     # nothing to lint runs no steps, so it stays hosted rather than hold a
     # slot for nothing, and forks always stay hosted.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && needs.scope.outputs.packages != '' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    # The whole workspace takes about 12 minutes.
+    timeout-minutes: 60
     permissions:
       actions: write
       contents: read
@@ -86,13 +88,22 @@ jobs:
           install-args: rust python buf cargo:cargo-dylint cargo:dylint-link
           dylint-toolchain-dir: rsworkspace/dylints/trogonai_dylint
 
+      - name: Choose the cache writer
+        id: cache-writer
+        if: ${{ needs.scope.outputs.packages != '' }}
+        env:
+          CI_REF: ${{ github.ref }}
+          CI_EVENT_NAME: ${{ github.event_name }}
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: mise run --skip-tools github:workflows:ci-dylint:cache-writer
+
       - name: Cache dependencies
         if: ${{ needs.scope.outputs.packages != '' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: v1-dylint
           workspaces: rsworkspace -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ steps.cache-writer.outputs.save }}
 
       # The tests read only the lint library, its toolchain and the setup, and
       # every change to those selects the whole workspace.

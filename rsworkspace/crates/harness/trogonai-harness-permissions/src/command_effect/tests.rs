@@ -332,7 +332,7 @@ fn planner_preserves_quoted_shell_metacharacters_as_literal_argv() {
     ];
     for (command, expected) in cases {
         let direct = expect_direct(command, TargetOs::Linux);
-        assert_eq!(direct.stages[0].argv[2], expected);
+        expect_argv(&["/usr/bin/printf", "--", "%s", expected], &direct.stages[0].argv);
     }
 
     expect_approval(
@@ -391,6 +391,16 @@ fn planner_pins_read_only_git_inspection_to_hardened_argv_and_environment() {
             "core.hooksPath=/dev/null",
             "-c",
             "log.showSignature=false",
+            "-c",
+            "gpg.program=/usr/bin/false",
+            "-c",
+            "gpg.openpgp.program=/usr/bin/false",
+            "-c",
+            "gpg.ssh.program=/usr/bin/false",
+            "-c",
+            "gpg.x509.program=/usr/bin/false",
+            "-c",
+            "protocol.allow=never",
             "diff",
             "--no-ext-diff",
             "--no-textconv",
@@ -560,9 +570,23 @@ fn planner_generated_printf_grammar_accepts_only_exact_productions_and_data_coun
 }
 
 #[test]
+fn planner_printf_data_cannot_be_parsed_as_options() {
+    for target_os in [TargetOs::MacOs, TargetOs::Linux] {
+        for data in ["--help", "--version", "--", "-x"] {
+            let command = build_printf_command("%s", &[data]);
+            let direct = expect_direct(&command, target_os);
+            expect_argv(&["/usr/bin/printf", "--", "%s", data], &direct.stages[0].argv);
+        }
+    }
+}
+
+#[test]
 fn planner_preserves_accepted_printf_argv_exactly() {
     let direct = expect_direct("printf '%s%s' '-x' 'caf\u{e9}'", TargetOs::MacOs);
-    expect_argv(&["/usr/bin/printf", "%s%s", "-x", "caf\u{e9}"], &direct.stages[0].argv);
+    expect_argv(
+        &["/usr/bin/printf", "--", "%s%s", "-x", "caf\u{e9}"],
+        &direct.stages[0].argv,
+    );
 }
 
 #[cfg(unix)]
@@ -617,6 +641,9 @@ fn planner_native_printf_forms_match_shell_visible_execution() {
         r"printf 'hello\n'",
         "printf '%%'",
         "printf '%s' '--help'",
+        "printf '%s' '--version'",
+        "printf '%s' '--'",
+        "printf '%s' '-x'",
         "printf '%s%s' one two",
         "printf '%s' 'caf\u{e9}'",
     ] {
@@ -761,74 +788,4 @@ fn planner_bounds_ls_operands_at_sixty_four() {
 
     accepted.push_str(" overflow");
     expect_approval(&accepted, false, TargetOs::Linux, ApprovalReason::UnsupportedArgument);
-}
-
-#[test]
-fn known_reversible_auto_commands_exclude_destructive_and_hidden_effects() {
-    for command in [
-        "node -v",
-        "node -v && npm -v",
-        "which node npm && node -v",
-        "git status --short --branch",
-        "git remote -v",
-        "git worktree list --porcelain",
-        "git fetch origin main",
-        "git fetch --all --tags --depth=1 -- origin main",
-        "git fetch --recurse-submodules=on-demand",
-        "git fetch -- --upload-pack=x",
-        "git fetch https://example.com/repository main",
-        "git fetch HTTPS://example.com/repository",
-        "git fetch ssh://git@example.com/repository.git",
-        "git fetch git@example.com:repository.git",
-        "git fetch file:///tmp/repository",
-        "git fetch ../other main",
-        "npm install 2>&1",
-        "npm run dev",
-        "zig build test",
-        "bun test",
-    ] {
-        assert!(
-            known_reversible_auto_command(command, false),
-            "{command:?} should be reversible"
-        );
-    }
-    for command in [
-        "rm -rf .",
-        "git rm -r netlify",
-        "git push origin HEAD",
-        "cat ~/.ssh/id_rsa",
-        "sh -c 'npm install'",
-        "npm exec -- rm -rf .",
-        "npm install --prefix=/tmp/global",
-        "npm install --location global",
-        "git fetch --prune origin",
-        "git fetch '&&' git status --prune",
-        "git fetch \\&\\& git status --prune",
-        "git status #note",
-        "npm test #note",
-        "git fetch --upload-pack=x .",
-        "git fetch --upl=x .",
-        "git fetch --upload-pack x .",
-        "git fetch -p",
-        "git fetch --filter=blob:none",
-        "git fetch ^nomatch .",
-        "git fetch --prun#e",
-        "git fetch probe::x",
-        "git fetch ext::sh",
-        "git fetch 'probe.v2+x::y' main",
-        "git fetch -- probe::x",
-        "git fetch origin -- probe::x",
-        "git fetch --multiple origin probe::x",
-        "git fetch probe://host/repository",
-        "git fetch PROBE://host/repository",
-        "git fetch ftp://host/repository",
-        "npm install react@^18",
-        "npm test x##",
-    ] {
-        assert!(
-            !known_reversible_auto_command(command, false),
-            "{command:?} should require review"
-        );
-    }
-    assert!(!known_reversible_auto_command("npm run dev", true));
 }

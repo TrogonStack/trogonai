@@ -153,7 +153,8 @@ jobs:
         with:
           prefix-key: v1-sandbox-conformance-benches
           workspaces: rsworkspace -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Hosted runs only: see the Cargo-only tests in ci-cargo.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Build the benches
         run: mise run --skip-tools github:workflows:ci-sandbox-conformance:benches

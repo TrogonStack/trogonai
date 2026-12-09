@@ -12,4 +12,7 @@ pub struct WorkerSelectionConstraints<'a> {
     /// The lease restores a provider-native snapshot, which only a worker that
     /// advertises native snapshots can do.
     pub native_snapshot_input: bool,
+    /// This broker's picks that workers' heartbeats may not count yet; a
+    /// targeted pick ranks workers by their load with these added.
+    pub reserved: Option<&'a super::ReservedLoad>,
 }

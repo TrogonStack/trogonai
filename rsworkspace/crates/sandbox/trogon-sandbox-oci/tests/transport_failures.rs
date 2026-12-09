@@ -4,6 +4,7 @@ use serde_json::json;
 use support::{RejectionMessage, TestResult, artifact, limits, no_authorization, sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use trogon_sandbox_oci::OciError;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -108,7 +109,7 @@ async fn token_responses_are_checked() -> TestResult {
 }
 
 #[tokio::test]
-async fn token_endpoint_failures_are_refused() -> TestResult {
+async fn a_failing_token_endpoint_is_unavailable() -> TestResult {
     let (server, target) = manifest_server(b"blob").await?;
     let registry = server.address().to_string();
     server.reset().await;
@@ -124,7 +125,15 @@ async fn token_endpoint_failures_are_refused() -> TestResult {
         ))
         .mount(&server)
         .await;
-    assert!(pull_fails(&server, &target).await?.contains("HTTP 500"));
+    let error = support::client_for(&registry)?
+        .pull_artifact_bounded(&target, limits())
+        .await
+        .err()
+        .ok_or("pull must fail")?;
+    assert!(
+        matches!(&error, OciError::Unavailable(message) if message.contains("HTTP 500")) && error.is_transient(),
+        "{error:?}"
+    );
     Ok(())
 }
 

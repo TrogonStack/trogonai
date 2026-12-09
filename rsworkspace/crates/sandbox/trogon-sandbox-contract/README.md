@@ -324,6 +324,9 @@ reader never mistakes its absence for `allow`. An `IpRange` is CIDR notation; an
 CIDR range, a single address, or an address with a port that allows that destination on that port only. A `DomainPattern` is a host, a
 `*.` wildcard, or `*`, with an optional `Port`; a `Host` is a lowercase DNS name
 or an IP address in WHATWG form, and an IPv4-mapped IPv6 address reads as IPv4.
+A `RequestRuleAction` is `allow`, `deny`, or `allow_up_to` with a `CallLimit`:
+at least one request in a fixed window of 1 to 86400 seconds, written
+`{"allow_up_to": {"maximum": 60, "window_seconds": 3600}}`.
 `HttpMethod`, `HeaderName`, `HeaderValue`, and `PathPrefix` bound and normalize
 what a request rule names, and the matcher DSL and credential injection reuse
 `HttpMethod` and `HeaderName`. A `ForwardUrl` is a URL with no query or
@@ -332,9 +335,20 @@ query and fragment of its target on deserialization too. `DeniedDomain` exposes
 its `target` and `port` rather than a `DomainPattern`, and `PortAccess` and
 `SshAccess` redact secrets in `Debug`. `DecideRequest` and `DecideResponse` carry a
 connection verdict, and `RequestDecideRequest` and `RequestDecideResponse` carry
-a per-request one, whose `Debug` shows header names but never values.
+a per-request one, whose `Debug` shows header names but never values. Both
+questions may carry a `LeaseActivity`, a bounded list of `DestinationActivity`
+that names bindings but never values. A `RequestDecideRequest` may offer a
+`HoldTicket`, whose `HoldId` is one NATS subject token, so the decider can answer
+`hold` and send its verdict later; the proxy answers that verdict with a
+`HeldVerdictReply`.
 `EgressViolation` and `FsViolation` report a refusal, using a `SecretName` or a
-canonical `LiteralPath`. `GetSandboxDomainRequest`, `NativeHandleRequest`, and
+canonical `LiteralPath`. `EgressRecord` reports a connection or a request the
+egress proxy let through: the `EgressAllowance` that let it (a domain rule's
+pattern, an allow range, allow-all, or the decider), the `EgressCarriage`
+(`spliced`, `terminated` or `plain`), and for a request, a `RecordedRequest`
+whose target is cut like a `RefusedRequest`'s, the `SecretName` of each binding
+substituted in it, and the `EgressCredential` a rule added. None of them carries
+a value. `GetSandboxDomainRequest`, `NativeHandleRequest`, and
 `SshAccessRequest` and their responses are tagged by `outcome`. Every flag on
 these types is a two-variant enum, such as `BodyTruncation`, serialized as a
 JSON boolean. These types describe messages and policy; they do not match a

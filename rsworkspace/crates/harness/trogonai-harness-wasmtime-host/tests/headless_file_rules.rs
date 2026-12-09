@@ -164,7 +164,7 @@ async fn write_all(mode: PermissionMode, rules: &[PermissionRule]) -> anyhow::Re
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let exit = tokio::time::timeout(
-        Duration::from_secs(60),
+        Duration::from_secs(180),
         run_headless(
             support::required_component("trogonai-embed.wasm").expect("embed component required"),
             state,

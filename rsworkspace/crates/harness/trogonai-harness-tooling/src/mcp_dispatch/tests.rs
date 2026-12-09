@@ -25,6 +25,7 @@ fn binding() -> McpToolBinding {
 struct Catalog {
     search: Option<Result<SearchResult, RuntimeError>>,
     schema: Option<Result<Option<ToolSchemaResult>, RuntimeError>>,
+    nearest: Vec<&'static str>,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -46,6 +47,10 @@ impl DynamicToolCatalog for Catalog {
         _cancel: Option<&trogonai_harness_host::CancelToken>,
     ) -> Result<Option<ToolSchemaResult>, RuntimeError> {
         self.schema.clone().expect("a schema answer the test set up")
+    }
+
+    async fn nearest(&self, _name: &str, _access: Access<'_>) -> Vec<String> {
+        self.nearest.iter().map(|name| (*name).to_owned()).collect()
     }
 }
 
@@ -155,7 +160,51 @@ fn a_selection_the_caller_may_not_have_is_not_found() {
             ))
             .expect_err("no such tool"),
         ),
-        unselectable_tool_message("mcp__db__query"),
+        unselectable_tool_message("mcp__db__query", &[]),
+    );
+}
+
+#[test]
+fn a_selection_missing_its_server_prefix_names_the_tools_it_could_have_meant() {
+    let catalog = Catalog {
+        schema: Some(Ok(None)),
+        nearest: vec!["mcp_mnemos_mnemos_recall", "mcp_mnemos_mnemos_context"],
+        ..Catalog::default()
+    };
+
+    assert_eq!(
+        failed(
+            block_on(run_select(
+                Some(&catalog),
+                &selecting("mnemos_recall"),
+                Access::Unrestricted
+            ))
+            .expect_err("no such tool"),
+        ),
+        "Dynamic MCP tool not found or not allowed: mnemos_recall. Closest tools you may select: \
+         `mcp_mnemos_mnemos_recall`, `mcp_mnemos_mnemos_context`. Call mcp_select_tool with one of \
+         these exact names.",
+    );
+}
+
+#[test]
+fn a_refused_name_is_not_suggested_back_to_itself() {
+    let catalog = Catalog {
+        schema: Some(Ok(None)),
+        nearest: vec!["mcp_db_query"],
+        ..Catalog::default()
+    };
+
+    assert_eq!(
+        failed(
+            block_on(run_select(
+                Some(&catalog),
+                &selecting("mcp_db_query"),
+                Access::Unrestricted
+            ))
+            .expect_err("not allowed"),
+        ),
+        unselectable_tool_message("mcp_db_query", &[]),
     );
 }
 
@@ -165,7 +214,7 @@ fn a_name_no_tool_could_carry_is_refused_without_asking_the_catalogue() {
 
     assert_eq!(
         failed(block_on(run_select(Some(&catalog), &selecting(""), Access::Unrestricted)).expect_err("an empty name"),),
-        unselectable_tool_message(""),
+        unselectable_tool_message("", &[]),
     );
 }
 

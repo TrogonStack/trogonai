@@ -1654,8 +1654,19 @@ submit(credentials, async () => {
   byId("board-name").textContent = result.name;
   document.title = result.name + " · Board channels";
   byId("connect").hidden = true;
+  post.hidden = true;
   workspace.hidden = false;
   byId("disconnect").hidden = false;
+  try {
+    await restoreDestination();
+  } finally {
+    post.hidden = false;
+  }
+  startWorkspaceFeed();
+  await refreshSchedules();
+});
+
+async function restoreDestination() {
   const preferred = destination.get("channel");
   const text = destination.get("text") || "";
   const labels = destination.getAll("label");
@@ -1674,9 +1685,7 @@ submit(credentials, async () => {
     threadRows(await loadThreads(currentChannel));
     updateLocation();
   }
-  startWorkspaceFeed();
-  await refreshSchedules();
-});
+}
 
 submit(search, async () => {
   const text = search.elements.text.value.trim();

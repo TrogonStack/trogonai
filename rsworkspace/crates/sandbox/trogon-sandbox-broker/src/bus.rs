@@ -8,11 +8,11 @@ pub trait BrokerBus: Send + Sync {
     async fn request(&self, subject: &str, payload: Bytes) -> anyhow::Result<Bytes>;
     async fn publish(&self, subject: &str, payload: Bytes) -> anyhow::Result<()>;
 
-    /// Same as `publish`, but tagged with a `Nats-Msg-Id` so a repeat of the
-    /// same event is recognisable: a JetStream stream capturing the subject
-    /// drops it within its duplicate window, and a subscriber can compare the
-    /// header. For events a retry may send twice. Transports without headers
-    /// fall back to a plain publish.
+    /// Same as `publish`, but for an event that must not be lost: it succeeds
+    /// only once a JetStream stream capturing the subject has stored it. The
+    /// `Nats-Msg-Id` lets the stream drop a repeat within its duplicate
+    /// window, so a caller retries a failed publish without sending the event
+    /// twice. Transports without streams fall back to a plain publish.
     async fn publish_with_msg_id(&self, subject: &str, _msg_id: &str, payload: Bytes) -> anyhow::Result<()> {
         self.publish(subject, payload).await
     }

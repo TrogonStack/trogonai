@@ -7,6 +7,7 @@
 //! `target/components/trogonai-script-sandbox.wasm`, which
 //! `mise run harness:component-script-sandbox` builds with wasi-sdk, so they are
 //! ignored by default; run them with `--ignored` after building it.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

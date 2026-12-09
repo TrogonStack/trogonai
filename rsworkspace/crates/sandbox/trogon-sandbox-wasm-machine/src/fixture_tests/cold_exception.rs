@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogon_sandbox_wasm_machine::{ExceptionRetirementObservation, ExceptionRetirementStatus, Machine, MachineError};
 
 use super::TestResult;
@@ -120,7 +121,7 @@ impl Journal {
     }
 
     fn from_environment() -> Result<Self, JournalError> {
-        match std::env::var_os("SANDBOX_COLD_EXCEPTION_PATH") {
+        match SystemEnv.var_os("SANDBOX_COLD_EXCEPTION_PATH") {
             Some(path) => Self::open(Path::new(&path)),
             None => Ok(Self::disabled()),
         }

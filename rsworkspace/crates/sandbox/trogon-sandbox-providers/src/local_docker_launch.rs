@@ -150,6 +150,11 @@ impl LocalDockerProvider {
 
         let image_detail = spec.image.as_str().to_string();
         let start_result = run_phase(emitter, SandboxPhase::BootRuntime, Some(image_detail), || async {
+            // The lease passed admission before it reached this provider, so its image may be fetched.
+            self.engine
+                .ensure_image(&run_spec.image)
+                .await
+                .map_err(|error| error.during("docker image pull failed"))?;
             self.engine
                 .create_and_start(run_spec)
                 .await

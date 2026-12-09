@@ -1,12 +1,10 @@
+mod constants;
+use constants::{INTERVAL, MARKER_KINDS, MAX_JSON_BYTES, MAX_RECORDS};
+
 use std::time::Duration;
 
 use serde::Serialize;
 use trogon_sandbox_wasm_machine::MachineDisposition;
-
-const INTERVAL: Duration = Duration::from_secs(5);
-const MAX_RECORDS: u16 = 256;
-const MAX_JSON_BYTES: usize = 995 + trogon_sandbox_wasm_machine::BootObservation::MAX_V2_JSON_BYTES
-    - trogon_sandbox_wasm_machine::BootObservation::MAX_JSON_BYTES;
 
 #[derive(Clone, Copy, Default, Serialize)]
 pub(crate) struct BridgeCounters {
@@ -93,25 +91,6 @@ impl UartMarker {
 #[derive(Default, Serialize)]
 #[serde(transparent)]
 struct ObservedMarkers(u16);
-
-const MARKER_KINDS: [UartMarker; 16] = [
-    UartMarker::KernelBanner,
-    UartMarker::BsdRoot,
-    UartMarker::RootMount,
-    UartMarker::Launchd,
-    UartMarker::Panic,
-    UartMarker::Panic,
-    UartMarker::DyldLibrary,
-    UartMarker::DyldSymbol,
-    UartMarker::HelperFilesystem,
-    UartMarker::HelperNetwork,
-    UartMarker::HelperExec,
-    UartMarker::HelperEntry,
-    UartMarker::FilesystemReady,
-    UartMarker::NetworkReady,
-    UartMarker::ActorAsyncEntry,
-    UartMarker::ActorBootstrapEnter,
-];
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]

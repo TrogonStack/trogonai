@@ -7,6 +7,7 @@ pub enum ProviderKind {
     K8sMicroVm,
     Subprocess,
     LocalDocker,
+    DockerSandboxes,
     Daytona,
     Modal,
     Hyperlight,
@@ -22,6 +23,8 @@ pub enum ProviderKind {
     Vercel,
     Space,
     Agent37,
+    Instabox,
+    Celesto,
     Wasmcloud,
     Mock,
 }
@@ -40,6 +43,11 @@ pub enum IsolationTier {
 }
 
 impl IsolationTier {
+    /// Providers eligible for a generic request at this tier.
+    ///
+    /// This is an implicit-placement list, not the inverse of
+    /// [`ProviderKind::isolation_tiers`]: a provider that requires an
+    /// explicit sole-provider request can be omitted here.
     pub fn providers_supporting(self) -> &'static [ProviderKind] {
         match self {
             Self::EmulatedVm => &[ProviderKind::DarwinVm],
@@ -66,6 +74,8 @@ impl IsolationTier {
                 ProviderKind::Vercel,
                 ProviderKind::Space,
                 ProviderKind::DarwinVm,
+                ProviderKind::DockerSandboxes,
+                ProviderKind::Instabox,
             ],
             Self::FullVm => &[ProviderKind::KubeVirt, ProviderKind::Proxmox],
             Self::WasmMicroVm => &[ProviderKind::V8Wasm, ProviderKind::Hyperlight, ProviderKind::DarwinVm],
@@ -78,6 +88,7 @@ impl ProviderKind {
         match self {
             Self::Subprocess => &[IsolationTier::Container, IsolationTier::Bwrap],
             Self::LocalDocker | Self::Daytona => &[IsolationTier::Container],
+            Self::DockerSandboxes => &[IsolationTier::MicroVm],
             Self::Modal | Self::Agent37 => &[IsolationTier::UserSpaceKernel],
             Self::K8sMicroVm => &[IsolationTier::UserSpaceKernel, IsolationTier::MicroVm],
             Self::AzureContainerApps => &[IsolationTier::MicroVm],
@@ -90,6 +101,7 @@ impl ProviderKind {
             Self::Firecracker => &[IsolationTier::MicroVm],
             Self::Fly | Self::E2b | Self::Vercel | Self::Space => &[IsolationTier::MicroVm],
             Self::Proxmox => &[IsolationTier::MicroVm, IsolationTier::FullVm],
+            Self::Instabox | Self::Celesto => &[IsolationTier::MicroVm],
             Self::KubeVirt => &[IsolationTier::FullVm],
             Self::Hyperlight | Self::V8Wasm => &[IsolationTier::WasmMicroVm],
             // In-process Wasm on the operator's host, always leased by explicit provider

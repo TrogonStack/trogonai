@@ -292,6 +292,18 @@ impl SettingsReader {
         if let Some(value) = bool_at(root, "subagent_worktrees")? {
             settings.subagent_worktrees = Some(value);
         }
+        if let Some(value) = bool_at(root, "project_notes")? {
+            settings.project_notes = Some(value);
+        }
+        if let Some(value) = bool_at(root, "session_history")? {
+            settings.session_history = Some(value);
+        }
+        if let Some(value) = bool_at(root, "notes_review")? {
+            settings.notes_review = Some(value);
+        }
+        if let Some(value) = bool_at(root, "prompt_cache_keepalive")? {
+            settings.prompt_cache_keepalive = Some(value);
+        }
         if let Some(bytes) = integer_at(root, "max_tool_result_bytes")? {
             let bytes = usize::try_from(bytes)
                 .ok()

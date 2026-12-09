@@ -1,7 +1,6 @@
 //! External MCP edits are adopted at an idle native use boundary.
 
-use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 #[path = "../../trogonai-harness-cli/tests/support/pty_harness.rs"]
 mod pty_harness_tests;
@@ -10,6 +9,21 @@ use pty_harness_tests as pty_harness;
 mod terminal_acceptance_tests;
 use terminal_acceptance::Reply;
 use terminal_acceptance_tests as terminal_acceptance;
+#[path = "../../trogonai-harness-cli/tests/support/fixture_server.rs"]
+mod fixture_server;
+use fixture_server::FixtureServer;
+
+fn oauth_fixture(home: &std::path::Path) -> FixtureServer {
+    let mut command = Command::new("/usr/bin/python3");
+    command
+        .args(["-I", "-S"])
+        .arg(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../trogonai-harness-cli/tests/fixtures/mcp_oauth_server.py"),
+        )
+        .arg(home.join("oauth-wire.internal.trogonai.md"));
+    FixtureServer::start(command)
+}
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]
 #[test]
@@ -20,24 +34,11 @@ fn opening_the_mcp_menu_adopts_external_profile_changes() {
     }
     let provider = terminal_acceptance::Provider::new(Vec::new());
     let profile = terminal_acceptance::Profile::new("mcp-on-use", Some(provider.url()), false);
-    let mut fixture = Command::new("/usr/bin/python3")
-        .args(["-I", "-S"])
-        .arg(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../trogonai-harness-cli/tests/fixtures/mcp_oauth_server.py"),
-        )
-        .arg(profile.home().join("oauth-wire.internal.trogonai.md"))
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut base = String::new();
-    BufReader::new(fixture.stdout.take().unwrap())
-        .read_line(&mut base)
-        .unwrap();
+    let fixture = oauth_fixture(profile.home());
     let pty = pty_harness::AcceptancePty::start(TEST, &profile, &["tui"]);
     std::fs::write(
         profile.home().join(".trogonai-agent/mcp.json"),
-        serde_json::json!({"mcp":{"outside-profile":{"type":"http", "url":format!("{}/old", base.trim())}}})
+        serde_json::json!({"mcp":{"outside-profile":{"type":"http", "url":format!("{}/old", fixture.base)}}})
             .to_string(),
     )
     .unwrap();
@@ -45,8 +46,6 @@ fn opening_the_mcp_menu_adopts_external_profile_changes() {
     let output = pty.until("outside-profile");
     pty_harness::write_master(&pty.master, b"\x1b");
     pty.finish();
-    let _ = fixture.kill();
-    let _ = fixture.wait();
     assert!(String::from_utf8_lossy(&output).contains("outside-profile"));
 }
 
@@ -76,21 +75,8 @@ fn no_login_add_saves_without_contacting_the_endpoint() {
 
 fn headless_add(endpoint: &str) -> (String, Vec<serde_json::Value>) {
     let profile = terminal_acceptance::Profile::new("mcp-add-headless", None, false);
-    let mut fixture = Command::new("/usr/bin/python3")
-        .args(["-I", "-S"])
-        .arg(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../trogonai-harness-cli/tests/fixtures/mcp_oauth_server.py"),
-        )
-        .arg(profile.home().join("oauth-wire.internal.trogonai.md"))
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut base = String::new();
-    BufReader::new(fixture.stdout.take().unwrap())
-        .read_line(&mut base)
-        .unwrap();
-    let url = format!("{}{endpoint}", base.trim());
+    let fixture = oauth_fixture(profile.home());
+    let url = format!("{}{endpoint}", fixture.base);
     let output = Command::new(env!("CARGO_BIN_EXE_trogonai-tui"))
         .args(["mcp", "add", "--global", "outside", &url])
         .env_clear()
@@ -102,8 +88,7 @@ fn headless_add(endpoint: &str) -> (String, Vec<serde_json::Value>) {
         .current_dir(profile.workspace())
         .output()
         .unwrap();
-    let _ = fixture.kill();
-    let _ = fixture.wait();
+    drop(fixture);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(profile.home().join(".trogonai-agent/mcp.json")).unwrap()).unwrap();
@@ -149,32 +134,18 @@ fn an_idle_prompt_adopts_external_servers_before_provider_submission() {
     let provider = terminal_acceptance::Provider::new(vec![terminal_acceptance::Reply::Text("TROGONAI_ON_USE_READY")]);
     let profile = terminal_acceptance::Profile::new("mcp-on-use-prompt", Some(provider.url()), false);
     provider.retain_requests(&profile);
-    let mut fixture = Command::new("/usr/bin/python3")
-        .args(["-I", "-S"])
-        .arg(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../trogonai-harness-cli/tests/fixtures/mcp_oauth_server.py"),
-        )
-        .arg(profile.home().join("oauth-wire.internal.trogonai.md"))
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut base = String::new();
-    BufReader::new(fixture.stdout.take().unwrap())
-        .read_line(&mut base)
-        .unwrap();
+    let fixture = oauth_fixture(profile.home());
     let pty = pty_harness::AcceptancePty::start(TEST, &profile, &["tui"]);
     std::fs::write(
         profile.home().join(".trogonai-agent/mcp.json"),
-        serde_json::json!({"mcp":{"outside-prompt":{"type":"http", "url":format!("{}/old", base.trim())}}}).to_string(),
+        serde_json::json!({"mcp":{"outside-prompt":{"type":"http", "url":format!("{}/old", fixture.base)}}})
+            .to_string(),
     )
     .unwrap();
     pty.submit("Check the externally configured MCP server");
     pty.until("TROGONAI_ON_USE_READY");
     let request = provider.request(0).to_string();
     pty.finish();
-    let _ = fixture.kill();
-    let _ = fixture.wait();
     assert!(
         request.contains("outside-prompt"),
         "provider request must see the externally added server: {request}"
@@ -249,24 +220,11 @@ fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
     let profile = terminal_acceptance::Profile::new("mcp-on-use-busy", Some(provider.url()), false);
     provider.retain_requests(&profile);
     let trace = profile.home().join("input-trace.internal.trogonai.md");
-    let mut fixture = Command::new("/usr/bin/python3")
-        .args(["-I", "-S"])
-        .arg(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../trogonai-harness-cli/tests/fixtures/mcp_oauth_server.py"),
-        )
-        .arg(profile.home().join("oauth-wire.internal.trogonai.md"))
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut base = String::new();
-    BufReader::new(fixture.stdout.take().unwrap())
-        .read_line(&mut base)
-        .unwrap();
+    let fixture = oauth_fixture(profile.home());
     let config = profile.home().join(".trogonai-agent/mcp.json");
     std::fs::write(
         &config,
-        serde_json::json!({"mcp":{"busy-roster":{"type":"http", "url":format!("{}/old", base.trim())}}}).to_string(),
+        serde_json::json!({"mcp":{"busy-roster":{"type":"http", "url":format!("{}/old", fixture.base)}}}).to_string(),
     )
     .unwrap();
     let pty = pty_harness::AcceptancePty::start_with_watchdog(
@@ -337,8 +295,6 @@ fn busy_and_queued_prompts_keep_the_roster_until_the_next_idle_prompt() {
     );
     assert!(current.contains("busy-roster: removed"), "{current}");
     pty.finish();
-    let _ = fixture.kill();
-    let _ = fixture.wait();
 }
 
 #[cfg_attr(trogonai_skip_release_pty_tests, ignore = "requires a real controlling terminal")]

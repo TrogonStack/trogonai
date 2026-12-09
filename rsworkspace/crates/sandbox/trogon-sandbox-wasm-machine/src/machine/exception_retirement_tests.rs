@@ -2,6 +2,7 @@ use super::*;
 #[cfg(feature = "exception-retirement-observation")]
 use crate::ExceptionRetirementStatus;
 use crate::{Compression, MachineLimits};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 
@@ -476,9 +477,9 @@ fn exception_retirement_actual_pinned_core_compatibility() -> TestResult {
     }
 
     let module_path =
-        PathBuf::from(std::env::var_os("SANDBOX_EXCEPTION_TEST_CORE").ok_or("missing pinned optional core")?);
+        PathBuf::from(SystemEnv.var_os("SANDBOX_EXCEPTION_TEST_CORE").ok_or("missing pinned optional core")?);
     let output_path =
-        PathBuf::from(std::env::var_os("SANDBOX_EXCEPTION_TEST_OUTPUT").ok_or("missing exclusive synthetic output")?);
+        PathBuf::from(SystemEnv.var_os("SANDBOX_EXCEPTION_TEST_OUTPUT").ok_or("missing exclusive synthetic output")?);
     let module = crate::read_limited(&module_path, 8 << 20)?;
     assert_eq!(module.len(), 508206);
     assert_eq!(

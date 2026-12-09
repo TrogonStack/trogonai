@@ -46,6 +46,7 @@ wasmtime = { workspace = true, features = [
     # compiles them once rather than at every launch.
     "cache",
     "cranelift",
+    "parallel-compilation",
     "runtime",
     "component-model",
     "component-model-async",

@@ -1,5 +1,6 @@
 //! The OpenAI Responses protocol for configured providers, driven through the
 //! real binary against a loopback server.
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

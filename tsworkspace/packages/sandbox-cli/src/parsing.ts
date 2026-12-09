@@ -110,3 +110,35 @@ export function parseImageReference(raw: string): OciImageRef {
   }
   return { registry, repository: remainder, tag: 'latest' };
 }
+
+function parseConfiguredTemplate(raw: string, provider: string): OciImageRef {
+  if (!raw) {
+    throw new Error(`invalid ${provider} template: template must not be empty`);
+  }
+  return { registry: '', repository: raw };
+}
+
+/** InstaBox names a configured template rather than an OCI image. */
+export function parseInstaboxTemplate(raw: string): OciImageRef {
+  return parseConfiguredTemplate(raw, 'InstaBox');
+}
+
+/** Celesto names a configured template rather than an OCI image. */
+export function parseCelestoTemplate(raw: string): OciImageRef {
+  return parseConfiguredTemplate(raw, 'Celesto');
+}
+
+export const CELESTO_MEMORY_MIB_TIERS = [1908, 3815, 7630, 15259, 30518] as const;
+export const DEFAULT_CELESTO_MEMORY_MIB = 1908;
+
+/** Celesto's configured computer size must exactly match the lease quota. */
+export function parseCelestoMemoryMib(raw: string | undefined): number {
+  if (raw === undefined) {
+    return DEFAULT_CELESTO_MEMORY_MIB;
+  }
+  const memoryMib = Number(raw);
+  if (!(CELESTO_MEMORY_MIB_TIERS as readonly number[]).includes(memoryMib)) {
+    throw new Error(`invalid Celesto --memory-mib "${raw}": expected one of ${CELESTO_MEMORY_MIB_TIERS.join(', ')}`);
+  }
+  return memoryMib;
+}

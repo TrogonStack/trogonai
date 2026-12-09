@@ -1,18 +1,20 @@
 //! Running a program on the machine.
 //!
-//! Every method blocks the calling thread, on the same terms as
-//! [`crate::fs::NativeFileSystem`]: the trait is async because a host may answer
-//! from somewhere that has to be awaited, not because this one does. Output is
-//! drained on threads of its own, so a child that fills its error pipe while
+//! The `_blocking` methods block the calling thread. The async [`ProcessSpawn`]
+//! methods that capture output wait on a thread of their own instead, so a
+//! caller racing a run against a deadline on the same executor still sees the
+//! deadline fire, and dropping the run ends the command's process group. Output
+//! is drained on threads of its own, so a child that fills its error pipe while
 //! nothing reads it cannot deadlock the caller.
 
 #[cfg(unix)]
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid};
 use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt as _;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::process::{Child, ChildStderr, ChildStdout, Command as OsCommand, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +25,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use futures_channel::mpsc::{Receiver, Sender, channel};
 use futures_core::Stream;
+use futures_util::future::{Either, select};
 use trogonai_harness_host::{
     CancelToken, Command, ExitStatus, OutputCompleteness, ParentEnvironment, Pipeline, PipelineEvent, PipelineEvents,
     PipelineSpawn, PipelineStream, ProcessError, ProcessOutput, ProcessSpawn,
@@ -34,7 +37,9 @@ use crate::bounded::{EVENT_BACKLOG, FULL_QUEUE_RETRY, send_sleeping};
 
 mod constants;
 use constants::{CAPTURE_STOP_POLL, READ_CHUNK_BYTES, TERMINATION_SETTLE};
+mod leader_wait;
 pub use constants::{DEFAULT_POLL_INTERVAL, NATURAL_COMPLETION_DRAIN_MAX_BYTES, NATURAL_COMPLETION_WAIT};
+use leader_wait::LeaderWait;
 
 /// Commands run as children of this process.
 #[derive(Debug, Clone, Copy)]
@@ -51,10 +56,12 @@ impl NativeProcessSpawn {
         }
     }
 
-    /// The same spawner, asking a deadlined command for its status this often.
+    /// The same spawner, asking a deadlined command for its status this often
+    /// where the platform cannot wake it when the command exits.
     ///
-    /// Commands carrying a deadline or cancellation are polled; an ordinary
-    /// command without either is waited on without periodic wakeups.
+    /// On Linux a command carrying a deadline or cancellation sleeps until it
+    /// exits, is stopped, or runs out of time; elsewhere it is polled. An
+    /// ordinary command without either is waited on without periodic wakeups.
     #[must_use]
     pub const fn polling_every(interval: Duration) -> Self {
         Self {
@@ -72,8 +79,8 @@ impl NativeProcessSpawn {
         self.run_with_cancel(command, None)
     }
 
-    fn run_with_cancel(&self, command: Command, cancel: Option<&CancelToken>) -> Result<ProcessOutput, ProcessError> {
-        if cancel.is_some_and(CancelToken::is_cancelled) {
+    fn run_with_cancel(&self, command: Command, stop: Option<&RunStop>) -> Result<ProcessOutput, ProcessError> {
+        if stop.is_some_and(|stop| stop.token.is_cancelled()) {
             return Err(ProcessError::Cancelled);
         }
         let mut child = spawn(&command)?;
@@ -83,7 +90,7 @@ impl NativeProcessSpawn {
             stderr: Capture::start(child.stderr.take()),
         };
 
-        let ended = self.wait_captured(&mut child, command.timeout, cancel, &captures);
+        let ended = self.wait_captured(&mut child, command.timeout, stop, &captures);
 
         // A writer still blocked is feeding a detached process that kept the
         // input open and is not reading it; nothing here waits for that.
@@ -110,11 +117,13 @@ impl NativeProcessSpawn {
         &self,
         child: &mut Child,
         limit: Option<Duration>,
-        cancel: Option<&CancelToken>,
+        stop: Option<&RunStop>,
         captures: &Captures,
     ) -> Result<(ExitStatus, OutputCompleteness), ProcessError> {
+        let cancel = stop.map(|stop| &stop.token);
         let deadline = limit.map(|limit| Instant::now() + limit);
         let unbounded = limit.is_none() && cancel.is_none();
+        let watch = (!unbounded).then(|| LeaderWait::watch(child));
         loop {
             match leader_exited(child, unbounded) {
                 Ok(true) => return self.complete_naturally(child, deadline, cancel, captures),
@@ -129,8 +138,9 @@ impl NativeProcessSpawn {
                 self.end_the_group(child, captures);
                 return Err(ProcessError::Timeout(limit.expect("a deadline has a limit")));
             }
-            if !unbounded {
-                thread::sleep(self.poll_interval);
+            if let Some(watch) = &watch {
+                let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+                watch.pause(stop.map(|stop| &stop.woken), left, self.poll_interval);
             }
         }
     }
@@ -188,21 +198,23 @@ impl NativeProcessSpawn {
 
     fn wait_until(&self, child: &mut Child, limit: Duration) -> Result<ExitStatus, ProcessError> {
         let deadline = Instant::now() + limit;
+        let watch = LeaderWait::watch(child);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => return Ok(ended(status)),
                 Ok(None) => {}
                 Err(error) => return Err(ProcessError::SpawnFailed(error.to_string())),
             }
-            if Instant::now() >= deadline {
-                self.end_attached_child(child);
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.end_attached_child(child, &watch);
                 return Err(ProcessError::Timeout(limit));
             }
-            thread::sleep(self.poll_interval);
+            watch.pause(None, Some(left), self.poll_interval);
         }
     }
 
-    fn end_attached_child(&self, child: &mut Child) {
+    fn end_attached_child(&self, child: &mut Child, watch: &LeaderWait) {
         #[cfg(unix)]
         {
             if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
@@ -212,11 +224,15 @@ impl NativeProcessSpawn {
         #[cfg(not(unix))]
         let _ = child.kill();
         let deadline = Instant::now() + TERMINATION_GRACE;
-        while Instant::now() < deadline {
+        loop {
             if child.try_wait().is_ok_and(|status| status.is_some()) {
                 return;
             }
-            thread::sleep(self.poll_interval);
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            watch.pause(None, Some(left), self.poll_interval);
         }
         let _ = child.kill();
         let _ = child.wait();
@@ -277,16 +293,78 @@ impl Default for NativeProcessSpawn {
 #[async_trait]
 impl ProcessSpawn for NativeProcessSpawn {
     async fn run(&self, command: Command) -> Result<ProcessOutput, ProcessError> {
-        self.run_blocking(command)
+        self.run_cancellable(command, &CancelToken::new()).await
     }
 
+    /// Runs the command on a thread of its own and waits for its answer.
+    ///
+    /// The executor stays free while the command runs. Dropping this future
+    /// before it answers stops the command the way cancelling it does: its
+    /// whole group is ended and reaped on that thread.
     async fn run_cancellable(&self, command: Command, cancel: &CancelToken) -> Result<ProcessOutput, ProcessError> {
-        self.run_with_cancel(command, Some(cancel))
+        if cancel.is_cancelled() {
+            return Err(ProcessError::Cancelled);
+        }
+        let (stop, worker) = stop_pair()?;
+        let spawner = *self;
+        let (answer, answered) = futures_channel::oneshot::channel();
+        thread::Builder::new()
+            .name("process-run".to_owned())
+            .spawn(move || {
+                let _ = answer.send(spawner.run_with_cancel(command, Some(&worker)));
+            })
+            .map_err(|error| ProcessError::SpawnFailed(error.to_string()))?;
+        let answer = match select(answered, pin!(cancel.cancelled())).await {
+            Either::Left((answer, _)) => answer,
+            Either::Right(((), answered)) => {
+                drop(stop);
+                answered.await
+            }
+        };
+        answer.unwrap_or_else(|_| {
+            Err(ProcessError::SpawnFailed(
+                "the process thread ended without an answer".to_owned(),
+            ))
+        })
     }
 
     async fn run_attached(&self, command: Command) -> Option<Result<ExitStatus, ProcessError>> {
         Some(self.run_attached_blocking(command))
     }
+}
+
+/// How a run on a worker thread learns it was stopped: its token is
+/// cancelled, then its stop socket turns readable to wake its wait.
+struct RunStop {
+    token: CancelToken,
+    woken: UnixStream,
+}
+
+/// Stops a run on another thread when dropped, so the work stops when
+/// whoever was waiting for it goes away.
+struct StopOnDrop {
+    token: CancelToken,
+    /// Closed after the token is cancelled, which wakes the worker's wait.
+    _wake: UnixStream,
+}
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.token.cancel();
+    }
+}
+
+/// The two ends of a run's stop: the caller's, and the worker's.
+fn stop_pair() -> Result<(StopOnDrop, RunStop), ProcessError> {
+    let (wake, woken) = UnixStream::pair().map_err(|error| ProcessError::SpawnFailed(error.to_string()))?;
+    let token = CancelToken::new();
+    Ok((
+        StopOnDrop {
+            token: token.clone(),
+            _wake: wake,
+        },
+        RunStop { token, woken },
+    ))
 }
 
 #[async_trait]

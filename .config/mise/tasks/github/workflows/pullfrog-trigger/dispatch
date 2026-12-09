@@ -6,13 +6,44 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 : "${PR_NUMBER:?PR_NUMBER is required}"
 
-# The prompt is built only from the number, never from text the author
-# controls such as the title, body or branch name.
+# The prompt is built only from the number and from commit SHAs GitHub reports,
+# never from text the author controls such as the title, body or branch name.
 [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::PR_NUMBER is not a number"; exit 1; }
+
+# The commit Pullfrog last reviewed on this pull request, if any. Only workflow
+# jobs post as github-actions[bot], and Pullfrog's reviews all carry its divider.
+# A failed lookup falls back to a full review rather than skipping the review.
+reviewed_sha="$(
+  gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews?per_page=100" \
+    --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("PULLFROG_DIVIDER_DO_NOT_REMOVE_PLZ"))) | .commit_id' |
+    tail -n 1
+)" || reviewed_sha=""
+
+if [[ "$reviewed_sha" =~ ^[0-9a-f]{40}$ ]]; then
+  # A later push: send the event Pullfrog's own re-review dispatch sends. With
+  # before_sha it reviews only the range-diff since that commit and retires its
+  # earlier findings, instead of reviewing the whole pull request again. The
+  # action refuses a payload version outside its own ^0.1, so bump "0.1.0" with
+  # a 0.x pin bump in pullfrog.yml; eventInstructions is RE_REVIEW_PREAMBLE from
+  # the action's utils/reviewCleanup.ts.
+  prompt="$(
+    jq -cn --argjson pr "$PR_NUMBER" --arg before "$reviewed_sha" '{
+      "~pullfrog": true,
+      version: "0.1.0",
+      prompt: "",
+      eventInstructions: "Incrementally re-review the new commits on this pull request. Use the IncrementalReview mode.",
+      event: {trigger: "pull_request_synchronize", issue_number: $pr, is_pr: true, title: "", body: null, before_sha: $before}
+    }'
+  )"
+  run_name="Re-review #$PR_NUMBER"
+else
+  prompt="Review pull request #$PR_NUMBER in $GITHUB_REPOSITORY and leave the review on it."
+  run_name="Review #$PR_NUMBER"
+fi
 
 gh workflow run pullfrog.yml \
   --repo "$GITHUB_REPOSITORY" \
   --ref main \
   -f pull_request="$PR_NUMBER" \
-  -f name="Review #$PR_NUMBER" \
-  -f prompt="Review pull request #$PR_NUMBER in $GITHUB_REPOSITORY and leave the review on it."
+  -f name="$run_name" \
+  -f prompt="$prompt"

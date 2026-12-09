@@ -149,6 +149,7 @@ fn a_state(config: &RuntimeConfig, job: &QueuedPrompt) -> TurnLoopState {
         turn_context: TraceContext::new(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     })
     .expect("a prompt that can be run")
 }
@@ -183,6 +184,7 @@ fn a_request(
         checkpoint_assistant_source: "half an answer",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out")
 }
@@ -245,6 +247,7 @@ fn a_prompt_image_goes_out_on_the_prompt_wherever_the_layout_puts_it() {
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: vec![a_read_file_tool()],
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
     let png = b"\x89PNG\r\n\x1a\nbody".to_vec();
@@ -344,6 +347,7 @@ fn prompt_text_sent(
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools,
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
     let mut held = VerifiedAttachments::none();
@@ -453,6 +457,7 @@ fn a_text_only_model_shown_an_image_is_offered_the_vision_tool_it_must_call() {
         checkpoint_assistant_source: "",
         vision_tool_registered: true,
         offered_tools,
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
 
@@ -598,6 +603,7 @@ fn a_full_window_catalog_limit_reaches_the_gateway_as_a_bounded_cap() {
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
 
@@ -744,6 +750,7 @@ fn images_no_request_can_carry_are_never_encoded_into_a_body() {
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("a request that can be laid out");
     let mut encoded_images = Vec::new();
@@ -813,6 +820,7 @@ fn lean_request_with_suffix(history: &[Message], current: Message, suffix: &[Mes
         checkpoint_assistant_source: "",
         vision_tool_registered: false,
         offered_tools: Vec::new(),
+        registry: &trogonai_harness_tooling::Registry::new(),
     })
     .expect("request")
 }
@@ -1268,4 +1276,107 @@ fn shell_results_are_rewritten_by_what_their_own_command_did() {
     };
     assert!(output(1).as_str().unwrap().contains("passing tests omitted"));
     assert_eq!(output(3), log);
+}
+
+/// A tool that reads and may run beside its peers, as an MCP read the server marks read-only does.
+struct ParallelRead(trogonai_harness_contracts::ToolSpec);
+
+#[async_trait::async_trait(?Send)]
+impl trogonai_harness_contracts::Tool for ParallelRead {
+    fn spec(&self) -> &trogonai_harness_contracts::ToolSpec {
+        &self.0
+    }
+
+    async fn call(
+        &self,
+        _arguments: serde_json::Value,
+        _context: &trogonai_harness_contracts::ToolContext,
+    ) -> Result<trogonai_harness_contracts::ToolOutcome, trogonai_harness_contracts::ToolError> {
+        Ok(trogonai_harness_contracts::ToolOutcome::text(""))
+    }
+
+    fn runs_in_parallel(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_burst_of_one_read_goes_out_once_with_a_note_of_the_copies() {
+    let job = a_job();
+    let config = a_config();
+    let state = a_state(&config, &job);
+    let get_iban = ToolName::new("get_iban").expect("a tool name");
+    let mut registry = trogonai_harness_tooling::Registry::new();
+    registry
+        .register(std::sync::Arc::new(ParallelRead(
+            trogonai_harness_contracts::ToolSpec {
+                name: get_iban.clone(),
+                description: String::new(),
+                input_schema: serde_json::json!({}),
+                permission_target: trogonai_harness_contracts::PermissionTarget::ToolName,
+                risk: trogonai_harness_contracts::ToolRisk::ReadOnly,
+            },
+        )))
+        .expect("one tool");
+    let ids: Vec<_> = ["c1", "c2", "c3"]
+        .iter()
+        .map(|id| trogonai_harness_types::ToolCallId::new(*id).expect("a call id"))
+        .collect();
+    let mut history = vec![
+        Message::user("what is my iban"),
+        Message::assistant(
+            None,
+            ids.iter()
+                .map(|id| trogonai_harness_types::ToolCall::local(id.clone(), get_iban.clone(), "{}".to_owned()))
+                .collect(),
+        ),
+    ];
+    history.extend(ids.iter().map(|id| {
+        Message::tool_result(
+            id.clone(),
+            get_iban.clone(),
+            "DE89",
+            trogonai_harness_types::ToolStatus::Success,
+        )
+    }));
+
+    let request = AttemptRequest::prepare(AttemptRequestInput {
+        config: &config,
+        job: &job,
+        state: &state,
+        capabilities: &Capabilities::for_model(job.route.model.as_str()),
+        opening: an_opening(None),
+        messages: GatewayRequestMessages::build(
+            &[Message::system("be careful")],
+            &[],
+            &history,
+            Message::user(&job.prompt),
+            &[],
+        ),
+        checkpoint_assistant_source: "",
+        vision_tool_registered: false,
+        offered_tools: Vec::new(),
+        registry: &registry,
+    })
+    .expect("a request that can be laid out");
+
+    let results: Vec<&str> = request
+        .messages()
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert!(results[0].contains("asked 3 times"), "{results:?}");
+    let calls: usize = request
+        .messages()
+        .iter()
+        .map(|message| match message {
+            Message::Assistant { tool_calls, .. } => tool_calls.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(calls, 1);
 }

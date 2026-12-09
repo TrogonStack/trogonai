@@ -1,0 +1,76 @@
+edition = "2024";
+
+package trogonai.connections.types.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/connections/types/v1alpha1/discovery.proto";
+import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/mcp_binding_id.proto";
+import "trogonai/connections/types/v1alpha1/mcp_executor_profile.proto";
+import "trogonai/connections/types/v1alpha1/mcp_tool_definition_pin.proto";
+
+// Immutable admission output copied exactly into grant terms. Renewal changes
+// none of it. Exact resource, release-declared OAuth access role, canonical
+// definitions and actual support of every trusted participant require live
+// authoritative joins; this message alone does not enable execution.
+// Calls require the pinned set, current exposure, and one applicable live
+// permit with its ceiling. Global holds and standing can still deny. Policy is
+// never snapshotted here. HTTP/issuance must not bypass this tool restriction.
+message McpExecutionBinding {
+  option (buf.validate.message).cel = {
+    id: "mcp_execution_binding.unique_tool_names"
+    message: "upstream MCP tool names must be unique"
+    expression: "this.tool_definitions.map(t, t.tool_name.value).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "mcp_execution_binding.unique_tool_ids"
+    message: "canonical MCP tool identities must be unique"
+    expression: "this.tool_definitions.map(t, t.definition_pin.tool_id).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "mcp_execution_binding.definition_bounds"
+    message: "MCP tool name, identity and version must fit the executor profile"
+    expression: "this.tool_definitions.all(t, t.tool_name.value.size() <= 128 && t.definition_pin.tool_id.size() <= 256 && t.definition_pin.version.size() <= 128)"
+  };
+  option (buf.validate.message).cel = {
+    id: "mcp_execution_binding.resource"
+    message: "MCP execution requires a bounded HTTPS resource without userinfo, query or fragment"
+    expression: "this.resource.value.matches('^https://[^/?#@]+(/[^?#]*)?$') && this.resource.value.size() <= 2048"
+  };
+  option (buf.validate.message).cel = {
+    id: "mcp_execution_binding.role_bound"
+    message: "MCP credential role must fit the executor profile"
+    expression: "this.credential_role.value.size() <= 128"
+  };
+  McpBindingId binding_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // URI parsing/canonicalization, exact connection resource equality, public
+  // addressing and DNS pinning remain runtime checks beyond the shape rule.
+  CanonicalResourceUri resource = 2 [features.field_presence = LEGACY_REQUIRED];
+  CredentialRoleName credential_role = 3 [features.field_presence = LEGACY_REQUIRED];
+  McpExecutorProfile executor_profile = 4 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      in: [
+        1,
+        2
+      ]
+    }
+  ];
+  // Absent or empty never means all tools. Aliases require a reviewed contract.
+  repeated McpToolDefinitionPin tool_definitions = 5 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 128
+  }];
+  // Trusted executor origin, distinct from resource. Admission selects it and
+  // grants copy it unchanged. Runtime requires a canonical HTTPS origin and
+  // verified hostname; missing historic values never acquire execution rights.
+  string relay_origin = 6 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string = {
+      min_len: 9
+      max_len: 2048
+      pattern: "^https://[^/?#@]+$"
+    }
+  ];
+}

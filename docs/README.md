@@ -4,11 +4,31 @@ Browse the [documentation home](./index.md) for the full project navigation.
 Documents distinguish proposed architecture, normative contract reference and
 runtime acceptance evidence.
 
+Explore [the TrogonAI stack](./stack.md) for the tools that model behavior,
+execute decisions, store events, deploy services, and observe them.
+
+## Harness
+
+The [Harness product page](./product/harness.md) shows how an application embeds
+an agent and decides which tools it can call. [Use the Rust SDK](./how-to/harness/use-the-rust-sdk.md)
+for a native application, [embed the Wasm component](./how-to/harness/embed-session.md)
+in Wasmtime, or [run your first turn](./get-started/harness/first-turn.md) from
+the terminal. The [documentation map](./reference/harness/documentation-map.md)
+links to the other interfaces and their contracts.
+
+## Credential Broker
+
+[Follow a Linear issue lookup](./product/credential-broker.md) to see how a
+trusted relay uses a connected account. [Read a credential acquisition](./get-started/credential-broker/read-an-acquisition.md)
+walks through an example on disk. The [broker contract](./reference/credential-broker.md)
+defines the authority checks and what a caller can recover after a lost reply.
+
 ## Protocols
 
 - Understand [how A2A, ACP and MCP fit together](./architecture/agent-protocols.md).
 - Look up [protocol support, transports and known gaps](./reference/agent-protocols.md).
 - Check the detailed [ACP conformance matrix](./architecture/acp-conformance.md).
+- Follow the [Rust crate conventions](./architecture/rust-crate-conventions.md) when changing a crate.
 - Browse the [protocols product showcase](./product/protocols.md).
 
 ## Generic webhooks
@@ -25,7 +45,8 @@ contract that other systems consume.
 
 ## Board
 
-- Explore the [Board product](./product/board.md).
+- See how a release team uses [Board](./product/board.md) to triage issues and review worker results.
+- [Hand an issue to a worker](./get-started/board/first-worker-handoff.md) and read its answer in the issue discussion.
 - See how Board uses [JetStream and tenant identity](./architecture/board.md).
 - Follow the [tenant setup and authenticated smoke test](./how-to/board/run-for-a-tenant.md).
 - Configure the [protocol compatibility mount](./how-to/board/protocol-compatibility.md).
@@ -68,6 +89,7 @@ ADR status or establish deployed adapter support.
 
 ## Third-party connections
 
+- [Receive LiveKit room and recording events](./product/connectors/livekit.md) through the gateway.
 - Understand the [architecture](./architecture/third-party-connections.md).
 - Look up [security defaults](./reference/connector-security-profile.md),
   [resource parents](./reference/connector-resource-parents.md),

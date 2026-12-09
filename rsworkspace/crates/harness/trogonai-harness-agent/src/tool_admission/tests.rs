@@ -125,7 +125,7 @@ fn the_same_mistake_made_twice_in_one_batch_is_one_mistake_the_model_has_not_bee
     state.observe(&terminal, &second);
     state.observe(&terminal, &first);
 
-    assert!(!state.finish_batch());
+    assert_eq!(state.finish_batch(), None);
 }
 
 #[test]
@@ -138,14 +138,14 @@ fn a_correction_repeated_after_the_model_was_told_about_it_ends_the_turn() {
     state.begin_batch();
     state.observe(&terminal, &first);
     state.observe(&terminal, &second);
-    assert!(!state.finish_batch());
+    assert_eq!(state.finish_batch(), None);
 
     state.begin_batch();
     state.observe(&terminal, &second);
     state.observe(&terminal, "ordinary valid result");
     state.observe(&terminal, &first);
 
-    assert!(state.finish_batch());
+    assert_eq!(state.finish_batch(), Some(RepeatedValidation::TerminalCorrection));
 }
 
 #[test]
@@ -155,12 +155,12 @@ fn a_batch_that_corrects_something_new_leaves_the_turn_running() {
     let mut state = TerminalValidationRetryState::new();
     state.begin_batch();
     state.observe(&terminal, &correction("start", &["session_id"]));
-    assert!(!state.finish_batch());
+    assert_eq!(state.finish_batch(), None);
 
     state.begin_batch();
     state.observe(&terminal, &correction("read", &["command"]));
 
-    assert!(!state.finish_batch());
+    assert_eq!(state.finish_batch(), None);
 }
 
 #[test]
@@ -173,13 +173,45 @@ fn only_a_terminal_call_that_actually_produced_a_correction_is_remembered() {
     state.begin_batch();
     state.observe(&elsewhere, &body);
     state.observe(&terminal, "not a correction at all");
-    assert!(!state.finish_batch());
+    assert_eq!(state.finish_batch(), None);
 
     state.begin_batch();
     state.observe(&elsewhere, &body);
     state.observe(&terminal, "not a correction at all");
 
-    assert!(!state.finish_batch());
+    assert_eq!(state.finish_batch(), None);
+}
+
+#[test]
+fn a_script_call_refused_the_same_way_after_the_model_was_told_ends_the_turn() {
+    let tool = "mcp__docs__get";
+    let refused = ScriptRefusal::new(tool, r#"{"name":"a"}"#);
+
+    let mut state = TerminalValidationRetryState::new();
+    state.begin_batch();
+    state.observe_script_refusal(&refused);
+    state.observe_script_refusal(&refused);
+    assert_eq!(state.finish_batch(), None);
+
+    state.begin_batch();
+    state.observe_script_refusal(&ScriptRefusal::new(tool, r#"{"name":"b"}"#));
+
+    assert_eq!(state.finish_batch(), Some(RepeatedValidation::ScriptCall));
+}
+
+#[test]
+fn a_script_call_whose_arguments_changed_shape_leaves_the_turn_running() {
+    let tool = "mcp__docs__get";
+
+    let mut state = TerminalValidationRetryState::new();
+    state.begin_batch();
+    state.observe_script_refusal(&ScriptRefusal::new(tool, r#"{"name":"a"}"#));
+    assert_eq!(state.finish_batch(), None);
+
+    state.begin_batch();
+    state.observe_script_refusal(&ScriptRefusal::new(tool, r#"{"id":"a"}"#));
+
+    assert_eq!(state.finish_batch(), None);
 }
 
 #[test]

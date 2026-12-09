@@ -2,6 +2,7 @@ use super::*;
 use crate::agent_handler::AgentHandler;
 use crate::boundary::{ConnectionAgent, ConnectionClient, connect_agent_boundary};
 use agent_client_protocol::ByteStreams;
+use agent_client_protocol::JsonRpcMessage;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     AuthenticateRequest, AuthenticateResponse, CancelNotification, ContentBlock, ContentChunk, InitializeRequest,
@@ -231,7 +232,8 @@ async fn the_boundary_ends_when_the_agent_closes_its_side() {
 
 #[test]
 fn unknown_agent_methods_are_kept_for_rejection_rather_than_failing_the_parse() {
-    let parsed = AgentBoundaryRequest::parse_message("vendor/unknown", &serde_json::json!({})).expect("parses");
-    assert!(matches!(parsed, AgentBoundaryRequest::Unsupported(_)));
+    let parsed =
+        BoundaryRequest::<AgentRequest>::parse_message("vendor/unknown", &serde_json::json!({})).expect("parses");
+    assert!(matches!(parsed, BoundaryRequest::Unsupported(_)));
     assert_eq!(parsed.method(), "vendor/unknown");
 }

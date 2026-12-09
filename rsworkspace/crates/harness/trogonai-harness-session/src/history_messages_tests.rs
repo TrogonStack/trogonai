@@ -353,3 +353,73 @@ fn a_dropped_opening_summary_still_leaves_the_next_one_framed_as_instructions() 
     assert_eq!(messages[1].role(), Role::System);
     assert!(messages[1].content().is_some_and(|text| text.contains("newer")));
 }
+
+#[test]
+fn a_settled_turns_file_evidence_follows_its_answer_so_the_turn_reads_as_it_was_sent() {
+    let mut execution = ExecutionMemory::default();
+    execution
+        .tool_steps
+        .push(trogonai_harness_types::execution::ToolExecutionStep::new(
+            vec![call("read")],
+            vec![PersistedToolResult::new(
+                ToolCallId::new("read").expect("the test names a call"),
+                ToolName::new("read_file").expect("the test names a tool"),
+                PersistedToolStatus::Success,
+                "enabled = true",
+            )],
+        ));
+    execution
+        .files
+        .push(trogonai_harness_types::execution::FileEvidence::new(
+            "flag.txt",
+            ToolCallId::new("read").expect("the test names a call"),
+            ToolName::new("read_file").expect("the test names a tool"),
+            trogonai_harness_types::execution::FileEvidenceAction::Read,
+        ));
+    let mut turn = AssistantHistoryTurn::new(UserTurn::new("what does flag.txt say?"), "It is enabled.");
+    turn.execution = execution;
+
+    let mut messages = Vec::new();
+    append_history_messages(&mut messages, &[HistoryTurn::Assistant(Box::new(turn))]);
+
+    // The requests that ran this turn never carried the evidence, so it may
+    // not appear between the turn's tool rounds and its answer.
+    assert_eq!(
+        roles(&messages),
+        vec![Role::User, Role::Assistant, Role::Tool, Role::Assistant, Role::User]
+    );
+    assert_eq!(messages[3].content(), Some("It is enabled."));
+    assert!(
+        messages[4]
+            .content()
+            .is_some_and(|text| text.starts_with("Session file evidence"))
+    );
+}
+
+#[test]
+fn past_its_budget_a_growing_conversation_is_cut_once_every_several_turns() {
+    let turn = |index: usize| assistant_turn(&format!("question {index:02}"), "answered");
+    let cost = estimate_history_turn_tokens(&turn(0));
+    let budget = HistoryBudget::of_tokens(cost * 8);
+    let history: Vec<HistoryTurn> = (0..40).map(turn).collect();
+
+    let cuts: Vec<usize> = (1..=history.len())
+        .map(|len| {
+            select_budgeted_history_turns(&history[..len], budget).map_or(0, |keep| {
+                keep.iter().position(|kept| *kept).expect("the newest turn is kept")
+            })
+        })
+        .collect();
+
+    for (len, cut) in (1..=history.len()).zip(&cuts) {
+        assert!(
+            (len - cut) * cost <= cost * 8,
+            "{len} turns kept {} past the budget",
+            len - cut
+        );
+    }
+    // Cutting only what must go would move the cut on each of the 32 turns past
+    // the budget, and every move rewrites the start of the next request.
+    let moves = cuts.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    assert!((1..=11).contains(&moves), "the cut moved {moves} times: {cuts:?}");
+}

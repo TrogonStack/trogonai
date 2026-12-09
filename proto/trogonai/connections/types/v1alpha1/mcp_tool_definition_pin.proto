@@ -1,0 +1,20 @@
+edition = "2024";
+
+package trogonai.connections.types.v1alpha1;
+
+import "trogonai/agents/agents/v1alpha1/dependencies.proto";
+import "trogonai/connections/types/v1alpha1/mcp_tool.proto";
+import "trogonai/tools/types/v1alpha1/resource_parent.proto";
+
+// Exact upstream name joined to the canonical owner's reviewed definition.
+// Discovery does not publish definitions or grant authority. Admission verifies
+// principal-scoped remote evidence against the canonical record, including all
+// agent-visible schemas, descriptions and annotations. A pin cannot prove that
+// the remote implementation's behavior is unchanged.
+message McpToolDefinitionPin {
+  McpToolName tool_name = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agents.agents.v1alpha1.ExactToolVersionPin definition_pin = 2 [features.field_presence = LEGACY_REQUIRED];
+  // The immutable owning namespace travels with the pin. Runtime never
+  // re-resolves an owner from a logical tool id or a caller-selected project.
+  trogonai.tools.types.v1alpha1.ToolDefinitionParent definition_parent = 3 [features.field_presence = LEGACY_REQUIRED];
+}

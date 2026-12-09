@@ -114,17 +114,10 @@ struct InputSchema {
 impl VisionTool {
     /// The tool as it ships, with no image runtime behind it.
     #[must_use]
-    #[cfg_attr(
-        dylint_lib = "trogon_dylint_lints",
-        allow(
-            fallible_new,
-            reason = "the tool name is a shipped literal that is a valid tool name, so the expectation cannot fail for any caller"
-        )
-    )]
     pub fn new() -> Self {
         Self {
             spec: ToolSpec {
-                name: ToolName::new("vision".to_owned()).expect("a shipped tool name is a tool name"),
+                name: const { ToolName::from_static("vision") },
                 description: VISION_DESCRIPTION.to_owned(),
                 input_schema: serde_json::to_value(InputSchema {
                     kind: "object",

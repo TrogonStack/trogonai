@@ -89,6 +89,42 @@ async fn create_and_start_resolves_exposed_ports() -> TestResult {
 }
 
 #[tokio::test]
+async fn ensure_image_pulls_an_image_the_daemon_does_not_have() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, engine) = engine().await?;
+        let image = format!("{}alpine:3", fake_docker::UNPULLED_IMAGE_PREFIX);
+        engine.ensure_image(&image).await?;
+        assert_eq!(daemon.pulled_images(), vec![image.clone()]);
+        engine.ensure_image(&image).await?;
+        assert_eq!(daemon.pulled_images().len(), 1, "a present image is not pulled again");
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn ensure_image_leaves_a_present_image_alone() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, engine) = engine().await?;
+        engine.ensure_image("alpine:3").await?;
+        assert!(daemon.pulled_images().is_empty());
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn create_never_pulls_on_its_own() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, engine) = engine().await?;
+        engine.create_and_start(run_spec("plain")).await?;
+        assert!(daemon.pulled_images().is_empty());
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn create_failure_is_an_api_error() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
         let (_daemon, engine) = engine().await?;

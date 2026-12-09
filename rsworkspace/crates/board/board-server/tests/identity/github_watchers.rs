@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use board_client::board::v1 as api;
+use board_client::trogonai::board::v1 as api;
 use board_runtime::feed::{FeedEvent, FeedPayload};
 use connectrpc::Protocol;
 use futures_util::StreamExt;
@@ -60,7 +60,10 @@ pub(super) async fn assert_delivery(sink: &mut async_nats::Subscriber, text: &st
     };
     assert_eq!(event.channel, CHANNEL);
     assert_eq!(
-        event.message.content.as_ref().map(|content| content.markdown.as_str()),
+        event
+            .message()
+            .and_then(|message| message.content.as_option())
+            .map(|content| content.markdown.as_str()),
         Some(text)
     );
     Ok(())

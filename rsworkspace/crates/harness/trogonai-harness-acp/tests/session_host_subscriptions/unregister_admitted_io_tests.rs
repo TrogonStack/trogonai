@@ -695,17 +695,24 @@ async fn attempt_error_operation(
     }
 }
 
+fn journal_error(error: &SessionHostError) -> Option<&JournalError> {
+    match error {
+        SessionHostError::Journal(error)
+        | SessionHostError::Replay(ReplayError::Journal(error))
+        | SessionHostError::Subscription(SubscriptionError::Journal(error)) => Some(error),
+        _ => None,
+    }
+}
+
 fn is_store_unavailable(error: &SessionHostError) -> bool {
     matches!(
-        error,
-        SessionHostError::Journal(JournalError::Store(JournalStoreError::Unavailable))
-            | SessionHostError::Replay(ReplayError::Journal(JournalError::Store(
-                JournalStoreError::Unavailable
-            )))
-            | SessionHostError::Subscription(SubscriptionError::Journal(JournalError::Store(
-                JournalStoreError::Unavailable
-            )))
+        journal_error(error),
+        Some(JournalError::Store(JournalStoreError::Unavailable))
     )
+}
+
+fn is_unacknowledged(error: &SessionHostError) -> bool {
+    matches!(journal_error(error), Some(JournalError::Unacknowledged))
 }
 
 async fn remove_after_error(journey: &mut Journey, retained: &trogonai_harness_agent::portable_journal::JournalState) {
@@ -855,7 +862,7 @@ fn append_errors_release_intake_ownership_without_erasing_uncertain_commits() {
                     .await
                     .expect_err("append error remains unacknowledged at the public boundary");
                 assert!(
-                    is_store_unavailable(&error),
+                    is_unacknowledged(&error),
                     "{operation:?} preserves uncertain append error: {error:?}"
                 );
                 assert_eq!(

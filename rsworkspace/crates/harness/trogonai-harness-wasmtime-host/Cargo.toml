@@ -26,6 +26,7 @@ trogonai-harness-mcp = { workspace = true }
 trogonai-harness-output = { workspace = true }
 trogonai-harness-permissions = { workspace = true }
 trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
 trogonai-harness-telemetry = { workspace = true }
 trogonai-harness-text = { workspace = true }
 trogonai-harness-tool-roles = { workspace = true }
@@ -81,7 +82,7 @@ trogonai-harness-lsp = { workspace = true }
 # The second code-mode engine, held to the same claims as the QuickJS component.
 trogonai-harness-script-djs = { workspace = true }
 # Decodes what the OTLP exporter component posts, independently of its encoder.
-opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "trace", "metrics"] }
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
 prost = { workspace = true }
 tempfile = { workspace = true }
 trogonai-harness-terminal = { workspace = true }

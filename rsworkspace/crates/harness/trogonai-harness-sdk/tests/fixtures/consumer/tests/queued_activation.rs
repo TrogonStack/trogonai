@@ -297,11 +297,11 @@ impl StreamProvider for Provider {
                 let original = self.original.lock().unwrap();
                 let expected = original.as_ref().unwrap();
                 assert_eq!(messages[..3], expected.iter().collect::<Vec<_>>());
-                assert_eq!(messages[3], &Message::User {
+                assert_eq!(messages[4], &Message::User {
                     content: "Session file evidence from previous tool execution. Re-read stale paths before relying on exact contents:\n- action=read status=success path=proof.txt model_view=full tool=read_file".to_owned(), images: Vec::new(),
                 });
                 assert!(
-                    matches!(messages[4], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
+                    matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
                 );
                 assert!(
                     matches!(messages[5], Message::User { content, images } if content == SECOND && images.is_empty())
@@ -850,9 +850,9 @@ impl StreamProvider for UncertainProvider {
                 original.as_ref().unwrap().iter().collect::<Vec<_>>()
             );
         }
-        assert_eq!(messages[3], &Message::User { content: "Session file evidence from previous tool execution. Re-read stale paths before relying on exact contents:\n- action=read status=success path=proof.txt model_view=full tool=read_file".to_owned(), images: Vec::new() });
+        assert_eq!(messages[4], &Message::User { content: "Session file evidence from previous tool execution. Re-read stale paths before relying on exact contents:\n- action=read status=success path=proof.txt model_view=full tool=read_file".to_owned(), images: Vec::new() });
         assert!(
-            matches!(messages[4], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
+            matches!(messages[3], Message::Assistant { content: Some(content), tool_calls, .. } if content == FIRST_FINAL && tool_calls.is_empty())
         );
         assert!(
             matches!(messages[5], Message::User { content, images } if content == UNCERTAIN && images.is_empty())

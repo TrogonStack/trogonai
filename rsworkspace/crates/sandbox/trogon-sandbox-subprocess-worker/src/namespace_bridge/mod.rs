@@ -30,7 +30,9 @@ use crate::bridge_io::{BridgeIo, Connector};
 mod constants;
 
 pub use constants::BRIDGE_FLAG;
-use constants::{CONNECT_TIMEOUT, CONNECTED, FAILED, MAX_DISCOVERY_DEPTH, MAX_DISCOVERY_PROCESSES, REFUSED};
+use constants::{
+    CONNECT_TIMEOUT, CONNECTED, FAILED, HELPER_EXIT_GRACE, MAX_DISCOVERY_DEPTH, MAX_DISCOVERY_PROCESSES, REFUSED,
+};
 
 pub fn is_bridge_invocation(args: &[std::ffi::OsString]) -> bool {
     args.get(1).is_some_and(|arg| arg == BRIDGE_FLAG)
@@ -151,8 +153,7 @@ impl Connector for NamespaceConnector {
             .arg(port.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
+            .stderr(Stdio::null());
         // SAFETY: runs after fork in the child and calls only `setns`, which
         // is async-signal-safe; the descriptors stay open in the parent for
         // the life of `self`.
@@ -171,10 +172,9 @@ impl Connector for NamespaceConnector {
         }
         let mut child = command.spawn()?;
         let stdin = child.stdin.take();
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("the port bridge has no stdout"))?;
+        let stdout = child.stdout.take();
+        let child = ReapedChild::new(child, HELPER_EXIT_GRACE);
+        let mut stdout = stdout.ok_or_else(|| io::Error::other("the port bridge has no stdout"))?;
         let mut status = [FAILED];
         tokio::time::timeout(CONNECT_TIMEOUT, stdout.read_exact(&mut status))
             .await
@@ -203,11 +203,49 @@ impl Connector for NamespaceConnector {
     }
 }
 
-/// The helper's stdin and stdout as one stream. Dropping it kills the helper.
+/// A helper process that is given time to exit once it is dropped, and killed
+/// only if it does not. Its pipes close first, so a helper doing its job ends
+/// by itself; a kill would also cut short the profile an instrumented helper
+/// writes on exit.
+struct ReapedChild {
+    child: Option<Child>,
+    grace: std::time::Duration,
+}
+
+impl ReapedChild {
+    fn new(child: Child, grace: std::time::Duration) -> Self {
+        Self {
+            child: Some(child),
+            grace,
+        }
+    }
+}
+
+impl Drop for ReapedChild {
+    fn drop(&mut self) {
+        let Some(mut child) = self.child.take() else { return };
+        let grace = self.grace;
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    if tokio::time::timeout(grace, child.wait()).await.is_err() {
+                        let _ = child.kill().await;
+                    }
+                });
+            }
+            Err(_) => {
+                let _ = child.start_kill();
+            }
+        }
+    }
+}
+
+/// The helper's stdin and stdout as one stream. Dropping it closes the
+/// helper's pipes and lets it exit.
 struct HelperIo {
     stdin: Option<ChildStdin>,
     stdout: ChildStdout,
-    _child: Child,
+    _child: ReapedChild,
 }
 
 impl AsyncRead for HelperIo {

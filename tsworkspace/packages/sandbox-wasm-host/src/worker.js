@@ -4,6 +4,10 @@ let machine;
 let waitingForConsole = false;
 let halted;
 let timer;
+// A dedicated worker only receives messages from the document that created
+// it. Chromium reports an empty origin for those messages; other engines
+// report the creating document's origin.
+const messageOrigins = ['', self.location.origin];
 
 function fail(error) {
   self.postMessage({ kind: 'failed', message: error instanceof Error ? error.message : String(error) });
@@ -35,8 +39,9 @@ function schedule(delay) {
   timer = setTimeout(step, delay);
 }
 
-// codeql[js/missing-origin-check] Only the owning BrowserMachine can message this private dedicated worker; window messages do not reach its parent port.
-self.onmessage = async ({ data }) => {
+self.onmessage = async (event) => {
+  if (!messageOrigins.includes(event.origin)) return;
+  const { data } = event;
   try {
     switch (data.kind) {
       case 'open':

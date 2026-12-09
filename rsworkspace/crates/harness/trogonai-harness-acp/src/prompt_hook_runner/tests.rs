@@ -261,3 +261,29 @@ fn a_wake_holds_new_context_for_the_next_turn_start() {
     let empty = ScriptedTool::default();
     assert_eq!(block_on(wake(&run(&hooks, &empty, &Never))), WakeOutcome::Empty);
 }
+
+#[test]
+fn an_idle_wake_reports_only_context_that_newly_arrived() {
+    let hooks = hooks(&["wake"]);
+    let first = hook_output("mail 1");
+    let tool = ScriptedTool::answering([
+        Answer::Text(String::new()),
+        Answer::Text(first.clone()),
+        Answer::Text(first),
+        Answer::Fail,
+        Answer::Text(hook_output("mail 2")),
+    ]);
+    let arrivals: Vec<bool> = (0..5)
+        .map(|_| block_on(hold_wake_context(&run(&hooks, &tool, &Never))))
+        .collect();
+    assert_eq!(
+        arrivals,
+        [false, true, false, false, true],
+        "nothing, new mail, the same mail again, a failed call, newer mail"
+    );
+    assert_eq!(
+        block_on(wake(&run(&hooks, &tool, &Never))),
+        WakeOutcome::Pending,
+        "what an idle wake held is still pending for the client's wake"
+    );
+}

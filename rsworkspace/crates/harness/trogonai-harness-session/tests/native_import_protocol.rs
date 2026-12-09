@@ -1,6 +1,7 @@
 //! An interrupted import must preserve authority and allow a verified public retry.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::any::Any;
 use std::collections::BTreeMap;

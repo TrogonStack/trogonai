@@ -204,48 +204,55 @@ test('owned browser cleanup escalates when the group ignores SIGTERM', posix, as
   assert.equal(owned.child.signalCode, 'SIGKILL');
 });
 
-test('recorded custody with persistent mutable executable uncertainty cannot authorize escalation', posix, async (t) => {
-  const { owned, events: ownerEvents } = await fixture(t, 'running', { expectedStopFailure: true });
-  const record = ownerEvents.findLast((event) => event.event === 'owned-members');
-  const known = record.members;
-  const events = [];
-  const recorded = OwnedBrowserProcess.fromCustody(record, { terminateGraceMs: 350, onCustody: (event) => events.push(event) });
-  const originalExec = childProcess.execFileSync;
-  const originalKill = process.kill;
-  let afterTerm = false;
-  childProcess.execFileSync = function (command, ...args) {
-    if (command !== '/bin/ps' || !afterTerm) return originalExec.call(this, command, ...args);
-    return known
-      .map((member) => `${member.pid} ${member.parentPid} ${member.group} Us ${member.start} (synthetic-transition)`)
-      .join('\n');
-  };
-  syncBuiltinESMExports();
-  process.kill = function (pid, signal) {
-    if (pid === -owned.child.pid && signal === 'SIGTERM') {
-      afterTerm = true;
-      return true;
-    }
-    return originalKill.call(this, pid, signal);
-  };
-  const start = performance.now();
-  try {
-    await assert.rejects(recorded.stop(), (error) => error.kind === 'unverified-group-identity');
-    assert.ok(!events.some((event) => event.event === 'group-signal' && event.signal === 'SIGKILL'));
-    assert.ok(!events.some((event) => event.event === 'group-absent'));
-    assert.ok(
-      !events.some(
-        (event) =>
-          event.event === 'owned-members' &&
-          event.members.some((member) => member.executable === '(synthetic-transition)'),
-      ),
-    );
-    assert.ok(performance.now() - start < 2000);
-  } finally {
-    childProcess.execFileSync = originalExec;
+test(
+  'recorded custody with persistent mutable executable uncertainty cannot authorize escalation',
+  posix,
+  async (t) => {
+    const { owned, events: ownerEvents } = await fixture(t, 'running', { expectedStopFailure: true });
+    const record = ownerEvents.findLast((event) => event.event === 'owned-members');
+    const known = record.members;
+    const events = [];
+    const recorded = OwnedBrowserProcess.fromCustody(record, {
+      terminateGraceMs: 350,
+      onCustody: (event) => events.push(event),
+    });
+    const originalExec = childProcess.execFileSync;
+    const originalKill = process.kill;
+    let afterTerm = false;
+    childProcess.execFileSync = function (command, ...args) {
+      if (command !== '/bin/ps' || !afterTerm) return originalExec.call(this, command, ...args);
+      return known
+        .map((member) => `${member.pid} ${member.parentPid} ${member.group} Us ${member.start} (synthetic-transition)`)
+        .join('\n');
+    };
     syncBuiltinESMExports();
-    process.kill = originalKill;
-  }
-});
+    process.kill = function (pid, signal) {
+      if (pid === -owned.child.pid && signal === 'SIGTERM') {
+        afterTerm = true;
+        return true;
+      }
+      return originalKill.call(this, pid, signal);
+    };
+    const start = performance.now();
+    try {
+      await assert.rejects(recorded.stop(), (error) => error.kind === 'unverified-group-identity');
+      assert.ok(!events.some((event) => event.event === 'group-signal' && event.signal === 'SIGKILL'));
+      assert.ok(!events.some((event) => event.event === 'group-absent'));
+      assert.ok(
+        !events.some(
+          (event) =>
+            event.event === 'owned-members' &&
+            event.members.some((member) => member.executable === '(synthetic-transition)'),
+        ),
+      );
+      assert.ok(performance.now() - start < 2000);
+    } finally {
+      childProcess.execFileSync = originalExec;
+      syncBuiltinESMExports();
+      process.kill = originalKill;
+    }
+  },
+);
 
 test('the retained nine-row Us/Z/?E observation preserves anchors until ESRCH', posix, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'owned-browser-nine-'));
@@ -490,7 +497,14 @@ test(
 for (const variant of ['live', 'changed-leader-birth', 'exited', 'signaled', 'closed']) {
   test('direct child anchor: ' + variant, async () => {
     const group = 2000001;
-    const leader = { pid: group, parentPid: 2000000, group, state: 'S', start: 'Mon Nov 30 11:22:24 2026', executable: '/fixture/direct' };
+    const leader = {
+      pid: group,
+      parentPid: 2000000,
+      group,
+      state: 'S',
+      start: 'Mon Nov 30 11:22:24 2026',
+      executable: '/fixture/direct',
+    };
     let rows = [leader];
     let absent = false;
     const signals = [];
@@ -500,36 +514,66 @@ for (const variant of ['live', 'changed-leader-birth', 'exited', 'signaled', 'cl
     const originals = { spawn: childProcess.spawn, exec: childProcess.execFileSync, kill: process.kill };
     childProcess.spawn = () => child;
     childProcess.execFileSync = (command, args, options) => {
-      assert.equal(command, '/bin/ps'); assert.equal(options.timeout, 500);
-      return rows.map((member) => `${member.pid} ${member.parentPid} ${member.group} ${member.state} ${member.start} ${member.executable}`).join('\n');
+      assert.equal(command, '/bin/ps');
+      assert.equal(options.timeout, 500);
+      return rows
+        .map(
+          (member) =>
+            `${member.pid} ${member.parentPid} ${member.group} ${member.state} ${member.start} ${member.executable}`,
+        )
+        .join('\n');
     };
     process.kill = (pid, signal) => {
-      assert.equal(pid, -group); signals.push(signal); assert.equal(signal, 0);
-      const error = new Error('fixture liveness'); error.code = absent ? 'ESRCH' : 'EPERM'; throw error;
+      assert.equal(pid, -group);
+      signals.push(signal);
+      assert.equal(signal, 0);
+      const error = new Error('fixture liveness');
+      error.code = absent ? 'ESRCH' : 'EPERM';
+      throw error;
     };
     syncBuiltinESMExports();
     let owned;
     try {
-      owned = new OwnedBrowserProcess('/fixture/direct', [], { platform: 'darwin', onCustody: (event) => events.push(event) });
-      rows = [{ ...leader, state: '?Es', executable: '(transition)', ...(variant === 'changed-leader-birth' ? { start: 'Mon Nov 30 11:22:25 2026' } : {}) },
-        { ...leader, pid: group + 1, parentPid: group, state: 'S', executable: '/fixture/late-child' }];
+      owned = new OwnedBrowserProcess('/fixture/direct', [], {
+        platform: 'darwin',
+        onCustody: (event) => events.push(event),
+      });
+      rows = [
+        {
+          ...leader,
+          state: '?Es',
+          executable: '(transition)',
+          ...(variant === 'changed-leader-birth' ? { start: 'Mon Nov 30 11:22:25 2026' } : {}),
+        },
+        { ...leader, pid: group + 1, parentPid: group, state: 'S', executable: '/fixture/late-child' },
+      ];
       if (variant === 'exited') child.exitCode = 0;
       if (variant === 'signaled') child.signalCode = 'SIGTERM';
       if (variant === 'closed') child.emit('close', 0);
       if (variant === 'live') {
         assert.deepEqual(owned.capture(), rows);
         const record = events.findLast((event) => event.event === 'owned-members');
-        assert.deepEqual(record.observation, { memberCount: 2, knownBirths: [{ pid: group, start: leader.start, state: '?Es', executableChanged: true }],
-          unknownBirths: [{ pid: group + 1, parentPid: group, start: leader.start, state: 'S', knownPid: false }], directChildLive: true, leaderKnownBirth: true });
+        assert.deepEqual(record.observation, {
+          memberCount: 2,
+          knownBirths: [{ pid: group, start: leader.start, state: '?Es', executableChanged: true }],
+          unknownBirths: [{ pid: group + 1, parentPid: group, start: leader.start, state: 'S', knownPid: false }],
+          directChildLive: true,
+          leaderKnownBirth: true,
+        });
       } else {
-        assert.throws(() => owned.capture(), (error) => error.kind === 'unverified-group-identity');
+        assert.throws(
+          () => owned.capture(),
+          (error) => error.kind === 'unverified-group-identity',
+        );
       }
       assert.ok(signals.every((signal) => signal === 0));
     } finally {
       absent = true;
       child.emit('close', 0);
       await owned?.stop().catch(() => {});
-      childProcess.spawn = originals.spawn; childProcess.execFileSync = originals.exec; process.kill = originals.kill;
+      childProcess.spawn = originals.spawn;
+      childProcess.execFileSync = originals.exec;
+      process.kill = originals.kill;
       syncBuiltinESMExports();
     }
   });
@@ -539,15 +583,30 @@ for (const variant of ['unknown-live', 'unknown-zombie', 'reused-pid']) {
   test(variant + ' is refused without signals and retains the unrecognized birth diagnostic', () => {
     const group = 2000001;
     const known = Array.from({ length: 6 }, (_, index) => ({
-      pid: group + index, parentPid: index ? group : 2000000, group,
-      state: 'S', start: 'Mon Nov 30 11:22:24 2026', executable: '/fixture/known',
+      pid: group + index,
+      parentPid: index ? group : 2000000,
+      group,
+      state: 'S',
+      start: 'Mon Nov 30 11:22:24 2026',
+      executable: '/fixture/known',
     }));
-    const unknown = { ...known[1], pid: variant === 'reused-pid' ? known[1].pid : group + 99,
-      parentPid: group, state: variant === 'unknown-zombie' ? 'Z' : 'S',
-      start: 'Mon Nov 30 11:22:25 2026', executable: '/fixture/unrecognized' };
-    const observed = [...known.map((member, index) => ({ ...member, state: index ? 'Z' : '?Es', executable: '(fixture-transition)' })), unknown];
+    const unknown = {
+      ...known[1],
+      pid: variant === 'reused-pid' ? known[1].pid : group + 99,
+      parentPid: group,
+      state: variant === 'unknown-zombie' ? 'Z' : 'S',
+      start: 'Mon Nov 30 11:22:25 2026',
+      executable: '/fixture/unrecognized',
+    };
+    const observed = [
+      ...known.map((member, index) => ({ ...member, state: index ? 'Z' : '?Es', executable: '(fixture-transition)' })),
+      unknown,
+    ];
     const events = [];
-    const owned = OwnedBrowserProcess.fromCustody({ ownerPid: group, group, scope: 'owned-process-group', members: known }, { platform: 'darwin', onCustody: (event) => events.push(event) });
+    const owned = OwnedBrowserProcess.fromCustody(
+      { ownerPid: group, group, scope: 'owned-process-group', members: known },
+      { platform: 'darwin', onCustody: (event) => events.push(event) },
+    );
     const originalExec = childProcess.execFileSync;
     const originalKill = process.kill;
     const signals = [];
@@ -555,25 +614,45 @@ for (const variant of ['unknown-live', 'unknown-zombie', 'reused-pid']) {
       assert.equal(command, '/bin/ps');
       assert.deepEqual(args.slice(0, 2), ['-g', String(group)]);
       assert.equal(options.timeout, 500);
-      return observed.map((member) => `${member.pid} ${member.parentPid} ${member.group} ${member.state} ${member.start} ${member.executable}`).join('\n');
+      return observed
+        .map(
+          (member) =>
+            `${member.pid} ${member.parentPid} ${member.group} ${member.state} ${member.start} ${member.executable}`,
+        )
+        .join('\n');
     };
     syncBuiltinESMExports();
     process.kill = (pid, signal) => {
       assert.equal(pid, -group);
       signals.push(signal);
       assert.equal(signal, 0, 'Unrecognized members must never authorize a signal');
-      const error = new Error('Unconfirmed fixture liveness'); error.code = 'EPERM'; throw error;
+      const error = new Error('Unconfirmed fixture liveness');
+      error.code = 'EPERM';
+      throw error;
     };
     try {
       let failure;
-      assert.throws(() => owned.capture(), (error) => { failure = error; return error.kind === 'unverified-group-identity'; });
+      assert.throws(
+        () => owned.capture(),
+        (error) => {
+          failure = error;
+          return error.kind === 'unverified-group-identity';
+        },
+      );
       assert.deepEqual(signals, [0]);
       assert.equal(failure.observation.directChildLive, false);
       assert.equal(failure.observation.leaderKnownBirth, true);
       assert.equal(failure.observation.memberCount, 7);
       assert.equal(failure.observation.knownBirths.length, 6);
-      assert.deepEqual(failure.observation.unknownBirths, [{ pid: unknown.pid, parentPid: unknown.parentPid,
-        start: unknown.start, state: unknown.state, knownPid: variant === 'reused-pid' }]);
+      assert.deepEqual(failure.observation.unknownBirths, [
+        {
+          pid: unknown.pid,
+          parentPid: unknown.parentPid,
+          start: unknown.start,
+          state: unknown.state,
+          knownPid: variant === 'reused-pid',
+        },
+      ]);
     } finally {
       childProcess.execFileSync = originalExec;
       syncBuiltinESMExports();
@@ -585,7 +664,14 @@ for (const variant of ['unknown-live', 'unknown-zombie', 'reused-pid']) {
 for (const variant of ['live-escalation', 'exit-before-escalation', 'close-before-escalation']) {
   test('direct child teardown authority: ' + variant, async () => {
     const group = 2000001;
-    const leader = { pid: group, parentPid: 2000000, group, state: 'S', start: 'Mon Nov 30 11:22:24 2026', executable: '/fixture/direct' };
+    const leader = {
+      pid: group,
+      parentPid: 2000000,
+      group,
+      state: 'S',
+      start: 'Mon Nov 30 11:22:24 2026',
+      executable: '/fixture/direct',
+    };
     let rows = [leader];
     let absent = false;
     const signals = [];
@@ -595,36 +681,60 @@ for (const variant of ['live-escalation', 'exit-before-escalation', 'close-befor
     const originals = { spawn: childProcess.spawn, exec: childProcess.execFileSync, kill: process.kill };
     childProcess.spawn = () => child;
     childProcess.execFileSync = (command, args, options) => {
-      assert.equal(command, '/bin/ps'); assert.equal(options.timeout, 500);
-      return rows.map((member) => `${member.pid} ${member.parentPid} ${member.group} ${member.state} ${member.start} ${member.executable}`).join('\n');
+      assert.equal(command, '/bin/ps');
+      assert.equal(options.timeout, 500);
+      return rows
+        .map(
+          (member) =>
+            `${member.pid} ${member.parentPid} ${member.group} ${member.state} ${member.start} ${member.executable}`,
+        )
+        .join('\n');
     };
     process.kill = (pid, signal) => {
       assert.equal(pid, -group);
       if (signal === 0) {
-        const error = new Error('fixture liveness'); error.code = absent ? 'ESRCH' : 'EPERM'; throw error;
+        const error = new Error('fixture liveness');
+        error.code = absent ? 'ESRCH' : 'EPERM';
+        throw error;
       }
       signals.push(signal);
       if (signal === 'SIGTERM') {
-        rows = [{ ...leader, state: '?Es', executable: '(transition)' }, { ...leader, pid: group + 1, parentPid: group, executable: '/fixture/late-child' }];
-        if (variant === 'exit-before-escalation') { child.exitCode = 0; child.emit('exit', 0); }
+        rows = [
+          { ...leader, state: '?Es', executable: '(transition)' },
+          { ...leader, pid: group + 1, parentPid: group, executable: '/fixture/late-child' },
+        ];
+        if (variant === 'exit-before-escalation') {
+          child.exitCode = 0;
+          child.emit('exit', 0);
+        }
         if (variant === 'close-before-escalation') child.emit('close', 0);
       } else {
         assert.equal(signal, 'SIGKILL');
         assert.equal(variant, 'live-escalation', 'Exited child cannot authorize escalation');
-        absent = true; child.signalCode = 'SIGKILL'; child.emit('exit', null, 'SIGKILL'); child.emit('close', null, 'SIGKILL');
+        absent = true;
+        child.signalCode = 'SIGKILL';
+        child.emit('exit', null, 'SIGKILL');
+        child.emit('close', null, 'SIGKILL');
       }
       return true;
     };
     syncBuiltinESMExports();
     let owned;
     try {
-      owned = new OwnedBrowserProcess('/fixture/direct', [], { platform: 'darwin', terminateGraceMs: 5, killGraceMs: 5, onCustody: (event) => events.push(event) });
+      owned = new OwnedBrowserProcess('/fixture/direct', [], {
+        platform: 'darwin',
+        terminateGraceMs: 5,
+        killGraceMs: 5,
+        onCustody: (event) => events.push(event),
+      });
       if (variant === 'live-escalation') {
         const result = await owned.stop();
-        assert.equal(result.groupAbsent, true); assert.equal(result.parentClosed, true);
+        assert.equal(result.groupAbsent, true);
+        assert.equal(result.parentClosed, true);
         assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
         const anchor = events.findLast((event) => event.event === 'owned-members' && event.observation);
-        assert.equal(anchor.observation.directChildLive, true); assert.equal(anchor.observation.leaderKnownBirth, true);
+        assert.equal(anchor.observation.directChildLive, true);
+        assert.equal(anchor.observation.leaderKnownBirth, true);
         assert.equal(anchor.observation.unknownBirths[0].pid, group + 1);
       } else {
         await assert.rejects(owned.stop(), (error) => error.kind === 'unverified-group-identity');
@@ -632,8 +742,13 @@ for (const variant of ['live-escalation', 'exit-before-escalation', 'close-befor
         assert.ok(!events.some((event) => event.event === 'group-signal' && event.signal === 'SIGKILL'));
       }
     } finally {
-      absent = true; child.emit('close', 0); await owned?.stop().catch(() => {});
-      childProcess.spawn = originals.spawn; childProcess.execFileSync = originals.exec; process.kill = originals.kill; syncBuiltinESMExports();
+      absent = true;
+      child.emit('close', 0);
+      await owned?.stop().catch(() => {});
+      childProcess.spawn = originals.spawn;
+      childProcess.execFileSync = originals.exec;
+      process.kill = originals.kill;
+      syncBuiltinESMExports();
     }
   });
 }

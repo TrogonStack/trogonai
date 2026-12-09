@@ -56,6 +56,7 @@ configured as a named integration and mounted at its integration path.
 | Sentry | `/sources/sentry/{integration}/webhook` |
 | Datadog | `/sources/datadog/{integration}/webhook` |
 | Zoom | `/sources/zoom/{integration}/webhook` |
+| LiveKit | `/sources/livekit/{integration}/webhook` |
 | Plaid | `/sources/plaid/{integration}/webhook` |
 
 Integration IDs must contain only ASCII letters, numbers, `_`, or `-`. They cannot be empty, contain path
@@ -85,6 +86,7 @@ or explicit environment reference shape.
 | Sentry | `client_secret` |
 | Datadog | `webhook_token` |
 | Zoom | `secret_token` |
+| LiveKit | `api_secret` |
 | Plaid | `client_id`, `secret`, `environment` |
 
 ## Core configuration
@@ -136,6 +138,7 @@ Source-specific extras:
 - Datadog webhooks are not signed. `webhook_token` is a shared secret the operator sends as a custom header (configured in the Datadog webhook's *Custom Headers*), verified in constant time. The header name defaults to `X-Datadog-Webhook-Token` and can be overridden per integration with `webhook_token_header`. Routing keys off an `event_type` field in the payload template, falling back to `.unroutable` when it is absent or invalid; an optional `id` field is used as the NATS message ID for deduplication
 - Datadog `timestamp_tolerance_secs` (optional, disabled by default) enables a freshness/anti-replay check. Datadog sends no timestamp header, so the operator must template a `timestamp` field carrying `$DATE_POSIX` (POSIX seconds) into the payload. When enabled, requests whose `timestamp` is outside the window are rejected (`401`), and requests missing/with an unparseable `timestamp` are rejected (`400`). `0` or unset disables the check
 - Zoom `secret_token` is the app's Secret Token. Requests are verified with `x-zm-signature` over `v0:{x-zm-request-timestamp}:{body}`, and `timestamp_tolerance_secs` (default: `300`) bounds how far `x-zm-request-timestamp` may drift from the gateway clock. Zoom provides no stable per-delivery identifier, so no NATS message ID is set and retries are not deduplicated
+- LiveKit `api_key` and `api_secret` are the project's API key pair. Each request carries a raw HS256 JWT in `Authorization` (no `Bearer` prefix) whose `iss` must equal `api_key`, whose `exp` is required, and whose `sha256` claim is the base64 SHA-256 of the body. `token_leeway_secs` (default: `60`) is the clock skew allowed on `exp` and `nbf`. The event `id` becomes the NATS message ID, so LiveKit retries are deduplicated
 - Plaid `client_id` is either a string or `{ env = "VAR" }` naming an environment variable that holds it; it is an identifier, not a secret. Plaid `secret` is the API secret for the `client_id` and `environment` (`sandbox` or `production`) that own the webhooks. The gateway verifies the `Plaid-Verification` JWT (ES256 only) against the key Plaid serves for its `kid` from `/webhook_verification_key/get`, caches keys by `kid`, rejects expired keys, and requires `iat` within `timestamp_tolerance_secs` (default: `300`, `0` is rejected) of the gateway clock and `request_body_sha256` to match the SHA-256 of the raw body. `api_base_url` optionally overrides the host derived from `environment`
 
 ## Config file shape
@@ -217,6 +220,11 @@ client_id = "your-plaid-client-id"  # or { env = "PLAID_PRIMARY_CLIENT_ID" }
 secret = { env = "PLAID_PRIMARY_SECRET" }
 environment = "production"  # sandbox or production
 # timestamp_tolerance_secs = 300  # optional; max drift of the JWT iat claim
+
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIxxxxxxxxxxxx"
+api_secret = { env = "LIVEKIT_PRIMARY_API_SECRET" }
+# token_leeway_secs = 60  # optional; clock skew allowed on the token exp and nbf
 ```
 
 Configure the matching Datadog webhook (Integrations > Webhooks) with a custom header and a payload template, for example:
@@ -320,6 +328,18 @@ every delivery attempt, and the stream `duplicate_window` is twice `timestamp_to
 identical bodies are all published, so consumers should treat Plaid webhooks as at-least-once. Bodies that are not
 JSON, lack `webhook_type` or `webhook_code`, or produce an invalid subject go to `{subject_prefix}.unroutable` with
 an `X-Plaid-Reject-Reason` header.
+
+## LiveKit
+
+Add `https://<gateway-host>/sources/livekit/{integration}/webhook` as a webhook endpoint in the LiveKit project
+settings (or the server's `webhook.urls`) and set the project's API key and secret as `api_key` and `api_secret`.
+The gateway verifies the JWT in `Authorization` and the body hash it carries before parsing anything, and answers
+`401` without publishing when verification fails. Valid events publish the body unchanged to
+`{subject_prefix}.{event}`, so `room_started` lands on `livekit-primary.room_started` and `egress_ended` on
+`livekit-primary.egress_ended`. Each message carries `X-LiveKit-Event-Type`, `X-LiveKit-Event-Id` and
+`X-LiveKit-Created-At` headers. Authenticated bodies that are not JSON, lack `event`, or carry an event name that
+is not a valid subject go to `{subject_prefix}.unroutable` with an `X-LiveKit-Reject-Reason` header and are
+acknowledged with `200` so LiveKit does not retry them.
 
 ## Microsoft Graph change notifications
 

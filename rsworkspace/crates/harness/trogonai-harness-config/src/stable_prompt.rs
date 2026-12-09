@@ -13,8 +13,6 @@ pub struct StablePromptSections<'a> {
     pub skill_catalog_text: Option<&'a str>,
     /// Instructions the embedding host supplied for this session.
     pub host_instructions: &'a str,
-    /// What this particular model needs said that the others do not.
-    pub model_prompt_overlay: Option<&'a str>,
 }
 
 impl<'a> StablePromptSections<'a> {
@@ -29,9 +27,6 @@ impl<'a> StablePromptSections<'a> {
             if !content.is_empty() {
                 messages.push(Message::system(content.to_owned()));
             }
-        }
-        if let Some(overlay) = self.model_prompt_overlay.filter(|text| !text.is_empty()) {
-            messages.push(Message::system(overlay.to_owned()));
         }
     }
 }

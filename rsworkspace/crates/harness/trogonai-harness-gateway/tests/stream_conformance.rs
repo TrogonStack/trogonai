@@ -334,7 +334,7 @@ fn a_stream_that_closes_early_names_its_own_protocol() {
         ),
     ] {
         let (_, outcome) = run(protocol, body);
-        let Err(ProviderError::Malformed(detail)) = outcome else {
+        let Err(ProviderError::Transport { message: detail, .. }) = outcome else {
             panic!("{protocol}: expected an incomplete stream, got {outcome:?}");
         };
         assert_eq!(detail, own, "{protocol}");

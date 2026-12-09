@@ -16,7 +16,7 @@ import { useNotify } from '@/components/ui/toaster';
 
 import { replacementModeLabels } from '../domain/labels';
 import type { BindingView, ConnectionView } from '../domain/view';
-import { toBindingDraft, type BindingFormValues } from '../forms/binding';
+import { defaultAuthorization, toBindingDraft, type BindingFormValues } from '../forms/binding';
 import { useReplaceBinding } from '../queries';
 import { BindingFields, bindingErrors } from './binding-fields';
 
@@ -35,7 +35,7 @@ function initialValues(connection: ConnectionView): BindingFormValues {
     bindingId: '',
     authenticationKind: gateway ? 'gateway' : local ? 'deployment-no-credential' : 'stored-api-key',
     secretRef: '',
-    authorization: AuthorizationScheme.BEARER_TOKEN,
+    authorization: defaultAuthorization(connection.protocols) ?? AuthorizationScheme.BEARER_TOKEN,
     gatewayMode: 'configured-key',
   };
 }

@@ -99,7 +99,22 @@ key's fingerprint in `trogon.docker.checkpoint.key-id`. The key itself never lea
 
 Workers that restore each other's checkpoints need the same key. To rotate, give workers the new key as
 `--checkpoint-key-file` and the old one as `--checkpoint-decrypt-key-file`, which only opens checkpoints. Retire the
-old key once no checkpoint sealed with it is still needed.
+old key once no checkpoint sealed with it is still needed. To see which checkpoints each key sealed, run
+`trogon-sandbox-admin snapshot checkpoint-keys` with the workers' registry and key files and the tenants to read:
+
+```sh
+trogon-sandbox-admin snapshot checkpoint-keys acme --registry registry.example:5000 \
+  --checkpoint-key-file new.key --checkpoint-decrypt-key-file old.key
+```
+
+It reads manifests only, groups the checkpoints by key id, and marks which id is the sealing key, which are
+decrypt-only keys and which no configured key opens. It lists every checkpoint still in the registry, including
+ones the broker no longer needs, so a key it lists may still be retirable once the broker's snapshot sweep, or
+`snapshot delete`, has removed those checkpoints.
+
+Checkpoints are not re-sealed under a new key. A checkpoint is addressed by its digest, which the broker's
+snapshot records and any cosign signature name, so sealing it again would give it a new digest, and the old one,
+still sealed under the old key, would stay in use.
 
 Without a key the worker pushes checkpoints unencrypted and logs a warning. Unencrypted checkpoints still restore
 unless `--require-encrypted-checkpoints` is set; turn it on once none remain in use. That flag also needs

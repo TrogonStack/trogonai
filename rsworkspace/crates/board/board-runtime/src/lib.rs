@@ -11,34 +11,57 @@ mod clock;
 mod constants;
 mod cursor;
 mod dependency_action;
-mod projection;
+mod family_guard;
+#[cfg(test)]
+mod fixture_events;
+mod legacy_journal;
+mod on_empty;
+mod relationship_graph;
 mod relationship_scope;
+mod reservation;
 mod schedule_occurrence;
 mod slack_import;
 mod slack_request;
 pub use issues::artifacts;
 pub mod attachments;
-mod batch;
 pub mod board_schemas;
+mod board_stores;
 pub mod collaboration;
+pub mod connector_admission;
+mod connector_authorization;
+pub mod connector_change;
+mod connector_claims;
+pub mod connector_delivery;
+mod connector_identity;
+pub mod connector_import;
+mod connector_import_journal;
+mod connector_intake;
+mod connector_lookup;
 pub mod feed;
+mod fences;
 pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
+mod keyed_streams;
+mod legacy_bucket;
+mod legacy_projection;
 pub mod lookup;
 mod lookup_index;
 pub mod pull_watchers;
+mod reactors;
 mod requests;
 pub mod schedules;
 pub mod schema;
 pub mod slack_delivery;
 pub mod slack_inbound;
 mod snapshot;
+mod state_cache;
 pub mod tasks;
 pub mod tenant_definitions;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod thread_history;
+mod thread_revision;
 pub mod views;
 pub mod watchers;
 
@@ -47,13 +70,14 @@ use async_nats::jetstream::{self, kv};
 use board_domain::board::{Board, BoardCommand, BoardEvent};
 use board_domain::thread::{ThreadCommand, ThreadEvent, ThreadState};
 use futures_util::StreamExt;
-use trogon_decider::Evolve;
+use trogon_decider::{Evolve, StateSnapshot};
 use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket,
     ensure_stream, subject_current_position,
 };
 use trogon_decider_runtime::{
-    EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest, StreamRead,
+    EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest, SnapshotPayloadDecode,
+    SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
 fn valid_id(value: &str, prefix: &str) -> bool {
@@ -87,10 +111,23 @@ enum Family {
     Thread,
     Schedule,
     Issues,
+    Reservation,
+    IssueForm,
+    IssueHome,
+    IssueOwner,
+    IssueTransfer,
+    TransferThread,
+    TransferArtifacts,
+    TransferContent,
+    TaskBatch,
+    TaskClaim,
+    TaskGraph,
+    TaskReactor,
 }
 
 #[derive(Clone)]
 struct Resolver {
+    deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
     scope: SubjectScope,
     board: String,
     family: Family,
@@ -102,12 +139,22 @@ enum ResolveError {
     InvalidId,
     #[error("issue unavailable")]
     Displaced,
+    #[error("issue unavailable")]
+    Deleted,
     #[error(transparent)]
     Route(#[from] anyhow::Error),
     #[error(transparent)]
     Subject(#[from] async_nats::SubjectError),
     #[error(transparent)]
     Store(#[from] StreamStoreError),
+}
+
+impl ResolveError {
+    fn is_deleted(error: &anyhow::Error) -> bool {
+        error
+            .chain()
+            .any(|cause| matches!(cause.downcast_ref::<Self>(), Some(Self::Deleted)))
+    }
 }
 
 impl StreamSubjectResolver<str> for Resolver {
@@ -121,11 +168,24 @@ impl StreamSubjectResolver<str> for Resolver {
         id: &str,
     ) -> Result<SubjectState, ResolveError> {
         let valid = match self.family {
-            Family::Artifacts => id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-")),
+            Family::Artifacts | Family::TransferArtifacts => {
+                id.strip_prefix("artifacts-").is_some_and(|id| valid_id(id, "thr-"))
+            }
             Family::Board => id == self.board,
-            Family::Thread => valid_id(id, "thr-"),
+            Family::TransferContent
+            | Family::Thread
+            | Family::TransferThread
+            | Family::IssueHome
+            | Family::IssueOwner => valid_id(id, "thr-"),
+            Family::TaskBatch => id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
             Family::Schedule => valid_id(id, "sch-"),
             Family::Issues => id == "issues",
+            Family::TaskClaim => id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            Family::Reservation => valid_id(id, "res-"),
+            Family::IssueTransfer => board_domain::issue_book::TransferId::parse(id).is_ok(),
+            Family::IssueForm => board_domain::issue_form::valid_id(id),
+            Family::TaskReactor => id == "reactor",
+            Family::TaskGraph => id == "graph",
         };
         if !valid {
             return Err(ResolveError::InvalidId);
@@ -136,22 +196,47 @@ impl StreamSubjectResolver<str> for Resolver {
             _ => None,
         };
         let subject = if let Some((thread, family)) = physical {
-            let home = if let Some(t) = issues::transfers::binding(stream, &self.board, thread).await? {
-                if t.receipt.destination.board != self.board {
-                    return Err(ResolveError::Displaced);
-                }
-                t.home
-            } else {
-                self.board.clone()
-            };
-            if issues::deletion::deleted(stream, &home, thread).await? {
-                return Err(ResolveError::Displaced);
-            }
-            StreamSubject::new(format!("board.v1.events.{home}.{family}.{id}"))?
+            let storage = issues::transfers::legacy_storage_home(stream, &self.board, thread).await?;
+            let board = storage.as_deref().unwrap_or(&self.board);
+            StreamSubject::new(format!("trogonai.board.v1.events.{board}.{family}.{id}"))?
         } else {
             StreamSubject::new(format!("{}{id}", self.scope.as_prefix()))?
         };
+        // An in-flight writer must carry its pre-fence position through the availability check.
         let current_position = subject_current_position(stream, &subject).await?;
+        if let Some((thread, _)) = physical {
+            let content = issues::transfers::content::content_state(stream, &self.board, thread).await?;
+            if let Some(state) = &content
+                && matches!(
+                    state.phase,
+                    issues::transfers::content::ContentPhase::Staging
+                        | issues::transfers::content::ContentPhase::Prepared
+                        | issues::transfers::content::ContentPhase::Activating
+                        | issues::transfers::content::ContentPhase::Inactive
+                )
+            {
+                return Err(ResolveError::Displaced);
+            }
+            let active = content
+                .as_ref()
+                .is_some_and(|state| state.phase == issues::transfers::content::ContentPhase::Active);
+            let home = match issues::transfers::binding(stream, &self.board, thread).await {
+                Ok(Some(t)) => {
+                    if t.receipt.destination.board != self.board {
+                        return Err(ResolveError::Displaced);
+                    }
+                    t.home
+                }
+                Ok(None) => self.board.clone(),
+                Err(_) if active => self.board.clone(),
+                Err(error) => return Err(error.into()),
+            };
+            if Box::pin(self.deletions.deleted(&home, thread)).await?
+                || (home != self.board && Box::pin(self.deletions.deleted(&self.board, thread)).await?)
+            {
+                return Err(ResolveError::Deleted);
+            }
+        }
         Ok(SubjectState {
             subject,
             current_position,
@@ -161,21 +246,25 @@ impl StreamSubjectResolver<str> for Resolver {
 
 #[derive(Clone)]
 pub struct Store {
+    #[cfg(feature = "test-support")]
+    skip_link_reconcile: bool,
+    deletions: std::sync::Arc<issues::deletion::DeletionProjection>,
+    board_stores: Option<std::sync::Arc<board_stores::BoardStores>>,
     lookup_buckets: std::sync::Arc<tokio::sync::OnceCell<lookup::LookupBuckets>>,
     attachment_blobs: std::sync::Arc<tokio::sync::OnceCell<jetstream::object_store::ObjectStore>>,
     attachment_refs: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
-    attachment_uploads: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
     pull_watchers: std::sync::Arc<tokio::sync::OnceCell<pull_watchers::PullWatchers>>,
     slack_copies: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
-    slack_inbound: std::sync::Arc<tokio::sync::OnceCell<kv::Store>>,
+    slack_inbound: std::sync::Arc<tokio::sync::OnceCell<Option<kv::Store>>>,
     pub handles: handles::Handles,
     js: jetstream::Context,
     stream: jetstream::stream::Stream,
     snapshots: kv::Store,
     access_cache: kv::Store,
-    requests: kv::Store,
-    views: kv::Store,
-    subscriptions: kv::Store,
+    requests: keyed_streams::KeyedStreams,
+    views: keyed_streams::KeyedStreams,
+    uploads: keyed_streams::KeyedStreams,
+    subscriptions: keyed_streams::KeyedStreams,
     pub schemas: schema::Schemas,
     pub board_schemas: board_schemas::BoardSchemas,
 }
@@ -186,7 +275,7 @@ impl Store {
             &js,
             jetstream::stream::Config {
                 name: "BOARD_EVENTS".into(),
-                subjects: vec!["board.v1.events.>".into()],
+                subjects: vec!["trogonai.board.v1.events.>".into()],
                 allow_atomic_publish: true,
                 ..Default::default()
             },
@@ -203,10 +292,17 @@ impl Store {
         .await?;
         let schemas = schema::Schemas::open(js.clone()).await?;
         Ok(Self {
+            deletions: std::sync::Arc::new(issues::deletion::DeletionProjection::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+            )?),
+            #[cfg(feature = "test-support")]
+            skip_link_reconcile: false,
+            board_stores: None,
             lookup_buckets: Default::default(),
             attachment_blobs: Default::default(),
             attachment_refs: Default::default(),
-            attachment_uploads: Default::default(),
             pull_watchers: Default::default(),
             slack_copies: Default::default(),
             slack_inbound: Default::default(),
@@ -220,34 +316,31 @@ impl Store {
                 },
             )
             .await?,
-            requests: ensure_bucket(
-                &js,
-                kv::Config {
-                    bucket: "board-requests".into(),
-                    history: 1,
-                    ..Default::default()
-                },
-            )
-            .await?,
-            subscriptions: ensure_bucket(
-                &js,
-                kv::Config {
-                    bucket: "board-subscriptions".into(),
-                    history: 1,
-                    ..Default::default()
-                },
-            )
-            .await?,
-            views: ensure_bucket(
-                &js,
-                kv::Config {
-                    bucket: "board-issue-views".into(),
-                    history: 1,
-                    ..Default::default()
-                },
-            )
-            .await?,
-            handles: handles::Handles::open(&js).await?,
+            requests: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::REQUESTS_SCOPE,
+            ),
+            subscriptions: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::SUBSCRIPTIONS_SCOPE,
+            ),
+            views: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::VIEWS_SCOPE,
+            ),
+            uploads: keyed_streams::KeyedStreams::new(
+                js.clone(),
+                stream.clone(),
+                snapshots.clone(),
+                constants::UPLOADS_SCOPE,
+            ),
+            handles: handles::Handles::new(js.clone(), stream.clone(), snapshots.clone()),
             schemas,
             board_schemas: board_schemas::BoardSchemas::new(js.clone()),
             js,
@@ -263,20 +356,31 @@ impl Store {
     fn aggregate(&self, board: &str, family: Family) -> Result<aggregate::Aggregate> {
         board_id(board)?;
         let kind = match family {
-            Family::Artifacts => "artifacts",
+            Family::Artifacts | Family::TransferArtifacts => "artifacts",
+            Family::TransferContent => "transfer_content",
             Family::Board => "board",
-            Family::Thread => "thread",
+            Family::Thread | Family::TransferThread => "thread",
+            Family::TaskBatch => "task_batch",
             Family::Schedule => "schedule",
             Family::Issues => "issue",
+            Family::Reservation => "reservation",
+            Family::IssueForm => "issue_form",
+            Family::IssueTransfer => "issue_transfer",
+            Family::IssueHome => "issue_home",
+            Family::IssueOwner => "issue_owner",
+            Family::TaskClaim => "task_claim",
+            Family::TaskGraph => "task_graph",
+            Family::TaskReactor => "task_reactor",
         };
         let scope = if matches!(family, Family::Artifacts | Family::Thread) {
-            SubjectScope::new("board.v1.events")?
+            SubjectScope::new("trogonai.board.v1.events")?
         } else {
-            SubjectScope::new(format!("board.v1.events.{board}.{kind}"))?
+            SubjectScope::new(format!("trogonai.board.v1.events.{board}.{kind}"))?
         };
         Ok(aggregate::Aggregate(
             JetStreamStore::builder(self.js.clone(), self.stream.clone(), self.snapshots.clone())
                 .with_subject_resolver(Resolver {
+                    deletions: self.deletions.clone(),
                     scope,
                     board: board.to_owned(),
                     family,
@@ -284,9 +388,21 @@ impl Store {
         ))
     }
 
+    /// Form IDs share no prefix with other aggregate IDs, so their snapshots get a separate key space.
+    fn family_snapshot(&self, board: &str, family: Family) -> snapshot::AggregateSnapshot {
+        match family {
+            Family::TaskReactor => self.snapshot(&format!("{board}.task_reactor")),
+            Family::TaskGraph => self.snapshot(&format!("{board}.task_graph")),
+            Family::IssueForm => self.snapshot(&format!("{board}.issue_form")),
+            _ => self.snapshot(board),
+        }
+    }
+
     pub async fn board(&self, cmd: &BoardCommand) -> Result<ExecutionResult<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board_id, Family::Board)?;
-        Ok(self.snapshot(&cmd.board_id).command(&adapter, cmd).execute().await?)
+        let snapshots = self.snapshot(&cmd.board_id);
+        let execution = snapshots.command(&adapter, cmd);
+        Ok(Box::pin(execution.execute()).await?)
     }
 
     pub async fn thread(&self, board: &str, cmd: &ThreadCommand) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
@@ -296,6 +412,13 @@ impl Store {
                 cmd.action,
                 board_domain::thread::ThreadAction::ImportSlackRoot { .. }
                     | board_domain::thread::ThreadAction::ImportSlackReply { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorReply { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorChange { .. }
+                    | board_domain::thread::ThreadAction::ConnectorLinks { .. }
+                    | board_domain::thread::ThreadAction::CloseGraphEffect { .. }
+                    | board_domain::thread::ThreadAction::CloseClaimAttempt { .. }
+                    | board_domain::thread::ThreadAction::RecordConnectorDelivery { .. }
             ),
             access::AccessError::Denied
         );
@@ -315,10 +438,49 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
     ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        Box::pin(self.append_thread_recorded(board, cmd, expected, None)).await
+    }
+
+    /// Appends a Thread command, stamping the acting principal on each event when the projections
+    /// attribute the event to it (connector locations match their claimant by this header).
+    pub(crate) async fn append_thread_recorded(
+        &self,
+        board: &str,
+        cmd: &ThreadCommand,
+        expected: Option<trogon_decider_runtime::StreamPosition>,
+        recorded_actor: Option<&str>,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+        if matches!(
+            &cmd.action,
+            board_domain::thread::ThreadAction::Post { .. }
+                | board_domain::thread::ThreadAction::PostWithSync { .. }
+                | board_domain::thread::ThreadAction::ImportSlackRoot { .. }
+                | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
+                | board_domain::thread::ThreadAction::CreateTask { .. }
+                | board_domain::thread::ThreadAction::StartVercelTask { root: Some(_), .. }
+        ) {
+            let state = self.thread_state(board, &cmd.thread_id).await?;
+            if state.decide(cmd).is_ok() {
+                Box::pin(self.reserve_native_root(board, &cmd.thread_id, cmd.fingerprint()?)).await?;
+            }
+        }
+        self.execute_thread_command(board, cmd, expected, recorded_actor).await
+    }
+
+    async fn execute_thread_command(
+        &self,
+        board: &str,
+        cmd: &ThreadCommand,
+        expected: Option<trogon_decider_runtime::StreamPosition>,
+        recorded_actor: Option<&str>,
+    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
         let adapter = self.aggregate(board, Family::Thread)?;
         let snapshots = self.snapshot(board);
         let mut execution = snapshots.command(&adapter, cmd).with_expected_revision(expected);
         let mut headers = vec![("board", board)];
+        if let Some(actor) = recorded_actor {
+            headers.push(("actor", actor));
+        }
         if let Some((watcher, _)) = cmd
             .idempotency_key
             .as_deref()
@@ -341,14 +503,17 @@ impl Store {
     }
 
     pub async fn tenant_board_ids(&self) -> Result<Vec<String>> {
-        let mut boards = self.stream.info_with_subjects("board.v1.events.*.board.*").await?;
+        let mut boards = self
+            .stream
+            .info_with_subjects("trogonai.board.v1.events.*.board.*")
+            .await?;
         let mut ids = Vec::new();
         while let Some(subject) = boards.next().await {
             let (subject, _) = subject?;
             let (_, id) = subject.rsplit_once('.').context("invalid board subject")?;
             board_id(id)?;
             ensure!(
-                subject == format!("board.v1.events.{id}.board.{id}"),
+                subject == format!("trogonai.board.v1.events.{id}.board.{id}"),
                 "invalid board aggregate subject"
             );
             ids.push(id.to_owned());
@@ -368,8 +533,13 @@ impl Store {
                 if e.chain().any(|cause| {
                     matches!(
                         cause.downcast_ref::<aggregate::ReadError>(),
-                        Some(aggregate::ReadError::Resolve(ResolveError::Displaced))
-                    ) || matches!(cause.downcast_ref::<ResolveError>(), Some(ResolveError::Displaced))
+                        Some(aggregate::ReadError::Resolve(
+                            ResolveError::Displaced | ResolveError::Deleted
+                        ))
+                    ) || matches!(
+                        cause.downcast_ref::<ResolveError>(),
+                        Some(ResolveError::Displaced | ResolveError::Deleted)
+                    )
                 }) =>
             {
                 Ok(ThreadState::default())
@@ -380,16 +550,34 @@ impl Store {
 
     async fn state<S, E>(&self, board: &str, family: Family, id: &str) -> Result<S>
     where
-        S: Default + Evolve<E> + serde::Serialize + serde::de::DeserializeOwned,
+        S: Default + Evolve<E> + StateSnapshot,
+        S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
         E: EventDecode,
+        <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotPayloadEncode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
+        <S as Evolve<E>>::Error: std::error::Error + Send + Sync + 'static,
+        E::Error: std::error::Error + Send + Sync + 'static,
+    {
+        Ok(self.state_at::<S, E>(board, family, id).await?.0)
+    }
+
+    async fn state_at<S, E>(&self, board: &str, family: Family, id: &str) -> Result<(S, u64)>
+    where
+        S: Default + Evolve<E> + StateSnapshot,
+        S::Payload: SnapshotPayloadDecode + SnapshotPayloadEncode + SnapshotType,
+        E: EventDecode,
+        <S::Payload as SnapshotPayloadDecode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotPayloadEncode>::Error: std::error::Error + Send + Sync + 'static,
+        <S::Payload as SnapshotType>::Error: std::error::Error + Send + Sync + 'static,
         <S as Evolve<E>>::Error: std::error::Error + Send + Sync + 'static,
         E::Error: std::error::Error + Send + Sync + 'static,
     {
         let adapter = self.aggregate(board, family)?;
-        let snapshots = self.snapshot(board);
-        let (mut position, mut state) = snapshots
-            .load::<S>(id)
-            .await
+        let snapshots = self.family_snapshot(board, family);
+        let cached = snapshots.load::<S>(id).await;
+        let rebuild_snapshot = cached.is_err();
+        let (mut position, mut state) = cached
             .ok()
             .flatten()
             .map(|snapshot| (snapshot.position.as_u64(), snapshot.payload))
@@ -420,8 +608,10 @@ impl Store {
                 if event.stream_position.as_u64() > end {
                     break;
                 }
-                if issues::deletion::is_issue_fence(&event.event.r#type)
-                    && matches!(family, Family::Artifacts | Family::Thread)
+                if matches!(
+                    event.event.r#type.as_str(),
+                    "issue.transfer_fence" | "issue.deletion_fence"
+                ) && matches!(family, Family::Artifacts | Family::Thread)
                 {
                     position = event.stream_position.as_u64();
                     continue;
@@ -439,9 +629,9 @@ impl Store {
                 break;
             }
         }
-        if processed >= snapshot::PAGE.get() {
+        if processed >= snapshot::PAGE.get() || (rebuild_snapshot && processed > 0) {
             let _ = snapshots.save(id, position, &state).await;
         }
-        Ok(state)
+        Ok((state, position))
     }
 }

@@ -1,5 +1,7 @@
 //! Model search rows use the same ranked projection as selection and completion.
 
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use trogonai_harness_gateway::Capabilities;
 use trogonai_harness_render::facade::RenderTheme;
 use trogonai_harness_render::footer_model_menu::{compose_model_menu_row, menu_row_count};

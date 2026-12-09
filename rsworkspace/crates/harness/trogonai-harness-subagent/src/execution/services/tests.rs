@@ -23,6 +23,7 @@ fn every_service_error_has_a_stable_failure_reason() {
         service_failure_reason(ServiceError::StepLimitReached),
         "step_limit_reached"
     );
+    assert_eq!(service_failure_reason(ServiceError::ReportDue), "report_due");
 }
 
 #[test]

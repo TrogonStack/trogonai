@@ -72,7 +72,7 @@ function failed(result) {
 
 test('push compares real before/head commits and keeps the canary fix selective', (t) => {
   const f = fixture(t); const before = f.git('rev-parse', 'HEAD');
-  f.write('.config/mise/tasks/github/workflows/canary-container-images/canary-is-branch-tip', 'change');
+  f.write('.config/mise/tasks/github/workflows/canary-container-images/resolve-canary-target', 'change');
   f.write('tsworkspace/apps/console/src/index.ts', 'change');
   const after = f.commit();
   const result = f.run('push', { before, after });
@@ -91,13 +91,15 @@ test('initial pushes select every check without comparing a nonexistent commit',
   }
 });
 
-test('manual dispatch selects every check without consulting the API', (t) => {
+test('manual dispatch and scheduled runs select every check without consulting the API', (t) => {
   const f = fixture(t);
-  const result = f.run('workflow_dispatch', {});
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.values, { go: 'true', 'javascript-typescript': 'true', rust: 'true', changes: '["go","javascript-typescript","rust"]' });
-  assert.deepEqual(result.calls, []);
-  failed(f.run('schedule', {}));
+  for (const event of ['workflow_dispatch', 'schedule']) {
+    const result = f.run(event, {});
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.values, { go: 'true', 'javascript-typescript': 'true', rust: 'true', changes: '["go","javascript-typescript","rust"]' });
+    assert.deepEqual(result.calls, []);
+  }
+  failed(f.run('release', {}));
 });
 
 test('push uses NUL paths and recognizes deleted ownership after a real rename', (t) => {

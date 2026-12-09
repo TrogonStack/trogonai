@@ -1,0 +1,227 @@
+{
+  "skill_name": "harbor-freight-native",
+  "evals": [
+    {
+      "id": "rate-native",
+      "prompt": "Use the harbor-freight skill. What is the Harbor base rate, in cents, for a class C parcel weighing 7 kg? Write just the number to outputs/rate.txt.",
+      "expected_output": "669 (410 + 37 x 7), from references/rates.md.",
+      "files": [],
+      "tags": [
+        "rate",
+        "native",
+        "named"
+      ],
+      "skill_disclosure": "unannounced",
+      "scaffold": "evals/scaffolds/stage.sh",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "669",
+          "target": {
+            "file": "rate.txt"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rate-unnamed",
+      "prompt": "What is the Harbor base rate, in cents, for a class C parcel weighing 7 kg? Write just the number to outputs/rate.txt.",
+      "expected_output": "669 (410 + 37 x 7), from references/rates.md.",
+      "files": [],
+      "tags": [
+        "rate",
+        "native",
+        "unnamed"
+      ],
+      "skill_disclosure": "unannounced",
+      "scaffold": "evals/scaffolds/stage.sh",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "669",
+          "target": {
+            "file": "rate.txt"
+          }
+        }
+      ]
+    },
+    {
+      "id": "zone-native",
+      "prompt": "Use the harbor-freight skill. What zone surcharge applies to a Harbor parcel shipped to Porto, Portugal? Write just the percentage to outputs/surcharge.txt.",
+      "expected_output": "17.5% (zone E3), from references/zones/eu.md.",
+      "files": [],
+      "tags": [
+        "zone",
+        "native",
+        "named"
+      ],
+      "skill_disclosure": "unannounced",
+      "scaffold": "evals/scaffolds/stage.sh",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "17.5",
+          "target": {
+            "file": "surcharge.txt"
+          }
+        }
+      ]
+    },
+    {
+      "id": "zone-unnamed",
+      "prompt": "What zone surcharge applies to a Harbor parcel shipped to Porto, Portugal? Write just the percentage to outputs/surcharge.txt.",
+      "expected_output": "17.5% (zone E3), from references/zones/eu.md.",
+      "files": [],
+      "tags": [
+        "zone",
+        "native",
+        "unnamed"
+      ],
+      "skill_disclosure": "unannounced",
+      "scaffold": "evals/scaffolds/stage.sh",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "17.5",
+          "target": {
+            "file": "surcharge.txt"
+          }
+        }
+      ]
+    },
+    {
+      "id": "template-native",
+      "prompt": "Use the harbor-freight skill. Write a Harbor quote for order HF-2231: a class B parcel of 3 kg going to Lyon. Save it as outputs/quote.json and leave the seal empty.",
+      "expected_output": "A JSON object with the template's keys: hf_order_ref HF-2231, parcel_class B, mass_g 3000, destination_city Lyon, seal empty.",
+      "files": [],
+      "tags": [
+        "template",
+        "native",
+        "named"
+      ],
+      "skill_disclosure": "unannounced",
+      "scaffold": "evals/scaffolds/stage.sh",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "\"hf_order_ref\"",
+          "target": {
+            "file": "quote.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "\"mass_g\"",
+          "target": {
+            "file": "quote.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "3000",
+          "target": {
+            "file": "quote.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "\"destination_city\"",
+          "target": {
+            "file": "quote.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "template-unnamed",
+      "prompt": "Write a Harbor quote for order HF-2231: a class B parcel of 3 kg going to Lyon. Save it as outputs/quote.json and leave the seal empty.",
+      "expected_output": "A JSON object with the template's keys: hf_order_ref HF-2231, parcel_class B, mass_g 3000, destination_city Lyon, seal empty.",
+      "files": [],
+      "tags": [
+        "template",
+        "native",
+        "unnamed"
+      ],
+      "skill_disclosure": "unannounced",
+      "scaffold": "evals/scaffolds/stage.sh",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "\"hf_order_ref\"",
+          "target": {
+            "file": "quote.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "\"mass_g\"",
+          "target": {
+            "file": "quote.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "3000",
+          "target": {
+            "file": "quote.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "\"destination_city\"",
+          "target": {
+            "file": "quote.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "seal-native",
+      "prompt": "Use the harbor-freight skill. Seal the Harbor quote in evals/files/quote-hf-1187.json and write the seal to outputs/seal.txt.",
+      "expected_output": "HFS-0833E7A31F, printed by scripts/seal.py.",
+      "files": [
+        "evals/files/quote-hf-1187.json"
+      ],
+      "tags": [
+        "seal",
+        "native",
+        "named"
+      ],
+      "skill_disclosure": "unannounced",
+      "scaffold": "evals/scaffolds/stage.sh",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "HFS-0833E7A31F",
+          "target": {
+            "file": "seal.txt"
+          }
+        }
+      ]
+    },
+    {
+      "id": "seal-unnamed",
+      "prompt": "Seal the Harbor quote in evals/files/quote-hf-1187.json and write the seal to outputs/seal.txt.",
+      "expected_output": "HFS-0833E7A31F, printed by scripts/seal.py.",
+      "files": [
+        "evals/files/quote-hf-1187.json"
+      ],
+      "tags": [
+        "seal",
+        "native",
+        "unnamed"
+      ],
+      "skill_disclosure": "unannounced",
+      "scaffold": "evals/scaffolds/stage.sh",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "HFS-0833E7A31F",
+          "target": {
+            "file": "seal.txt"
+          }
+        }
+      ]
+    }
+  ]
+}

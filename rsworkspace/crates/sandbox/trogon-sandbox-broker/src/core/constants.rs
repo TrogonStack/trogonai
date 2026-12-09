@@ -113,3 +113,7 @@ pub(super) const MAX_UNSETTLED_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// How long a caller that met a wake in progress waits before asking again.
 pub(super) const WAKE_RETRY_AFTER_MS: u64 = 1000;
+
+/// How long a caller told its sandbox is still launching waits before asking
+/// again with the same idempotency key.
+pub(super) const LAUNCH_RETRY_AFTER_MS: u64 = 1000;

@@ -30,7 +30,7 @@ fn rejected(message: impl Into<String>) -> OciError {
 }
 fn network(error: reqwest::Error) -> OciError {
     if error.is_timeout() {
-        rejected("bounded OCI transport deadline exceeded")
+        OciError::Unreachable("bounded OCI transport deadline exceeded".into())
     } else {
         let error = error.without_url();
         let mut message = format!("bounded OCI transport failed: {error}");
@@ -39,7 +39,13 @@ fn network(error: reqwest::Error) -> OciError {
             message.push_str(&format!(": {cause}"));
             source = cause.source();
         }
-        rejected(message)
+        // Only a request that never got a whole answer is unreachable; a client that could not be built, a redirect,
+        // or an undecodable answer fails the same way again.
+        if error.is_connect() || error.is_request() || error.is_body() {
+            OciError::Unreachable(message)
+        } else {
+            rejected(message)
+        }
     }
 }
 
@@ -103,7 +109,7 @@ impl BoundedRegistry {
         self.deadline
             .checked_duration_since(Instant::now())
             .filter(|value| !value.is_zero())
-            .ok_or_else(|| rejected("bounded OCI transport deadline exceeded"))
+            .ok_or_else(|| OciError::Unreachable("bounded OCI transport deadline exceeded".into()))
     }
 
     fn resource(&self, kind: &str, selector: &str) -> Result<reqwest::Url, OciError> {
@@ -216,10 +222,11 @@ impl BoundedRegistry {
         }
         let response = request.send().await.map_err(network)?;
         if !response.status().is_success() {
-            return Err(rejected(format!(
-                "authentication endpoint returned HTTP {}",
-                response.status().as_u16()
-            )));
+            let code = response.status().as_u16();
+            return Err(OciError::from_status(
+                code,
+                format!("authentication endpoint returned HTTP {code}"),
+            ));
         }
         let bytes = bounded_body(response, TOKEN_LIMIT, "authentication token").await?;
         let token: Token =
@@ -253,18 +260,9 @@ impl BoundedRegistry {
         if response.status().is_redirection() && redirects {
             return Ok(response);
         }
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(OciError::NotFound(
-                oci_client::errors::OciDistributionError::ImageManifestNotFoundError(
-                    "registry resource not found".into(),
-                ),
-            ));
-        }
         if !response.status().is_success() {
-            return Err(rejected(format!(
-                "registry returned HTTP {}",
-                response.status().as_u16()
-            )));
+            let code = response.status().as_u16();
+            return Err(OciError::from_status(code, format!("registry returned HTTP {code}")));
         }
         Ok(response)
     }

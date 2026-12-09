@@ -1,3 +1,5 @@
+mod celesto_tests;
+
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
@@ -23,7 +25,7 @@ use trogon_sandbox_protocol::subjects;
 use super::*;
 use crate::worker_fence::{WorkerFence, WorkerPlacementState};
 
-fn hb(
+pub(super) fn hb(
     worker_id: &str,
     provider: ProviderKind,
     current_leases: u32,
@@ -613,6 +615,39 @@ async fn modern_worker_selection_requires_targeted_cleanup_protocol() -> Result<
     .await
     .map_err(|error| format!("{error:?}"))?;
     assert_eq!(selected.provider, ProviderKind::Fly);
+    Ok(())
+}
+
+#[tokio::test]
+async fn celesto_selection_requires_targeted_cleanup_protocol() -> Result<(), Box<dyn std::error::Error>> {
+    assert!(requires_targeted_dispatch(ProviderKind::Celesto));
+    assert!(
+        !prefers_targeted_dispatch(ProviderKind::Celesto),
+        "Celesto has no legacy dispatch fallback"
+    );
+
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let mut legacy = hb("legacy-celesto", ProviderKind::Celesto, 0, 4, Duration::ZERO)?;
+    legacy.profile.provider = ProviderKind::Celesto;
+    registry.inject(legacy).await;
+    assert!(matches!(
+        select_provider(registry.as_ref(), &[ProviderKind::Celesto], None, None).await,
+        Err(ProviderSelectionError::NoProviderAvailable)
+    ));
+
+    let mut targeted = hb("targeted-celesto", ProviderKind::Celesto, 0, 4, Duration::ZERO)?;
+    targeted.profile.provider = ProviderKind::Celesto;
+    targeted.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
+    targeted.supports_lease_epoch = CapabilitySupport::Supported;
+    registry.inject(targeted).await;
+    let selected = select_provider(registry.as_ref(), &[ProviderKind::Celesto], None, None)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(selected.provider, ProviderKind::Celesto);
+    assert_eq!(
+        selected.worker_id.as_ref().map(|worker| worker.as_str()),
+        Some("targeted-celesto")
+    );
     Ok(())
 }
 

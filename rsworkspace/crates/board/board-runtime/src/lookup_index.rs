@@ -1,3 +1,6 @@
+pub(crate) mod attachments;
+pub(crate) mod connector_locations;
+
 use crate::{Store, board_id, thread_id};
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{
@@ -7,8 +10,8 @@ use async_nats::jetstream::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
-    board::BoardEvent,
-    thread::{ThreadChange, ThreadEvent},
+    board::{BoardEvent, BoardEventCase, ChannelPath},
+    thread::{ThreadChangeCase, ThreadEvent},
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -45,7 +48,10 @@ pub(crate) fn dimension(value: &str) -> String {
 }
 
 pub(crate) fn posted(event: &ThreadEvent) -> bool {
-    matches!(event.change, ThreadChange::Posted | ThreadChange::TaskCreated)
+    matches!(
+        event.change().and_then(|change| change.case()),
+        Some(ThreadChangeCase::Posted(_) | ThreadChangeCase::TaskCreated(_))
+    )
 }
 
 pub(crate) async fn bucket(js: &jetstream::Context, name: &str) -> Result<kv::Store> {
@@ -176,19 +182,27 @@ impl Lookups {
         board_id(board)?;
         let checkpoint = Checkpoint {
             bucket: &self.store.snapshots,
-            key: format!("board.lookups.v3.{board}"),
+            key: format!("board.lookups.v4.{board}"),
             replay_all,
         };
         Projector::new(self.store.stream().clone(), "board-lookups", checkpoint)
-            .with_filter_subject(format!("board.v1.events.{board}.>"))
+            .with_filter_subject(format!("trogonai.board.v1.events.{board}.*.*"))
             .catch_up(Apply { index: self, board })
             .await?;
         Ok(())
     }
 
     async fn index(&self, board: &str, stored: &StreamEvent) -> Result<()> {
+        if crate::fences::is_issue_fence(&stored.event.r#type) {
+            return Ok(());
+        }
         let seq = stored.stream_position.as_u64();
-        if let Some(BoardEvent::ChannelCreated { path }) = stored.decode::<BoardEvent>()?.into_decoded() {
+        if let Some(BoardEventCase::ChannelCreated(event)) = stored
+            .decode::<BoardEvent>()?
+            .into_decoded()
+            .and_then(|event| event.event)
+        {
+            let path = ChannelPath::try_from(event.path.as_option().context("channel event missing path")?)?;
             observe(
                 &self.buckets.channels,
                 format!("v2.{board}.{}", dimension(path.as_str())),
@@ -199,19 +213,30 @@ impl Lookups {
             let channel = dimension(&event.channel);
             thread_id(&event.thread_id)?;
             let actor_key = format!("v3.{board}.{}.{channel}.{}", dimension(&event.actor), event.thread_id);
-            if event.actor_profile.is_some() {
+            if event.actor_profile().is_some() {
                 observe_latest(&self.buckets.actors, &actor_key, seq).await?;
             } else {
                 observe(&self.buckets.actors, actor_key, seq).await?;
             }
+            for (actor, _) in event
+                .message()
+                .into_iter()
+                .flat_map(|message| message.mentioned_profiles())
+            {
+                let key = format!("v3.{board}.{}.{channel}.{}", dimension(actor), event.thread_id);
+                observe_latest(&self.buckets.actors, &key, seq).await?;
+            }
             if posted(&event) {
                 observe(
                     &self.buckets.messages,
-                    format!("{board}.{}", component(&event.message.id)),
+                    format!(
+                        "{board}.{}",
+                        component(event.message().map_or("", |message| message.id.as_str()))
+                    ),
                     seq,
                 )
                 .await?;
-                if event.message.id == event.thread_id {
+                if event.message().is_some_and(|message| message.id == event.thread_id) {
                     observe(
                         &self.buckets.threads,
                         format!("v2.{board}.{channel}.{}", event.thread_id),
@@ -225,7 +250,13 @@ impl Lookups {
     }
 
     pub(crate) async fn thread_event(&self, board: &str, seq: u64) -> Result<ThreadEvent> {
-        let record = self.store.stream().get_raw_message(seq).await?;
+        self.store.thread_event(board, seq).await
+    }
+}
+
+impl Store {
+    async fn thread_event(&self, board: &str, seq: u64) -> Result<ThreadEvent> {
+        let record = self.stream().get_raw_message(seq).await?;
         let header = record
             .headers
             .get(TROGON_EVENT_TYPE)
@@ -235,7 +266,7 @@ impl Lookups {
             .context("projection target is not a thread event")?;
         thread_id(&event.thread_id)?;
         ensure!(
-            record.subject.as_str() == format!("board.v1.events.{board}.thread.{}", event.thread_id),
+            record.subject.as_str() == format!("trogonai.board.v1.events.{board}.thread.{}", event.thread_id),
             "projection target is outside the board"
         );
         Ok(event)

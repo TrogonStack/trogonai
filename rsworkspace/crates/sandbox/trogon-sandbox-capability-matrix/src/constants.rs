@@ -1,6 +1,8 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+use trogon_sandbox_celesto_worker::CelestoSize;
+
 /// Opens the region of `README.md` this crate owns.
 pub const BEGIN_MARKER: &str = "<!-- BEGIN GENERATED: capability-matrix -->";
 
@@ -73,6 +75,27 @@ pub(crate) const AGENT37_STATE_DIR: &str = "/var/lib/trogon-sandbox-agent37";
 
 /// `--template` has no default, so agent37 is rendered with this template. It does not reach the profile.
 pub(crate) const AGENT37_TEMPLATE: &str = "agent37-base";
+
+/// The instabox worker's default lease capacity (`--max-leases`).
+pub(crate) const INSTABOX_MAX_LEASES: usize = 4;
+
+/// The instabox worker's default boot timeout (`--boot-timeout-seconds`).
+pub(crate) const INSTABOX_BOOT_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The instabox worker's default state directory (`--state-dir`). Only named, never opened, while rendering.
+pub(crate) const INSTABOX_STATE_DIR: &str = "/var/lib/trogon-sandbox-instabox";
+
+/// `--template` has no default, so instabox is rendered with this template. It does not reach the profile.
+pub(crate) const INSTABOX_TEMPLATE: &str = "agent-browser";
+
+/// The Celesto worker's default lease capacity (`--max-leases`).
+pub(crate) const CELESTO_MAX_LEASES: u32 = 4;
+
+/// The Celesto worker's default computer size (`--size`).
+pub(crate) const CELESTO_SIZE: CelestoSize = CelestoSize::Micro;
+
+/// The Celesto worker's default template (`--template`).
+pub(crate) const CELESTO_TEMPLATE: &str = "scratch";
 
 /// The fly worker's default lease capacity (`--max-leases`).
 pub(crate) const FLY_MAX_LEASES: usize = 4;

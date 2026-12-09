@@ -35,6 +35,7 @@ mod constants;
 mod context_verified_subscriber;
 mod conventional_aws_pair;
 mod conventional_aws_pairing;
+mod covered_entry;
 mod credential_references;
 mod deny_reason_lookup;
 mod destination_matching;
@@ -227,8 +228,9 @@ pub use constants::{
     ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
 };
 pub use constants::{
-    COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER,
-    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
+    CELESTO_CLEANUP_REPLY_TIMEOUT, COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE,
+    DEFAULT_PARTITION_AFTER, DOCKER_SANDBOXES_DELETE_CONFIRMATION_TIMEOUT, ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE,
+    LEASE_DELETE_REPLY_TIMEOUT, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
     WORKER_CLEANUP_REPLY_TIMEOUT,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
@@ -237,6 +239,7 @@ pub use conventional_aws_pairing::{
     CONVENTIONAL_AWS_ACCESS_KEY_ID, CONVENTIONAL_AWS_SECRET_ACCESS_KEY, CONVENTIONAL_AWS_SESSION_TOKEN,
     conventional_aws_pair,
 };
+pub use covered_entry::CoveredEntry;
 pub use credential_references::{COMMITTED_POLICY_BUCKET, credential_references};
 pub use deny_reason_lookup::{denied_domain_reason, deny_list_reason, explain_denied_destination};
 pub use destination_matching::{
@@ -361,7 +364,8 @@ pub use redispatch_guard::RedispatchGuard;
 pub use registry_handoff::RegistryHandoff;
 pub use reject_unsupported_privileged::reject_unsupported_privileged;
 pub use request_rule_matching::{
-    evaluate_request_rules, header_condition_is_met_by, path_prefix_covers, request_rule_matches, request_rule_selects,
+    evaluate_request_rules, first_matching_request_rule, header_condition_is_met_by, path_prefix_covers,
+    request_rule_matches, request_rule_selects,
 };
 pub use request_site::RequestSite;
 pub use request_summary::RequestSummary;

@@ -353,13 +353,6 @@ struct InputSchema {
 impl AskUserQuestionTool {
     /// The tool as it ships, with nobody to ask.
     #[must_use]
-    #[cfg_attr(
-        dylint_lib = "trogon_dylint_lints",
-        allow(
-            fallible_new,
-            reason = "the tool name is a shipped literal that is a valid tool name, so the expectation cannot fail for any caller"
-        )
-    )]
     pub fn new() -> Self {
         let option_schema = OptionSchema {
             kind: "object",
@@ -404,7 +397,7 @@ impl AskUserQuestionTool {
         };
         Self {
             spec: ToolSpec {
-                name: ToolName::new("ask_user_question".to_owned()).expect("a shipped tool name is a tool name"),
+                name: const { ToolName::from_static("ask_user_question") },
                 description: ask_user_question_description(),
                 input_schema: serde_json::to_value(input_schema).unwrap_or(Value::Null),
                 risk: ToolRisk::ReadOnly,

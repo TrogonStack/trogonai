@@ -79,6 +79,8 @@ where
         + 'static,
     J: acp_nats::JetStreamPublisher + acp_nats::JetStreamGetStream + Send + Sync + 'static,
     trogon_nats::jetstream::JsMessageOf<J>: trogon_nats::jetstream::JsRequestMessage,
+    <J as acp_nats::JetStreamGetStream>::Stream:
+        trogon_nats::jetstream::JetStreamGetStreamInfo + trogon_nats::jetstream::JetStreamLastRawMessageBySubject,
 {
     async fn connect_to(self, transport: impl ConnectTo<Agent>) -> Result<()> {
         let Self {

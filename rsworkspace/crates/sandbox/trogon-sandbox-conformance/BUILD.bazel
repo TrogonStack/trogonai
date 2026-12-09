@@ -1,4 +1,4 @@
-load("//.config/bazel:rust.bzl", "workspace_crate")
+load("//.config/bazel:rust.bzl", "crate_sources", "workspace_crate")
 
 workspace_crate(
     # The unit tests of the target start a NATS server in a container through Docker.
@@ -22,7 +22,11 @@ workspace_crate(
         "refusals": {"tags": ["requires-network"]},
         "selected_worker_refusals": {"tags": ["requires-network"]},
         "signed_dispatch": {"tags": ["requires-network"]},
-        # Scans the sources of sibling crates, so it runs only under Cargo.
-        "spec_field_coverage": {"tags": ["manual"]},
+        # Scans the sources of the sibling sandbox crates through
+        # CARGO_MANIFEST_DIR/../, relative to the runfiles root.
+        "spec_field_coverage": {
+            "data": crate_sources(under = "rsworkspace/crates/sandbox"),
+            "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
+        },
     },
 )

@@ -346,6 +346,11 @@ groups:
         type: int
         stability: development
         brief: Standard OTel http.response.status_code. Emitted by http.server.request.
+      - id: service.namespace
+        type: string
+        stability: stable
+        brief: Namespace that groups related service names.
+        examples: ["trogonai"]
 
   # SDK-level resource attributes set at logger init, not span/metric attributes.
   - id: registry.trogonai.resource

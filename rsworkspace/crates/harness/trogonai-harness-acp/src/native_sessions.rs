@@ -10,7 +10,9 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::execution_replay::{ReplayFrame, plan_execution_replay_with};
+use trogonai_harness_agent::portable_journal::JournalError;
 use trogonai_harness_host::http::HttpTransport;
+use trogonai_harness_host::journal::{JournalId, JournalStore};
 use trogonai_harness_host::{ProcessAttach, trace_log};
 use trogonai_harness_mcp::legacy_url_registry::Waiters;
 use trogonai_harness_mcp::runtime::Access;
@@ -112,6 +114,8 @@ pub struct NativeSessionBackend {
     settings: Arc<dyn MigrationSettings>,
     images: Box<dyn LegacyImageRepair>,
     mcp: McpSeams,
+    /// Where each new session also keeps its journal, besides its local files.
+    journal: Option<Arc<dyn JournalStore>>,
 }
 
 impl NativeSessionBackend {
@@ -119,7 +123,24 @@ impl NativeSessionBackend {
     /// images through `images` and connects MCP servers with `mcp`.
     #[must_use]
     pub fn new(settings: Arc<dyn MigrationSettings>, images: Box<dyn LegacyImageRepair>, mcp: McpSeams) -> Self {
-        Self { settings, images, mcp }
+        Self {
+            settings,
+            images,
+            mcp,
+            journal: None,
+        }
+    }
+
+    /// The same backend, keeping each new session's journal in `store` too,
+    /// under the session's id.
+    ///
+    /// The journal records each turn as it runs, so another process can
+    /// follow the session from the store. A session that cannot open its
+    /// journal is not started.
+    #[must_use]
+    pub fn with_journal(mut self, store: Arc<dyn JournalStore>) -> Self {
+        self.journal = Some(store);
+        self
     }
 }
 
@@ -485,6 +506,9 @@ impl NativeSessionBackend {
                 .discard_pristine_native_session(left.writable, &host.tracer)
                 .await;
             return internal(state, msg, "Failed to save active session");
+        }
+        if !self.attach_journal(state, &session_id).await {
+            return internal(state, msg, "Failed to open the session journal");
         }
 
         refresh_model_catalog_for_options(state)
@@ -905,6 +929,32 @@ impl NativeSessionBackend {
             .ok_or(StoreUnavailableError::Workspace)?;
         let root = SessionsRoot::from_profile(home.store.handle().as_ref(), &home.profile(), mode).await?;
         Ok(SessionStore::new(root, workspace_root, Arc::clone(&self.settings)))
+    }
+
+    /// Attaches the configured journal to the session just activated as
+    /// `session_id`. False, with the session released, when it cannot.
+    async fn attach_journal<Transport>(&self, state: &mut ServerState<Transport>, session_id: &SessionId) -> bool {
+        let Some(store) = &self.journal else {
+            return true;
+        };
+        let Some(active) = state.active_session.clone() else {
+            return false;
+        };
+        let attached = match JournalId::new(session_id.as_str()) {
+            Ok(id) => active.attach_journal(Arc::clone(store), id).await.map(drop),
+            Err(_) => Err(JournalError::Invalid),
+        };
+        if let Err(error) = attached {
+            trace_log!(
+                state.host.tracer,
+                TRACE_SCOPE,
+                "session journal unavailable session={} err={error}",
+                session_id.as_str()
+            );
+            let _ = state.release_active_session().await;
+            return false;
+        }
+        true
     }
 
     /// `activateSession`: lets the previous session go and installs this one.

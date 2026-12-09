@@ -1,6 +1,7 @@
 //! Drives the real `trogonai-agent ask` binary against the scripted provider and
 //! reads the first chat-completions request it sends: which tools it declares,
 //! and how many bytes of system text and tool definitions every round resends.
+#![allow(clippy::expect_used)]
 
 use std::process::{Command, Output};
 

@@ -34,8 +34,20 @@ mod empty_turn_tests;
 #[path = "finish_review_acceptance_tests.rs"]
 mod finish_review_acceptance_tests;
 
+#[path = "script_refusal_retry_acceptance_tests.rs"]
+mod script_refusal_retry_acceptance_tests;
+
+#[path = "parallel_select_acceptance_tests.rs"]
+mod parallel_select_acceptance_tests;
+
 #[path = "loop_tool_results_acceptance_tests.rs"]
 mod loop_tool_results_acceptance_tests;
+
+#[path = "notes_review_acceptance_tests.rs"]
+mod notes_review_acceptance_tests;
+
+#[path = "project_notes_acceptance_tests.rs"]
+mod project_notes_acceptance_tests;
 
 #[path = "provider_terminal_settlement_tests.rs"]
 mod provider_terminal_settlement_tests;
@@ -190,6 +202,7 @@ struct Closed {
     endings: Mutex<Vec<TurnPresentationOutcome>>,
     finished: Mutex<Vec<FinishedPrompt>>,
     dispositions: Mutex<Vec<Option<Disposition>>>,
+    propagated: Mutex<Vec<HistoryTurn>>,
 }
 
 #[async_trait(?Send)]
@@ -205,7 +218,8 @@ impl TurnClosing for Closed {
         Ok(())
     }
 
-    async fn propagate_history_turn(&self, _turn: HistoryTurn) -> Result<(), TurnClosingError> {
+    async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
+        self.propagated.lock().unwrap().push(turn);
         Ok(())
     }
 
@@ -344,6 +358,54 @@ fn a_stopped_turn_is_recorded_as_interrupted_rather_than_opened() {
     assert_eq!(
         closing.endings.lock().expect("nothing else holds this")[..],
         [TurnPresentationOutcome::Interrupted]
+    );
+}
+
+#[test]
+fn a_recorded_turn_names_the_definition_its_instructions_came_from() {
+    let closing = Closed::default();
+    let clock = FixedClock::new();
+    let tracer = Tracer::disabled();
+    let view = HookRuntimeView::empty();
+    let scope = Scope::interactive("/workspace");
+    let screen = Screen::default();
+    let catalog = Catalog::new();
+    let surface = Surface;
+    let definition = trogonai_harness_config::PromptPolicy::new("system").digest();
+    let mut config = a_config();
+    config.preamble.definition = Some(definition);
+    config.cancel.cancel();
+    let job = a_job();
+
+    let seams = TurnExecutionSeams {
+        opening: TurnOpeningRuntime {
+            capabilities: &catalog,
+            surface: &surface,
+            tracer: &tracer,
+        },
+        cancel: &config.cancel,
+        clock: &clock,
+        closing: &closing,
+        lifecycle: LifecycleContext::new(&view, &scope),
+        statuses: &screen,
+        tracer: &tracer,
+        context: TraceContext::default(),
+        telemetry: None,
+        checkpoints: None,
+        failed_prompt_restorer: None,
+    };
+
+    futures_executor::block_on(open_turn(seams, &config, &job, false)).expect("a stopped turn is recorded");
+    let propagated = closing.propagated.lock().unwrap();
+    let [HistoryTurn::Interrupted(recorded)] = &propagated[..] else {
+        panic!("one interrupted turn is recorded, not {propagated:?}");
+    };
+    assert_eq!(recorded.definition, Some(definition));
+    let finished = closing.finished.lock().unwrap();
+    assert_eq!(
+        finished.iter().map(|prompt| &prompt.turn).collect::<Vec<_>>(),
+        [&propagated[0]],
+        "the turn kept in memory is the turn written down"
     );
 }
 
@@ -2309,3 +2371,62 @@ fn cancellation_settles_partial_token_estimates_without_retrying() {
 
 #[path = "turn_execution_contract_tests.rs"]
 mod contract_tests;
+
+/// Replaces the shipped instructions with the house ones, and remembers which model it was asked about.
+struct HouseInstructions {
+    name: trogonai_harness_contracts::HandlerName,
+    models: Mutex<Vec<String>>,
+}
+
+impl trogonai_harness_contracts::Hook for HouseInstructions {
+    fn name(&self) -> &trogonai_harness_contracts::HandlerName {
+        &self.name
+    }
+}
+
+#[async_trait]
+impl trogonai_harness_contracts::PrepareRequestHandler for HouseInstructions {
+    async fn run(
+        &self,
+        input: trogonai_harness_contracts::PrepareRequestInput,
+    ) -> Result<trogonai_harness_contracts::PrepareRequestAction, trogonai_harness_contracts::HandlerError> {
+        assert_eq!(input.system_prompt, "shipped prompt");
+        assert_eq!(input.turn_guidance, "shipped guidance");
+        self.models.lock().unwrap().push(input.model);
+        Ok(trogonai_harness_contracts::PrepareRequestAction::Replace {
+            system_prompt: Some("house prompt".to_owned()),
+            turn_guidance: Some("house guidance".to_owned()),
+        })
+    }
+}
+
+#[test]
+fn a_prepare_request_hook_decides_the_instructions_the_model_is_sent() {
+    let house = Arc::new(HouseInstructions {
+        name: trogonai_harness_contracts::HandlerName::new("house").expect("a usable handler name"),
+        models: Mutex::new(Vec::new()),
+    });
+    let mut hooks = trogonai_harness_tooling::HookRuntime::new(Arc::new(Tracer::disabled()));
+    hooks
+        .register_prepare_request(Arc::clone(&house) as Arc<dyn trogonai_harness_contracts::PrepareRequestHandler>)
+        .unwrap();
+    let rig = Rig::hooked(hooks.freeze());
+    let mut config = a_config();
+    config.preamble.system_prompt = "shipped prompt".to_owned();
+    config.preamble.turn_guidance = "shipped guidance".to_owned();
+    let job = a_named_job();
+    let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
+
+    rig.run(&config, &job, &Serving(provider.clone())).unwrap();
+
+    let requests = provider.requests();
+    let request = sent(&requests[0]);
+    assert!(request.contains("house prompt"), "{request}");
+    assert!(request.contains("house guidance"), "{request}");
+    assert!(!request.contains("shipped"), "{request}");
+    assert_eq!(*house.models.lock().unwrap(), [job.route.model.as_str().to_owned()]);
+    assert_eq!(
+        config.preamble.system_prompt, "shipped prompt",
+        "the runtime's own config is left alone"
+    );
+}

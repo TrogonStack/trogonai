@@ -14,6 +14,7 @@
 //!   remains unresolved until a matching Running receipt is reconciled, because
 //!   a repeat can reach another replica with an independent worker-local guard.
 
+use tracing::Instrument;
 use trogon_sandbox_contract::CreateQuotaStep;
 use trogon_sandbox_contract::{DispatchAttemptId, LeaseAccounting, ProviderDispatchPayload};
 
@@ -47,6 +48,9 @@ pub(super) struct CreateCtx {
     pub quota_reservation: Option<trogon_sandbox_contract::AttemptQuotaReservation>,
     pub quota_retry: bool,
     pub quota_release_requested: bool,
+    /// Told the lease id once a targeted attempt is journaled, from which point
+    /// a repeat of the request finds that attempt on any replica.
+    pub journaled: Option<tokio::sync::oneshot::Sender<LeaseId>>,
 }
 
 /// A lease id for an unnamed durable create: stable for the operation, so a
@@ -178,7 +182,11 @@ impl BrokerCore {
 
     /// Records a create as an operation, drives it, and answers with its
     /// outcome. The same operation id again replays the first grant.
-    pub(super) async fn create_operation(&self, mut req: LeaseRequest) -> LeaseResponse {
+    pub(super) async fn create_operation(
+        &self,
+        mut req: LeaseRequest,
+        until: Option<tokio::time::Instant>,
+    ) -> LeaseResponse {
         let (Some(operations), Some(operation_id)) = (self.operations.clone(), req.operation_id.take()) else {
             return LeaseResponse::Denied(backend("durable operations are not enabled"));
         };
@@ -212,7 +220,24 @@ impl BrokerCore {
             Ok(Begun::Created(_)) => false,
             Ok(Begun::Existing(_)) => true,
         };
-        match self.await_operation(&operations, &tenant, &operation_id).await {
+        let outcome = match until.zip(self.self_handle.get().and_then(std::sync::Weak::upgrade)) {
+            // A repeat with the same operation id rejoins the operation, so the
+            // caller is answered at `until` while it runs on.
+            Some((until, core)) => {
+                let (tenant, operation_id) = (tenant.clone(), operation_id.clone());
+                let waiting = tokio::spawn(
+                    async move { core.await_operation(&operations, &tenant, &operation_id).await }
+                        .instrument(tracing::Span::current()),
+                );
+                match tokio::time::timeout_at(until, waiting).await {
+                    Ok(Ok(outcome)) => outcome,
+                    Ok(Err(error)) => Err(backend(format!("lease request task failed: {error}"))),
+                    Err(_) => return launching(lease_id),
+                }
+            }
+            None => self.await_operation(&operations, &tenant, &operation_id).await,
+        };
+        match outcome {
             Ok((_, OperationResult::Granted(mut grant))) => {
                 if replay {
                     grant.created = LeaseCreation::Existing;

@@ -499,13 +499,6 @@ fn discovery_recognizes_bounded_authorization_error_documents() {
     assert_eq!(discovery_authentication_rejection("not json"), AuthRejection::None);
 }
 
-#[test]
-fn plain_text_is_only_accepted_for_legacy_discovery_version_errors() {
-    assert!(is_plain_text_media_type("text/plain"));
-    assert!(is_plain_text_media_type("text/plain; charset=utf-8"));
-    assert!(!is_plain_text_media_type("application/json"));
-}
-
 fn modern_body(method: &str, extra: &str) -> Value {
     let text = format!(
         r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"_meta":{{"io.modelcontextprotocol/protocolVersion":"{PROTOCOL_VERSION}","io.modelcontextprotocol/clientInfo":{{"name":"trogonai","version":"1"}},"io.modelcontextprotocol/clientCapabilities":{{}}}}{extra}}}}}"#

@@ -22,3 +22,10 @@ pub const DARWIN_MODEL_RELAY_ENDPOINT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr
 pub const DARWIN_GIT_FETCH_ENDPOINT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 8181);
 /// Guest-visible address of the Darwin Git push relay.
 pub const DARWIN_GIT_PUSH_ENDPOINT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 8182);
+
+/// Most destinations a [`LeaseActivity`](crate::LeaseActivity) lists.
+pub const MAX_ACTIVITY_DESTINATIONS: usize = 32;
+/// Most secret binding names one [`DestinationActivity`](crate::DestinationActivity) lists.
+pub const MAX_ACTIVITY_BINDINGS: usize = 8;
+/// Longest [`HoldId`](crate::HoldId), in bytes.
+pub(crate) const MAX_HOLD_ID_BYTES: usize = 64;

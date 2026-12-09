@@ -217,11 +217,11 @@ async fn run_terminal_host_async() -> Result<(), String> {
         .child(&parent.profile_directory())
         .await
         .map_err(|error| error.to_string())?;
-    for name in ["terminal-sessions", "terminal-transport"] {
-        profile
-            .child(&trogonai_harness_host::LeafName::new(name).expect("static directory leaf"))
-            .await
-            .map_err(|error| error.to_string())?;
+    for name in [
+        const { trogonai_harness_host::LeafName::from_static("terminal-sessions") },
+        const { trogonai_harness_host::LeafName::from_static("terminal-transport") },
+    ] {
+        profile.child(&name).await.map_err(|error| error.to_string())?;
     }
     let durable_root = selected.root().join("terminal-sessions");
     let transport_root = selected.root().join("terminal-transport");

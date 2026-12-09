@@ -10,4 +10,6 @@ pub struct ManifestSummary {
     pub media_type: String,
     pub size: u64,
     pub annotations: Annotations,
+    /// Each layer's annotations, in manifest order.
+    pub layer_annotations: Vec<Annotations>,
 }

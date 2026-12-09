@@ -6,6 +6,17 @@ use std::{path::PathBuf, sync::Arc};
 use trogon_std::env::{ReadEnv, SystemEnv};
 use ulid::Ulid;
 
+pub(super) fn hosting_package() -> anyhow::Result<PathBuf> {
+    SystemEnv
+        .var_os("BOARD_TEST_HOSTING_PACKAGE")
+        .map_or_else(
+            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../tsworkspace/packages/board-hosting"),
+            PathBuf::from,
+        )
+        .canonicalize()
+        .context("build tsworkspace/packages/board-hosting or set BOARD_TEST_HOSTING_PACKAGE")
+}
+
 pub(super) struct Fixture {
     _broker: common::Server,
     server: tokio::task::AbortHandle,
@@ -18,21 +29,66 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) async fn start() -> anyhow::Result<Self> {
-        let broker = common::Server::start().await;
-        let auth = Arc::new(TestAuthority {
+        Self::start_with_bindings(Default::default()).await
+    }
+
+    pub(super) async fn start_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
+        Self::start_with_team(bindings, None).await
+    }
+
+    pub(super) async fn start_profiled() -> anyhow::Result<Self> {
+        Self::start_profiled_with_bindings(Default::default()).await
+    }
+
+    pub(super) async fn start_profiled_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
+        Self::start_with_profiled_team(bindings, None).await
+    }
+
+    pub(super) async fn start_with_team(
+        bindings: board_server::VercelBindings,
+        team: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let auth = Self::authority();
+        Self::start_with(auth.clone(), auth, bindings, team).await
+    }
+
+    pub(super) async fn start_with_profiled_team(
+        bindings: board_server::VercelBindings,
+        team: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let auth = Self::authority();
+        let verifier = Arc::new(super::vercel_profiles_tests::ProfileAuthority(TestAuthority {
+            owner: auth.owner.clone(),
+            observer: auth.observer.clone(),
+        }));
+        Self::start_with(auth, verifier, bindings, team).await
+    }
+
+    fn authority() -> Arc<TestAuthority> {
+        Arc::new(TestAuthority {
             owner: Ulid::new().to_string(),
             observer: Ulid::new().to_string(),
-        });
+        })
+    }
+
+    async fn start_with(
+        auth: Arc<TestAuthority>,
+        verifier: Arc<dyn super::Authority>,
+        bindings: board_server::VercelBindings,
+        team: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let broker = common::Server::start().await;
         let gateway = Gateway {
             store: Store::open(broker.jetstream().await).await?,
-            auth: auth.clone(),
+            auth: verifier,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
         let mount = format!("{endpoint}/compat/vercel");
         let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
         let store = gateway.store.clone();
-        let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "test-audience")?;
+        let team = team.or_else(|| (!bindings.projects.is_empty()).then_some("team_mountedconformance"));
+        let router = gateway.router_with_vercel_config(&board, mount.parse()?, "test-audience", team, bindings)?;
         let server = tokio::spawn(async move { axum::serve(listener, router).await });
         let fixture = Self {
             _broker: broker,

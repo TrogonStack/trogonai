@@ -36,7 +36,9 @@ pub fn client_error_frame(id: impl Into<String>, error: &ClientError) -> WsFrame
                 .and_then(|provider| serde_json::to_value(provider).ok())
                 .and_then(|value| value.as_str().map(str::to_string));
             body.lease_id = denial.lease_id().map(|lease| lease.as_str().to_string());
-            if let LeaseError::LeaseWaking { retry_after_ms, .. } = denial {
+            if let LeaseError::LeaseWaking { retry_after_ms, .. } | LeaseError::LeaseLaunching { retry_after_ms, .. } =
+                denial
+            {
                 body.retry_after_ms = Some(*retry_after_ms);
             }
         }

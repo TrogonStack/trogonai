@@ -1,68 +1,23 @@
+pub use board_domain::view_catalog::{Inbox, SavedView, ViewSpec};
+
 use crate::{
     InvalidRequest, Store,
     access::{AccessError, Caller},
+    constants::LEGACY_VIEWS_BUCKET,
+    legacy_bucket,
 };
 use anyhow::{Result, ensure};
-use async_nats::jetstream::kv;
-use board_domain::board::Permission;
-use serde::{Deserialize, Serialize};
+use board_domain::{
+    board::Permission,
+    view_catalog::{
+        DuplicateView, ImportViewCatalog, PinTarget, PinView, RemoveView, SaveView, ViewCatalog, ViewCatalogError,
+        ViewCatalogState,
+    },
+};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ViewSpec {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub presentation: Option<serde_json::Value>,
-    pub name: String,
-    pub query: String,
-    pub layout: String,
-    pub filter: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inbox: Option<Inbox>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Inbox {
-    All,
-    Assigned,
-    Created,
-    Mentioned,
-    Subscribed,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SavedView {
-    #[serde(default)]
-    created_revision: u64,
-    #[serde(skip)]
-    pub pinned: bool,
-    pub id: String,
-    pub scope: String,
-    pub revision: u64,
-    pub spec: ViewSpec,
-}
-
-impl SavedView {
-    fn incarnation(&self) -> u64 {
-        if self.created_revision == 0 {
-            self.revision
-        } else {
-            self.created_revision
-        }
-    }
-    fn pin_key(&self) -> String {
-        format!("{}/{}", self.scope, self.id)
-    }
-    fn with_pin(mut self, pins: &BTreeMap<String, u64>) -> Self {
-        self.pinned = pins.get(&self.pin_key()) == Some(&self.incarnation());
-        self
-    }
-}
+use trogon_decider::Decider;
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogonai_proto::board::views::v1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ViewError {
@@ -72,12 +27,14 @@ pub enum ViewError {
     Missing,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Catalog {
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pins: BTreeMap<String, u64>,
-    sequence: u64,
-    views: BTreeMap<String, SavedView>,
+/// Maps a catalog rejection onto the errors callers already handle.
+fn view_error(error: ViewCatalogError) -> anyhow::Error {
+    match error {
+        ViewCatalogError::Conflict => ViewError::Conflict.into(),
+        ViewCatalogError::Missing => ViewError::Missing.into(),
+        ViewCatalogError::LimitReached => InvalidRequest("view limit reached").into(),
+        error => error.into(),
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -127,20 +84,66 @@ impl Store {
         }
     }
 
-    async fn view_catalog(&self, key: &str) -> Result<(u64, Catalog)> {
-        match self.views.entry(key).await? {
-            Some(entry) => Ok((entry.revision, serde_json::from_slice(&entry.value)?)),
-            None => Ok((0, Catalog::default())),
+    /// Runs one command on a single view catalog stream. Domain rejections come back in the inner result.
+    async fn run_view<C>(&self, command: &C) -> Result<Result<ViewCatalogState, ViewCatalogError>>
+    where
+        C: Decider<
+                StreamId = str,
+                State = ViewCatalogState,
+                Event = v1::ViewCatalogEvent,
+                DecideError = ViewCatalogError,
+            > + Sync,
+    {
+        let store = self.views.store()?;
+        let result = Box::pin(
+            CommandExecution::new(&store, command)
+                .with_conflict_retry(ConflictRetryLimit::try_new(10)?)
+                .execute(),
+        )
+        .await;
+        match result {
+            Ok(out) => Ok(Ok(out.state)),
+            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Rebuilds one view catalog, importing its legacy stored catalog once when the stream is empty.
+    async fn view_catalog(&self, key: &str) -> Result<ViewCatalog> {
+        let state = self.views.state::<ViewCatalogState, v1::ViewCatalogEvent>(key).await?;
+        if state.initialized() {
+            return Ok(state.catalog().clone());
+        }
+        let Some(kv) = legacy_bucket::open(self.views.js(), LEGACY_VIEWS_BUCKET).await? else {
+            return Ok(state.catalog().clone());
+        };
+        let Some(bytes) = kv.get(key).await? else {
+            return Ok(state.catalog().clone());
+        };
+        let command = ImportViewCatalog {
+            catalog: key.to_owned(),
+            legacy: serde_json::from_slice(&bytes)?,
+        };
+        match self.run_view(&command).await? {
+            Ok(state) => Ok(state.catalog().clone()),
+            // A concurrent import or change already wrote the stream.
+            Err(ViewCatalogError::AlreadyImported) => Ok(self
+                .views
+                .state::<ViewCatalogState, v1::ViewCatalogEvent>(key)
+                .await?
+                .catalog()
+                .clone()),
+            Err(error) => Err(view_error(error)),
         }
     }
 
     pub async fn list_views(&self, board: &str, caller: &Caller) -> Result<Vec<SavedView>> {
         let key = self.view_key(board, caller, "personal", false).await?;
-        let personal = self.view_catalog(&key).await?.1;
+        let personal = self.view_catalog(&key).await?;
         let mut views = Vec::new();
         if !board.is_empty() {
             let shared = self.view_key(board, caller, "shared", false).await?;
-            views.extend(self.view_catalog(&shared).await?.1.views.into_values());
+            views.extend(self.view_catalog(&shared).await?.views.into_values());
         }
         views.extend(personal.views.into_values());
         Ok(views.into_iter().map(|view| view.with_pin(&personal.pins)).collect())
@@ -157,44 +160,46 @@ impl Store {
     ) -> Result<SavedView> {
         ensure!(!board.is_empty(), InvalidRequest("pinning requires a repository view"));
         let key = self.view_key(board, caller, "personal", false).await?;
-        let shared = self.view_key(board, caller, "shared", false).await?;
-        for _ in 0..8 {
-            let (head, mut personal) = self.view_catalog(&key).await?;
-            let shared = self.view_catalog(&shared).await?.1;
-            let views = match scope {
-                "personal" => &personal.views,
-                "shared" => &shared.views,
-                _ => return Err(InvalidRequest("view scope must be personal or shared").into()),
-            };
-            let view = views.get(id).ok_or(ViewError::Missing)?.clone();
-            ensure!(view.revision == expected, ViewError::Conflict);
-            let target = view.pin_key();
-            let incarnation = view.incarnation();
-            let live = shared
+        let shared_key = self.view_key(board, caller, "shared", false).await?;
+        let personal = self.view_catalog(&key).await?;
+        // Pins live in the reader's personal catalog; the shared catalog is only read.
+        let shared = self.view_catalog(&shared_key).await?;
+        let (view, target) = match scope {
+            "personal" => {
+                let view = personal.views.get(id).ok_or(ViewError::Missing)?.clone();
+                let target = PinTarget::Own {
+                    id: id.to_owned(),
+                    expected,
+                };
+                (view, target)
+            }
+            "shared" => {
+                let view = shared.views.get(id).ok_or(ViewError::Missing)?.clone();
+                ensure!(view.revision == expected, ViewError::Conflict);
+                let target = PinTarget::Other {
+                    coordinate: view.pin_key(),
+                    incarnation: view.incarnation(),
+                };
+                (view, target)
+            }
+            _ => return Err(InvalidRequest("view scope must be personal or shared").into()),
+        };
+        let command = PinView {
+            catalog: key,
+            target,
+            pinned,
+            others: shared
                 .views
                 .values()
-                .chain(personal.views.values())
-                .map(|v| (v.pin_key(), v.incarnation()))
-                .collect::<BTreeMap<_, _>>();
-            personal
-                .pins
-                .retain(|coordinate, generation| live.get(coordinate) == Some(generation));
-            if pinned {
-                personal.pins.insert(target, incarnation);
-            } else {
-                personal.pins.remove(&target);
-            }
-            match self
-                .views
-                .update(&key, serde_json::to_vec(&personal)?.into(), head)
-                .await
-            {
-                Ok(_) => return Ok(view.with_pin(&personal.pins)),
-                Err(e) if e.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(ViewError::Conflict.into())
+                .map(|view| (view.pin_key(), view.incarnation()))
+                .collect(),
+        };
+        let pins = match self.run_view(&command).await? {
+            Ok(state) => state.catalog().pins.clone(),
+            Err(ViewCatalogError::Unchanged) => self.view_catalog(&command.catalog).await?.pins,
+            Err(error) => return Err(view_error(error)),
+        };
+        Ok(view.with_pin(&pins))
     }
 
     pub async fn duplicate_dashboard_view(
@@ -210,50 +215,16 @@ impl Store {
             InvalidRequest("invalid view ID or name")
         );
         let key = self.view_key("", caller, "personal", true).await?;
-        for _ in 0..8 {
-            let (head, mut catalog) = self.view_catalog(&key).await?;
-            let source = catalog.views.get(source).ok_or(ViewError::Missing)?;
-            ensure!(
-                source.revision == expected && !catalog.views.contains_key(id),
-                ViewError::Conflict
-            );
-            ensure!(catalog.views.len() < 64, InvalidRequest("view limit reached"));
-            catalog.sequence = catalog.sequence.checked_add(1).ok_or(ViewError::Conflict)?;
-            let copy_name = if name.is_empty() {
-                let mut title = String::from("Copy of ");
-                for c in source.spec.name.chars() {
-                    if title.len() + c.len_utf8() > 160 {
-                        break;
-                    }
-                    title.push(c);
-                }
-                title
-            } else {
-                name.clone()
-            };
-            let view = SavedView {
-                id: id.into(),
-                scope: "personal".into(),
-                created_revision: catalog.sequence,
-                revision: catalog.sequence,
-                pinned: false,
-                spec: ViewSpec {
-                    name: copy_name,
-                    ..source.spec.clone()
-                },
-            };
-            catalog.views.insert(id.into(), view.clone());
-            match self
-                .views
-                .update(&key, serde_json::to_vec(&catalog)?.into(), head)
-                .await
-            {
-                Ok(_) => return Ok(view),
-                Err(e) if e.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(ViewError::Conflict.into())
+        self.view_catalog(&key).await?;
+        let command = DuplicateView {
+            catalog: key,
+            source: source.to_owned(),
+            expected,
+            id: id.to_owned(),
+            name,
+        };
+        let state = self.run_view(&command).await?.map_err(view_error)?;
+        Ok(state.catalog().views.get(id).ok_or(ViewError::Missing)?.clone())
     }
 
     pub async fn change_view(
@@ -301,56 +272,32 @@ impl Store {
         let key = self.view_key(board, caller, scope, true).await?;
         let shared_reader_pins = if scope == "shared" && spec.is_some() {
             let personal = self.view_key(board, caller, "personal", false).await?;
-            Some(self.view_catalog(&personal).await?.1.pins)
+            Some(self.view_catalog(&personal).await?.pins)
         } else {
             None
         };
-        for _ in 0..8 {
-            let (head, mut catalog) = self.view_catalog(&key).await?;
-            let current = catalog.views.get(id);
-            ensure!(spec.is_some() || current.is_some(), ViewError::Missing);
-            ensure!(current.map_or(0, |view| view.revision) == expected, ViewError::Conflict);
-            catalog.sequence = catalog.sequence.checked_add(1).ok_or(ViewError::Conflict)?;
-            let next = spec.as_ref().map(|spec| SavedView {
-                created_revision: current.map_or(catalog.sequence, SavedView::incarnation),
-                pinned: false,
-                id: id.into(),
-                scope: scope.into(),
-                revision: catalog.sequence,
-                spec: ViewSpec {
-                    description: spec
-                        .description
-                        .clone()
-                        .or_else(|| current.and_then(|v| v.spec.description.clone())),
-                    icon: spec.icon.clone().or_else(|| current.and_then(|v| v.spec.icon.clone())),
-                    presentation: spec
-                        .presentation
-                        .clone()
-                        .or_else(|| current.and_then(|view| view.spec.presentation.clone())),
-                    ..spec.clone()
-                },
-            });
-            if let Some(v) = &next {
-                ensure!(
-                    current.is_some() || catalog.views.len() < 64,
-                    InvalidRequest("view limit reached")
-                );
-                catalog.views.insert(id.to_string(), v.clone());
-            } else {
-                catalog.views.remove(id);
-            }
-            match self
-                .views
-                .update(&key, serde_json::to_vec(&catalog)?.into(), head)
-                .await
-            {
-                Ok(_) => {
-                    return Ok(next.map(|view| view.with_pin(shared_reader_pins.as_ref().unwrap_or(&catalog.pins))));
-                }
-                Err(e) if e.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Err(ViewError::Conflict.into())
+        self.view_catalog(&key).await?;
+        let Some(spec) = spec else {
+            let command = RemoveView {
+                catalog: key,
+                id: id.to_owned(),
+                expected,
+            };
+            self.run_view(&command).await?.map_err(view_error)?;
+            return Ok(None);
+        };
+        let command = SaveView {
+            catalog: key,
+            id: id.to_owned(),
+            scope: scope.to_owned(),
+            expected,
+            spec,
+        };
+        let state = self.run_view(&command).await?.map_err(view_error)?;
+        let catalog = state.catalog();
+        let view = catalog.views.get(id).ok_or(ViewError::Missing)?.clone();
+        Ok(Some(
+            view.with_pin(shared_reader_pins.as_ref().unwrap_or(&catalog.pins)),
+        ))
     }
 }

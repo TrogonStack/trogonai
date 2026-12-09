@@ -1,0 +1,29 @@
+[package]
+name = "channel-downloader-discord"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lints]
+workspace = true
+
+[dependencies]
+channel-acp-port = { workspace = true }
+channel-discord = { workspace = true }
+channel-downloader = { workspace = true }
+trogon-channel = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
+trogon-telemetry = { workspace = true }
+
+anyhow = { workspace = true }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing = { workspace = true }
+twilight-http = { workspace = true }
+twilight-model = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+wiremock = { workspace = true }

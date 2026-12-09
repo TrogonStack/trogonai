@@ -769,11 +769,17 @@ fn observation(value: SessionEvent) -> wit::Observation {
             call_id,
             tool_name,
             arguments_json,
+            command,
+            repository_git_programs,
+            repository_git_programs_incomplete,
         } => wit::Observation::PermissionRequested(wit::PermissionRequested {
             request_id: request_id.get(),
             call_id: call_id.as_str().to_owned(),
             tool_name: tool_name.as_str().to_owned(),
             arguments_json,
+            command,
+            repository_git_programs,
+            repository_git_programs_incomplete,
         }),
         SessionEvent::TokenUsage { tokens } => wit::Observation::TokenUsage(wit::TokenUsage {
             input: token(tokens.input),

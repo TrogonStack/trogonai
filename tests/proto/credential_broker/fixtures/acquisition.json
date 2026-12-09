@@ -1,0 +1,252 @@
+{
+  "templates": {
+    "accepted": {
+      "type": "trogonai.secrets.broker.v1alpha1.AcquisitionEvent",
+      "payload": {
+        "accepted": {
+          "acquisitionRef": {
+            "tenantId": { "value": "tenant-example" },
+            "resourceParent": { "projectId": { "value": "execution" } },
+            "acquisitionId": { "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+          },
+          "acceptance": {
+            "use": {
+              "httpProxy": {
+                "grantRef": {
+                  "resourceParent": { "projectId": { "value": "execution" } },
+                  "grantId": { "value": "grant-1" }
+                },
+                "bindingId": { "value": "header-auth" }
+              }
+            },
+            "grantedUse": {
+              "sessionId": { "value": "session-1" },
+              "executionAttemptId": "attempt-1",
+              "planDigest": {
+                "algorithm": "sha256",
+                "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+              },
+              "grantRef": {
+                "resourceParent": { "projectId": { "value": "execution" } },
+                "grantId": { "value": "grant-1" }
+              }
+            },
+            "connectionRef": {
+              "resourceParent": { "projectId": { "value": "custody" } },
+              "connectionId": { "value": "connection-1" },
+              "configurationDigest": {
+                "algorithm": "sha256",
+                "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+              },
+              "connectorReleaseRef": {
+                "resourceParent": { "connectorId": { "value": "example" } },
+                "releaseId": { "value": "release-1" },
+                "definitionDigest": {
+                  "algorithm": "sha256",
+                  "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+                }
+              }
+            },
+            "authorizationGeneration": "1",
+            "credentialRole": { "value": "api-access" },
+            "destination": { "host": "api.example.invalid", "port": 443 },
+            "method": {
+              "storedOauth": {
+                "providerAppRef": {
+                  "providerAppId": { "value": "app-1" },
+                  "resourceParent": { "project": { "projectId": { "value": "custody" } } }
+                }
+              }
+            },
+            "recipient": {
+              "principalId": { "value": "relay-service" },
+              "registrationRevision": "1",
+              "recoveryFence": "1",
+              "replyKeySha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "correlationId": { "value": "audit-1" },
+            "invocationId": { "value": "invocation-1" },
+            "requestDigest": {
+              "algorithm": "sha256",
+              "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+            },
+            "deadline": "2030-01-01T00:00:00Z",
+            "purpose": { "initial": {} },
+            "permitRef": {
+              "kind": "POLICY_RULE_KIND_CONNECTION_PERMISSION",
+              "subject": { "node": { "value": "node-execution" } },
+              "streamRevision": "2"
+            },
+            "egressPolicyRef": {
+              "kind": "POLICY_RULE_KIND_EGRESS_PERMISSION",
+              "subject": { "node": { "value": "node-execution" } },
+              "streamRevision": "3"
+            }
+          }
+        }
+      }
+    },
+    "access": {
+      "type": "trogonai.secrets.broker.v1alpha1.AcquiredAccessMetadata",
+      "payload": {
+        "credentialGeneration": "3",
+        "providerExpiry": { "reportedExpiresAt": "2030-01-01T00:05:00Z" },
+        "validUntil": "2030-01-01T00:04:00Z"
+      }
+    },
+    "exchange": {
+      "type": "trogonai.secrets.broker.v1alpha1.UserTokenExchange",
+      "payload": {
+        "protocol": "USER_EXCHANGE_PROTOCOL_TOKEN_EXCHANGE",
+        "federatedUser": {},
+        "actorAppRef": {
+          "providerAppId": { "value": "actor-app" },
+          "resourceParent": { "platform": {} }
+        }
+      }
+    },
+    "read_status": {
+      "type": "trogonai.secrets.broker.v1alpha1.GetCredentialAcquisitionResponse",
+      "payload": {
+        "status": {
+          "acquisitionRef": {
+            "tenantId": { "value": "tenant-example" },
+            "resourceParent": { "projectId": { "value": "execution" } },
+            "acquisitionId": { "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+          },
+          "pending": "ACQUISITION_PENDING_STAGE_CUSTODY_OUTCOME_UNKNOWN"
+        }
+      }
+    },
+    "failure": {
+      "type": "trogonai.secrets.broker.v1alpha1.AcquisitionFailure",
+      "payload": {
+        "reason": "ACQUISITION_FAILURE_REASON_THROTTLED",
+        "retryAfter": "2s"
+      }
+    }
+  },
+  "cases": [
+    { "name": "acceptance preserves separate execution and custody projects", "template": "accepted" },
+    {
+      "name": "static acquisition pins the connection role binding generation",
+      "template": "accepted",
+      "patch": [
+        { "op": "replace", "path": "/accepted/acceptance/method", "value": { "staticCredential": { "kind": "STATIC_CREDENTIAL_KIND_API_KEY", "bindingGeneration": "4" } } }
+      ]
+    },
+    {
+      "name": "static acquisition refuses an unversioned role binding",
+      "template": "accepted",
+      "patch": [
+        { "op": "replace", "path": "/accepted/acceptance/method", "value": { "staticCredential": { "kind": "STATIC_CREDENTIAL_KIND_API_KEY", "bindingGeneration": "0" } } }
+      ],
+      "violations": ["must be greater than 0"]
+    },
+    {
+      "name": "accepted event cannot route to the custody project",
+      "template": "accepted",
+      "patch": [
+        { "op": "replace", "path": "/accepted/acquisitionRef/resourceParent/projectId/value", "value": "custody" }
+      ],
+      "violations": ["the acquisition parent must match the accepted Session project"]
+    },
+    {
+      "name": "accepted scope cannot substitute another grant",
+      "template": "accepted",
+      "patch": [
+        { "op": "replace", "path": "/accepted/acceptance/use/httpProxy/grantRef/grantId/value", "value": "other-grant" }
+      ],
+      "violations": ["the use and accepted Session identify the same grant"]
+    },
+    {
+      "name": "MCP grant cannot select a different role in custody",
+      "template": "accepted",
+      "patch": [
+        {
+          "op": "replace", "path": "/accepted/acceptance/use",
+          "value": {
+            "mcpSession": {
+              "grantRef": {
+                "resourceParent": { "projectId": { "value": "execution" } },
+                "grantId": { "value": "grant-1" }
+              },
+              "credentialRole": { "value": "wrong-role" }
+            }
+          }
+        }
+      ],
+      "violations": ["MCP custody must use the credential role admitted with the grant"]
+    },
+    {
+      "name": "user exchange with a signed-in source still requires live delegation",
+      "template": "accepted",
+      "patch": [
+        {
+          "op": "replace", "path": "/accepted/acceptance/method",
+          "value": { "userExchange": { "protocol": "USER_EXCHANGE_PROTOCOL_TOKEN_EXCHANGE", "federatedUser": {} } }
+        }
+      ],
+      "violations": ["user token exchange requires verified person delegation"]
+    },
+    {
+      "name": "an egress check cannot stand in for the connection permit",
+      "template": "accepted",
+      "patch": [
+        { "op": "replace", "path": "/accepted/acceptance/permitRef/kind", "value": "POLICY_RULE_KIND_EGRESS_PERMISSION" }
+      ],
+      "violations": ["record the admitting connection and egress policies and the exact delegating permit"]
+    },
+    {
+      "name": "replacement cannot name the current acquisition",
+      "template": "accepted",
+      "patch": [
+        {
+          "op": "replace", "path": "/accepted/acceptance/purpose",
+          "value": {
+            "replacement": {
+              "originalAcquisitionRef": {
+                "tenantId": { "value": "tenant-example" },
+                "resourceParent": { "projectId": { "value": "execution" } },
+                "acquisitionId": { "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+              },
+              "rejectedCredentialGeneration": "1"
+            }
+          }
+        }
+      ],
+      "violations": ["a replacement must name a different acquisition in the same tenant and project"]
+    },
+    { "name": "access usable until before provider expiry", "template": "access" },
+    {
+      "name": "local validity cannot extend provider expiry",
+      "template": "access",
+      "patch": [
+        { "op": "replace", "path": "/validUntil", "value": "2030-01-01T00:06:00Z" }
+      ],
+      "violations": ["local validity cannot outlive known provider expiry"]
+    },
+    {
+      "name": "unknown provider expiry still has a finite local validity",
+      "template": "access",
+      "patch": [
+        { "op": "replace", "path": "/providerExpiry", "value": { "unknown": {} } }
+      ]
+    },
+    { "name": "token exchange accepts a configured actor", "template": "exchange" },
+    {
+      "name": "JWT bearer profile cannot carry an RFC 8693 actor",
+      "template": "exchange",
+      "patch": [{ "op": "replace", "path": "/protocol", "value": "USER_EXCHANGE_PROTOCOL_JWT_BEARER" }],
+      "violations": ["actor tokens require the RFC 8693 exchange profile"]
+    },
+    { "name": "status can represent uncertain custody without releasing a credential", "template": "read_status" },
+    { "name": "throttling can advise when to start a new admitted attempt", "template": "failure" },
+    {
+      "name": "retry advice cannot turn a key veto into a transient outcome",
+      "template": "failure",
+      "patch": [{ "op": "replace", "path": "/reason", "value": "ACQUISITION_FAILURE_REASON_KEY_DENIED" }],
+      "violations": ["only throttling or custody unavailability permits retry advice"]
+    }
+  ]
+}

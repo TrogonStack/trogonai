@@ -100,7 +100,7 @@ impl OciClient {
     ) -> Result<PulledArtifact, OciError> {
         tokio::time::timeout(limits.timeout, self.pull_artifact_bounded_inner(target, limits))
             .await
-            .map_err(|_| OciError::RegistryRejected("bounded OCI artifact pull timed out".into()))?
+            .map_err(|_| OciError::Unreachable("bounded OCI artifact pull timed out".into()))?
     }
 
     async fn pull_artifact_bounded_inner(
@@ -124,6 +124,7 @@ impl OciClient {
         check_layer_budget(&manifest, limits)?;
         let layers = pull_layers(&mut transport, &manifest, limits).await?;
         let annotations = manifest.annotations.clone().unwrap_or_default();
+        let layer_annotations = layer_annotations(&manifest);
         Ok(PulledArtifact {
             reference: target.clone(),
             layers,
@@ -134,6 +135,7 @@ impl OciClient {
                 media_type: manifest.media_type.unwrap_or_else(|| OCI_IMAGE_MEDIA_TYPE.into()),
                 size: raw.len() as u64,
                 annotations,
+                layer_annotations,
             },
         })
     }
@@ -231,5 +233,14 @@ fn manifest_summary_from(
             .unwrap_or_else(|| IMAGE_MANIFEST_MEDIA_TYPE.to_string()),
         size: descriptor_size(&manifest.config)?,
         annotations: manifest.annotations.clone().unwrap_or_default(),
+        layer_annotations: layer_annotations(manifest),
     })
+}
+
+fn layer_annotations(manifest: &OciImageManifest) -> Vec<crate::Annotations> {
+    manifest
+        .layers
+        .iter()
+        .map(|layer| layer.annotations.clone().unwrap_or_default())
+        .collect()
 }

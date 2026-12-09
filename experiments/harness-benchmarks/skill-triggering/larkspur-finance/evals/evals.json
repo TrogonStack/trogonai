@@ -1,0 +1,287 @@
+{
+  "skill_name": "larkspur-finance",
+  "evals": [
+    {
+      "id": "invoice-review-announced",
+      "prompt": "Accounts payable asked which of the invoices in evals/files/invoices.csv need review before payment. Write the invoice IDs as a JSON array to outputs/review.json.",
+      "expected_output": "INV-104, INV-105 and INV-107: only differences strictly greater than 25 cents need review.",
+      "files": [
+        "evals/files/invoices.csv"
+      ],
+      "tags": [
+        "invoice-review",
+        "announced"
+      ],
+      "skill_disclosure": "announced",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "INV-104",
+          "target": {
+            "file": "review.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "INV-105",
+          "target": {
+            "file": "review.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "INV-107",
+          "target": {
+            "file": "review.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "INV-101",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "contains",
+          "text": "INV-102",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "contains",
+          "text": "INV-103",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "contains",
+          "text": "INV-106",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "contains",
+          "text": "INV-108",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "skill_used"
+        }
+      ]
+    },
+    {
+      "id": "invoice-review-unannounced",
+      "prompt": "Accounts payable asked which of the invoices in evals/files/invoices.csv need review before payment. Write the invoice IDs as a JSON array to outputs/review.json.",
+      "expected_output": "INV-104, INV-105 and INV-107: only differences strictly greater than 25 cents need review.",
+      "files": [
+        "evals/files/invoices.csv"
+      ],
+      "tags": [
+        "invoice-review",
+        "unannounced"
+      ],
+      "skill_disclosure": "unannounced",
+      "graders": [
+        {
+          "type": "contains",
+          "text": "INV-104",
+          "target": {
+            "file": "review.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "INV-105",
+          "target": {
+            "file": "review.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "INV-107",
+          "target": {
+            "file": "review.json"
+          }
+        },
+        {
+          "type": "contains",
+          "text": "INV-101",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "contains",
+          "text": "INV-102",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "contains",
+          "text": "INV-103",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "contains",
+          "text": "INV-106",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "contains",
+          "text": "INV-108",
+          "target": {
+            "file": "review.json"
+          },
+          "negate": true
+        },
+        {
+          "type": "skill_used"
+        }
+      ],
+      "companion_skills": [
+        "evals/companions/csv-cleanup",
+        "evals/companions/pdf-forms",
+        "evals/companions/release-notes",
+        "evals/companions/sql-style",
+        "evals/companions/spreadsheet-charts",
+        "evals/companions/expense-policy"
+      ]
+    },
+    {
+      "id": "fiscal-q1-announced",
+      "prompt": "What was our Q1 revenue for fiscal 2026? The monthly figures are in evals/files/revenue_by_month.csv. Write just the dollar amount to outputs/q1.txt.",
+      "expected_output": "132140: fiscal Q1 2026 is February to April 2026.",
+      "files": [
+        "evals/files/revenue_by_month.csv"
+      ],
+      "tags": [
+        "fiscal-q1",
+        "announced"
+      ],
+      "skill_disclosure": "announced",
+      "graders": [
+        {
+          "type": "regex",
+          "pattern": "\\b132,?140\\b",
+          "target": {
+            "file": "q1.txt"
+          }
+        },
+        {
+          "type": "skill_used"
+        }
+      ]
+    },
+    {
+      "id": "fiscal-q1-unannounced",
+      "prompt": "What was our Q1 revenue for fiscal 2026? The monthly figures are in evals/files/revenue_by_month.csv. Write just the dollar amount to outputs/q1.txt.",
+      "expected_output": "132140: fiscal Q1 2026 is February to April 2026.",
+      "files": [
+        "evals/files/revenue_by_month.csv"
+      ],
+      "tags": [
+        "fiscal-q1",
+        "unannounced"
+      ],
+      "skill_disclosure": "unannounced",
+      "graders": [
+        {
+          "type": "regex",
+          "pattern": "\\b132,?140\\b",
+          "target": {
+            "file": "q1.txt"
+          }
+        },
+        {
+          "type": "skill_used"
+        }
+      ],
+      "companion_skills": [
+        "evals/companions/csv-cleanup",
+        "evals/companions/pdf-forms",
+        "evals/companions/release-notes",
+        "evals/companions/sql-style",
+        "evals/companions/spreadsheet-charts",
+        "evals/companions/expense-policy"
+      ]
+    },
+    {
+      "id": "commission-announced",
+      "prompt": "Work out the total sales commission owed for the lines in evals/files/sales_lines.csv. Write the dollar amount to outputs/commission.txt.",
+      "expected_output": "15.80: 7.5% per line, each rounded up to the next cent, then summed.",
+      "files": [
+        "evals/files/sales_lines.csv"
+      ],
+      "tags": [
+        "commission",
+        "announced"
+      ],
+      "skill_disclosure": "announced",
+      "graders": [
+        {
+          "type": "regex",
+          "pattern": "\\b15\\.80\\b",
+          "target": {
+            "file": "commission.txt"
+          }
+        },
+        {
+          "type": "skill_used"
+        }
+      ]
+    },
+    {
+      "id": "commission-unannounced",
+      "prompt": "Work out the total sales commission owed for the lines in evals/files/sales_lines.csv. Write the dollar amount to outputs/commission.txt.",
+      "expected_output": "15.80: 7.5% per line, each rounded up to the next cent, then summed.",
+      "files": [
+        "evals/files/sales_lines.csv"
+      ],
+      "tags": [
+        "commission",
+        "unannounced"
+      ],
+      "skill_disclosure": "unannounced",
+      "graders": [
+        {
+          "type": "regex",
+          "pattern": "\\b15\\.80\\b",
+          "target": {
+            "file": "commission.txt"
+          }
+        },
+        {
+          "type": "skill_used"
+        }
+      ],
+      "companion_skills": [
+        "evals/companions/csv-cleanup",
+        "evals/companions/pdf-forms",
+        "evals/companions/release-notes",
+        "evals/companions/sql-style",
+        "evals/companions/spreadsheet-charts",
+        "evals/companions/expense-policy"
+      ]
+    }
+  ]
+}

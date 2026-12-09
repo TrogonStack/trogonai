@@ -21,12 +21,14 @@ use constants::{BASIC_READ_ONLY, GIT_READ_ONLY};
 /// The environment is replaced rather than extended, so a stage sees the same
 /// locale and the same search path wherever the runtime was started from. The git
 /// profile adds what stops read-only inspection from reading a machine's
-/// configuration, taking a lock, prompting for a password, or paging.
+/// configuration, taking a lock, prompting for a password, paging, or fetching
+/// the objects a partial clone left behind through the transport its own config
+/// names.
 #[must_use]
 pub const fn environment_for_profile(profile: EnvironmentProfile) -> &'static [(&'static str, &'static str)] {
     match profile {
         EnvironmentProfile::BasicReadOnly => &BASIC_READ_ONLY,
-        EnvironmentProfile::GitReadOnly => &GIT_READ_ONLY,
+        EnvironmentProfile::GitReadOnly => GIT_READ_ONLY,
     }
 }
 

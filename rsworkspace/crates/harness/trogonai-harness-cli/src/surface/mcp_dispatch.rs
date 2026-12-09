@@ -47,7 +47,6 @@ use trogonai_harness_mcp::server_runtime::legacy_completion_routing::LegacyUrlTr
 use trogonai_harness_mcp::server_runtime::logout::{
     AuthenticationServerError, LogoutError, authentication_server, logout_server,
 };
-use trogonai_harness_mcp::server_runtime::lookup::find_server;
 use trogonai_harness_mcp::server_runtime::published_tools::{NoReservedToolNames, ToolPublication};
 use trogonai_harness_mcp::server_runtime::runtime::McpTransportRuntime as McpRuntime;
 use trogonai_harness_mcp::streamable_http::PostSeams;
@@ -138,10 +137,22 @@ struct AuthorizationPresentation {
     waker: futures_util::task::AtomicWaker,
 }
 
+impl AuthorizationPresentation {
+    fn printed(&self) -> std::sync::MutexGuard<'_, Option<bool>> {
+        self.printed.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 struct CommandAuthorization<'a> {
     opener: &'a dyn UrlOpener,
     open_browser: bool,
     pending: std::sync::Mutex<Option<(String, std::sync::Arc<AuthorizationPresentation>)>>,
+}
+
+impl CommandAuthorization<'_> {
+    fn pending(&self) -> std::sync::MutexGuard<'_, Option<(String, std::sync::Arc<AuthorizationPresentation>)>> {
+        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 #[async_trait::async_trait]
@@ -151,10 +162,10 @@ impl UrlOpener for CommandAuthorization<'_> {
             printed: std::sync::Mutex::new(None),
             waker: futures_util::task::AtomicWaker::new(),
         });
-        *self.pending.lock().expect("authorization presentation") = Some((url.to_owned(), presentation.clone()));
+        *self.pending() = Some((url.to_owned(), presentation.clone()));
         let printed = std::future::poll_fn(|cx| {
             presentation.waker.register(cx.waker());
-            match *presentation.printed.lock().expect("authorization presentation") {
+            match *presentation.printed() {
                 Some(printed) => std::task::Poll::Ready(printed),
                 None => std::task::Poll::Pending,
             }
@@ -323,15 +334,13 @@ where
     };
 
     let discovering = runtime.discovery == DiscoveryState::Loading;
-    if let Err(error) = authentication_server(find_server(&runtime.servers, name), discovering) {
-        let _ = write_mcp_operation_failure(deps, "auth", authentication_server_error_name(error));
-        return RunResult::HandledFailure;
-    }
-    let server_index = runtime
-        .servers
-        .iter()
-        .position(|candidate| candidate.config.name == name)
-        .expect("authentication_server returned a server from this runtime");
+    let server_index = match authentication_server_index(&runtime.servers, name, discovering) {
+        Ok(index) => index,
+        Err(error) => {
+            let _ = write_mcp_operation_failure(deps, "auth", authentication_server_error_name(error));
+            return RunResult::HandledFailure;
+        }
+    };
     if expected.is_some_and(|expected| &runtime.servers[server_index].config != expected) {
         let _ = write_mcp_operation_failure(deps, "auth", "McpServerChanged");
         return RunResult::HandledFailure;
@@ -397,9 +406,9 @@ where
     let mut authentication = std::pin::pin!(authentication);
     let result = futures_executor::block_on(std::future::poll_fn(|cx| {
         let result = std::future::Future::poll(authentication.as_mut(), cx);
-        if let Some((url, presentation_result)) = opener.pending.lock().expect("authorization presentation").take() {
+        if let Some((url, presentation_result)) = opener.pending().take() {
             let printed = open_top_level_mcp_url(&presentation, &url, false).is_ok();
-            *presentation_result.printed.lock().expect("authorization presentation") = Some(printed);
+            *presentation_result.printed() = Some(printed);
             presentation_result.waker.wake();
         }
         result
@@ -447,19 +456,13 @@ where
     };
 
     let discovering = runtime.discovery == DiscoveryState::Loading;
-    if let Err(error) = authentication_server(find_server(&runtime.servers, name), discovering) {
-        let message = match error {
-            AuthenticationServerError::ServerNotFound => "McpServerNotFound",
-            other => authentication_server_error_name(other),
-        };
-        let _ = write_mcp_operation_failure(deps, "logout", message);
-        return RunResult::HandledFailure;
-    }
-    let server_index = runtime
-        .servers
-        .iter()
-        .position(|candidate| candidate.config.name == name)
-        .expect("authentication_server returned a server from this runtime");
+    let server_index = match authentication_server_index(&runtime.servers, name, discovering) {
+        Ok(index) => index,
+        Err(error) => {
+            let _ = write_mcp_operation_failure(deps, "logout", authentication_server_error_name(error));
+            return RunResult::HandledFailure;
+        }
+    };
 
     let status = RuntimeStatus {
         discovering: runtime.discovery == DiscoveryState::Loading,
@@ -589,6 +592,19 @@ fn health_credential_error_name(error: HealthCredentialError) -> &'static str {
         HealthCredentialError::DiscoveryInProgress => "McpDiscoveryInProgress",
         HealthCredentialError::Stored(_) => "CredentialError",
     }
+}
+
+/// Where `name` sits among `servers`, once it is a server that can authenticate.
+///
+/// The index travels with the check, so the server checked is the one used.
+fn authentication_server_index(
+    servers: &[trogonai_harness_mcp::server_runtime::server::McpServer],
+    name: &str,
+    discovering: bool,
+) -> Result<usize, AuthenticationServerError> {
+    let position = servers.iter().position(|candidate| candidate.config.name == name);
+    authentication_server(position.and_then(|index| servers.get(index)), discovering)?;
+    position.ok_or(AuthenticationServerError::ServerNotFound)
 }
 
 fn authentication_server_error_name(error: AuthenticationServerError) -> &'static str {

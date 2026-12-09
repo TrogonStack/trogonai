@@ -39,7 +39,7 @@ fn expiry_and_renewal_are_fenced_by_attempt_and_deadline() {
     );
     assert_eq!(
         apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 125),
-        vec![TaskEvent::Expired, TaskEvent::Ready]
+        vec![expired_event(), ready_event()]
     );
     assert_eq!(
         task.decide(
@@ -82,14 +82,14 @@ fn failed_work_only_becomes_ready_after_explicit_reopen() {
     );
     assert_eq!(
         apply(&mut task, TaskCommand::Reopen, "ada", 32),
-        vec![TaskEvent::Reopened, TaskEvent::Ready]
+        vec![reopened_event(), ready_event()]
     );
 }
 
 #[test]
 fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
     let mut task = Task::create(BTreeSet::from(["work".into()]));
-    assert_eq!(task.status(), &TaskStatus::Created);
+    assert_eq!(task.status(), &created_status());
     apply(
         &mut task,
         TaskCommand::Block {
@@ -100,6 +100,7 @@ fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
         1,
     );
     let completed = TaskCommand::DependencyChanged {
+        observed_position: 0,
         dependency: "work".into(),
         completed: true,
     };
@@ -108,18 +109,19 @@ fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
     assert_eq!(task.status().as_str(), "blocked");
     assert_eq!(
         apply(&mut task, TaskCommand::Unblock, "ada", 4),
-        vec![TaskEvent::Unblocked, TaskEvent::Ready]
+        vec![unblocked_event(), ready_event()]
     );
     apply(
         &mut task,
         TaskCommand::DependencyChanged {
+            observed_position: 0,
             dependency: "work".into(),
             completed: false,
         },
         "reactor",
         5,
     );
-    assert_eq!(task.status(), &TaskStatus::Created);
+    assert_eq!(task.status(), &created_status());
 }
 
 #[test]
@@ -167,4 +169,20 @@ fn claim_candidates_prefer_assignments_preserve_age_and_limit_scan() {
         labels,
     });
     assert_eq!(claim_candidates(items, "ada", &matching, 4), vec!["mine", "old", "new"]);
+}
+
+#[test]
+fn latest_dependency_observation_survives_reordered_completion_and_reopen() {
+    let mut task = Task::create(BTreeSet::from(["need".into()]));
+    let observed = |position, completed| TaskCommand::DependencyChanged {
+        dependency: "need".into(),
+        completed,
+        observed_position: position,
+    };
+    apply(&mut task, observed(3, false), "reactor", 1);
+    assert!(apply(&mut task, observed(2, true), "reactor", 2).is_empty());
+    assert!(task.completed_needs().is_empty());
+    apply(&mut task, observed(4, true), "reactor", 3);
+    assert!(apply(&mut task, observed(3, false), "reactor", 4).is_empty());
+    assert_eq!(task.completed_needs(), &["need"]);
 }

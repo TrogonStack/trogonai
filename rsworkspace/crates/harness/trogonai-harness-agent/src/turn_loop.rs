@@ -20,7 +20,7 @@ use crate::finalization::{
 use crate::gateway_step::UnusableAnswer;
 use crate::lifecycle::TurnCancelledError;
 use crate::loop_state::{
-    CommonStopState, LastWord, ParentTurnDeliveryState, SilentSteps, StepOpening, StepRequestInput, TurnLoopState,
+    CommonStopState, LastWord, ParentTurnDeliveryState, SilentAsks, StepOpening, StepRequestInput, TurnLoopState,
     TurnRecoveryPlan,
 };
 use crate::prompt_context::{GatewayRequestMessages, StepOverlay, step_overlay};
@@ -51,6 +51,10 @@ pub struct StepOpeningSeams<'a> {
     pub surface: &'a dyn SurfaceContext,
     /// What the model is reminded of about its task contract, when it has one.
     pub contract_guidance: Option<String>,
+    /// What the model is told about the run's time, when the run has a limit.
+    pub time_guidance: Option<String>,
+    /// Whether this subagent's report fell due before this step opened.
+    pub report_due: bool,
 }
 
 /// A step that opened, and everything settled the moment it did.
@@ -86,15 +90,20 @@ pub async fn open_step(
         tracer,
         surface,
         contract_guidance,
+        time_guidance,
+        report_due,
     } = seams;
-    let opening = state.begin_step(config, turn, step, input.within_turn_suffix, tracer);
+    let opening = state.begin_step(config, turn, step, report_due, input.within_turn_suffix, tracer);
     if config.cancel.is_cancelled() {
         trace_cancel_observed(tracer, opening.context, false);
         return Err(TurnCancelledError);
     }
     let mut overlay = step_overlay(&config.preamble, opening.last_word, surface, parent_turn).await;
     let parent_delivery = overlay.take_parent_turn_delivery();
-    if let Some(guidance) = contract_guidance {
+    // A last word carries everything the model is told about why it is the
+    // last, so the time note it would repeat is left off.
+    let time_guidance = time_guidance.filter(|_| opening.last_word.is_none());
+    for guidance in [contract_guidance, time_guidance].into_iter().flatten() {
         overlay.append_guidance(guidance);
     }
     let captured = input.within_turn_suffix.iter().rev().find_map(|message| match message {
@@ -413,14 +422,16 @@ pub fn answer_so_far<'a>(streamed_text: &'a str, answer: &'a ProviderCompletion)
 
 /// What a step that asked for no tools does with itself.
 ///
-/// Both are about a step that said nothing, and both are asked before the turn is allowed to
-/// end on it, so they are answered together here.
+/// Each is about a step that said nothing, and is settled before the turn is allowed to end on
+/// it, so they are answered together here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SilentStepEnding {
     /// A last word said nothing, which ends the turn on that last word's
     /// fallback: the block for recovery, the step limit for a wrap-up.
     LastWordFellThrough(LastWord),
-    /// The model is asked to say what it did, because it has not said in a while.
+    /// A last word said nothing, and is asked for once more.
+    LastWordAskedAgain(LastWord),
+    /// The model is asked to say what it did, because it ran tools and then ended without a word.
     AsksForAnAccount,
     /// The turn ends on what the model wrote.
     Settles,
@@ -429,15 +440,29 @@ pub enum SilentStepEnding {
 impl SilentStepEnding {
     /// What this step does, given how far its answer got.
     ///
-    /// Asking for an account spends the ask, so a turn asks at most once.
-    pub fn of(silent: &mut SilentSteps, said: &str, disposition: Disposition, last_word: Option<LastWord>) -> Self {
+    /// A turn asks for an account, or for a silent last word again, at most once each, and only
+    /// when `can_continue`: with no step left, a last word's ask would end the turn on the step
+    /// limit instead of its own fallback, and an account's ask would fail a turn that otherwise
+    /// completes.
+    pub fn of(
+        silent: &mut SilentAsks,
+        said: &str,
+        disposition: Disposition,
+        last_word: Option<LastWord>,
+        can_continue: bool,
+        ran_tools: bool,
+    ) -> Self {
         let spoke = !said.trim_matches(TRIMMED).is_empty();
         if let Some(last_word) = last_word
             && !spoke
         {
-            return Self::LastWordFellThrough(last_word);
+            return if can_continue && silent.reasks(last_word) {
+                Self::LastWordAskedAgain(last_word)
+            } else {
+                Self::LastWordFellThrough(last_word)
+            };
         }
-        if silent.asks_for_a_summary(disposition == Disposition::Completed, spoke) {
+        if can_continue && silent.asks_for_a_summary(disposition == Disposition::Completed, spoke, ran_tools) {
             return Self::AsksForAnAccount;
         }
         Self::Settles

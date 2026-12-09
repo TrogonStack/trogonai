@@ -41,7 +41,7 @@ pub async fn run_search(
     let found = catalog
         .search(&input.query, input.limit, access, None)
         .await
-        .map_err(|failure| execution_failure(MCP_SEARCH_TOOLS, &failure))?;
+        .map_err(|failure| execution_failure(const { ToolName::from_static(MCP_SEARCH_TOOLS) }, &failure))?;
 
     let outcome = ToolOutcome::text(found.model_output);
     Ok(match found.notice {
@@ -68,16 +68,18 @@ pub async fn run_select(
     };
 
     let Ok(selected) = ToolName::new(input.name.clone()) else {
-        return Err(ToolError::Failed(unselectable_tool_message(&input.name)));
+        return Err(ToolError::Failed(unselectable_tool_message(&input.name, &[])));
     };
 
     let answer = catalog
         .schema_for(&input.name, access, None)
         .await
-        .map_err(|failure| execution_failure(MCP_SELECT_TOOL, &failure))?;
+        .map_err(|failure| execution_failure(const { ToolName::from_static(MCP_SELECT_TOOL) }, &failure))?;
 
     let Some(answer) = answer else {
-        return Err(ToolError::Failed(unselectable_tool_message(&input.name)));
+        let mut nearest = catalog.nearest(&input.name, access).await;
+        nearest.retain(|candidate| candidate != &input.name);
+        return Err(ToolError::Failed(unselectable_tool_message(&input.name, &nearest)));
     };
 
     let payload = match answer {
@@ -97,9 +99,8 @@ pub async fn run_select(
 }
 
 /// The failure body a runtime error produces, under the meta-tool that hit it.
-fn execution_failure(tool: &str, failure: &RuntimeError) -> ToolError {
+fn execution_failure(tool: ToolName, failure: &RuntimeError) -> ToolError {
     let RuntimeError::Failed { message } = failure;
-    let tool = ToolName::new(tool).expect("a static tool name");
     ToolError::Failed(ExecutionFailure::from_error_name(tool, message).to_json())
 }
 

@@ -17,7 +17,7 @@ use trogonai_harness_types::{Disposition, SessionId, StepId, ToolCallId, ToolNam
 mod constants;
 pub use constants::{
     CONTINUATION_PREFIX, MAX_HANDLER_NAME_BYTES, MAX_HOOK_ARGUMENTS_JSON_BYTES, MAX_HOOK_CONTEXT_BYTES,
-    MAX_HOOK_REASON_BYTES,
+    MAX_HOOK_INSTRUCTIONS_BYTES, MAX_HOOK_REASON_BYTES,
 };
 
 /// A point in the agent loop that handlers can be attached to.
@@ -37,11 +37,13 @@ pub enum HookKind {
     SessionStart,
     /// Before the live session stops being live.
     SessionEnd,
+    /// Before a turn's first model request is built.
+    PrepareRequest,
 }
 
 impl HookKind {
     /// All supported values in stable enumeration order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::PreToolUse,
         Self::Stop,
         Self::PostTurnEnd,
@@ -49,6 +51,7 @@ impl HookKind {
         Self::TurnStart,
         Self::SessionStart,
         Self::SessionEnd,
+        Self::PrepareRequest,
     ];
 
     /// The name the hook is configured and logged under.
@@ -62,6 +65,7 @@ impl HookKind {
             Self::TurnStart => "TurnStart",
             Self::SessionStart => "SessionStart",
             Self::SessionEnd => "SessionEnd",
+            Self::PrepareRequest => "PrepareRequest",
         }
     }
 
@@ -76,6 +80,7 @@ impl HookKind {
             Self::TurnStart => "after a turn is admitted, before it opens or calls a provider",
             Self::SessionStart => "after a session is started, resumed, or forked into",
             Self::SessionEnd => "before a live session is replaced or the process shuts down",
+            Self::PrepareRequest => "after a turn starts, before its first model request is built",
         }
     }
 
@@ -92,13 +97,14 @@ impl HookKind {
             Self::TurnStart => "lets handlers observe that a turn has begun working",
             Self::SessionStart => "lets handlers observe which session is live and whether it can be resumed",
             Self::SessionEnd => "lets handlers release whatever they claimed for a session",
+            Self::PrepareRequest => "lets handlers replace the system prompt or turn guidance the turn is sent",
         }
     }
 
     /// Whether a handler on this hook can change what happens next.
     #[must_use]
     pub const fn can_mutate(self) -> bool {
-        matches!(self, Self::PreToolUse | Self::Stop)
+        matches!(self, Self::PreToolUse | Self::Stop | Self::PrepareRequest)
     }
 }
 
@@ -582,6 +588,44 @@ pub struct TurnStartInput {
 pub trait TurnStartHandler: Hook {
     /// Observes the starting turn.
     async fn run(&self, input: TurnStartInput) -> Result<(), HandlerError>;
+}
+
+/// What a `PrepareRequest` handler is shown: the instructions the turn is about to be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrepareRequestInput {
+    /// The firing, inside the turn being prepared.
+    pub invocation: Invocation,
+    /// The model the turn asks.
+    pub model: String,
+    /// The system prompt every request of the turn opens with.
+    pub system_prompt: String,
+    /// The guidance attached to the turn's user message.
+    pub turn_guidance: String,
+}
+
+/// What a `PrepareRequest` handler decides.
+///
+/// A replaced system prompt is part of what a provider caches, so a handler that returns the same
+/// text turn after turn keeps that cache; one that changes it every turn pays for the whole prefix
+/// each time. Guidance that changes per turn belongs in `turn_guidance`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrepareRequestAction {
+    /// Send the instructions as they are.
+    Unchanged,
+    /// Replace whichever pieces are given; a piece left as `None` is kept.
+    Replace {
+        /// The system prompt to send instead.
+        system_prompt: Option<String>,
+        /// The turn guidance to send instead.
+        turn_guidance: Option<String>,
+    },
+}
+
+/// Something that may rewrite a turn's instructions before the turn asks a model.
+#[async_trait]
+pub trait PrepareRequestHandler: Hook {
+    /// Decides what the turn is sent.
+    async fn run(&self, input: PrepareRequestInput) -> Result<PrepareRequestAction, HandlerError>;
 }
 
 /// What a `SessionStart` handler is shown.

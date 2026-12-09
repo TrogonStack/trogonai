@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
 //! What the agent reports about its own work, for whoever embeds it to export.
 //!
 //! The harness records; it never exports. A library that opened its own
@@ -27,6 +29,7 @@ pub mod sink;
 
 pub use context::{InvalidTraceParentError, SpanContext, SpanId, SpanMint, TraceFlags, TraceId, TraceState};
 pub use record::{
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, ContextRuleRecord, ContextRuleScope,
     ModelCallFailure, ModelCallRecord, ModelPurpose, NetworkCallKind, NetworkCallRecord, SpanPosition, TelemetryRecord,
     TelemetryScope, ToolCallRecord, ToolKind, ToolOutcome, TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
 };

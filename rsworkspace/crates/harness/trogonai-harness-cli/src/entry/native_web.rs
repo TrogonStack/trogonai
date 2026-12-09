@@ -50,6 +50,10 @@ pub fn register_native_web_tools(registry: &mut Registry, search: Arc<dyn Search
 /// the search provider and fetch transport for fakes -- the same tool
 /// construction, `WebSearchTool::new().searching_with(..)` and
 /// `WebFetchTool::new().fetching_through(..)`, that a real run gets.
+#[expect(
+    clippy::expect_used,
+    reason = "web_search and web_fetch have shipped names distinct from every other tool's"
+)]
 pub(crate) fn register_native_web_tools_fetching(
     registry: &mut Registry,
     search: Arc<dyn SearchProvider>,
@@ -149,7 +153,7 @@ impl NativeGatewaySearchProvider {
             policy: default_policy(),
             transport,
             credentials,
-            model: ModelId::new(DEFAULT_MODEL).expect("the default model is a valid name"),
+            model: const { ModelId::from_static(DEFAULT_MODEL) },
             chat_url: ChatUrl::default(),
         }
     }

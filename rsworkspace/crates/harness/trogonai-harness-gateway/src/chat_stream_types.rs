@@ -16,7 +16,7 @@ use crate::anthropic_messages_reducer::AnthropicReducerError;
 use crate::chat_completions_protocol::{ChatCompletionsProtocolError, SystemMessages, ToolChoiceMode};
 use crate::chat_completions_reducer::Limits;
 use crate::openai_responses_error::OpenaiResponsesProtocolError;
-use crate::responses_stream::StreamFailureKind;
+use crate::stream_failure::StreamFailureKind;
 
 /// The events of one open configured stream.
 pub(crate) type ChatEventStream = std::pin::Pin<Box<dyn Stream<Item = Result<StreamEvent, ChatStreamError>> + Send>>;
@@ -230,6 +230,25 @@ pub enum ChatStreamError {
     /// The account behind the credential has no credit left.
     #[error("configured provider quota is exhausted")]
     QuotaExhausted,
+}
+
+impl ChatStreamError {
+    /// Whether the body ended before the protocol said the answer was finished.
+    ///
+    /// Each protocol names this its own way; this is the one place that knows
+    /// all three.
+    pub(crate) const fn ended_before_finishing(&self) -> bool {
+        matches!(
+            self,
+            Self::Protocol(ChatCompletionsProtocolError::Reducer(
+                crate::chat_completions_reducer::ReducerError::IncompleteStream
+            )) | Self::AnthropicProtocol(AnthropicMessagesProtocolError::Stream(
+                AnthropicReducerError::IncompleteStream
+            )) | Self::ResponsesProtocol(OpenaiResponsesProtocolError::Stream(
+                crate::responses_reducer::ReducerError::StreamIncomplete
+            ))
+        )
+    }
 }
 
 impl From<crate::anthropic_messages_reducer::AnthropicReducerError> for ChatStreamError {

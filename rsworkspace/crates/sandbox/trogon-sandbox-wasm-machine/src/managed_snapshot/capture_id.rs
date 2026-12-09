@@ -3,14 +3,14 @@ pub(crate) struct CaptureId(String);
 
 #[derive(Debug, thiserror::Error)]
 #[error("capture id must be a bounded ASCII identifier")]
-pub(crate) struct InvalidCaptureId;
+pub(crate) struct InvalidCaptureIdError;
 
 impl TryFrom<String> for CaptureId {
-    type Error = InvalidCaptureId;
+    type Error = InvalidCaptureIdError;
 
     fn try_from(id: String) -> Result<Self, Self::Error> {
         if id.is_empty() || id.len() > 128 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
-            return Err(InvalidCaptureId);
+            return Err(InvalidCaptureIdError);
         }
         Ok(Self(id))
     }

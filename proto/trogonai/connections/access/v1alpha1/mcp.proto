@@ -1,0 +1,34 @@
+edition = "2024";
+
+package trogonai.connections.access.v1alpha1;
+
+import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/mcp_binding_ref.proto";
+
+// Ephemeral control only. The trusted supervisor submits exact bounded MCP JSON
+// as POST to binding.relay_origin + '/v1/connection-mcp', without query or suffix.
+// Trogon-Connection-Context is unpadded base64url of these exact protobuf bytes;
+// the fixed route selects this descriptor, never a caller content-type hint.
+// No RPC or provider body wrapper is introduced.
+//
+// Reuse RFC9421 label 'connection', direct Ed25519 and the attested RFC7638/8037
+// confirmation-key thumbprint. Cover '@method', '@target-uri', Content-Digest
+// (RFC9530 sha-256 of exact content), this context, Content-Type, Accept,
+// Accept-Encoding and every admitted end-to-end header. Created/expires/nonce
+// are required; nonce equals invocation_id, validity is at most 60 seconds and
+// cannot exceed grant expiry. Never trust a caller public-key URL or key bytes.
+// Never decode/re-encode before verification. Derive method/tool from the
+// authenticated bounded JSON body and reject protocol/header disagreement.
+// Descriptor-aware preflight must refuse unknown/duplicate fields and decoded
+// contexts over 4 KiB. Claim invocation consumption atomically across replicas;
+// renewal, reconnect and cancellation never permit a consumed invocation replay.
+// Only tools/list and tools/call submissions are admitted. The executor owns
+// bounded profile-required discovery/initialization/control exchanges, each
+// with independently accounted send evidence under the same grant. Control
+// headers and proofs never reach the provider. No bus AAuth or caller identity
+// is derived from this context. Carrier vectors prove no runtime acceptance.
+// See docs/reference/connector-mcp-execution.md.
+message McpRequestContext {
+  trogonai.connections.types.v1alpha1.McpBindingRef binding_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.connections.types.v1alpha1.InvocationId invocation_id = 2 [features.field_presence = LEGACY_REQUIRED];
+}

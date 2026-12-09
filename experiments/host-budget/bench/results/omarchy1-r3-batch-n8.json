@@ -1,0 +1,241 @@
+{
+  "meta": {
+    "scenario": "batch",
+    "builds": 8,
+    "jobs": 8,
+    "mem_mb": 3000,
+    "host_cpu": 16,
+    "quick_cpu": 2,
+    "quick_delay": 3.0,
+    "nproc": 16,
+    "load_before": [
+      28.1142578125,
+      19.14501953125,
+      12.02294921875
+    ]
+  },
+  "results": [
+    {
+      "arm": "free-for-all",
+      "makespan_s": 87.4,
+      "mean_completion_s": 86.6,
+      "first_done_s": 85.0,
+      "build_end_s": [
+        85.0,
+        85.3,
+        86.6,
+        87.0,
+        87.1,
+        87.2,
+        87.4,
+        87.4
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 14325,
+      "peak_rustc": 64,
+      "min_mem_available_mb": 48093,
+      "rep": 0
+    },
+    {
+      "arm": "slots fifo",
+      "makespan_s": 84.3,
+      "mean_completion_s": 52.6,
+      "first_done_s": 21.0,
+      "build_end_s": [
+        21.0,
+        21.1,
+        41.5,
+        41.7,
+        63.4,
+        63.6,
+        84.0,
+        84.3
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        21.0,
+        21.1,
+        41.5,
+        41.7,
+        63.4,
+        63.6
+      ],
+      "peak_tree_rss_mb": 4171,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 53385,
+      "rep": 0
+    },
+    {
+      "arm": "slots backfill",
+      "makespan_s": 103.4,
+      "mean_completion_s": 71.1,
+      "first_done_s": 37.9,
+      "build_end_s": [
+        37.9,
+        38.6,
+        60.5,
+        61.6,
+        80.7,
+        83.8,
+        102.4,
+        103.4
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        37.9,
+        38.6,
+        60.4,
+        61.6,
+        80.7,
+        83.8
+      ],
+      "peak_tree_rss_mb": 4103,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 52321,
+      "rep": 0
+    },
+    {
+      "arm": "jobserver",
+      "makespan_s": 80.8,
+      "mean_completion_s": 71.8,
+      "first_done_s": 31.8,
+      "build_end_s": [
+        31.8,
+        69.9,
+        72.3,
+        79.3,
+        79.6,
+        80.4,
+        80.4,
+        80.8
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak_tree_rss_mb": 4954,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 52747,
+      "rep": 0
+    },
+    {
+      "arm": "jobserver",
+      "makespan_s": 95.5,
+      "mean_completion_s": 87.6,
+      "first_done_s": 51.3,
+      "build_end_s": [
+        51.3,
+        87.4,
+        88.5,
+        94.1,
+        94.2,
+        94.7,
+        95.0,
+        95.5
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "peak_tree_rss_mb": 4878,
+      "peak_rustc": 17,
+      "min_mem_available_mb": 52776,
+      "rep": 1
+    },
+    {
+      "arm": "slots backfill",
+      "makespan_s": 85.0,
+      "mean_completion_s": 53.7,
+      "first_done_s": 22.6,
+      "build_end_s": [
+        22.6,
+        22.7,
+        42.6,
+        43.0,
+        64.4,
+        64.6,
+        84.9,
+        85.0
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        22.6,
+        22.7,
+        42.6,
+        43.0,
+        64.4,
+        64.6
+      ],
+      "peak_tree_rss_mb": 4468,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 53760,
+      "rep": 1
+    },
+    {
+      "arm": "slots fifo",
+      "makespan_s": 98.9,
+      "mean_completion_s": 59.5,
+      "first_done_s": 20.4,
+      "build_end_s": [
+        20.4,
+        20.4,
+        42.1,
+        42.9,
+        75.8,
+        76.5,
+        98.7,
+        98.9
+      ],
+      "queue_wait_s": [
+        0.0,
+        0.0,
+        20.4,
+        20.4,
+        42.1,
+        42.8,
+        75.8,
+        76.5
+      ],
+      "peak_tree_rss_mb": 4160,
+      "peak_rustc": 16,
+      "min_mem_available_mb": 53412,
+      "rep": 1
+    },
+    {
+      "arm": "free-for-all",
+      "makespan_s": 85.5,
+      "mean_completion_s": 85.0,
+      "first_done_s": 83.9,
+      "build_end_s": [
+        83.9,
+        84.1,
+        85.0,
+        85.2,
+        85.2,
+        85.3,
+        85.5,
+        85.5
+      ],
+      "queue_wait_s": [],
+      "peak_tree_rss_mb": 14683,
+      "peak_rustc": 64,
+      "min_mem_available_mb": 48910,
+      "rep": 1
+    }
+  ]
+}

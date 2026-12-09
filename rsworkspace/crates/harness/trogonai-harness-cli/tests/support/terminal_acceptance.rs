@@ -2,6 +2,7 @@
 //! exercises the subset of this toolkit its own scenarios need; unused-item
 //! warnings are therefore per-binary noise, not a sign of actual dead code.
 #![allow(dead_code)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -102,17 +103,14 @@ pub fn isolated_command_with_fixture_policy(args_json: &str, fixture_policy: Opt
     let mut command = Command::new("/usr/bin/sandbox-exec")
         .arg("-p")
         .arg(sandbox)
-        .arg(AGENT_BINARY);
+        .arg(agent_binary());
     #[cfg(not(target_os = "macos"))]
-    let mut command = Command::new(AGENT_BINARY);
+    let mut command = Command::new(agent_binary());
     command.args.extend(args);
     command.with_only(environment)
 }
 
-/// The binary under test: `trogonai-tui` in the test crate that builds it,
-/// which runs every command plus the interactive application, and
-/// `trogonai-agent` otherwise.
-pub const AGENT_BINARY: &str = match option_env!("CARGO_BIN_EXE_trogonai-tui") {
+const BUILT_AGENT_BINARY: &str = match option_env!("CARGO_BIN_EXE_trogonai-tui") {
     Some(binary) => binary,
     None => match option_env!("CARGO_BIN_EXE_trogonai-agent") {
         Some(binary) => binary,
@@ -120,16 +118,58 @@ pub const AGENT_BINARY: &str = match option_env!("CARGO_BIN_EXE_trogonai-tui") {
     },
 };
 
+/// Names the binary under test for a re-executed test process whose working
+/// directory is no longer the one the test started in.
+pub const AGENT_BINARY_ENV: &str = "TROGONAI_AGENT_TEST_BINARY";
+
+/// The binary under test: `trogonai-tui` in the test crate that builds it,
+/// which runs every command plus the interactive application, and
+/// `trogonai-agent` otherwise.
+///
+/// Cargo hands the test an absolute path. Bazel hands it a path relative to the
+/// directory the test starts in, so it is made absolute here, before anything
+/// changes the working directory; a re-executed child that did change it reads
+/// the absolute path its parent named in [`AGENT_BINARY_ENV`].
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "a re-executed test child receives the binary path from its parent through the process environment, which this test crate has no injected `Environment` to carry"
+    )
+)]
+pub fn agent_binary() -> String {
+    if let Some(named) = std::env::var_os(AGENT_BINARY_ENV) {
+        return named.to_string_lossy().into_owned();
+    }
+    std::path::absolute(BUILT_AGENT_BINARY)
+        .expect("the binary path resolves against the working directory")
+        .to_string_lossy()
+        .into_owned()
+}
+
 pub struct Profile {
     home: PathBuf,
 }
 
 impl Profile {
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            std_env_access,
+            reason = "Bazel names the test's scratch directory through the process environment, which this test crate has no injected `Environment` to carry"
+        )
+    )]
     pub fn new(label: &str, base_url: Option<&str>, notifications: bool) -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(4)
-            .expect("the CLI lives inside the product Git root");
+        // Bazel starts a test in a read-only runfiles tree and names a scratch
+        // directory for it; Cargo has the checkout, where profiles are retained
+        // for inspection.
+        let root = std::env::var_os("TEST_TMPDIR").map(PathBuf::from).unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .ancestors()
+                .nth(4)
+                .expect("the CLI lives inside the product Git root")
+                .to_path_buf()
+        });
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("the clock is after 1970")
@@ -264,6 +304,9 @@ pub enum Reply {
     Error(&'static str),
     Refusal(&'static str),
     RateLimited(&'static str),
+    /// A rate limit whose `Retry-After` is a quota window, not congestion, so
+    /// the turn pauses instead of waiting it out.
+    RateLimitedForHours(&'static str),
     QuotaExhausted,
     QuotaRefusal(Value),
     TextWithUsage(&'static str),
@@ -358,7 +401,7 @@ impl Reply {
         if let Self::Error(message) = self {
             return format!("data: {}\n\n", json!({"error":{"message":message}}));
         }
-        if let Self::Refusal(message) | Self::RateLimited(message) = self {
+        if let Self::Refusal(message) | Self::RateLimited(message) | Self::RateLimitedForHours(message) = self {
             return json!({"error":{"message":message}}).to_string();
         }
         if let Self::PendingStream(text) | Self::HeldText(text) | Self::HeldTextWithDelayedCompletion { text, .. } =
@@ -375,7 +418,11 @@ impl Reply {
                 (json!({"content":text}), "stop")
             }
             Self::Error(_) => unreachable!("error streams have no completion frame"),
-            Self::Refusal(_) | Self::RateLimited(_) | Self::QuotaExhausted | Self::QuotaRefusal(_) => {
+            Self::Refusal(_)
+            | Self::RateLimited(_)
+            | Self::RateLimitedForHours(_)
+            | Self::QuotaExhausted
+            | Self::QuotaRefusal(_) => {
                 unreachable!("refusals have no stream")
             }
             Self::PendingStream(_) | Self::HeldText(_) | Self::HeldTextWithDelayedCompletion { .. } => {
@@ -683,6 +730,8 @@ impl Provider {
                     Reply::RateLimited(_) | Reply::QuotaExhausted | Reply::QuotaRefusal(_)
                 ) {
                     write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture rate limit");
+                } else if matches!(reply, Reply::RateLimitedForHours(_)) {
+                    write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 7200\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture quota-window rate limit");
                 } else if matches!(reply, Reply::Refusal(_)) {
                     write!(stream, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).expect("fixture refusal");
                 } else {

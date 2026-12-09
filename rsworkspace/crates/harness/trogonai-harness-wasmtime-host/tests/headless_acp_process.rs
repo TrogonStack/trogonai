@@ -117,7 +117,7 @@ impl Drop for Runner {
 }
 
 fn host_command(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-harness-wasmtime-host"));
+    let mut command = Command::new(host_executable());
     command.env("HOME", home).current_dir(home);
     command
 }
@@ -240,4 +240,10 @@ fn a_provider_component_is_refused_outside_the_core_world() {
     ]);
 
     assert!(stderr.contains("only applies to the core world"), "{stderr}");
+}
+
+/// Bazel bakes the binary in as a path relative to the runfiles root, so it is
+/// made absolute from the starting directory before any child changes its own.
+fn host_executable() -> std::path::PathBuf {
+    std::path::absolute(env!("CARGO_BIN_EXE_trogonai-harness-wasmtime-host")).expect("the host binary path resolves")
 }

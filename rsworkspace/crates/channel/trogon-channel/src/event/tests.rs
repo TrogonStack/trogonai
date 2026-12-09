@@ -139,6 +139,45 @@ fn a_media_type_normalizes_the_subtype_without_touching_its_parameters() {
     );
 }
 
+/// A platform's missing or broken label still names a file the agent can be
+/// given, so it falls back to the type of bytes of no known kind.
+#[test]
+fn a_file_with_no_media_type_is_untyped() {
+    for raw in [None, Some("jpeg"), Some(" ")] {
+        assert_eq!(MimeType::or_untyped(raw), MimeType::untyped(), "{raw:?}");
+    }
+    assert_eq!(MimeType::untyped().as_str(), "application/octet-stream");
+    assert_eq!(MimeType::or_untyped(Some("Image/PNG")).as_str(), "image/png");
+}
+
+#[test]
+fn a_file_s_kind_follows_its_top_level_type() {
+    for (raw, kind) in [
+        ("IMAGE/PNG", AttachmentKind::Image),
+        ("video/mp4", AttachmentKind::Video),
+        ("audio/ogg; codecs=opus", AttachmentKind::Audio),
+        ("application/pdf", AttachmentKind::Document),
+        ("text/plain", AttachmentKind::Document),
+    ] {
+        assert_eq!(
+            AttachmentKind::of(&MimeType::new(raw).expect("mime"), false),
+            kind,
+            "{raw}"
+        );
+    }
+    assert_eq!(
+        AttachmentKind::of(&MimeType::untyped(), false),
+        AttachmentKind::Document
+    );
+    // Speech is the platform's word, whatever its file is labelled.
+    for raw in ["audio/ogg", "video/webm"] {
+        assert_eq!(
+            AttachmentKind::of(&MimeType::new(raw).expect("mime"), true),
+            AttachmentKind::Voice
+        );
+    }
+}
+
 /// The handle is part of the readiness key in `channel_media_{prefix}`
 /// (ADR#0044), so it has to be safe as a KV key.
 #[test]

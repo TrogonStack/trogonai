@@ -62,7 +62,7 @@ fn map_conversation_storage_resume_error(error: ConversationStorageError) -> Wri
 
 /// The name the runtime locks while it moves this project's latest pointer.
 fn barrier_name() -> LeafName {
-    LeafName::new(LATEST_SESSIONS_LOCK_FILE).expect("a name trogonai chose itself is a leaf name")
+    crate::own_names::fixed_leaf(LATEST_SESSIONS_LOCK_FILE)
 }
 
 /// Whether a session found in another project may be moved into this one.

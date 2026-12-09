@@ -18,6 +18,8 @@ already captured in other corpora is linked rather than restated.
 
 - [Uber MCP Gateway](./products/uber-mcp-gateway.md)
 - [LiteLLM MCP Gateway](./products/litellm-mcp-gateway.md)
+- [MCPFS](./products/mcpfs.md), shell discovery and invocation of MCP tools,
+  with filesystem access to resources and skills.
 
 Gateway evidence held in neighbouring corpora:
 

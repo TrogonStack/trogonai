@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#MISE description="Resolve the current main tip and report whether it already carries the canary publication status"
+set -euo pipefail
+
+: "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+: "${GITHUB_REF:?GITHUB_REF is required}"
+: "${GITHUB_TOKEN:?GITHUB_TOKEN is required}"
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+
+if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+    echo "Canary publishing is restricted to refs/heads/main, got ${GITHUB_REF}" >&2
+    exit 1
+fi
+
+if ! tip="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/commits" \
+    --raw-field sha=refs/heads/main --field per_page=1 --jq '.[0].sha')"; then
+    echo "Failed to resolve refs/heads/main" >&2
+    exit 1
+fi
+if [[ ! "$tip" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "GitHub returned an invalid main tip" >&2
+    exit 1
+fi
+
+if ! status_state="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/commits/${tip}/status" \
+    --jq '[.statuses // [] | .[] | select(.context == "canary/published")][0].state // ""')"; then
+    echo "Failed to read the combined status for ${tip}" >&2
+    exit 1
+fi
+
+published=false
+if [ "$status_state" = "success" ]; then
+    published=true
+fi
+
+{
+    echo "sha=${tip}"
+    echo "published=${published}"
+} >>"$GITHUB_OUTPUT"

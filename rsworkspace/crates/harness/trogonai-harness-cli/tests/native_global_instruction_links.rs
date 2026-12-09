@@ -1,4 +1,5 @@
 //! Native instruction gathering retains home and project link boundaries.
+#![allow(clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

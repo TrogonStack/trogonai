@@ -1,5 +1,7 @@
 //! The durable recovery boundary retains consumed guidance.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use async_trait::async_trait;
 use futures_executor::block_on;
 use std::{cell::RefCell, num::NonZeroU64};
@@ -242,6 +244,7 @@ fn resumed_turn_keeps_restored_guidance_when_another_checkpoint_is_built() {
             observation: None,
             telemetry: None,
             network: None,
+            cached_prefix: None,
         },
     ))
     .expect("public recovered-skill compaction");

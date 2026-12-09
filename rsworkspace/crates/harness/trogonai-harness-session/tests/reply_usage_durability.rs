@@ -1,4 +1,5 @@
 //! Completed provider replies retain nullable usage independently of history commits.
+#![allow(clippy::unwrap_used)]
 
 use std::num::NonZeroU64;
 

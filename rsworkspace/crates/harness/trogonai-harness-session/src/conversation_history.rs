@@ -438,9 +438,12 @@ impl ConversationTurnBuilder {
         }
         let assistant = self.pending_assistant.take().unwrap_or_default();
         let execution = self.take_execution(completed.files, completed.turn_summary)?;
-        let user = self.user.take().expect("a user turn started this");
+        let Some(user) = self.user.take() else {
+            return Err(ConversationHistoryError::InvalidFrame);
+        };
         let replay = self.pending_replay.take();
         Ok(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn {
+            definition: completed.definition,
             user,
             assistant,
             execution,
@@ -472,8 +475,11 @@ impl ConversationTurnBuilder {
             value.command_artifact_ref,
         )?;
         let execution = self.take_execution(value.files, value.turn_summary)?;
-        let user = self.user.take().expect("a user turn started this");
+        let Some(user) = self.user.take() else {
+            return Err(ConversationHistoryError::InvalidFrame);
+        };
         Ok(HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn {
+            definition: value.definition,
             user,
             assistant,
             tool_call,

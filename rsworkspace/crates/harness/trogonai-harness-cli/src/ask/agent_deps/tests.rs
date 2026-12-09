@@ -1,6 +1,7 @@
 //! Unit tests for the `ask::agent_deps` module.
 
 use futures_executor::block_on;
+use trogonai_harness_agent::parallel_execution::InnerToolUsageSink;
 use trogonai_harness_contracts::mutation::MutationOperation;
 use trogonai_harness_text::diff::{FileChangePreview, PreviewPath, PreviewRow, PreviewSummary};
 use trogonai_harness_tooling::mutation_apply::ChangeTrackerHandoff;
@@ -546,4 +547,25 @@ fn the_default_gateway_route_ends_a_silent_stream_after_ten_minutes() {
         is_stalled(&error),
         "the default gateway route reports a stall, got {error:?}"
     );
+}
+
+#[test]
+fn a_tool_s_own_model_spend_counts_toward_the_turn() {
+    with_ask_context(|ctx| {
+        block_on(ctx.report_provider_usage(trogonai_harness_types::ProviderUsage {
+            input_tokens: Some(10),
+            output_tokens: Some(25),
+            ..trogonai_harness_types::ProviderUsage::default()
+        }));
+        ctx.record(
+            &trogonai_harness_types::ToolName::new("web_search").expect("a tool name"),
+            &trogonai_harness_types::ToolUsage {
+                input_tokens: 40,
+                output_tokens: 12,
+                web_search_requests: 1,
+            },
+        );
+        let usage = ctx.turn_usage.get();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (Some(50), Some(37)));
+    });
 }

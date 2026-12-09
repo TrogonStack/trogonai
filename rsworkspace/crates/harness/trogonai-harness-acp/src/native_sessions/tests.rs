@@ -1819,3 +1819,79 @@ fn typed_response_values_keep_the_bytes_of_the_json_macro() {
     assert_eq!(typed.to_string(), json!({"trogonai": {"hooks": hooks}}).to_string());
     assert_eq!(Value::Object(serde_json::Map::new()).to_string(), json!({}).to_string());
 }
+
+/// A journal store that cannot be reached.
+struct UnreachableJournals;
+
+#[async_trait]
+impl JournalStore for UnreachableJournals {
+    async fn load(
+        &self,
+        _id: &JournalId,
+        _bounds: trogonai_harness_host::journal::LoadBounds,
+    ) -> Result<trogonai_harness_host::journal::JournalLoad, trogonai_harness_host::journal::JournalStoreError> {
+        Err(trogonai_harness_host::journal::JournalStoreError::Unavailable)
+    }
+
+    async fn append(
+        &self,
+        _id: &JournalId,
+        _expected: trogonai_harness_host::journal::JournalCursor,
+        _event: &[u8],
+    ) -> Result<trogonai_harness_host::journal::JournalCursor, trogonai_harness_host::journal::JournalStoreError> {
+        Err(trogonai_harness_host::journal::JournalStoreError::Unavailable)
+    }
+
+    async fn checkpoint(
+        &self,
+        _id: &JournalId,
+        _expected: trogonai_harness_host::journal::JournalCursor,
+        _snapshot: &[u8],
+    ) -> Result<(), trogonai_harness_host::journal::JournalStoreError> {
+        Err(trogonai_harness_host::journal::JournalStoreError::Unavailable)
+    }
+}
+
+#[test]
+fn a_new_session_keeps_its_journal_in_the_configured_store() {
+    let mut state = initialized_state(Collected::default(), Some(home_over(empty_home_dir())));
+    let store = Arc::new(trogonai_harness_host::memory::MemoryJournalStore::with_clock(
+        state.host.clock.clone(),
+    ));
+    let backend = backend().with_journal(store);
+
+    block_on(backend.new_session(&mut state, &request(1, "session/new", json!({})))).unwrap();
+
+    let active = state.active_session.as_ref().expect("the session started");
+    assert!(active.journal.is_attached());
+}
+
+#[test]
+fn a_session_whose_journal_cannot_open_is_not_started() {
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone(), Some(home_over(empty_home_dir())));
+    let backend = backend().with_journal(Arc::new(UnreachableJournals));
+
+    block_on(backend.new_session(&mut state, &request(1, "session/new", json!({})))).unwrap();
+
+    let reply = frame(&sink, 0);
+    assert_eq!(reply["error"]["message"], "Failed to open the session journal");
+    assert_eq!(reply["error"]["code"], error_code::INTERNAL_ERROR);
+    assert!(state.active_session.is_none());
+}
+
+#[test]
+fn a_session_without_a_configured_journal_keeps_none() {
+    let mut state = initialized_state(Collected::default(), Some(home_over(empty_home_dir())));
+
+    block_on(backend().new_session(&mut state, &request(1, "session/new", json!({})))).unwrap();
+
+    assert!(
+        !state
+            .active_session
+            .as_ref()
+            .expect("the session started")
+            .journal
+            .is_attached()
+    );
+}

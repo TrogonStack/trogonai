@@ -6,7 +6,7 @@ use std::path::Path;
 use trogonai_harness_contracts::tool::ToolSpec;
 use trogonai_harness_types::{ImageAttachment, Message};
 
-use crate::constants::{READ_FILE_TOOL, WRITE_CANNOT_FAIL};
+use crate::constants::READ_FILE_TOOL;
 
 /// Whether the request lets the model open a file.
 ///
@@ -74,17 +74,17 @@ pub fn note_attachment_locations(messages: Vec<Message>, reading: FileReadAccess
         .collect()
 }
 
+#[expect(clippy::expect_used, reason = "a string always serializes as JSON")]
 fn write_location_note(out: &mut String, image: &ImageAttachment) {
     let Some(HostFilePath(saved)) = HostFilePath::of(image) else {
         return;
     };
     let quoted = serde_json::to_string(saved).expect("a string is always json");
-    writeln!(
+    let _ = writeln!(
         out,
         "[Image #{} ({}) is saved at {quoted}.]",
         image.id, image.media_type
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
 }
 
 #[cfg(test)]

@@ -153,8 +153,12 @@ impl Harness {
                 default_max_cpu_per_request: 3600,
                 default_max_memory_mib_per_request: 8192,
                 default_active_lease_cap: 50,
+                default_snapshot_caps: trogon_sandbox_broker::quota::SnapshotCaps::default(),
+                default_prewarm_count_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_count,
+                default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
                 snapshot_registry: "registry.example.test".into(),
                 provider_dispatch_timeout: WAIT,
+                lease_acquire_wait: WAIT,
             },
             BrokerMetrics::new()?,
         )

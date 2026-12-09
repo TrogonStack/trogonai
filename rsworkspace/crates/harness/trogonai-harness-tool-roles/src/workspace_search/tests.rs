@@ -298,6 +298,40 @@ async fn a_file_the_users_global_excludes_file_ignores_is_not_a_candidate() {
 }
 
 #[tokio::test]
+async fn an_absolute_root_inside_the_workspace_searches_what_its_relative_path_does() {
+    let temp = Temp::new("absolute");
+    temp.write("a.rs", "marker\n");
+    temp.write("sub/b.txt", "marker\n");
+    fs::create_dir_all(temp.0.join("secret")).unwrap();
+    fs::write(temp.0.join("secret/key.txt"), "marker outside\n").unwrap();
+    let files = temp.files();
+    // The root as the host admitted it: canonical, as the model is shown it.
+    let ws = fs::canonicalize(temp.ws()).unwrap();
+
+    for (absolute, relative) in [(ws.clone(), ""), (ws.join("sub"), "sub"), (ws.join("a.rs"), "a.rs")] {
+        for query in [grep("marker"), SearchQuery::Glob("**/*".to_owned())] {
+            let mut by_relative = input(query.clone());
+            by_relative.relative_path = relative.to_owned();
+            let mut by_absolute = input(query);
+            by_absolute.relative_path = absolute.to_str().unwrap().to_owned();
+            let expected = run(&files, by_relative).await.unwrap();
+            let found = run(&files, by_absolute)
+                .await
+                .unwrap_or_else(|error| panic!("{absolute:?} was refused: {error:?}"));
+            assert!(!found.hits.is_empty(), "{absolute:?}");
+            assert_eq!(paths(&found), paths(&expected), "{absolute:?}");
+        }
+    }
+
+    let mut outside = input(grep("marker"));
+    outside.relative_path = ws.parent().unwrap().join("secret").to_str().unwrap().to_owned();
+    assert_eq!(
+        run(&files, outside).await.unwrap_err(),
+        WorkspaceSearchError::File(WorkspaceFileError::EscapedRoot)
+    );
+}
+
+#[tokio::test]
 async fn roots_and_links_that_leave_the_workspace_are_never_searched() {
     let temp = Temp::new("escape");
     temp.write("inside.txt", "marker\n");

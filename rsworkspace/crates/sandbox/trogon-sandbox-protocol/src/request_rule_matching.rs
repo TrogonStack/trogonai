@@ -9,14 +9,7 @@ use crate::{RequestSummary, pattern_matches};
 /// spelling cannot step around a prefix.
 pub fn path_prefix_covers(prefix: &PathPrefix, path: &str) -> bool {
     let path = path.split(['?', '#']).next().unwrap_or_default();
-    if prefix.as_str() == "/" {
-        return true;
-    }
-    let read = read_path(path);
-    read == prefix.as_str()
-        || read
-            .strip_prefix(prefix.as_str())
-            .is_some_and(|rest| rest.starts_with('/'))
+    prefix.as_str() == "/" || prefix.covers(&read_path(path))
 }
 
 fn read_path(path: &str) -> String {
@@ -91,9 +84,16 @@ pub fn request_rule_matches(rule: &RequestRule, request: &RequestSummary<'_>) ->
 /// The action of the first rule that matches `request`.
 ///
 /// A request no rule matches is allowed, so a list that limits a host to some requests ends with a catch-all deny.
+/// An `allow_up_to` action comes back as it is: whether the request fits its limit depends on the requests counted
+/// before it, which only the enforcing proxy knows.
 pub fn evaluate_request_rules(rules: &[RequestRule], request: &RequestSummary<'_>) -> RequestRuleAction {
-    rules
-        .iter()
-        .find(|rule| request_rule_matches(rule, request))
-        .map_or(RequestRuleAction::Allow, |rule| rule.action)
+    first_matching_request_rule(rules, request).map_or(RequestRuleAction::Allow, |rule| rule.action)
+}
+
+/// The first rule that matches `request`, which decides it, for a caller that has to know which rule that is.
+pub fn first_matching_request_rule<'a>(
+    rules: &'a [RequestRule],
+    request: &RequestSummary<'_>,
+) -> Option<&'a RequestRule> {
+    rules.iter().find(|rule| request_rule_matches(rule, request))
 }

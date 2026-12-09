@@ -10,9 +10,10 @@ guest component and a host runtime compile against exactly the same generated ty
 `GuestSession`, `ModuleDescriptor`, `WritePrecondition`) rather than hand-kept mirrors of each
 other.
 
-`WIT_DIR`, an absolute path to this crate's own `wit/` directory baked in at this crate's
-compile time, is what lets `export_decider!` (in `trogon-decider-guest-macros`) resolve the WIT
-contract regardless of the calling component crate's location in the workspace.
+`WIT_DIR` points at this crate's own `wit/` directory. `export_decider!` (in
+`trogon-decider-guest-macros`) resolves it at macro-expansion time, so the WIT contract stays
+independent of the calling component crate's location in the workspace and of the runner's Bazel
+cache path.
 
 See `wit/world.wit` for the interface itself, and
 [Decider Platform](../../../../docs/architecture/decider.md) for how the `handler` interface's

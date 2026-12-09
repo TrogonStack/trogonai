@@ -1,7 +1,7 @@
 //! Runtime-only context window totals for ACP usage notifications.
 
+use crate::report::Completeness;
 use crate::session::ledger::Ledger;
-use crate::session::usage::Availability;
 use trogonai_harness_types::ProviderUsage;
 
 /// What the latest provider-reported context usage looked like.
@@ -38,7 +38,7 @@ impl LiveContextState {
     #[must_use]
     pub fn snapshot(&self, ledger: &mut Ledger) -> Option<LiveContextSnapshot> {
         let used = self.latest_used?;
-        let complete_cost = (ledger.billing() == Availability::Complete)
+        let complete_cost = (ledger.billing() == Completeness::Complete)
             .then(|| ledger.snapshot().cost.amount())
             .filter(|cost| cost.is_finite());
         Some(LiveContextSnapshot { used, complete_cost })

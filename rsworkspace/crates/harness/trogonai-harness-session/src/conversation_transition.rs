@@ -242,10 +242,10 @@ fn parse_transition_event(event: &Value) -> Result<ConversationTransitionEvent, 
     let object = event
         .as_object()
         .ok_or(ConversationTransitionError::InvalidConversationEvent)?;
-    if object.len() != 1 {
+    let mut entries = object.iter();
+    let (Some((name, payload)), None) = (entries.next(), entries.next()) else {
         return Err(ConversationTransitionError::InvalidConversationEvent);
-    }
-    let (name, payload) = object.iter().next().expect("one key");
+    };
     match name.as_str() {
         "user" => Ok(ConversationTransitionEvent::User),
         "assistant" => Ok(ConversationTransitionEvent::Assistant),

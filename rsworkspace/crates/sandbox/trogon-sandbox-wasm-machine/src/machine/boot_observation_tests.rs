@@ -1,7 +1,9 @@
 use super::*;
 use crate::{BootObservation, Compression, MachineLimits};
+use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -99,13 +101,20 @@ fn boot_observation_fuel_api_error_has_only_a_fixed_display() -> TestResult {
 #[test]
 #[ignore = "requires the pinned compiled first-party module and root synthetic fixture"]
 fn boot_observation_actual_core_synthetic_state_and_fuel_are_unchanged() -> TestResult {
-    use sha2::{Digest as _, Sha256};
-    let module = std::fs::read(std::env::var_os("SANDBOX_BOOT_OBSERVATION_TEST_CORE").ok_or("missing pinned core")?)?;
+    let module = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_BOOT_OBSERVATION_TEST_CORE")
+            .ok_or("missing pinned core")?,
+    )?;
     let fixture = std::fs::read(
-        std::env::var_os("SANDBOX_BOOT_OBSERVATION_TEST_FIXTURE").ok_or("missing pinned synthetic fixture")?,
+        SystemEnv
+            .var_os("SANDBOX_BOOT_OBSERVATION_TEST_FIXTURE")
+            .ok_or("missing pinned synthetic fixture")?,
     )?;
     let snapshot = std::fs::read(
-        std::env::var_os("SANDBOX_BOOT_OBSERVATION_TEST_SNAPSHOT").ok_or("missing pinned synthetic snapshot")?,
+        SystemEnv
+            .var_os("SANDBOX_BOOT_OBSERVATION_TEST_SNAPSHOT")
+            .ok_or("missing pinned synthetic snapshot")?,
     )?;
     assert_eq!(
         hex::encode(Sha256::digest(&module)),
@@ -264,14 +273,20 @@ fn v2_optional_wrong_signature_returns_before_unmetered_fuel_apis() -> TestResul
 #[test]
 #[ignore = "requires the pinned compiled first-party module and root synthetic fixture"]
 fn boot_observation_v2_actual_core_synthetic_state_and_fuel_are_unchanged() -> TestResult {
-    use sha2::{Digest as _, Sha256};
-    let module =
-        std::fs::read(std::env::var_os("SANDBOX_BOOT_OBSERVATION_V2_TEST_CORE").ok_or("missing pinned core")?)?;
+    let module = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_BOOT_OBSERVATION_V2_TEST_CORE")
+            .ok_or("missing pinned core")?,
+    )?;
     let fixture = std::fs::read(
-        std::env::var_os("SANDBOX_BOOT_OBSERVATION_V2_TEST_FIXTURE").ok_or("missing pinned synthetic fixture")?,
+        SystemEnv
+            .var_os("SANDBOX_BOOT_OBSERVATION_V2_TEST_FIXTURE")
+            .ok_or("missing pinned synthetic fixture")?,
     )?;
     let snapshot = std::fs::read(
-        std::env::var_os("SANDBOX_BOOT_OBSERVATION_V2_TEST_SNAPSHOT").ok_or("missing pinned synthetic snapshot")?,
+        SystemEnv
+            .var_os("SANDBOX_BOOT_OBSERVATION_V2_TEST_SNAPSHOT")
+            .ok_or("missing pinned synthetic snapshot")?,
     )?;
     assert_eq!(
         hex::encode(Sha256::digest(&module)),

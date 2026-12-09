@@ -10,7 +10,8 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use trogonai_harness_contracts::provider::{
-    ProviderError, ProviderRequest, RequestOptions, StreamEvent, StreamProvider, ToolChoice, VerifiedImages,
+    Delivery, NetworkFailureCause, ProviderError, ProviderRequest, RequestOptions, StreamEvent, StreamProvider,
+    ToolChoice, VerifiedImages,
 };
 use trogonai_harness_contracts::tool::{ToolRisk, ToolSpec};
 use trogonai_harness_gateway::{
@@ -745,7 +746,15 @@ fn a_saved_responses_turn_is_projected_in_its_own_grammar() {
 fn a_failed_response_settles_the_turn_as_a_classified_provider_failure() {
     for (code, cause) in [
         ("server_error", None),
+        ("capacity_exceeded", None),
+        ("model_backend_error", None),
+        ("model_backend_unavailable", None),
+        ("upstream_error", None),
+        ("overloaded", None),
+        ("overloaded_error", None),
+        ("service_unavailable", None),
         ("rate_limit_exceeded", Some(ProviderFailureCause::RateLimited)),
+        ("rate_limit_error", Some(ProviderFailureCause::RateLimited)),
         ("invalid_prompt", Some(ProviderFailureCause::NonRetryable)),
     ] {
         let wire = sse(&[
@@ -889,7 +898,12 @@ fn a_stream_that_closes_before_a_terminal_event_does_not_settle() {
         let turn = run(&spec(), &script, request(opening()));
 
         assert!(
-            matches!(turn.outcome, Err(ProviderError::Malformed(_))),
+            matches!(
+                &turn.outcome,
+                Err(ProviderError::Transport { failure, .. })
+                    if failure.cause == NetworkFailureCause::TransportInterrupted
+                        && failure.delivery == Delivery::PossiblySent
+            ),
             "{:?}",
             turn.outcome.err()
         );

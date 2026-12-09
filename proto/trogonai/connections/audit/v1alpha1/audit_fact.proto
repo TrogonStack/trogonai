@@ -9,6 +9,7 @@ import "trogon/hierarchy/v1alpha1/node.proto";
 import "trogonai/connections/audit/v1alpha1/budget.proto";
 import "trogonai/connections/types/v1alpha1/digest.proto";
 import "trogonai/connections/types/v1alpha1/identity.proto";
+import "trogonai/connections/types/v1alpha1/mcp_binding_id.proto";
 import "trogonai/connections/types/v1alpha1/mcp_tool.proto";
 import "trogonai/connections/types/v1alpha1/operation.proto";
 import "trogonai/connections/types/v1alpha1/proxy.proto";
@@ -89,6 +90,11 @@ message ConnectionAuditFact {
   reserved operation_ref;
 
   option (buf.validate.message).cel = {
+    id: "connection_audit_fact.mcp_binding"
+    message: "MCP binding provenance is only valid for grant-authorized MCP_SESSION"
+    expression: "!has(this.mcp_binding_id) || (has(this.granted) && this.mode == 4)"
+  };
+  option (buf.validate.message).cel = {
     id: "connection_audit_fact.granted_mode"
     message: "mode and generation are present exactly for grant-authorized use"
     expression: "has(this.mode) == has(this.granted) && has(this.authorization_generation) == has(this.granted)"
@@ -160,6 +166,7 @@ message ConnectionAuditFact {
     not_in: [0]
   }];
   uint64 authorization_generation = 17 [(buf.validate.field).uint64.gt = 0];
+  trogonai.connections.types.v1alpha1.McpBindingId mcp_binding_id = 18;
 }
 
 // The live checks, the request validation and the budgets passed; the executor

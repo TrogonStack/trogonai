@@ -13,7 +13,7 @@ use trogonai_harness_agent::finalization::{TurnClosing, TurnClosingError};
 use trogonai_harness_agent::gateway_step::TurnAccounting;
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
-use trogonai_harness_agent::parallel_execution::ToolRunError;
+use trogonai_harness_agent::parallel_execution::{InnerToolUsageSink, ToolRunError};
 use trogonai_harness_agent::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt};
 use trogonai_harness_agent::runtime_deps::{
     CheckpointNotKept, CommandOutputSink, DiffBlockSink, DiffMarkerStyles, FullDetailRecordPublisher, GrantPropagation,
@@ -33,8 +33,8 @@ use trogonai_harness_gateway::trace::CallOrigin;
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_host::trace_log;
+use trogonai_harness_images::calculate_next_image_id;
 use trogonai_harness_images::store::SnapshotFailureError;
-use trogonai_harness_images::{ProviderImageLimits, calculate_next_image_id, family_for_model};
 use trogonai_harness_mcp::runtime::DynamicToolCaller;
 use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::loaded_writable::LoadedWritableError;
@@ -47,8 +47,8 @@ use trogonai_harness_types::history::{FinishedPrompt, HistoryTurn};
 use trogonai_harness_types::lifecycle::ToolLifecycleEvent;
 use trogonai_harness_types::recovery::RouteRecoveryStatus;
 use trogonai_harness_types::{
-    CredentialSource, Disposition, HttpStatus, Message, ModelId, ProviderUsage, ToolLifecycleId, ToolName, TurnId,
-    TurnPresentationOutcome,
+    CredentialSource, Disposition, HttpStatus, Message, ModelId, ProviderUsage, ToolLifecycleId, ToolName, ToolUsage,
+    TurnId, TurnPresentationOutcome,
 };
 use trogonai_harness_workspace::access::AccessScope;
 
@@ -158,6 +158,20 @@ impl<Transport> SharedTurn<Transport> {
     }
 }
 
+/// A tool's own model spend, such as a search worker's or an image
+/// describer's, counts toward the turn's token totals. It does not count toward
+/// the context used: those tokens never entered the conversation.
+impl<Transport> InnerToolUsageSink for SharedTurn<Transport> {
+    fn record(&self, _tool_name: &ToolName, usage: &ToolUsage) {
+        let turn = self.turn.borrow();
+        turn.handles()
+            .session
+            .kernel_turn_usage
+            .borrow_mut()
+            .observe((*usage).into());
+    }
+}
+
 #[async_trait(?Send)]
 impl<Transport> UsageTally for SharedTurn<Transport> {
     async fn report_usage(&self, usage: ReportedUsage) {
@@ -184,7 +198,10 @@ impl<Transport> UsageTally for SharedTurn<Transport> {
             let session = &handles.handles().session;
             let mut total = session.kernel_turn_usage.borrow_mut();
             if first_report {
-                *total = provider_usage;
+                // The totals were zeroed when the turn began, so all they can
+                // hold yet is a tool's own spend, which has no reasoning count:
+                // add to it, keeping the provider's reasoning as reported.
+                total.observe(provider_usage);
             } else {
                 let mut reasoning = total.reasoning_tokens;
                 accumulate_usage(&mut reasoning, provider_usage.reasoning_tokens, false);
@@ -299,10 +316,12 @@ impl<Transport: HttpTransport + Clone + 'static> TurnProviders for SharedTurn<Tr
                 .clone(),
             None => provider,
         };
-        turn.handles()
-            .session
-            .journal
-            .guard_provider(turn.mcp_advertisement.recording(provider))
+        let session = &turn.handles().session;
+        session.journal.guard_provider(turn.mcp_advertisement.recording(
+            provider,
+            &session.last_turn_request,
+            Arc::clone(&turn.handles().host.clock),
+        ))
     }
 }
 
@@ -889,10 +908,11 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 handles.session.cancel_token.clone(),
                 Some(&handles.session.session_id),
             );
-            let provider = handles
-                .session
-                .journal
-                .guard_provider(mcp_advertisement.recording(provider));
+            let provider = handles.session.journal.guard_provider(mcp_advertisement.recording(
+                provider,
+                &handles.session.last_turn_request,
+                Arc::clone(&handles.host.clock),
+            ));
             trogonai_harness_contracts::provider::BoundHostProvider::capture(provider)
         } else {
             None
@@ -958,6 +978,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             (connection.context_enabled, connection.host_instructions.clone())
         };
 
+        crate::prompt::session_history::read_earlier_sessions(&handles).await;
         let active_tools =
             match crate::prompt::host_tools::ActiveToolSet::for_turn(&handles, Some(&handles.subagent_provider)) {
                 Ok(active_tools) => active_tools,
@@ -1036,7 +1057,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         {
             return Ok(internal_error(error));
         }
-        let mut config = build_agent_config(&handles, model.as_str(), sections, None);
+        let mut config = build_agent_config(&handles, sections, None);
         config.contract = handles.session.contract.clone();
         let access_scope = config
             .access_scope
@@ -1086,7 +1107,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         // Admitted before the job is built from the prompt's text, since an
         // image that cannot be fit is replaced by a note in that text.
-        let image_limits = ProviderImageLimits::for_family(family_for_model(model.as_str()));
+        let image_limits = trogonai_harness_types::ModelProfile::for_model(&model).image_limits;
         let earlier_snapshots = if history
             .iter()
             .filter_map(trogonai_harness_types::HistoryTurn::user)
@@ -1348,7 +1369,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             rejected: Some(&outcomes),
             failed: Some(&outcomes),
             full_detail: Some(&shared),
-            inner_usage: None,
+            inner_usage: Some(&shared),
             activity: None,
             preparation: OutputPreparation {
                 store_available: false,
@@ -1370,6 +1391,9 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             vision_tool_registered,
             offered_tools,
         };
+
+        // The turn reads the cache itself from here on.
+        super::cache_keepalive::settle(&handles.session, &handles.host).await;
 
         // The title is a model call of its own, made beside the turn, and a
         // count of the turn's calls has to include it.
@@ -1424,6 +1448,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         complete_acp_title_task(&handles.session).await;
 
         if let Err(error) = prompt_result {
+            // The failed turn's request carries a turn history does not.
+            handles.session.last_turn_request.clear();
             return Ok(internal_error(error.to_string()));
         }
         let ending = turn.borrow().ending();
@@ -1444,6 +1470,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
 
         parsed.borrow_mut().retain_image_snapshots();
+        super::cache_keepalive::maybe_start(&handles);
 
         Ok(ending)
     }

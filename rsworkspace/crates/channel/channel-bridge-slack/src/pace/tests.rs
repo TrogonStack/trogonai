@@ -1,5 +1,5 @@
 use super::{Limit, Pace};
-use crate::slack_channel_id::SlackChannelId;
+use channel_slack::SlackChannelId;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -43,7 +43,7 @@ async fn a_pause_holds_every_call() {
     let pace = pace();
     pace.pause(Duration::from_secs(5));
     let start = Instant::now();
-    pace.admit(Limit::Unpaced).await;
+    pace.admit(Limit::Update).await;
     assert_eq!(start.elapsed(), Duration::from_secs(5));
     pace.admit(Limit::Post(SlackChannelId::new("C1").expect("id"))).await;
     assert_eq!(start.elapsed(), Duration::from_secs(5), "the pause is over");

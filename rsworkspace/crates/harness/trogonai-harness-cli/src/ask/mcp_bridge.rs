@@ -437,6 +437,13 @@ impl DynamicToolCatalog for HeadlessMcpCatalog {
         }
     }
 
+    async fn nearest(&self, name: &str, access: Access<'_>) -> Vec<String> {
+        let directory = HeadlessMcpDirectory {
+            seams: self.seams.clone(),
+        };
+        trogonai_harness_mcp::runtime::nearest_tools(&directory, name, access).await
+    }
+
     async fn schema_for(
         &self,
         name: &str,
@@ -514,6 +521,10 @@ struct NativeQuestionWait<'a> {
 impl Future for NativeQuestionWait<'_> {
     type Output = Option<Vec<String>>;
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the answer is set when the wait is built and only taken in `drop`, so every poll finds it"
+    )]
     fn poll(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
         self.answer
             .as_mut()
@@ -958,6 +969,10 @@ impl<'cell> AskMcpLease<'cell> {
         }))
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "a lease holds its runtime from creation until it drops"
+    )]
     pub(crate) fn runtime(&mut self) -> &mut McpRuntime {
         self.runtime.as_mut().expect("a lease holds its runtime until it drops")
     }
@@ -975,6 +990,10 @@ impl<'cell> AskMcpLease<'cell> {
 
     /// Moves the servers into the paired slice every query takes.
     fn pair(&mut self) {
+        #[expect(
+            clippy::expect_used,
+            reason = "a lease holds its runtime from creation until it drops"
+        )]
         let runtime = self.runtime.as_ref().expect("a leased runtime");
         match self.scope {
             McpLeaseScope::Runtime => self.seams.refresh_lease(self.cell, runtime, self.cancel),

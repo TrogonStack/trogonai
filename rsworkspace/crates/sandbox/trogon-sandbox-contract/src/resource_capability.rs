@@ -2,14 +2,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CapabilitySupport, ResourceRange};
 
-/// Machine-size ranges a worker can honour.
+/// Machine sizes a worker can honour.
 ///
-/// `None` means the worker cannot enforce that resource at all, so a request carrying it must be
-/// refused instead of running on an unsized machine.
+/// For `vcpu_millis` and `disk_mib`, `None` means the worker cannot enforce that resource at all, so
+/// a request carrying it must be refused instead of running on an unsized machine. `memory_mib` is
+/// the exact size of a fixed-size worker; it is compared directly with the request because every
+/// request names memory.
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ResourceCapability {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vcpu_millis: Option<ResourceRange>,
+    /// Fixed memory for workers whose machines have one configured size. The range is exact, so
+    /// `min == max`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mib: Option<ResourceRange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_mib: Option<ResourceRange>,
     /// Enforces the cumulative lease CPU budget across the whole running guest, including detached work.

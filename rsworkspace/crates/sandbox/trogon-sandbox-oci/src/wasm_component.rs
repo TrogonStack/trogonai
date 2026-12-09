@@ -24,7 +24,7 @@ impl OciClient {
     ) -> Result<(Vec<u8>, Digest), OciError> {
         tokio::time::timeout(limits.timeout, self.pull_wasm_component_inner(image, limits))
             .await
-            .map_err(|_| OciError::RegistryRejected("bounded wasm component pull timed out".into()))?
+            .map_err(|_| OciError::Unreachable("bounded wasm component pull timed out".into()))?
     }
 
     async fn pull_wasm_component_inner(

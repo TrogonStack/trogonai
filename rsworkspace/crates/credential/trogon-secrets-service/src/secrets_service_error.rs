@@ -6,7 +6,11 @@ use tokio::task::JoinError;
 use trogon_nats::{ConnectError, NatsToken};
 use trogon_secret_store::OpenBaoLoginError;
 
+use super::authorization_code_custody::NativeCodeExchangeError;
+use super::broker_nats::BrokerNatsError;
+use super::capsule::CapsuleServerError;
 use super::constants::INVALIDATION_STREAM;
+use super::custody_startup::NativeCustodyError;
 use super::{ConfigSetting, InvalidationPublisherError, InvalidationStreamMismatchError, ReleaseServerError};
 
 /// Why the secrets service refused to start, or stopped serving before it was
@@ -43,6 +47,14 @@ pub enum SecretsServiceError {
     OpenBaoLogin(#[source] OpenBaoLoginError),
     #[error("the release endpoint stopped serving")]
     Serve(#[source] ReleaseServerError<SubscribeError>),
+    #[error("the credential broker stopped serving")]
+    Broker(#[source] BrokerNatsError),
+    #[error("the PKCE capsule service could not start or stopped serving")]
+    Capsule(#[source] CapsuleServerError),
+    #[error("the protected custody service could not start or stopped serving")]
+    NativeCustody(#[source] NativeCustodyError),
+    #[error("the authorization-code exchange could not start or stopped serving")]
+    NativeCodeExchange(#[from] NativeCodeExchangeError),
     /// A service that can no longer announce revocations stops releasing
     /// values whose revocation would go unannounced (ADR#0074).
     #[error("the invalidation publisher stopped publishing")]

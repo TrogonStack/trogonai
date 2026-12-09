@@ -4,7 +4,7 @@ use axum::{
 };
 use board_domain::{
     board::{Board, Grantee, Principal, project_workload_id},
-    thread::ActorProfile,
+    thread::{ActorProfile, ConnectorActor},
 };
 use board_runtime::{
     Store,
@@ -21,6 +21,8 @@ use std::{
 };
 
 use super::{ReadError, Reads, VercelProjectBinding, authenticate_scoped, author_parts, scope::Scope};
+
+mod imported_handle;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,8 +62,13 @@ pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> R
     } else {
         let actor = caller.actor();
         let workload = matches!(caller.access.principal, Principal::Workload(_));
-        let view = actor_view(&actor, Some(workload), details.as_ref()).ok_or(ReadError::UNAVAILABLE)?;
-        let actor = actor_ref(&actor, details.as_ref()).into_owned();
+        let (actor, view) = match configured_user_actor(&reads, &actor, Some(workload), details.as_ref()) {
+            Some(projected) => projected,
+            None => (
+                actor_ref(&actor, details.as_ref()).into_owned(),
+                actor_view(&actor, Some(workload), details.as_ref()).ok_or(ReadError::UNAVAILABLE)?,
+            ),
+        };
         let (principal, _) = author_parts(&actor);
         let principal = principal.into_owned();
         (actor, principal, view)
@@ -100,6 +107,11 @@ pub(super) fn caller_project<'a>(reads: &'a Reads, caller: &Caller) -> Option<&'
 }
 
 pub(super) fn caller_wire_principal(reads: &Reads, caller: &Caller) -> String {
+    if matches!(caller.access.principal, Principal::Person(_))
+        && let Some((actor, _)) = configured_user_actor(reads, &caller.actor(), Some(false), None)
+    {
+        return author_parts(&actor).0.into_owned();
+    }
     if let Some(project) = caller_project(reads, caller)
         && let Some(id) = project_workload_id(&project.project_id, &project.environment)
     {
@@ -109,6 +121,49 @@ pub(super) fn caller_wire_principal(reads: &Reads, caller: &Caller) -> String {
         return format!("github:repo:{id}");
     }
     author_parts(&caller.actor()).0.into_owned()
+}
+
+pub(super) fn bound_actor_ref<'a>(
+    reads: &Reads,
+    actor: &'a str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+) -> Cow<'a, str> {
+    configured_actor(reads, actor, workload, details)
+        .map_or_else(|| actor_ref(actor, details), |(actor, _)| Cow::Owned(actor))
+}
+
+pub(super) fn configured_actor(
+    reads: &Reads,
+    native_actor: &str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+) -> Option<(String, Value)> {
+    match workload {
+        Some(false) => configured_user_actor(reads, native_actor, workload, details),
+        Some(true) => configured_project_actor(reads, native_actor, details),
+        None => None,
+    }
+}
+
+pub(super) fn configured_user_actor(
+    reads: &Reads,
+    native_actor: &str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+) -> Option<(String, Value)> {
+    if workload != Some(false) || details.is_some_and(|profile| profile.workflow_repository_id.is_some()) {
+        return None;
+    }
+    let (native, profile) = author_parts(native_actor);
+    let binding = reads.user_by_principal(&native)?;
+    let mut actor = format!("vercel:user:{}", binding.user_id);
+    if let Some(profile) = profile {
+        actor.push('+');
+        actor.push_str(profile);
+    }
+    let view = actor_view(&actor, Some(false), details)?;
+    Some((actor, view))
 }
 
 pub(super) fn configured_project_actor(
@@ -264,7 +319,7 @@ async fn actor_directory_for(
     let mut directory = ActorDirectory::default();
     for found in observations {
         let details = found.profile.as_ref();
-        let is_own = found.id == own;
+        let is_own = found.id == own && found.is_workload.is_none_or(|workload| workload == own_workload);
         if is_own
             && own_workflow
             && details
@@ -278,20 +333,39 @@ async fn actor_directory_for(
         } else {
             found.is_workload.or_else(|| legacy_workload(&state, &found.id))
         };
-        if let Some(mut view) = actor_view(&found.id, workload, details) {
+        let projected = (found.connector.is_none() || workload == Some(true))
+            .then(|| configured_actor(reads, &found.id, workload, details))
+            .flatten();
+        let (id, view) = match projected {
+            Some((id, view)) => (id, Some(view)),
+            None => (
+                actor_ref(&found.id, details).into_owned(),
+                actor_view(&found.id, workload, details),
+            ),
+        };
+        if let Some(mut view) = view {
+            if let Some(connector) = &found.connector {
+                connector_actor_view(&mut view, connector, &found.id);
+            }
             if is_own {
                 observed_own = true;
                 view["verified"] = json!(true);
             }
-            let id = actor_ref(&found.id, details).into_owned();
             directory.insert(id, found.id, Some(found.position), view);
         }
     }
     if !observed_own && (native_ids.is_empty() || native_ids.contains(&own.as_str())) {
         let details = caller.actor_profile();
-        if let Some(mut view) = actor_view(&own, Some(own_workload), details.as_ref()) {
+        let projected = configured_actor(reads, &own, Some(own_workload), details.as_ref());
+        let (id, view) = match projected {
+            Some((id, view)) => (id, Some(view)),
+            None => (
+                actor_ref(&own, details.as_ref()).into_owned(),
+                actor_view(&own, Some(own_workload), details.as_ref()),
+            ),
+        };
+        if let Some(mut view) = view {
             view["verified"] = json!(true);
-            let id = actor_ref(&own, details.as_ref()).into_owned();
             directory.insert(id, own, None, view);
         }
     }
@@ -324,8 +398,27 @@ pub(super) async fn refresh_message_authors<'a>(
         let native_ids = if ids.iter().any(|id| id.starts_with("github:repo:")) {
             Vec::new()
         } else {
-            ids.into_iter().collect()
+            ids.into_iter()
+                .map(|id| {
+                    let (principal, profile) = author_parts(id);
+                    let native = principal
+                        .strip_prefix("vercel:user:")
+                        .and_then(|user| reads.users.iter().find(|binding| binding.user_id == user))
+                        .and_then(|binding| binding.principal_id.clone().try_into().ok())
+                        .map(Principal::Person)
+                        .or_else(|| {
+                            reads.projects.iter().find_map(|binding| {
+                                (project_workload_id(&binding.project_id, &binding.environment).as_deref()
+                                    == Some(principal.as_ref()))
+                                .then(|| binding.workload_id.clone().try_into().ok().map(Principal::Workload))
+                                .flatten()
+                            })
+                        });
+                    native.map_or_else(|| id.to_owned(), |native| actor_id(&native, profile))
+                })
+                .collect()
         };
+        let native_ids: Vec<_> = native_ids.iter().map(String::as_str).collect();
         actor_directory_for(reads, caller, scope, &native_ids).await?
     };
     for message in messages {
@@ -457,4 +550,16 @@ pub(super) fn actor_view(actor: &str, workload: Option<bool>, details: Option<&A
         view["verified"] = json!(true);
     }
     Some(view)
+}
+
+pub(super) fn connector_actor_view(view: &mut Value, actor: &ConnectorActor, id: &str) {
+    let (principal, profile) = author_parts(id);
+    let external = profile.unwrap_or(id);
+    let fallback = external.split_once(':').map_or(external, |(_, id)| id);
+    let via = view["via"]["name"].as_str().unwrap_or(&principal);
+    let handle = imported_handle::imported_handle(via, actor.handle(), fallback);
+    view["kind"] = Value::String("external".into());
+    view["handle"] = Value::String(handle);
+    view["name"] = Value::String(actor.profile().name.clone());
+    view["avatar"] = actor.profile().avatar.clone().map_or(Value::Null, Value::String);
 }

@@ -1,0 +1,28 @@
+edition = "2024";
+
+package trogonai.board.tenants.state.v1;
+
+import "trogonai/board/tenants/v1/events.proto";
+
+// TenantDefinitionsStateSnapshot is the complete rebuildable tenant definitions state.
+message TenantDefinitionsStateSnapshot {
+  repeated DefinitionEntry entries = 1;
+  repeated RevisionEntry revisions = 2;
+  repeated RemovedOptionsEntry removed_options = 3;
+  bool starter_initialized = 4 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message DefinitionEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.board.tenants.v1.Definition definition = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message RevisionEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 revision = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
+message RemovedOptionsEntry {
+  string id = 1 [features.field_presence = LEGACY_REQUIRED];
+  repeated string option_ids = 2;
+}

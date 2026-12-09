@@ -1,10 +1,11 @@
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[test]
 fn lifetime_supervisor_child() -> Result<(), Box<dyn std::error::Error>> {
-    let Some(directory) = std::env::var_os("TROGON_SUPERVISOR_CHILD") else {
+    let Some(directory) = SystemEnv.var_os("TROGON_SUPERVISOR_CHILD") else {
         return Ok(());
     };
     let (_lock, _commands) = super::supervise(std::path::Path::new(&directory))?;

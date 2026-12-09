@@ -2,7 +2,7 @@ use oci_client::secrets::RegistryAuth;
 use tracing::instrument;
 use trogon_sandbox_contract::OciArtifactRef;
 
-use crate::constants::ERROR_BODY_SNIPPET_CHARS;
+use crate::constants::{ERROR_BODY_SNIPPET_CHARS, MANIFEST_DELETE_TIMEOUT};
 use crate::loopback::resolve_localhost_names;
 use crate::references::digest_reference;
 use crate::registry_route::RegistryRoute;
@@ -28,7 +28,10 @@ impl OciClient {
         } else {
             self.http.clone()
         };
-        let request = apply_registry_auth(http.delete(&url), &self.registry_auth(registry)?);
+        let request = apply_registry_auth(
+            http.delete(&url).timeout(MANIFEST_DELETE_TIMEOUT),
+            &self.registry_auth(registry)?,
+        );
 
         let response = request.send().await.map_err(request_error)?;
 
@@ -38,21 +41,26 @@ impl OciClient {
         }
         let body = response.text().await.unwrap_or_default();
         let snippet: String = body.chars().take(ERROR_BODY_SNIPPET_CHARS).collect();
-        Err(OciError::RegistryRejected(format!(
-            "delete manifest {} returned HTTP {}: {snippet}",
-            target.digest,
-            status.as_u16()
-        )))
+        let code = status.as_u16();
+        let message = format!("delete manifest {} returned HTTP {code}: {snippet}", target.digest);
+        // A gateway that gave up on the registry does not know whether the delete was applied.
+        if matches!(code, 502 | 504) {
+            return Err(OciError::Unanswered(message));
+        }
+        Err(OciError::from_status(code, message))
     }
 }
 
+/// Only a request that was never sent is known not to have deleted anything: one that could not be built or could not
+/// connect. Any other failure, a timeout, a reset, or an unreadable answer, leaves the outcome unknown.
 fn request_error(error: reqwest::Error) -> OciError {
-    if error.is_timeout() || error.is_connect() {
-        OciError::Network(oci_client::errors::OciDistributionError::IoError(
-            std::io::Error::other(error.without_url().to_string()),
-        ))
+    let error = error.without_url();
+    if error.is_builder() {
+        OciError::RegistryRejected(format!("delete request could not be built: {error}"))
+    } else if error.is_connect() && !error.is_timeout() {
+        OciError::Unreachable(format!("delete request failed: {error}"))
     } else {
-        OciError::RegistryRejected(format!("delete request failed: {}", error.without_url()))
+        OciError::Unanswered(format!("delete request got no answer: {error}"))
     }
 }
 

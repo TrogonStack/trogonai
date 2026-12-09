@@ -1,5 +1,7 @@
 //! Compatibility projections preserve the flat shell history contract.
 
+#![allow(clippy::unwrap_used)]
+
 use std::sync::Arc;
 
 use trogonai_harness_tooling::Registry;

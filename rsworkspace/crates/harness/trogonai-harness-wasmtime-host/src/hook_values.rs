@@ -144,6 +144,7 @@ fn hook_event(event: &WitHookEvent) -> HookEvent {
         WitHookEvent::TurnStart => HookEvent::TurnStart,
         WitHookEvent::SessionStart => HookEvent::SessionStart,
         WitHookEvent::SessionEnd => HookEvent::SessionEnd,
+        WitHookEvent::PrepareRequest => HookEvent::PrepareRequest,
     }
 }
 
@@ -156,6 +157,7 @@ fn event_key(event: HookEvent) -> u8 {
         HookEvent::TurnStart => 4,
         HookEvent::SessionStart => 5,
         HookEvent::SessionEnd => 6,
+        HookEvent::PrepareRequest => 7,
     }
 }
 

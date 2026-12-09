@@ -170,13 +170,17 @@ async fn docker_initialization_failure_preserves_the_owned_handle_and_suppresses
 
 #[tokio::test]
 async fn ownership_checks_fail_closed_before_any_log_or_image_read() {
-    for field in ["name", "label", "image"] {
+    for field in ["name", "label", "image", "registry"] {
         let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
         let mut response = inspected(&diagnostics);
         match field {
             "name" => response["Name"] = json!("/sensitive-fixture-marker"),
             "label" => response["Config"]["Labels"][constants::LABEL] = json!("sensitive-fixture-marker"),
             "image" => response["Config"]["Image"] = json!("sensitive-fixture-marker"),
+            "registry" => {
+                response["Config"]["Image"] =
+                    json!(format!("sensitive-fixture-marker.io/library/{}", diagnostics.image));
+            }
             _ => unreachable!(),
         }
         let mut peer = DockerPeer::start(vec![inspect(&diagnostics, Reply::Json(response))]).await;
@@ -190,6 +194,24 @@ async fn ownership_checks_fail_closed_before_any_log_or_image_read() {
         assert!(!report.contains("owned-container="));
         assert!(!report.contains("sensitive-fixture-marker"));
     }
+}
+
+#[tokio::test]
+async fn podman_fully_qualified_image_name_is_owned() {
+    let diagnostics = FixtureDiagnostics::for_request(&plain()).unwrap();
+    let mut response = inspected(&diagnostics);
+    response["Config"]["Image"] = json!(format!("docker.io/library/{}", diagnostics.image));
+    let mut peer = DockerPeer::start(vec![
+        inspect(&diagnostics, Reply::Json(response)),
+        logs(Reply::Logs(Vec::new())),
+        image(Reply::Unavailable),
+    ])
+    .await;
+    diagnostics.snapshot(ready(Ok(peer.docker.clone()))).await;
+    peer.finish().await;
+    let report = diagnostics.report();
+    assert!(report.contains(&format!("owned-container={}", "a".repeat(64))));
+    assert_eq!(observations(&report)[0]["size_rw"], 321);
 }
 
 #[tokio::test]

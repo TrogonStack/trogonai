@@ -1,8 +1,8 @@
 # Credential platform research corpus
 
-This corpus is the frozen research input behind the credential platform:
-credential vaults, platform API keys, the secret store boundary, and provider
-credential custody. The notes were frozen when
+This corpus records research behind credential vaults, platform API keys,
+the secret store boundary, and provider credential custody. The original
+credential platform notes were frozen when
 [ADR#0074: Credential Platform Extraction Boundary](../../adr/0074-credential-platform-extraction-boundary.md)
 and the API key records
 [ADR#0075](../../adr/0075-api-key-format-and-verifier-construction.md) through
@@ -26,6 +26,12 @@ accepted. Where a conclusion here differs from an accepted record in the
 - [Vercel Connect: Credential Sprawl Research and TrogonAI Adoption Notes](./vercel-connect.md),
   a study of Vercel's credential access broker and what the platform should
   adopt, adapt, and avoid.
+- [AWS IAM Credential Broker product and API research](./aws-iam-credential-broker.md),
+  the published management and runtime APIs, IAM permissions, consent,
+  credential custody and preview qualification.
+- [AWS IAM Credential Broker adoption for TrogonAI Connectors](./aws-iam-credential-broker-gaps.md),
+  the gaps in current Connector contracts, adoption candidates and release
+  evidence for outbound actions, machine credentials and user delegation.
 
 ## Related
 

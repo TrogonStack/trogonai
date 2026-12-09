@@ -83,6 +83,8 @@ struct Plan {
     yields: usize,
     cancels: bool,
     side_effect: bool,
+    /// Answers as a call the turn was cancelled out from under.
+    answers_cancelled: bool,
 }
 
 struct Fixture {
@@ -120,6 +122,9 @@ impl ParallelToolRunner for Fixture {
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
         if let Some(error) = plan.error.clone() {
             return Err(error);
+        }
+        if plan.answers_cancelled {
+            return Ok(ToolExecutionResult::cancelled());
         }
         let mut execution = ToolExecutionResult::success(plan.output);
         execution.finish_turn = plan.side_effect;
@@ -481,9 +486,51 @@ fn a_stop_names_the_call_it_caught_and_leaves_its_peers_alone() {
 
     assert_eq!(run.first_cancelled_index(), Some(1));
     assert_eq!(output(&run.attempts()[0]), "first output");
-    assert!(run.attempts()[1].is_cancelled());
+    // The call was running when the stop caught it, so it may have taken effect.
+    assert!(matches!(
+        run.attempts()[1],
+        ParallelToolAttempt::Cancelled { dispatched: true }
+    ));
     assert_eq!(output(&run.attempts()[2]), "third output");
     assert_eq!(fixture.in_flight.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_stop_is_recorded_by_whether_the_call_had_started() {
+    let fixture = Fixture::new(vec![
+        // Both start before the stop: the first asks for it, the second answers after it.
+        Plan {
+            answers_cancelled: true,
+            cancels: true,
+            yields: 1,
+            ..Plan::default()
+        },
+        Plan {
+            error: Some(ToolRunError::CancelledBeforeExecution),
+            yields: 3,
+            ..Plan::default()
+        },
+    ]);
+    let calls = [call("first", "read_file"), call("second", "grep_files")];
+
+    let run = block_on(run_parallel_read_only_calls(
+        &calls,
+        &fixture,
+        Some(&fixture.cancel),
+        None,
+    ));
+
+    assert_eq!(fixture.max_in_flight(), 2, "both calls started before the stop");
+    // A call that answered as cancelled had started, so it may have taken effect.
+    assert!(matches!(
+        run.attempts()[0],
+        ParallelToolAttempt::Cancelled { dispatched: true }
+    ));
+    // A runner that says the call never started is believed.
+    assert!(matches!(
+        run.attempts()[1],
+        ParallelToolAttempt::Cancelled { dispatched: false }
+    ));
 }
 
 #[test]
@@ -509,7 +556,11 @@ fn a_group_asked_to_stop_before_it_began_runs_nothing() {
     ));
 
     assert_eq!(run.first_cancelled_index(), Some(0));
-    assert!(run.attempts().iter().all(ParallelToolAttempt::is_cancelled));
+    assert!(
+        run.attempts()
+            .iter()
+            .all(|attempt| matches!(attempt, ParallelToolAttempt::Cancelled { dispatched: false }))
+    );
     assert_eq!(fixture.max_in_flight(), 0);
 }
 
@@ -625,8 +676,15 @@ fn a_group_run_one_at_a_time_stops_every_call_after_the_stop() {
     ));
 
     assert_eq!(output(&run.attempts()[0]), "first output");
-    assert!(run.attempts()[1].is_cancelled());
-    assert!(run.attempts()[2].is_cancelled());
+    // Neither later call started, so neither can have taken effect.
+    assert!(matches!(
+        run.attempts()[1],
+        ParallelToolAttempt::Cancelled { dispatched: false }
+    ));
+    assert!(matches!(
+        run.attempts()[2],
+        ParallelToolAttempt::Cancelled { dispatched: false }
+    ));
     assert_eq!(run.first_cancelled_index(), Some(1));
     assert_eq!(fixture.max_in_flight(), 1);
 }

@@ -28,10 +28,13 @@ use ulid::Ulid;
 
 use super::{
     ReadError, Reads, authenticate_scoped,
-    identity::{actor_ref, actor_view, author_ref, repository_actor_ref},
+    identity::{actor_view, author_ref, bound_actor_ref, configured_actor, repository_actor_ref},
+    lists::bound_author_matches,
     mentions,
     scope::channel_of,
-    writes::{INVALID, parse_body, parse_content, present, resolve, validates_channel, validates_labels, write_error},
+    writes::{
+        INVALID, labels, parse_body, parse_content, present, resolve, validates_channel, validates_labels, write_error,
+    },
 };
 
 use crate::vercel_reads::constants::{
@@ -47,7 +50,7 @@ struct Create {
     re: Option<String>,
     #[serde(default)]
     text: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "labels")]
     labels: Labels,
     #[serde(default)]
     no_sync: bool,
@@ -104,7 +107,9 @@ pub(super) async fn create(
             if let Some(scope) = &scope {
                 scope.for_read(&caller, &channel_of(&history.state)?)?;
             }
-            if history.state.messages[&id].is_deleted() || history.state.root().is_none_or(|root| root.is_deleted()) {
+            if history.state.message(&id).is_none_or(|message| message.is_deleted())
+                || history.state.root().is_none_or(|root| root.is_deleted())
+            {
                 return Err(ReadError::MISSING);
             }
             (ScheduleTarget::Reply { thread }, Some(history))
@@ -194,14 +199,18 @@ pub(super) async fn list(
             };
             let details = schedule_profile(&schedule);
             let workload = matches!(schedule.owner.principal, Principal::Workload(_));
-            let matches_handle = actor_view(&actor, Some(workload), details.as_ref())
+            let shown = configured_actor(&reads, &actor, Some(workload), details.as_ref())
+                .map(|(_, view)| view)
+                .or_else(|| actor_view(&actor, Some(workload), details.as_ref()));
+            let matches_handle = shown
                 .and_then(|view| {
                     view["handle"]
                         .as_str()
                         .map(|handle| handle.eq_ignore_ascii_case(wanted))
                 })
                 .unwrap_or(false);
-            if actor != wanted && actor_ref(&actor, details.as_ref()) != wanted && !matches_handle {
+            if !bound_author_matches(&reads, wanted, &own, &actor, Some(workload), details.as_ref()) && !matches_handle
+            {
                 continue;
             }
         }
@@ -289,6 +298,15 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
                     .and_then(|details| details.workflow_repository_id.as_deref())
             });
             let canceller = repository_actor_ref(&cancellation.actor, repository_id);
+            let workload = cancellation
+                .principal
+                .as_ref()
+                .map(|principal| matches!(principal, Principal::Workload(_)));
+            let canceller = if repository_id.is_none() {
+                bound_actor_ref(reads, &canceller, workload, None)
+            } else {
+                canceller
+            };
             Some(json!({
                 "by": author_ref(&canceller, None),
                 "reason": match cancellation.reason {
@@ -302,6 +320,12 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
         })),
         None => None,
     };
+    let workload = Some(matches!(schedule.owner.principal, Principal::Workload(_)));
+    let projected = configured_actor(reads, &actor, workload, details);
+    let by = bound_actor_ref(reads, &actor, workload, details);
+    let author = projected
+        .map(|(_, view)| view)
+        .or_else(|| actor_view(&actor, workload, details));
     Ok(json!({
         "id": wire_id(&schedule.id),
         "channel": schedule.channel,
@@ -310,9 +334,15 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
             ScheduleTarget::Reply { thread } => Some(thread),
         },
         "text": schedule.spec.content.markdown,
-        "labels": schedule.spec.labels,
+        "labels": super::labels_json(Some(&schedule.spec.labels)),
         "noSync": schedule.vercel.as_ref().is_none_or(|metadata| metadata.no_sync),
-        "attachments": schedule.spec.content.attachments,
+        "attachments": schedule
+            .spec
+            .content
+            .attachments
+            .iter()
+            .map(super::attachment_view)
+            .collect::<Vec<_>>(),
         "first": iso(schedule.spec.first_at_ms)?,
         "every": schedule.spec.every_ms,
         "until": schedule.spec.until_ms.map(iso).transpose()?,
@@ -322,8 +352,8 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
         "last": schedule.last_message,
         "state": state,
         "canceled": canceled,
-        "by": author_ref(&actor, details),
-        "author": actor_view(&actor, Some(matches!(schedule.owner.principal, Principal::Workload(_))), details),
+        "by": author_ref(&by, details),
+        "author": author,
         "createdAt": created.to_rfc3339_opts(SecondsFormat::Millis, true),
     }))
 }

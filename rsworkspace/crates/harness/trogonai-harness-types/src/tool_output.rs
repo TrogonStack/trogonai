@@ -17,7 +17,7 @@ impl DurableToolText {
     pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 
     /// Above this, a result is written out of line rather than kept in the transcript.
-    pub const OUT_OF_LINE_ABOVE_BYTES: usize = 16 * 1024;
+    pub const OUT_OF_LINE_ABOVE_BYTES: usize = 6 * 1024;
 
     /// Retains complete text within the durable readback bound.
     pub fn new(text: String) -> Result<Self, ToolTextTooLargeError> {

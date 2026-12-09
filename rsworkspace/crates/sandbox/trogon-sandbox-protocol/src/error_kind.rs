@@ -53,6 +53,7 @@ impl ErrorKind for LeaseError {
             Self::OperationCanceled { .. } => "operation_canceled",
             Self::SuspendUnsupported { .. } => "suspend_unsupported",
             Self::LeaseWaking { .. } => "lease_waking",
+            Self::LeaseLaunching { .. } => "lease_launching",
             Self::SuspendArtifactLost { .. } => "suspend_artifact_lost",
             Self::EntityUnavailable { .. } => "entity_unavailable",
             Self::EntityNotEnabled => "entity_not_enabled",

@@ -273,14 +273,26 @@ impl WakeOutcome {
 /// Runs the wake hooks of an idle session and holds what they find for the
 /// session's next turn.
 pub async fn wake(run: &HookRun<'_>) -> WakeOutcome {
-    for text in run.run(None, HookPoint::Wake).await {
-        run.hooks.hold(text);
-    }
+    hold_wake_context(run).await;
     if run.hooks.has_held() {
         WakeOutcome::Pending
     } else {
         WakeOutcome::Empty
     }
+}
+
+/// Runs the wake hooks of an idle session and holds what they find for the
+/// session's next turn; `true` when they found context no earlier call had.
+///
+/// The host's own idle wake uses this to tell the client once per arrival,
+/// where `_libtrogonai/wake` answers whether anything is held at all.
+pub async fn hold_wake_context(run: &HookRun<'_>) -> bool {
+    let found = run.run(None, HookPoint::Wake).await;
+    let arrived = !found.is_empty();
+    for text in found {
+        run.hooks.hold(text);
+    }
+    arrived
 }
 
 #[cfg(test)]

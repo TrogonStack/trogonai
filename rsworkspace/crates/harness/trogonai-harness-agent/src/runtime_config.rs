@@ -9,6 +9,7 @@ use trogonai_harness_gateway::ChatUrl;
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::RootUserContext;
 use trogonai_harness_permissions::classification::{ReviewOrigin, RootRequestSource};
+use trogonai_harness_types::ContentHash;
 use trogonai_harness_types::chat::Message;
 use trogonai_harness_workspace::{AccessScope, WorkspaceRoot};
 
@@ -17,7 +18,10 @@ use crate::recovery::MAX_PROVIDER_ATTEMPTS;
 
 pub use crate::tool_progress::{ProgressEvidenceCapacity, StalledRoundLimit, ToolProgressPolicy};
 
-pub use crate::constants::{DEFAULT_STEP_LIMIT_NOTICE, STEP_LIMIT_WRAP_UP_GUIDANCE, STEP_LIMIT_WRAP_UP_MARK};
+pub use crate::constants::{
+    DEFAULT_STEP_LIMIT_NOTICE, REPORT_DUE_WRAP_UP_GUIDANCE, REPORT_DUE_WRAP_UP_MARK, STEP_LIMIT_WRAP_UP_GUIDANCE,
+    STEP_LIMIT_WRAP_UP_MARK,
+};
 
 /// Everything the runtime says to the model before the conversation starts.
 ///
@@ -34,13 +38,16 @@ pub struct SystemPreamble {
     pub custom_tool_guidance: String,
     /// The skills the agent may reach for, described once.
     pub skills_section: String,
-    /// What this particular model needs said that the others do not.
-    pub model_overlay: Option<String>,
     /// Full named-skill instructions bound to the originating user turn.
     pub explicit_skills_section: String,
     /// Guidance attached once to each user turn as a context note, which a
     /// provider receives beside the request instead of in the system prompt.
     pub turn_guidance: String,
+    /// The [`trogonai_harness_config::PromptPolicy::digest`] of the definition
+    /// the system prompt and turn guidance came from, which telemetry reports
+    /// as the agent's version. Absent when the system prompt was replaced
+    /// outright, since the turn then runs under no definition the host served.
+    pub definition: Option<ContentHash>,
 }
 
 impl SystemPreamble {
@@ -58,9 +65,6 @@ impl SystemPreamble {
             if !section.is_empty() {
                 messages.push(Message::system(section.clone()));
             }
-        }
-        if let Some(overlay) = &self.model_overlay {
-            messages.push(Message::system(overlay.clone()));
         }
         messages
     }
@@ -251,6 +255,16 @@ pub struct RuntimeConfig {
     /// Whether a final answer that ends tool work goes back to the model for a
     /// check against the request, for a run nobody is watching.
     pub finish_review: bool,
+    /// The notes the agent keeps for later sessions, when it keeps any: each
+    /// turn is shown them and asked to update them before a turn that changed
+    /// files ends.
+    pub project_notes: Option<crate::project_notes::ProjectNotes>,
+    /// The note opening each turn about the project's earlier sessions, with
+    /// what the user asked in each, when the agent can search them.
+    pub session_history_note: Option<String>,
+    /// The project's earlier sessions, when the notes are checked against them
+    /// before a new session's first turn. Only read with `project_notes`.
+    pub notes_review: Option<std::sync::Arc<[trogonai_harness_session::project_transcripts::ProjectTranscript]>>,
     /// The project, when the run has one.
     pub workspace_root: Option<WorkspaceRoot>,
     /// The directories this run may reach, when the run is scoped.
@@ -263,6 +277,8 @@ pub struct RuntimeConfig {
     pub subagent: Option<NonZeroU64>,
     /// The byte ceilings in force for gathered context.
     pub context_limits: ContextLimits,
+    /// When the run stops, for a run with a time limit the model is told about.
+    pub run_clock: Option<crate::run_clock::RunClock>,
     /// The task contract this run is held to, read on every step so a contract
     /// activated or tightened mid-turn governs the rest of it.
     pub contract: crate::contract_gate::ContractSlot,
@@ -283,12 +299,16 @@ impl RuntimeConfig {
             recovery_pause: None,
             review_enabled: false,
             finish_review: false,
+            project_notes: None,
+            session_history_note: None,
+            notes_review: None,
             workspace_root: None,
             access_scope: None,
             authority: RootAuthority::root(),
             tool_result_dir: None,
             subagent: None,
             context_limits: ContextLimits::default(),
+            run_clock: None,
             contract: crate::contract_gate::ContractSlot::default(),
         }
     }

@@ -2,6 +2,7 @@
 //! replaced entirely by a declaration of the same id.
 
 #![cfg(unix)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

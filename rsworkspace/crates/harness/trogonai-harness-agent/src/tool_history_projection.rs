@@ -124,15 +124,15 @@ fn is_terminal_executor_tool(name: &ToolName) -> bool {
 }
 
 fn shell_registered(registry: &Registry) -> bool {
-    ToolName::new("shell")
-        .ok()
-        .is_some_and(|name| registry.get(&name).is_some())
+    registry
+        .get(&const { ToolName::from_static(crate::constants::SHELL_TOOL) })
+        .is_some()
 }
 
 fn subagent_registered(registry: &Registry) -> bool {
-    ToolName::new("subagent")
-        .ok()
-        .is_some_and(|name| registry.get(&name).is_some())
+    registry
+        .get(&const { ToolName::from_static(crate::constants::SUBAGENT_TOOL_NAME) })
+        .is_some()
 }
 
 /// Reorders projected tool exchanges and refreshes replay after call rewriting.
@@ -308,7 +308,7 @@ pub fn project_terminal_request_messages(
             if legacy.mapped {
                 *target = Message::tool_result(
                     tool_call_id.clone(),
-                    ToolName::new("shell").expect("shell"),
+                    const { ToolName::from_static(crate::constants::SHELL_TOOL) },
                     content.clone(),
                     target.tool_status(),
                 );
@@ -340,7 +340,7 @@ pub fn project_terminal_request_messages(
                     continue;
                 };
                 calls.push(ToolCall {
-                    name: ToolName::new("shell").expect("shell"),
+                    name: const { ToolName::from_static(crate::constants::SHELL_TOOL) },
                     arguments_json,
                     ..call.clone()
                 });
@@ -475,7 +475,7 @@ pub fn project_subagent_request_messages(
             } else if let Some(compact) = project_subagent_result_content(content) {
                 *target = Message::tool_result(
                     tool_call_id.clone(),
-                    ToolName::new("subagent").expect("subagent"),
+                    const { ToolName::from_static(crate::constants::SUBAGENT_TOOL_NAME) },
                     compact,
                     target.tool_status(),
                 );
@@ -547,10 +547,8 @@ pub fn project_read_tool_result_request_messages(eligible: bool, source: &[Messa
             else {
                 continue;
             };
-            projected.get_or_insert_with(|| source.to_vec());
-            if let Message::Assistant { tool_calls, .. } =
-                &mut projected.as_mut().expect("initialized above")[message_index]
-            {
+            let messages = projected.get_or_insert_with(|| source.to_vec());
+            if let Message::Assistant { tool_calls, .. } = &mut messages[message_index] {
                 tool_calls[call_index].arguments_json = arguments_json;
             }
         }

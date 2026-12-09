@@ -191,7 +191,7 @@ pub fn attach_discovery_notice(
         Some(limit) => {
             let marker = prefix_by_bytes(DISCOVERY_MODEL_NOTICE, limit.max_bytes);
             let budget = primary_budget(limit, true);
-            let tool = ToolName::new("skill").expect("`skill` names a tool");
+            let tool = const { ToolName::from_static("skill") };
             let prepared = ModelOutput::prepare(&tool, &output.model_output, budget)
                 .as_str()
                 .to_owned();
@@ -421,7 +421,7 @@ pub fn append_explicit_load_row(out: &mut String, name: &str, failure: Option<&s
         Some(_) => format!("Could not load {name}"),
         None => format!("Loaded skill {name}"),
     };
-    let tool = ToolName::new("skill").expect("`skill` names a tool");
+    let tool = const { ToolName::from_static("skill") };
     let prepared = ModelOutput::prepare(
         &tool,
         &row,

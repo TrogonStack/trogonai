@@ -52,6 +52,10 @@ dependencies:
     repository: file://../trogon-sandbox-docker-worker
     version: 0.1.0
     condition: trogon-sandbox-docker-worker.enabled
+  - name: trogon-sandbox-docker-sandboxes-worker
+    repository: file://../trogon-sandbox-docker-sandboxes-worker
+    version: 0.1.0
+    condition: trogon-sandbox-docker-sandboxes-worker.enabled
   - name: trogon-sandbox-k8s-worker
     repository: file://../trogon-sandbox-k8s-worker
     version: 0.1.0
@@ -64,6 +68,10 @@ dependencies:
     repository: file://../trogon-sandbox-daytona-worker
     version: 0.1.0
     condition: trogon-sandbox-daytona-worker.enabled
+  - name: trogon-sandbox-instabox-worker
+    repository: file://../trogon-sandbox-instabox-worker
+    version: 0.1.0
+    condition: trogon-sandbox-instabox-worker.enabled
   - name: trogon-sandbox-aca-worker
     repository: file://../trogon-sandbox-aca-worker
     version: 0.1.0

@@ -1,6 +1,8 @@
 use super::*;
 use channel_acp_port::sender_endpoint;
+use std::collections::HashMap;
 use trogon_channel::Command;
+use trogon_channel::SafeToken;
 
 const BOT: u64 = 900;
 const USER: u64 = 42;
@@ -216,7 +218,7 @@ struct Channels {
 #[error("lookup refused")]
 struct LookupRefusedError;
 
-impl crate::thread_parent::ThreadParent for Channels {
+impl channel_discord::ThreadParent for Channels {
     type Error = LookupRefusedError;
 
     async fn thread_parent(&self, channel: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
@@ -254,7 +256,7 @@ async fn a_threads_parent_is_looked_up_once() {
         assert_eq!(event.endpoint, account.endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
         assert_eq!(reply_to, Id::new(THREAD_CHANNEL));
     }
-    assert_eq!(decoder.channels.lookups.get(), 1);
+    assert_eq!(decoder.placement.channels().lookups.get(), 1);
 }
 
 /// Nothing is looked up for a message that is not carried anyway, nor for a
@@ -270,7 +272,7 @@ async fn messages_that_need_no_lookup_cost_none() {
     assert!(matches!(bare, Ok(None)), "a bare mention says nothing");
     let direct = decoder.decode(&body(&message("hi", false, false, false))).await;
     assert!(matches!(direct, Ok(Some(_))));
-    assert_eq!(decoder.channels.lookups.get(), 0);
+    assert_eq!(decoder.placement.channels().lookups.get(), 0);
 }
 
 /// Whether a channel is a thread decides where its message belongs, so a
@@ -289,11 +291,19 @@ async fn a_failed_lookup_fails_the_message_and_pauses_lookups_for_a_while() {
 
     assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::Lookup(_))));
     assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::CoolingDown)));
-    assert_eq!(decoder.channels.lookups.get(), 1, "not asked again while cooling down");
+    assert_eq!(
+        decoder.placement.channels().lookups.get(),
+        1,
+        "not asked again while cooling down"
+    );
 
-    tokio::time::advance(crate::constants::THREAD_LOOKUP_COOLDOWN).await;
+    tokio::time::advance(channel_discord::constants::THREAD_LOOKUP_COOLDOWN).await;
     assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::Lookup(_))));
-    assert_eq!(decoder.channels.lookups.get(), 2, "asked again once it has passed");
+    assert_eq!(
+        decoder.placement.channels().lookups.get(),
+        2,
+        "asked again once it has passed"
+    );
 }
 
 /// The first lookup fails only once a second one has been answered, as when
@@ -304,7 +314,7 @@ struct RefusesTheFirst {
     answered: tokio::sync::Notify,
 }
 
-impl crate::thread_parent::ThreadParent for RefusesTheFirst {
+impl channel_discord::ThreadParent for RefusesTheFirst {
     type Error = LookupRefusedError;
 
     async fn thread_parent(&self, _: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
@@ -329,7 +339,7 @@ async fn a_lookup_that_fails_after_another_was_answered_uses_its_answer() {
     let in_thread = body(&in_thread);
 
     let (refused, answered) = tokio::join!(decoder.decode(&in_thread), decoder.decode(&in_thread));
-    assert_eq!(decoder.channels.lookups.get(), 2, "both asked");
+    assert_eq!(decoder.placement.channels().lookups.get(), 2, "both asked");
     for placed in [refused, answered] {
         let (event, _) = placed.expect("placed").expect("carried");
         assert_eq!(event.endpoint, account.endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
@@ -340,4 +350,50 @@ async fn a_lookup_that_fails_after_another_was_answered_uses_its_answer() {
         matches!(decoder.decode(&elsewhere).await, Ok(Some(_))),
         "not cooling down"
     );
+}
+
+/// `message`, carrying one PDF with attachment id 555.
+fn with_file(message: &Message) -> Message {
+    let mut body = serde_json::to_value(message).expect("serialize");
+    body["attachments"] = serde_json::json!([{
+        "id": "555",
+        "filename": "report.pdf",
+        "content_type": "application/pdf",
+        "size": 2048,
+        "url": "https://cdn.discordapp.com/attachments/8001/555/report.pdf?ex=1&is=2&hm=3",
+        "proxy_url": "https://media.discordapp.net/attachments/8001/555/report.pdf",
+    }]);
+    serde_json::from_value(body).expect("a MESSAGE_CREATE body deserializes")
+}
+
+/// A file sent to the bot with no words is carried, as on Telegram, and
+/// announced under its attachment id, the handle the downloader records it by.
+#[test]
+fn a_file_with_no_words_is_carried_and_announced_by_its_attachment_id() {
+    let inbound = inbound(
+        &with_file(&message(&format!("<@{BOT}>"), true, false, true)),
+        bot(),
+        &account(),
+        &CommandTriggers::default(),
+        None,
+    )
+    .expect("carried");
+
+    assert_eq!(inbound.event.text, None);
+    let [attachment] = inbound.event.attachments.as_slice() else {
+        panic!("{:?}", inbound.event.attachments);
+    };
+    assert_eq!(attachment.platform_ref.as_str(), "555");
+    assert_eq!(attachment.mime.as_str(), "application/pdf");
+    assert_eq!(attachment.size, Some(2048));
+}
+
+/// Neither words nor a file is nothing said, and a file in a guild channel
+/// not meant for the bot is not carried any more than its words would be.
+#[test]
+fn a_file_is_carried_only_where_words_would_be() {
+    let bare = message(&format!("<@{BOT}>"), true, false, true);
+    assert!(inbound(&bare, bot(), &account(), &CommandTriggers::default(), None).is_none());
+    let unaddressed = with_file(&message("", true, false, false));
+    assert!(inbound(&unaddressed, bot(), &account(), &CommandTriggers::default(), None).is_none());
 }

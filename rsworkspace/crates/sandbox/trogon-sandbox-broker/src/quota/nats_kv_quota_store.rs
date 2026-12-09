@@ -15,7 +15,7 @@ use super::quota_limits::QuotaLimits;
 use super::quota_record::{QuotaRecord, unix_seconds};
 use super::quota_store::QuotaStore;
 use super::quota_store_error::QuotaStoreError;
-use super::snapshot_usage::{SnapshotCaps, SnapshotUsage};
+use super::snapshot_usage::SnapshotUsage;
 use crate::constants::{LEGACY_SNAPSHOT_INVENTORY_BOUND, MAX_CAS_RETRIES, QUOTA_RETENTION};
 use crate::snapshot_accounting::SnapshotAccountingStore;
 
@@ -25,7 +25,6 @@ pub struct NatsKvQuotaStore {
     pub kv: kv::Store,
     snapshots: Arc<SnapshotAccountingStore>,
     snapshot_live: Arc<crate::snapshot_live::NatsKvLiveSnapshotStore>,
-    snapshot_caps: SnapshotCaps,
     cas_retries: u8,
     settlement_cas_retries: u8,
     legacy_inventory_bound: usize,
@@ -51,16 +50,10 @@ impl NatsKvQuotaStore {
             kv,
             snapshots,
             snapshot_live,
-            snapshot_caps: SnapshotCaps::default(),
             cas_retries: MAX_CAS_RETRIES,
             settlement_cas_retries: MAX_CAS_RETRIES,
             legacy_inventory_bound: LEGACY_SNAPSHOT_INVENTORY_BOUND,
         })
-    }
-
-    pub fn with_snapshot_caps(mut self, caps: SnapshotCaps) -> Self {
-        self.snapshot_caps = caps;
-        self
     }
 
     /// Compare-and-swap attempts one mutation makes before it gives up.
@@ -180,9 +173,6 @@ impl QuotaStore for NatsKvQuotaStore {
         Some(self.snapshot_live.clone())
     }
 
-    fn snapshot_caps(&self) -> SnapshotCaps {
-        self.snapshot_caps
-    }
     fn snapshot_store(&self) -> Option<Arc<SnapshotAccountingStore>> {
         Some(self.snapshots.clone())
     }

@@ -18,6 +18,7 @@ use crate::provider_stream_failure::{
 pub struct ContextOverflowRetry {
     state: ContextOverflowRecoveryState,
     history: Option<Vec<Message>>,
+    kept: Option<Message>,
 }
 
 /// What the turn is answering and how it stands when the provider refused.
@@ -33,16 +34,18 @@ pub struct OverflowFacts<'a> {
     pub cancelled: bool,
 }
 
-impl Default for ContextOverflowRetry {
-    fn default() -> Self {
+impl ContextOverflowRetry {
+    /// A retry that keeps `kept`, a note the turn relies on finding in the
+    /// history it opened on, when a shed drops the earlier turn that carried it.
+    #[must_use]
+    pub fn keeping(kept: Option<Message>) -> Self {
         Self {
             state: ContextOverflowRecoveryState::Ready,
             history: None,
+            kept,
         }
     }
-}
 
-impl ContextOverflowRetry {
     /// The history the next request carries.
     #[must_use]
     pub fn durable_history<'a>(&'a self, opened: &'a [Message]) -> &'a [Message] {
@@ -64,7 +67,7 @@ impl ContextOverflowRetry {
             return false;
         }
         self.state = ContextOverflowRecoveryState::Used;
-        self.history = shed;
+        self.history = shed.map(|shed| self.keep(shed));
         true
     }
 
@@ -82,8 +85,19 @@ impl ContextOverflowRetry {
             return false;
         };
         self.state = ContextOverflowRecoveryState::Used;
-        self.history = Some(shed);
+        self.history = Some(self.keep(shed));
         true
+    }
+
+    /// The shed history, with the kept note back when it lost it. The request no
+    /// longer matches a cached prefix once shed, so appending costs nothing more.
+    fn keep(&self, mut shed: Vec<Message>) -> Vec<Message> {
+        if let Some(kept) = &self.kept
+            && !shed.contains(kept)
+        {
+            shed.push(kept.clone());
+        }
+        shed
     }
 }
 

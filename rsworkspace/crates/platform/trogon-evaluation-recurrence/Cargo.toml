@@ -17,6 +17,6 @@ trogon-decider-runtime = { workspace = true }
 trogonai-proto = { workspace = true, features = ["evaluation"] }
 
 [dev-dependencies]
-chrono = { version = "0.4" }
+chrono = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 uuid = { workspace = true }

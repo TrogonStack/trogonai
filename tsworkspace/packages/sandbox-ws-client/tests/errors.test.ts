@@ -41,6 +41,7 @@ describe('error classification tables', () => {
         'command_concurrency_limit',
         'entity_unavailable',
         'image_not_ready',
+        'lease_launching',
         'lease_waking',
         'name_conflict',
         'no_provider_available',

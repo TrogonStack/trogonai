@@ -122,7 +122,7 @@ async fn read_events_text(store: &PrivateStore) -> Result<(String, u64), Convers
     if crate::conversation_storage::read_conversation_metadata(store)
         .await
         .map_err(|_| ConversationRecoveryError::BoundaryInvalid)?
-        .is_some_and(|metadata| metadata.schema_version >= crate::logical_read::METADATA_SCHEMA)
+        .is_some_and(|metadata| metadata.needs_logical_reader())
     {
         return Err(ConversationRecoveryError::BoundaryInvalid);
     }
@@ -305,6 +305,7 @@ pub async fn copy_conversation_recovery_prefix(
                 files: Vec::new(),
                 turn_summary: None,
                 cancellation_origin: trogonai_harness_types::CancellationOrigin::Turn,
+                definition: None,
             }),
         })
         .map_err(|_| ConversationRecoveryError::BoundaryInvalid)?;

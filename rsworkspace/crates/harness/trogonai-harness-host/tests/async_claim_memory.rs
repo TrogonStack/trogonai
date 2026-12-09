@@ -1,5 +1,6 @@
 //! Explicit memory support for awaited authority, separate from legacy defaults.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(feature = "memory")]
 
 use std::num::NonZeroU64;

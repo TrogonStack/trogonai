@@ -11,7 +11,7 @@ use trogonai_harness_types::time::UnixMillis;
 
 use crate::child_store::SessionChildCapability;
 use crate::durable_state::DurableSessionState;
-use crate::event_log::{Event, HistoryTurnCommitted, ReplacementReason};
+use crate::event_log::{Event, ReplacementReason};
 use crate::loaded_writable::{LoadedWritableError, LoadedWritableSession, SessionUpdate};
 use crate::log::{FailedTailDisposition, Options};
 use crate::replay::CommitPosition;
@@ -280,6 +280,14 @@ impl NativeWritableSession {
         }
     }
 
+    /// Brings the index and the latest pointer up to the session, when
+    /// bookkeeping commits left them behind.
+    pub async fn publish_listing_if_behind(&mut self, options: &Options, host: &SessionHost<'_>) {
+        if let Self::EventLog(session) = self {
+            session.publish_listing_if_behind(options, host).await;
+        }
+    }
+
     /// Writes what a reader may start from, when the log has grown enough.
     pub async fn write_checkpoint_if_due(
         &mut self,
@@ -296,8 +304,7 @@ impl NativeWritableSession {
     /// Commits a context compaction checkpoint to the log.
     ///
     /// Conversation-format sessions write the checkpoint frame and any retained
-    /// prefix turn. Event-log sessions accept only a bare summary turn; an
-    /// active prefix or context cut requires the conversation format.
+    /// prefix turn. Event-log sessions write the whole compacted state down.
     pub async fn commit_context_compaction(
         &mut self,
         summary: CompactedSummaryHistoryTurn,
@@ -317,20 +324,19 @@ impl NativeWritableSession {
                 .await
                 .map_err(map_loaded_commit_error),
             Self::EventLog(session) => {
-                if active_prefix.is_some() || retained_from.is_some() {
-                    return Err(CommitError::ProjectionsUnwritable);
-                }
+                // A turn appended to the log cannot say where the model's view
+                // now begins, so the compacted history is written down whole.
+                let mut state = session.state().clone();
+                state
+                    .history
+                    .compact(summary, active_prefix, retained_from)
+                    .map_err(|_| CommitError::InvalidCompactionCut)?;
+                state.updated_at = UnixMillis::new(timestamp_ms);
                 session
-                    .append_event(
-                        Event::HistoryTurnCommitted(HistoryTurnCommitted {
-                            conversation_language: session.state().conversation_language.clone(),
-                            total_input_tokens: session.state().total_input_tokens,
-                            total_output_tokens: session.state().total_output_tokens,
-                            work_id: None,
-                            turn: HistoryTurn::CompactedSummary(summary),
-                        }),
-                        UnixMillis::new(timestamp_ms),
-                        FailedTailDisposition::RollbackBeforeAdapterContinue,
+                    .commit_state_replacement(
+                        state,
+                        ReplacementReason::Compaction,
+                        FailedTailDisposition::RetryExpectedTail,
                         &Options::default(),
                         host,
                     )

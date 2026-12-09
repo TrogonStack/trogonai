@@ -201,8 +201,7 @@ pub struct SnapshotFixture {
 
 impl SnapshotFixture {
     pub async fn prepare(docker: &Docker, native: &mut Native, owner: &str) -> anyhow::Result<Self> {
-        let base_id = docker
-            .inspect_image(IMAGE)
+        let base_id = crate::image_support::ensure_image(docker, IMAGE)
             .await?
             .id
             .context("cached immutable Node image required")?;

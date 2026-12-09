@@ -28,6 +28,6 @@ trogon-sandbox-contract = { workspace = true }
 [dev-dependencies]
 futures = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-tokio-stream = { version = "=0.1.18", features = ["net"] }
-tonic-prost = "=0.14.5"
+tokio-stream = { workspace = true, features = ["net"] }
+tonic-prost = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }

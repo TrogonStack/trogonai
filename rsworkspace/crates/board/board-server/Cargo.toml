@@ -2,6 +2,7 @@
 name = "board-server"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 
 [lints]
@@ -14,7 +15,7 @@ board-runtime = { workspace = true }
 a2a-auth-callout = { workspace = true }
 async-nats = { workspace = true, features = ["service"] }
 grpc-nats-micro = { workspace = true }
-trogonai-proto = { workspace = true }
+trogonai-proto = { workspace = true, features = ["board"] }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 async-stream = { workspace = true }
@@ -22,6 +23,7 @@ base64 = { workspace = true }
 getrandom = { workspace = true }
 hex = { workspace = true }
 sha2 = { workspace = true }
+unicode-normalization = { workspace = true }
 buffa = { workspace = true }
 connectrpc = { workspace = true, features = ["server", "axum"] }
 http = { workspace = true }
@@ -45,14 +47,17 @@ tracing = { workspace = true }
 opentelemetry = { workspace = true, features = ["metrics"] }
 opentelemetry_sdk = { workspace = true, features = ["metrics"] }
 opentelemetry-otlp = { workspace = true, features = ["metrics", "http-proto", "reqwest-blocking-client"] }
+trogon-nats.workspace = true
 trogon-semconv.workspace = true
-trogon-std.workspace = true
+trogon-std = { workspace = true, features = ["signal"] }
 sfv = { workspace = true }
 
 [dev-dependencies]
 board-runtime = { workspace = true, features = ["test-support"] }
 reqwest = { workspace = true }
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
+prost = { workspace = true }
 jsonwebtoken = { workspace = true }
 rsa = { workspace = true }
 

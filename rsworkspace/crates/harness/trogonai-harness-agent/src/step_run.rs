@@ -482,9 +482,6 @@ pub struct GroupRunSeams<'a, 'turn, 'clock> {
     /// How much of a result a closed row keeps.
     pub output: OutputPreparation,
     /// The dynamic tools the turn has resolved so far.
-    ///
-    /// The record call stays for the day that stops being true, rather than leaving the two run
-    /// kinds structurally asymmetric.
     pub selected_dynamic_tools: &'a mut SelectedDynamicTools,
 }
 
@@ -555,6 +552,10 @@ pub async fn run_admitted_group(
         attempts,
     )
     .await?;
+    // In call order, so what the next step offers does not depend on which call finished first.
+    for result in attempts.iter().filter_map(ParallelToolAttempt::completed) {
+        seams.selected_dynamic_tools.record(&result.execution);
+    }
     let count = attempts.len();
     trogonai_harness_host::trace_event!(
         seams.recording.tracer,
@@ -1421,7 +1422,7 @@ pub async fn revalidate_under_live_authority<'mutation>(
         let refreshed = resolve_live_authority(provider, request).await?;
         let generation = refreshed.authority.generation;
         let asked_again = AuthorityRevalidation::of(&refreshed, validated);
-        authority = Some(Box::new(refreshed));
+        let refreshed = &**authority.insert(Box::new(refreshed));
 
         match asked_again {
             AuthorityRevalidation::Stands => break,
@@ -1460,7 +1461,6 @@ pub async fn revalidate_under_live_authority<'mutation>(
                 else {
                     break;
                 };
-                let refreshed = authority.as_deref().expect("a reading was just taken");
                 let Some(next) = ask.ask(refreshed, prepared, approval).await? else {
                     return Ok(Revalidated::Stopped);
                 };
@@ -1687,6 +1687,10 @@ impl<'a> KeptAnswer<'a> {
 
 /// Closes the row of the call a person stopped the turn during.
 ///
+/// `label` says how it ended: [`DeniedStatusLabel::Cancelled`] for a call that
+/// never ran, [`DeniedStatusLabel::Unknown`] for one stopped after it was
+/// dispatched, which may already have taken effect.
+///
 /// All three are the step's record here: the ending goes on to persist that record, so a row it
 /// never wrote down would go missing, and a row without its block is drawn outside the run it
 /// was part of.
@@ -1703,8 +1707,9 @@ pub fn settle_stopped_call(
     statuses: &mut ProvisionalToolStatuses,
     start: AuthoritativeStart,
     call: &ToolCall,
+    label: &DeniedStatusLabel,
 ) -> Result<(), LifecycleDeliveryFailedError> {
-    statuses.finish_denied_call(rows, call, start, None, &DeniedStatusLabel::Cancelled)?;
+    statuses.finish_denied_call(rows, call, start, None, label)?;
     Ok(())
 }
 
@@ -1741,7 +1746,13 @@ pub fn settle_stopped_step(
     queued: &[BatchCall<'_>],
 ) -> Result<(), LifecycleDeliveryFailedError> {
     trace_cancel_observed(seams.recording.tracer, seams.recording.trace_context, true);
-    settle_stopped_call(seams.recording.rows, seams.statuses, start, call)?;
+    settle_stopped_call(
+        seams.recording.rows,
+        seams.statuses,
+        start,
+        call,
+        &DeniedStatusLabel::Cancelled,
+    )?;
     finish_pending_parallel_cancelled(seams.statuses, seams.recording.rows, seams.output, queued)?;
     seams.suffix.drain_pending_feedback(seams.batch);
     Ok(())

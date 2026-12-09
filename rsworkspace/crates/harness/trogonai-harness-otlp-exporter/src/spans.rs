@@ -23,15 +23,6 @@ pub enum StatusCode {
     Error = 2,
 }
 
-/// A timestamped marker inside a span.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Event {
-    /// When, in Unix nanoseconds.
-    pub at: u64,
-    /// Its name.
-    pub name: &'static str,
-}
-
 /// One finished span.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -49,15 +40,13 @@ pub struct Span {
     pub end: u64,
     /// Its attributes.
     pub attributes: Vec<Attribute>,
-    /// Its events.
-    pub events: Vec<Event>,
     /// The spans it links to.
     pub links: Vec<SpanContext>,
     /// Whether it failed.
     pub status: StatusCode,
 }
 
-fn scope_attributes(scope: &Scope, attributes: &mut Vec<Attribute>) {
+pub(crate) fn scope_attributes(scope: &Scope, attributes: &mut Vec<Attribute>) {
     if let Some(session) = &scope.session {
         attributes.push(Attribute::str(names::GEN_AI_CONVERSATION_ID, session.clone()));
     }
@@ -72,6 +61,14 @@ fn scope_attributes(scope: &Scope, attributes: &mut Vec<Attribute>) {
     }
 }
 
+/// What a turn ran under: `gen_ai.agent.version` when it ran under a served
+/// definition, and `trogonai.model_profile.id` when its model profile is known.
+fn ran_under(agent_version: Option<&str>, model_profile: Option<&str>) -> impl Iterator<Item = Attribute> {
+    let version = agent_version.map(|version| Attribute::str(names::GEN_AI_AGENT_VERSION, version));
+    let profile = model_profile.map(|profile| Attribute::str(names::TROGONAI_MODEL_PROFILE_ID, profile));
+    version.into_iter().chain(profile)
+}
+
 /// The span of a turn that ended, carrying what its opening said.
 #[must_use]
 pub fn turn(finished: &TurnFinished, opened: Option<&TurnStarted>, agent: &str) -> Span {
@@ -80,6 +77,12 @@ pub fn turn(finished: &TurnFinished, opened: Option<&TurnStarted>, agent: &str) 
         Attribute::str(names::GEN_AI_AGENT_NAME, agent),
         Attribute::str(names::TROGONAI_TURN_OUTCOME, finished.outcome.as_str()),
     ];
+    // The finish carries the version and profile itself, so a turn whose
+    // opening was never seen still says what it ran under.
+    attributes.extend(ran_under(
+        finished.agent_version.as_deref(),
+        finished.model_profile.as_deref(),
+    ));
     scope_attributes(&finished.scope, &mut attributes);
     let failed = matches!(finished.outcome, crate::model::TurnOutcome::Failed);
     if failed {
@@ -93,7 +96,6 @@ pub fn turn(finished: &TurnFinished, opened: Option<&TurnStarted>, agent: &str) 
         start: finished.started_at,
         end: finished.started_at.saturating_add(finished.duration),
         attributes,
-        events: Vec::new(),
         links: opened.and_then(|opened| opened.previous_turn).into_iter().collect(),
         status: if failed { StatusCode::Error } else { StatusCode::Unset },
     }
@@ -107,6 +109,10 @@ pub fn abandoned_turn(opened: &TurnStarted, now: u64, agent: &str) -> Span {
         Attribute::str(names::GEN_AI_AGENT_NAME, agent),
         Attribute::bool(names::TROGONAI_TURN_ABANDONED, true),
     ];
+    attributes.extend(ran_under(
+        opened.agent_version.as_deref(),
+        opened.model_profile.as_deref(),
+    ));
     scope_attributes(&opened.scope, &mut attributes);
     Span {
         position: opened.span,
@@ -116,7 +122,6 @@ pub fn abandoned_turn(opened: &TurnStarted, now: u64, agent: &str) -> Span {
         start: opened.started_at,
         end: now.max(opened.started_at),
         attributes,
-        events: Vec::new(),
         links: opened.previous_turn.into_iter().collect(),
         status: StatusCode::Unset,
     }
@@ -172,14 +177,6 @@ pub fn model_call(call: &ModelCall) -> Span {
         start: call.started_at,
         end: call.started_at.saturating_add(call.duration),
         attributes,
-        events: call
-            .first_output_at
-            .map(|at| Event {
-                at,
-                name: names::EVENT_TROGONAI_FIRST_OUTPUT,
-            })
-            .into_iter()
-            .collect(),
         links: Vec::new(),
         status: if call.failure.is_some() {
             StatusCode::Error
@@ -198,6 +195,20 @@ pub fn tool_call(call: &ToolCall) -> Span {
         Attribute::str(names::GEN_AI_TOOL_CALL_ID, call.call_id.clone()),
         Attribute::str(names::GEN_AI_TOOL_TYPE, call.kind.as_str()),
     ];
+    let mut name = format!("{} {}", names::GEN_AI_OPERATION_NAME_EXECUTE_TOOL, call.tool);
+    if let Some(skill) = &call.skill {
+        // Named for the skill as the conventions' `load_skill` refinement
+        // asks, and for a resource read also for the resource, as
+        // `read_skill_resource` asks: never for the skill alone.
+        attributes.push(Attribute::str(names::GEN_AI_SKILL_NAME, skill.name.clone()));
+        name = match &skill.resource {
+            Some(resource) => {
+                attributes.push(Attribute::str(names::GEN_AI_SKILL_RESOURCE_NAME, resource.clone()));
+                format!("{name} {} {resource}", skill.name)
+            }
+            None => format!("{name} {}", skill.name),
+        };
+    }
     let error = call.outcome.error_type();
     if let Some(error) = error {
         attributes.push(Attribute::str(names::ERROR_TYPE, error));
@@ -206,12 +217,11 @@ pub fn tool_call(call: &ToolCall) -> Span {
     Span {
         position: call.span,
         trace_state: None,
-        name: format!("{} {}", names::GEN_AI_OPERATION_NAME_EXECUTE_TOOL, call.tool),
+        name,
         kind: SpanKind::Internal,
         start: call.started_at,
         end: call.started_at.saturating_add(call.duration),
         attributes,
-        events: Vec::new(),
         links: Vec::new(),
         status: if error.is_some() {
             StatusCode::Error
@@ -241,7 +251,6 @@ pub fn network_call(call: &NetworkCall) -> Span {
         start: call.started_at,
         end: call.started_at.saturating_add(call.duration),
         attributes,
-        events: Vec::new(),
         links: Vec::new(),
         status: if error.is_some() {
             StatusCode::Error
@@ -252,7 +261,7 @@ pub fn network_call(call: &NetworkCall) -> Span {
 }
 
 /// `Span`: trace_id 1, span_id 2, trace_state 3, parent_span_id 4, name 5,
-/// kind 6, start 7, end 8, attributes 9, events 11, links 13, status 15,
+/// kind 6, start 7, end 8, attributes 9, links 13, status 15,
 /// flags 16.
 fn span(span: &Span) -> Writer {
     let mut message = Writer::new();
@@ -269,13 +278,6 @@ fn span(span: &Span) -> Writer {
     message.fixed64(7, span.start);
     message.fixed64(8, span.end);
     otlp::attributes(&mut message, 9, &span.attributes);
-    for event in &span.events {
-        // `Span.Event`: time 1, name 2.
-        let mut written = Writer::new();
-        written.fixed64(1, event.at);
-        written.string(2, event.name);
-        message.message(11, written);
-    }
     for link in &span.links {
         // `Span.Link`: trace_id 1, span_id 2, flags 6.
         let mut written = Writer::new();

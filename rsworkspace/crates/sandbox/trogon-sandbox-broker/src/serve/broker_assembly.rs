@@ -9,6 +9,7 @@ use crate::drive_purge::S3DriveDataPurger;
 use crate::hardening_override_policy::HardeningOverridePolicy;
 use crate::host_import_policy::InMemoryHostImportPolicy;
 use crate::native_policy::StaticThenStoredNativePassthrough;
+use crate::quota::SnapshotCaps;
 
 /// Builds the broker core from the opened stores and the configured limits.
 pub(super) fn assemble(cli: &Cli, services: &BrokerServices) -> Result<BrokerCore, ServeError> {
@@ -75,7 +76,14 @@ fn config(cli: &Cli) -> BrokerConfig {
         default_max_cpu_per_request: cli.default_max_cpu_seconds_per_request,
         default_max_memory_mib_per_request: cli.default_max_memory_mib_per_request,
         default_active_lease_cap: cli.default_active_lease_cap,
+        default_snapshot_caps: SnapshotCaps {
+            count: cli.default_snapshot_count_cap,
+            bytes: cli.default_snapshot_bytes_cap,
+        },
+        default_prewarm_count_cap: cli.default_prewarm_count_cap,
+        default_prewarm_cpu_cap: cli.default_prewarm_cpu_cap,
         snapshot_registry: cli.snapshot_registry.clone(),
         provider_dispatch_timeout: Duration::from_secs(cli.provider_dispatch_timeout_secs),
+        lease_acquire_wait: Duration::from_secs(cli.lease_acquire_wait_secs),
     }
 }

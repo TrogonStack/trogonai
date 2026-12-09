@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use board_domain::{
     board::{
-        AccessContext, BoardAction, BoardCommand, BoardEvent, ChannelPattern, GithubIdentity, Grant, Grantee,
-        Permission, Principal,
+        AccessContext, BoardAction, BoardCommand, BoardEvent, BoardEventCase, ChannelPattern, GithubIdentity, Grant,
+        Grantee, Permission, Principal,
     },
     thread::{Content, Labels, ThreadAction, ThreadCommand},
     watcher::{Owner, Target, Watcher},
@@ -130,11 +130,19 @@ async fn watcher_registration_omits_provider_facts_from_the_feed() {
         .await
         .unwrap();
     assert_eq!(registration.len(), 1);
-    let FeedPayload::Board(BoardEvent::WatcherRegistered(projected)) = &registration[0].event else {
+    let FeedPayload::Board(BoardEvent {
+        event: Some(BoardEventCase::WatcherRegistered(projected)),
+    }) = &registration[0].event
+    else {
         panic!("expected a watcher registration");
     };
-    assert_eq!(projected.id, watcher_id);
-    assert!(projected.owner.github.is_none());
+    assert!(projected.watcher.as_option().is_some_and(|watcher| {
+        watcher.id == watcher_id
+            && watcher
+                .owner
+                .as_option()
+                .is_some_and(|owner| owner.github.as_option().is_none())
+    }));
 }
 
 #[tokio::test]
@@ -251,7 +259,7 @@ async fn exercise_feed() {
     let reply_filter = EventFilter {
         channel: Some(ChannelPattern::Subtree("dev".parse().unwrap())),
         mention: Some("worker".into()),
-        labels: Labels::from([("project".into(), "board".into())]),
+        labels: BTreeMap::from([("project".into(), "board".into())]),
         author: Some("ada".into()),
         text: Some("erase-this".into()),
         ..filter.clone()
@@ -296,9 +304,9 @@ async fn exercise_feed() {
         let FeedPayload::Thread(event) = item.event else {
             panic!("expected thread")
         };
-        assert!(event.message.is_deleted());
-        assert!(event.message.mentions.is_empty());
-        assert!(event.receipt.is_none());
+        assert!(event.message().is_some_and(|message| message.is_deleted()));
+        assert!(event.message().is_some_and(|message| message.mentions.is_empty()));
+        assert!(event.receipt().is_none());
     }
     board(
         &store,
@@ -324,3 +332,4 @@ async fn exercise_feed() {
             .is_none()
     );
 }
+use std::collections::BTreeMap;

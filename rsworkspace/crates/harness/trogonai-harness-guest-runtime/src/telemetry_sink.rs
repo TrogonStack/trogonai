@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use trogonai_harness_telemetry::{
-    ModelCallFailure, ModelPurpose, NetworkCallKind, SpanContext, SpanPosition, TelemetryRecord, TelemetryScope,
-    TelemetrySink, ToolKind, ToolOutcome, TurnOutcome,
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, ContextRuleScope, ModelCallFailure, ModelPurpose,
+    NetworkCallKind, SpanContext, SpanPosition, TelemetryRecord, TelemetryScope, TelemetrySink, ToolKind, ToolOutcome,
+    TurnOutcome,
 };
 
 use crate::bindings::trogonstack::trogonai_telemetry::{sink, types};
@@ -87,6 +88,7 @@ const fn purpose_out(purpose: ModelPurpose) -> types::ModelPurpose {
         ModelPurpose::Vision => types::ModelPurpose::Vision,
         ModelPurpose::Title => types::ModelPurpose::Title,
         ModelPurpose::PermissionReview => types::ModelPurpose::PermissionReview,
+        ModelPurpose::WebSearch => types::ModelPurpose::WebSearch,
         ModelPurpose::Auxiliary => types::ModelPurpose::Auxiliary,
     }
 }
@@ -137,6 +139,8 @@ pub(crate) fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             started_at: unix_nanos(started.started_at),
             trace_state: started.trace_state.as_ref().map(|state| state.as_str().to_owned()),
             previous_turn: started.previous_turn.map(context_out),
+            agent_version: started.agent_version.clone(),
+            model_profile: started.model_profile.clone(),
         }),
         TelemetryRecord::TurnFinished(finished) => types::TelemetryRecord::TurnFinished(types::TurnFinished {
             span: position_out(&finished.span),
@@ -144,6 +148,8 @@ pub(crate) fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             started_at: unix_nanos(finished.started_at),
             duration_nanos: nanos(finished.duration),
             outcome: outcome_out(finished.outcome),
+            agent_version: finished.agent_version.clone(),
+            model_profile: finished.model_profile.clone(),
         }),
         TelemetryRecord::ModelCall(call) => types::TelemetryRecord::ModelCall(types::ModelCall {
             span: position_out(&call.span),
@@ -177,6 +183,10 @@ pub(crate) fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             call_id: call.call_id.as_str().to_owned(),
             kind: kind_out(call.kind),
             outcome: tool_outcome_out(call.outcome),
+            skill: call.skill.as_ref().map(|skill| types::SkillUse {
+                name: skill.name.clone(),
+                resource: skill.resource.clone(),
+            }),
         }),
         TelemetryRecord::NetworkCall(call) => types::TelemetryRecord::NetworkCall(types::NetworkCall {
             span: position_out(&call.span),
@@ -186,6 +196,56 @@ pub(crate) fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             kind: network_kind_out(call.kind),
             status: call.status,
             failure: call.failure.clone(),
+        }),
+        TelemetryRecord::ContextRule(rule) => types::TelemetryRecord::ContextRule(types::ContextRule {
+            within: context_out(rule.within),
+            scope: scope_out(&rule.scope),
+            at: unix_nanos(rule.at),
+            path: rule.path.clone(),
+            rule_scope: rule.rule_scope.map(rule_scope_out),
+            load_reason: match rule.load_reason {
+                ContextRuleLoadReason::TurnStart => types::ContextRuleLoadReason::TurnStart,
+                ContextRuleLoadReason::ToolTarget => types::ContextRuleLoadReason::ToolTarget,
+            },
+            action: rule_action_out(&rule.action),
+        }),
+    }
+}
+
+const fn rule_scope_out(scope: ContextRuleScope) -> types::ContextRuleScope {
+    match scope {
+        ContextRuleScope::Global => types::ContextRuleScope::Global,
+        ContextRuleScope::Ancestor => types::ContextRuleScope::Ancestor,
+        ContextRuleScope::Workspace => types::ContextRuleScope::Workspace,
+        ContextRuleScope::Subtree => types::ContextRuleScope::Subtree,
+    }
+}
+
+fn rule_action_out(action: &ContextRuleAction) -> types::ContextRuleAction {
+    match action {
+        ContextRuleAction::Loaded { bytes, revision } => types::ContextRuleAction::Loaded(types::ContextRuleLoaded {
+            bytes: *bytes,
+            revision: revision.clone(),
+        }),
+        ContextRuleAction::Truncated {
+            bytes,
+            observed_bytes,
+            revision,
+        } => types::ContextRuleAction::Truncated(types::ContextRuleTruncated {
+            bytes: *bytes,
+            observed_bytes: *observed_bytes,
+            revision: revision.clone(),
+        }),
+        ContextRuleAction::Omitted(reason) => types::ContextRuleAction::Omitted(match reason {
+            ContextRuleOmission::HomeUnavailable => types::ContextRuleOmission::HomeUnavailable,
+            ContextRuleOmission::HomeOutsideWorkspace => types::ContextRuleOmission::HomeOutsideWorkspace,
+            ContextRuleOmission::UnsafeTarget => types::ContextRuleOmission::UnsafeTarget,
+            ContextRuleOmission::Unreadable => types::ContextRuleOmission::Unreadable,
+            ContextRuleOmission::Oversized => types::ContextRuleOmission::Oversized,
+            ContextRuleOmission::NonRegular => types::ContextRuleOmission::NonRegular,
+            ContextRuleOmission::Symlink => types::ContextRuleOmission::Symlink,
+            ContextRuleOmission::SelectionCap => types::ContextRuleOmission::SelectionCap,
+            ContextRuleOmission::TotalLimit => types::ContextRuleOmission::TotalLimit,
         }),
     }
 }

@@ -1,5 +1,6 @@
 //! A workspace's language servers run only once the person approved that exact
 //! command, through `trogonai-agent lsp`.
+#![allow(clippy::unwrap_used)]
 
 use std::process::{Command, Output};
 

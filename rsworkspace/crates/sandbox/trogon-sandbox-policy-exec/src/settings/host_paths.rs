@@ -233,6 +233,12 @@ impl HostPaths {
         }
     }
 
+    /// `text` as it is spelled, with `~` and a relative path made absolute but no symlink followed, so it names the
+    /// same place on every host.
+    pub(super) fn spelled(&self, text: &str) -> String {
+        collapse_interior(&self.absolute(text))
+    }
+
     #[cfg(unix)]
     fn absolute(&self, text: &str) -> String {
         if text == "~" {

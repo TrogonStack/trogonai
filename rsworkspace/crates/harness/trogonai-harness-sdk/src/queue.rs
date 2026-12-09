@@ -136,10 +136,12 @@ pub(crate) fn journal_error(error: JournalError) -> QueueError {
         | JournalError::Order
         | JournalError::Invalid
         | JournalError::TooLarge
+        | JournalError::UnresolvedToolCall(_)
         | JournalError::Store(
             JournalStoreError::Invalid | JournalStoreError::TooLarge | JournalStoreError::BlobsUnsupported,
         ) => QueueError::InvalidState,
         JournalError::Poisoned
+        | JournalError::Unacknowledged
         | JournalError::Store(
             JournalStoreError::Fenced | JournalStoreError::ConflictingAppend | JournalStoreError::Unavailable,
         ) => QueueError::Unavailable,

@@ -19,6 +19,7 @@ use trogonai_harness_skills::{
 };
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_types::ToolActivityKind;
+use trogonai_harness_types::skill_use::SkillUse;
 
 mod constants;
 use constants::{MANAGED_SKILLS_SUFFIX, SKILL_DESCRIPTION};
@@ -403,38 +404,48 @@ impl SkillTool {
         input: &SkillArguments,
         resolved: Option<&PreparedSkill>,
         retained: Option<&RetainedSkillCatalog<'_>>,
-    ) -> Result<SkillExecution, ToolError> {
+    ) -> Result<(SkillExecution, Option<SkillUse>), ToolError> {
         if context.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
 
-        if let Some(prepared) = resolved {
-            return self
-                .load_selected(files, input, prepared, &context.cancel)
-                .await
-                .map_err(skill_resource_error_to_tool_error);
-        }
-
-        let preparation = self
-            .prepare_input(files, context, input, retained)
-            .await
-            .map_err(|error| match error {
-                PrepareInputError::Cancelled => ToolError::Cancelled,
-                PrepareInputError::Location(error) => {
-                    ToolError::Failed(format!("skill failed: {}", skill_location_error_name(error)))
+        let selected;
+        let prepared = if let Some(prepared) = resolved {
+            prepared
+        } else {
+            let preparation =
+                self.prepare_input(files, context, input, retained)
+                    .await
+                    .map_err(|error| match error {
+                        PrepareInputError::Cancelled => ToolError::Cancelled,
+                        PrepareInputError::Location(error) => {
+                            ToolError::Failed(format!("skill failed: {}", skill_location_error_name(error)))
+                        }
+                    })?;
+            match preparation {
+                CallPreparation::Failure(output) => return Ok((execution_from_prepare_failure(output), None)),
+                CallPreparation::Selected(prepared) => {
+                    selected = prepared;
+                    &selected
                 }
-            })?;
+            }
+        };
 
-        match preparation {
-            CallPreparation::Failure(output) => Ok(execution_from_prepare_failure(output)),
-            CallPreparation::Selected(prepared) => self
-                .load_selected(files, input, &prepared, &context.cancel)
-                .await
-                .map_err(skill_resource_error_to_tool_error),
-        }
+        let execution = self
+            .load_selected(files, input, prepared, &context.cancel)
+            .await
+            .map_err(skill_resource_error_to_tool_error)?;
+        let skill = trogonai_harness_skills::skill_use(prepared.skill.name().as_str(), input.resource.as_deref());
+        Ok((execution, skill))
     }
 
-    fn execution_to_outcome(&self, execution: SkillExecution) -> Result<ToolOutcome, ToolError> {
+    /// The outcome of `execution`, naming the `skill` it used so telemetry can
+    /// report it as `gen_ai.skill.name` and `gen_ai.skill.resource.name`.
+    fn execution_to_outcome(
+        &self,
+        execution: SkillExecution,
+        skill: Option<SkillUse>,
+    ) -> Result<ToolOutcome, ToolError> {
         let mut notices = Vec::new();
         if let Some(notice) = execution.context_notice() {
             notices.push(notice.to_owned());
@@ -460,6 +471,9 @@ impl SkillTool {
         let mut outcome = ToolOutcome::text(content);
         if complete {
             outcome = outcome.as_complete_skill();
+        }
+        if let Some(skill) = skill {
+            outcome = outcome.using_skill(skill);
         }
         for notice in notices {
             outcome = outcome.noticing(notice);
@@ -569,10 +583,10 @@ impl Tool for SkillTool {
 
     async fn call(&self, arguments: serde_json::Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let request = SkillArguments::from_value(&arguments)?;
-        let execution = self
+        let (execution, skill) = self
             .load_input(context.host.files(), context, &request, None, None)
             .await?;
-        self.execution_to_outcome(execution)
+        self.execution_to_outcome(execution, skill)
     }
 }
 

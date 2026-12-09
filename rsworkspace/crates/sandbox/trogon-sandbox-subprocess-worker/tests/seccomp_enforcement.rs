@@ -53,7 +53,10 @@ rc = libc.syscall(425, 1, ctypes.create_string_buffer(120))
 print("io_uring", "ok" if rc >= 0 else errno.errorcode[ctypes.get_errno()])
 word = ctypes.create_string_buffer(8)
 iov = (ctypes.c_void_p * 2)(ctypes.addressof(word), 8)
-rc = libc.syscall(311 if x86 else 271, os.getpid(), iov, 1, iov, 1, 0)
+# syscall() reads every argument as a long, so each one is passed as one; an
+# int leaves the rest of its register undefined on x86_64.
+long = ctypes.c_long
+rc = libc.syscall(long(311 if x86 else 271), long(os.getpid()), iov, long(1), iov, long(1), long(0))
 print("process_vm_writev", "ok" if rc >= 0 else errno.errorcode[ctypes.get_errno()])
 pid = os.fork()
 if pid == 0:
@@ -119,6 +122,18 @@ except OSError as e:
 
 fn running_as_root() -> bool {
     nix::unistd::geteuid().is_root()
+}
+
+/// What `call` answers in this process, in the probe's words.
+fn host_answer(call: impl FnOnce() -> nix::libc::c_long) -> String {
+    let rc = call();
+    if rc < 0 {
+        return format!("{:?}", nix::errno::Errno::last());
+    }
+    if let Ok(fd) = i32::try_from(rc) {
+        unsafe { nix::libc::close(fd) };
+    }
+    "ok".to_string()
 }
 
 fn tools_available() -> bool {
@@ -305,13 +320,17 @@ async fn bpf_and_userfaultfd_get_the_kernel_answer() -> Result<(), Box<dyn std::
     }
     let results = run_probe(vec![]).await?;
 
-    if running_as_root() {
-        assert_eq!(results["bpf"], "EINVAL");
-        assert_eq!(results["userfaultfd"], "ok");
-    } else {
-        assert_eq!(results["bpf"], "EPERM");
-        assert_eq!(results["userfaultfd"], "EPERM");
-    }
+    // Neither call is filtered, so the payload gets what the kernel gives the
+    // test process: it depends on the caller's capabilities and on the host's
+    // unprivileged_bpf_disabled and unprivileged_userfaultfd settings.
+    assert_eq!(
+        results["bpf"],
+        host_answer(|| unsafe { nix::libc::syscall(nix::libc::SYS_bpf, 0, 0, 0) })
+    );
+    assert_eq!(
+        results["userfaultfd"],
+        host_answer(|| unsafe { nix::libc::syscall(nix::libc::SYS_userfaultfd, 1) })
+    );
     Ok(())
 }
 

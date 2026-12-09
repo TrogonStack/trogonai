@@ -55,8 +55,9 @@ impl VcpuCounters {
     /// Opens and reads one counter group on the calling thread, so a host without a usable
     /// PMU, or a kernel that forbids counting, is reported when the worker starts.
     pub(crate) fn probe() -> io::Result<()> {
-        // SAFETY: gettid takes no arguments and cannot fail.
-        let tid = unsafe { libc::gettid() };
+        // The raw syscall: the pinned sysroot's glibc does not export `gettid`.
+        // SAFETY: SYS_gettid takes no arguments and cannot fail.
+        let tid = unsafe { libc::syscall(libc::SYS_gettid) } as libc::pid_t;
         CounterGroup::open(tid)?.read().map(|_| ())
     }
 

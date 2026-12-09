@@ -1,0 +1,158 @@
+{
+  "uid": "harness-skills",
+  "title": "TrogonAI harness skills",
+  "description": "Successful skill main-file reads and read latency from Tempo. Counts reflect exported traces and include repeated and paginated reads.",
+  "tags": [
+    "trogonai",
+    "harness",
+    "skills"
+  ],
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "refresh": "",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "title": "Harness skill metrics",
+      "type": "link",
+      "url": "https://trogonstack.github.io/trogonai/reference/harness/skill-metrics.html",
+      "targetBlank": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "tempo",
+        "label": "Tempo datasource",
+        "type": "datasource",
+        "query": "tempo",
+        "refresh": 1,
+        "current": {},
+        "options": []
+      },
+      {
+        "name": "service",
+        "label": "Harness service name",
+        "type": "textbox",
+        "query": "trogonai",
+        "current": {
+          "text": "trogonai",
+          "value": "trogonai"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Skill reads per interval",
+      "description": "Counts successful named tool spans for reads of each skill's main file. The legend shows the total read samples in the selected window. Explicit prompt selections and resource reads are outside this count.",
+      "datasource": {
+        "type": "tempo",
+        "uid": "${tempo}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "${tempo}"
+          },
+          "queryType": "traceql",
+          "metricsQueryType": "range",
+          "filters": [],
+          "query": "{ resource.service.name = ${service:doublequote} && span.gen_ai.operation.name = \"execute_tool\" && span.gen_ai.tool.name = \"skill\" && span.gen_ai.skill.name != nil && span.gen_ai.skill.resource.name = nil && span:status != error } | count_over_time() by (span.gen_ai.skill.name)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 65
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "sum"
+          ],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Skill read latency (p50 and p90)",
+      "description": "Median and 90th-percentile wall time per skill and time interval, computed from the same spans counted above. The legend's p label identifies the quantile.",
+      "datasource": {
+        "type": "tempo",
+        "uid": "${tempo}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "${tempo}"
+          },
+          "queryType": "traceql",
+          "metricsQueryType": "range",
+          "filters": [],
+          "query": "{ resource.service.name = ${service:doublequote} && span.gen_ai.operation.name = \"execute_tool\" && span.gen_ai.tool.name = \"skill\" && span.gen_ai.skill.name != nil && span.gen_ai.skill.resource.name = nil && span:status != error } | quantile_over_time(span:duration, 0.5, 0.9) by (span.gen_ai.skill.name)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "auto",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [],
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

@@ -1186,8 +1186,7 @@ fn append_layout_unit_content(
                 return;
             }
             let attachment = &source.images[attachment_index];
-            write_image_badge_clipped(row, attachment.id, &attachment.path, emit_cells)
-                .expect("writing to a string cannot fail");
+            let _ = write_image_badge_clipped(row, attachment.id, &attachment.path, emit_cells);
             row.push_str(tint);
             *remaining_cells -= emit_cells;
             *omitted_positive_unit = unit.cell_width > emit_cells;

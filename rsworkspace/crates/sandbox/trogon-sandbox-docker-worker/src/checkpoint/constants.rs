@@ -25,3 +25,5 @@ pub(crate) const SALT_LEN: usize = 32;
 pub(crate) const NONCE_LEN: usize = 12;
 /// Hex digits of the key fingerprint used as its id.
 pub(crate) const KEY_ID_LEN: usize = 16;
+/// Manifests the checkpoint key inventory reads from a registry at once.
+pub(crate) const MANIFEST_READS_IN_FLIGHT: usize = 8;

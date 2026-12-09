@@ -4,6 +4,7 @@ use std::io::Write as _;
 use std::path::Path;
 
 use serde::Serialize;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const MAX_RECORDS: u8 = 16;
 const MAX_RECORD_BYTES: usize = 256;
@@ -64,7 +65,7 @@ pub(super) struct ColdPhaseJournal {
 
 impl ColdPhaseJournal {
     pub(super) fn from_environment() -> Result<Self, Box<dyn Error>> {
-        match std::env::var_os("SANDBOX_COLD_PHASE_PATH") {
+        match SystemEnv.var_os("SANDBOX_COLD_PHASE_PATH") {
             Some(path) => Ok(Self::open(Path::new(&path))?),
             None => Ok(Self::disabled()),
         }

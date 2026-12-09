@@ -83,11 +83,16 @@ impl CredentialBroker {
             return Err(GitCredentialBinding::denied());
         }
         let (credential_id, token_value) = self.scoped_material(provider, tenant, &request).await?;
-        let response = self
+        let issued = self
             .tokens
-            .issue(&credential_id, &request.scope, token_value, request.ttl_seconds)
+            .issue(&credential_id, &request.scope, request.ttl_seconds)
             .await
             .map_err(backend)?;
+        let response = CredentialIssueResponse {
+            token_id: issued.token_id,
+            token: token_value,
+            expires_at: issued.expires_at,
+        };
         self.audit(CredentialAuditEvent::Issued {
             tenant: tenant.clone(),
             credential_id: credential_id.clone(),

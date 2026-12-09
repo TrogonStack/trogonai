@@ -473,6 +473,7 @@ fn run_options_for(
         prompt_permissions: false,
         permission_rules: Vec::new(),
         contract: None,
+        time_limit: None,
         deps,
     }
 }

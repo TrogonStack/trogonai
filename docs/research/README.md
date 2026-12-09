@@ -6,6 +6,11 @@ corpora. Entries are public repositories unless the line says otherwise.
 - [xAI documentation](https://docs.x.ai): high-priority primary reference to
   consult and lean on when researching provider APIs, agent capabilities, and
   tool integrations.
+- Use the sequence diagrams in this external guide to compare agent
+  authentication and authorization flows, including MCP authorization, AAuth,
+  workload identity federation, token exchange, proof of possession, and
+  revocation. Verify protocol requirements against the specifications it links
+  to. [Who’s on First Flows](https://whosonfirst.ai/flows/)
 - [anthropics/claude-agent-sdk-python](https://github.com/anthropics/claude-agent-sdk-python) / [claude-agent-sdk-typescript](https://github.com/anthropics/claude-agent-sdk-typescript)
 - [openai/codex](https://github.com/openai/codex)
 - [openai/openai-agents-python](https://github.com/openai/openai-agents-python)

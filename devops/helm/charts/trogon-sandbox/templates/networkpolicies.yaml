@@ -73,6 +73,7 @@ spec:
                   - worker-k8s
                   - worker-kubevirt
                   - worker-daytona
+                  - worker-instabox
                   - worker-aca
                   - worker-modal
                   - worker-subprocess
@@ -221,6 +222,49 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+---
+{{- end }}
+{{- $instabox := index .Values "trogon-sandbox-instabox-worker" }}
+{{- if $instabox.enabled }}
+{{- $apiUrl := $instabox.apiUrl | default "https://api.instabox.sh" }}
+{{- $parsedApiUrl := urlParse $apiUrl }}
+{{- $apiPort := 443 }}
+{{- if eq $parsedApiUrl.scheme "http" }}
+{{- $apiPort = 80 }}
+{{- end }}
+{{- $portSuffix := regexFind "[:][0-9]+$" $parsedApiUrl.host }}
+{{- if $portSuffix }}
+{{- $apiPort = int (trimPrefix ":" $portSuffix) }}
+{{- end }}
+# The InstaBox worker needs its API in every enforcement mode, including
+# private addresses and custom ports. NetworkPolicy cannot match a DNS name,
+# so this grants the configured API port to any destination. It is additive
+# with the mandatory and best-effort policies above.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-instabox-worker-egress-api
+  labels:
+    {{- include "trogon-sandbox.stackLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{ .Values.global.componentLabel }}: worker-instabox
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: {{ $apiPort }}
+    - to:
+        - ipBlock:
+            cidr: ::/0
+      ports:
+        - protocol: TCP
+          port: {{ $apiPort }}
 ---
 {{- end }}
 # Best-effort egress: stack workers may also reach the Kubernetes API and external HTTPS.

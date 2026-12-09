@@ -77,6 +77,15 @@ pub struct StartupState {
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
     /// Whether a child may ask for a git worktree of its own.
     pub subagent_worktrees: bool,
+    /// Whether the agent keeps notes for its later sessions in the project.
+    pub project_notes: bool,
+    /// Whether the agent searches the transcripts of the project's earlier sessions.
+    pub session_history: bool,
+    /// Whether the project notes are checked against the sessions since they
+    /// were last checked before a new session's first turn.
+    pub notes_review: bool,
+    /// Whether an idle session keeps its prompt cache warm.
+    pub prompt_cache_keepalive: bool,
     /// How much of a tool result reaches the model.
     pub max_tool_result_bytes: OutputLimit,
     /// How much of anything this run will read into a turn.
@@ -585,8 +594,7 @@ pub fn load_libtrogonai_startup_state(
         model_source: ConfigSource::CompiledDefault,
         permission_mode: PermissionMode::Auto,
         review_backend: trogonai_harness_config::ReviewBackend::GatewayChat(
-            trogonai_harness_types::ModelId::new(trogonai_harness_config::DEFAULT_REVIEW_MODEL)
-                .expect("default reviewer model"),
+            const { trogonai_harness_types::ModelId::from_static(trogonai_harness_config::DEFAULT_REVIEW_MODEL) },
         ),
         yolo_acknowledged: false,
         permission_rules: PermissionRuleSet::default(),
@@ -595,6 +603,10 @@ pub fn load_libtrogonai_startup_state(
         subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
         running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
         subagent_worktrees: true,
+        project_notes: false,
+        session_history: false,
+        notes_review: false,
+        prompt_cache_keepalive: false,
         max_tool_result_bytes: OutputLimit::DEFAULT,
         context_limits: Limits::default(),
         context_enabled: false,
@@ -728,12 +740,11 @@ pub fn configured_provider_selection(
 ) -> Result<ProviderSelection, ProviderSelectionError> {
     let provider = provider_override.unwrap_or_else(|| settings.active_provider());
     let model = match (settings.models.get(provider), provider, run_model) {
-        (Some(model), _, _) => {
-            trogonai_harness_types::ModelId::new(model.as_str()).expect("settings models are validated at load")
-        }
-        (None, ProviderId::Gateway, _) => {
-            trogonai_harness_types::ModelId::new(default_model).expect("the compiled default is a model id")
-        }
+        (Some(model), _, _) => model.model_id().clone(),
+        (None, ProviderId::Gateway, _) => match trogonai_harness_types::ModelId::new(default_model) {
+            Ok(model) => model,
+            Err(_) => return Err(ProviderSelectionError::ConfiguredModelNotSelected(provider)),
+        },
         (None, _, Some(run_model)) => run_model.clone(),
         (None, ProviderId::Codex, None) => {
             return Err(ProviderSelectionError::CodexModelNotSelected);
@@ -884,6 +895,10 @@ async fn load_startup_state_from_owned_workspace(
         subagent_step_limit: preferences.subagent_step_limit,
         running_subagent_limit: preferences.running_subagent_limit,
         subagent_worktrees: preferences.subagent_worktrees,
+        project_notes: preferences.project_notes,
+        session_history: preferences.session_history,
+        notes_review: preferences.notes_review,
+        prompt_cache_keepalive: preferences.prompt_cache_keepalive,
         max_tool_result_bytes: preferences.max_tool_result_bytes,
         context_limits: settings.resolve_context_limits(&[]),
         context_enabled: preferences.context_enabled,
@@ -932,6 +947,14 @@ pub struct ResolvedPreferences {
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
     /// Whether a child may ask for a worktree of its own, offered when nobody said.
     pub subagent_worktrees: bool,
+    /// Whether the agent keeps project notes, off when nobody said.
+    pub project_notes: bool,
+    /// Whether the agent searches earlier sessions, off when nobody said.
+    pub session_history: bool,
+    /// Whether the notes are checked against earlier sessions, off when nobody said.
+    pub notes_review: bool,
+    /// Whether an idle session keeps its prompt cache warm, off when nobody said.
+    pub prompt_cache_keepalive: bool,
     /// Tool-result budget admitted by its owner.
     pub max_tool_result_bytes: OutputLimit,
     /// Whether project instructions participate.
@@ -985,6 +1008,10 @@ pub fn resolve_preferences(
             .unwrap_or(trogonai_harness_config::DEFAULT_SUBAGENT_STEPS),
         running_subagent_limit: settings.max_running_subagents.unwrap_or_default(),
         subagent_worktrees: settings.subagent_worktrees.unwrap_or(true),
+        project_notes: settings.project_notes.unwrap_or(false),
+        session_history: settings.session_history.unwrap_or(false),
+        notes_review: settings.notes_review.unwrap_or(false),
+        prompt_cache_keepalive: settings.prompt_cache_keepalive.unwrap_or(false),
         max_tool_result_bytes: OutputLimit::resolved(settings.max_tool_result_bytes),
         context_enabled: settings.context.unwrap_or(true),
         slash_menu_categories: settings.slash_menu_categories.unwrap_or(true),
@@ -1023,6 +1050,10 @@ impl ResolvedPreferences {
             "max_subagent_steps" => serde_json::to_value(self.subagent_step_limit.count()).ok()?,
             "max_running_subagents" => serde_json::to_value(self.running_subagent_limit.count()).ok()?,
             "subagent_worktrees" => serde_json::to_value(self.subagent_worktrees).ok()?,
+            "project_notes" => serde_json::to_value(self.project_notes).ok()?,
+            "session_history" => serde_json::to_value(self.session_history).ok()?,
+            "notes_review" => serde_json::to_value(self.notes_review).ok()?,
+            "prompt_cache_keepalive" => serde_json::to_value(self.prompt_cache_keepalive).ok()?,
             "max_tool_result_bytes" => serde_json::to_value(self.max_tool_result_bytes.max_bytes).ok()?,
             "slash_menu_categories" => serde_json::to_value(self.slash_menu_categories).ok()?,
             "collapse_tool_calls" => serde_json::to_value(self.collapse_tool_calls).ok()?,
@@ -1121,6 +1152,18 @@ pub fn apply_run_settings(
     }
     if let Some(value) = settings.subagent_worktrees {
         state.subagent_worktrees = value;
+    }
+    if let Some(value) = settings.project_notes {
+        state.project_notes = value;
+    }
+    if let Some(value) = settings.session_history {
+        state.session_history = value;
+    }
+    if let Some(value) = settings.notes_review {
+        state.notes_review = value;
+    }
+    if let Some(value) = settings.prompt_cache_keepalive {
+        state.prompt_cache_keepalive = value;
     }
     if let Some(value) = settings.max_tool_result_bytes {
         state.max_tool_result_bytes.max_bytes = value;

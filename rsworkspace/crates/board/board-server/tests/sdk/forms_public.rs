@@ -1,5 +1,5 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use board_client::{BoardClient, board::v1 as api};
+use board_client::{BoardClient, trogonai::board::v1 as api};
 use connectrpc::ErrorCode;
 use serde_json::json;
 
@@ -77,7 +77,7 @@ pub async fn verify(
     headers.insert("Content-Type", grpc_nats_micro::ContentType::Json.header_value());
     let reply = nats
         .request_with_headers(
-            "board.v1.SubmitIssueForm",
+            "trogonai.board.v1.SubmitIssueForm",
             headers,
             serde_json::to_vec(&submission).unwrap().into(),
         )

@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use trogonai_harness_agent::context_compaction::{CompactionPolicy, ContextCompactionRequest, ResultStorage, compact};
 use trogonai_harness_agent::runtime_deps::{CompactionCommitError, ContextCompactionCommitEffect};
-use trogonai_harness_contracts::provider::ProviderOptions;
+use trogonai_harness_contracts::provider::{ProviderOptions, ProviderRequest};
 use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_types::history::{
     AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn,
@@ -29,6 +29,8 @@ pub(crate) async fn commit_compaction(
         return Err(CompactionCommitError::new("invalid context compaction"));
     }
     let error = |error: &dyn std::fmt::Display| CompactionCommitError::new(error.to_string());
+    // The recorded request carries the history this compaction replaces.
+    session.last_turn_request.clear();
     let mut log = session.log.lock().await;
     if session.journal.is_attached() {
         let state = session
@@ -209,6 +211,8 @@ pub(crate) async fn compact_prompt<T: trogonai_harness_host::http::HttpTransport
 async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: &crate::prompt_seam::PromptHandles<T>,
 ) -> Result<CompactedSummaryHistoryTurn, CompactionCommitError> {
+    // The compaction replaces the prefix the keep-alive re-sends.
+    crate::prompt::cache_keepalive::settle(&handles.session, &handles.host).await;
     let current = || {
         let runtime = handles.session.runtime.borrow();
         runtime.history()[runtime.context_history_start()..].to_vec()
@@ -239,6 +243,8 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         give_up_kept_turn(&handles.session, kept, &handles.host)
             .await
             .map_err(|error| CompactionCommitError::new(error.to_string()))?;
+        // The recorded request may carry the turn just given up.
+        handles.session.last_turn_request.clear();
         history = current();
     }
     let retain = history
@@ -267,6 +273,9 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         .telemetry
         .as_ref()
         .map(|sink| crate::prompt::trace_context::session_telemetry(handles, sink).detached());
+    let mut last_turn = Vec::new();
+    trogonai_harness_session::history_messages::append_history_messages(&mut last_turn, &history[retain..]);
+    let cached_prefix = handles.session.last_turn_request.prefix_for(&last_turn);
     let compacted = compact(
         &provider,
         &messages,
@@ -291,24 +300,17 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
             observation: None,
             telemetry: telemetry.as_ref(),
             network: Some(handles.session.diagnostics.as_ref()),
+            cached_prefix: cached_prefix.as_ref(),
         },
     )
     .await
     .map_err(|error| CompactionCommitError::new(error.to_string()))?;
     let replies = std::mem::take(&mut *provider.usage.lock().expect("compaction usage lock"));
-    for usage in replies {
-        handles
-            .session
-            .persist_reply_usage(
-                &handles.host,
-                trogonai_harness_session::reply_usage::ReplyUsage {
-                    id: trogonai_harness_session::event_log::EventIdentifier::generate(handles.host.entropy.as_ref()),
-                    usage,
-                },
-            )
-            .await
-            .map_err(|error| CompactionCommitError::new(error.to_string()))?;
-    }
+    handles
+        .session
+        .persist_provider_usage(&handles.host, replies)
+        .await
+        .map_err(|error| CompactionCommitError::new(error.to_string()))?;
     commit_compaction(
         &handles.session,
         &handles.host,
@@ -322,6 +324,52 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         }),
     )
     .await
+}
+
+/// The last request a session's turn sent, shared with the provider that
+/// records it.
+#[derive(Clone, Default)]
+pub struct LastTurnRequest(std::sync::Arc<std::sync::Mutex<Option<RecordedRequest>>>);
+
+struct RecordedRequest {
+    request: ProviderRequest,
+    /// When it was sent, on the host's monotonic clock. A prompt cache
+    /// entry's lifetime counts from the start of the request that last wrote
+    /// or read it.
+    sent_at: std::time::Duration,
+}
+
+impl LastTurnRequest {
+    pub(crate) fn record(&self, request: ProviderRequest, sent_at: std::time::Duration) {
+        *self.0.lock().expect("last turn request lock") = Some(RecordedRequest { request, sent_at });
+    }
+
+    pub(crate) fn clear(&self) {
+        *self.0.lock().expect("last turn request lock") = None;
+    }
+
+    /// When the recorded request was sent.
+    pub(crate) fn sent_at(&self) -> Option<std::time::Duration> {
+        Some(self.0.lock().expect("last turn request lock").as_ref()?.sent_at)
+    }
+
+    /// The recorded request extended with the reply that ended its turn.
+    ///
+    /// A turn's last request never carries its own final reply, so the reply
+    /// is taken from `last_turn`, the last history turn's messages, unless the
+    /// request already ends with it.
+    pub(crate) fn prefix_for(&self, last_turn: &[trogonai_harness_types::chat::Message]) -> Option<ProviderRequest> {
+        let mut request = self.0.lock().expect("last turn request lock").as_ref()?.request.clone();
+        let reply = last_turn
+            .last()
+            .filter(|message| matches!(message, trogonai_harness_types::chat::Message::Assistant { .. }));
+        if let Some(reply) = reply
+            && request.messages.last() != Some(reply)
+        {
+            request.messages.push(reply.clone());
+        }
+        Some(request)
+    }
 }
 
 struct CompactionProvider {

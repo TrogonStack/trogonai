@@ -1,6 +1,5 @@
 //! One stored turn, said back to whoever asked to look at a session.
 
-use crate::constants::HISTORY_REPORT_WRITE_CANNOT_FAIL as WRITE_CANNOT_FAIL;
 use serde_json::{Map, Value};
 use std::fmt::Write as _;
 use trogonai_harness_types::chat::{ImageAttachment, ToolCall};
@@ -11,12 +10,11 @@ use trogonai_harness_types::history::HistoryTurn;
 pub fn write_history_turn_text(out: &mut String, turn: &HistoryTurn) {
     match turn {
         HistoryTurn::CompactedSummary(summary) => {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "[compacted] removed_turns={} compactions={}",
                 summary.removed_turn_count, summary.compaction_count
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             write_text_block(out, &summary.summary);
         }
         HistoryTurn::Assistant(assistant) => {
@@ -34,8 +32,8 @@ pub fn write_history_turn_text(out: &mut String, turn: &HistoryTurn) {
             }
             out.push_str("[interrupted]\n");
             if let Some(tool_call) = interrupted.tool_call.as_ref() {
-                writeln!(out, "tool_call_id: {}", tool_call.id.as_str()).expect(WRITE_CANNOT_FAIL);
-                writeln!(out, "tool_name: {}", tool_call.name.as_str()).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(out, "tool_call_id: {}", tool_call.id.as_str());
+                let _ = writeln!(out, "tool_name: {}", tool_call.name.as_str());
             } else {
                 out.push_str("tool: (none)\n");
             }
@@ -66,32 +64,30 @@ fn write_execution_text(out: &mut String, execution: &ExecutionMemory) {
             write_text_block(out, assistant);
         }
         for call in &step.tool_calls {
-            writeln!(out, "tool_call: {} {}", call.id.as_str(), call.name.as_str()).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "tool_call: {} {}", call.id.as_str(), call.name.as_str());
             out.push_str("arguments:\n");
             write_text_block(out, &call.arguments_json);
         }
         for result in &step.tool_results {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "tool_result: {} {} {}",
                 result.call.as_str(),
                 result.tool_name.as_str(),
                 result.status.label()
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
             out.push_str("output:\n");
             write_text_block(out, &result.output);
         }
     }
     for file in &execution.files {
-        writeln!(
+        let _ = writeln!(
             out,
             "file: {} {} {}",
             file.action.label(),
             file.status.label(),
             file.path
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
 }
 
@@ -100,9 +96,9 @@ fn write_user_turn_text(out: &mut String, user: &UserTurn) {
     out.push_str("[user]\n");
     write_text_block(out, &user.text);
     if !user.images.is_empty() {
-        writeln!(out, "[images] {}", user.images.len()).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "[images] {}", user.images.len());
         for image in &user.images {
-            writeln!(out, " - {} ({})", image.path, image.media_type).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, " - {} ({})", image.path, image.media_type);
         }
     }
 }

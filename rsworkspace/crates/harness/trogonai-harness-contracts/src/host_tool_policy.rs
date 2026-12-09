@@ -8,6 +8,9 @@ impl ToolConcurrencyCapacity {
     /// Hard ceiling for an embedding's declared read capacity.
     pub const MAX: usize = 64;
 
+    /// One call at a time.
+    pub const SERIAL: Self = Self(std::num::NonZeroUsize::MIN);
+
     /// Validates a nonzero capacity within the broker's hard ceiling.
     pub fn new(value: usize) -> Result<Self, InvalidToolConcurrencyCapacityError> {
         if value > Self::MAX {
@@ -27,7 +30,8 @@ impl ToolConcurrencyCapacity {
 
 impl Default for ToolConcurrencyCapacity {
     fn default() -> Self {
-        Self(std::num::NonZeroUsize::new(8).expect("nonzero default capacity"))
+        // Eight active calls.
+        Self(std::num::NonZeroUsize::MIN.saturating_add(7))
     }
 }
 

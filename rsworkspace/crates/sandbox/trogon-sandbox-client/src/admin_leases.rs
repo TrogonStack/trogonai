@@ -32,7 +32,9 @@ impl SandboxClient {
             ttl_seconds,
             idempotency_key,
         };
-        let response: LeaseResponse = self.send(subjects::LEASE_FORK_REQUEST, &request, FORK_TIMEOUT).await?;
+        let (response, _) = self
+            .ask_until_launched(subjects::LEASE_FORK_REQUEST, &request, FORK_TIMEOUT)
+            .await?;
         match response {
             LeaseResponse::Granted(granted) => Ok(granted),
             LeaseResponse::Denied(error) => Err(ClientError::Denied(error)),

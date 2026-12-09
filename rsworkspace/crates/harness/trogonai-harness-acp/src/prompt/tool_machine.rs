@@ -127,7 +127,9 @@ impl<Transport> AcpContext<Transport> {
             let rules = RuleGate::new(self.handles().session.settings().permission_rules.clone())
                 .with_resolved_read_projection()
                 .with_grants(request.session_grants.clone());
-            parts.dispatcher = Dispatcher::new(parts.dispatcher.registry().clone(), Arc::new(rules))
+            parts.dispatcher = parts
+                .dispatcher
+                .with_gate(Arc::new(rules))
                 .admitting(self.session_id(), &request.call);
         }
         if let Some((store, claim)) = self.handles().session.journal.worker_authority() {
@@ -162,6 +164,7 @@ impl<Transport> AcpContext<Transport> {
                 .clone(),
             gate,
         );
+        dispatcher = dispatcher.with_cancel_deadline(handles.host.timer.clone(), handles.cfg.tool_cancel_deadline);
         if let Some((store, claim)) = handles.session.journal.worker_authority() {
             dispatcher = dispatcher.with_worker_claim_wait(
                 store,

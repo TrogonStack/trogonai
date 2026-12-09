@@ -46,6 +46,8 @@ mod image_labels;
 pub mod image_policy;
 pub mod image_readiness;
 mod lease_extension;
+pub mod lease_release_stream;
+mod lease_release_stream_error;
 pub mod limits;
 mod log_page;
 pub mod metrics;

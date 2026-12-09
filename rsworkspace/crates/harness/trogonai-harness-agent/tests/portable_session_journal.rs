@@ -1,5 +1,7 @@
 //! Restart, failure, and replay acceptance for portable host storage.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::Arc;
 
 use futures_executor::block_on;

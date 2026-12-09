@@ -203,10 +203,21 @@ impl SentinelRegistry {
         port: u16,
         site: Option<RequestSite<'a>>,
     ) -> impl Iterator<Item = (&'a Sentinel, &'a RealValue)> + 'a {
+        self.bindings_for_request(host, port, site)
+            .map(|(_, sentinel, real)| (sentinel, real))
+    }
+
+    /// [`Self::pairs_for_request`] with the name of each binding, so a caller can say which ones it substituted.
+    pub fn bindings_for_request<'a>(
+        &'a self,
+        host: &'a Host,
+        port: u16,
+        site: Option<RequestSite<'a>>,
+    ) -> impl Iterator<Item = (&'a SecretName, &'a Sentinel, &'a RealValue)> + 'a {
         self.entries
             .iter()
             .filter(move |entry| entry.injects_at(host, port, site.as_ref()))
-            .map(|entry| (&entry.sentinel, &entry.real))
+            .map(|entry| (&entry.name, &entry.sentinel, &entry.real))
     }
 
     /// Every binding's sentinel and real value regardless of destination, for scrubbing real values out of what

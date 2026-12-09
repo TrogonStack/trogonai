@@ -129,6 +129,7 @@ pub fn authorization_file_mutation_rule_key(
 ///
 /// Returns [`IdentityError::TooLong`] when the path is longer than a rule may be
 /// shown as.
+#[expect(clippy::expect_used, reason = "writing to a String cannot fail")]
 pub fn file_mutation_display_identity(prepared: &PreparedFileMutation<'_>) -> Result<DisplayIdentity, IdentityError> {
     let after = ContentHash::of(prepared.after_content().as_bytes());
     let before = match prepared.preimage() {
