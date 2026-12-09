@@ -500,3 +500,39 @@ fn an_edit_is_judged_by_the_file_it_replaces_a_span_of() {
     ));
     assert!(decision.is_allowed(), "{decision:?}");
 }
+
+fn read_below_a_search(gate: &RuleGate, path: &str) -> Read {
+    let target = trogonai_harness_contracts::permission::ResolvedReadTarget {
+        canonical_path: PathBuf::from(path),
+        identity: trogonai_harness_types::FileIdentity {
+            device: 1,
+            inode: 1,
+            kind: trogonai_harness_types::FileKind::File,
+            birth: trogonai_harness_types::FileBirth::default(),
+        },
+    };
+    gate.resolved_read(
+        &spec("grep_files", ToolRisk::ReadOnly),
+        &target,
+        &context(PermissionMode::Auto),
+    )
+}
+
+#[test]
+fn a_search_needs_someone_to_open_a_credential_file_below_its_root() {
+    let gate = gate(&[]);
+
+    assert_eq!(read_below_a_search(&gate, "/w/src/lib.rs"), Read::Unspecified);
+    assert_eq!(read_below_a_search(&gate, "/w/.env"), Read::NeedsApproval);
+    assert_eq!(
+        read_below_a_search(&gate, "/home/u/.config/gh/hosts.yml"),
+        Read::NeedsApproval
+    );
+}
+
+#[test]
+fn a_rule_a_person_wrote_opens_a_credential_file_to_a_search() {
+    let gate = gate(&[("grep_files", "/w/.env", PermissionAction::Allow)]);
+
+    assert_eq!(read_below_a_search(&gate, "/w/.env"), Read::Allow);
+}

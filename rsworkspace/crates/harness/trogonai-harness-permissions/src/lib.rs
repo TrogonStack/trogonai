@@ -15,6 +15,7 @@ pub mod classification;
 pub mod command_classification;
 pub mod command_effect;
 pub mod command_lex;
+pub mod credential_path;
 pub mod domain;
 pub mod gate;
 pub mod grant;
