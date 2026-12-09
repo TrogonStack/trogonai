@@ -51,7 +51,24 @@ fn parse_psi_some_avg10(text: &str) -> Option<f64> {
         .ok()
 }
 
-/// Bytes in a cgroup v2 file such as `memory.current` or `memory.peak`, in MB.
+/// Memory a cgroup has taken from what the host reports available, in MB: its
+/// anonymous and shared memory from `memory.stat`. Its file cache is left out, since
+/// the host already reports reclaimable file pages as available; `memory.current`
+/// counts them, and a build writes a lot of them into its target dir.
+pub fn cgroup_used_mb(cgroup: &Path) -> Option<u64> {
+    let stat = std::fs::read_to_string(cgroup.join("memory.stat")).ok()?;
+    let field = |key: &str| -> Option<u64> {
+        stat.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))?
+            .trim()
+            .parse()
+            .ok()
+    };
+    Some((field("anon")? + field("shmem").unwrap_or(0)) / (1024 * 1024))
+}
+
+/// Bytes in a cgroup v2 file such as `memory.peak`, in MB.
+#[cfg(target_os = "linux")]
 pub fn cgroup_mb(cgroup: &Path, file: &str) -> Option<u64> {
     let bytes: u64 = std::fs::read_to_string(cgroup.join(file)).ok()?.trim().parse().ok()?;
     Some(bytes / (1024 * 1024))
@@ -60,9 +77,7 @@ pub fn cgroup_mb(cgroup: &Path, file: &str) -> Option<u64> {
 #[cfg(target_os = "linux")]
 fn os_available_mb() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let line = text.lines().find(|l| l.starts_with("MemAvailable:"))?;
-    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kb / 1024)
+    Some(proc_kb(&text, "MemAvailable:")? / 1024)
 }
 
 #[cfg(target_os = "macos")]
@@ -108,30 +123,65 @@ pub fn cpu_count() -> u32 {
         .unwrap_or(1)
 }
 
-/// One `ps` snapshot: resident memory summed per process group.
+/// The memory each of some process groups holds, from one `ps` listing.
 ///
 /// A lease is its command's process group, so this is the same set the daemon kills on
 /// release, including descendants whose parent already exited.
+///
+/// On Linux a process counts its anonymous resident memory (`RssAnon`). RSS counts a
+/// shared library or file page once in every process that maps it, and the kernel
+/// already reports reclaimable file pages as available, so summed RSS credits a lease
+/// with memory the host still has. `RssAnon` still counts a page shared after `fork`
+/// in each process, but builds `exec` at once, and reading `smaps_rollup` for exact
+/// sharing walks every page table each tick. Elsewhere it counts the RSS `ps` reports,
+/// which over-counts the same way.
 pub struct ProcessTable(HashMap<u32, u64>);
 
 impl ProcessTable {
-    pub fn snapshot() -> Self {
+    /// Reads the processes in `groups` only.
+    pub fn snapshot(groups: &[u32]) -> Self {
         let mut by_group = HashMap::new();
-        if let Ok(out) = Command::new("ps").args(["-axo", "pgid=,rss="]).output() {
+        if let Ok(out) = Command::new("ps").args(["-axo", "pid=,pgid=,rss="]).output() {
             for line in String::from_utf8_lossy(&out.stdout).lines() {
-                let mut f = line.split_whitespace().map(|v| v.parse::<u64>().ok());
-                if let (Some(Some(pgid)), Some(Some(rss_kb))) = (f.next(), f.next()) {
-                    *by_group.entry(pgid as u32).or_default() += rss_kb;
+                let mut f = line.split_whitespace().map(|v| v.parse::<u32>().ok());
+                let (Some(Some(pid)), Some(Some(pgid)), Some(Some(rss_kb))) = (f.next(), f.next(), f.next()) else {
+                    continue;
+                };
+                if groups.contains(&pgid) {
+                    *by_group.entry(pgid).or_default() += resident_kb(pid, rss_kb.into());
                 }
             }
         }
         Self(by_group)
     }
 
-    /// Resident memory of process group `pgid`, in MB.
-    pub fn group_rss_mb(&self, pgid: u32) -> u64 {
+    /// Memory process group `pgid` holds, in MB.
+    pub fn group_mb(&self, pgid: u32) -> u64 {
         self.0.get(&pgid).copied().unwrap_or(0) / 1024
     }
+}
+
+/// What a process holds, in KB: on Linux its anonymous resident memory, else `rss_kb`.
+/// A Linux process that exited since `ps` listed it, or whose status cannot be read,
+/// counts nothing: a lease credited too little only waits longer.
+fn resident_kb(pid: u32, rss_kb: u64) -> u64 {
+    if !cfg!(target_os = "linux") {
+        return rss_kb;
+    }
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|status| proc_kb(&status, "RssAnon:"))
+        .unwrap_or(0)
+}
+
+/// The `key:  N kB` field of a `/proc` text such as `meminfo` or `<pid>/status`, in KB.
+fn proc_kb(text: &str, key: &str) -> Option<u64> {
+    text.lines()
+        .find_map(|l| l.strip_prefix(key))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Sends `sig` to process group `pgid`.

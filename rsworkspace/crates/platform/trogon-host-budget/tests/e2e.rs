@@ -478,6 +478,43 @@ fn a_restarted_daemon_stops_the_commands_its_predecessor_left() {
     bystander.wait().unwrap();
 }
 
+/// A build writes a lot of file cache into its target dir. The OS already counts that
+/// cache as free, so the lease must not also count it as memory it has used.
+#[cfg(target_os = "linux")]
+#[test]
+fn file_cache_a_lease_writes_is_not_counted_as_its_use() {
+    if isolation().is_some_and(|v| v != "cgroup") || !systemd_scopes_work() {
+        return;
+    }
+    let d = Daemon::start(&["--lane", "all=slots", "--cpu", "1", "--isolation", "cgroup"]);
+    // On disk, not a tmpfs: tmpfs pages are shared memory, which does use the host's memory.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("out");
+    let script = format!(
+        "head -c 300000000 /dev/zero > {}; touch {}.done; sleep 30",
+        file.display(),
+        file.display()
+    );
+    let mut lease = d.run(&["--mem-mb", "1000"], &["sh", "-c", &script]);
+    let cgroup = lease_cgroup(&d);
+    wait_until(Duration::from_secs(10), || dir.path().join("out.done").exists());
+    let cache_mb = std::fs::read_to_string(cgroup.join("memory.current"))
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap()
+        >> 20;
+    // The daemon samples every 50 ms: let several samples pass since the write ended,
+    // so the reading below cannot be one taken before it.
+    std::thread::sleep(Duration::from_millis(300));
+    let use_mb = d.status()["leases"][0]["rss_mb"].as_u64();
+    lease.kill().unwrap();
+    lease.wait().unwrap();
+    assert!(cache_mb >= 200, "the write left only {cache_mb} MB in the scope");
+    let use_mb = use_mb.expect("the lease has a use reading");
+    assert!(use_mb < 100, "{use_mb} MB of file cache counted as the lease's use");
+}
+
 /// The cgroup of the daemon's first lease, once its scope exists.
 #[cfg(target_os = "linux")]
 fn lease_cgroup(d: &Daemon) -> PathBuf {
