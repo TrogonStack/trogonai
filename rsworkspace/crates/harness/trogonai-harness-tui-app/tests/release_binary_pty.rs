@@ -8160,6 +8160,8 @@ fn assert_cancelled_ask_cannot_continue_recovery(
             trogonai_harness_session::execution_externalization::externalize_conversation_results(
                 &mut projection_state,
                 &mut capability,
+                // The event log keeps every result whole.
+                false,
             ),
         )
         .expect("the actual legacy import preparation files all projected results");
