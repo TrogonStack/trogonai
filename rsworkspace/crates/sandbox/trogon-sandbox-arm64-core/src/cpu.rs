@@ -4,6 +4,9 @@ mod dispatch;
 mod execution;
 
 #[cfg(test)]
+mod undefined_tests;
+
+#[cfg(test)]
 mod dispatch_tests;
 
 use decoded::{Decoded, LogicalKind, Operands, ShiftedKind};
@@ -106,6 +109,11 @@ impl FeatureIdRegister {
 }
 
 impl Machine {
+    fn is_permanently_undefined(op: u32) -> bool {
+        // UDF #imm16 and the armv7 trap words XNU uses for debugger traps.
+        op & 0xffff_0000 == 0 || matches!(op, 0xe7ff_defe | 0xe7ff_deff)
+    }
+
     fn rcpc_transfer(&mut self, op: u32) -> Result<(), Fault> {
         let bytes = 1usize << (op >> 30);
         let rt = (op & 31) as usize;
@@ -243,6 +251,10 @@ impl Machine {
                 let syndrome =
                     (ec << 26) | (1 << 25) | (u64::from(access == crate::Access::Write) << 6) | u64::from(fsc);
                 self.cpu.pc = self.cpu.enter_exception(self.cpu.pc, syndrome);
+                Ok(())
+            }
+            Err(Fault::Instruction { pc, op }) if Self::is_permanently_undefined(op) => {
+                self.cpu.pc = self.cpu.enter_exception(pc, 1 << 25);
                 Ok(())
             }
             outcome => outcome,
