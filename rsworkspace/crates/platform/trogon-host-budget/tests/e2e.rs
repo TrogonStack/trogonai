@@ -634,12 +634,9 @@ fn file_cache_a_lease_writes_is_not_counted_as_its_use() {
     // On disk, not a tmpfs: tmpfs pages are shared memory, which does use the host's memory.
     let dir = tempfile::tempdir_in(on_disk_tmpdir()).unwrap();
     let file = dir.path().join("out");
-    let script = format!(
-        "head -c 300000000 /dev/zero > {}; touch {}.done; sleep 30",
-        file.display(),
-        file.display()
-    );
-    let mut lease = d.run(&["--mem-mb", "1000"], &["sh", "-c", &script]);
+    let file = file.to_str().expect("the temp dir path is UTF-8");
+    let script = r#"head -c 300000000 /dev/zero > "$1"; touch "$1.done"; sleep 30"#;
+    let mut lease = d.run(&["--mem-mb", "1000"], &["sh", "-c", script, "sh", file]);
     let cgroup = lease_cgroup(&d);
     wait_until(Duration::from_secs(10), || dir.path().join("out.done").exists());
     let cache_mb = std::fs::read_to_string(cgroup.join("memory.current"))
