@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use thiserror::Error;
+use trogonai_harness_agent::finalization::PromptOutcome;
 use trogonai_harness_agent::tool_contracts::ToolExecutionResult;
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_host::trace_log;
@@ -163,6 +164,8 @@ pub struct AcpContext<Transport> {
     message_id: Rc<RefCell<MessageIdState>>,
     /// How the turn will end unless something changes it.
     stop_reason: StopReason,
+    /// How the model provider failed the turn, when that is why it stopped.
+    provider_failure: Option<crate::jsonrpc::ProviderFailure>,
     /// Workspace path and git branch labels for subagent status rendering.
     statusline_identity: RefCell<StatuslineIdentityRuntime>,
     /// The prompt this turn is answering, kept for recovery checkpoint retention.
@@ -201,6 +204,7 @@ impl<Transport> AcpContext<Transport> {
             running_shell_cards: RefCell::new(HashMap::new()),
             message_id,
             stop_reason: StopReason::EndTurn,
+            provider_failure: None,
             statusline_identity: RefCell::new(StatuslineIdentityRuntime::new(files, true)),
             current_prompt_input: RefCell::new(None),
             delegating_call: None,
@@ -397,6 +401,18 @@ impl<Transport> AcpContext<Transport> {
     /// Records how the turn is going to end.
     pub const fn set_stop_reason(&mut self, reason: StopReason) {
         self.stop_reason = reason;
+    }
+
+    /// Hears why the turn stopped, as its trace records it, and keeps it when
+    /// the model provider failed the turn rather than the model refusing it.
+    pub const fn record_stop(&mut self, outcome: PromptOutcome) {
+        self.provider_failure = provider_failure_of(outcome);
+    }
+
+    /// How the model provider failed the turn, when that is why it stopped.
+    #[must_use]
+    pub const fn provider_failure(&self) -> Option<crate::jsonrpc::ProviderFailure> {
+        self.provider_failure
     }
 
     /// The tools this turn may advertise and name.
@@ -896,6 +912,47 @@ impl<Transport> AcpContext<Transport> {
 /// What a call is called when it could not be announced under its own name.
 pub(crate) fn unannounced_tool_call_id() -> ToolCallId {
     const { ToolCallId::from_static("call_unknown") }
+}
+
+/// How the model provider failed a turn that stopped as `outcome`, when it did.
+///
+/// Every outcome is named, so one added to the trace is decided here rather
+/// than silently reported as the model refusing.
+const fn provider_failure_of(outcome: PromptOutcome) -> Option<crate::jsonrpc::ProviderFailure> {
+    use crate::jsonrpc::ProviderFailure;
+    match outcome {
+        PromptOutcome::HttpError => Some(ProviderFailure::HttpError),
+        PromptOutcome::ProviderError => Some(ProviderFailure::ProviderError),
+        PromptOutcome::StreamInterrupted => Some(ProviderFailure::StreamInterrupted),
+        PromptOutcome::RecoveryStalled => Some(ProviderFailure::RecoveryStalled),
+        // A route recovery can stop after a content-filter refusal, so it is
+        // not known to be the provider's failure.
+        PromptOutcome::RouteRecoveryStopped
+        | PromptOutcome::Assistant
+        | PromptOutcome::Background
+        | PromptOutcome::Cancelled
+        | PromptOutcome::ContentFilter
+        | PromptOutcome::DuplicateToolIdentity
+        | PromptOutcome::EmptyResponse
+        | PromptOutcome::ToolProgressStalled
+        | PromptOutcome::LiveOperationWaitExceeded
+        | PromptOutcome::Error
+        | PromptOutcome::Interrupted
+        | PromptOutcome::InvalidToolFinish
+        | PromptOutcome::MalformedProviderResult
+        | PromptOutcome::MalformedProviderToolArguments
+        | PromptOutcome::MalformedToolIdentity
+        | PromptOutcome::PermissionRecoveryFallback
+        | PromptOutcome::ProviderLength
+        | PromptOutcome::RecoveryPaused
+        | PromptOutcome::RequiredVisionCallMissing
+        | PromptOutcome::StepLimit
+        | PromptOutcome::ReportDue
+        | PromptOutcome::TerminalValidationRetry
+        | PromptOutcome::SteeringHandoff
+        | PromptOutcome::UnstorableToolIdentity
+        | PromptOutcome::ContractUnmet => None,
+    }
 }
 
 #[cfg(test)]

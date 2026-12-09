@@ -9,7 +9,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use trogonai_harness_agent::attempt_loop::{TurnCredential, TurnProviders};
 use trogonai_harness_agent::context_contract::InitialContextInput;
-use trogonai_harness_agent::finalization::{TurnClosing, TurnClosingError};
+use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing, TurnClosingError};
 use trogonai_harness_agent::gateway_step::TurnAccounting;
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
@@ -562,6 +562,10 @@ impl<Transport> ToolLifecycleSink for SharedTurn<Transport> {
 
 #[async_trait(?Send)]
 impl<Transport> TurnClosing for SharedTurn<Transport> {
+    fn record_stop(&self, outcome: PromptOutcome) {
+        self.turn.borrow_mut().record_stop(outcome);
+    }
+
     async fn finalize_turn(
         &self,
         turn: TurnId,

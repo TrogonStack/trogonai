@@ -358,6 +358,14 @@ fn upstream_v2_reads_each_turn_state_as_the_state_it_is() {
         TurnState::Failed {
             code: -32603,
             message: "the provider went away",
+            data: None,
+        },
+        TurnState::Failed {
+            code: -32603,
+            message: "the provider went away",
+            data: Some(&crate::jsonrpc::ErrorData::ProviderFailure(
+                crate::jsonrpc::ProviderFailure::StreamInterrupted,
+            )),
         },
     ];
     for state in states {

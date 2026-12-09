@@ -222,6 +222,46 @@ fn a_failed_outcome_with_no_disposition_is_told_apart_from_a_length_limit_as_ref
 }
 
 #[test]
+fn a_turn_the_provider_failed_answers_the_prompt_with_an_error_naming_how() {
+    use crate::jsonrpc::{ErrorData, ProviderFailure};
+    use trogonai_harness_agent::finalization::PromptOutcome;
+
+    for (stop, failure) in [
+        (PromptOutcome::HttpError, ProviderFailure::HttpError),
+        (PromptOutcome::ProviderError, ProviderFailure::ProviderError),
+        (PromptOutcome::StreamInterrupted, ProviderFailure::StreamInterrupted),
+        (PromptOutcome::RecoveryStalled, ProviderFailure::RecoveryStalled),
+    ] {
+        let (_sink, mut context) = turn();
+        context.finalize_turn(TurnId::new(1), Failed, None);
+        context.record_stop(stop);
+
+        let TerminalOutcome::RpcError(error) = context.ending() else {
+            panic!(
+                "{stop:?} must answer with an error, not a stop reason: {:?}",
+                context.ending()
+            );
+        };
+        assert_eq!(error.data, Some(ErrorData::ProviderFailure(failure)), "{stop:?}");
+    }
+}
+
+#[test]
+fn a_turn_the_model_refused_still_ends_as_a_refusal() {
+    use trogonai_harness_agent::finalization::PromptOutcome;
+
+    let (_sink, mut context) = turn();
+    context.finalize_turn(TurnId::new(1), Failed, None);
+    context.record_stop(PromptOutcome::ContentFilter);
+
+    assert_eq!(
+        context.ending(),
+        TerminalOutcome::StopReason(StopReason::Refused),
+        "only a provider failure becomes an error"
+    );
+}
+
+#[test]
 fn a_plain_completion_leaves_the_stop_reason_the_turn_already_started_with() {
     let (_sink, mut context) = turn();
 
