@@ -1,0 +1,1 @@
+pub(super) const BINDINGS_ENV: &str = "BOARD_GATEWAY_INGRESS_BINDINGS";

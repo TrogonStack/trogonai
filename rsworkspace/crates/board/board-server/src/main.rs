@@ -123,6 +123,13 @@ async fn serve(store: Store, nc: async_nats::Client, env: SystemEnv) -> Result<(
     let store = store_routes::configure(store, &env).await.inspect_err(|error| {
         tracing::error!(%error, "Board peer configuration failed during gateway startup");
     })?;
+    let gateway_ingress = board_server::gateway_ingress::config_from_env(&env)?;
+    if !gateway_ingress.is_empty() {
+        tracing::info!(
+            bindings = gateway_ingress.bindings.len(),
+            "gateway ingress bindings loaded"
+        );
+    }
     let queue = TaskQueue::open(&store).await?;
     let reactors = board_server::reactors::Reactors::open_with_env(&store, &env).await?;
     let gateway = Arc::new(Gateway {
