@@ -759,6 +759,15 @@ pub const INTERRUPTED_BEFORE_COMPLETION_OUTPUT: &str = "The previous response en
 pub const INTERRUPTED_TOOL_OUTPUT: &str =
     "Session interrupted: this tool may have executed. It was not automatically replayed.";
 
+/// Stored in place of the result of a call that was waiting for a person to
+/// allow it when its session stopped.
+///
+/// Nothing runs a call before it is allowed, so unlike
+/// [`INTERRUPTED_TOOL_OUTPUT`] this one is known: the call did not run.
+/// Telling the model it may have would have it check for an effect that cannot
+/// be there before it asks again.
+pub const AWAITING_APPROVAL_TOOL_OUTPUT: &str = "Session interrupted while this call was waiting for the user's approval. It was never approved and never ran: nothing was executed.";
+
 pub(crate) const MODEL_HANDLE_PREFIX: &str = "\n<command_output_handle>";
 
 pub(crate) const MODEL_HANDLE_SUFFIX: &str = "</command_output_handle>";

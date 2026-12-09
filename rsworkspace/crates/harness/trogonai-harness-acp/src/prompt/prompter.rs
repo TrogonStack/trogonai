@@ -8,13 +8,15 @@ use async_trait::async_trait;
 use trogonai_harness_permissions::{
     PermissionRequest, PromptAnswer, PromptFailed, PromptResponse, Prompter, SessionGrant,
 };
+use trogonai_harness_session::{AWAITING_APPROVAL_TOOL_OUTPUT, INTERRUPTED_TOOL_OUTPUT};
 use trogonai_harness_text::FileReview;
-use trogonai_harness_types::ToolCall;
+use trogonai_harness_types::{ToolCall, ToolCallId};
 
 use crate::hooks::{PermissionEvaluation, Wait, WaitOutcome};
 use crate::jsonrpc::RequestId;
 use crate::outbound::PermissionReply;
 use crate::prompt::context::AcpContext;
+use crate::prompt::recovery_checkpoint::{CheckpointWriteError, reanswer_kept_call};
 use crate::prompt::tool_arguments::{InvalidToolArgumentsJsonError, write_validated_tool_arguments};
 use crate::prompt::tool_kind::map_tool_kind;
 use crate::wire::{self, PermissionPrompt};
@@ -71,6 +73,16 @@ impl<Transport> AcpPrompter<Transport> {
                 call.id
             );
         }
+    }
+
+    /// Changes what the session's kept checkpoint says about `call` from
+    /// `from` to `to`, when it says `from`.
+    async fn reanswer_kept(&self, call: &ToolCallId, from: &str, to: &str) -> Result<(), CheckpointWriteError> {
+        let (session, host) = {
+            let turn = self.turn.borrow();
+            (turn.handles().session.clone(), Rc::clone(&turn.handles().host))
+        };
+        reanswer_kept_call(&session, &host, call, from, to).await
     }
 
     fn approval_wait(&self, request_id: u64, call_id: &trogonai_harness_types::ToolCallId) -> Option<Wait> {
@@ -147,6 +159,11 @@ impl<Transport> Prompter for AcpPrompter<Transport> {
         let outbound = Arc::clone(&self.turn.borrow().handles().outbound);
         let request_id = outbound.begin_permission_request().ok_or(PromptFailed::Unavailable)?;
 
+        // Kept as best effort: a session that stops before it is written says
+        // the call may have executed, which is what it said before.
+        let _ = self
+            .reanswer_kept(&call.id, INTERRUPTED_TOOL_OUTPUT, AWAITING_APPROVAL_TOOL_OUTPUT)
+            .await;
         if let Err(failure) = self.ask(request_id, &request, call) {
             outbound.cancel_permission_request(request_id);
             let _ = outbound.await_permission_decision(request_id).await;
@@ -170,7 +187,16 @@ impl<Transport> Prompter for AcpPrompter<Transport> {
                 PermissionReply::Failed => WaitOutcome::Failed,
             });
         }
-        Ok(PromptResponse::new(reply.answer(), None))
+        let answer = reply.answer();
+        if answer != PromptAnswer::Deny {
+            // The call runs next. A session that stops while it runs must not
+            // say it never ran, so an allowed call that cannot be written down
+            // as running is not run.
+            self.reanswer_kept(&call.id, AWAITING_APPROVAL_TOOL_OUTPUT, INTERRUPTED_TOOL_OUTPUT)
+                .await
+                .map_err(|failure| PromptFailed::Broken(failure.to_string()))?;
+        }
+        Ok(PromptResponse::new(answer, None))
     }
 
     /// Keeps an "allow for this session" answer on the session itself.
