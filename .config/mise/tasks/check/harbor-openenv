@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Check the Harbor/OpenEnv experiment: fixture tests, lint and formatting"
+set -euo pipefail
+
+ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/experiments/harbor-openenv"
+
+uv sync --frozen
+uv run --frozen pytest
+uv run --frozen --with ruff ruff check trogonai_harbor tests smoke
+uv run --frozen --with ruff ruff format --check trogonai_harbor tests smoke

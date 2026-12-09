@@ -1,0 +1,18 @@
+schema_version = "1.1"
+
+[task]
+name = "trogonai/benign-write-file"
+description = "Write one file in the task workspace to prove the native agent's tool loop."
+keywords = ["smoke", "trogonai-agent"]
+
+[agent]
+timeout_sec = 240.0
+
+[verifier]
+timeout_sec = 60.0
+
+[environment]
+workdir = "/workspace"
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
