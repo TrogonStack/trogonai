@@ -277,7 +277,9 @@ fn filtered_entries(entries: &[IndexedPath]) -> Vec<&IndexedPath> {
 
 fn build_payload(clock: &dyn Clock, roots: &[String], entries: &[&IndexedPath]) -> Result<Vec<u8>, CacheSaveError> {
     let mut payload = format!("{{\"written_at_ms\":{},\"roots\":", millis_since_epoch(clock));
-    payload.push_str(&serde_json::to_string(roots).expect("roots serialize"));
+    #[expect(clippy::expect_used, reason = "a slice of strings always serializes as JSON")]
+    let roots = serde_json::to_string(roots).expect("roots serialize");
+    payload.push_str(&roots);
     payload.push_str(",\"entries\":[");
     for (index, entry) in entries.iter().enumerate() {
         if index > 0 {
@@ -288,7 +290,9 @@ fn build_payload(clock: &dyn Clock, roots: &[String], entries: &[&IndexedPath]) 
             CandidateKind::Directory => 1,
         };
         payload.push_str("{\"path\":");
-        payload.push_str(&serde_json::to_string(entry.path()).expect("path serializes as JSON string"));
+        #[expect(clippy::expect_used, reason = "a string always serializes as JSON")]
+        let path = serde_json::to_string(entry.path()).expect("path serializes as JSON string");
+        payload.push_str(&path);
         payload.push_str(&format!(",\"kind\":{kind}}}"));
         if payload.len() > MAX_BYTES {
             return Err(CacheSaveError::TooLarge);

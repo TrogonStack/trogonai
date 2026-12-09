@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Resource exhaustion must not produce an apparently complete repository view.
 
 use std::num::{NonZeroU64, NonZeroUsize};

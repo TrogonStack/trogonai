@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 //! Actual repository discovery preserves typed index limits and compressed-name accounting.
 
 use std::num::{NonZeroU64, NonZeroUsize};

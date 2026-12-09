@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 //! Public path completion ranking and highlight guarantees.
 
 use std::sync::Arc;

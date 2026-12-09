@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! Edge cases of child worktrees, run against the real git.
 //!
 //! The process seam is the same plain `std::process` runner `worktree.rs`
