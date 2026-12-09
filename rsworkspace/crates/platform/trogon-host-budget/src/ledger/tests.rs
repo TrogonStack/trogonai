@@ -247,3 +247,29 @@ fn zero_cpu_counts_as_one() {
     admit(&mut l, req(0, 0), ANY);
     assert_eq!(l.lane_use(0), LaneUse { used: 1, running: 1 });
 }
+
+#[test]
+fn a_held_lease_starts_at_once_and_counts_against_queued_work() {
+    let mut l = slots(4, 1000, 0);
+    assert!(admit(&mut l, req(4, 800), ANY));
+    // The holder already runs: it is leased even with every slot and most memory taken,
+    // cut to what the lane and the budget hold.
+    let held = l
+        .hold(Request {
+            key: Some("harness".into()),
+            ..req(8, 5000)
+        })
+        .unwrap();
+    assert_eq!(l.get(held).map(|r| (r.cpu, r.mem_mb)), Some((4, 1000)));
+    assert!(l.hold(keyed("harness")).is_err(), "two holders of one key");
+    l.release(1);
+    // Work submitted now waits for the held CPU.
+    assert!(!admit(&mut l, req(1, 0), ANY));
+    l.release(held);
+    assert_eq!(l.pump(ANY), vec![held + 1]);
+    // A holder that asks for no CPU holds memory only: every slot stays free for builds.
+    let memory_only = l.hold(req(0, 500)).unwrap();
+    assert_eq!(l.lane_use(0), LaneUse { used: 1, running: 1 });
+    assert_eq!(l.mem_used_mb(), 500);
+    l.release(memory_only);
+}

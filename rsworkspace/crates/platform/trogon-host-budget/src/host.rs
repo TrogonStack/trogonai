@@ -161,6 +161,22 @@ impl ProcessTable {
     }
 }
 
+/// Memory process `pid` holds by itself, in MB, counted as [`ProcessTable`] counts it,
+/// without listing every process on the host.
+pub fn process_mb(pid: u32) -> u64 {
+    let rss_kb = if cfg!(target_os = "linux") {
+        0
+    } else {
+        Command::new("ps")
+            .args(["-o", "rss=", "-p", &pid.to_string()])
+            .output()
+            .ok()
+            .and_then(|out| String::from_utf8_lossy(&out.stdout).trim().parse().ok())
+            .unwrap_or(0)
+    };
+    resident_kb(pid, rss_kb) / 1024
+}
+
 /// What a process holds, in KB: on Linux its anonymous resident memory, else `rss_kb`.
 /// A Linux process that exited since `ps` listed it, or whose status cannot be read,
 /// counts nothing: a lease credited too little only waits longer.

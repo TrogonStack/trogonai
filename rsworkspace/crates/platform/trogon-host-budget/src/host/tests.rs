@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt as _;
+
 #[test]
 fn reads_psi_some_avg10() {
     let text = "some avg10=12.50 avg60=3.00 avg300=1.00 total=1\nfull avg10=1.00 avg60=0 avg300=0 total=1\n";
@@ -9,7 +12,6 @@ fn reads_psi_some_avg10() {
 #[cfg(target_os = "linux")]
 #[test]
 fn shared_pages_do_not_count_once_per_process() {
-    use std::os::unix::process::CommandExt as _;
     let spawn = |group: i32| {
         std::process::Command::new("sleep")
             .arg("30")
