@@ -1,3 +1,5 @@
+use trogonai_harness_types::Layout;
+
 /// Rows published from a pending resume source in one frame.
 pub const RESUME_PUBLICATION_ROWS_PER_FRAME: u32 = 64;
 
@@ -22,3 +24,9 @@ pub(super) const CANCELLED_GLYPH: &str = "\u{25aa}";
 pub(super) const DEFERRED_GLYPH: &str = "\u{21bb}";
 
 pub(super) const UNKNOWN_GLYPH: &str = "\u{25cc}";
+
+/// The terminal a transcript assumes until the first real size arrives.
+pub(super) const DEFAULT_LAYOUT: Layout = match Layout::from_size(24, 80, 4) {
+    Ok(layout) => layout,
+    Err(_) => panic!("a 24-row terminal holds a 4-row footer"),
+};

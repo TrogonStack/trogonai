@@ -263,14 +263,23 @@ fn running_note(snapshot: &Snapshot) -> Option<String> {
     if snapshot.state != SnapshotState::Running || !snapshot.retained {
         return None;
     }
-    let wait = serde_json::json!({
-        "action": "interact",
-        "session_id": snapshot.execution_id,
-        "yield_time_ms": MAX_WAIT_CEILING_MS,
-    });
+    let wait = serde_json::to_value(WaitCall {
+        action: "interact",
+        session_id: snapshot.execution_id.as_str(),
+        yield_time_ms: MAX_WAIT_CEILING_MS,
+    })
+    .ok()?;
     Some(format!(
         "The command is still running in the background. To wait for it, call shell with {wait}; do not run it again."
     ))
+}
+
+/// The exact call that waits on a command still running in the background.
+#[derive(Serialize)]
+struct WaitCall<'a> {
+    action: &'static str,
+    session_id: &'a str,
+    yield_time_ms: u32,
 }
 
 /// Whether the output being inspected is everything the command printed.

@@ -60,7 +60,7 @@ impl Schedule {
 #[derive(Clone, Default)]
 pub struct CacheKeepAlive {
     /// Dropping the sender stops the worker.
-    stop: Rc<RefCell<Option<mpsc::Sender<()>>>>,
+    stop: Rc<RefCell<Option<mpsc::SyncSender<()>>>>,
     /// What the re-sends cost, until the session records it.
     usage: Arc<Mutex<Vec<ProviderUsage>>>,
 }
@@ -87,7 +87,8 @@ impl CacheKeepAlive {
         clock: Arc<dyn Clock>,
     ) {
         self.stop();
-        let (sender, receiver) = mpsc::channel();
+        // Only dropping the sender signals the worker; no message is ever sent.
+        let (sender, receiver) = mpsc::sync_channel(1);
         let usage = Arc::clone(&self.usage);
         let started = thread::Builder::new()
             .name("trogonai-acp-cache-keepalive".to_owned())
