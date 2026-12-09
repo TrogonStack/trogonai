@@ -5,15 +5,16 @@ use std::{
 
 use buffa::{Message, MessageName};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, CommandId, Event, Headers, StreamAppend, StreamPosition, StreamRead,
-    StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, CommandId, Event, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
+    StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogon_identity_types::SubjectPrincipal;
 
 use crate::{
-    ChildAdmission, CreateAdmission, DispatchAdmission, SessionAdmission, SessionError, SessionFactCodec, SessionKey,
+    ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
+    SessionError, SessionFactCodec, SessionKey,
     history::{self, History},
-    lease::guarded,
+    lease::{guarded, require_live},
     original::{OriginalFields, Wire, bytes_field},
     wire,
 };
@@ -38,6 +39,12 @@ pub struct RecordedDispatch {
     pub inserted: bool,
 }
 
+struct ReadyAttemptHistory<L> {
+    history: History,
+    source: L,
+    deadline: Instant,
+}
+
 impl<S, A, C> SessionRuntime<S, A, C> {
     pub fn new(store: Arc<S>, admission: Arc<A>, codec: Arc<C>) -> Self {
         Self {
@@ -45,6 +52,126 @@ impl<S, A, C> SessionRuntime<S, A, C> {
             admission,
             codec,
         }
+    }
+}
+
+impl<S, A, C> SessionRuntime<S, A, C>
+where
+    S: StreamRead<SessionKey>,
+    A: SessionAdmission,
+    C: SessionFactCodec,
+{
+    /// Returns the observed history position for the exact current Ready attempt.
+    pub async fn verify_ready_attempt(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<StreamPosition>, SessionError> {
+        Ok(self
+            .read_ready_attempt(caller, key, execution_attempt_id, plan_digest)
+            .await?
+            .map(|ready| ready.history.position))
+    }
+
+    async fn read_ready_attempt(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<ReadyAttemptHistory<A::Lease>>, SessionError> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let source = guarded::<A::Lease, _>(&[], deadline, async {
+            self.admission
+                .authorize_source(caller, key)
+                .await
+                .map_err(|error| SessionError::Admission(Box::new(error)))
+        })
+        .await?;
+        let wire = Wire::new()?;
+        let history = history::load(
+            self.store.as_ref(),
+            self.codec.as_ref(),
+            &wire,
+            key,
+            &[&source],
+            deadline,
+        )
+        .await?;
+        require_live(&[&source], deadline)?;
+        Ok(history
+            .filter(|history| {
+                !history.terminal
+                    && history.attempt_source().is_some_and(|attempt| {
+                        attempt.ready.is_some()
+                            && attempt.started.execution_attempt_id == execution_attempt_id
+                            && attempt.started.session_execution_plan_digest.as_option() == Some(plan_digest)
+                    })
+            })
+            .map(|history| ReadyAttemptHistory {
+                history,
+                source,
+                deadline,
+            }))
+    }
+}
+
+impl<S, A, C> SessionRuntime<S, A, C>
+where
+    S: StreamRead<SessionKey>,
+    A: ReadyPlanAuthority,
+    C: SessionFactCodec,
+{
+    /// Returns the current plan identity without returning the retained plan or configuration bytes.
+    pub async fn authorize_ready_attempt(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<(StreamPosition, A::PlanIdentity)>, SessionError> {
+        let Some(ready) = self
+            .read_ready_attempt(caller, key, execution_attempt_id, plan_digest)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let (identity, plan_lease) = guarded(&[&ready.source], ready.deadline, async {
+            self.admission
+                .authorize_ready_plan(ReadyPlanAdmission {
+                    caller,
+                    key,
+                    session: &ready.history.started.value,
+                    original_session: &ready.history.started.original,
+                })
+                .await
+                .map_err(|error| SessionError::Admission(Box::new(error)))
+        })
+        .await?;
+        let position = ready.history.position;
+        let confirmed = guarded(&[&ready.source, &plan_lease], ready.deadline, async {
+            self.store
+                .read_stream_bounded(
+                    ReadStreamRequest {
+                        stream_id: key,
+                        from: ReadFrom::Position(position),
+                    },
+                    1,
+                )
+                .await
+                .map_err(|error| SessionError::Persistence(Box::new(error)))
+        })
+        .await?;
+        let retained_head = ready.history.originals.last().map(|(event, _, _)| event.id);
+        let confirmed_head = confirmed.events.first().map(|event| event.event.id);
+        Ok(
+            (confirmed.current_position == Some(position)
+                && retained_head.is_some()
+                && retained_head == confirmed_head)
+                .then_some((position, identity)),
+        )
     }
 }
 

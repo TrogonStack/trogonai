@@ -84,6 +84,9 @@ mod view;
 #[cfg(feature = "proto")]
 mod proto;
 
+#[cfg(feature = "egress-history")]
+pub mod egress_history;
+
 #[cfg(feature = "decider")]
 mod action_mapper;
 #[cfg(feature = "decider")]

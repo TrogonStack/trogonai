@@ -40,6 +40,8 @@
 
 mod key;
 mod reader;
+mod receipt;
+pub mod relay_journal;
 mod stream;
 mod writer;
 
@@ -48,9 +50,10 @@ pub use key::{
     relay_audit_event_id,
 };
 pub use reader::{AuditReadError, AuditReadQuery, AuditedFact, ConnectionAuditReader, CorrelationAssurance};
+pub use receipt::AuditAck;
 pub use stream::{
     CONNECTION_AUDIT_STREAM_NAME, CONNECTION_AUDIT_SUBJECT_PREFIX, ConnectionAuditStreamError,
     connection_audit_stream_config, open_connection_audit_stream, provision_connection_audit_stream,
     validate_connection_audit_stream,
 };
-pub use writer::{AuditAck, AuditWriteError, ConnectionAuditWriter, DEFAULT_AUDIT_ACK_TIMEOUT};
+pub use writer::{AuditWriteError, ConnectionAuditWriter, DEFAULT_AUDIT_ACK_TIMEOUT};

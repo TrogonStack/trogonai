@@ -159,6 +159,19 @@ pub struct CredentialRefreshRef {
             super::super::super::super::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
+    /// Captured before dispatch. Settlement also requires the matching dispatch in
+    /// credential history. Older links may omit these inputs.
+    ///
+    /// Field 4: `recovery_inputs`
+    #[serde(
+        rename = "recoveryInputs",
+        alias = "recovery_inputs",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub recovery_inputs: ::buffa::MessageField<
+        CredentialRefreshRecoveryInputs,
+        ::buffa::Inline<CredentialRefreshRecoveryInputs>,
+    >,
 }
 impl ::core::fmt::Debug for CredentialRefreshRef {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -166,6 +179,7 @@ impl ::core::fmt::Debug for CredentialRefreshRef {
             .field("resource_parent", &self.resource_parent)
             .field("secret_ref", &self.secret_ref)
             .field("refresh_operation_id", &self.refresh_operation_id)
+            .field("recovery_inputs", &self.recovery_inputs)
             .finish()
     }
 }
@@ -220,6 +234,14 @@ impl ::buffa::Message for CredentialRefreshRef {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.recovery_inputs.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.recovery_inputs.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -252,6 +274,14 @@ impl ::buffa::Message for CredentialRefreshRef {
                 buf,
             );
             self.refresh_operation_id.write_to(__cache, buf);
+        }
+        if self.recovery_inputs.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.recovery_inputs.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -298,6 +328,17 @@ impl ::buffa::Message for CredentialRefreshRef {
                     ctx,
                 )?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.recovery_inputs.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -308,6 +349,7 @@ impl ::buffa::Message for CredentialRefreshRef {
         self.resource_parent = ::buffa::MessageField::none();
         self.secret_ref = ::buffa::MessageField::none();
         self.refresh_operation_id = ::buffa::MessageField::none();
+        self.recovery_inputs = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for CredentialRefreshRef {
@@ -328,6 +370,352 @@ pub const __CREDENTIAL_REFRESH_REF_JSON_ANY: ::buffa::type_registry::JsonAnyEntr
     type_url: "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.CredentialRefreshRef",
     to_json: ::buffa::type_registry::any_to_json::<CredentialRefreshRef>,
     from_json: ::buffa::type_registry::any_from_json::<CredentialRefreshRef>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct CredentialRefreshRecoveryInputs {
+    /// Field 1: `original_store_version`
+    #[serde(
+        rename = "originalStoreVersion",
+        alias = "original_store_version",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub original_store_version: u64,
+    /// Field 2: `expected_bundle_generation`
+    #[serde(
+        rename = "expectedBundleGeneration",
+        alias = "expected_bundle_generation",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub expected_bundle_generation: u64,
+    /// Field 3: `fence`
+    #[serde(rename = "fence", with = "::buffa::json_helpers::uint64")]
+    pub fence: u64,
+    /// Presence distinguishes an omitted scope from an explicitly empty scope.
+    ///
+    /// Field 4: `requested_scope`
+    #[serde(
+        rename = "requestedScope",
+        alias = "requested_scope",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub requested_scope: ::buffa::MessageField<
+        RefreshRequestedScope,
+        ::buffa::Inline<RefreshRequestedScope>,
+    >,
+    /// Field 5: `granted_authority`
+    #[serde(rename = "grantedAuthority", alias = "granted_authority")]
+    pub granted_authority: ::buffa::MessageField<
+        super::super::super::super::connections::types::v1alpha1::GrantedAuthority,
+        ::buffa::Inline<
+            super::super::super::super::connections::types::v1alpha1::GrantedAuthority,
+        >,
+    >,
+}
+impl ::core::fmt::Debug for CredentialRefreshRecoveryInputs {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("CredentialRefreshRecoveryInputs")
+            .field("original_store_version", &self.original_store_version)
+            .field("expected_bundle_generation", &self.expected_bundle_generation)
+            .field("fence", &self.fence)
+            .field("requested_scope", &self.requested_scope)
+            .field("granted_authority", &self.granted_authority)
+            .finish()
+    }
+}
+impl CredentialRefreshRecoveryInputs {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.CredentialRefreshRecoveryInputs";
+}
+::buffa::impl_default_instance!(CredentialRefreshRecoveryInputs);
+impl ::buffa::MessageName for CredentialRefreshRecoveryInputs {
+    const PACKAGE: &'static str = "trogonai.secrets.broker.custody.v1alpha1";
+    const NAME: &'static str = "CredentialRefreshRecoveryInputs";
+    const FULL_NAME: &'static str = "trogonai.secrets.broker.custody.v1alpha1.CredentialRefreshRecoveryInputs";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.CredentialRefreshRecoveryInputs";
+}
+impl ::buffa::Message for CredentialRefreshRecoveryInputs {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size
+            += 1u64
+                + ::buffa::types::uint64_encoded_len(self.original_store_version) as u64;
+        size
+            += 1u64
+                + ::buffa::types::uint64_encoded_len(self.expected_bundle_generation)
+                    as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.fence) as u64;
+        if self.requested_scope.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.requested_scope.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.granted_authority.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.granted_authority.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_uint64_field(1u32, self.original_store_version, buf);
+        ::buffa::types::put_uint64_field(2u32, self.expected_bundle_generation, buf);
+        ::buffa::types::put_uint64_field(3u32, self.fence, buf);
+        if self.requested_scope.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.requested_scope.write_to(__cache, buf);
+        }
+        if self.granted_authority.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.granted_authority.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.original_store_version = ::buffa::types::decode_uint64(buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected_bundle_generation = ::buffa::types::decode_uint64(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.fence = ::buffa::types::decode_uint64(buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.requested_scope.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.granted_authority.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.original_store_version = 0u64;
+        self.expected_bundle_generation = 0u64;
+        self.fence = 0u64;
+        self.requested_scope = ::buffa::MessageField::none();
+        self.granted_authority = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for CredentialRefreshRecoveryInputs {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __CREDENTIAL_REFRESH_RECOVERY_INPUTS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.CredentialRefreshRecoveryInputs",
+    to_json: ::buffa::type_registry::any_to_json::<CredentialRefreshRecoveryInputs>,
+    from_json: ::buffa::type_registry::any_from_json::<CredentialRefreshRecoveryInputs>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct RefreshRequestedScope {
+    /// Field 1: `scopes`
+    #[serde(
+        rename = "scopes",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub scopes: ::buffa::alloc::vec::Vec<
+        super::super::super::super::connections::types::v1alpha1::ProviderScope,
+    >,
+}
+impl ::core::fmt::Debug for RefreshRequestedScope {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("RefreshRequestedScope").field("scopes", &self.scopes).finish()
+    }
+}
+impl RefreshRequestedScope {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.RefreshRequestedScope";
+}
+::buffa::impl_default_instance!(RefreshRequestedScope);
+impl ::buffa::MessageName for RefreshRequestedScope {
+    const PACKAGE: &'static str = "trogonai.secrets.broker.custody.v1alpha1";
+    const NAME: &'static str = "RefreshRequestedScope";
+    const FULL_NAME: &'static str = "trogonai.secrets.broker.custody.v1alpha1.RefreshRequestedScope";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.RefreshRequestedScope";
+}
+impl ::buffa::Message for RefreshRequestedScope {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.scopes {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.scopes {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.scopes.push(elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.scopes.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for RefreshRequestedScope {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __REFRESH_REQUESTED_SCOPE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.RefreshRequestedScope",
+    to_json: ::buffa::type_registry::any_to_json::<RefreshRequestedScope>,
+    from_json: ::buffa::type_registry::any_from_json::<RefreshRequestedScope>,
     is_wkt: false,
 };
 /// Stream identity is the full AcquisitionRef. Claim with NoStream before

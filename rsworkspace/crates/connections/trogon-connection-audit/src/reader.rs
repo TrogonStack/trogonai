@@ -7,8 +7,8 @@ use trogonai_proto::connections::types::v1alpha1::{AuditCorrelationId, Connectio
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 
 use crate::key::{AuditAuthorization, AuditFactKey, AuditFactKeyError, key_from_fact};
+use crate::receipt::AuditAck;
 use crate::stream::{ConnectionAuditStreamError, open_connection_audit_stream};
-use crate::writer::AuditAck;
 
 /// How the correlation id was bound.
 ///
@@ -141,6 +141,42 @@ impl ConnectionAuditReader {
 
     pub fn stream_name(&self) -> &str {
         &self.stream_name
+    }
+
+    /// Reads a specific historical acceptance, including after completion.
+    /// It is only evidence for publishing the terminal fact, never live admission.
+    pub async fn accepted_receipt(
+        &self,
+        query: &AuditReadQuery,
+        sequence: u64,
+        event_id: &str,
+    ) -> Result<AuditedFact, AuditReadError> {
+        query.validate()?;
+        let message = self.stream.get_raw_message(sequence).await.map_err(|error| {
+            if error.kind() == RawMessageErrorKind::NoMessageFound {
+                AuditReadError::NotFound
+            } else {
+                AuditReadError::Unavailable
+            }
+        })?;
+        if message.sequence != sequence
+            || event_id.is_empty()
+            || message.headers.get(NATS_MESSAGE_ID).map(|value| value.as_str()) != Some(event_id)
+        {
+            return Err(AuditReadError::InvalidSequence);
+        }
+        let fact = self
+            .observe(query, message.subject.as_str(), &message)?
+            .ok_or(AuditReadError::NotFound)?;
+        if !matches!(fact.fact.as_ref(), Some(connection_audit_fact::Fact::Accepted(_))) {
+            return Err(AuditReadError::NotAccepted("receipt is not an acceptance fact"));
+        }
+        let key = key_from_fact(&fact, query.correlation.clone())?;
+        Ok(AuditedFact {
+            acknowledgement: AuditAck::from_parts(event_id.to_owned(), self.stream_name.clone(), sequence, false, key),
+            fact,
+            correlation_assurance: CorrelationAssurance::CallerSupplied,
+        })
     }
 
     /// Returns the accepted fact for the exact tenant, invocation and

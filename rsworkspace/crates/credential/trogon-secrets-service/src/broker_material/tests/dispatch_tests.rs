@@ -322,6 +322,7 @@ async fn custody_refresh_link_requires_complete_facts_before_delegating() {
         refresh_operation_id: MessageField::some(CredentialOperationId {
             value: "refresh-op".to_owned(),
         }),
+        recovery_inputs: MessageField::default(),
     };
 
     link.link(&operation, complete.clone()).await.expect("linked");
@@ -453,7 +454,11 @@ struct FakeRecipients {
 }
 
 impl RecipientKeySource for FakeRecipients {
-    async fn resolve(&self, _recipient: &AcquisitionRecipient) -> Result<RegisteredRecipient, RecipientError> {
+    async fn resolve_recipient(
+        &self,
+        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        _recipient: &AcquisitionRecipient,
+    ) -> Result<RegisteredRecipient, RecipientError> {
         Ok(RegisteredRecipient {
             principal_id: PrincipalId {
                 value: "runtime".to_owned(),

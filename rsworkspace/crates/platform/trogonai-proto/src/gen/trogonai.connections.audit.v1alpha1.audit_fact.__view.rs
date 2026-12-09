@@ -2681,7 +2681,7 @@ pub struct ConnectionUseCompletedView<'a> {
     pub result: ::buffa::EnumValue<
         super::super::super::super::types::v1alpha1::ConnectionUseResult,
     >,
-    /// Present whenever the provider answered.
+    /// Present when the provider answered over the relay's HTTP path.
     ///
     /// Field 2: `provider_status_class`
     pub provider_status_class: ::core::option::Option<
@@ -3273,7 +3273,7 @@ impl ConnectionUseCompletedOwnedView {
     > {
         self.0.reborrow().result
     }
-    /// Present whenever the provider answered.
+    /// Present when the provider answered over the relay's HTTP path.
     ///
     /// Field 2: `provider_status_class`
     #[must_use]

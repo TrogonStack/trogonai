@@ -8,11 +8,8 @@
 //! an attempt and stage; it never supplies tenant, owner, issuer, app,
 //! resource, digest, probe shape or worker key material.
 //!
-//! The probe-worker registry is deliberately a separate narrow port: this
-//! checkout has no production registry that binds a worker service id to its
-//! registered xkey. [`UnavailableAccountIdentityProbeWorkerRegistry`] keeps
-//! that missing authority fail-closed rather than borrowing a broker or
-//! connections-service registration.
+//! Probe-worker admission uses a separate registry for the worker service id
+//! and its registered xkey.
 
 #![cfg(feature = "connector-authority")]
 
@@ -149,10 +146,49 @@ impl<S> ConnectorAccountIdentityHistory<ConsentRuntime, ConsentRuntime, Connecto
     }
 }
 
+pub trait AccountIdentityConnectionReader: Send + Sync {
+    type Error: Error + Send + Sync + 'static;
+
+    fn load_identity_connection(
+        &self,
+        parent: &ProjectResourceParent,
+        connection_id: &str,
+    ) -> impl Future<Output = Result<Option<Connection>, Self::Error>> + Send;
+}
+
+impl<T: ConsentConnection + Send + Sync> AccountIdentityConnectionReader for T {
+    type Error = T::Error;
+
+    async fn load_identity_connection(
+        &self,
+        parent: &ProjectResourceParent,
+        connection_id: &str,
+    ) -> Result<Option<Connection>, Self::Error> {
+        self.load_connection(parent, connection_id)
+            .await
+            .map(|entry| entry.map(|(connection, _revision)| connection))
+    }
+}
+
+pub(crate) struct RuntimeIdentityConnections(pub ConnectorRuntime);
+
+impl AccountIdentityConnectionReader for RuntimeIdentityConnections {
+    type Error = trogon_connector_control::runtime::RuntimeError;
+
+    async fn load_identity_connection(
+        &self,
+        parent: &ProjectResourceParent,
+        connection_id: &str,
+    ) -> Result<Option<Connection>, Self::Error> {
+        let (state, _revision) = self.0.load_connection(parent, connection_id).await?;
+        Ok(state.present().cloned())
+    }
+}
+
 impl<A, C, R, S> AccountIdentityHistory for ConnectorAccountIdentityHistory<A, C, R, S>
 where
     A: AttemptStore + Send + Sync,
-    C: ConsentConnection + Send + Sync,
+    C: AccountIdentityConnectionReader,
     R: ConsentRedirectAuthority + Send + Sync,
     S: StreamRead<str> + StreamAppend<str>,
 {
@@ -213,9 +249,9 @@ where
             protected: staged.protection.is_some(),
         };
 
-        let Some((connection, _)) = self
+        let Some(connection) = self
             .connections
-            .load_connection(parent, &connection_id.value)
+            .load_identity_connection(parent, &connection_id.value)
             .await
             .map_err(|error| AccountIdentityHistoryError::Connection(Box::new(error)))?
         else {
@@ -319,9 +355,7 @@ pub enum AccountIdentityProbeWorkerRegistryError {
 
 /// The authoritative binding between a probe-worker service id and its xkey.
 ///
-/// There is no production implementation in this checkout. In particular, a
-/// broker or connections-service registration is a different authority and
-/// must not be substituted for it.
+/// Probe workers have their own registrations and service authorization.
 pub trait AccountIdentityProbeWorkerRegistry: Send + Sync + 'static {
     fn probe_worker(
         &self,

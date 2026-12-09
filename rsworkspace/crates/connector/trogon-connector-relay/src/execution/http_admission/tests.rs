@@ -612,13 +612,19 @@ async fn rejected_provider_response_is_durable_without_upstream_content() {
     };
     assert_eq!(rejection.code(), "PROVIDER_RESPONSE_REJECTED");
     assert_eq!(rejection.status(), 502);
+    let terminal = journal.load(&key).await.unwrap();
     assert_eq!(
-        journal.load(&key).await.unwrap().terminal(),
+        terminal.terminal(),
         Some(&TerminalOutcome::Completed {
             result: "PROVIDER_RESPONSE_REJECTED".to_owned(),
             response_bytes: 0,
         }),
         "{outcome:?}"
+    );
+    assert_eq!(terminal.terminal_provider_status(), Some(200));
+    assert_eq!(
+        terminal.terminal_provider_bytes_read(),
+        Some("fixture-body".len() as u64)
     );
     assert!(matches!(
         admission.admit(&request.as_request(), 7).await,

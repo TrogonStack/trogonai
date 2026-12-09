@@ -1941,6 +1941,16 @@ pub struct DispatchRefresh {
             super::super::super::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
+    /// The authoritative end of this sender's write authority. Recovery may
+    /// record an unobserved outcome only at or after this instant. The sender
+    /// must not begin provider I/O after it.
+    ///
+    /// Field 8: `sender_expires_at`
+    #[serde(rename = "senderExpiresAt", alias = "sender_expires_at")]
+    pub sender_expires_at: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+        ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+    >,
 }
 impl ::core::fmt::Debug for DispatchRefresh {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -1952,6 +1962,7 @@ impl ::core::fmt::Debug for DispatchRefresh {
             .field("trigger", &self.trigger)
             .field("redispatch", &self.redispatch)
             .field("resource_parent", &self.resource_parent)
+            .field("sender_expires_at", &self.sender_expires_at)
             .finish()
     }
 }
@@ -2023,6 +2034,14 @@ impl ::buffa::Message for DispatchRefresh {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.sender_expires_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.sender_expires_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2066,6 +2085,14 @@ impl ::buffa::Message for DispatchRefresh {
                 buf,
             );
             self.resource_parent.write_to(__cache, buf);
+        }
+        if self.sender_expires_at.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.sender_expires_at.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -2146,6 +2173,17 @@ impl ::buffa::Message for DispatchRefresh {
                     ctx,
                 )?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.sender_expires_at.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2160,6 +2198,7 @@ impl ::buffa::Message for DispatchRefresh {
         self.trigger = ::buffa::EnumValue::from(0);
         self.redispatch = ::buffa::MessageField::none();
         self.resource_parent = ::buffa::MessageField::none();
+        self.sender_expires_at = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for DispatchRefresh {
@@ -2227,6 +2266,16 @@ pub struct CommitRefresh {
             super::super::super::connections::types::v1alpha1::CredentialResourceParent,
         >,
     >,
+    /// True only for a custody recovery that attributed the exact durable
+    /// successor. An ordinary sender cannot settle after OutcomeUnknown.
+    ///
+    /// Field 6: `recovery_settlement`
+    #[serde(
+        rename = "recoverySettlement",
+        alias = "recovery_settlement",
+        with = "::buffa::json_helpers::proto_bool"
+    )]
+    pub recovery_settlement: bool,
 }
 impl ::core::fmt::Debug for CommitRefresh {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2236,6 +2285,7 @@ impl ::core::fmt::Debug for CommitRefresh {
             .field("bundle_generation", &self.bundle_generation)
             .field("bundle", &self.bundle)
             .field("resource_parent", &self.resource_parent)
+            .field("recovery_settlement", &self.recovery_settlement)
             .finish()
     }
 }
@@ -2299,6 +2349,7 @@ impl ::buffa::Message for CommitRefresh {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2341,6 +2392,7 @@ impl ::buffa::Message for CommitRefresh {
             );
             self.resource_parent.write_to(__cache, buf);
         }
+        ::buffa::types::put_bool_field(6u32, self.recovery_settlement, buf);
     }
     fn merge_field(
         &mut self,
@@ -2404,6 +2456,13 @@ impl ::buffa::Message for CommitRefresh {
                     ctx,
                 )?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.recovery_settlement = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2416,6 +2475,7 @@ impl ::buffa::Message for CommitRefresh {
         self.bundle_generation = 0u64;
         self.bundle = ::buffa::MessageField::none();
         self.resource_parent = ::buffa::MessageField::none();
+        self.recovery_settlement = false;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for CommitRefresh {
@@ -2762,6 +2822,29 @@ pub struct RecordRefreshOutcomeUnknown {
             super::super::super::connections::types::v1alpha1::CredentialOperationId,
         >,
     >,
+    /// Field 4: `expected_bundle_generation`
+    #[serde(
+        rename = "expectedBundleGeneration",
+        alias = "expected_bundle_generation",
+        with = "::buffa::json_helpers::uint64"
+    )]
+    pub expected_bundle_generation: u64,
+    /// Field 5: `fence`
+    #[serde(rename = "fence", with = "::buffa::json_helpers::uint64")]
+    pub fence: u64,
+    /// Recovery sets this only after observing the durable sender expiry. The
+    /// decider checks it against the expiry in UnsettledRefresh.
+    ///
+    /// Field 6: `sender_expiry_observed_at`
+    #[serde(
+        rename = "senderExpiryObservedAt",
+        alias = "sender_expiry_observed_at",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub sender_expiry_observed_at: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Timestamp,
+        ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+    >,
     /// Field 3: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
@@ -2776,6 +2859,9 @@ impl ::core::fmt::Debug for RecordRefreshOutcomeUnknown {
         f.debug_struct("RecordRefreshOutcomeUnknown")
             .field("secret_ref", &self.secret_ref)
             .field("operation_id", &self.operation_id)
+            .field("expected_bundle_generation", &self.expected_bundle_generation)
+            .field("fence", &self.fence)
+            .field("sender_expiry_observed_at", &self.sender_expiry_observed_at)
             .field("resource_parent", &self.resource_parent)
             .finish()
     }
@@ -2831,6 +2917,19 @@ impl ::buffa::Message for RecordRefreshOutcomeUnknown {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        size
+            += 1u64
+                + ::buffa::types::uint64_encoded_len(self.expected_bundle_generation)
+                    as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.fence) as u64;
+        if self.sender_expiry_observed_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.sender_expiry_observed_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2863,6 +2962,16 @@ impl ::buffa::Message for RecordRefreshOutcomeUnknown {
                 buf,
             );
             self.resource_parent.write_to(__cache, buf);
+        }
+        ::buffa::types::put_uint64_field(4u32, self.expected_bundle_generation, buf);
+        ::buffa::types::put_uint64_field(5u32, self.fence, buf);
+        if self.sender_expiry_observed_at.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.sender_expiry_observed_at.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -2909,6 +3018,31 @@ impl ::buffa::Message for RecordRefreshOutcomeUnknown {
                     ctx,
                 )?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected_bundle_generation = ::buffa::types::decode_uint64(buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.fence = ::buffa::types::decode_uint64(buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.sender_expiry_observed_at.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2919,6 +3053,9 @@ impl ::buffa::Message for RecordRefreshOutcomeUnknown {
         self.secret_ref = ::buffa::MessageField::none();
         self.operation_id = ::buffa::MessageField::none();
         self.resource_parent = ::buffa::MessageField::none();
+        self.expected_bundle_generation = 0u64;
+        self.fence = 0u64;
+        self.sender_expiry_observed_at = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for RecordRefreshOutcomeUnknown {

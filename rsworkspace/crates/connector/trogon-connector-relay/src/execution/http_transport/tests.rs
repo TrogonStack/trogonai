@@ -127,6 +127,15 @@ fn reviewed_transport() -> HttpTransport {
     HttpTransport::new(EgressPolicy::reviewed(), TransportLimits::platform()).unwrap()
 }
 
+#[test]
+fn fixture_egress_is_confined_to_loopback_addresses() {
+    let policy = EgressPolicy::loopback_fixture();
+    assert!(policy.permits_address("127.0.0.1".parse().unwrap()));
+    assert!(policy.permits_address("::1".parse().unwrap()));
+    assert!(!policy.permits_address("10.0.0.1".parse().unwrap()));
+    assert!(!policy.permits_address("8.8.8.8".parse().unwrap()));
+}
+
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|window| window == needle)
 }

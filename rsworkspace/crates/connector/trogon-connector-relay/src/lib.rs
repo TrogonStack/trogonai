@@ -52,8 +52,8 @@ pub use execution::{
     McpExecutionAuthorityParts, McpExecutionError, McpInvocationDenial, McpInvocationRevalidator,
     McpJournalNotSentReason, McpReplayStatus, McpRequestError, McpResponseError, McpRevalidatedAuthority,
     McpSendAuthorization, McpSignedRequestIdentity, McpToolExecutor, McpToolRequest, McpToolResponse,
-    McpUnknownOutcomeReason, RelayJournalCorrelation, ReplayStatus, RevalidatedAuthority, RevalidationRequest,
-    SendAuthorization, TransportError, TransportLimits, VerifiedHttpInvocation,
+    McpUnknownOutcomeReason, ProviderResponseObservation, RelayJournalCorrelation, ReplayStatus, RevalidatedAuthority,
+    RevalidationRequest, SendAuthorization, TransportError, TransportLimits, VerifiedHttpInvocation,
 };
 pub use journal::{
     ClaimInvocation, DeciderJournal, FenceOwner, JetStreamRelayJournal, JournalError, RecordAcceptance,

@@ -18,17 +18,6 @@
 //! reappear under the same revision, fence and reply key; that rollback
 //! protection cannot live only in this stateless adapter's process memory.
 //!
-//! This checkout does not yet contain an implementation of that owner for
-//! broker executors. Workload registration binds an attested SPIFFE identity
-//! to tenant, project, role, revision, recovery fence and lease, but its
-//! contract has neither the executor's reply xkey nor the tenant account.
-//! The relay's `ExecutorXkey` is local configuration, not a durable
-//! registration. The capsule registry is scoped to capsule callers and has
-//! no execution-project scope, revision or lease. Wiring any of those as the
-//! executor owner would invent the missing authority. Until the real owner
-//! supplies the complete [`AuthoritativeExecutorRegistration`], broker
-//! startup must keep custody admission fail-closed.
-
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::SystemTime;
@@ -38,11 +27,17 @@ use trogon_std::time::{EpochClock, SystemClock};
 use trogonai_proto::connections::types::v1alpha1::{PrincipalId, ProjectResourceParent};
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionRecipient, AcquisitionRef};
 
 use super::admission::{AdmissionError, ExecutorRegistration, ExecutorRegistry};
 use super::custody_admission::{CustodyExecutorAuthority, CustodyExecutorQuery, DurableExecutor};
 use super::ports::TenantDirectory;
+use crate::broker_material::{RecipientError, RecipientKeySource, RegisteredRecipient};
 use crate::{ReleaseCaller, RequesterXkey, TenantAccount};
+
+pub mod history;
+pub mod jetstream;
+pub mod provisioning;
 
 /// The durable identity of one executor registration.
 #[derive(Clone, Debug, PartialEq)]
@@ -141,7 +136,7 @@ where
         &self,
         key: &ExecutorRegistrationKey,
         project: Option<&ProjectResourceParent>,
-    ) -> Result<DurableExecutor, AdmissionError> {
+    ) -> Result<(DurableExecutor, RequesterXkey), AdmissionError> {
         if key.tenant_id.value.is_empty() || key.principal_id.value.is_empty() {
             return Err(denied());
         }
@@ -160,10 +155,13 @@ where
         if tenant_node != key.tenant_id {
             return Err(denied());
         }
-        Ok(DurableExecutor {
-            registration,
-            tenant_account: record.tenant_account,
-        })
+        Ok((
+            DurableExecutor {
+                registration,
+                tenant_account: record.tenant_account,
+            },
+            record.reply_xkey,
+        ))
     }
 
     fn observe_registration(
@@ -249,6 +247,7 @@ where
             Some(&project),
         )
         .await
+        .map(|(executor, _)| executor)
     }
 }
 
@@ -270,11 +269,61 @@ where
                 value: caller.runtime_service().as_str().to_owned(),
             },
         };
-        let executor = self.resolve_key(&key, None).await?;
+        let (executor, _) = self.resolve_key(&key, None).await?;
         if &executor.tenant_account != caller.tenant() {
             return Err(denied());
         }
         Ok(executor.registration)
+    }
+}
+
+impl<O, T, C> RecipientKeySource for ExecutorRegistrationAuthority<O, T, C>
+where
+    O: ExecutorRegistrationOwner,
+    T: TenantDirectory,
+    C: EpochClock,
+{
+    async fn resolve_recipient(
+        &self,
+        acquisition: &AcquisitionRef,
+        recipient: &AcquisitionRecipient,
+    ) -> Result<RegisteredRecipient, RecipientError> {
+        let key = ExecutorRegistrationKey {
+            tenant_id: acquisition
+                .tenant_id
+                .as_option()
+                .cloned()
+                .ok_or(RecipientError::NotFound)?,
+            principal_id: recipient
+                .principal_id
+                .as_option()
+                .cloned()
+                .ok_or(RecipientError::NotFound)?,
+        };
+        let project = acquisition
+            .resource_parent
+            .as_option()
+            .ok_or(RecipientError::NotFound)?;
+        let (executor, xkey) = self
+            .resolve_key(&key, Some(project))
+            .await
+            .map_err(|error| match error {
+                AdmissionError::Unavailable => RecipientError::Unavailable,
+                _ => RecipientError::NotFound,
+            })?;
+        let registration = executor.registration;
+        if registration.registration_revision != recipient.registration_revision
+            || registration.recovery_fence != recipient.recovery_fence
+            || registration.reply_key_sha256 != recipient.reply_key_sha256
+        {
+            return Err(RecipientError::NotFound);
+        }
+        Ok(RegisteredRecipient {
+            principal_id: registration.principal_id,
+            registration_revision: registration.registration_revision,
+            recovery_fence: registration.recovery_fence,
+            xkey,
+        })
     }
 }
 

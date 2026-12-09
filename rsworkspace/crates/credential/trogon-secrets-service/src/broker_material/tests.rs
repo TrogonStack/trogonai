@@ -12,10 +12,12 @@ use trogon_secret_store::{
 use trogon_std::time::FixedEpochClock;
 use trogonai_proto::connections::types::v1alpha1::{
     AccessExpiry, AuditCorrelationId, ConnectionRef, CredentialBinding, CredentialOperationId, CredentialRoleName,
-    Digest as TypesDigest, GrantedAuthority, PrincipalId, ProviderScope, ScopeEvidence, access_expiry::Evidence,
+    Digest as TypesDigest, GrantedAuthority, PrincipalId, ProjectResourceParent, ProviderScope, ScopeEvidence,
+    access_expiry::Evidence,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
-use trogonai_proto::secrets::broker::custody::v1alpha1::CustodyOperationRef;
+use trogonai_proto::projects::projects::v1alpha1::ProjectId;
+use trogonai_proto::secrets::broker::custody::v1alpha1::{CredentialRefreshRef, CustodyOperationRef};
 use trogonai_proto::secrets::broker::v1alpha1::{
     AcquisitionAcceptance, AcquisitionPurpose, AcquisitionRecipient, AcquisitionRef, CredentialReply,
     SealedCredentialReply, acquisition_purpose, credential_reply,
@@ -222,6 +224,7 @@ impl SecretStoreTokenSetGet for FakeStore {
 struct FakeKeyPolicy {
     calls: Arc<Mutex<usize>>,
     decisions: Arc<Mutex<Vec<KeyPolicyDecision>>>,
+    senders: Arc<Mutex<Vec<(RefreshDispatch, TokenSetRef)>>>,
 }
 
 impl FakeKeyPolicy {
@@ -229,6 +232,7 @@ impl FakeKeyPolicy {
         Self {
             calls: Arc::new(Mutex::new(0)),
             decisions: Arc::new(Mutex::new(decisions)),
+            senders: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -248,6 +252,19 @@ impl KeyPolicy for FakeKeyPolicy {
         } else {
             Ok(decisions.remove(0))
         }
+    }
+
+    async fn recheck_refresh_sender(
+        &self,
+        request: KeyPolicyRequest,
+        dispatch: &DurableRefreshDispatch,
+        original: &TokenSetRef,
+    ) -> Result<KeyPolicyDecision, Self::Error> {
+        self.senders
+            .lock()
+            .unwrap()
+            .push((dispatch.dispatch().clone(), original.clone()));
+        self.recheck(request).await
     }
 }
 
@@ -305,7 +322,11 @@ impl FakeRecipients {
 }
 
 impl RecipientKeySource for FakeRecipients {
-    async fn resolve(&self, _recipient: &AcquisitionRecipient) -> Result<RegisteredRecipient, RecipientError> {
+    async fn resolve_recipient(
+        &self,
+        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        _recipient: &AcquisitionRecipient,
+    ) -> Result<RegisteredRecipient, RecipientError> {
         Ok(RegisteredRecipient {
             principal_id: self.principal.clone(),
             registration_revision: self.registration_revision,
@@ -789,6 +810,61 @@ async fn refresh_appends_write_ahead_then_rotates_and_commits() {
     assert_eq!(plaintext.fence, 2);
 }
 
+#[derive(Clone, Default)]
+struct ObservedRefreshLink(Arc<Mutex<Option<CredentialRefreshRef>>>);
+
+impl RefreshDispatchLink for ObservedRefreshLink {
+    async fn link(&self, _operation: &CustodyOperationRef, refresh: CredentialRefreshRef) -> Result<(), ()> {
+        *self.0.lock().unwrap() = Some(refresh);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn refresh_links_to_the_connection_custody_project_across_projects() {
+    let project = |value: &str| ProjectResourceParent {
+        project_id: MessageField::some(ProjectId {
+            value: value.to_owned(),
+        }),
+    };
+    let custody_project = project("connection-custody");
+    let mut request = refresh_request();
+    request.material.operation.acquisition_ref = MessageField::some(AcquisitionRef {
+        resource_parent: MessageField::some(project("execution")),
+        ..request.material.operation.acquisition_ref.as_option().unwrap().clone()
+    });
+    request.material.acceptance.connection_ref = MessageField::some(ConnectionRef {
+        resource_parent: MessageField::some(custody_project.clone()),
+        ..ConnectionRef::default()
+    });
+    let link = ObservedRefreshLink::default();
+    let profile = RefreshProfile {
+        scope: Some(vec!["read".to_owned()]),
+        ..profile()
+    };
+    let coordinator = coordinator_with_profile(
+        FakeProviderHttp::new(provider_response(
+            200,
+            r#"{"access_token":"new-access","token_type":"Bearer","expires_in":3600,"scope":"read"}"#,
+        )),
+        FakeJournal::default(),
+        FakeRotations::default(),
+        FakeTokenSetSealer::default(),
+        profile.clone(),
+    )
+    .with_link(link.clone());
+
+    coordinator.refresh(request).await.expect("refresh");
+    let observed = link.0.lock().unwrap().clone().expect("durable link");
+    assert_eq!(observed.resource_parent.as_option(), Some(&custody_project));
+    let recovery = observed.recovery_inputs.as_option().expect("recovery inputs");
+    assert_eq!(recovery.original_store_version, 3);
+    assert_eq!(recovery.expected_bundle_generation, 1);
+    assert_eq!(recovery.fence, profile.fence);
+    assert_eq!(recovery.requested_scope.scopes[0].value, "read");
+    assert_eq!(recovery.granted_authority.as_option(), Some(&profile.granted_authority));
+}
+
 #[tokio::test]
 async fn refresh_with_an_omitted_replacement_does_not_retain_a_consumed_token() {
     let http = FakeProviderHttp::new(provider_response(
@@ -918,6 +994,14 @@ async fn a_key_pause_during_dispatch_does_not_strand_the_rotated_token() {
     ));
     assert_eq!(http.requests(), 1);
     assert_eq!(journal.entries(), vec!["dispatch", "cas", "commit"]);
+    let senders = policy.senders.lock().unwrap();
+    let [(sender, original)] = senders.as_slice() else {
+        panic!("expected one acknowledged sender check");
+    };
+    assert_eq!(sender.operation_id.value, "refresh-op");
+    assert_eq!(sender.secret_ref, secret_ref());
+    assert_eq!(sender.fence, profile().fence);
+    assert_eq!(*original, selected().store_ref);
     assert_eq!(
         policy.decisions.lock().expect("policy").as_slice(),
         [KeyPolicyDecision::Denied]

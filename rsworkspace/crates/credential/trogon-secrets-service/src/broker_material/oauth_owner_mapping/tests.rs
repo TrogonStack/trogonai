@@ -2,21 +2,25 @@ use std::convert::Infallible;
 
 use buffa::MessageField;
 use trogon_credential_domain::{CredentialOwnerId, CredentialVersion};
+use trogon_decider_runtime::CommandExecution;
+use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secret_store::{TokenSetId, TokenSetLocator, TokenSetRef};
 use trogonai_proto::connections::types::v1alpha1::{
-    ConnectionId, CredentialResourceParent, ProjectResourceParent, credential_resource_parent,
+    AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, ConnectionId, CredentialResourceParent,
+    GrantedAuthority, ProjectResourceParent, ScopeEvidence, StagePromotionBinding, StagePromotionProtection,
+    access_expiry, credential_resource_parent,
 };
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
-use trogonai_proto::secrets::credentials::state::v1alpha1::{Credential, State, state};
+use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
 use trogonai_proto::secrets::credentials::v1alpha1::{
     CredentialConnectionSubject, CredentialKind, CredentialLifecycle, CredentialPurpose, CredentialSubject,
-    TokenBundle, credential_subject,
+    PromoteTokenBundle, TokenBundle, credential_subject,
 };
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 
 use crate::broker_credential_history::{
-    CredentialHistoryRead, CredentialHistorySnapshot, CredentialHistoryState, RefreshAdmission,
+    CredentialHistoryStore, CredentialHistoryStoreConfig, PromoteTokenSet, credential_history_stream_id,
 };
 
 use super::*;
@@ -102,6 +106,182 @@ fn reservation(owner_id: CredentialOwnerId, version: u64) -> LiveTokenSetOwnerRe
         .expect("reservation")
 }
 
+#[tokio::test]
+async fn jetstream_owner_reservation_has_one_winner_and_cannot_be_recreated_after_delete() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let bucket = js
+        .create_key_value(kv::Config {
+            bucket: "test_live_token_set_owners".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let store = KvLiveTokenSetOwnerStore::new(bucket.clone());
+    let registry = LiveTokenSetOwnerRegistry::new(store.clone());
+    let first = reservation(owner("owner-a"), 1);
+    let second = reservation(owner("owner-b"), 1);
+    let (first_result, second_result) = tokio::join!(registry.reserve(first.clone()), registry.reserve(second.clone()));
+    let winner = match (first_result, second_result) {
+        (Ok(_), Err(LiveTokenSetOwnerError::Conflict)) => first,
+        (Err(LiveTokenSetOwnerError::Conflict), Ok(_)) => second,
+        results => panic!("exactly one owner must win: {results:?}"),
+    };
+    let stored_key = store.key(winner.key());
+    let revision = bucket.entry(&stored_key).await.unwrap().unwrap().revision;
+    registry
+        .reserve(reservation(winner.owner_id().clone(), 2))
+        .await
+        .unwrap();
+    assert_eq!(bucket.entry(&stored_key).await.unwrap().unwrap().revision, revision);
+
+    bucket.delete(&stored_key).await.unwrap();
+    assert_eq!(registry.reserve(winner).await, Err(LiveTokenSetOwnerError::Conflict));
+}
+
+#[tokio::test]
+async fn jetstream_owner_resolution_proves_the_requested_custody_project() {
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    let bucket = "test_project_token_set_owners";
+    js.create_key_value(kv::Config {
+        bucket: bucket.to_owned(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let history = CredentialHistoryStore::open(js.clone(), CredentialHistoryStoreConfig::new(parent()))
+        .await
+        .unwrap();
+    let registry = LiveTokenSetOwnerRegistry::open(&js, bucket).await.unwrap();
+    let first = request(1);
+    let second = request_for(tenant(), parent_for(other_project()), secret(), 2);
+    let first_store_ref = live_store_ref(owner("owner-a"), 1);
+    let second_store_ref = live_store_ref(owner("owner-b"), 2);
+    for (request, store_ref) in [(&first, &first_store_ref), (&second, &second_store_ref)] {
+        registry
+            .reserve(
+                LiveTokenSetOwnerReservation::new(
+                    request.tenant_id.clone(),
+                    request.resource_parent.clone(),
+                    secret(),
+                    store_ref.clone(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+    let resolver = registry.resolver(&history);
+
+    CommandExecution::new(history.inner(), &promotion_for(project(), 1))
+        .execute()
+        .await
+        .unwrap();
+    let scoped_history = ScopedCustodyCredentialHistory::new(history.inner().clone());
+    use crate::broker_material::OAuthCredentialStateSource;
+    let first_state = OAuthCredentialStateSource::load(&scoped_history, &first.resource_parent, &secret())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first_state.current_version, first.secret_version);
+    assert!(
+        OAuthCredentialStateSource::load(&scoped_history, &second.resource_parent, &secret())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(resolver.resolve(&first).await.unwrap(), first_store_ref);
+    assert_eq!(
+        resolver.resolve(&second).await.unwrap_err(),
+        LiveTokenSetOwnerError::NotPromoted
+    );
+
+    CommandExecution::new(history.inner(), &promotion_for(other_project(), 2))
+        .execute()
+        .await
+        .unwrap();
+    let second_state = OAuthCredentialStateSource::load(&scoped_history, &second.resource_parent, &secret())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second_state.current_version, second.secret_version);
+    assert_eq!(resolver.resolve(&second).await.unwrap(), second_store_ref);
+    assert_eq!(resolver.resolve(&first).await.unwrap(), first_store_ref);
+    let mut wrong_version = second.clone();
+    wrong_version.secret_version.version = 1;
+    assert_eq!(
+        resolver.resolve(&wrong_version).await.unwrap_err(),
+        LiveTokenSetOwnerError::HistoryMismatch
+    );
+}
+
+#[tokio::test]
+async fn owner_registry_startup_requires_a_provisioned_nonexpiring_bucket() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let bucket = "test_expiring_token_set_owners";
+    assert!(matches!(
+        LiveTokenSetOwnerRegistry::open(&js, bucket).await,
+        Err(LiveTokenSetOwnerError::StoreUnavailable)
+    ));
+    js.create_key_value(kv::Config {
+        bucket: bucket.to_owned(),
+        max_age: std::time::Duration::from_secs(60),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        LiveTokenSetOwnerRegistry::open(&js, bucket).await,
+        Err(LiveTokenSetOwnerError::UnsafeBucket)
+    ));
+}
+
+fn promotion_for(project: ProjectResourceParent, version: u64) -> PromoteTokenSet {
+    let attempt = AuthorizationAttemptRef {
+        attempt_id: MessageField::some(AuthorizationAttemptId {
+            value: "attempt-1".to_owned(),
+        }),
+        resource_parent: MessageField::some(project.clone()),
+    };
+    let connection = ConnectionId {
+        value: "connection-1".to_owned(),
+    };
+    let parent = parent_for(project);
+    PromoteTokenSet {
+        stream_id: credential_history_stream_id(&parent, &secret()).unwrap(),
+        command: PromoteTokenBundle {
+            secret_ref: MessageField::some(secret()),
+            connection_id: MessageField::some(connection.clone()),
+            attempt_ref: MessageField::some(attempt.clone()),
+            staged_secret_ref: MessageField::some(other_secret()),
+            bundle_generation: 1,
+            bundle: MessageField::some(TokenBundle {
+                secret_version_ref: MessageField::some(version_ref(secret(), version)),
+                granted_authority: MessageField::some(GrantedAuthority {
+                    evidence: ScopeEvidence::ProviderReported.into(),
+                    ..Default::default()
+                }),
+                access_expiry: MessageField::some(AccessExpiry {
+                    evidence: Some(access_expiry::Evidence::Unknown(Box::default())),
+                }),
+                ..Default::default()
+            }),
+            resource_parent: MessageField::some(parent),
+            promotion_protection: MessageField::some(StagePromotionProtection {
+                binding: MessageField::some(StagePromotionBinding {
+                    attempt_ref: MessageField::some(attempt),
+                    staged_bundle_ref: MessageField::some(version_ref(other_secret(), 1)),
+                    connection_id: MessageField::some(connection),
+                    authorization_generation: 1,
+                }),
+                stage_stream_revision: 1,
+            }),
+        },
+    }
+}
+
 fn request(version: u64) -> TenantBoundSecretVersion {
     request_for(tenant(), parent(), secret(), version)
 }
@@ -153,29 +333,22 @@ fn credential(version: u64) -> Credential {
 
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("history unavailable")]
-struct HistoryUnavailable;
+struct HistoryUnavailableError;
 
 #[derive(Clone)]
 struct FakeHistory {
-    snapshot: Result<Option<Credential>, HistoryUnavailable>,
+    snapshot: Result<Option<Credential>, HistoryUnavailableError>,
 }
 
-impl CredentialHistoryRead for FakeHistory {
-    type Error = HistoryUnavailable;
+impl CustodyCredentialHistory for FakeHistory {
+    type Error = HistoryUnavailableError;
 
-    async fn load(&self, _secret_ref: &SecretRef) -> Result<CredentialHistorySnapshot, Self::Error> {
-        let credential = self.snapshot.clone()?;
-        Ok(CredentialHistorySnapshot {
-            state: CredentialHistoryState(State {
-                state: credential.map(|credential| state::State::Present(Box::new(credential))),
-            }),
-            revision: None,
-            stream_id: "credential-stream".to_owned(),
-        })
-    }
-
-    async fn admit_refresh(&self, _secret_ref: &SecretRef) -> Result<RefreshAdmission, Self::Error> {
-        Err(HistoryUnavailable)
+    async fn load(
+        &self,
+        _parent: &CredentialResourceParent,
+        _secret_ref: &SecretRef,
+    ) -> Result<Option<Credential>, Self::Error> {
+        self.snapshot.clone()
     }
 }
 
@@ -463,7 +636,7 @@ fn store_and_history_failures_fail_closed() {
     let resolver = LiveTokenSetOwnerResolver::new(
         registry,
         FakeHistory {
-            snapshot: Err(HistoryUnavailable),
+            snapshot: Err(HistoryUnavailableError),
         },
     );
     assert_eq!(
@@ -535,19 +708,15 @@ fn debug_output_does_not_expose_the_owner() {
 fn an_infallible_history_adapter_can_use_the_resolver() {
     struct InfallibleHistory;
 
-    impl CredentialHistoryRead for InfallibleHistory {
+    impl CustodyCredentialHistory for InfallibleHistory {
         type Error = Infallible;
 
-        async fn load(&self, _secret_ref: &SecretRef) -> Result<CredentialHistorySnapshot, Self::Error> {
-            Ok(CredentialHistorySnapshot {
-                state: CredentialHistoryState(State { state: None }),
-                revision: None,
-                stream_id: "credential-stream".to_owned(),
-            })
-        }
-
-        async fn admit_refresh(&self, _secret_ref: &SecretRef) -> Result<RefreshAdmission, Self::Error> {
-            unreachable!("not used")
+        async fn load(
+            &self,
+            _parent: &CredentialResourceParent,
+            _secret_ref: &SecretRef,
+        ) -> Result<Option<Credential>, Self::Error> {
+            Ok(None)
         }
     }
 

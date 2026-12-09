@@ -7,14 +7,22 @@ mod lease;
 pub mod native;
 mod original;
 pub mod runtime;
+pub mod sealed;
 
 pub mod wire;
 
 pub use admission::{
-    AttemptSource, ChildAdmission, CreateAdmission, DispatchAdmission, SessionAdmission, SessionAdmissionLease,
+    AttemptSource, ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority,
+    SessionAdmission, SessionAdmissionLease,
 };
 pub use codec::SessionFactCodec;
 pub use error::SessionError;
 pub use key::SessionKey;
 pub use native::{SessionNativeError, SessionStreamProfile, SessionSubjectResolver};
 pub use runtime::{RecordedDispatch, RecoveredChild, SessionRuntime};
+pub use sealed::{
+    KeyManagementSealing, KeyManagementSealingError, MAX_SEALED_SESSION_FACT_BYTES, MAX_SESSION_FACT_PLAINTEXT_BYTES,
+    SealedSessionFactCodec, SealedSessionFactCodecError, SessionDataKeyRef, SessionFactContext, SessionKeyWrap,
+    SessionSealingAuthority, SessionSealingConfigError, SessionSealingKeySet, SessionSealingKeySource,
+    SessionSealingLease, SessionSealingValueError,
+};

@@ -21,6 +21,7 @@ use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
+use super::completion_outbox::CompletionAuditOutbox;
 use super::http_admission::HttpAdmissionRequest;
 use super::http_ingress::{
     BodyFraming, ChunkedBodyDecoder, ChunkedProgress, FiniteHttp1Parser, HttpIngress, IngressAdmission,
@@ -360,6 +361,7 @@ pub struct SupervisedHttpsListener<F> {
     factory: Arc<F>,
     config: HttpsListenerConfig,
     connection_slots: Arc<Semaphore>,
+    completion_audit: Option<CompletionAuditOutbox>,
 }
 
 impl<F> SupervisedHttpsListener<F>
@@ -375,6 +377,7 @@ where
             factory,
             config,
             connection_slots,
+            completion_audit: None,
         }
     }
 
@@ -382,9 +385,41 @@ where
         self.listener.local_addr()
     }
 
+    pub(super) fn with_completion_audit(mut self, completion_audit: Option<CompletionAuditOutbox>) -> Self {
+        self.completion_audit = completion_audit;
+        self
+    }
+
     /// Accepts and serves until `shutdown` is cancelled, then gives in-flight
     /// requests the configured drain window before aborting them.
     pub async fn run(self, shutdown: CancellationToken) {
+        if let Err(error) = self.run_checked(shutdown).await {
+            tracing::error!(%error, "relay stopped after the completion audit worker failed");
+        }
+    }
+
+    pub(super) async fn run_checked(
+        mut self,
+        shutdown: CancellationToken,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let completion_audit = self.completion_audit.take();
+        let serve = self.serve(shutdown.clone());
+        let Some(completion_audit) = completion_audit else {
+            serve.await;
+            return Ok(());
+        };
+        tokio::pin!(serve);
+        tokio::select! {
+            () = &mut serve => Ok(()),
+            result = completion_audit.run(shutdown.clone()) => {
+                shutdown.cancel();
+                serve.await;
+                result
+            }
+        }
+    }
+
+    async fn serve(self, shutdown: CancellationToken) {
         let acceptor = TlsAcceptor::from(self.tls.server_config());
         let mut connections = JoinSet::new();
         loop {

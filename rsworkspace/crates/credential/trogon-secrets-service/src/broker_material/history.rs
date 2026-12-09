@@ -8,6 +8,7 @@
 
 use std::error::Error;
 use std::future::Future;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
@@ -25,6 +26,17 @@ pub struct UnsettledRefreshFacts {
     pub expected_bundle_generation: u64,
     pub fence: u64,
     pub outcome_unknown: bool,
+    /// `None` on legacy dispatches written before sender expiry was recorded.
+    pub sender_expires_at: Option<SystemTime>,
+}
+
+pub(super) fn system_time(timestamp: &buffa_types::google::protobuf::Timestamp) -> Option<SystemTime> {
+    let seconds = u64::try_from(timestamp.seconds).ok()?;
+    let nanos = u32::try_from(timestamp.nanos).ok()?;
+    if nanos >= 1_000_000_000 {
+        return None;
+    }
+    UNIX_EPOCH.checked_add(std::time::Duration::new(seconds, nanos))
 }
 
 /// The authoritative facts of one live token set.
@@ -86,6 +98,7 @@ fn authoritative_credential(credential: &Credential) -> AuthoritativeCredential 
                 expected_bundle_generation: unsettled.expected_bundle_generation,
                 fence: unsettled.fence,
                 outcome_unknown: unsettled.outcome_unknown,
+                sender_expires_at: unsettled.sender_expires_at.as_option().and_then(system_time),
             }),
     }
 }

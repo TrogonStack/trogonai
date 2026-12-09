@@ -23,7 +23,14 @@ inputs:
       - proto/trogonai/platform/api_keyspaces
       - proto/trogonai/platform/workload_federation
       - proto/trogonai/policy
-      - proto/trogonai/projects
+      - proto/trogonai/projects/projects/state
+      - proto/trogonai/projects/projects/v1alpha1/archive_project.proto
+      - proto/trogonai/projects/projects/v1alpha1/create_project.proto
+      - proto/trogonai/projects/projects/v1alpha1/faults.proto
+      - proto/trogonai/projects/projects/v1alpha1/lifecycle.proto
+      - proto/trogonai/projects/projects/v1alpha1/rename_project.proto
+      - proto/trogonai/projects/projects/v1alpha1/restate_project_goal.proto
+      - proto/trogonai/projects/projects/v1alpha1/unarchive_project.proto
       - proto/trogonai/secrets/sources
       - proto/trogonai/secrets/v1alpha1
       - proto/trogonai/session

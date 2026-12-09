@@ -18,6 +18,9 @@ pub enum ProviderRequestAbsence {
     /// An identifier was supplied but the reviewed profile does not establish
     /// that it is safe to retain. The provider did answer.
     PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN = 4i32,
+    /// The MCP tool returned a result. The relay's MCP effect does not supply
+    /// an HTTP status or provider request identifier to the audit record.
+    PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE = 5i32,
 }
 impl ProviderRequestAbsence {
     ///Idiomatic alias for [`Self::PROVIDER_REQUEST_ABSENCE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -35,6 +38,9 @@ impl ProviderRequestAbsence {
     ///Idiomatic alias for [`Self::PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const UnsafeToRetain: Self = Self::PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN;
+    ///Idiomatic alias for [`Self::PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const McpToolResponse: Self = Self::PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE;
 }
 impl ::core::default::Default for ProviderRequestAbsence {
     fn default() -> Self {
@@ -154,6 +160,11 @@ impl ::buffa::Enumeration for ProviderRequestAbsence {
                     Self::PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN,
                 )
             }
+            5i32 => {
+                ::core::option::Option::Some(
+                    Self::PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -176,6 +187,9 @@ impl ::buffa::Enumeration for ProviderRequestAbsence {
             }
             Self::PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN => {
                 "PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN"
+            }
+            Self::PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE => {
+                "PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE"
             }
         }
     }
@@ -202,6 +216,11 @@ impl ::buffa::Enumeration for ProviderRequestAbsence {
                     Self::PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN,
                 )
             }
+            "PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE" => {
+                ::core::option::Option::Some(
+                    Self::PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -212,6 +231,7 @@ impl ::buffa::Enumeration for ProviderRequestAbsence {
             Self::PROVIDER_REQUEST_ABSENCE_NO_RESPONSE,
             Self::PROVIDER_REQUEST_ABSENCE_NOT_DISPATCHED,
             Self::PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN,
+            Self::PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE,
         ]
     }
 }
@@ -1997,7 +2017,7 @@ pub struct ConnectionUseCompleted {
     /// Field 1: `result`
     #[serde(rename = "result", with = "::buffa::json_helpers::proto_enum")]
     pub result: ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseResult>,
-    /// Present whenever the provider answered.
+    /// Present when the provider answered over the relay's HTTP path.
     ///
     /// Field 2: `provider_status_class`
     #[serde(

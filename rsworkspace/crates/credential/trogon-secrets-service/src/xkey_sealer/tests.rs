@@ -39,6 +39,25 @@ fn seals_so_only_the_requester_opens_it_from_the_service() {
     assert!(requester.open(sealed.as_bytes(), &XKey::new()).is_err());
 }
 
+#[cfg(feature = "connector-authority")]
+#[test]
+fn broker_reply_opens_with_the_configured_service_public_key() {
+    use crate::broker_material::ReplySealer;
+
+    let service = XKey::new();
+    let requester = XKey::new();
+    let recipient = RequesterXkey::parse(&requester.public_key()).unwrap();
+    let sealer = XkeySealer::from_seed(&secret(&service.seed().unwrap())).unwrap();
+    let encoded_reply = [0, 255, 128];
+    let reply = sealer.seal_reply(&encoded_reply, &recipient).unwrap();
+    let sender = XKey::from_public_key(&sealer.public_key()).unwrap();
+    assert_eq!(
+        requester.open(&reply.xkey_sealed_reply, &sender).unwrap(),
+        encoded_reply
+    );
+    assert!(requester.open(&reply.xkey_sealed_reply, &XKey::new()).is_err());
+}
+
 #[test]
 fn debug_shows_only_the_public_key() {
     let service = XKey::new();

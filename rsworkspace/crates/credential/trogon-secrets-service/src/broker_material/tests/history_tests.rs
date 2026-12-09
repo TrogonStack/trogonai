@@ -22,6 +22,7 @@ fn credential() -> AuthoritativeCredential {
             expected_bundle_generation: 7,
             fence: 5,
             outcome_unknown: true,
+            sender_expires_at: None,
         }),
     }
 }

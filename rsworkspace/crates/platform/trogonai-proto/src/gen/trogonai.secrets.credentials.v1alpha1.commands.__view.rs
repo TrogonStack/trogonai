@@ -3722,6 +3722,14 @@ pub struct DispatchRefreshView<'a> {
             'a,
         >,
     >,
+    /// The authoritative end of this sender's write authority. Recovery may
+    /// record an unobserved outcome only at or after this instant. The sender
+    /// must not begin provider I/O after it.
+    ///
+    /// Field 8: `sender_expires_at`
+    pub sender_expires_at: ::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -3773,6 +3781,14 @@ Mirrors `is_set()` on the field: `true` after decoding a message where the field
     #[inline]
     pub const fn has_resource_parent(&self) -> bool {
         self.resource_parent.is_set()
+    }
+    /**Whether required field `sender_expires_at` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_sender_expires_at(&self) -> bool {
+        self.sender_expires_at.is_set()
     }
 }
 impl<'a> ::buffa::MessageView<'a> for DispatchRefreshView<'a> {
@@ -3917,6 +3933,27 @@ impl<'a> ::buffa::MessageView<'a> for DispatchRefreshView<'a> {
                     }
                 }
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.sender_expires_at.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.sender_expires_at = ::buffa::MessageFieldView::set(
+                            <::buffa_types::google::protobuf::__buffa::view::TimestampView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -3980,6 +4017,15 @@ impl<'a> ::buffa::MessageView<'a> for DispatchRefreshView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            sender_expires_at: match self.sender_expires_at.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        ::buffa_types::google::protobuf::Timestamp,
+                        ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -4031,6 +4077,14 @@ impl<'a> ::buffa::ViewEncode<'a> for DispatchRefreshView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.sender_expires_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.sender_expires_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -4075,6 +4129,14 @@ impl<'a> ::buffa::ViewEncode<'a> for DispatchRefreshView<'a> {
                 buf,
             );
             self.resource_parent.write_to(__cache, buf);
+        }
+        if self.sender_expires_at.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.sender_expires_at.write_to(__cache, buf);
         }
     }
 }
@@ -4131,6 +4193,12 @@ impl<'__a> ::serde::Serialize for DispatchRefreshView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.resource_parent.as_option() {
                 __map.serialize_entry("resourceParent", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.sender_expires_at.as_option()
+            {
+                __map.serialize_entry("senderExpiresAt", __v)?;
             }
         }
         __map.end()
@@ -4289,6 +4357,19 @@ impl DispatchRefreshOwnedView {
     > {
         &self.0.reborrow().resource_parent
     }
+    /// The authoritative end of this sender's write authority. Recovery may
+    /// record an unobserved outcome only at or after this instant. The sender
+    /// must not begin provider I/O after it.
+    ///
+    /// Field 8: `sender_expires_at`
+    #[must_use]
+    pub fn sender_expires_at(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+    > {
+        &self.0.reborrow().sender_expires_at
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<DispatchRefreshView<'static>>>
 for DispatchRefreshOwnedView {
@@ -4353,6 +4434,11 @@ pub struct CommitRefreshView<'a> {
             'a,
         >,
     >,
+    /// True only for a custody recovery that attributed the exact durable
+    /// successor. An ordinary sender cannot settle after OutcomeUnknown.
+    ///
+    /// Field 6: `recovery_settlement`
+    pub recovery_settlement: bool,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -4396,6 +4482,14 @@ Mirrors `is_set()` on the field: `true` after decoding a message where the field
     #[inline]
     pub const fn has_resource_parent(&self) -> bool {
         self.resource_parent.is_set()
+    }
+    /**Whether required field `recovery_settlement` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_recovery_settlement(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for CommitRefreshView<'a> {
@@ -4520,6 +4614,14 @@ impl<'a> ::buffa::MessageView<'a> for CommitRefreshView<'a> {
                     }
                 }
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.recovery_settlement = ::buffa::types::decode_bool(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -4581,6 +4683,7 @@ impl<'a> ::buffa::MessageView<'a> for CommitRefreshView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            recovery_settlement: self.recovery_settlement,
             ..::core::default::Default::default()
         })
     }
@@ -4624,6 +4727,7 @@ impl<'a> ::buffa::ViewEncode<'a> for CommitRefreshView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -4667,6 +4771,7 @@ impl<'a> ::buffa::ViewEncode<'a> for CommitRefreshView<'a> {
             );
             self.resource_parent.write_to(__cache, buf);
         }
+        ::buffa::types::put_bool_field(6u32, self.recovery_settlement, buf);
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -4713,6 +4818,9 @@ impl<'__a> ::serde::Serialize for CommitRefreshView<'__a> {
             if let ::core::option::Option::Some(__v) = self.resource_parent.as_option() {
                 __map.serialize_entry("resourceParent", __v)?;
             }
+        }
+        {
+            __map.serialize_entry("recoverySettlement", &self.recovery_settlement)?;
         }
         __map.end()
     }
@@ -4847,6 +4955,14 @@ impl CommitRefreshOwnedView {
         >,
     > {
         &self.0.reborrow().resource_parent
+    }
+    /// True only for a custody recovery that attributed the exact durable
+    /// successor. An ordinary sender cannot settle after OutcomeUnknown.
+    ///
+    /// Field 6: `recovery_settlement`
+    #[must_use]
+    pub fn recovery_settlement(&self) -> bool {
+        self.0.reborrow().recovery_settlement
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CommitRefreshView<'static>>>
@@ -5480,12 +5596,25 @@ pub struct RecordRefreshOutcomeUnknownView<'a> {
             'a,
         >,
     >,
+    /// Field 4: `expected_bundle_generation`
+    pub expected_bundle_generation: u64,
+    /// Field 5: `fence`
+    pub fence: u64,
+    /// Recovery sets this only after observing the durable sender expiry. The
+    /// decider checks it against the expiry in UnsettledRefresh.
+    ///
+    /// Field 6: `sender_expiry_observed_at`
+    pub sender_expiry_observed_at: ::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'a>,
+    >,
     /// Field 3: `resource_parent`
     pub resource_parent: ::buffa::MessageFieldView<
         super::super::super::super::super::connections::types::v1alpha1::__buffa::view::CredentialResourceParentView<
             'a,
         >,
     >,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
 }
 impl<'a> RecordRefreshOutcomeUnknownView<'a> {
     /**Whether required field `secret_ref` is set.
@@ -5503,6 +5632,22 @@ Mirrors `is_set()` on the field: `true` after decoding a message where the field
     #[inline]
     pub const fn has_operation_id(&self) -> bool {
         self.operation_id.is_set()
+    }
+    /**Whether required field `expected_bundle_generation` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_expected_bundle_generation(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `fence` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_fence(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
     }
     /**Whether required field `resource_parent` is set.
 
@@ -5585,6 +5730,45 @@ impl<'a> ::buffa::MessageView<'a> for RecordRefreshOutcomeUnknownView<'a> {
                     }
                 }
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.expected_bundle_generation = ::buffa::types::decode_uint64(
+                    &mut cur,
+                )?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.fence = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.sender_expiry_observed_at.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.sender_expiry_observed_at = ::buffa::MessageFieldView::set(
+                            <::buffa_types::google::protobuf::__buffa::view::TimestampView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -5652,6 +5836,17 @@ impl<'a> ::buffa::MessageView<'a> for RecordRefreshOutcomeUnknownView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            expected_bundle_generation: self.expected_bundle_generation,
+            fence: self.fence,
+            sender_expiry_observed_at: match self.sender_expiry_observed_at.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        ::buffa_types::google::protobuf::Timestamp,
+                        ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             resource_parent: match self.resource_parent.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
@@ -5697,6 +5892,19 @@ impl<'a> ::buffa::ViewEncode<'a> for RecordRefreshOutcomeUnknownView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        size
+            += 1u64
+                + ::buffa::types::uint64_encoded_len(self.expected_bundle_generation)
+                    as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.fence) as u64;
+        if self.sender_expiry_observed_at.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.sender_expiry_observed_at.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
@@ -5731,6 +5939,16 @@ impl<'a> ::buffa::ViewEncode<'a> for RecordRefreshOutcomeUnknownView<'a> {
             );
             self.resource_parent.write_to(__cache, buf);
         }
+        ::buffa::types::put_uint64_field(4u32, self.expected_bundle_generation, buf);
+        ::buffa::types::put_uint64_field(5u32, self.fence, buf);
+        if self.sender_expiry_observed_at.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.sender_expiry_observed_at.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -5759,6 +5977,28 @@ impl<'__a> ::serde::Serialize for RecordRefreshOutcomeUnknownView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.operation_id.as_option() {
                 __map.serialize_entry("operationId", __v)?;
+            }
+        }
+        {
+            __map
+                .serialize_entry(
+                    "expectedBundleGeneration",
+                    &::buffa::json_helpers::ProtoJson(&self.expected_bundle_generation),
+                )?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "fence",
+                    &::buffa::json_helpers::ProtoJson(&self.fence),
+                )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self
+                .sender_expiry_observed_at
+                .as_option()
+            {
+                __map.serialize_entry("senderExpiryObservedAt", __v)?;
             }
         }
         {
@@ -5880,6 +6120,28 @@ impl RecordRefreshOutcomeUnknownOwnedView {
         >,
     > {
         &self.0.reborrow().operation_id
+    }
+    /// Field 4: `expected_bundle_generation`
+    #[must_use]
+    pub fn expected_bundle_generation(&self) -> u64 {
+        self.0.reborrow().expected_bundle_generation
+    }
+    /// Field 5: `fence`
+    #[must_use]
+    pub fn fence(&self) -> u64 {
+        self.0.reborrow().fence
+    }
+    /// Recovery sets this only after observing the durable sender expiry. The
+    /// decider checks it against the expiry in UnsettledRefresh.
+    ///
+    /// Field 6: `sender_expiry_observed_at`
+    #[must_use]
+    pub fn sender_expiry_observed_at(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        ::buffa_types::google::protobuf::__buffa::view::TimestampView<'_>,
+    > {
+        &self.0.reborrow().sender_expiry_observed_at
     }
     /// Field 3: `resource_parent`
     #[must_use]

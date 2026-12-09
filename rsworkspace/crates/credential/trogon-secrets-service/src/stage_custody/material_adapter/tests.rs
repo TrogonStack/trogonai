@@ -25,6 +25,7 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::authorization_code_custody::{ExchangeOperationId, StageAuthorizationCodeRequest};
+use crate::broker_material::InMemoryLiveTokenSetOwnerStore;
 use crate::broker_token_envelope::{
     KsmTokenSetEnvelope, TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource,
 };
@@ -148,12 +149,14 @@ impl SecretStoreTokenSetCompareAndSet for FakeStore {
     }
 }
 
-impl SecretStoreTokenSetDestroy for FakeStore {
-    async fn destroy_token_set(
+impl SecretStoreCorrelatedStageDestroy for FakeStore {
+    async fn destroy_staged_token_set(
         &self,
         token_set: &TokenSetRef,
         _reason: &SecretDestroyReason,
+        correlation_id: &StoreAuditCorrelationId,
     ) -> Result<(), TokenSetStoreError> {
+        assert_eq!(correlation_id, &store_correlation());
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.destroy_calls.push(token_set.clone());
         if !state.entries.contains_key(&store_key(token_set)) {
@@ -441,6 +444,15 @@ fn promotion_context(target: LiveStoreTarget) -> StagePromotionContext {
 struct FakePromotionContexts {
     promotion: StagePromotionContext,
     destroy: StageDestroyContext,
+}
+
+fn promotion_authority(
+    context: FakePromotionContexts,
+) -> StagePromotionAuthority<FakePromotionContexts, InMemoryLiveTokenSetOwnerStore> {
+    StagePromotionAuthority::new(
+        context,
+        LiveTokenSetOwnerRegistry::new(InMemoryLiveTokenSetOwnerStore::default()),
+    )
 }
 
 impl StagePromotionContextSource for FakePromotionContexts {
@@ -767,6 +779,7 @@ async fn fresh_promotion_reseals_from_staged_to_the_distinct_live_binding() {
             attempt_ref: attempt_ref(),
             staged_secret_ref: staged_ref(),
             staged_store_ref: context.staged_store_ref.clone(),
+            store_correlation_id: store_correlation(),
         },
     };
     let adapter = StageMaterialAdapter::new(
@@ -776,7 +789,7 @@ async fn fresh_promotion_reseals_from_staged_to_the_distinct_live_binding() {
         store.clone(),
         envelope(),
         envelope(),
-        contexts,
+        promotion_authority(contexts),
     );
 
     let promoted = adapter.promote(request).await.expect("promote");
@@ -816,6 +829,50 @@ async fn fresh_promotion_reseals_from_staged_to_the_distinct_live_binding() {
 }
 
 #[tokio::test]
+async fn promotion_refuses_a_conflicting_owner_before_writing_live_material() {
+    let store = FakeStore::default();
+    let context = write_context();
+    seed_staged(&store, &context).await;
+    let previous = TokenSetRef::new(
+        TokenSetLocator::live(
+            CredentialOwnerId::new("previous-owner").unwrap(),
+            TokenSetId::new(live_ref().id).unwrap(),
+        ),
+        CredentialVersion::initial(),
+    );
+    let owners = LiveTokenSetOwnerRegistry::new(InMemoryLiveTokenSetOwnerStore::default());
+    owners
+        .reserve(LiveTokenSetOwnerReservation::new(tenant(), parent(), live_ref(), previous).unwrap())
+        .await
+        .unwrap();
+    let contexts = FakePromotionContexts {
+        promotion: promotion_context(LiveStoreTarget::Create {
+            expected: live_store_ref(1),
+        }),
+        destroy: StageDestroyContext {
+            attempt_ref: attempt_ref(),
+            staged_secret_ref: staged_ref(),
+            staged_store_ref: context.staged_store_ref,
+            store_correlation_id: store_correlation(),
+        },
+    };
+    let adapter = StageMaterialAdapter::new(
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        store.clone(),
+        envelope(),
+        envelope(),
+        StagePromotionAuthority::new(contexts, owners),
+    );
+    assert!(matches!(
+        adapter.promote(promotion_request(token_bundle(), 7, None)).await,
+        Err(StageError::Conflict)
+    ));
+    assert!(!store.entries().contains_key(&store_key(&live_store_ref(1))));
+}
+
+#[tokio::test]
 async fn promotion_preserves_scopes_when_the_provider_uses_documented_omission() {
     let store = FakeStore::default();
     let context = write_context();
@@ -847,7 +904,7 @@ async fn promotion_preserves_scopes_when_the_provider_uses_documented_omission()
         store.clone(),
         envelope(),
         envelope(),
-        FakePromotionContexts {
+        promotion_authority(FakePromotionContexts {
             promotion: promotion_context(LiveStoreTarget::Create {
                 expected: live_store_ref(1),
             }),
@@ -855,8 +912,9 @@ async fn promotion_preserves_scopes_when_the_provider_uses_documented_omission()
                 attempt_ref: attempt_ref(),
                 staged_secret_ref: staged_ref(),
                 staged_store_ref: context.staged_store_ref,
+                store_correlation_id: store_correlation(),
             },
-        },
+        }),
     );
 
     let mut mismatched_evidence = staged.bundle.clone();
@@ -908,6 +966,7 @@ async fn reconnect_promotion_uses_cas_and_keeps_store_version_separate_from_bund
             attempt_ref: attempt_ref(),
             staged_secret_ref: staged_ref(),
             staged_store_ref: context.staged_store_ref.clone(),
+            store_correlation_id: store_correlation(),
         },
     };
     contexts.promotion.live_bundle_generation = 8;
@@ -918,7 +977,7 @@ async fn reconnect_promotion_uses_cas_and_keeps_store_version_separate_from_bund
         store.clone(),
         envelope(),
         envelope(),
-        contexts,
+        promotion_authority(contexts),
     );
 
     let promoted = adapter
@@ -969,6 +1028,7 @@ async fn reconnect_reconciles_a_lost_cas_acknowledgement_without_a_second_write(
             attempt_ref: attempt_ref(),
             staged_secret_ref: staged_ref(),
             staged_store_ref: context.staged_store_ref.clone(),
+            store_correlation_id: store_correlation(),
         },
     };
     contexts.promotion.live_bundle_generation = 8;
@@ -979,7 +1039,7 @@ async fn reconnect_reconciles_a_lost_cas_acknowledgement_without_a_second_write(
         store.clone(),
         envelope(),
         envelope(),
-        contexts,
+        promotion_authority(contexts),
     );
 
     let promoted = adapter
@@ -1025,6 +1085,7 @@ async fn promotion_refuses_an_unpinned_live_store_target_before_reading() {
                 attempt_ref: attempt_ref(),
                 staged_secret_ref: staged_ref(),
                 staged_store_ref: staged_store_ref(),
+                store_correlation_id: store_correlation(),
             },
         };
         let adapter = StageMaterialAdapter::new(
@@ -1034,7 +1095,7 @@ async fn promotion_refuses_an_unpinned_live_store_target_before_reading() {
             store.clone(),
             envelope(),
             envelope(),
-            contexts,
+            promotion_authority(contexts),
         );
 
         let outcome = adapter
@@ -1059,6 +1120,7 @@ async fn destroy_uses_the_trusted_staged_store_reference_and_is_idempotent() {
             attempt_ref: attempt_ref(),
             staged_secret_ref: staged_ref(),
             staged_store_ref: context.staged_store_ref.clone(),
+            store_correlation_id: store_correlation(),
         },
     };
     let adapter = StageMaterialAdapter::new(
@@ -1068,7 +1130,7 @@ async fn destroy_uses_the_trusted_staged_store_reference_and_is_idempotent() {
         store.clone(),
         envelope(),
         envelope(),
-        contexts,
+        promotion_authority(contexts),
     );
     let staged_bundle_ref = SecretVersionRef {
         secret: MessageField::some(staged_ref()),

@@ -510,7 +510,13 @@ async fn credential_echoes_fail_the_effect() {
 
     assert!(matches!(
         error,
-        HttpEffectError::Transport(TransportError::CredentialEcho)
+        HttpEffectError::ProviderResponse {
+            source: TransportError::CredentialEcho,
+            observation: ProviderResponseObservation {
+                status: 200,
+                response_bytes: 17
+            },
+        }
     ));
     assert!(error.is_response_rejection());
     assert!(!error.is_pre_dispatch());

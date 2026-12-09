@@ -2,9 +2,11 @@
 
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use buffa::{MessageField, MessageName as _};
+use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamEvent, StreamRead as _};
 use trogon_key_management::test_support::InMemoryKeyManagement;
@@ -26,22 +28,23 @@ use trogonai_proto::connections::types::v1alpha1::{
 };
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::credentials::v1alpha1::{
-    CredentialLifecycle, CredentialRefreshCommitted, CredentialRefreshDispatched, CredentialTokenSetPromoted,
-    PromoteTokenBundle, RefreshTrigger, TokenBundle,
+    CredentialInvalidated, CredentialLifecycle, CredentialRefreshCommitted, CredentialRefreshDispatched,
+    CredentialRefreshOutcomeUnknown, CredentialTokenSetPromoted, InvalidateCredential, PromoteTokenBundle,
+    RefreshTrigger, TokenBundle,
 };
 use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 use zeroize::Zeroizing;
 
 use crate::broker_credential_history::{
-    CredentialHistoryStore, CredentialHistoryStoreConfig, CredentialHistorySubjects, PromoteTokenSet,
-    credential_history_stream_id,
+    CredentialHistoryStore, CredentialHistoryStoreConfig, CredentialHistorySubjects, InvalidateCredentialCommand,
+    PromoteTokenSet, credential_history_stream_id,
 };
 use crate::broker_token_envelope::{
     KsmTokenSetEnvelope, TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource,
 };
 use crate::provider_grants::{
     AuthorizationCodeRequest, EgressPolicy, ProviderOperation, ReqwestProviderHttp, VerifiedWriteAheadIntent,
-    test_support::{FIXTURE_CLIENT_ID, LoopbackRefreshProvider},
+    test_support_tests::{FIXTURE_CLIENT_ID, LoopbackRefreshProvider},
 };
 
 use super::*;
@@ -223,6 +226,7 @@ async fn dispatch(history: &History, operation: &str, fence: u64) {
             expected_bundle_generation: 1,
             fence,
             trigger: RefreshTrigger::Proactive,
+            sender_expires_at: UNIX_EPOCH + Duration::from_secs(NOW + 60),
         })
         .await
         .expect("append dispatch");
@@ -807,6 +811,22 @@ async fn openbao_lost_ack_recovers_the_exact_successor_and_releases_only_after_c
             .expect("recover"),
         RecoveryOutcome::Committed { bundle_generation: 2 }
     );
+    assert_eq!(
+        recovery
+            .recover(recovery_request("refresh-1", 2), granted())
+            .await
+            .expect("retry the committed dispatch"),
+        RecoveryOutcome::Committed { bundle_generation: 2 }
+    );
+    for (operation, fence) in [("different-refresh", 2), ("refresh-1", 3)] {
+        assert_eq!(
+            recovery
+                .recover(recovery_request(operation, fence), granted())
+                .await
+                .expect("query another dispatch"),
+            RecoveryOutcome::NotUnsettled
+        );
+    }
     assert!(
         correlated
             .correlations
@@ -1029,5 +1049,382 @@ async fn openbao_recovery_without_a_candidate_records_outcome_lost() {
             .open_cleanup_debt
             .iter()
             .any(|kind| kind.as_known() == Some(CleanupObligationKind::ProviderRevokeResidual))
+    );
+}
+
+#[tokio::test]
+async fn openbao_expired_sender_without_a_successor_is_fenced_through_the_broker_recovery_entry() {
+    let openbao = OpenBaoFixture::start().await;
+    let server = JetStreamTestServer::start().await;
+    let history = open_history(&server).await;
+    let envelope = test_envelope();
+
+    let initial = seal(&envelope, 1, "initial", 1, &["read"]).await;
+    openbao.provision(&store_ref(1), &initial).await;
+    promote(&history).await;
+    dispatch(&history, "refresh-1", 2).await;
+
+    let provider_http = FakeProviderHttp::new(provider_response(200, "{}"));
+    let correlated = CorrelatedOpenBao::new(openbao.store.clone());
+    let recovery = CustodyRefreshDispatch::new(
+        FixedBindings {
+            selected: selected_at(1, 1),
+        },
+        correlated.clone(),
+        FakeKeyPolicy::new(Vec::new()),
+        test_envelope(),
+        test_envelope(),
+        history.clone(),
+        SecretStoreTokenSetRotation::new(openbao.store.clone()),
+        FakeProfiles { profile: profile() },
+        ProviderGrantEffects::new(provider_http.clone(), || UNIX_EPOCH + Duration::from_secs(NOW)),
+        FixedEpochClock::from_secs(NOW),
+        StoreTokenSetCandidate::new(correlated, test_envelope()),
+    );
+
+    assert_eq!(
+        recovery
+            .recover(recovery_request("refresh-1", 2), granted())
+            .await
+            .expect("recover"),
+        RecoveryOutcome::ReconnectRequired
+    );
+
+    let snapshot = history.load(&secret_ref()).await.expect("load");
+    let credential = snapshot.present().expect("present");
+    assert_eq!(credential.lifecycle.as_known(), Some(CredentialLifecycle::Unusable));
+    assert_eq!(
+        credential
+            .invalidation_reason
+            .as_ref()
+            .and_then(|reason| reason.as_known()),
+        Some(ConnectionHealthReason::RefreshOutcomeLost)
+    );
+    assert!(
+        credential
+            .open_cleanup_debt
+            .iter()
+            .any(|kind| kind.as_known() == Some(CleanupObligationKind::ProviderRevokeResidual))
+    );
+
+    let events = history_events(&history).await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event.r#type == CredentialRefreshDispatched::FULL_NAME)
+            .count(),
+        1,
+        "recovery must not redispatch"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event.r#type == CredentialRefreshOutcomeUnknown::FULL_NAME)
+            .count(),
+        1,
+        "the expired sender must be fenced before the exact unknown outcome"
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event.r#type == CredentialInvalidated::FULL_NAME)
+            .count(),
+        1
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.event.r#type == CredentialRefreshCommitted::FULL_NAME)
+    );
+    assert_eq!(provider_http.requests(), 0, "recovery must not call the provider");
+
+    let settlement = recovery
+        .refresh(refresh_request())
+        .await
+        .expect("refresh after recovery");
+    assert!(matches!(
+        settlement,
+        RefreshSettlement::NotDispatched {
+            reason: PreDispatchRefusal::ReconnectRequired,
+        }
+    ));
+    assert_eq!(
+        provider_http.requests(),
+        0,
+        "a refresh retry after recovery must not redispatch"
+    );
+
+    let event_count = events.len();
+    assert_eq!(
+        recovery
+            .recover(recovery_request("refresh-1", 2), granted())
+            .await
+            .expect("retry"),
+        RecoveryOutcome::ReconnectRequired
+    );
+    for (operation, fence) in [("different-refresh", 2), ("refresh-1", 3)] {
+        assert_eq!(
+            recovery
+                .recover(recovery_request(operation, fence), granted())
+                .await
+                .expect("query another dispatch"),
+            RecoveryOutcome::NotUnsettled
+        );
+    }
+    assert_eq!(history_events(&history).await.len(), event_count);
+
+    for reason in [
+        ConnectionHealthReason::CustodyKeyLost,
+        ConnectionHealthReason::RefreshOutcomeLost,
+    ] {
+        let independent_invalidation = InvalidateCredentialCommand {
+            stream_id: credential_history_stream_id(&parent(), &secret_ref()).expect("stream id"),
+            command: InvalidateCredential {
+                secret_ref: MessageField::some(secret_ref()),
+                reason: reason.into(),
+                resource_parent: MessageField::some(parent()),
+            },
+        };
+        CommandExecution::new(history.inner(), &independent_invalidation)
+            .execute()
+            .await
+            .expect("record independent invalidation");
+    }
+    assert_eq!(
+        recovery
+            .recover(recovery_request("refresh-1", 2), granted())
+            .await
+            .expect("query an independent invalidation"),
+        RecoveryOutcome::NotUnsettled
+    );
+    assert_eq!(provider_http.requests(), 0);
+}
+
+#[cfg(feature = "connector-authority")]
+#[tokio::test]
+async fn native_recovery_resolves_the_pinned_custody_link_before_using_openbao() {
+    use async_nats::jetstream::kv;
+    use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
+    use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, ConnectionRef, ProxyBindingRef};
+    use trogonai_proto::secrets::broker::custody::v1alpha1::{
+        CredentialRefreshRecoveryInputs, CredentialRefreshRef, RefreshRequestedScope,
+    };
+    use trogonai_proto::secrets::broker::v1alpha1::{
+        AcquisitionId, AcquisitionRef, ConnectorCredentialUse, connector_credential_use,
+    };
+
+    use crate::broker::acquisition::{AcceptAcquisition, RecordDispatch};
+    use crate::broker::custody::ClaimCustodyOperation;
+    use crate::broker::custody_admission::ScopedCustodyCredentialHistory;
+    use crate::broker::startup::{NativeOAuthRecovery, NativeOAuthRecoveryProgress};
+    use crate::broker::store::{BrokerStoreConfig, BrokerStores, acquisition_stream_id, custody_stream_id};
+
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let history = open_history(&server).await;
+    let stores = BrokerStores::open(js.clone(), BrokerStoreConfig::default())
+        .await
+        .unwrap();
+    let owners = LiveTokenSetOwnerRegistry::new(KvLiveTokenSetOwnerStore::new(
+        js.create_key_value(kv::Config {
+            bucket: "NATIVE_TEST_TOKEN_OWNERS".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .unwrap(),
+    ));
+    owners
+        .reserve(LiveTokenSetOwnerReservation::new(tenant(), parent(), secret_ref(), store_ref(1)).unwrap())
+        .await
+        .unwrap();
+    let openbao = OpenBaoFixture::start().await;
+    let envelope = test_envelope();
+    let initial = seal(&envelope, 1, "initial", 1, &["read"]).await;
+    openbao.provision(&store_ref(1), &initial).await;
+    promote(&history).await;
+
+    let acquisition = AcquisitionRef {
+        tenant_id: MessageField::some(tenant()),
+        resource_parent: MessageField::some(ProjectResourceParent {
+            project_id: MessageField::some(ProjectId {
+                value: "execution-project".to_owned(),
+            }),
+        }),
+        acquisition_id: MessageField::some(AcquisitionId { sha256: vec![7; 32] }),
+    };
+    let acquisition_stream = acquisition_stream_id(&acquisition).unwrap();
+    let grant = ConnectionGrantRef {
+        resource_parent: acquisition.resource_parent.clone(),
+        ..Default::default()
+    };
+    CommandExecution::new(
+        &stores.acquisition,
+        &AcceptAcquisition {
+            stream_id: acquisition_stream.clone(),
+            acquisition_ref: acquisition.clone(),
+            acceptance: AcquisitionAcceptance {
+                r#use: MessageField::some(ConnectorCredentialUse {
+                    binding: Some(connector_credential_use::Binding::HttpProxy(Box::new(
+                        ProxyBindingRef {
+                            grant_ref: MessageField::some(grant.clone()),
+                            ..Default::default()
+                        },
+                    ))),
+                }),
+                granted_use: MessageField::some(GrantedUse {
+                    grant_ref: MessageField::some(grant),
+                    ..Default::default()
+                }),
+                connection_ref: MessageField::some(ConnectionRef {
+                    resource_parent: MessageField::some(project()),
+                    connection_id: MessageField::some(connection_id()),
+                    ..Default::default()
+                }),
+                invocation_id: MessageField::some(Default::default()),
+                correlation_id: MessageField::some(correlation()),
+                request_digest: MessageField::some(Default::default()),
+                purpose: MessageField::some(AcquisitionPurpose {
+                    purpose: Some(acquisition_purpose::Purpose::Initial(Box::default())),
+                }),
+                deadline: MessageField::some(buffa_types::google::protobuf::Timestamp {
+                    seconds: (NOW + 60) as i64,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        },
+    )
+    .execute()
+    .await
+    .unwrap();
+    let custody_id = CredentialOperationId {
+        value: "native-custody".to_owned(),
+    };
+    CommandExecution::new(
+        &stores.acquisition,
+        &RecordDispatch {
+            stream_id: acquisition_stream,
+            acquisition_ref: acquisition.clone(),
+            credential_operation_id: custody_id.clone(),
+        },
+    )
+    .execute()
+    .await
+    .unwrap();
+    let operation = CustodyOperationRef {
+        acquisition_ref: MessageField::some(acquisition),
+        credential_operation_id: MessageField::some(custody_id),
+    };
+    CommandExecution::new(
+        &stores.custody,
+        &ClaimCustodyOperation {
+            stream_id: custody_stream_id(&operation).unwrap(),
+            operation: operation.clone(),
+            correlation_id: correlation(),
+        },
+    )
+    .execute()
+    .await
+    .unwrap();
+    let link = CredentialRefreshRef {
+        resource_parent: MessageField::some(project()),
+        secret_ref: MessageField::some(secret_ref()),
+        refresh_operation_id: MessageField::some(CredentialOperationId {
+            value: "native-recovery".to_owned(),
+        }),
+        recovery_inputs: MessageField::some(CredentialRefreshRecoveryInputs {
+            original_store_version: 1,
+            expected_bundle_generation: 1,
+            fence: 2,
+            requested_scope: MessageField::some(RefreshRequestedScope {
+                scopes: granted().scopes,
+            }),
+            granted_authority: MessageField::some(granted()),
+        }),
+    };
+    CustodyRefreshLink::new(stores.custody.clone())
+        .link(&operation, link.clone())
+        .await
+        .unwrap();
+    let correlated = CorrelatedOpenBao::new(openbao.store.clone());
+    let make_recovery = || {
+        NativeOAuthRecovery::new(
+            stores.clone(),
+            ScopedCustodyCredentialHistory::new(history.inner().clone()),
+            owners.clone(),
+            correlated.clone(),
+            test_envelope(),
+        )
+    };
+    let recovery = make_recovery();
+    let before_send = UNIX_EPOCH + Duration::from_secs(NOW);
+    let unlinked = CredentialRefreshRef {
+        resource_parent: MessageField::some(ProjectResourceParent {
+            project_id: MessageField::some(ProjectId {
+                value: "different-custody".to_owned(),
+            }),
+        }),
+        ..link.clone()
+    };
+    assert_eq!(
+        recovery
+            .recover_exact(&operation, &unlinked, before_send)
+            .await
+            .unwrap(),
+        NativeOAuthRecoveryProgress::Ignored
+    );
+    assert_eq!(
+        recovery.recover_exact(&operation, &link, before_send).await.unwrap(),
+        NativeOAuthRecoveryProgress::Pending
+    );
+    assert!(correlated.correlations.lock().unwrap().is_empty());
+    dispatch(&history, "native-recovery", 2).await;
+    write_successor(&openbao.store, &envelope, "native-recovery", 2, &["read"]).await;
+    let worker = make_recovery().open_worker().await.unwrap();
+    let shutdown = CancellationToken::new();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::try_join!(Box::pin(worker.run(shutdown.clone())), async {
+            while !history
+                .load(&secret_ref())
+                .await
+                .unwrap()
+                .present()
+                .is_some_and(|state| {
+                    state.current_version.version == 2 && state.unsettled_refresh.as_option().is_none()
+                })
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            shutdown.cancel();
+            Ok(())
+        },)
+    })
+    .await
+    .expect("recovery worker settles the JetStream delivery")
+    .expect("recovery worker stops after settlement");
+    let after_expiry = UNIX_EPOCH + Duration::from_secs(NOW + 61);
+    let committed = NativeOAuthRecoveryProgress::Settled(RecoveryOutcome::Committed { bundle_generation: 2 });
+    assert_eq!(
+        recovery.recover_exact(&operation, &link, after_expiry).await.unwrap(),
+        committed
+    );
+    assert_eq!(
+        correlated.correlations.lock().unwrap().as_slice(),
+        [trogon_credential_domain::AuditCorrelationId::new(&correlation().value).unwrap()]
+    );
+    let events = history_events(&history).await;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event.r#type == CredentialRefreshDispatched::FULL_NAME)
+            .count(),
+        1
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.event.r#type == CredentialRefreshCommitted::FULL_NAME)
+            .count(),
+        1
     );
 }

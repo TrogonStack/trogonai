@@ -122,7 +122,9 @@ fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig, us
                 )
             })
         }
-        ConfigSetting::BrokerRestoreNatsCreds => raw.map_or(SettingValue::Unset, path),
+        ConfigSetting::BrokerRestoreNatsCreds | ConfigSetting::BrokerConnectorAuthoritiesFile => {
+            raw.map_or(SettingValue::Unset, path)
+        }
         // The environment may give a NATS secret inline, the way the NATS
         // tools read it, and such a secret is never shown.
         ConfigSetting::NatsNkey
@@ -201,6 +203,7 @@ fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
         ConfigSetting::BrokerCustodyStream => broker.custody_stream.clone(),
         ConfigSetting::BrokerRestoreNatsUrl => broker.restore_nats_url.clone(),
         ConfigSetting::BrokerRestoreNatsCreds => broker.restore_nats_creds.clone(),
+        ConfigSetting::BrokerConnectorAuthoritiesFile => broker.connector_authorities_file.clone(),
         ConfigSetting::OpenBaoAddress => openbao.address.clone(),
         ConfigSetting::OpenBaoMount => openbao.mount.clone(),
         ConfigSetting::OpenBaoRoleId => openbao.role_id.clone(),

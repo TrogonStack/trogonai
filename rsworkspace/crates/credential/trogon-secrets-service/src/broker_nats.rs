@@ -100,6 +100,15 @@ pub enum BrokerNatsError {
     SubscriptionEnded,
     #[error("could not open the credential broker stores")]
     Stores(#[from] BrokerStoreError),
+    #[cfg(feature = "connector-authority")]
+    #[error("could not open the protected Connector authorities")]
+    ConnectorAuthorities(#[from] crate::broker::startup::ConnectorAuthoritiesError),
+    #[cfg(feature = "connector-authority")]
+    #[error("could not open native Broker custody")]
+    NativeCustody(#[from] crate::broker::BrokerStartupError),
+    #[cfg(feature = "connector-authority")]
+    #[error("could not open the native OAuth refresh recovery consumer")]
+    NativeOAuthRecovery(#[from] crate::broker::startup::NativeOAuthRecoveryDeliveryError),
 }
 
 /// Serve in the platform account under publish permissions that pin each

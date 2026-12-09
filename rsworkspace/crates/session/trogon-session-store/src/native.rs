@@ -1,9 +1,10 @@
 use async_nats::jetstream;
 use async_nats::jetstream::stream::{DiscardPolicy, PersistenceMode, RetentionPolicy, StorageType};
 use trogon_decider_nats::{
-    StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError, SubjectState,
-    subject_current_position,
+    JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
+    SubjectState, subject_current_position,
 };
+use trogon_decider_runtime::StreamRead;
 use trogon_nats::NatsToken;
 
 use crate::SessionKey;
@@ -39,6 +40,29 @@ impl SessionStreamProfile {
             minimum_replicas,
             scope,
         })
+    }
+
+    pub fn stream_name(&self) -> &str {
+        &self.stream_name
+    }
+
+    /// Attaches a reader to existing protected storage and checks its live profile on every read.
+    pub async fn open_read_only(
+        &self,
+        js: jetstream::Context,
+        snapshots_bucket: &str,
+    ) -> Result<impl StreamRead<SessionKey> + 'static, SessionNativeError> {
+        let stream = js
+            .get_stream(&self.stream_name)
+            .await
+            .map_err(SessionNativeError::OpenStream)?;
+        self.validate(&stream.cached_info().config)?;
+        let snapshots = js
+            .get_key_value(snapshots_bucket)
+            .await
+            .map_err(SessionNativeError::OpenSnapshots)?;
+        Ok(JetStreamStore::builder(js, stream, snapshots)
+            .with_subject_resolver(SessionSubjectResolver::new(self.clone())))
     }
 
     fn validate(&self, actual: &jetstream::stream::Config) -> Result<(), SessionNativeError> {
@@ -124,6 +148,10 @@ pub enum SessionNativeError {
     NamespaceMismatch,
     #[error("cannot inspect the current Session stream profile")]
     Inspect(#[from] jetstream::stream::InfoError),
+    #[error("cannot open the protected Session stream")]
+    OpenStream(#[source] jetstream::context::GetStreamError),
+    #[error("cannot open the Session snapshot bucket")]
+    OpenSnapshots(#[source] jetstream::context::KeyValueError),
     #[error(transparent)]
     Scope(#[from] SubjectScopeError),
     #[error(transparent)]

@@ -3,14 +3,15 @@
 use std::error::Error;
 use std::future::Future;
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
 use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use tokio::time::Instant;
 use trogon_key_custody::{
-    CustodyKeyManagement, DefaultKeyStore, KeyCustodyAssembly, KvProjection, OpenBaoTokenSource, RegistrationStore,
-    RepositoryRegistrationReader,
+    CustodyKeyManagement, DefaultKeyStore, KeyCustodyAssembly, KeyCustodyRead, KvProjection, OpenBaoTokenSource,
+    RegistrationStore, RepositoryRegistrationReader,
 };
 use trogon_key_management::{
     AuthenticatedBinding, BindingVersion, Dek, KeyOperationError, KeyPurpose, KeyRef, KeyUsage, MaterialSuite,
@@ -27,7 +28,9 @@ use crate::broker_material::{
 };
 
 use super::envelope::{EnvelopeError, SealingAlgorithm, TokenSetEnvelope, TokenSetWrap};
-use super::key_series::{TOKEN_SET_STORE, TokenSetKeySelectionError, TokenSetKeySeriesSource, TokenSetSeries};
+use super::key_series::{
+    TOKEN_SET_STORE, TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource, TokenSetSeries,
+};
 use super::key_series_source::CustodyTokenSetKeySeries;
 use super::plaintext::{PlaintextError, decode_plaintext, encode_plaintext};
 
@@ -113,11 +116,12 @@ pub struct KsmTokenSetEnvelope<S, K> {
     ksm: K,
 }
 
-impl<H, D>
-    KsmTokenSetEnvelope<
-        CustodyTokenSetKeySeries<DefaultKeyStore, KvProjection, RepositoryRegistrationReader<RegistrationStore>>,
-        CustodyKeyManagement<H, D>,
-    >
+pub type CustodyTokenSetEnvelope<H, D> = KsmTokenSetEnvelope<
+    CustodyTokenSetKeySeries<DefaultKeyStore, KvProjection, RepositoryRegistrationReader<RegistrationStore>>,
+    CustodyKeyManagement<H, D>,
+>;
+
+impl<H, D> CustodyTokenSetEnvelope<H, D>
 where
     H: Clone,
     D: OpenBaoTokenSource + Clone,
@@ -130,6 +134,12 @@ where
     {
         let key_series = CustodyTokenSetKeySeries::from_custody(&custody.stores().default_keys, custody.admission());
         Self::new(key_series, custody.key_management().clone())
+    }
+
+    /// Uses pre-provisioned Key Custody histories with a data-plane OpenBao identity.
+    pub fn from_custody_read(custody: &KeyCustodyRead, http: H, tokens: D, timeout: Duration) -> Self {
+        let key_series = CustodyTokenSetKeySeries::from_custody(custody.default_keys(), custody.admission());
+        Self::new(key_series, custody.key_management(http, tokens, timeout))
     }
 }
 
@@ -263,17 +273,28 @@ where
     }
 }
 
-impl<S, K> TokenSetOpener for KsmTokenSetEnvelope<S, K>
+impl<S, K> KsmTokenSetEnvelope<S, K>
 where
     S: TokenSetKeySeriesSource,
-    K: TokenSetKsm,
 {
-    async fn open(
+    /// Checks live unwrap eligibility for the wrapping keys recorded in a sealed token set.
+    /// The caller must resolve the committed token-set version before supplying the envelope.
+    pub async fn recheck_stored_keys(
         &self,
         sealed: &[u8],
         binding: &TokenSetSealBinding,
         correlation_id: &AuditCorrelationId,
-    ) -> Result<OpenedTokenSet, TokenSetOpenError> {
+    ) -> Result<(), TokenSetOpenError> {
+        self.select_stored_keys(sealed, binding, correlation_id).await?;
+        Ok(())
+    }
+
+    async fn select_stored_keys(
+        &self,
+        sealed: &[u8],
+        binding: &TokenSetSealBinding,
+        correlation_id: &AuditCorrelationId,
+    ) -> Result<(TokenSetEnvelope, TokenSetKeySeries), TokenSetOpenError> {
         validate_binding(binding).map_err(|_| TokenSetOpenError::Integrity)?;
         let envelope = TokenSetEnvelope::decode(sealed).map_err(map_envelope_error)?;
         let expected_series =
@@ -301,8 +322,25 @@ where
         {
             return Err(TokenSetOpenError::Integrity);
         }
+        Ok((envelope, selected))
+    }
+}
+
+impl<S, K> TokenSetOpener for KsmTokenSetEnvelope<S, K>
+where
+    S: TokenSetKeySeriesSource,
+    K: TokenSetKsm,
+{
+    async fn open(
+        &self,
+        sealed: &[u8],
+        binding: &TokenSetSealBinding,
+        correlation_id: &AuditCorrelationId,
+    ) -> Result<OpenedTokenSet, TokenSetOpenError> {
+        let (envelope, selected) = self.select_stored_keys(sealed, binding, correlation_id).await?;
+        let generation = selected.generation();
         let ksm_binding =
-            sealing_binding(binding, &expected_series, generation).map_err(|_| TokenSetOpenError::Integrity)?;
+            sealing_binding(binding, selected.series(), generation).map_err(|_| TokenSetOpenError::Integrity)?;
         let mut shares = Zeroizing::new(Vec::with_capacity(envelope.wraps.len() * KEY_LEN));
         for (key_ref, wrap) in selected.wrapping_keys().zip(envelope.wraps) {
             let wrapped = WrappedDek::new(MaterialSuite::Dek32V1, 1, wrap.wrapped_dek)
@@ -319,7 +357,7 @@ where
             .await
             .map_err(map_open_selection)?;
         let data_key =
-            derive_data_key(&shares, &expected_series, generation).map_err(|_| TokenSetOpenError::Integrity)?;
+            derive_data_key(&shares, selected.series(), generation).map_err(|_| TokenSetOpenError::Integrity)?;
         let aad = token_set_aad(binding).map_err(|_| TokenSetOpenError::Integrity)?;
         let plaintext_json = open_aead(&data_key, &aad, &envelope.nonce, &envelope.ciphertext)
             .map_err(|_| TokenSetOpenError::Integrity)?;

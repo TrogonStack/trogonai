@@ -357,7 +357,12 @@ impl FakeCredentials {
 impl OAuthCredentialStateSource for FakeCredentials {
     type Error = Infallible;
 
-    async fn load(&self, _secret_ref: &SecretRef) -> Result<Option<OAuthCredentialState>, Self::Error> {
+    async fn load(
+        &self,
+        parent: &CredentialResourceParent,
+        _secret_ref: &SecretRef,
+    ) -> Result<Option<OAuthCredentialState>, Self::Error> {
+        assert_eq!(*parent, credential_parent());
         self.credential.get()
     }
 }
@@ -500,6 +505,7 @@ fn the_credential_history_adapter_preserves_the_immutable_version_and_single_fli
             fence: 5,
             trigger: RefreshTrigger::OnDemand.into(),
             outcome_unknown: true,
+            sender_expires_at: MessageField::default(),
         }),
         ..Default::default()
     };
@@ -513,7 +519,7 @@ fn the_credential_history_adapter_preserves_the_immutable_version_and_single_fli
         },
     });
 
-    let loaded = futures::executor::block_on(history.load(&secret_ref()))
+    let loaded = futures::executor::block_on(history.load(&credential_parent(), &secret_ref()))
         .expect("history")
         .expect("credential");
     assert_eq!(loaded.current_version, version);
@@ -527,6 +533,7 @@ fn the_credential_history_adapter_preserves_the_immutable_version_and_single_fli
             expected_bundle_generation: 7,
             fence: 5,
             outcome_unknown: true,
+            sender_expires_at: None,
         })
     );
 }
@@ -856,10 +863,86 @@ fn an_unsettled_refresh_is_selected_for_the_single_flight_decision() {
         expected_bundle_generation: 1,
         fence: 3,
         outcome_unknown: false,
+        sender_expires_at: None,
     });
     let selected = select_credential(credential).expect("selected");
     assert!(selected.unsettled_refresh);
     assert_eq!(selected.last_fence, 3);
+}
+
+#[cfg(feature = "connector-authority")]
+#[test]
+fn key_policy_allows_only_the_acknowledged_sender_to_recheck_the_unsettled_version() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use crate::broker_material::RefreshDispatch;
+
+    let dispatch = RefreshDispatch {
+        secret_ref: secret_ref(),
+        operation_id: CredentialOperationId {
+            value: "refresh-1".to_owned(),
+        },
+        expected_bundle_generation: 1,
+        fence: 3,
+        trigger: RefreshTrigger::OnDemand,
+        sender_expires_at: UNIX_EPOCH + Duration::from_secs(30),
+    };
+    let mut credential = credential();
+    credential.last_fence = dispatch.fence;
+    let unsettled = UnsettledRefreshFacts {
+        operation_id: dispatch.operation_id.value.clone(),
+        expected_bundle_generation: dispatch.expected_bundle_generation,
+        fence: dispatch.fence,
+        outcome_unknown: false,
+        sender_expires_at: Some(dispatch.sender_expires_at),
+    };
+    credential.unsettled_refresh = Some(unsettled.clone());
+    let source = |credential| {
+        AuthoritativeOAuthBindings::new(
+            FakeConnections::new(),
+            FakeCredentials {
+                credential: Sequence::new(Ok(Some(credential))),
+            },
+            FakeStoreRefs::new(),
+        )
+    };
+    let bindings = source(credential.clone());
+    let original = store_ref(3);
+    let acknowledged = DurableRefreshDispatch::from_durable_append(dispatch.clone());
+    let request = request();
+    assert_eq!(
+        futures::executor::block_on(bindings.select_for_key_policy(&request, None)).unwrap_err(),
+        BindingError::Denied
+    );
+    let selected =
+        futures::executor::block_on(bindings.select_for_key_policy(&request, Some((&acknowledged, &original))))
+            .expect("exact acknowledged sender retains eligibility");
+    assert_eq!(selected.store_ref, original);
+
+    let other = DurableRefreshDispatch::from_durable_append(RefreshDispatch {
+        operation_id: CredentialOperationId {
+            value: "different-refresh".to_owned(),
+        },
+        ..dispatch
+    });
+    for (sender, version) in [(&other, original.clone()), (&acknowledged, store_ref(4))] {
+        assert_eq!(
+            futures::executor::block_on(bindings.select_for_key_policy(&request, Some((sender, &version))))
+                .unwrap_err(),
+            BindingError::Denied
+        );
+    }
+    credential.unsettled_refresh = Some(UnsettledRefreshFacts {
+        outcome_unknown: true,
+        ..unsettled
+    });
+    assert_eq!(
+        futures::executor::block_on(
+            source(credential).select_for_key_policy(&request, Some((&acknowledged, &original))),
+        )
+        .unwrap_err(),
+        BindingError::Denied
+    );
 }
 
 #[test]

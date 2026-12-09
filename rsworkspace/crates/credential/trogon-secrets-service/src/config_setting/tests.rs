@@ -34,6 +34,10 @@ fn a_setting_reads_as_its_file_key_and_the_variable_that_overrides_it() {
             ConfigSetting::BrokerRestoreNatsCreds,
             "broker.restore_nats_creds (TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS)",
         ),
+        (
+            ConfigSetting::BrokerConnectorAuthoritiesFile,
+            "broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE)",
+        ),
         (ConfigSetting::OpenBaoAddress, "openbao.address (OPENBAO_ADDR)"),
         (ConfigSetting::OpenBaoMount, "openbao.mount (OPENBAO_MOUNT)"),
         (ConfigSetting::OpenBaoRoleId, "openbao.role_id (OPENBAO_ROLE_ID)"),
@@ -132,6 +136,7 @@ fn every_setting_is_listed_once_in_the_order_it_is_declared() {
         ConfigSetting::AuditTenant => 30,
         ConfigSetting::AuditProject => 31,
         ConfigSetting::AuditInstance => 32,
+        ConfigSetting::BrokerConnectorAuthoritiesFile => 33,
     };
 
     for (position, setting) in ConfigSetting::ALL.into_iter().enumerate() {

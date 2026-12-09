@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use testcontainers_modules::testcontainers::{
@@ -127,6 +127,8 @@ pub(crate) fn refusal(status: StatusCode, message: &str) -> (StatusCode, Value) 
 #[derive(Clone, Debug)]
 pub(crate) struct ScriptedCall {
     pub(crate) path: String,
+    pub(crate) method: String,
+    pub(crate) query: Option<String>,
     pub(crate) token: Option<String>,
     pub(crate) correlation_id: Option<String>,
     pub(crate) body: Value,
@@ -177,6 +179,7 @@ impl ScriptedOpenBao {
 
 async fn answer_from_script(
     State(openbao): State<ScriptedOpenBao>,
+    method: Method,
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
@@ -189,6 +192,8 @@ async fn answer_from_script(
     };
     openbao.calls.lock().await.push(ScriptedCall {
         path: uri.path().to_string(),
+        method: method.to_string(),
+        query: uri.query().map(str::to_string),
         token: header(TOKEN_HEADER),
         correlation_id: header(CORRELATION_ID_HEADER),
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
@@ -304,6 +309,72 @@ impl AuditedOpenBao {
 
     pub(crate) async fn approle(&self) -> OpenBaoAppRole {
         approle(&self.role_id().await, &self.issue_secret_id().await)
+    }
+
+    pub(crate) async fn provision_token_set_approle(&self) -> (OpenBaoAppRole, OpenBaoChildTokens) {
+        const RUNTIME: &str = "token-set-runtime";
+        const LOGIN: &str = "token-set-runtime-login";
+        self.root_ok(
+            "PUT",
+            &format!("sys/policies/acl/{RUNTIME}"),
+            json!({ "policy": include_str!("../../../../../devops/openbao/policies/token-set-runtime.hcl") }),
+        )
+        .await;
+        self.root_ok(
+            "PUT",
+            &format!("sys/policies/acl/{LOGIN}"),
+            json!({ "policy": format!("path \"auth/token/create/{RUNTIME}\" {{ capabilities = [\"update\"] }}") }),
+        )
+        .await;
+        self.root_ok(
+            "POST",
+            &format!("auth/token/roles/{RUNTIME}"),
+            json!({
+                "allowed_policies": [RUNTIME],
+                "orphan": false,
+                "renewable": false,
+                "token_no_default_policy": true,
+                "token_explicit_max_ttl": "30s",
+            }),
+        )
+        .await;
+        self.root_ok(
+            "POST",
+            &format!("auth/approle/role/{RUNTIME}"),
+            json!({
+                "token_policies": [LOGIN],
+                "token_no_default_policy": true,
+                "token_ttl": "60s",
+            }),
+        )
+        .await;
+        let (_, role) = self
+            .call(
+                OPENBAO_ROOT_TOKEN,
+                "GET",
+                &format!("auth/approle/role/{RUNTIME}/role-id"),
+                None,
+            )
+            .await;
+        let (_, secret) = self
+            .call(
+                OPENBAO_ROOT_TOKEN,
+                "POST",
+                &format!("auth/approle/role/{RUNTIME}/secret-id"),
+                Some(json!({})),
+            )
+            .await;
+        let approle = approle(
+            role["data"]["role_id"].as_str().expect("role ID"),
+            secret["data"]["secret_id"].as_str().expect("SecretID"),
+        );
+        (
+            approle,
+            OpenBaoChildTokens::new(
+                OpenBaoTokenRole::new(RUNTIME).unwrap(),
+                OpenBaoPolicyName::new(RUNTIME).unwrap(),
+            ),
+        )
     }
 
     pub(crate) async fn role_id(&self) -> String {

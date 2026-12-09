@@ -1,11 +1,11 @@
 use std::error::Error;
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use trogon_credential_domain::AuditCorrelationId;
 use trogon_secret_store::TokenSetRef;
 use trogonai_proto::connections::types::v1alpha1::{CredentialBinding, CredentialOperationId, GrantedAuthority};
-use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionRecipient, SealedCredentialReply};
+use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionRecipient, AcquisitionRef, SealedCredentialReply};
 use trogonai_proto::secrets::credentials::v1alpha1::{
     RefreshRejectionReason, RefreshTrigger, TokenBundle, TokenEndpointError,
 };
@@ -116,6 +116,8 @@ pub struct RefreshDispatch {
     pub expected_bundle_generation: u64,
     pub fence: u64,
     pub trigger: RefreshTrigger,
+    /// End of the sender's write authority, persisted before provider I/O.
+    pub sender_expires_at: SystemTime,
 }
 
 /// Proof that `RefreshDispatch` was appended to the credential stream.
@@ -298,8 +300,10 @@ pub enum RecipientError {
 }
 
 pub trait RecipientKeySource: Send + Sync {
-    fn resolve(
+    /// Looks up the accepted recipient in the committed acquisition's tenant and execution project.
+    fn resolve_recipient(
         &self,
+        acquisition: &AcquisitionRef,
         recipient: &AcquisitionRecipient,
     ) -> impl Future<Output = Result<RegisteredRecipient, RecipientError>> + Send;
 }

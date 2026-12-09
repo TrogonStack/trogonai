@@ -344,6 +344,12 @@ impl std::fmt::Debug for HttpEffectResponse {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProviderResponseObservation {
+    pub status: u16,
+    pub response_bytes: u64,
+}
+
 /// The single provider effect available to this composition.
 ///
 /// Implementations must not retry, follow redirects, or otherwise repeat the
@@ -365,6 +371,10 @@ pub trait HttpEffectPort<R>: Send + Sync {
     }
 
     fn response_rejection(&self, _error: &Self::Error) -> Option<HttpResponseRejection> {
+        None
+    }
+
+    fn response_observation(&self, _error: &Self::Error) -> Option<ProviderResponseObservation> {
         None
     }
 
@@ -726,24 +736,22 @@ where
         E: HttpEffectPort<R>,
     {
         let key = self.binding.journal_key(&self.tenant, invocation.invocation_id())?;
-        if self.effect.validate_request(&self.binding, &request).is_err() {
-            self.record_not_sent(&key, owner_fence, "INPUT_REJECTED").await?;
+        let input_rejected = self.effect.validate_request(&self.binding, &request).is_err();
+        let acceptance = RecordAcceptance::new(key.clone(), owner_fence, invocation.acceptance().clone());
+        let acceptance = if input_rejected {
+            acceptance.with_input_rejection()
+        } else {
+            acceptance
+        };
+        if let Err(error) = self.journal.record_acceptance(acceptance).await {
+            return self.acceptance_not_acknowledged(&key, owner_fence, error).await;
+        }
+
+        if input_rejected {
             return Ok(JournaledHttpOutcome::Denied(HttpInvocationDenial::InputRejected));
         }
         let request_facts = self.effect.request_facts(&request);
         let pin = RequestPin::new(invocation, &self.binding, owner_fence, request);
-
-        if let Err(error) = self
-            .journal
-            .record_acceptance(RecordAcceptance::new(
-                key.clone(),
-                owner_fence,
-                invocation.acceptance().clone(),
-            ))
-            .await
-        {
-            return self.acceptance_not_acknowledged(&key, owner_fence, error).await;
-        }
 
         let credential = match self.acquisition.acquire(invocation).await {
             Ok(credential) => credential,
@@ -812,7 +820,10 @@ where
             Ok(response) => Ok(self.finish_response(&key, owner_fence, Ok(response)).await),
             Err(error) => {
                 if let Some(rejection) = self.effect.response_rejection(&error) {
-                    return Ok(self.finish_response(&key, owner_fence, Err(rejection)).await);
+                    let observation = self.effect.response_observation(&error);
+                    return Ok(self
+                        .finish_response(&key, owner_fence, Err((rejection, observation)))
+                        .await);
                 }
                 let _ = self
                     .record_outcome_unknown(&key, owner_fence, "provider effect is uncertain")
@@ -966,32 +977,46 @@ where
         &self,
         key: &RelayInvocationKey,
         owner_fence: u64,
-        response: Result<HttpEffectResponse, HttpResponseRejection>,
+        response: Result<HttpEffectResponse, (HttpResponseRejection, Option<ProviderResponseObservation>)>,
     ) -> JournaledHttpOutcome {
-        let (result, response_bytes, outcome) = match response {
+        let (result, response_bytes, provider_status, provider_bytes_read, outcome) = match response {
             Ok(response) => (
                 "upstream",
                 u64::try_from(response.body().len()).unwrap_or(u64::MAX),
+                Some(response.status()),
+                None,
                 JournaledHttpOutcome::Completed(response),
             ),
-            Err(rejection) => (rejection.code(), 0, JournaledHttpOutcome::ResponseRejected(rejection)),
+            Err((rejection, observation)) => (
+                rejection.code(),
+                0,
+                observation
+                    .map(|observation| observation.status)
+                    .filter(|status| (200..=599).contains(status)),
+                observation.map(|observation| observation.response_bytes),
+                JournaledHttpOutcome::ResponseRejected(rejection),
+            ),
         };
         let terminal = TerminalOutcome::Completed {
             result: result.to_owned(),
             response_bytes,
         };
-        if self
-            .journal
-            .record_terminal(RecordTerminal::new(key.clone(), owner_fence, terminal.clone()))
-            .await
-            .is_ok()
-        {
+        let mut command = RecordTerminal::new(key.clone(), owner_fence, terminal.clone());
+        if let Some(status) = provider_status {
+            command = command.with_provider_status(status);
+        }
+        if let Some(bytes) = provider_bytes_read {
+            command = command.with_provider_bytes_read(bytes);
+        }
+        if self.journal.record_terminal(command).await.is_ok() {
             return outcome;
         }
         match self.load(key).await {
             Ok(state)
                 if state.phase() == RelayPhase::Completed
                     && state.owner_fence() == owner_fence
+                    && state.terminal_provider_status() == provider_status
+                    && state.terminal_provider_bytes_read() == provider_bytes_read
                     && state.terminal() == Some(&terminal) =>
             {
                 outcome

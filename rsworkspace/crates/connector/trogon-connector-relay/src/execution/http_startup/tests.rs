@@ -1073,22 +1073,24 @@ async fn production_startup_composes_the_real_typed_providers() {
     let broker_nats = MockNatsClient::new();
     let pki = pki("relay.example.invalid");
 
+    let inputs = RelayProductionInputs {
+        journal: journal_config,
+        journal_js: history_js,
+        broker_nats: broker_nats.clone(),
+        broker: broker_config,
+        authority: authority_config,
+        authority_js: authority.js,
+        confirmation_key: key,
+        grant_expires_at: 4_000_000_000,
+    };
     let runtime = validated(&pki, 9, profile(9))
-        .build_production(RelayProductionInputs {
-            journal: journal_config,
-            journal_js: history_js,
-            broker_nats: broker_nats.clone(),
-            broker: broker_config,
-            authority: authority_config,
-            authority_js: authority.js,
-            confirmation_key: key,
-            grant_expires_at: 4_000_000_000,
-        })
+        .build_production(inputs)
         .await
         .expect("production relay runtime");
 
     assert_eq!(runtime.listen_address(), "127.0.0.1:0".parse().unwrap());
     assert_eq!(runtime.listener_config().owner_fence().get(), 7);
+    assert!(runtime.completion_audit.is_some());
     assert!(broker_nats.published_messages().is_empty());
 }
 

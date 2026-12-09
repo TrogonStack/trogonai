@@ -202,6 +202,7 @@ release.invalidation_stream_replicas (TROGON_SECRETS_INVALIDATION_STREAM_REPLICA
 audit.tenant (TROGON_SECRETS_AUDIT_TENANT) = acme (from environment)
 audit.project (TROGON_SECRETS_AUDIT_PROJECT) = platform (from environment)
 audit.instance (TROGON_SECRETS_AUDIT_INSTANCE) = secrets-0 (from environment)
+broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE) = <unset> (from default)
 ",
             nats_port = port(&nats),
             openbao_port = port(&openbao),
@@ -274,4 +275,140 @@ fn config_dump_refuses_a_configuration_the_way_startup_does() {
     assert_eq!(refusal, without_timestamp(&startup.stderr));
     assert_never_connected(&nats, "NATS");
     assert_never_connected(&openbao, "OpenBao");
+}
+
+#[tokio::test]
+async fn executor_registration_command_issues_and_withdraws_on_protected_history() {
+    use std::time::SystemTime;
+
+    use async_nats::jetstream::kv;
+    use trogon_nats::test_support::JetStreamTestServer;
+    use trogon_secrets_service::broker::executor_authority::jetstream::{
+        JetStreamExecutorRegistrationOwner, executor_registration_stream_config,
+    };
+    use trogon_secrets_service::broker::executor_authority::{ExecutorRegistrationKey, ExecutorRegistrationOwner};
+    use trogon_secrets_service::broker::store::{RESTORE_FENCE_BUCKET, RestoreFence};
+    use trogonai_proto::connections::types::v1alpha1::PrincipalId;
+    use trogonai_proto::hierarchy::v1alpha1::NodeId;
+
+    let history_server = JetStreamTestServer::start_with_atomic_batches().await;
+    let history = history_server.jetstream().await;
+    let restore_server = JetStreamTestServer::start().await;
+    let restore = restore_server.jetstream().await;
+    let fence_bucket = restore
+        .create_key_value(kv::Config {
+            bucket: RESTORE_FENCE_BUCKET.to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("restore bucket");
+    let fence = RestoreFence::new(fence_bucket);
+    let epoch = fence.advance().await.expect("initialize restore authority");
+    history
+        .create_stream(executor_registration_stream_config("OPERATOR_EXECUTORS"))
+        .await
+        .expect("protected registration stream");
+    history
+        .create_key_value(kv::Config {
+            bucket: "OPERATOR_EXECUTOR_SNAPSHOTS".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("registration snapshots");
+    let observer =
+        JetStreamExecutorRegistrationOwner::open(&history, "OPERATOR_EXECUTORS", "OPERATOR_EXECUTOR_SNAPSHOTS", fence)
+            .await
+            .expect("open registration observer");
+
+    let config = FilesDirectory::create("executor-registration");
+    let input = config.0.join("registration.toml");
+    let account = KeyPair::new_account().public_key();
+    let reply_xkey = XKey::new().public_key();
+    let issued = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let expires = issued + 120;
+    let history_url = history_server.address();
+    let restore_url = restore_server.address();
+    let document = |revision| {
+        format!(
+            r#"
+events_stream = "OPERATOR_EXECUTORS"
+snapshots_bucket = "OPERATOR_EXECUTOR_SNAPSHOTS"
+expected_revision = {revision}
+
+[history_nats]
+url = "{history_url}"
+
+[restore_nats]
+url = "{restore_url}"
+
+[registration]
+tenant_id = "tenant"
+tenant_account = "{account}"
+principal = "connection-relay"
+revision = 1
+recovery_fence = {epoch}
+reply_xkey = "{reply_xkey}"
+issued_at_unix_seconds = {issued}
+expires_at_unix_seconds = {expires}
+
+[registration.project_scope]
+kind = "only"
+projects = ["execution-project"]
+"#
+        )
+    };
+    async fn run_registration(operation: &'static str, input: &Path) -> Output {
+        let input = input.to_owned();
+        tokio::task::spawn_blocking(move || {
+            Command::new(env!("CARGO_BIN_EXE_trogon-secrets-service"))
+                .env_clear()
+                .env("NATS_TLS_DISABLED", "yes")
+                .env("TOKIO_WORKER_THREADS", "2")
+                .args(["executor-registration", operation, "--registration-file"])
+                .arg(input)
+                .output()
+                .expect("run executor registration")
+        })
+        .await
+        .expect("registration subprocess")
+    }
+
+    std::fs::write(&input, document(0)).expect("issue input");
+    let issued = run_registration("issue", &input).await;
+    assert!(issued.status.success(), "{}", String::from_utf8_lossy(&issued.stderr));
+    let key = ExecutorRegistrationKey {
+        tenant_id: NodeId {
+            value: "tenant".to_owned(),
+        },
+        principal_id: PrincipalId {
+            value: "connection-relay".to_owned(),
+        },
+    };
+    let live = observer
+        .current(key.clone())
+        .await
+        .expect("live authority")
+        .expect("issued registration");
+    assert_eq!(live.registration_revision, 1);
+    assert_eq!(live.recovery_fence, epoch);
+    assert_eq!(live.reply_xkey.as_str(), reply_xkey);
+
+    let stale = run_registration("withdraw", &input).await;
+    assert!(!stale.status.success());
+    assert_eq!(
+        observer.current(key.clone()).await.expect("read after stale command"),
+        Some(live)
+    );
+
+    std::fs::write(&input, document(1)).expect("withdraw input");
+    let withdrawn = run_registration("withdraw", &input).await;
+    assert!(
+        withdrawn.status.success(),
+        "{}",
+        String::from_utf8_lossy(&withdrawn.stderr)
+    );
+    assert_eq!(observer.current(key).await.expect("read after withdrawal"), None);
 }

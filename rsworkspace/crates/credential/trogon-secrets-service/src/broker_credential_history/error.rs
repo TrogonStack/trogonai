@@ -36,6 +36,8 @@ pub enum CredentialHistoryCommandError {
     Terminal,
     #[error("a refresh is already unsettled")]
     RefreshPending,
+    #[error("the refresh sender is still within its authoritative lifetime")]
+    SenderActive,
     #[error("the refresh operation does not match the unsettled operation")]
     OperationMismatch,
     #[error("the refresh fence is not greater than the recorded fence")]

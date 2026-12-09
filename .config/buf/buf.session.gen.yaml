@@ -5,6 +5,8 @@ inputs:
     paths:
       - proto/trogonai/session/plans
       - proto/trogonai/agents/agents/v1alpha1/agent.proto
+      - proto/trogonai/agents/agents/v1alpha1/events.proto
+      - proto/trogonai/agents/agents/state/v1alpha1/state.proto
       - proto/trogonai/session/sessions/v1alpha1/create_session.proto
       - proto/trogonai/session/sessions/v1alpha1/dispatch_delegation.proto
       - proto/trogonai/session/sessions/v1alpha1/create_child_session.proto

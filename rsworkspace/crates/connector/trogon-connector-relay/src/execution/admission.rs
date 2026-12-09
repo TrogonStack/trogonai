@@ -1,3 +1,4 @@
+use trogon_connection_audit::relay_journal::RelayAuditAcknowledgement;
 use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, InvocationId, ProxyBinding,
@@ -7,19 +8,8 @@ use trogonai_proto::secrets::broker::v1alpha1::{
 };
 use trogonai_proto::secrets::exchange::v1alpha1::McpGrantRef;
 
-/// The durable audit acknowledgement for one accepted invocation.
-///
-/// The audit writer creates this only after the acceptance fact is
-/// acknowledged. It is evidence for the executor's own fail-closed gate; the
-/// broker independently reloads and verifies the authoritative fact.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AcceptanceAcknowledgement {
-    event_id: String,
-    stream: String,
-    sequence: u64,
-    invocation_id: InvocationId,
-    correlation_id: AuditCorrelationId,
-}
+pub struct AcceptanceAcknowledgement(RelayAuditAcknowledgement);
 
 impl AcceptanceAcknowledgement {
     pub fn from_durable_ack(
@@ -29,47 +19,35 @@ impl AcceptanceAcknowledgement {
         invocation_id: InvocationId,
         correlation_id: AuditCorrelationId,
     ) -> Result<Self, AdmissionError> {
-        let event_id = event_id.into();
-        let stream = stream.into();
-        if event_id.is_empty() {
-            return Err(AdmissionError::MissingAcceptance);
-        }
-        if stream.is_empty() {
-            return Err(AdmissionError::MissingAcceptance);
-        }
-        if sequence == 0 {
-            return Err(AdmissionError::MissingAcceptance);
-        }
-        if invocation_id.value.is_empty() || correlation_id.value.is_empty() {
-            return Err(AdmissionError::MissingAcceptance);
-        }
-        Ok(Self {
-            event_id,
-            stream,
-            sequence,
-            invocation_id,
-            correlation_id,
-        })
+        RelayAuditAcknowledgement::from_durable_ack(event_id, stream, sequence, invocation_id, correlation_id)
+            .map(Self)
+            .ok_or(AdmissionError::MissingAcceptance)
     }
 
     pub fn event_id(&self) -> &str {
-        &self.event_id
+        self.0.event_id()
     }
 
     pub fn stream(&self) -> &str {
-        &self.stream
+        self.0.stream()
     }
 
     pub const fn sequence(&self) -> u64 {
-        self.sequence
+        self.0.sequence()
     }
 
     pub const fn invocation_id(&self) -> &InvocationId {
-        &self.invocation_id
+        self.0.invocation_id()
     }
 
     pub const fn correlation_id(&self) -> &AuditCorrelationId {
-        &self.correlation_id
+        self.0.correlation_id()
+    }
+}
+
+impl From<AcceptanceAcknowledgement> for RelayAuditAcknowledgement {
+    fn from(acknowledgement: AcceptanceAcknowledgement) -> Self {
+        acknowledgement.0
     }
 }
 
@@ -110,7 +88,7 @@ impl AdmittedInvocation {
         if !granted_use.plan_digest.is_set() {
             return Err(AdmissionError::MissingPlan);
         }
-        if acceptance.invocation_id != invocation_id || acceptance.correlation_id != correlation_id {
+        if acceptance.invocation_id() != &invocation_id || acceptance.correlation_id() != &correlation_id {
             return Err(AdmissionError::AcceptanceMismatch);
         }
         let invocation = Self {

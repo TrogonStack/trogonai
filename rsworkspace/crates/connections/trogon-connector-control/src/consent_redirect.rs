@@ -127,6 +127,17 @@ pub struct AuthorizationMetadata {
     pub callback_uri: String,
 }
 
+impl AuthorizationMetadata {
+    /// Returns the callback host and non-default port used in signed state.
+    pub fn callback_authority(&self) -> Result<String, ConsentRedirectError> {
+        let callback = parse_url(&self.callback_uri, true).ok_or(ConsentRedirectError::UntrustedRedirect)?;
+        if callback.scheme != "https" && !callback.is_loopback {
+            return Err(ConsentRedirectError::UntrustedRedirect);
+        }
+        Ok(callback.authority_host())
+    }
+}
+
 /// Supplies the environment's trusted authorization metadata.
 pub trait AuthorizationMetadataSource {
     type Error: std::error::Error + Send + Sync + 'static;
@@ -328,11 +339,7 @@ impl Environment {
                 "environment is invalid".to_owned(),
             ));
         }
-        let callback = parse_url(&metadata.callback_uri, true).ok_or(ConsentRedirectError::UntrustedRedirect)?;
-        if callback.scheme != "https" && !callback.is_loopback {
-            return Err(ConsentRedirectError::UntrustedRedirect);
-        }
-        let callback_host = callback.authority_host();
+        let callback_host = metadata.callback_authority()?;
         Ok(Self {
             name: metadata.environment,
             callback_uri: metadata.callback_uri,

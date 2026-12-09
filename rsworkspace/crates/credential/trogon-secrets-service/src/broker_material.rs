@@ -22,6 +22,7 @@ mod error;
 mod history;
 mod key_policy;
 mod oauth_binding;
+mod oauth_owner_mapping;
 mod ports;
 mod read;
 mod recipient;
@@ -47,6 +48,13 @@ pub use oauth_binding::{
     AuthoritativeOAuthBindings, CredentialHistoryOAuthState, OAuthCredentialState, OAuthCredentialStateSource,
     OAuthStoreRefSource, TenantBoundSecretVersion,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use oauth_owner_mapping::InMemoryLiveTokenSetOwnerStore;
+pub use oauth_owner_mapping::{
+    KvLiveTokenSetOwnerStore, LiveTokenSetOwner, LiveTokenSetOwnerError, LiveTokenSetOwnerKey,
+    LiveTokenSetOwnerRegistry, LiveTokenSetOwnerReservation, LiveTokenSetOwnerResolver, LiveTokenSetOwnerStore,
+    LiveTokenSetOwnerStoreError,
+};
 pub use ports::{
     AuthorityWidened, BindingError, CredentialBindingSource, DurableRefreshDispatch, PreDispatchRefusal,
     RecipientError, RecipientKeySource, RefreshDispatch, RefreshJournal, RefreshProfile, RefreshProfileError,
@@ -55,6 +63,8 @@ pub use ports::{
     TokenSetRotation, TokenSetRotationStore,
 };
 pub use read::StoredOAuthMaterial;
+#[cfg(feature = "connector-authority")]
+pub(crate) use read::broker_refusal;
 pub use recipient::{NkeysReplySealer, verify_recipient};
 pub use recovery::{
     CandidateError, CredentialHistoryRecovery, RecoveryError, RecoveryJournal, RecoveryJournalError, RecoveryOutcome,
@@ -68,6 +78,8 @@ pub use refresh_profile::{
     RefreshAppSource, UnavailableClientAuthentication, UnavailableDiscoveredEndpoints,
 };
 pub use rotation::SecretStoreTokenSetRotation;
+#[cfg(feature = "connector-authority")]
+pub(crate) use rotation::decode_stored_token_set;
 pub use token_set::{
     CredentialLifecycleView, OpenedTokenSet, PreparedTokenSetSeal, RefreshTokenSetSealer, TokenSetOpenError,
     TokenSetOpener, TokenSetPlaintext, TokenSetSealBinding, TokenSetSealError, TokenSetSealer, TokenSetValidity,

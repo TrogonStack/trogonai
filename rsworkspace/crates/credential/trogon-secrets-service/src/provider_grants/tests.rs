@@ -803,7 +803,7 @@ async fn the_reviewed_transport_posts_a_form_to_a_bounded_local_fixture() {
 
 #[tokio::test]
 async fn a_loopback_oauth_provider_rotates_refresh_tokens_and_rejects_reuse() {
-    let fixture = test_support::LoopbackRefreshProvider::start().await;
+    let fixture = test_support_tests::LoopbackRefreshProvider::start().await;
     let client = ReqwestProviderHttp::with_policy(EgressPolicy::fixture()).expect("fixture client");
     let provider = ProviderGrantEffects::new(client, now);
     let refresh = |operation, refresh_token| RefreshRequest {
@@ -847,7 +847,7 @@ async fn a_loopback_oauth_provider_rotates_refresh_tokens_and_rejects_reuse() {
 #[tokio::test]
 async fn loopback_oauth_consent_exchanges_one_code_and_refreshes_the_new_grant() {
     let redirect = url::Url::parse("http://127.0.0.1:18206/callback").expect("registered callback");
-    let fixture = test_support::LoopbackRefreshProvider::start_unconnected(redirect.clone()).await;
+    let fixture = test_support_tests::LoopbackRefreshProvider::start_unconnected(redirect.clone()).await;
     let browser = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -859,7 +859,7 @@ async fn loopback_oauth_consent_exchanges_one_code_and_refreshes_the_new_grant()
         now,
     );
     let authentication = ClientAuthentication::None {
-        client_id: Some(test_support::FIXTURE_CLIENT_ID.to_owned()),
+        client_id: Some(test_support_tests::FIXTURE_CLIENT_ID.to_owned()),
     };
     let exchange = |verifier| AuthorizationCodeRequest {
         intent: intent(ProviderOperation::AuthorizationCode),

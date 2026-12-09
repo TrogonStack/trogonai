@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use trogonai_proto::connections::types::v1alpha1::{
     AccessExpiry, CredentialOperationId, GrantedAuthority, ProviderScope, ScopeEvidence, access_expiry::Evidence,
@@ -11,6 +12,7 @@ use super::*;
 struct FakeRecoveryJournal {
     unsettled: Arc<Mutex<Option<UnsettledRefreshFacts>>>,
     committed: Arc<Mutex<Vec<(String, u64, TokenBundle)>>>,
+    unknown: Arc<Mutex<Vec<(String, u64, u64)>>>,
     lost: Arc<Mutex<Vec<String>>>,
     widened: Arc<Mutex<Vec<String>>>,
 }
@@ -34,6 +36,7 @@ impl RecoveryJournal for FakeRecoveryJournal {
             bundle_generation,
             bundle,
         ));
+        *self.unsettled.lock().unwrap_or_else(PoisonError::into_inner) = None;
         Ok(())
     }
 
@@ -41,12 +44,65 @@ impl RecoveryJournal for FakeRecoveryJournal {
         &self,
         _secret_ref: SecretRef,
         operation_id: CredentialOperationId,
+        expected_bundle_generation: u64,
+        fence: u64,
     ) -> Result<(), Self::Error> {
+        let unsettled = self.unsettled.lock().unwrap_or_else(PoisonError::into_inner).take();
+        assert_eq!(
+            unsettled.map(|value| (value.expected_bundle_generation, value.fence)),
+            Some((expected_bundle_generation, fence))
+        );
         self.lost
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(operation_id.value);
         Ok(())
+    }
+
+    async fn record_expired_outcome_unknown(
+        &self,
+        _secret_ref: SecretRef,
+        operation_id: CredentialOperationId,
+        expected_bundle_generation: u64,
+        fence: u64,
+        observed_at: SystemTime,
+    ) -> Result<(), Self::Error> {
+        let mut unsettled = self.unsettled.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = unsettled.as_mut().expect("unsettled");
+        assert!(current.sender_expires_at.is_some_and(|expiry| observed_at >= expiry));
+        current.outcome_unknown = true;
+        self.unknown.lock().unwrap_or_else(PoisonError::into_inner).push((
+            operation_id.value,
+            expected_bundle_generation,
+            fence,
+        ));
+        Ok(())
+    }
+
+    async fn load_terminal(&self, request: &RecoveryRequest) -> Result<Option<RecoveryOutcome>, Self::Error> {
+        if self
+            .lost
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&request.operation_id.value)
+            || self
+                .widened
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&request.operation_id.value)
+        {
+            return Ok(Some(RecoveryOutcome::ReconnectRequired));
+        }
+        if let Some((operation_id, generation, _)) =
+            self.committed.lock().unwrap_or_else(PoisonError::into_inner).last()
+            && operation_id == &request.operation_id.value
+            && request.expected_bundle_generation.checked_add(1) == Some(*generation)
+        {
+            return Ok(Some(RecoveryOutcome::Committed {
+                bundle_generation: *generation,
+            }));
+        }
+        Ok(None)
     }
 
     async fn record_authority_widened(
@@ -59,6 +115,7 @@ impl RecoveryJournal for FakeRecoveryJournal {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(operation_id.value);
+        *self.unsettled.lock().unwrap_or_else(PoisonError::into_inner) = None;
         Ok(())
     }
 }
@@ -161,6 +218,7 @@ fn unsettled() -> UnsettledRefreshFacts {
         expected_bundle_generation: 1,
         fence: 2,
         outcome_unknown: true,
+        sender_expires_at: Some(UNIX_EPOCH + Duration::from_secs(100)),
     }
 }
 
@@ -319,9 +377,50 @@ async fn an_unmarked_dispatch_with_no_candidate_is_left_unsettled() {
     };
     let recovery = CredentialHistoryRecovery::new(journal.clone(), FakeCandidates { candidate: None });
     assert_eq!(
-        recovery.recover(request(), authority()).await.expect("recover"),
+        recovery
+            .recover_at(request(), authority(), UNIX_EPOCH + Duration::from_secs(99),)
+            .await
+            .expect("recover"),
         RecoveryOutcome::NotUnsettled
     );
     assert!(journal.committed.lock().unwrap().is_empty());
+    assert!(journal.unknown.lock().unwrap().is_empty());
     assert!(journal.lost.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_expired_unmarked_dispatch_without_a_candidate_is_fenced_and_settled_once() {
+    let journal = FakeRecoveryJournal {
+        unsettled: Arc::new(Mutex::new(Some(UnsettledRefreshFacts {
+            outcome_unknown: false,
+            ..unsettled()
+        }))),
+        ..Default::default()
+    };
+    let recovery = CredentialHistoryRecovery::new(journal.clone(), FakeCandidates { candidate: None });
+    let observed_at = UNIX_EPOCH + Duration::from_secs(100);
+
+    assert_eq!(
+        recovery
+            .recover_at(request(), authority(), observed_at)
+            .await
+            .expect("recover"),
+        RecoveryOutcome::ReconnectRequired
+    );
+    assert_eq!(
+        journal.unknown.lock().unwrap().as_slice(),
+        [("refresh-1".to_owned(), 1, 2)]
+    );
+    assert_eq!(journal.lost.lock().unwrap().as_slice(), ["refresh-1".to_owned()]);
+
+    assert_eq!(
+        recovery
+            .recover_at(request(), authority(), observed_at)
+            .await
+            .expect("retry"),
+        RecoveryOutcome::ReconnectRequired
+    );
+    assert_eq!(journal.unknown.lock().unwrap().len(), 1);
+    assert_eq!(journal.lost.lock().unwrap().len(), 1);
+    assert!(journal.committed.lock().unwrap().is_empty());
 }
