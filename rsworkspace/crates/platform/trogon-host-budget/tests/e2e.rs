@@ -612,6 +612,16 @@ fn a_running_process_holds_a_lease_for_itself_until_it_lets_go() {
     assert_eq!(ballast.len(), 300 << 20);
 }
 
+/// A directory on disk for tests that must not write to a tmpfs. Cargo names one at compile
+/// time; Bazel has no such directory when it compiles, and its tests run in `TEST_TMPDIR`.
+#[cfg(target_os = "linux")]
+fn on_disk_tmpdir() -> PathBuf {
+    option_env!("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("TEST_TMPDIR").map(PathBuf::from))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 /// A build writes a lot of file cache into its target dir. The OS already counts that
 /// cache as free, so the lease must not also count it as memory it has used.
 #[cfg(target_os = "linux")]
@@ -622,7 +632,7 @@ fn file_cache_a_lease_writes_is_not_counted_as_its_use() {
     }
     let d = Daemon::start(&["--lane", "all=slots", "--cpu", "1", "--isolation", "cgroup"]);
     // On disk, not a tmpfs: tmpfs pages are shared memory, which does use the host's memory.
-    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = tempfile::tempdir_in(on_disk_tmpdir()).unwrap();
     let file = dir.path().join("out");
     let script = format!(
         "head -c 300000000 /dev/zero > {}; touch {}.done; sleep 30",

@@ -87,6 +87,10 @@ impl CacheKeepAlive {
         clock: Arc<dyn Clock>,
     ) {
         self.stop();
+        // The idle limit counts from the turn's end, not from whenever the OS
+        // first runs the worker thread, which a loaded host can delay past a
+        // whole re-send.
+        let idle_until = clock.elapsed() + schedule.max_idle;
         // Only dropping the sender is ever signaled, so nothing queues.
         let (sender, receiver) = mpsc::sync_channel(1);
         let usage = Arc::clone(&self.usage);
@@ -98,6 +102,7 @@ impl CacheKeepAlive {
                     clock.as_ref(),
                     request,
                     sent_at,
+                    idle_until,
                     schedule,
                     &receiver,
                     &usage,
@@ -203,16 +208,17 @@ pub(crate) async fn settle(session: &ActiveSessionState, host: &ServerHost) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn keep_warm(
     provider: &dyn StreamProvider,
     clock: &dyn Clock,
     mut request: ProviderRequest,
     mut warmed_at: Duration,
+    idle_until: Duration,
     schedule: Schedule,
     stop: &mpsc::Receiver<()>,
     usage: &Mutex<Vec<ProviderUsage>>,
 ) {
-    let idle_until = clock.elapsed() + schedule.max_idle;
     request.options.max_output_tokens = Some(1);
     request.options.deadline = Some(schedule.deadline);
     loop {
