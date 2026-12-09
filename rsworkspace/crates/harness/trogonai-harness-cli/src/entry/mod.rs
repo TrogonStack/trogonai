@@ -1542,7 +1542,15 @@ impl EntryDeps {
             Ok(reader) => reader,
             Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
         };
-        let backend = match self.native_session_backend() {
+        // Held until the server returns: it keeps the journal's connection open.
+        let journal = match crate::session_journal_selection::select(
+            self.machine.environment.as_ref(),
+            self.machine.clock.clone(),
+        ) {
+            Ok(journal) => journal,
+            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
+        };
+        let backend = match self.native_session_backend(journal.as_ref().map(|journal| journal.store())) {
             Ok(backend) => backend,
             Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
         };
@@ -2160,7 +2168,10 @@ impl EntryDeps {
     /// composes them but over production implementors throughout.
     ///
     /// [`native_sessions::backend`]: trogonai_harness_acp::native_sessions
-    fn native_session_backend(&self) -> Result<Rc<dyn SessionBackend<NativeHttpTransport>>, SessionOpenError> {
+    fn native_session_backend(
+        &self,
+        journal: Option<Arc<dyn trogonai_harness_host::journal::JournalStore>>,
+    ) -> Result<Rc<dyn SessionBackend<NativeHttpTransport>>, SessionOpenError> {
         let host = StoreHost::new(
             self.machine.clock.clone(),
             self.machine.timer.clone(),
@@ -2205,7 +2216,11 @@ impl EntryDeps {
             reserved: Box::new(NoReservedToolNames),
             diagnostic: Box::new(BareProtocolDiagnostic),
         };
-        Ok(Rc::new(NativeSessionBackend::new(settings, images, mcp)))
+        let backend = NativeSessionBackend::new(settings, images, mcp);
+        Ok(Rc::new(match journal {
+            Some(store) => backend.with_journal(store),
+            None => backend,
+        }))
     }
 }
 

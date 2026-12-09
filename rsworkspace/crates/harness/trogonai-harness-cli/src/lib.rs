@@ -29,6 +29,7 @@ pub mod lsp_component_selection;
 pub mod otlp_export_selection;
 pub mod replay;
 pub mod script_sandbox_selection;
+pub(crate) mod session_journal_selection;
 pub mod session_seams;
 pub mod surface;
 mod tls_roots_selection;

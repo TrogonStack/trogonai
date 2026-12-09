@@ -14848,6 +14848,7 @@ dependencies = [
 name = "trogonai-harness-cli"
 version = "0.0.1"
 dependencies = [
+ "async-nats",
  "async-trait",
  "futures-channel",
  "futures-executor",
@@ -14860,6 +14861,9 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "trogon-nats",
+ "trogon-std",
  "trogonai-harness-acp",
  "trogonai-harness-agent",
  "trogonai-harness-auth",
@@ -14877,6 +14881,7 @@ dependencies = [
  "trogonai-harness-images",
  "trogonai-harness-input",
  "trogonai-harness-interaction",
+ "trogonai-harness-journal-nats",
  "trogonai-harness-lsp",
  "trogonai-harness-mcp",
  "trogonai-harness-output",
