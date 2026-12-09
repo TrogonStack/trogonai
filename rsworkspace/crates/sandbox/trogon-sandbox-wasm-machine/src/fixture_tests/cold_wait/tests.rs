@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::io::ErrorKind;
 use std::num::NonZeroU32;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
 use super::{
@@ -497,7 +499,6 @@ fn cold_wait_journal_fixed_order_budget_disabled_and_private_mode() -> TestResul
     assert!(lines.lines().all(|line| line.len() < MAX_RECORD_BYTES));
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
     }
     let mut disabled = ColdWaitJournal::disabled();

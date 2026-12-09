@@ -1,9 +1,44 @@
 use super::*;
 #[cfg(feature = "exception-retirement-observation")]
 use crate::ExceptionRetirementStatus;
+#[cfg(all(
+    feature = "exception-retirement-observation",
+    any(target_os = "linux", target_vendor = "apple")
+))]
+use crate::{ColdBoot, Initrd};
 use crate::{Compression, MachineLimits};
+#[cfg(all(
+    feature = "exception-retirement-observation",
+    any(target_os = "linux", target_vendor = "apple")
+))]
+use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
+#[cfg(all(
+    feature = "exception-retirement-observation",
+    any(target_os = "linux", target_vendor = "apple")
+))]
+use std::fs::{File, OpenOptions};
+#[cfg(all(
+    feature = "exception-retirement-observation",
+    any(target_os = "linux", target_vendor = "apple")
+))]
+use std::io::Write as _;
+#[cfg(all(
+    feature = "exception-retirement-observation",
+    any(target_os = "linux", target_vendor = "apple")
+))]
+use std::num::NonZeroU32;
 use std::num::{NonZeroU64, NonZeroUsize};
+#[cfg(all(
+    feature = "exception-retirement-observation",
+    any(target_os = "linux", target_vendor = "apple")
+))]
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+#[cfg(all(
+    feature = "exception-retirement-observation",
+    any(target_os = "linux", target_vendor = "apple")
+))]
+use std::path::PathBuf;
 #[cfg(feature = "exception-retirement-observation")]
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
@@ -419,14 +454,6 @@ fn exception_retirement_configured_small_operation_budget_is_not_raised() -> Tes
 #[test]
 #[ignore = "requires root review, the pinned optional core, and an exclusive synthetic record destination"]
 fn exception_retirement_actual_pinned_core_compatibility() -> TestResult {
-    use crate::{ColdBoot, Initrd};
-    use sha2::{Digest as _, Sha256};
-    use std::fs::{File, OpenOptions};
-    use std::io::Write as _;
-    use std::num::NonZeroU32;
-    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
-    use std::path::PathBuf;
-
     #[derive(serde::Serialize)]
     struct CompatibilityRecord {
         schema: &'static str,

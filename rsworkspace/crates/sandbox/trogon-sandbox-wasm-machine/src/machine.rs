@@ -8,6 +8,8 @@ use wasmtime::{
     Caller, Extern, Instance, Linker, Memory, Store, StoreLimits, StoreLimitsBuilder, WasmParams, WasmResults,
 };
 
+#[cfg(feature = "exception-retirement-observation")]
+use crate::ExceptionRetirementObservation as Observation;
 use crate::{ColdBoot, Initrd, MachineDisposition, MachineError, MachineStep, Runtime, SparseDisk, checkpoint};
 
 struct State {
@@ -451,8 +453,6 @@ impl Machine {
     }
 
     pub fn exception_retirement_observation(&mut self) -> Result<crate::ExceptionRetirementObservation, MachineError> {
-        use crate::ExceptionRetirementObservation as Observation;
-
         if self.poisoned {
             return Err(MachineError::ExceptionRetirementExecution);
         }

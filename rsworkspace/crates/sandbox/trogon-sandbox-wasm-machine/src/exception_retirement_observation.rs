@@ -1,3 +1,5 @@
+use self::ExceptionRetirementStatus as Status;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExceptionRetirementStatus {
     Available,
@@ -29,7 +31,6 @@ impl ExceptionRetirementObservation {
     }
 
     pub(crate) fn header_refusal(word: i64) -> Option<Self> {
-        use ExceptionRetirementStatus as Status;
         let [version, status, loss, depth, timer_depth, a, b, c] = word.to_le_bytes();
         let status = if version != 1 {
             Status::UnsupportedVersion

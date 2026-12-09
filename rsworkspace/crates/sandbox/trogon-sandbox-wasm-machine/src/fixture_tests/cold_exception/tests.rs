@@ -1,6 +1,10 @@
 use super::*;
+use sha2::{Digest as _, Sha256};
 use std::cell::{Cell, RefCell};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _, symlink};
 use std::rc::Rc;
+use trogon_std::env::SystemEnv;
 
 fn zero_sample() -> Sample {
     let mut words = [0_i64; 22];
@@ -120,7 +124,6 @@ fn exception_journal_existing_symlink_hardlink_and_relative_destinations_refuse(
     ));
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{PermissionsExt as _, symlink};
         assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
         let link = directory.path().join("link");
         symlink(&path, &link)?;
@@ -167,7 +170,7 @@ fn exception_journal_fatal_records_are_fixed_null_and_preserve_both_errors() -> 
 
 #[derive(Debug, thiserror::Error)]
 #[error("synthetic operation failure")]
-struct OriginalOperation;
+struct OriginalOperationError;
 
 #[test]
 fn exception_journal_original_operation_error_precedes_initialization_and_diagnostic_error() -> TestResult {
@@ -175,7 +178,7 @@ fn exception_journal_original_operation_error_precedes_initialization_and_diagno
     let mut observation = FirstShellObservation::default();
     let error = observation
         .after_operation_using(
-            Err(Box::new(OriginalOperation)),
+            Err(Box::new(OriginalOperationError)),
             || {
                 calls.set(calls.get() + 1);
                 Err(JournalError::Destination)
@@ -187,7 +190,7 @@ fn exception_journal_original_operation_error_precedes_initialization_and_diagno
         )
         .err()
         .ok_or("original operation error expected")?;
-    assert!(error.downcast_ref::<OriginalOperation>().is_some());
+    assert!(error.downcast_ref::<OriginalOperationError>().is_some());
     assert_eq!(calls.get(), 0);
     Ok(())
 }
@@ -230,7 +233,7 @@ impl super::super::cold_wait::WaitDriver for Driver {
     fn open_trace(&mut self) -> TestResult {
         self.events.borrow_mut().push(Event::Trace);
         if matches!(self.failure, Failure::Trace) {
-            return Err(Box::new(OriginalOperation));
+            return Err(Box::new(OriginalOperationError));
         }
         Ok(())
     }
@@ -240,7 +243,7 @@ impl super::super::cold_wait::WaitDriver for Driver {
     ) -> Result<trogon_sandbox_wasm_machine::MachineStep, Box<dyn std::error::Error>> {
         self.events.borrow_mut().push(Event::Step(budget.get()));
         if matches!(self.failure, Failure::Step) {
-            return Err(Box::new(OriginalOperation));
+            return Err(Box::new(OriginalOperationError));
         }
         self.steps += 1;
         self.elapsed += Duration::from_secs(1);
@@ -260,18 +263,18 @@ impl super::super::cold_wait::WaitDriver for Driver {
     fn capture(&mut self, _: &[u8]) -> std::io::Result<()> {
         self.events.borrow_mut().push(Event::Capture);
         if matches!(self.failure, Failure::Capture) {
-            return Err(std::io::Error::other(OriginalOperation));
+            return Err(std::io::Error::other(OriginalOperationError));
         }
         Ok(())
     }
     fn location(&mut self) -> Result<trogon_sandbox_wasm_machine::ExecutionLocation, Box<dyn std::error::Error>> {
         self.events.borrow_mut().push(Event::Location);
-        Err(Box::new(OriginalOperation))
+        Err(Box::new(OriginalOperationError))
     }
     fn tick(&mut self, _: &mut super::super::cold_wait::WaitEvidence) -> TestResult {
         self.events.borrow_mut().push(Event::Write);
         let operation: TestResult = if matches!(self.failure, Failure::Tick) {
-            Err(Box::new(OriginalOperation))
+            Err(Box::new(OriginalOperationError))
         } else {
             Ok(())
         };
@@ -352,9 +355,6 @@ fn exception_journal_actual_wait_driver_preserves_guest_order_and_all_early_fail
 
 #[test]
 fn exception_journal_exports_bounded_producer_format_fixtures() -> TestResult {
-    use sha2::{Digest as _, Sha256};
-    use trogon_std::env::{ReadEnv as _, SystemEnv};
-
     let temporary = tempfile::tempdir()?;
     let directory = match SystemEnv.var_os("SANDBOX_EXCEPTION_JOURNAL_FIXTURE_DIR") {
         Some(path) => {
@@ -362,7 +362,6 @@ fn exception_journal_exports_bounded_producer_format_fixtures() -> TestResult {
             let mut options = std::fs::DirBuilder::new();
             #[cfg(unix)]
             {
-                use std::os::unix::fs::DirBuilderExt as _;
                 options.mode(0o700);
             }
             options.create(&path)?;
@@ -447,7 +446,6 @@ fn exception_journal_exports_bounded_producer_format_fixtures() -> TestResult {
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
         options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
     }

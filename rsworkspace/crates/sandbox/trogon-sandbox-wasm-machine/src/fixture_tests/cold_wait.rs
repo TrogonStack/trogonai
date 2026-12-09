@@ -2,6 +2,8 @@ use std::error::Error;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::num::NonZeroU32;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::time::Duration;
 
@@ -269,7 +271,6 @@ impl ColdWaitJournal {
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
             options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
         }
@@ -280,7 +281,6 @@ impl ColdWaitJournal {
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt as _;
             if metadata.nlink() != 1 {
                 return Err(JournalError::Destination);
             }

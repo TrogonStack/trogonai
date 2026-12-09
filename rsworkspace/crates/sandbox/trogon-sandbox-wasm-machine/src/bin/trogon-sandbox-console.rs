@@ -9,7 +9,12 @@ use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 #[cfg(windows)]
-use windows::Win32::{Foundation::HANDLE, System::Console::SetConsoleMode};
+use windows::Win32::{
+    Foundation::HANDLE,
+    System::Console::{
+        CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, GetConsoleMode, SetConsoleMode,
+    },
+};
 
 use clap::{Parser, Subcommand};
 use trogon_sandbox_wasm_machine::{ArtifactError, Machine, MachineAssets, MachineDisposition, MachineError};
@@ -163,13 +168,6 @@ struct TerminalMode(windows::Win32::System::Console::CONSOLE_MODE);
 #[cfg(windows)]
 impl TerminalMode {
     fn enter() -> io::Result<Self> {
-        use windows::Win32::{
-            Foundation::HANDLE,
-            System::Console::{
-                CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, GetConsoleMode,
-                SetConsoleMode,
-            },
-        };
         let stdin = io::stdin();
         let handle = HANDLE(stdin.as_raw_handle());
         let mut previous = CONSOLE_MODE::default();

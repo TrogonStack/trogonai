@@ -1,5 +1,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -135,7 +137,6 @@ impl Journal {
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
             options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
         }
@@ -146,7 +147,6 @@ impl Journal {
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt as _;
             if metadata.nlink() != 1 || metadata.mode() & 0o777 != 0o600 {
                 return Err(JournalError::Destination);
             }
