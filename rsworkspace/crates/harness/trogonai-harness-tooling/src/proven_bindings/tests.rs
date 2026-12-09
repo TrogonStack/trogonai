@@ -176,6 +176,7 @@ fn an_expansion_after_a_keyword_a_redirection_or_a_prefix_option_still_names_a_c
         "nice -n 5 $GIT fetch",
         "GIT=git; cd /b; nice -n 5 \"$GIT\" fetch origin",
         "env -u HOME \"$GIT\" fetch",
+        "GIT=git; cd /b; env -i -u HOME \"$GIT\" fetch origin",
         "> /tmp/log \"$GIT\" fetch",
         "2>/dev/null \"$GIT\" fetch",
         "{ \"$GIT\" fetch; }",

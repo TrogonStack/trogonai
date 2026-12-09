@@ -319,22 +319,23 @@ impl<'command> CommandNames<'command> {
             self.expecting = false;
             return true;
         }
+        let value = token.value.as_str();
+        if value.starts_with('-') {
+            // The option may take the next word as its value: that word is
+            // passed over, and the name may still come after it. An option is
+            // never the value of the one before it.
+            self.option_values = usize::from(self.after_prefix);
+            return false;
+        }
         if self.option_values > 0 {
             self.option_values -= 1;
             return false;
         }
-        let value = token.value.as_str();
         if !token.quoted && SHELL_KEYWORDS.contains(&value) {
             return false;
         }
         if COMMAND_PREFIXES.contains(&value) {
             self.after_prefix = true;
-            return false;
-        }
-        if value.starts_with('-') {
-            // The option may take the next word as its value: that word is
-            // passed over, and the name may still come after it.
-            self.option_values = usize::from(self.after_prefix);
             return false;
         }
         self.expecting = false;
