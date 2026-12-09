@@ -449,6 +449,10 @@ pub async fn dispatch_step_calls(
 
         match &prepared[index] {
             PreparedToolCall::ProviderExecuted(call) => {
+                #[expect(
+                    clippy::expect_used,
+                    reason = "a provider-executed preparation carries its result in its provenance"
+                )]
                 let execution =
                     provider_executed_result(call).expect("a provider-executed preparation carries its result");
                 append_provider_executed_result(
@@ -750,8 +754,16 @@ async fn dispatch_one_call(
 
     let prepared = match prepared {
         Some(prepared) => {
+            #[expect(
+                clippy::expect_used,
+                reason = "a prepared mutation was read from its JSON arguments, and JSON text is never empty"
+            )]
             let input_bytes =
                 std::num::NonZeroU64::new(call.arguments_json.len() as u64).expect("valid arguments are nonempty");
+            #[expect(
+                clippy::expect_used,
+                reason = "the result budget is the default or a setting held to at least the configured minimum, never zero"
+            )]
             let max_result_bytes = std::num::NonZeroU64::new(seams.tools.run.max_tool_result_bytes as u64)
                 .expect("tool result budget is nonzero");
             let staged = match seams.registry.get(&call.name) {

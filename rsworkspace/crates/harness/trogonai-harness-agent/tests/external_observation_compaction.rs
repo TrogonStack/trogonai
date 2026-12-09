@@ -1,5 +1,7 @@
 //! Partial compaction retains the exact external-data suffix at a tool boundary.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use futures_executor::block_on;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};

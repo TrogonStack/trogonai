@@ -245,6 +245,7 @@ pub async fn deliver_step_context(
     }
 
     if config.cancel.is_cancelled() {
+        #[expect(clippy::expect_used, reason = "a batch with entries has a call they came from")]
         let scoped = scoped_candidate(prepared, &preparations)
             .expect("a batch with entries has a call they came from")
             .clone();

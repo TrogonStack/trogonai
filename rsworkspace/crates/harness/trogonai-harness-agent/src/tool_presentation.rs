@@ -1274,9 +1274,7 @@ fn finish_deferred_tool_status(
     let line = context.describer.describe_denied(
         call,
         None,
-        ToolDeferral::ContextChanged
-            .status_label()
-            .expect("the context deferral shows a status word"),
+        ToolDeferral::ContextChanged.status_label().unwrap_or_default(),
         context.advertised_dynamic_tool_names,
     );
     context.sink.push(ToolLifecycleEvent::Terminal(FinishedTool {

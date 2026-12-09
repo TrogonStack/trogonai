@@ -36,7 +36,12 @@ pub fn encode(entries: &[QuestionBatchEntry], answers: &[String]) -> Result<Stri
         .zip(answers)
         .map(|(entry, answer)| QuestionAnswer::new(entry.question.clone(), answer.clone()))
         .collect();
-    Ok(serde_json::to_string(&answered).expect("questions and answers are text"))
+    #[expect(
+        clippy::expect_used,
+        reason = "questions and answers are text, which always serializes"
+    )]
+    let encoded = serde_json::to_string(&answered).expect("questions and answers are text");
+    Ok(encoded)
 }
 
 /// Reads back what [`encode`] wrote, and nothing else.

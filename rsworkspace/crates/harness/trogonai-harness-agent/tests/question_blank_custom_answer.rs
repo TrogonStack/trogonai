@@ -1,5 +1,7 @@
 //! Confirmation boundaries for typed question answers.
 
+#![allow(clippy::expect_used)]
+
 use trogonai_harness_agent::question_prompt::{Action, ChoiceDirection, Event, FreeformSlot, QuestionPrompt};
 use trogonai_harness_host::Tracer;
 use trogonai_harness_types::question::{QuestionBatchEntry, QuestionOption};

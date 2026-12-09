@@ -8,11 +8,11 @@ use trogonai_harness_images::{ImageIdError, validate_image_ids};
 
 use super::request::{ImageIdNotPositive, parse_image_id};
 
+use crate::vision::constants::TRIMMED;
 pub use crate::vision::constants::{
     MAX_PROVIDER_IMAGES_PER_BATCH, NATIVE_ROUTE_UNAVAILABLE_MESSAGE, PROVIDER_RESPONSE_FORMAT_DESCRIPTION,
     PROVIDER_RESPONSE_FORMAT_NAME,
 };
-use crate::vision::constants::{TRIMMED, WRITE_CANNOT_FAIL};
 
 /// How much a result exceeded the budget it was given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -514,7 +514,7 @@ pub fn stringify_vision_result(result: &VisionResult) -> Result<String, VisionRe
         if index > 0 {
             out.push(',');
         }
-        write!(out, "{{\"image_id\":{},", image.image_id).expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, "{{\"image_id\":{},", image.image_id);
         match &image.outcome {
             ImageOutcome::Ok(evidence) => {
                 out.push_str("\"status\":\"ok\",\"summary\":");

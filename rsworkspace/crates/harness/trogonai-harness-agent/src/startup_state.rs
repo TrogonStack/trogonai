@@ -594,8 +594,7 @@ pub fn load_libtrogonai_startup_state(
         model_source: ConfigSource::CompiledDefault,
         permission_mode: PermissionMode::Auto,
         review_backend: trogonai_harness_config::ReviewBackend::GatewayChat(
-            trogonai_harness_types::ModelId::new(trogonai_harness_config::DEFAULT_REVIEW_MODEL)
-                .expect("default reviewer model"),
+            const { trogonai_harness_types::ModelId::from_static(trogonai_harness_config::DEFAULT_REVIEW_MODEL) },
         ),
         yolo_acknowledged: false,
         permission_rules: PermissionRuleSet::default(),
@@ -741,12 +740,11 @@ pub fn configured_provider_selection(
 ) -> Result<ProviderSelection, ProviderSelectionError> {
     let provider = provider_override.unwrap_or_else(|| settings.active_provider());
     let model = match (settings.models.get(provider), provider, run_model) {
-        (Some(model), _, _) => {
-            trogonai_harness_types::ModelId::new(model.as_str()).expect("settings models are validated at load")
-        }
-        (None, ProviderId::Gateway, _) => {
-            trogonai_harness_types::ModelId::new(default_model).expect("the compiled default is a model id")
-        }
+        (Some(model), _, _) => model.model_id().clone(),
+        (None, ProviderId::Gateway, _) => match trogonai_harness_types::ModelId::new(default_model) {
+            Ok(model) => model,
+            Err(_) => return Err(ProviderSelectionError::ConfiguredModelNotSelected(provider)),
+        },
         (None, _, Some(run_model)) => run_model.clone(),
         (None, ProviderId::Codex, None) => {
             return Err(ProviderSelectionError::CodexModelNotSelected);

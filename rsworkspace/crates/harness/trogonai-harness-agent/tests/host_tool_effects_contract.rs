@@ -1,5 +1,7 @@
 //! Public host-tool scheduling contracts through the real registry and dispatcher.
 
+#![allow(clippy::panic, clippy::unwrap_used)]
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};

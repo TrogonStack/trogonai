@@ -96,6 +96,10 @@ const fn escaped_as_store_failure() -> Failure {
 /// Duplicates `messaging::issued_operation_id`, which is private to that
 /// file: both are two lines around the same `BoundOperationId`, and neither
 /// file is the other's to reach into for it.
+#[expect(
+    clippy::expect_used,
+    reason = "an operation id trogonai issued itself is an admissible operation id"
+)]
 fn issued_operation_id(invocation_id: &str, source: OperationIdentitySource, epoch: u64) -> OperationId {
     let issued = BoundOperationId::issued(invocation_id, source.into(), epoch).to_string();
     OperationId::new(issued).expect("an operation id trogonai issued itself")
@@ -489,6 +493,10 @@ impl Runtime<'_> {
             return ModelAnswer::Encoded(self.execute_model_inspection(owner, access, command, &options).await);
         }
 
+        #[expect(
+            clippy::expect_used,
+            reason = "a tool call id trogonai already validated is an admissible operation id"
+        )]
         let raw_operation_id = OperationId::new(options.invocation_id.as_str())
             .expect("a tool call id trogonai already validated is an admissible operation id");
         // Read before an identity is issued or a reservation saved: a child
@@ -702,54 +710,67 @@ impl Runtime<'_> {
 
         if let Command::Relationship(relationship) = &*command {
             let relationship = relationship.clone();
-            if relationship.action != RelationshipAction::Detach && options.relationship_approval_id.is_none() {
-                if !identity_admitted {
-                    return ModelCommandOutcome::Result(Err(Failure::execute(FailureCode::OperationReplayExpired)));
+            let approval_id = match (relationship.action, options.relationship_approval_id.clone()) {
+                (RelationshipAction::Detach, _) => None,
+                (_, Some(approval_id)) => Some(approval_id),
+                (action, None) => {
+                    // Every action but detach waits on somebody, so it names an approval and a label;
+                    // one that names neither is refused rather than run unapproved.
+                    let (Some(label), Some(approval)) = (
+                        relationship_approval_label(action),
+                        RelationshipApproval::new(
+                            action,
+                            relationship
+                                .parent_id
+                                .clone()
+                                .unwrap_or_else(|| options.caller_id.clone()),
+                            operation_id.clone(),
+                        ),
+                    ) else {
+                        return ModelCommandOutcome::AdapterFailure {
+                            child_id: Some(relationship.id),
+                            code: "approval_registration_failed",
+                            retryable: false,
+                        };
+                    };
+                    if !identity_admitted {
+                        return ModelCommandOutcome::Result(Err(Failure::execute(FailureCode::OperationReplayExpired)));
+                    }
+                    #[expect(
+                        clippy::expect_used,
+                        reason = "the approval labels this crate wrote are short and hold no NUL"
+                    )]
+                    let label = DeliveryContent::new(label).expect("a label this crate wrote is bounded");
+                    let registration = RelationshipRegistration {
+                        stable_request_id: operation_id.clone(),
+                        child_id: relationship.id.clone(),
+                        root_id: self.root_id.clone(),
+                        relationship: approval,
+                        label,
+                        operation_identity_admitted: identity_admitted,
+                        timestamp_ms: options.timestamp_ms,
+                    };
+                    return match self
+                        .approvals
+                        .register_relationship(self.host.tracer, registration)
+                        .await
+                    {
+                        Ok(()) => ModelCommandOutcome::RelationshipApproval(relationship),
+                        Err(RegistryError::CapacityExceeded) => ModelCommandOutcome::AdapterFailure {
+                            child_id: Some(relationship.id),
+                            code: "communication_capacity_exceeded",
+                            retryable: false,
+                        },
+                        Err(_) => ModelCommandOutcome::AdapterFailure {
+                            child_id: Some(relationship.id),
+                            code: "approval_registration_failed",
+                            retryable: false,
+                        },
+                    };
                 }
-                let parent_id = relationship
-                    .parent_id
-                    .clone()
-                    .unwrap_or_else(|| options.caller_id.clone());
-                let approval = RelationshipApproval::new(relationship.action, parent_id, operation_id.clone())
-                    .expect("action is not detach, checked above");
-                let label =
-                    relationship_approval_label(relationship.action).expect("action is not detach, checked above");
-                let registration = RelationshipRegistration {
-                    stable_request_id: operation_id.clone(),
-                    child_id: relationship.id.clone(),
-                    root_id: self.root_id.clone(),
-                    relationship: approval,
-                    label: DeliveryContent::new(label).expect("a label this crate wrote is bounded"),
-                    operation_identity_admitted: identity_admitted,
-                    timestamp_ms: options.timestamp_ms,
-                };
-                return match self
-                    .approvals
-                    .register_relationship(self.host.tracer, registration)
-                    .await
-                {
-                    Ok(()) => ModelCommandOutcome::RelationshipApproval(relationship),
-                    Err(RegistryError::CapacityExceeded) => ModelCommandOutcome::AdapterFailure {
-                        child_id: Some(relationship.id),
-                        code: "communication_capacity_exceeded",
-                        retryable: false,
-                    },
-                    Err(_) => ModelCommandOutcome::AdapterFailure {
-                        child_id: Some(relationship.id),
-                        code: "approval_registration_failed",
-                        retryable: false,
-                    },
-                };
-            }
-            context.relationship_authorization = match relationship.action {
-                RelationshipAction::Detach => RelationshipAuthorization::None,
-                _ => RelationshipAuthorization::Approval(
-                    options
-                        .relationship_approval_id
-                        .clone()
-                        .expect("reached only when not-detach implies an approval id was already supplied"),
-                ),
             };
+            context.relationship_authorization =
+                approval_id.map_or(RelationshipAuthorization::None, RelationshipAuthorization::Approval);
         }
 
         let result = self
@@ -781,8 +802,12 @@ impl Runtime<'_> {
         let operation_id = issued_operation_id(options.invocation_id.as_str(), OperationIdentitySource::Model, 0);
         self.recover_if_needed(owner, access, options.timestamp_ms).await;
         let target_id = inspect.id.clone();
-        let wait = inspect.wait;
-        let deadline = wait.map(|requested| self.host.clock.elapsed() + Duration::from_millis(requested.timeout_ms));
+        let wait = inspect.wait.map(|requested| {
+            (
+                requested,
+                self.host.clock.elapsed() + Duration::from_millis(requested.timeout_ms),
+            )
+        });
 
         loop {
             let waiter = ChildWaiter::for_child(target_id.clone());
@@ -819,7 +844,11 @@ impl Runtime<'_> {
                     (Some(_), Ok(Execution::Receipt(_))) => {
                         unreachable!("an inspection command never answers with a receipt")
                     }
-                    (Some(requested_wait), Ok(Execution::Inspection(inspection))) => {
+                    (Some((requested_wait, deadline)), Ok(Execution::Inspection(inspection))) => {
+                        #[expect(
+                            clippy::expect_used,
+                            reason = "an inspection the manager just ran names a settled status"
+                        )]
                         let status = inspection
                             .status
                             .expect("an inspection the manager just ran names a settled status");
@@ -828,9 +857,7 @@ impl Runtime<'_> {
                             answer = Some(encode_result(&operation_id, &result, options.max_result_bytes, false));
                         } else {
                             let now = self.host.clock.elapsed();
-                            let remaining = deadline
-                                .expect("a wait present here means a deadline was set above")
-                                .saturating_sub(now);
+                            let remaining = deadline.saturating_sub(now);
                             if remaining.is_zero() {
                                 publish_subagent_progress(&options.defaults, options.progress);
                                 answer = Some(encode_result(&operation_id, &result, options.max_result_bytes, true));

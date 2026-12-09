@@ -9,7 +9,7 @@ use trogonai_harness_types::{ImageAttachment, Message, ModelFamily, ModelId, Mod
 use crate::network_record::failure_kind_from_provider_error;
 use crate::provider_stream_failure::ProviderStreamFailureKind;
 
-use crate::constants::{DEFAULT_MAX_REQUEST_IMAGES, NOTICE_RESERVE_BYTES, WRITE_CANNOT_FAIL};
+use crate::constants::{DEFAULT_MAX_REQUEST_IMAGES, NOTICE_RESERVE_BYTES};
 
 /// The largest serialized request body a route is trusted to accept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -294,14 +294,13 @@ const fn encoded_len(raw_bytes: usize) -> usize {
 }
 
 fn write_attachment_notice(out: &mut String, image: &ImageAttachment) {
-    write!(
+    let _ = write!(
         out,
         "[Image #{} not sent to keep the request under the provider's size limit.",
         image.id
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
     if let Some(path) = &image.snapshot_path {
-        write!(out, " The original is saved at {path}; read_file it to see it again.").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(out, " The original is saved at {path}; read_file it to see it again.");
     }
     out.push_str("]\n");
 }

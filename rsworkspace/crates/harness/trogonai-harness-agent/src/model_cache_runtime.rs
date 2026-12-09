@@ -1,6 +1,6 @@
 //! The live model catalog, its picker projection, and capability lookups.
 
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -359,12 +359,13 @@ impl ModelMenu {
             return options.move_highlight(step);
         }
         let item_count = self.filtered_item_count();
-        if !self.active || self.load_state != ModelMenuLoadState::Ready || item_count == 0 {
+        if !self.active || self.load_state != ModelMenuLoadState::Ready {
             return false;
         }
-        self.selected_index = step
-            .wrapping_from(self.selected_index, item_count)
-            .expect("a non-empty list has a row");
+        let Some(selected_index) = step.wrapping_from(self.selected_index, item_count) else {
+            return false;
+        };
+        self.selected_index = selected_index;
         self.window_start =
             Window::scrolled_to(self.window_start, item_count, self.selected_index, visible_items.max(1)).start();
         true
@@ -833,7 +834,37 @@ struct SharedState {
     trail: Option<CatalogTrail>,
 }
 
+impl SharedState {
+    #[expect(
+        clippy::expect_used,
+        reason = "a u64 generation bumped once per reset or adopted catalog cannot wrap in practice"
+    )]
+    fn advance_generation(&mut self) {
+        self.generation = self.generation.checked_add(1).expect("catalog authority exhausted");
+    }
+}
+
 type Shared = Arc<(Mutex<SharedState>, Condvar)>;
+
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+fn lock_shared(shared: &Shared) -> MutexGuard<'_, SharedState> {
+    shared.0.lock().expect("model cache poisoned")
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a poisoned lock means another thread already panicked mid-update"
+)]
+fn wait_shared<'a>(
+    shared: &'a Shared,
+    guard: MutexGuard<'a, SharedState>,
+    timeout: Duration,
+) -> MutexGuard<'a, SharedState> {
+    shared.1.wait_timeout(guard, timeout).expect("model cache poisoned").0
+}
 
 /// Why the last catalog load failed, as the trace report shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -911,7 +942,7 @@ impl ModelCacheRuntime {
     /// Borrows the current catalog authority for a worker's capability lookups.
     #[must_use]
     pub fn request_capabilities(&self) -> ModelRequestCapabilities {
-        let generation = self.shared.0.lock().expect("model cache poisoned").generation;
+        let generation = lock_shared(&self.shared).generation;
         ModelRequestCapabilities {
             shared: Arc::clone(&self.shared),
             clock: Arc::clone(&self.clock),
@@ -934,15 +965,14 @@ impl ModelCacheRuntime {
     /// Records catalog loads and capability lookups to `trail`.
     #[must_use]
     pub fn with_trail(self, trail: CatalogTrail) -> Self {
-        self.shared.0.lock().expect("model cache poisoned").trail = Some(trail);
+        lock_shared(&self.shared).trail = Some(trail);
         self
     }
 
     /// Cache state for the trace report, taken without waiting on a load.
     #[must_use]
     pub fn trace_snapshot(&self) -> ModelCacheTrace {
-        let (lock, _) = &*self.shared;
-        let shared = lock.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         ModelCacheTrace {
             state: match shared.state {
                 ModelCacheState::Idle => "idle",
@@ -1030,8 +1060,7 @@ impl ModelCacheRuntime {
         let requested = AccessMetadata::of(access);
         let mut reused_public = false;
         let access_changed = {
-            let (lock, _) = &*self.shared;
-            let mut shared = lock.lock().expect("model cache poisoned");
+            let mut shared = lock_shared(&self.shared);
             let changed = shared.state != ModelCacheState::Idle && shared.requested_access != Some(requested);
             if changed
                 && shared.state == ModelCacheState::Ready
@@ -1069,8 +1098,7 @@ impl ModelCacheRuntime {
         }
 
         let now = self.clock.elapsed();
-        let (lock, _) = &*self.shared;
-        let mut shared = lock.lock().expect("model cache poisoned");
+        let mut shared = lock_shared(&self.shared);
         let retry_elapsed = now.saturating_sub(shared.last_attempt) >= failure_backoff(shared.failure_streak);
         let should_load = match shared.state {
             _ if shared.in_flight => false,
@@ -1107,9 +1135,8 @@ impl ModelCacheRuntime {
     pub fn reset(&mut self) {
         self.cancel_and_join();
         self.menu = ModelMenu::default();
-        let (lock, _) = &*self.shared;
-        let mut shared = lock.lock().expect("model cache poisoned");
-        shared.generation = shared.generation.checked_add(1).expect("catalog authority exhausted");
+        let mut shared = lock_shared(&self.shared);
+        shared.advance_generation();
         let preserve_public = shared
             .outcome
             .loaded
@@ -1134,8 +1161,7 @@ impl ModelCacheRuntime {
     /// was showing.
     pub fn reset_for_provider_change(&mut self) {
         self.reset();
-        let (lock, _) = &*self.shared;
-        let mut shared = lock.lock().expect("model cache poisoned");
+        let mut shared = lock_shared(&self.shared);
         shared.catalog.clear();
         shared.outcome = CacheOutcome::default();
     }
@@ -1148,9 +1174,8 @@ impl ModelCacheRuntime {
         self.menu = ModelMenu::default();
         let requested = AccessMetadata::of(access);
         let now = self.clock.elapsed();
-        let (lock, condvar) = &*self.shared;
-        let mut shared = lock.lock().expect("model cache poisoned");
-        shared.generation = shared.generation.checked_add(1).expect("catalog authority exhausted");
+        let mut shared = lock_shared(&self.shared);
+        shared.advance_generation();
         if let Some(trail) = &shared.trail {
             trail.load_adopted(catalog.len());
         }
@@ -1170,7 +1195,7 @@ impl ModelCacheRuntime {
         shared.last_attempt = now;
         shared.requested_access = Some(requested);
         drop(shared);
-        condvar.notify_all();
+        self.shared.1.notify_all();
         self.cancel = CancelToken::new();
     }
 
@@ -1206,8 +1231,7 @@ impl ModelCacheRuntime {
     pub fn poll_load_transition(&mut self) -> bool {
         self.finish_thread_if_done();
         let pending = {
-            let (lock, _) = &*self.shared;
-            let mut shared = lock.lock().expect("model cache poisoned");
+            let mut shared = lock_shared(&self.shared);
             std::mem::take(&mut shared.completion_pending)
         };
         if pending && self.menu.active {
@@ -1229,8 +1253,7 @@ impl ModelCacheRuntime {
     #[must_use]
     pub fn snapshot_cached_model_ids(&mut self) -> Option<Vec<ModelId>> {
         self.finish_thread_if_done();
-        let (lock, _) = &*self.shared;
-        let shared = lock.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         (shared.state == ModelCacheState::Ready && !shared.catalog.is_empty())
             .then(|| shared.catalog.iter().map(|entry| entry.id.clone()).collect())
     }
@@ -1239,8 +1262,7 @@ impl ModelCacheRuntime {
     #[must_use]
     pub fn snapshot_cached_catalog(&mut self) -> Option<Vec<CatalogEntry>> {
         self.finish_thread_if_done();
-        let (lock, _) = &*self.shared;
-        let shared = lock.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         (shared.state == ModelCacheState::Ready).then(|| shared.catalog.clone())
     }
 
@@ -1248,8 +1270,7 @@ impl ModelCacheRuntime {
     #[must_use]
     pub fn metadata_for_model(&mut self, model: &ModelId) -> Option<GatewayMetadata> {
         self.finish_thread_if_done();
-        let (lock, _) = &*self.shared;
-        let shared = lock.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         if shared.state != ModelCacheState::Ready {
             return None;
         }
@@ -1260,8 +1281,7 @@ impl ModelCacheRuntime {
     #[must_use]
     pub fn catalog_model_completion(&mut self, model: &str) -> Option<ModelId> {
         self.finish_thread_if_done();
-        let (lock, _) = &*self.shared;
-        let shared = lock.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         if shared.state != ModelCacheState::Ready {
             return None;
         }
@@ -1276,8 +1296,7 @@ impl ModelCacheRuntime {
     #[must_use]
     pub fn model_completions(&mut self, query: &str, limit: usize) -> Vec<ModelId> {
         self.finish_thread_if_done();
-        let (lock, _) = &*self.shared;
-        let shared = lock.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         if shared.state != ModelCacheState::Ready {
             return Vec::new();
         }
@@ -1311,8 +1330,7 @@ impl ModelCacheRuntime {
         let settled = !self.in_flight();
         if settled && let Some(thread) = self.thread.take() {
             let _ = thread.join();
-            let (lock, _) = &*self.shared;
-            lock.lock().expect("model cache poisoned").completion_pending = true;
+            lock_shared(&self.shared).completion_pending = true;
         }
     }
 
@@ -1320,8 +1338,7 @@ impl ModelCacheRuntime {
         if !menu.active {
             return;
         }
-        let (lock, _) = &*self.shared;
-        let shared = lock.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         match shared.state {
             ModelCacheState::Idle | ModelCacheState::Loading => {
                 menu.clear_snapshot();
@@ -1346,18 +1363,15 @@ impl ModelCacheRuntime {
     /// Whether an initial catalog load or refresh is awaiting publication.
     #[must_use]
     pub fn in_flight(&self) -> bool {
-        let (lock, _) = &*self.shared;
-        lock.lock().expect("model cache poisoned").in_flight
+        lock_shared(&self.shared).in_flight
     }
 
     fn state(&self) -> ModelCacheState {
-        let (lock, _) = &*self.shared;
-        lock.lock().expect("model cache poisoned").state
+        lock_shared(&self.shared).state
     }
 
     fn outcome(&self) -> CacheOutcome {
-        let (lock, _) = &*self.shared;
-        lock.lock().expect("model cache poisoned").outcome
+        lock_shared(&self.shared).outcome
     }
 }
 
@@ -1375,8 +1389,7 @@ impl CapabilityResolver for ModelCacheRuntime {
 
 impl CapabilityResolver for ModelRequestCapabilities {
     fn available(&self, model: &ModelId) -> Capabilities {
-        let (lock, _) = &*self.shared;
-        let shared = lock.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         if self.cancel.is_cancelled() || shared.generation != self.generation || shared.state != ModelCacheState::Ready
         {
             return (self.fallback)(model.as_str());
@@ -1385,12 +1398,12 @@ impl CapabilityResolver for ModelRequestCapabilities {
     }
 
     fn catalog_unavailable(&self) -> bool {
-        let shared = self.shared.0.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         self.cancel.is_cancelled() || shared.generation != self.generation || shared.state == ModelCacheState::Failed
     }
 
     fn catalog_ids(&self) -> Option<Vec<ModelId>> {
-        let shared = self.shared.0.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         if self.cancel.is_cancelled() || shared.generation != self.generation || shared.state != ModelCacheState::Ready
         {
             return None;
@@ -1399,7 +1412,7 @@ impl CapabilityResolver for ModelRequestCapabilities {
     }
 
     fn note_image_admission(&self, model: &ModelId, support: trogonai_harness_gateway::ImageInputSupport) {
-        let shared = self.shared.0.lock().expect("model cache poisoned");
+        let shared = lock_shared(&self.shared);
         if shared.generation == self.generation
             && !self.cancel.is_cancelled()
             && let Some(trail) = &shared.trail
@@ -1414,8 +1427,7 @@ impl CapabilityResolver for ModelRequestCapabilities {
 
     fn resolve_for_request(&self, model: &ModelId, cancel: &CancelToken) -> Result<Capabilities, Cancelled> {
         let retrying = {
-            let (lock, _) = &*self.shared;
-            let shared = lock.lock().expect("model cache poisoned");
+            let shared = lock_shared(&self.shared);
             if self.cancel.is_cancelled() || cancel.is_cancelled() || shared.generation != self.generation {
                 return Err(CancelledError);
             }
@@ -1432,8 +1444,7 @@ impl CapabilityResolver for ModelRequestCapabilities {
 impl ModelRequestCapabilities {
     fn resolve_waiting(&self, model: &ModelId, cancel: Option<&CancelToken>) -> Result<Capabilities, Cancelled> {
         let mut retry_started = None;
-        let (lock, settled) = &*self.shared;
-        let mut shared = lock.lock().expect("model cache poisoned");
+        let mut shared = lock_shared(&self.shared);
         loop {
             if self.cancel.is_cancelled()
                 || cancel.is_some_and(CancelToken::is_cancelled)
@@ -1447,10 +1458,7 @@ impl ModelRequestCapabilities {
                 let wait_for_retry =
                     retrying && now.saturating_sub(*retry_started.get_or_insert(now)) < FAILED_CATALOG_RETRY_WAIT;
                 if shared.state == ModelCacheState::Loading || wait_for_retry {
-                    let (next, _) = settled
-                        .wait_timeout(shared, Duration::from_millis(1))
-                        .expect("model cache poisoned");
-                    shared = next;
+                    shared = wait_shared(&self.shared, shared, Duration::from_millis(1));
                     continue;
                 }
             }
@@ -1548,8 +1556,8 @@ fn load_catalog(
 }
 
 fn publish_outcome(shared: &Shared, outcome: CatalogOutcome, cooperative: bool) {
-    let (lock, settled) = &**shared;
-    let mut shared = lock.lock().expect("model cache poisoned");
+    let settled = &shared.1;
+    let mut shared = lock_shared(shared);
     shared.in_flight = false;
     match outcome {
         CatalogOutcome::Loaded {

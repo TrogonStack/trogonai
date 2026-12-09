@@ -1,5 +1,7 @@
 //! Recover unambiguous model arguments without broadening execution authority.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;

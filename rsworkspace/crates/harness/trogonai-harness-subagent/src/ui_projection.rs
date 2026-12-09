@@ -955,7 +955,7 @@ impl<'sessions> Loader<'sessions> {
         cursor: Option<&TreeCursor>,
         anchor_id: Option<&SessionId>,
     ) -> LoadResult {
-        let tree_limit = PageLimit::new(MAX_NODES).expect("MAX_NODES is within PageLimit's bound");
+        let tree_limit = PageLimit::MAX;
         self.load_page_with_tree_limit(host, root_id, owner, registry, cursor, anchor_id, tree_limit)
             .await
     }

@@ -1,5 +1,7 @@
 //! Prepared equality disclosures still require a current file and admitted call.
 
+#![allow(clippy::expect_used, clippy::panic)]
+
 use std::path::Path;
 use std::sync::Arc;
 
