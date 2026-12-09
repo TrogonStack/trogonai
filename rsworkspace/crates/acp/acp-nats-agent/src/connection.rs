@@ -1,6 +1,6 @@
 use crate::client_gate::{AdmitAll, ClientGate, scope_request_client};
 use crate::constants::SESSION_READY_SUFFIX;
-use acp_nats::jetstream::consumers::agent_commands_consumer;
+use acp_nats::jetstream::consumers;
 use acp_nats::nats::subscriptions::{AllAgentExtSubject, AllAgentSubject, GlobalAllSubject};
 use acp_nats::nats::{AcpStream, GlobalAgentMethod, ParsedAgentSubject, SessionAgentMethod, parse_agent_subject};
 use acp_nats::wire::{
@@ -583,16 +583,25 @@ async fn dispatch_session<N: PublishClient + FlushClient, A: AgentHandler + Sync
 /// Answers a request the [`ClientGate`] refused with the refusal, so its
 /// sender sees why; a refused notification has no one to answer.
 async fn refuse<N: PublishClient + FlushClient>(msg: &Message, refusal: &agent_client_protocol::Error, nats: &N) {
-    let subject = msg.subject.as_str();
     let client = requesting_client(msg.headers.as_ref());
-    warn!(subject, client, error = %refusal, "Refused a request from a client this agent does not serve");
+    warn!(subject = msg.subject.as_str(), client, error = %refusal, "Refused a request from a client this agent does not serve");
+    reply_error(msg, refusal, nats).await;
+}
+
+/// Answers a request with `error`. Notifications (no reply subject) get nothing.
+async fn reply_error<N: PublishClient + FlushClient>(msg: &Message, error: &agent_client_protocol::Error, nats: &N) {
     let Some(reply_to) = msg.reply.as_deref() else {
         return;
     };
-    let id = response_id_from_request_headers(&msg.headers.clone().unwrap_or_default());
-    if let Err(error) = reply_wire(nats, reply_to, encode_agent_error(id, refusal)).await {
-        warn!(subject, error = %error, "Failed to send a refusal");
-    }
+    let id = msg
+        .headers
+        .as_ref()
+        .map_or(jsonrpc_nats::ResponseId::Null, response_id_from_request_headers);
+    let _ = reply_wire(nats, reply_to, encode_agent_error(id, error))
+        .await
+        .inspect_err(
+            |failure| warn!(subject = msg.subject.as_str(), error = %failure, "Failed to send an error reply"),
+        );
 }
 
 /// Requests and notifications that name the session they act on in their body.
@@ -658,19 +667,14 @@ where
 /// the caller gets `-32601` instead of waiting out its timeout. Notifications
 /// (no reply subject) are dropped.
 async fn reply_method_not_found<N: PublishClient + FlushClient>(msg: &Message, nats: &N) {
-    let subject = msg.subject.as_str();
-    let Some(reply_to) = msg.reply.as_deref() else {
-        debug!(subject, "Ignoring notification on unrecognized agent subject");
+    if msg.reply.is_none() {
+        debug!(
+            subject = msg.subject.as_str(),
+            "Ignoring notification on unrecognized agent subject"
+        );
         return;
-    };
-    let id = msg
-        .headers
-        .as_ref()
-        .map_or(jsonrpc_nats::ResponseId::Null, response_id_from_request_headers);
-    let encoded = encode_agent_error(id, &agent_client_protocol::Error::method_not_found());
-    let _ = reply_wire(nats, reply_to, encoded)
-        .await
-        .inspect_err(|error| warn!(subject, %error, "Failed to reply to unrecognized agent subject"));
+    }
+    reply_error(msg, &agent_client_protocol::Error::method_not_found(), nats).await;
 }
 
 /// Maps a request decode failure to its JSON-RPC error: a body that is not
@@ -951,7 +955,7 @@ where
     }
 
     let consumer = stream
-        .create_consumer(agent_commands_consumer())
+        .create_consumer(consumers::agent_commands_consumer())
         .await
         .map_err(|e| ConnectionError::JetStream(Box::new(e)))?;
 
@@ -1211,6 +1215,26 @@ async fn dispatch_js_message<
         length: inner.payload.len(),
     };
     let subject = msg.subject.as_str();
+
+    // Delivered after its last run: every host that took it stopped before
+    // settling it, so another run would most likely stop this one too.
+    if let Some(delivered) = trogon_nats::jetstream::delivery_count(inner)
+        && delivered > consumers::COMMANDS_MAX_RUNS
+    {
+        warn!(subject, delivered, "Giving up on a command no host has finished");
+        let gave_up = agent_client_protocol::Error::new(
+            agent_client_protocol::ErrorCode::INTERNAL_ERROR,
+            format!(
+                "Gave up after {} runs: every host that ran this request stopped before finishing it",
+                consumers::COMMANDS_MAX_RUNS
+            ),
+        );
+        reply_error(&msg, &gave_up, nats).await;
+        if let Err(e) = js_msg.ack_with(AckKind::Term).await {
+            warn!(subject, error = %e, "Failed to term a command out of runs");
+        }
+        return;
+    }
 
     let client = requesting_client(msg.headers.as_ref());
     if let Err(refusal) = gate.admit(client) {
