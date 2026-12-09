@@ -100,7 +100,7 @@ model call. The scripted control model uses about 190k (invoke) and 555k
 ## Reading the scorecard
 
 `score.py` pairs the arms by task and prints one table per model, budget and
-logbook length. The verdict applies ADR#0105's bar to the pairs where both
+logbook length. The verdict applies [ADR#0105](../../../docs/adr/0105-programs-call-the-model-through-child-sessions-and-keep-session-scoped-values.md)'s bar to the pairs where both
 questions were `beyond_window`: the invoke arm's pass rate is no lower than
 the baseline's, and it uses at least 30% fewer billed tokens in total. Pairs
 whose source days were still in context test nothing about recall; they are
