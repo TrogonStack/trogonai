@@ -11,7 +11,7 @@ use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 pub(super) const WINDOW: Duration = Duration::from_secs(30);
 pub(super) const MAX_WINDOWS: usize = 24;
-pub(super) const MAX_TRACKED_PCS: usize = 128;
+pub(super) const MAX_TRACKED_PCS: usize = 16_384;
 const TOP_PCS: usize = 8;
 
 #[derive(Debug, thiserror::Error)]
