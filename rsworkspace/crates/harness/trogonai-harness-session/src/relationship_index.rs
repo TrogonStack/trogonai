@@ -119,6 +119,13 @@ impl Header {
     /// Writes the header out.
     ///
     /// # Panics
+    ///
+    /// When the active count is unknown, so a header read from an older
+    /// schema is never written back without its count recomputed.
+    #[expect(
+        clippy::expect_used,
+        reason = "writing a header whose active count nobody recomputed would store a count readers trust, so encoding refuses it outright"
+    )]
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let active_count = self
@@ -146,13 +153,10 @@ impl Header {
                 bytes.extend_from_slice(&0u16.to_le_bytes());
             }
             Some(pending) => {
-                let child = pending.child.as_str().as_bytes();
                 bytes.push(pending.kind.tag());
                 bytes.extend_from_slice(&pending.slot.to_le_bytes());
                 bytes.extend_from_slice(&pending.next_free.to_le_bytes());
-                let child_len = u16::try_from(child.len()).expect("a child identifier is at most 255 bytes long");
-                bytes.extend_from_slice(&child_len.to_le_bytes());
-                bytes.extend_from_slice(child);
+                write_child(&mut bytes, &pending.child);
             }
         }
         bytes
@@ -315,12 +319,9 @@ impl Page {
                     bytes.extend_from_slice(&0u16.to_le_bytes());
                 }
                 Slot::Occupied { child } => {
-                    let child = child.as_str().as_bytes();
                     bytes.push(1);
                     bytes.extend_from_slice(&NO_SLOT.to_le_bytes());
-                    let child_len = u16::try_from(child.len()).expect("a child identifier is at most 255 bytes long");
-                    bytes.extend_from_slice(&child_len.to_le_bytes());
-                    bytes.extend_from_slice(child);
+                    write_child(&mut bytes, child);
                 }
             }
         }
@@ -389,9 +390,21 @@ impl Page {
         Ok(Self {
             number,
             storage_epoch,
-            slots: slots.try_into().expect("the page holds exactly its slots"),
+            slots: slots.try_into().map_err(|_| InvalidIndexError)?,
         })
     }
+}
+
+/// A child identifier, written after its length in two bytes.
+#[expect(
+    clippy::expect_used,
+    reason = "a SubagentId is held to the session id shape, at most 255 bytes, so its length always fits in two bytes"
+)]
+fn write_child(bytes: &mut Vec<u8>, child: &SubagentId) {
+    let child = child.as_str().as_bytes();
+    let child_len = u16::try_from(child.len()).expect("a child identifier is at most 255 bytes long");
+    bytes.extend_from_slice(&child_len.to_le_bytes());
+    bytes.extend_from_slice(child);
 }
 
 /// What the page with this number is called on disk.

@@ -1,4 +1,5 @@
 //! Manual writable-resume latency probe.
+#![allow(clippy::expect_used)]
 
 use std::fs::{self, File};
 use std::hint::black_box;

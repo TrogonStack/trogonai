@@ -330,7 +330,7 @@ fn session_metadata_json(metadata: &SessionMetadata) -> Value {
     );
     record.insert(
         "provider".to_owned(),
-        serde_json::to_value(metadata.provider).expect("validated provider has a durable identity"),
+        crate::plain_json::plain_value(&metadata.provider),
     );
     record.insert("model".to_owned(), Value::String(metadata.model.as_str().to_owned()));
     record.insert("effort".to_owned(), Value::String(metadata.effort.label().to_owned()));

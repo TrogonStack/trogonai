@@ -191,10 +191,7 @@ fn tool_result_json(result: &PersistedToolResult) -> Value {
     let mut json = Map::new();
     json.insert("tool_call_id".to_owned(), result.call.as_str().into());
     json.insert("tool_name".to_owned(), result.tool_name.as_str().into());
-    json.insert(
-        "status".to_owned(),
-        serde_json::to_value(result.status).expect("a status is a name"),
-    );
+    json.insert("status".to_owned(), crate::plain_json::plain_value(&result.status));
     json.insert("output".to_owned(), result.output.as_str().into());
     if let Some(handle) = memory.output().handle() {
         json.insert("output_handle".to_owned(), handle.into());
@@ -207,7 +204,7 @@ fn tool_result_json(result: &PersistedToolResult) -> Value {
     json.insert("truncated".to_owned(), memory.was_truncated().into());
     json.insert(
         "output_fragments".to_owned(),
-        serde_json::to_value(memory.output_fragments()).expect("typed tool output fragments serialize"),
+        crate::plain_json::plain_value(&memory.output_fragments()),
     );
     json.insert("provider_native".to_owned(), result.provider_native.into());
     json.insert(
@@ -235,10 +232,7 @@ fn tool_result_json(result: &PersistedToolResult) -> Value {
 pub(crate) fn committed_file_json(presentation: &CommittedFilePresentation) -> Value {
     let mut json = Map::new();
     json.insert("path".to_owned(), presentation.path.as_str().into());
-    json.insert(
-        "kind".to_owned(),
-        serde_json::to_value(presentation.kind).expect("a kind is a name"),
-    );
+    json.insert("kind".to_owned(), crate::plain_json::plain_value(&presentation.kind));
     json.insert(
         "lines".to_owned(),
         presentation
@@ -246,10 +240,7 @@ pub(crate) fn committed_file_json(presentation: &CommittedFilePresentation) -> V
             .iter()
             .map(|line| {
                 let mut row = Map::new();
-                row.insert(
-                    "kind".to_owned(),
-                    serde_json::to_value(line.kind()).expect("a kind is a name"),
-                );
+                row.insert("kind".to_owned(), crate::plain_json::plain_value(&line.kind()));
                 row.insert("old_line".to_owned(), optional_count(line.old_line()));
                 row.insert("new_line".to_owned(), optional_count(line.new_line()));
                 row.insert("text".to_owned(), line.text().into());
@@ -278,10 +269,7 @@ pub(crate) fn committed_file_json(presentation: &CommittedFilePresentation) -> V
         }),
     );
     if let Some(rows) = &presentation.review_lines {
-        json.insert(
-            "review_lines".to_owned(),
-            serde_json::to_value(rows).expect("review rows are text"),
-        );
+        json.insert("review_lines".to_owned(), crate::plain_json::plain_value(&rows));
     }
     Value::Object(json)
 }
@@ -293,14 +281,8 @@ pub(crate) fn file_evidence_json(file: &FileEvidence) -> Value {
     json.insert("new_path".to_owned(), optional_text(file.new_path.as_deref()));
     json.insert("tool_call_id".to_owned(), file.call.as_str().into());
     json.insert("tool_name".to_owned(), file.tool_name.as_str().into());
-    json.insert(
-        "action".to_owned(),
-        serde_json::to_value(file.action).expect("an action is a name"),
-    );
-    json.insert(
-        "status".to_owned(),
-        serde_json::to_value(file.status).expect("a status is a name"),
-    );
+    json.insert("action".to_owned(), crate::plain_json::plain_value(&file.action));
+    json.insert("status".to_owned(), crate::plain_json::plain_value(&file.status));
     json.insert(
         "model_view_covers_full_file".to_owned(),
         file.model_view_covers_full_file.into(),

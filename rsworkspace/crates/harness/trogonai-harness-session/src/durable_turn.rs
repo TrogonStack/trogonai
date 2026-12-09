@@ -547,17 +547,17 @@ pub fn durable_execution_json(execution: &ExecutionMemory) -> Value {
     if !execution.external_observations.is_empty() {
         memory.insert(
             "external_observations".to_owned(),
-            serde_json::to_value(&execution.external_observations).expect("typed external data"),
+            crate::plain_json::plain_value(&execution.external_observations),
         );
     }
     if !execution.context_notes.is_empty() || execution.initial_runtime_context.is_some() {
         memory.insert(
             "context_notes".to_owned(),
-            serde_json::to_value(&execution.context_notes).expect("typed context notes"),
+            crate::plain_json::plain_value(&execution.context_notes),
         );
         memory.insert(
             "initial_runtime_context".to_owned(),
-            serde_json::to_value(&execution.initial_runtime_context).expect("captured runtime context"),
+            crate::plain_json::plain_value(&execution.initial_runtime_context),
         );
     }
     memory.insert(
@@ -835,6 +835,10 @@ fn require_u64(object: &Map<String, Value>, key: &str) -> Result<u64, SessionFor
 }
 
 /// One round of calls and their answers.
+#[expect(
+    clippy::expect_used,
+    reason = "the runtime marks review feedback only on failed or denied calls it ran itself, and the public encoders above have no error path to report a record the reader would refuse"
+)]
 fn tool_step_json(step: &ToolExecutionStep, schema: u64) -> Value {
     let mut round = Map::new();
     round.insert("assistant".to_owned(), optional_durable_json(step.assistant.as_deref()));
@@ -947,10 +951,7 @@ fn tool_result_json(result: &PersistedToolResult, schema: u64) -> Result<Value, 
     let mut json = Map::new();
     json.insert("tool_call_id".to_owned(), durable_json(result.call.as_str()));
     json.insert("tool_name".to_owned(), durable_json(result.tool_name.as_str()));
-    json.insert(
-        "status".to_owned(),
-        serde_json::to_value(result.status).expect("a status is a name"),
-    );
+    json.insert("status".to_owned(), crate::plain_json::plain_value(&result.status));
     json.insert("output".to_owned(), durable_json(&result.output));
     json.insert(
         "output_handle".to_owned(),
@@ -962,7 +963,7 @@ fn tool_result_json(result: &PersistedToolResult, schema: u64) -> Result<Value, 
     json.insert("truncated".to_owned(), memory.was_truncated().into());
     json.insert(
         "output_fragments".to_owned(),
-        serde_json::to_value(memory.output_fragments()).expect("typed tool output fragments serialize"),
+        crate::plain_json::plain_value(&memory.output_fragments()),
     );
     json.insert(
         "tool_image_handle".to_owned(),
@@ -970,21 +971,21 @@ fn tool_result_json(result: &PersistedToolResult, schema: u64) -> Result<Value, 
     );
     json.insert(
         "observations".to_owned(),
-        serde_json::to_value(memory.observations()).expect("typed tool result observations serialize"),
+        crate::plain_json::plain_value(&memory.observations()),
     );
     if schema >= 16 {
         json.insert(
             "tool_images".to_owned(),
-            serde_json::to_value(memory.images()).expect("typed tool images serialize"),
+            crate::plain_json::plain_value(&memory.images()),
         );
         json.insert(
             "coverage".to_owned(),
-            serde_json::to_value(memory.coverage()).expect("typed coverage serializes"),
+            crate::plain_json::plain_value(&memory.coverage()),
         );
         json.insert("images_unavailable".to_owned(), memory.images_unavailable().into());
         json.insert(
             "image_unavailable_cause".to_owned(),
-            serde_json::to_value(memory.image_unavailable_cause()).expect("typed image cause serializes"),
+            crate::plain_json::plain_value(&memory.image_unavailable_cause()),
         );
     }
     json.insert("provider_native".to_owned(), result.provider_native.into());
@@ -1440,9 +1441,7 @@ fn valueless(
 
 /// The provider's own rendering of one assistant turn, on the way out.
 fn provider_replay_json(replay: Option<&ProviderReplay>) -> Value {
-    replay.map_or(Value::Null, |replay| {
-        serde_json::to_value(replay).expect("a provider replay is a record")
-    })
+    replay.map_or(Value::Null, |replay| crate::plain_json::plain_value(&replay))
 }
 
 /// The provider's own rendering of one assistant turn, read back.
@@ -1473,10 +1472,7 @@ fn terminal_action_json(presentation: TerminalActionPresentation) -> Value {
         }
         TerminalActionPresentation::Failed(failed) => {
             json.insert("kind".to_owned(), "failed".into());
-            json.insert(
-                "code".to_owned(),
-                serde_json::to_value(failed).expect("a failure code is a name"),
-            );
+            json.insert("code".to_owned(), crate::plain_json::plain_value(&failed));
         }
     }
     Value::Object(json)

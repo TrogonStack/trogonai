@@ -235,7 +235,7 @@ impl DisplayMetadata {
 }
 
 fn sidecar_name() -> LeafName {
-    LeafName::new(SIDECAR_FILE).expect("the sidecar's own name is a name")
+    crate::own_names::fixed_leaf(SIDECAR_FILE)
 }
 
 fn required_string(value: Option<&Value>) -> Result<&str, InvalidSidecarError> {

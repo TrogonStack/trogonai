@@ -70,11 +70,10 @@ pub fn encode_session_envelope(state_json: &str, images: &BTreeMap<String, Vec<u
     for sha256_hex in dropped {
         image_map.insert(sha256_hex.clone(), serde_json::Value::Null);
     }
-    serde_json::to_value(SessionEnvelope {
+    crate::plain_json::plain_value(&SessionEnvelope {
         state: state_json,
         images: &image_map,
     })
-    .expect("a session envelope serializes as plain strings")
     .to_string()
 }
 

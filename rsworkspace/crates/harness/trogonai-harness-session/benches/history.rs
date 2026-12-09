@@ -1,5 +1,6 @@
 //! History append, snapshot, and conversation-log replay.
 #![allow(missing_docs)]
+#![allow(clippy::expect_used)]
 
 use std::hint::black_box;
 use std::time::Duration;

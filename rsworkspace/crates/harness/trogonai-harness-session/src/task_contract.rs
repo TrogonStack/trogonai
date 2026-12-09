@@ -81,19 +81,17 @@ impl TaskContractRecord {
             .baseline
             .files()
             .map(|(path, hash)| {
-                serde_json::to_value(BaselineFile {
+                crate::plain_json::plain_value(&BaselineFile {
                     path,
                     sha256: hash.to_string(),
                 })
-                .expect("a baseline file serializes as plain strings")
             })
             .collect();
-        serde_json::to_value(TaskContractJson {
+        crate::plain_json::plain_value(&TaskContractJson {
             contract: &contract,
             baseline: &baseline,
             claims_used: self.claims_used,
         })
-        .expect("a task contract record serializes as plain fields")
     }
 
     pub(crate) fn parse(value: &Value) -> Option<Self> {

@@ -144,20 +144,13 @@ pub fn append_execution_memory_messages_with_steering(
                 note: entry.note.clone(),
             });
         }
-        while external
-            .peek()
-            .is_some_and(|entry| entry.after_tool_steps <= step_index)
-        {
+        while let Some(entry) = external.next_if(|entry| entry.after_tool_steps <= step_index) {
             messages.push(Message::ExternalObservation {
-                observation: external.next().expect("peeked external data").observation.clone(),
+                observation: entry.observation.clone(),
             });
         }
-        while steering.peek().is_some_and(|item| item.after_tool_steps == step_index) {
-            append_steering_messages(
-                messages,
-                steering.next().expect("the item was peeked"),
-                &mut guidance_message,
-            );
+        while let Some(item) = steering.next_if(|item| item.after_tool_steps == step_index) {
+            append_steering_messages(messages, item, &mut guidance_message);
         }
         if step.tool_calls.is_empty() && step.provider_replay.is_none() {
             continue;
@@ -180,9 +173,9 @@ pub fn append_execution_memory_messages_with_steering(
                 .created_at(result.created_at),
             );
         }
-        while notes.peek().is_some_and(|note| note.after_tool_steps <= step_index + 1) {
+        while let Some(entry) = notes.next_if(|note| note.after_tool_steps <= step_index + 1) {
             messages.push(Message::ContextNote {
-                note: notes.next().expect("peeked note").note.clone(),
+                note: entry.note.clone(),
             });
         }
         for result in &step.tool_results {

@@ -1,4 +1,5 @@
 //! Discovery must recognize the format emitted for durable external data.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};

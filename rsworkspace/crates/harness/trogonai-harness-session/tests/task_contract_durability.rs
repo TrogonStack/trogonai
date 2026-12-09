@@ -1,5 +1,6 @@
 //! A session's task contract, its baseline and the claims spent survive every
 //! way a session is closed, reopened or rewritten.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::num::NonZeroU64;
 

@@ -21,7 +21,6 @@ use crate::constants::COMPACTION_TEMP_SUFFIX;
 pub use crate::constants::EVENTS_FILE;
 pub use crate::constants::LOCK_DEADLINE_MS;
 use crate::constants::LOG_MARKERS_SCHEMA_VERSION as SCHEMA_VERSION;
-use crate::constants::LOG_MARKERS_WRITE_CANNOT_FAIL as WRITE_CANNOT_FAIL;
 pub use crate::constants::MANIFEST_FILE;
 pub use crate::constants::PUBLICATION_INTENT_FILE;
 pub use crate::constants::PUBLICATION_INTENT_MAX_BYTES;
@@ -183,13 +182,12 @@ impl AuthorityMarker {
     pub fn encode(&self) -> Result<String, SessionFormatError> {
         let mut out = String::from("{\"schema_version\":1,\"session_id\":");
         push_json_string(&mut out, self.session_id.as_str());
-        writeln!(
+        let _ = writeln!(
             out,
             ",\"authority_id\":\"{}\",\"storage_format\":\"{STORAGE_FORMAT}\",\"source\":\"{}\"}}",
             self.authority_id,
             self.source.as_str()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         within(out, AUTHORITY_MAX_BYTES)
     }
 
@@ -264,24 +262,22 @@ impl AuthorityIntent {
     pub fn encode(&self) -> Result<String, SessionFormatError> {
         let mut out = String::from("{\"schema_version\":1,\"session_id\":");
         push_json_string(&mut out, self.session_id.as_str());
-        write!(
+        let _ = write!(
             out,
             ",\"operation_id\":\"{}\",\"kind\":\"{}\",\"authority_id\":\"{}\",\"prior\":",
             self.operation_id,
             self.kind.as_str(),
             self.authority_id
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         match &self.prior {
             Some(prior) => {
                 out.push_str("{\"storage_format\":");
                 push_json_string(&mut out, &prior.storage_format);
-                write!(
+                let _ = write!(
                     out,
                     ",\"primary_bytes\":{},\"primary_sha256\":\"{}\"}}",
                     prior.primary_bytes, prior.primary_sha256
-                )
-                .expect(WRITE_CANNOT_FAIL);
+                );
             }
             None => out.push_str("null"),
         }
@@ -370,13 +366,12 @@ impl PublicationIntent {
     pub fn encode(&self) -> Result<String, SessionFormatError> {
         let mut out = String::from("{\"schema_version\":1,\"session_id\":");
         push_json_string(&mut out, self.session_id.as_str());
-        write!(
+        let _ = write!(
             out,
             ",\"operation_id\":\"{}\",\"kind\":\"{}\",\"prior\":",
             self.operation_id,
             self.kind.as_str()
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         push_commit_position(&mut out, self.prior);
         out.push_str(",\"proposed\":");
         push_commit_position(&mut out, self.proposed);
@@ -433,15 +428,14 @@ impl DecodedWatermark {
     pub fn encode(&self) -> Result<String, SessionFormatError> {
         let mut out = String::from("{\"schema_version\":1,\"session_id\":");
         push_json_string(&mut out, self.session_id.as_str());
-        writeln!(
+        let _ = writeln!(
             out,
             ",\"log_generation\":\"{}\",\"through_seq\":{},\"through_event_id\":\"{}\",\"through_event_log_bytes\":{}}}",
             self.position.log_generation,
             self.position.through_seq,
             self.position.through_event_id,
             self.position.through_event_log_bytes
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
         within(out, WATERMARK_MAX_BYTES)
     }
 
@@ -598,24 +592,19 @@ impl CommitWatermarkInspection {
 }
 
 fn push_commit_position(out: &mut String, position: CommitPosition) {
-    write!(
+    let _ = write!(
         out,
         "{{\"log_generation\":\"{}\",\"through_seq\":{},\"through_event_id\":\"{}\",\"through_event_log_bytes\":{}}}",
         position.log_generation, position.through_seq, position.through_event_id, position.through_event_log_bytes
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
 }
 
 fn push_authority_position(out: &mut String, position: CommitPosition) {
-    write!(
+    let _ = write!(
         out,
         "{{\"storage_format\":\"{STORAGE_FORMAT}\",\"log_generation\":\"{}\",\"through_seq\":{},\"through_event_id\":\"{}\",\"through_event_log_bytes\":{}}}",
-        position.log_generation,
-        position.through_seq,
-        position.through_event_id,
-        position.through_event_log_bytes
-    )
-    .expect(WRITE_CANNOT_FAIL);
+        position.log_generation, position.through_seq, position.through_event_id, position.through_event_log_bytes
+    );
 }
 
 fn parse_commit_position(value: &Value) -> Result<CommitPosition, SessionFormatError> {

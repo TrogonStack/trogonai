@@ -38,8 +38,7 @@ pub enum RememberedSessionError {
 /// The name of the file holding one workspace's remembered selection.
 #[must_use]
 pub fn remembered_session_filename(workspace_root: &WorkspaceRoot) -> LeafName {
-    let digest = ContentHash::of(workspace_root.as_str().as_bytes());
-    LeafName::new(digest.to_string()).expect("a hex digest names an entry")
+    crate::own_names::digest_leaf(&ContentHash::of(workspace_root.as_str().as_bytes()), "")
 }
 
 /// Reads the session id a workspace remembered.
@@ -167,7 +166,7 @@ async fn open_remembered_directory(
     create: bool,
 ) -> Result<Option<PrivateStore>, RememberedSessionError> {
     let profile_name = home.profile_directory();
-    let continue_name = LeafName::new(CONTINUE_DIR).expect("a continue directory name");
+    let continue_name = crate::own_names::fixed_leaf(CONTINUE_DIR);
 
     let profile = if create {
         Some(home.child(&profile_name).await.map_err(map_read_error)?)

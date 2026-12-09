@@ -528,7 +528,7 @@ impl fmt::Debug for WritableSessionDir {
 
 /// The writer lock's name, which is a constant this file spells.
 pub(crate) fn session_lock_name() -> LeafName {
-    LeafName::new(SESSION_LOCK_FILE).expect("the writer lock's name is a plain leaf")
+    crate::own_names::fixed_leaf(SESSION_LOCK_FILE)
 }
 
 /// Why a session's own directory, or one of the files in it, could not be
@@ -1115,7 +1115,7 @@ pub async fn inspect_commit_watermark(
 }
 
 pub(crate) fn commit_lock_name() -> LeafName {
-    LeafName::new(COMMIT_LOCK_FILE).expect("the commit lock's name is a plain leaf")
+    crate::own_names::fixed_leaf(COMMIT_LOCK_FILE)
 }
 
 /// What the filesystem says about a log this caller already holds open.

@@ -41,7 +41,7 @@ pub fn turn_authority_json(authority: &TurnAuthority) -> Value {
     let mut record = Map::new();
     record.insert(
         "provider".to_owned(),
-        serde_json::to_value(authority.provider).expect("a provider name encodes"),
+        crate::plain_json::plain_value(&authority.provider),
     );
     record.insert(
         "model".to_owned(),

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! What a session is called, where that puts it on disk, and what each stored
 //! turn says about itself.
 //!
@@ -266,3 +267,5 @@ pub use turn_authority::{TurnAuthority, parse_turn_authority, turn_authority_jso
 
 mod constants;
 mod format_requirement;
+mod own_names;
+mod plain_json;

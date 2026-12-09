@@ -54,21 +54,15 @@ pub fn context_history_range(
         } else {
             0
         };
-        let partial_end = end.is_some_and(|limit| index == limit.turns);
-        let last_step = if partial_end {
-            end.expect("partial_end implies end").tool_steps
-        } else {
-            execution.tool_steps.len()
-        };
-        let last_steering = if partial_end {
-            end.expect("partial_end implies end").steering
-        } else {
-            execution.steering.len()
-        };
-        let last_external = if partial_end {
-            end.expect("partial_end implies end").external_observations
-        } else {
-            execution.external_observations.len()
+        let partial_limit = end.filter(|limit| index == limit.turns);
+        let partial_end = partial_limit.is_some();
+        let (last_step, last_steering, last_external) = match partial_limit {
+            Some(limit) => (limit.tool_steps, limit.steering, limit.external_observations),
+            None => (
+                execution.tool_steps.len(),
+                execution.steering.len(),
+                execution.external_observations.len(),
+            ),
         };
         if first_step > last_step
             || last_step > execution.tool_steps.len()

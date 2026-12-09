@@ -1,4 +1,5 @@
 //! Provider-owned response state must remain bound to its persisted assistant unit.
+#![allow(clippy::unwrap_used)]
 
 use trogonai_harness_session::history_messages::append_execution_memory_messages;
 use trogonai_harness_session::{

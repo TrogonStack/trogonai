@@ -1,5 +1,6 @@
 //! A fork holds the turns before the chosen prompt, leaves its source alone,
 //! and can be resumed like any other session.
+#![allow(clippy::expect_used)]
 
 use std::path::Path;
 use std::sync::Arc;
