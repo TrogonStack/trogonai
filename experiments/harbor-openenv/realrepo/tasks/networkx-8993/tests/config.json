@@ -1,0 +1,45 @@
+{
+ "repo": "networkx/networkx",
+ "pr": 8993,
+ "issue": 8970,
+ "base": "c32b376b53229f2b2a2d06029c25a852737efdc2",
+ "merge": "5f9d15fb7e40d00f75908760725fb0c7dc1f50d4",
+ "srcdir": "",
+ "pytest": [
+  "networkx/algorithms/tests/test_swap.py"
+ ],
+ "fail_to_pass": [
+  "networkx.algorithms.tests.test_swap::test_connected_double_edge_swap_self_loops_preserves_degrees[0]",
+  "networkx.algorithms.tests.test_swap::test_connected_double_edge_swap_self_loops_preserves_degrees[3]",
+  "networkx.algorithms.tests.test_swap::test_double_edge_swap_self_loops_preserves_degrees"
+ ],
+ "pass_to_pass": [
+  "networkx.algorithms.tests.test_swap::test_connected_double_edge_swap",
+  "networkx.algorithms.tests.test_swap::test_connected_double_edge_swap_low_window_threshold",
+  "networkx.algorithms.tests.test_swap::test_connected_double_edge_swap_not_connected",
+  "networkx.algorithms.tests.test_swap::test_connected_double_edge_swap_small",
+  "networkx.algorithms.tests.test_swap::test_connected_double_edge_swap_star",
+  "networkx.algorithms.tests.test_swap::test_connected_double_edge_swap_star_low_window_threshold",
+  "networkx.algorithms.tests.test_swap::test_degree_seq_c4",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_max_tries",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap[G0]",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap[G1]",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap[G2]",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap[G3]",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap[G4]",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap[G5]",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap_small",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap_tries",
+  "networkx.algorithms.tests.test_swap::test_directed_edge_swap_undo_previous_swap",
+  "networkx.algorithms.tests.test_swap::test_directed_exception_undirected",
+  "networkx.algorithms.tests.test_swap::test_double_edge_directed",
+  "networkx.algorithms.tests.test_swap::test_double_edge_max_tries",
+  "networkx.algorithms.tests.test_swap::test_double_edge_swap",
+  "networkx.algorithms.tests.test_swap::test_double_edge_swap_seed",
+  "networkx.algorithms.tests.test_swap::test_double_edge_swap_small",
+  "networkx.algorithms.tests.test_swap::test_double_edge_swap_tries",
+  "networkx.algorithms.tests.test_swap::test_edge_cases_directed_edge_swap",
+  "networkx.algorithms.tests.test_swap::test_fewer_than_4_nodes",
+  "networkx.algorithms.tests.test_swap::test_less_than_3_edges"
+ ]
+}

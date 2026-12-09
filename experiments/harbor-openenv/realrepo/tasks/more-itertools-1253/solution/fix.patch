@@ -1,0 +1,49 @@
+diff --git a/docs/versions.rst b/docs/versions.rst
+index 7b7e7d21f23c1af342a9ad9a3098e62166a5c548..43131c4a3d108b0f894baac4a545d7f591f75844 100644
+--- a/docs/versions.rst
++++ b/docs/versions.rst
+@@ -10,6 +10,7 @@ Unreleased
+ 
+ * Changes to existing functions:
+     * :func:`iter_index` was fixed to accept negative *start* and *stop* with general iterables (thanks to gaoflow)
++    * :func:`split_before`, :func:`split_after`, and :func:`split_when` no longer yield an empty list for an empty *iterable* when *maxsplit* is ``0``
+ 
+ 11.1.0
+ ------
+diff --git a/more_itertools/more.py b/more_itertools/more.py
+index eec094fbe0bb663ac26675ce6f3c0b66bac577f3..9af306594b745957003bc1273eb6af8fe64e8187 100755
+--- a/more_itertools/more.py
++++ b/more_itertools/more.py
+@@ -1618,7 +1618,9 @@ def split_before(iterable, pred, maxsplit=-1):
+         [[0, 1, 2], [3, 4, 5], [6, 7, 8, 9]]
+     """
+     if maxsplit == 0:
+-        yield list(iterable)
++        buf = list(iterable)
++        if buf:
++            yield buf
+         return
+ 
+     buf = []
+@@ -1654,7 +1656,9 @@ def split_after(iterable, pred, maxsplit=-1):
+ 
+     """
+     if maxsplit == 0:
+-        yield list(iterable)
++        buf = list(iterable)
++        if buf:
++            yield buf
+         return
+ 
+     buf = []
+@@ -1694,7 +1698,9 @@ def split_when(iterable, pred, maxsplit=-1):
+ 
+     """
+     if maxsplit == 0:
+-        yield list(iterable)
++        buf = list(iterable)
++        if buf:
++            yield buf
+         return
+ 
+     it = iter(iterable)

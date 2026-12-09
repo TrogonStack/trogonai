@@ -1,0 +1,29 @@
+{
+ "repo": "networkx/networkx",
+ "pr": 9021,
+ "issue": 9003,
+ "base": "3739ec9b18de3cf217ccb7510fefec76b79578ef",
+ "merge": "8452f83512c72302ed21ed21fcb3fac35972ef34",
+ "srcdir": "",
+ "pytest": [
+  "networkx/algorithms/components/tests/test_strongly_connected.py"
+ ],
+ "fail_to_pass": [
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_kosaraku_9003"
+ ],
+ "pass_to_pass": [
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_condensation_mapping_and_members",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_connected_mutability[kosaraju_strongly_connected_components]",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_connected_mutability[strongly_connected_components]",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_connected_raise",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_contract_scc1",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_contract_scc_edge",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_contract_scc_isolate",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_is_strongly_connected",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_kosaraju",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_null_graph",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_number_strongly_connected_components",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_single_scc_early_exit",
+  "networkx.algorithms.components.tests.test_strongly_connected.TestStronglyConnected::test_tarjan"
+ ]
+}

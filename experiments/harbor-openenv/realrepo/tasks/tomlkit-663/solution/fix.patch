@@ -1,0 +1,27 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index c24bf2baca2e7df827be195179851354054fd094..ba3486df90c4c2af46a1757c89a9ecb6d07ac8ca 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -9,6 +9,7 @@
+ ### Fixed
+ 
+ - Arithmetic and `replace()` results for `Integer`, `Float`, `String`, `DateTime`, `Date` and `Time` no longer share the original item's `Trivia`, so changing the result's comment or indentation no longer rewrites the item still stored in the document.
++- Fix an `AttributeError` when a table is defined out of order under an indented header nested four or more levels deep, e.g. ` [a.b.c.d]` then `[a.b.c]`. ([#663](https://github.com/python-poetry/tomlkit/pull/663))
+ 
+ ## [0.15.2] - 2026-10-16
+ 
+diff --git a/tomlkit/items.py b/tomlkit/items.py
+index 4c28af95fb6ec21e3af8fe33067aa9a8290967bc..67e90dbbbc4a2ad3ab3a7fb6482bd45c5a98fdd7 100644
+--- a/tomlkit/items.py
++++ b/tomlkit/items.py
+@@ -1969,7 +1969,9 @@ class Table(AbstractTable):
+ 
+         indent = m.group(1)
+ 
+-        if not isinstance(_item, Whitespace):
++        # A table split out of order is looked up as an OutOfOrderTableProxy,
++        # which has no trivia; its parts keep their own indentation.
++        if isinstance(_item, Item) and not isinstance(_item, Whitespace):
+             m = re.match("(?s)^([^ ]*)(.*)$", _item.trivia.indent)
+             if not m:
+                 _item.trivia.indent = indent

@@ -255,6 +255,14 @@ struct SnapshotBody<'a> {
     output_delta: &'a str,
 }
 
+/// The shell call that waits for a still-running command.
+#[derive(Serialize)]
+struct WaitCall<'a> {
+    action: &'static str,
+    session_id: &'a str,
+    yield_time_ms: u32,
+}
+
 /// What a still-running command's result tells the model in plain words: that
 /// the command did not finish and keeps running, and the exact call that waits
 /// for it. The `state` and `session_id` fields alone left models unsure whether
@@ -263,23 +271,15 @@ fn running_note(snapshot: &Snapshot) -> Option<String> {
     if snapshot.state != SnapshotState::Running || !snapshot.retained {
         return None;
     }
-    let wait = serde_json::to_value(WaitCall {
+    let wait = serde_json::to_string(&WaitCall {
         action: "interact",
-        session_id: snapshot.execution_id.as_str(),
+        session_id: &snapshot.execution_id,
         yield_time_ms: MAX_WAIT_CEILING_MS,
     })
     .ok()?;
     Some(format!(
         "The command is still running in the background. To wait for it, call shell with {wait}; do not run it again."
     ))
-}
-
-/// The exact call that waits on a command still running in the background.
-#[derive(Serialize)]
-struct WaitCall<'a> {
-    action: &'static str,
-    session_id: &'a str,
-    yield_time_ms: u32,
 }
 
 /// Whether the output being inspected is everything the command printed.

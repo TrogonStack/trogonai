@@ -12,7 +12,16 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::json_object::to_json;
+/// The daemon's `hold` request, as its protocol spells it.
+#[derive(serde::Serialize)]
+struct HoldRequest<'a> {
+    op: &'static str,
+    cpu: u32,
+    mem_mb: u64,
+    key: Option<&'a str>,
+    cwd: &'a Path,
+    label: &'static str,
+}
 
 /// The connection that carries the lease; it stays open for the life of the process.
 static LEASE: OnceLock<UnixStream> = OnceLock::new();
@@ -33,7 +42,7 @@ pub fn hold(socket: &Path, mem_mb: u64, cwd: &Path) -> bool {
     if stream.set_read_timeout(Some(Duration::from_secs(2))).is_err() {
         return false;
     }
-    let request = to_json(&HoldRequest {
+    let request = HoldRequest {
         op: "hold",
         // Memory only: an idle harness must not keep a build slot.
         cpu: 0,
@@ -41,7 +50,10 @@ pub fn hold(socket: &Path, mem_mb: u64, cwd: &Path) -> bool {
         key: None,
         cwd,
         label: "harness",
-    });
+    };
+    let Ok(request) = serde_json::to_string(&request) else {
+        return false;
+    };
     if writeln!(stream, "{request}").is_err() {
         return false;
     }
@@ -55,14 +67,3 @@ pub fn hold(socket: &Path, mem_mb: u64, cwd: &Path) -> bool {
 
 #[cfg(test)]
 mod tests;
-
-/// The lease request the host budget daemon reads, in the order it is written.
-#[derive(serde::Serialize)]
-struct HoldRequest<'a> {
-    op: &'static str,
-    cpu: u8,
-    mem_mb: u64,
-    key: Option<()>,
-    cwd: &'a Path,
-    label: &'static str,
-}

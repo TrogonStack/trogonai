@@ -87,7 +87,7 @@ impl CacheKeepAlive {
         clock: Arc<dyn Clock>,
     ) {
         self.stop();
-        // Only dropping the sender signals the worker; no message is ever sent.
+        // Only dropping the sender is ever signaled, so nothing queues.
         let (sender, receiver) = mpsc::sync_channel(1);
         let usage = Arc::clone(&self.usage);
         let started = thread::Builder::new()
