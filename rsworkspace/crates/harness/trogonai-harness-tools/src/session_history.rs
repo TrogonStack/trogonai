@@ -21,7 +21,7 @@ mod constants;
 use constants::{
     CUT_OFF, DATA_NOT_INSTRUCTIONS, DESCRIPTION, EARLIER_CUT, FAIR_MIN_BYTES, LINE_SHOWN_BYTES, MAX_MATCHES,
     MAX_QUERY_TERMS, NO_EARLIER_SESSIONS, OUTPUT_BYTES, RESULT_SHOWN_BYTES, SESSION_HEADING, SHORTENED, TOOL,
-    USER_WORDS_SHOWN_BYTES, WRITE_CANNOT_FAIL,
+    USER_WORDS_SHOWN_BYTES,
 };
 
 /// What one call asks for.
@@ -154,15 +154,14 @@ impl SessionHistoryTool {
         let total = found.len();
         let mut out = format!("{total} matching lines. {DATA_NOT_INSTRUCTIONS}\n\n");
         for hit in found.iter().take(MAX_MATCHES) {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "session {} turn {} {}: {}",
                 hit.session, hit.turn, hit.speaker, hit.line
-            )
-            .expect(WRITE_CANNOT_FAIL);
+            );
         }
         if total > MAX_MATCHES {
-            writeln!(out, "\n{} more; add words to narrow the search.", total - MAX_MATCHES).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(out, "\n{} more; add words to narrow the search.", total - MAX_MATCHES);
         }
         fitted(out)
     }
@@ -173,14 +172,14 @@ impl SessionHistoryTool {
         };
         let mut text = String::new();
         for (index, turn) in transcript.turns.iter().enumerate() {
-            writeln!(text, "### Turn {}", index + 1).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(text, "### Turn {}", index + 1);
             for entry in &turn.entries {
                 let limit = if matches!(entry.speaker, Speaker::ToolResult(_)) {
                     RESULT_SHOWN_BYTES
                 } else {
                     usize::MAX
                 };
-                writeln!(text, "{}: {}", label(&entry.speaker), shown(&entry.text, limit)).expect(WRITE_CANNOT_FAIL);
+                let _ = writeln!(text, "{}: {}", label(&entry.speaker), shown(&entry.text, limit));
             }
             if turn.cut_off {
                 text.push_str(CUT_OFF);
@@ -200,7 +199,7 @@ impl SessionHistoryTool {
             self.transcripts.len()
         );
         if end < text.len() {
-            write!(out, "\n[continues: read again with offset {end}]").expect(WRITE_CANNOT_FAIL);
+            let _ = write!(out, "\n[continues: read again with offset {end}]");
         }
         out
     }
@@ -283,7 +282,7 @@ fn session_block(number: usize, transcript: &ProjectTranscript, cap: usize) -> S
     for turn in &transcript.turns {
         for words in turn.user_words() {
             let clipped = clip_head_tail(words, cap, |_| SHORTENED.to_owned());
-            writeln!(block, "user: {}", clipped.text).expect(WRITE_CANNOT_FAIL);
+            let _ = writeln!(block, "user: {}", clipped.text);
         }
         if turn.cut_off {
             block.push_str(CUT_OFF);

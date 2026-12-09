@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! Git reads the runtime makes on its own, against a repository whose config names
 //! programs.
 //!

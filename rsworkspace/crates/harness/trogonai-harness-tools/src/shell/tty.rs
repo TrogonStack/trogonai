@@ -1,7 +1,7 @@
 //! TTY execution for the managed `shell` tool.
 
 use std::future::{Future, poll_fn};
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -160,14 +160,12 @@ pub async fn call_tty_run(
     };
     let mut proof_source = EntropyProofSource(wiring.entropy);
     let persistence = mint_start_persistence(&mut proof_source, preparation).map_err(map_unmintable_authority)?;
-    let wait = if input.yield_time_ms == 0 {
-        StartWait::Started
-    } else {
-        StartWait::Until {
+    let wait = match NonZeroU32::new(input.yield_time_ms) {
+        None => StartWait::Started,
+        Some(yield_ms) => StartWait::Until {
             condition: ReturnCondition::Exit,
-            ceiling_ms: NonZeroU64::new(u64::from(input.yield_time_ms.max(1)))
-                .expect("yield time is at least one millisecond"),
-        }
+            ceiling_ms: NonZeroU64::from(yield_ms),
+        },
     };
     let command_text =
         CommandText::new(command).map_err(|_| ShellCallError::Runtime(runtime_failure(&InvalidRequestError)))?;
@@ -873,7 +871,7 @@ fn wait_started_request(session: &SessionId) -> ActionRequest {
     ActionRequest::Wait(WaitRequest {
         session_id: session.clone(),
         return_when: ReturnCondition::Started,
-        safety_ceiling_ms: NonZeroU64::new(20_000).expect("twenty seconds is not zero"),
+        safety_ceiling_ms: const { NonZeroU64::new(20_000).expect("twenty seconds is not zero") },
         authority: None,
     })
 }
@@ -882,8 +880,7 @@ fn wait_exit_request(session: &SessionId, ceiling_ms: u32) -> ActionRequest {
     ActionRequest::Wait(WaitRequest {
         session_id: session.clone(),
         return_when: ReturnCondition::Exit,
-        safety_ceiling_ms: NonZeroU64::new(u64::from(ceiling_ms.max(1)))
-            .expect("a wait ceiling is at least one millisecond"),
+        safety_ceiling_ms: NonZeroU32::new(ceiling_ms).map_or(NonZeroU64::MIN, NonZeroU64::from),
         authority: None,
     })
 }

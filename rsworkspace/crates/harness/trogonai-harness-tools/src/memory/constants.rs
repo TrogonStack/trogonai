@@ -18,5 +18,3 @@ pub(super) const MAX_MEMORIES_BYTES: usize = 1024 * 1024;
 /// This crate still carries the tool until that retirement lands here, so the segment stays
 /// local rather than living on [`Profile`].
 pub(super) const MEMORIES_FILE: &str = "memories.json";
-
-pub(super) const WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";

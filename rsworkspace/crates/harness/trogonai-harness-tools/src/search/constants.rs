@@ -1,5 +1,3 @@
-pub(super) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
-
 pub(super) const SEMANTIC_SEARCH_DESCRIPTION: &str = "Lexically search workspace files for concept keywords when exact symbols are unknown, ranking likely files for follow-up reads. This is not embedding or true semantic search. When to use: explore unfamiliar concepts, features, or responsibilities. When NOT to use: exact symbols, literal text, file names, counts, or narrow known-path inspection.";
 
 pub(super) const QUERY_DESCRIPTION: &str = "Natural-language search query describing what you are looking for.";

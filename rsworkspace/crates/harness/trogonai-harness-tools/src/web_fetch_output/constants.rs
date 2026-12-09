@@ -1,5 +1,3 @@
-pub(super) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
-
 pub(super) const TOOL: &str = "web_fetch";
 
 /// What stands in for a body that must not reach a model.

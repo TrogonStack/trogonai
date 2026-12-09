@@ -12,9 +12,7 @@ use trogonai_harness_host::{FileSystem, FsError};
 use trogonai_harness_types::{Profile, ToolActivityKind};
 
 mod constants;
-use constants::{
-    CLEAR_FAILED, HOME_UNAVAILABLE, MAX_MEMORIES_BYTES, MEMORIES_FILE, MEMORY_DESCRIPTION, WRITE_CANNOT_FAIL,
-};
+use constants::{CLEAR_FAILED, HOME_UNAVAILABLE, MAX_MEMORIES_BYTES, MEMORIES_FILE, MEMORY_DESCRIPTION};
 
 /// What one `memory` call asks for.
 ///
@@ -174,8 +172,9 @@ fn memories_json(memories: &[String]) -> String {
         if index > 0 {
             json.push(',');
         }
+        #[expect(clippy::expect_used, reason = "a string always serializes as JSON")]
         let encoded = serde_json::to_string(memory).expect("a string always serializes");
-        write!(json, "\n  {encoded}").expect(WRITE_CANNOT_FAIL);
+        let _ = write!(json, "\n  {encoded}");
     }
     if !memories.is_empty() {
         json.push('\n');
@@ -264,7 +263,7 @@ impl Tool for MemoryTool {
                 }
                 let mut listing = String::new();
                 for memory in &memories {
-                    writeln!(listing, "- {memory}").expect(WRITE_CANNOT_FAIL);
+                    let _ = writeln!(listing, "- {memory}");
                 }
                 Ok(ToolOutcome::text(listing))
             }

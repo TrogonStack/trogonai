@@ -14,8 +14,8 @@ use trogonai_harness_types::{HttpStatus, ToolName, WebFetchArtifactState};
 use crate::url_policy::UrlRejectionError;
 
 mod constants;
+use constants::TOOL;
 pub use constants::{BINARY_BODY_PLACEHOLDER, MAX_FAILURE_BODY_PREVIEW_BYTES};
-use constants::{TOOL, WRITE_CANNOT_FAIL};
 
 /// Why a fetch has nothing to show for itself.
 ///
@@ -185,12 +185,12 @@ pub fn format_output(view: &FetchView) -> String {
     if view.content_kind == Kind::Binary {
         return out;
     }
-    write!(out, "<content>\n{}\n</content>", view.converted_content).expect(WRITE_CANNOT_FAIL);
+    let _ = write!(out, "<content>\n{}\n</content>", view.converted_content);
     out
 }
 
 fn write_metadata(out: &mut String, view: &FetchView) {
-    write!(
+    let _ = write!(
         out,
         "<url>{}</url>\n<status>{}</status>\n<mime_type>{}</mime_type>\n<content_kind>{}</content_kind>\n<cache_hit>{}</cache_hit>\n",
         DisplayUrl::redacted(&view.final_url),
@@ -198,20 +198,18 @@ fn write_metadata(out: &mut String, view: &FetchView) {
         view.mime_type,
         view.content_kind,
         view.cache_hit,
-    )
-    .expect(WRITE_CANNOT_FAIL);
+    );
 
     if view.content_kind == Kind::Binary {
-        writeln!(out, "<artifact_bytes>{}</artifact_bytes>", view.binary_byte_count).expect(WRITE_CANNOT_FAIL);
+        let _ = writeln!(out, "<artifact_bytes>{}</artifact_bytes>", view.binary_byte_count);
     }
 
     if let Some(artifact) = &view.artifact {
-        write!(
+        let _ = write!(
             out,
             "<artifact_handle>{}</artifact_handle>\n<artifact_retention>{}</artifact_retention>\n<artifact_path>{}</artifact_path>\n",
             artifact.handle, artifact.retention_scope, artifact.display_path,
-        )
-        .expect(WRITE_CANNOT_FAIL);
+        );
     }
 }
 

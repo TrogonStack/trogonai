@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::panic)]
 //! What `open_file` hands to the platform, and what it says about how that went.
 
 use std::sync::Arc;

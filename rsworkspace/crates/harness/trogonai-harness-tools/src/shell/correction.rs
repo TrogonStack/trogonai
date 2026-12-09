@@ -339,6 +339,10 @@ fn json_number(number: i64) -> Value {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a body of strings, a bool and an already-parsed JSON object always serializes"
+)]
 fn correction_json(problems: &[String], candidate: Option<&Map<String, Value>>) -> String {
     let body = CorrectionBody {
         error: CorrectionError {

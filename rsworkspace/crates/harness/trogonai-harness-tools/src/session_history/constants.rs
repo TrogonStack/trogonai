@@ -32,8 +32,6 @@ pub(super) const MAX_MATCHES: usize = 25;
 /// answer is read where it lands instead of fetched back from storage.
 pub(super) const OUTPUT_BYTES: usize = trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES - 512;
 
-pub(super) const WRITE_CANNOT_FAIL: &str = "writing into a String cannot fail";
-
 /// The least of one request a listing shows before it gives up on fitting every session.
 pub(super) const FAIR_MIN_BYTES: usize = 100;
 
