@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 
 import { LeaseDeniedError, Sandbox, SandboxWsClient, tenantId } from '../dist/index.js';
+import { darwinGuest } from './darwin-target.mjs';
 
 const env = process.env;
 for (const name of ['TROGON_SANDBOX_TEST_SPICEDB_ENDPOINT', 'TROGON_SANDBOX_TEST_SPICEDB_TOKEN'])
@@ -26,6 +27,7 @@ const timeoutMs = (Number(env.SANDBOX_DARWIN_STARTUP_SECONDS) + 60) * 1000;
 const tenant = tenantId(env.SANDBOX_TENANT);
 const boundedRestore = () => ({
   tenant,
+  guest: darwinGuest(env),
   networkPolicy: 'deny-all',
   timeoutMs,
   spec: {
@@ -75,7 +77,7 @@ try {
   const parent = await Sandbox.create(client, {
     tenant,
     providerPref: ['darwin_vm'],
-    guest: { os: 'darwin', architecture: 'arm64', execution_mode: 'native' },
+    guest: darwinGuest(env),
     spec: {
       image: { kind: 'registry', reference: JSON.parse(env.SANDBOX_DARWIN_IMAGE) },
       workspace: { empty: {} },
@@ -196,4 +198,6 @@ try {
 }
 if (errors.length === 1) throw errors[0];
 if (errors.length > 1) throw new AggregateError(errors, 'Cold probe and cleanup failed');
-console.log('Public native cold snapshot, restore, fork, independent writes, deletion and lease cleanup passed.');
+console.log(
+  `Public Darwin ${darwinGuest(env).execution_mode} cold snapshot, restore, fork, independent writes, deletion and lease cleanup passed.`,
+);

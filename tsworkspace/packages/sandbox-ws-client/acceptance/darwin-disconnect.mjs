@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { Sandbox, SandboxWsClient, tenantId } from '../dist/index.js';
+import { darwinGuest } from './darwin-target.mjs';
 
 const env = process.env;
 const connect = () =>
@@ -19,7 +20,7 @@ try {
   const baseline = (await observer.limits()).active_leases;
   lease = await Sandbox.create(owner, {
     tenant: tenantId(env.SANDBOX_TENANT),
-    guest: { os: 'darwin', architecture: 'arm64', execution_mode: 'native' },
+    guest: darwinGuest(env),
     spec: {
       image: { kind: 'registry', reference: JSON.parse(env.SANDBOX_DARWIN_IMAGE) },
       workspace: { empty: {} },
