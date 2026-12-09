@@ -14,6 +14,9 @@ use decoded::{Decoded, LogicalKind, Operands, ShiftedKind};
 #[cfg(test)]
 mod fp_register_tests;
 
+#[cfg(test)]
+mod uao_tests;
+
 use crate::{
     Fault, Machine,
     mmu::{DataAccess, DataKind},
