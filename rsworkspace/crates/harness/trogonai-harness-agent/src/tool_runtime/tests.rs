@@ -1044,7 +1044,8 @@ fn commit_retained_write(before: Option<&str>, after: &str, held: bool) -> (Tool
         trogonai_harness_text::PreviewPath::new("note.txt".into(), 0, false).unwrap(),
         vec![trogonai_harness_text::PreviewRow::Addition {
             new_line: Some(1),
-            text: after.into(),
+            // A preview row is one escaped line, without its newline.
+            text: after.trim_end_matches('\n').into(),
         }],
         trogonai_harness_text::PreviewSummary {
             additions: 1,
