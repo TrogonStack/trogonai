@@ -2246,7 +2246,8 @@ impl EntryDeps {
                     self.machine.clock.clone(),
                     self.machine.timer.clone(),
                     self.machine.entropy.clone(),
-                ),
+                )
+                .with_process_spawn(self.machine.process.clone()),
                 credentials: CredentialStore::new(
                     self.profile.store.clone(),
                     self.profile.secrets.clone(),

@@ -34,7 +34,7 @@ pub(super) fn credentials(token: &str) -> Credentials {
         endpoint: ENDPOINT.to_owned(),
         resource: ENDPOINT.to_owned(),
         issuer: ISSUER.to_owned(),
-        client_id: "client-123".to_owned(),
+        client_id: Some("client-123".to_owned()),
         client_secret: None,
         access_token: Credential::new(token).expect("a token"),
         refresh_token: Some(Credential::new("refresh-1").expect("a token")),
@@ -42,7 +42,7 @@ pub(super) fn credentials(token: &str) -> Credentials {
         token_type: "Bearer".to_owned(),
         token_endpoint_auth_method: "none".to_owned(),
         expires_at_ms: 3_600_000,
-        authorization_endpoint: format!("{ISSUER}/authorize"),
+        authorization_endpoint: Some(format!("{ISSUER}/authorize")),
         token_endpoint: format!("{ISSUER}/token"),
         revocation_endpoint: Some(format!("{ISSUER}/revoke")),
     }
@@ -1113,4 +1113,35 @@ fn a_newer_login_that_is_also_due_is_what_gets_renewed() {
     let body = String::from_utf8_lossy(&body).into_owned();
     assert!(body.contains("refresh_token=refresh-newer"));
     assert_eq!(stored_access_token(&store).as_deref(), Some("access-3"));
+}
+
+#[test]
+fn a_workload_credential_that_ran_out_waits_for_the_refusal_a_fresh_grant_answers() {
+    let http = Arc::new(ScriptedTransport::new());
+    let home = Arc::new(MemoryPrivateDir::new());
+    let cancel = CancelToken::default();
+    let authorizer = authorizer(&http);
+    let store = store(&home);
+    let waiters = NoLegacyUrlWaiters;
+    let lifecycle = CredentialLifecycle {
+        authorizer: &authorizer,
+        store: &store,
+        waiters: &waiters,
+        cancel: &cancel,
+        budget: Duration::from_secs(5),
+    };
+    let mut server = server();
+    server.config.auth = Some(AuthConfig {
+        workload_grant_command: vec!["wag_mint".to_owned()],
+        ..AuthConfig::default()
+    });
+    let mut held = credentials("access-1");
+    held.refresh_token = None;
+    server.auth_credentials = Some(held);
+
+    let renewed = block_on(refresh_shared_credentials(&mut server, &lifecycle, 3_600_000))
+        .expect("an expired workload credential is not a failure");
+    assert!(!renewed);
+    assert_eq!(server.connection.last_error, None, "nobody is told to sign in");
+    assert!(http.sent().is_empty());
 }

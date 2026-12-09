@@ -53,7 +53,7 @@ fn credentials(name: &str) -> Credentials {
         endpoint: endpoint(name),
         resource: endpoint(name),
         issuer: ISSUER.to_owned(),
-        client_id: "client-123".to_owned(),
+        client_id: Some("client-123".to_owned()),
         client_secret: None,
         access_token: Credential::new(&format!("access-{name}")).expect("a token"),
         refresh_token: None,
@@ -61,7 +61,7 @@ fn credentials(name: &str) -> Credentials {
         token_type: "Bearer".to_owned(),
         token_endpoint_auth_method: "none".to_owned(),
         expires_at_ms: 3_600_000,
-        authorization_endpoint: format!("{ISSUER}/authorize"),
+        authorization_endpoint: Some(format!("{ISSUER}/authorize")),
         token_endpoint: format!("{ISSUER}/token"),
         revocation_endpoint: None,
     }

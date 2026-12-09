@@ -7,6 +7,7 @@ use crate::server_runtime::catalog::ServerState;
 use crate::server_runtime::health_snapshot::server_health_facts;
 use crate::server_runtime::published_tools::is_identifier_byte;
 use crate::server_runtime::server::McpServer;
+use crate::server_runtime::server_health::WORKLOAD_GRANT_REFUSED;
 
 /// The caller that can perform a remedy advertised beside an unavailable server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,6 +93,7 @@ pub fn append_unavailable_guidance<'a>(
                 )
                 .into_string()
             ),
+            Some(Remedy::WorkloadGrant) => format!("MCP server '{name}' {WORKLOAD_GRANT_REFUSED}"),
             Some(Remedy::Interactive) => match policy.surface {
                 GuidanceSurface::Cli => {
                     format!("MCP server '{name}' requires authentication. Run trogonai-agent mcp auth {command_name}.")
@@ -184,6 +186,10 @@ enum Remedy {
     Interactive,
     /// A named environment variable has to carry a token.
     Environment,
+    /// The server refused the agent's workload authorization grant. Nobody
+    /// can sign in to fix that: the platform that signs the grant, or the
+    /// administrator of the server's authorization server, has to.
+    WorkloadGrant,
 }
 
 /// Whether `query` names `identity` as a whole token, without case sensitivity.
@@ -215,15 +221,23 @@ pub fn query_contains_complete_identity(query: &str, identity: &str) -> bool {
 }
 
 fn remedy(server: &McpServer) -> Option<Remedy> {
+    // Who can fix a refusal of a server that takes credentials at all.
+    let credential_remedy = || {
+        if server.config.uses_workload_grant() {
+            Remedy::WorkloadGrant
+        } else {
+            Remedy::Interactive
+        }
+    };
     let facts = server_health_facts(server, false);
     if facts.connection.authentication_state(facts.config) == AuthenticationState::Required {
-        return Some(Remedy::Interactive);
+        return Some(credential_remedy());
     }
     if server.state != ServerState::Failed {
         return None;
     }
     if server.config.auth.is_some() {
-        return Some(Remedy::Interactive);
+        return Some(credential_remedy());
     }
     server.config.bearer_token_env.as_ref().map(|_| Remedy::Environment)
 }
@@ -257,6 +271,10 @@ fn render(server: &McpServer, remedy: Remedy) -> String {
                 "Run /mcp auth {} --open in an interactive Trogonai session.",
                 server.config.name
             )));
+        }
+        Remedy::WorkloadGrant => {
+            out.push_str(",\"interactive\":false,\"message\":");
+            out.push_str(&encoded_json_scalar(&format!("The server {WORKLOAD_GRANT_REFUSED}")));
         }
         Remedy::Environment => {
             out.push_str(",\"interactive\":false,\"environment\":");

@@ -33,3 +33,12 @@ pub(super) const DEAD_GRANT_ERRORS: [&str; 4] = [
 
 /// Why writing the client registration request cannot fail.
 pub(super) const SERIALIZE_CANNOT_FAIL: &str = "serializing a client registration request cannot fail";
+
+/// The RFC 7523 grant type a workload authorization grant is sent with.
+pub(super) const JWT_BEARER_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+
+/// Environment variable the grant command reads its audience from.
+pub(super) const WAG_AUDIENCE_VARIABLE: &str = "WAG_AUDIENCE";
+
+/// How long the grant command may take.
+pub(super) const GRANT_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
