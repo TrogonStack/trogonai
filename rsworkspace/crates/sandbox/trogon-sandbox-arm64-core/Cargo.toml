@@ -23,4 +23,5 @@ boot-observation = []
 boot-observation-v2 = ["boot-observation"]
 
 [dev-dependencies]
+sha2.workspace = true
 trogon-std.workspace = true
