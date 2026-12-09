@@ -43,18 +43,39 @@ NATIVE_LIMITS = {
 }
 
 
-def serve_tls(app: Any, port: int, cert: Path, key: Path) -> None:
+def serve(app: Any, port: int, cert: Path, key: Path, timeout_s: float = 30.0) -> None:
+    """Serve the capture app over HTTP on ``port`` and HTTPS on ``port + 1``.
+
+    Both listeners share one event loop: the app's upstream client is bound
+    to the loop that first uses it, so a second loop would break it. Returns
+    once both sockets accept connections.
+    """
     import uvicorn
 
-    config = uvicorn.Config(
-        app,
-        host="0.0.0.0",
-        port=port,
-        log_level="warning",
-        ssl_certfile=str(cert),
-        ssl_keyfile=str(key),
+    def server(port: int, **tls: Any) -> uvicorn.Server:
+        return uvicorn.Server(
+            uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", **tls)
+        )
+
+    plain = server(port)
+    secure = server(
+        port + 1, ssl_certfile=str(cert), ssl_keyfile=str(key), lifespan="off"
     )
-    threading.Thread(target=uvicorn.Server(config).run, daemon=True).start()
+
+    async def both() -> None:
+        await asyncio.gather(plain.serve(), secure.serve())
+
+    thread = threading.Thread(target=asyncio.run, args=(both(),), daemon=True)
+    thread.start()
+    deadline = time.monotonic() + timeout_s
+    while not (plain.started and secure.started):
+        if not thread.is_alive():
+            raise RuntimeError(f"capture server could not bind :{port} and :{port + 1}")
+        if time.monotonic() > deadline:
+            raise RuntimeError(
+                f"capture server did not come up on :{port} and :{port + 1}"
+            )
+        time.sleep(0.1)
 
 
 def seal_trials(host_ip: str) -> None:
@@ -112,8 +133,7 @@ async def main(args: argparse.Namespace) -> None:
         max_output_tokens=NATIVE_LIMITS["max_output_tokens"],
         admin_key=uuid.uuid4().hex,
     )
-    capture.start()
-    serve_tls(capture.app, args.port + 1, cert, key)
+    serve(capture.app, args.port, cert, key)
     os.environ["TROGONAI_AGENT_ARTIFACT"] = str(Path(args.artifact).resolve())
     os.environ["TROGONAI_HARBOR_EXTRA_CA_FILE"] = str(ca)
     seal_trials(args.host_ip)
