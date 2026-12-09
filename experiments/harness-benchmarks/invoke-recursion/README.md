@@ -76,7 +76,7 @@ A live run needs an OpenAI-compatible HTTPS endpoint with tool calling. The
 bearer token comes from `--key-file` or the `INVOKE_TRIAL_API_KEY` variable:
 
 ```bash
-python3 trial.py --endpoint https://gateway.example/v1/chat/completions --model qwen3.6-35b-a3b \
+python3 trial.py --endpoint https://gateway.example/v1/chat/completions --model <model> \
   --key-file ~/.config/invoke-trial.key --tasks 6 --output /path/outside/the/repo/invoke.jsonl
 ```
 
@@ -85,8 +85,11 @@ python3 score.py /path/outside/the/repo/invoke.jsonl
 ```
 
 `--days` (default 60), `--budget` (default 2000) and `--seed` (default 105)
-shape the workload, and `--arms` runs one arm. The output file must not exist
-yet. Each line is one run, with its answer, billed tokens (prompt and
+shape the workload, and `--arms` runs one arm. `--temperature` (default 0) sets
+sampling; `--temperature none` leaves it out, for reasoning models that accept
+only their own default. A model call that times out, is rate limited (429) or gets a
+5xx is retried three times with backoff; any other 4xx stops the run and records the provider's reason.
+The output file must not exist yet. Each line is one run, with its answer, billed tokens (prompt and
 completion, the agent's, its children's and compaction's), model calls,
 compactions, scripts, invokes, delegations, refused calls, and
 `beyond_window`: whether any day the question depends on had left the
@@ -124,8 +127,45 @@ with another `--seed`, which gives them their own task ids.
 - Programs run in Node `vm`, which is not a security boundary. Only run it on
   this synthetic workload.
 - One workload is not the "named workload" Decision 0 asks for until it is
-  named in the ADR with its results.
+  named in the ADR with its results. The logbook workload is now named there,
+  and does not meet the bar.
 
 ## Results
 
-None yet.
+### 2026-12-09: logbook workload, one hosted reasoning model
+
+Three seeds (105, 205, 305) × 6 tasks × both arms, `--days 60 --budget 2000`,
+`--temperature none` (the provider accepts only its default). Every one of the
+18 pairs was `beyond_window`. Four runs were lost to the provider (rate limits
+and stalled reads) before the driver retried those; each was run again with
+the same task id and that run replaced the lost row. No row in the final set
+has an error.
+
+| Arm | Correct | Median tokens | Total tokens | Median model calls | Scripts | Invokes | Delegates |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline | 15/18 | 369,597 | 6,728,866 | 141 | 71 | 0 | 6 |
+| invoke | 17/18 | 395,782 | 7,096,412 | 146 | 646 | 0 | 4 |
+
+The invoke arm used 5% more tokens, not 30% fewer, so this workload does not
+meet the ADR#0105 bar. By question kind:
+
+| Kind | Baseline | Invoke |
+| --- | ---: | ---: |
+| `crate_on` | 6/6 | 6/6 |
+| `total_to` | 6/6 | 6/6 |
+| `heaviest` | 3/6 | 5/6 |
+
+What the runs show:
+
+- The model never called `invoke`, in any run. The whole difference between
+  the arms is `store`: in 10 of 18 invoke runs the model ran a program on
+  almost every day to file its rows there, and the `heaviest` questions are
+  where that paid off.
+- Tokens are set by the turns, not by the question. About 90% of the tokens
+  are prompt tokens, each model call costs about 2.6k in both arms, and both
+  arms make about 140 calls for 60 days. Filing rows with a program costs a
+  call per day, as appending to a file does, so the store cannot be much
+  cheaper here, and an `invoke` the model does not make saves nothing.
+- A workload that could meet the bar needs question-time work that is large
+  next to the per-turn cost, and some reason for the model to hand work to a
+  child, such as an answer that needs many reads.
