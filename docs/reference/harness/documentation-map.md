@@ -14,6 +14,7 @@ command-line interface, [run your first turn](../../get-started/harness/first-tu
 | [Verify an embedded Wasm session](/how-to/harness/embed-session) | Open a typed session in Wasmtime and check its events and receipts |
 | [Run headless commands in Docker](/how-to/harness/docker-execution) | Run the headless agent's commands inside a container |
 | [Trust an extra certificate authority](/how-to/harness/trust-an-extra-ca) | Make the harness accept a private certificate authority |
+| [Write a skill the agent loads](/how-to/harness/write-a-skill-the-agent-loads) | Lay out a skill and write a description that gets it loaded |
 | [Deploy the harness skill dashboard](/how-to/harness/deploy-skill-dashboard) | Promote a pinned dashboard revision through Grafana GitOps and verify its queries |
 | [Measure worker lifetimes offline](/how-to/harness/measure-worker-lifetimes) | Measure worker activation and lifetime without a provider |
 | [Run fuzzing locally](/how-to/harness/run-fuzzing-locally) | Replay seeds and fuzz targets on your machine |
