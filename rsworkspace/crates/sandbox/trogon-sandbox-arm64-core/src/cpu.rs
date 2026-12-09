@@ -4,6 +4,9 @@ mod dispatch;
 mod execution;
 
 #[cfg(test)]
+mod undefined_tests;
+
+#[cfg(test)]
 mod dispatch_tests;
 
 use decoded::{Decoded, LogicalKind, Operands, ShiftedKind};
