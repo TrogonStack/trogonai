@@ -59,8 +59,10 @@ about half the budget. The summary call counts toward the task's tokens.
 ## Run it
 
 Check the plumbing first. A scripted model plays both arms the intended way,
-keeping each city's rows apart and reading back only what the question needs,
-and no provider is called:
+keeping its reads small however long the logbook is (the baseline writes a
+file per city and day and a running-totals file per day; the invoke arm keeps
+rows in the store and returns only what the answer needs), and no provider is
+called:
 
 ```bash
 python3 -m unittest test_trial
@@ -92,8 +94,8 @@ context when the question arrived.
 
 At the defaults a task costs at least 120k tokens per arm, because every one
 of the 60 turns sends a context near the budget, and each tool call adds a
-model call. The scripted control model uses about 190k (invoke) and 380k
-(baseline).
+model call. The scripted control model uses about 190k (invoke) and 555k
+(baseline); those numbers come from a script and say nothing about the bar.
 
 ## Reading the scorecard
 

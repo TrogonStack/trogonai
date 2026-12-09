@@ -203,13 +203,27 @@ class TrialTests(unittest.TestCase):
                 self.assertTrue(row["beyond_window"], row)
 
     def test_the_control_model_answers_a_long_logbook_without_passing_the_output_cap(self):
-        for seed in range(3):
-            task = workload.make_task(seed, days=120)
+        kinds = {}
+        for seed in range(105000, 105020):
+            kinds.setdefault(workload.make_task(seed, days=10).kind, seed)
+        self.assertEqual(len(kinds), 3)
+        for seed in kinds.values():
+            task = workload.make_task(seed, days=400)
             for arm in trial.ARMS:
                 with self.subTest(kind=task.kind, arm=arm):
-                    row = trial.run_task(task, arm, trial.control_model(arm), budget=2000)
+                    longest = [0]
+                    control = trial.control_model(arm)
+
+                    def watched(messages, tools):
+                        for m in messages:
+                            if m["role"] == "tool":
+                                longest[0] = max(longest[0], len(m["content"]))
+                        return control(messages, tools)
+
+                    row = trial.run_task(task, arm, watched, budget=2000)
                     self.assertIsNone(row["error"])
                     self.assertTrue(row["correct"], row)
+                    self.assertLess(longest[0], trial.TOOL_OUTPUT_CHARS)
 
     def test_invoke_runs_a_child_and_is_refused_past_the_depth_limit(self):
         ledger = trial.Ledger()

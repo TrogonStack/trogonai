@@ -401,10 +401,14 @@ def run_task(task, arm, model_call, budget):
 def control_model(arm):
     """A scripted model that plays each arm the intended way, for plumbing checks.
 
-    It keeps each city's rows apart (a file per city, or a list per city in the
-    store) and reads back only what the question needs, so no read passes the
-    output cap however long the logbook is.
+    Every read stays small however long the logbook is. The baseline writes
+    each day's rows to a file per city and day, and each day reads the
+    previous day's running totals and writes that day's; a question reads one
+    of those files. The invoke arm keeps a list per city in the store, and its
+    question script returns only what the answer needs: the totals, or the
+    rows of one day.
     """
+    last_day = [0]  # the one thing the baseline must remember: where its totals are
 
     def reply_text(text):
         return {"role": "assistant", "content": text}
@@ -416,9 +420,14 @@ def control_model(arm):
             "function": {"name": name, "arguments": json.dumps(args)}}]}
     call.n = 0
 
-    def cities_for(question):
-        found = workload.TOTAL_Q.search(question) or workload.CRATE_Q.search(question)
-        return [found.group(1)] if found else list(workload.CITIES)
+    def totals_file(day):
+        return f"totals-{day}.txt"
+
+    def file_for(question):
+        crate = workload.CRATE_Q.search(question)
+        if crate:
+            return f"{crate.group(1)}-{crate.group(2)}.txt"
+        return totals_file(last_day[0])
 
     def model(messages, tools):
         if tools is None:
@@ -430,44 +439,75 @@ def control_model(arm):
         asked = messages[start]["content"]
         results = [m["content"] for m in messages[start + 1:] if m["role"] == "tool"]
         if asked.startswith("Logbook"):
-            lines = [(city, workload.day_text(day, [(crate, city, kg)]))
+            lines = [(city, day, workload.day_text(day, [(crate, city, kg)]))
                      for day, crate, city, kg in workload.parse(asked)]
             if arm == "invoke":
                 if results:
                     return reply_text("noted")
                 return call("run_script", {"code": (
                     "store.byCity = store.byCity || {};\n"
-                    f"for (const [city, line] of {json.dumps(lines)}) "
+                    f"for (const [city, , line] of {json.dumps(lines)}) "
                     "(store.byCity[city] = store.byCity[city] || []).push(line);\n"
                     "return true;")})
-            if len(results) < len(lines):
-                city, line = lines[len(results)]
-                return call("append_file", {"path": f"{city}.txt", "text": line + "\n"})
+            day = lines[0][1]
+            if not results:
+                return call("read_file", {"path": totals_file(day - 1)})
+            if len(results) <= len(lines):
+                city, _, line = lines[len(results) - 1]
+                return call("append_file", {"path": f"{city}-{day}.txt", "text": line + "\n"})
+            if len(results) == len(lines) + 1:
+                try:
+                    running = json.loads(results[0])
+                except json.JSONDecodeError:
+                    running = {}
+                running = {} if "error" in running else running
+                for _, _, city, kg in workload.parse(asked):
+                    running[city] = running.get(city, 0) + kg
+                last_day[0] = day
+                return call("append_file", {"path": totals_file(day), "text": json.dumps(running)})
             return reply_text("noted")
-        cities = cities_for(asked)
         if arm == "invoke":
             if not results:
-                single = json.dumps(cities[0] if len(cities) == 1 else None)
+                crate = workload.CRATE_Q.search(asked)
+                wanted = json.dumps([crate.group(1), int(crate.group(2))] if crate else None)
                 return call("run_script", {"code": (
                     "const child = await invoke('Reply child-ok.', {n: 1});\n"
                     "const by = store.byCity || {};\n"
                     "const totals = Object.fromEntries(Object.entries(by).map(([c, ls]) =>\n"
                     "  [c, ls.reduce((sum, l) => sum + Number(/, (\\d+) kg/.exec(l)[1]), 0)]));\n"
-                    f"const city = {single};\n"
-                    "return {child, seen: history.filter(h => h.role === 'user').length, totals,\n"
-                    "        lines: city ? by[city] || [] : []};")})
+                    f"const wanted = {wanted};\n"
+                    "const lines = wanted ? (by[wanted[0]] || []).filter(l => l.startsWith(`Logbook, day ${wanted[1]}:`)) : [];\n"
+                    "return {child, seen: history.filter(h => h.role === 'user').length, totals, lines};")})
             result = json.loads(results[0])["result"]
             assert result["child"] == "child-ok" and result["seen"] > 0, result
-            if len(cities) > 1:
+            total = workload.TOTAL_Q.search(asked)
+            if total:
+                value = str(result["totals"].get(total.group(1), 0))
+            elif workload.CRATE_Q.search(asked):
+                value = workload.answer_for(asked, workload.parse(" ".join(result["lines"])))
+            else:
                 best = max(result["totals"].values())
                 winners = [c for c, kg in result["totals"].items() if kg == best]
                 value = winners[0] if len(winners) == 1 else None
-            else:
-                value = workload.answer_for(asked, workload.parse(" ".join(result["lines"])))
             return call("answer", {"value": value or "unknown"})
-        if len(results) < len(cities):
-            return call("read_file", {"path": f"{cities[len(results)]}.txt"})
-        value = workload.answer_for(asked, workload.parse(" ".join(results)))
+        if not results:
+            return call("read_file", {"path": file_for(asked)})
+        if workload.CRATE_Q.search(asked):
+            value = workload.answer_for(asked, workload.parse(results[0]))
+        else:
+            try:
+                running = json.loads(results[0])
+            except json.JSONDecodeError:
+                running = {}
+            total = workload.TOTAL_Q.search(asked)
+            if total:
+                value = str(running.get(total.group(1), 0))
+            elif running:
+                best = max(running.values())
+                winners = [c for c, kg in running.items() if kg == best]
+                value = winners[0] if len(winners) == 1 else None
+            else:
+                value = None
         return call("answer", {"value": value or "unknown"})
 
     def with_usage(messages, tools):
