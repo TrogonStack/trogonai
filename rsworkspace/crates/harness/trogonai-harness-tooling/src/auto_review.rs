@@ -14,7 +14,7 @@ use trogonai_harness_contracts::permission::RuleDecision;
 use trogonai_harness_permissions::target::{CallTarget, CallTargets, RoleTarget, TargetRole};
 use trogonai_harness_workspace::{AccessScope, PathResolver, ResolveMode};
 
-use crate::mutation::FileExecutionAuthorization;
+use crate::mutation::{AuthorizedChange, FileExecutionAuthorization};
 
 mod constants;
 use constants::SENSITIVE_COMPONENTS;
@@ -31,15 +31,17 @@ pub fn targets_contain_configured_ask(targets: &PolicyEvaluatedFileTargets) -> b
         .any(|target| target.rule == RuleDecision::Ask && !target.session_grant_allowed)
 }
 
-/// Whether a reviewer may be asked about this change instead of a person.
-///
-/// Either the change was prepared here, or the host staged it and its preview
-/// is what the reviewer is shown.
+/// The change a reviewer may be asked about instead of a person, if any.
 #[must_use]
-pub fn may_use_auto_review(authorization: &FileExecutionAuthorization<'_>) -> bool {
-    (authorization.prepared().is_some() || authorization.retained().is_some())
-        && authorization.approval_intent() == Some(FileApprovalIntent::Mutation)
-        && !targets_contain_configured_ask(authorization.policy_targets())
+pub fn auto_reviewable_change<'a, 'c>(
+    authorization: &'a FileExecutionAuthorization<'c>,
+) -> Option<AuthorizedChange<'a, 'c>> {
+    if authorization.approval_intent() != Some(FileApprovalIntent::Mutation)
+        || targets_contain_configured_ask(authorization.policy_targets())
+    {
+        return None;
+    }
+    authorization.change()
 }
 
 /// Whether this change may go ahead without a reviewer or a person.

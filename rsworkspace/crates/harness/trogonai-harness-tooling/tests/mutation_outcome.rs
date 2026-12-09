@@ -3,7 +3,7 @@
 //! What a change to a file may do once the rules have had their say.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures_executor::block_on;
@@ -16,7 +16,7 @@ use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_permissions::auto_review::AutomaticReviewer;
 use trogonai_harness_permissions::classification::{
-    Decision, Rationale, ReviewOrigin, ReviewRequest, ReviewTurnContext, Risk, Verdict,
+    Action, Decision, Rationale, ReviewOrigin, ReviewRequest, ReviewTurnContext, Risk, Verdict,
 };
 use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_permissions::grant::SessionGrants;
@@ -68,15 +68,26 @@ impl FileMutationTool for Writing {
     }
 }
 
-/// A reviewer that always answers the same way.
-struct Answering(Decision);
+/// A reviewer that always answers the same way, noting the change it was shown.
+struct Answering {
+    decision: Decision,
+    shown: Mutex<Option<String>>,
+}
 
 #[async_trait]
 impl AutomaticReviewer for Answering {
-    async fn review<'a>(&self, _request: &ReviewRequest<'a>) -> Option<Verdict> {
+    async fn review<'a>(&self, request: &ReviewRequest<'a>) -> Option<Verdict> {
+        if let Action::FileMutation(action) = &request.action {
+            *self.shown.lock().expect("the note is never poisoned") = Some(format!(
+                "{} {:?} +{}",
+                action.display_path,
+                action.preimage,
+                action.review.additions()
+            ));
+        }
         Some(Verdict {
             risk: Risk::Low,
-            decision: self.0,
+            decision: self.decision,
             rationale: Rationale::parse("the person asked for the file").expect("a rationale"),
         })
     }
@@ -229,6 +240,11 @@ fn summarize(outcome: &PermissionOutcome<'_>) -> Settled {
 /// Judges one change, reporting what `settle_file_mutation` left open and what
 /// `file_mutation_outcome` then makes of it.
 fn judge(setup: &Setup, call: &ToolCall) -> Judged {
+    judge_showing(setup, call).0
+}
+
+/// Judges one change, also reporting what the reviewer was shown, if asked.
+fn judge_showing(setup: &Setup, call: &ToolCall) -> (Judged, Option<String>) {
     let registry = registry();
     let root = root();
     let request = setup.request(&root);
@@ -277,7 +293,10 @@ fn judge(setup: &Setup, call: &ToolCall) -> Judged {
         dynamic: &NoDynamicTools,
     };
     let tracer = Tracer::disabled();
-    let answering = setup.reviewer.map(Answering);
+    let answering = setup.reviewer.map(|decision| Answering {
+        decision,
+        shown: Mutex::new(None),
+    });
     let review = AutomaticReview {
         reviewer: answering.as_ref().map(|value| value as &dyn AutomaticReviewer),
         tracer: &tracer,
@@ -310,10 +329,12 @@ fn judge(setup: &Setup, call: &ToolCall) -> Judged {
 
     let verdict = block_on(settle_file_mutation(preflight, &admission, call, review_turn));
     let prompted = matches!(verdict, FileMutationVerdict::Prompt(_));
-    Judged {
+    let judged = Judged {
         prompted,
         outcome: summarize(&file_mutation_outcome(verdict)),
-    }
+    };
+    let shown = answering.and_then(|answering| answering.shown.into_inner().expect("the note is never poisoned"));
+    (judged, shown)
 }
 
 fn refused(denial: DenialReason, requirement: Option<PermissionRequirement>) -> Judged {
@@ -415,6 +436,17 @@ fn a_write_that_decides_what_runs_next_is_put_to_a_reviewer() {
             outcome: Settled::Allowed { reviewed: true },
         }
     );
+}
+
+#[test]
+fn a_reviewer_is_shown_the_prepared_change_and_not_the_arguments() {
+    let setup = Setup::default()
+        .holding("/ws/.git/hooks/pre-commit", "old\n")
+        .reviewed_as(Decision::Clear);
+
+    let (_, shown) = judge_showing(&setup, &writing(".git/hooks/pre-commit", "old\nnew\n"));
+
+    assert_eq!(shown.as_deref(), Some(".git/hooks/pre-commit Present +1"));
 }
 
 #[test]
