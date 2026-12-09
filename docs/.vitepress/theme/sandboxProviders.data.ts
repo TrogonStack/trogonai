@@ -7,6 +7,7 @@ type Provider = {
   name: string;
   summary: string;
   environment: Environment;
+  guide?: string;
   status?: "Test worker";
   icon: IconName;
   mark?: { src: string; website: string; owner?: string };
@@ -129,6 +130,14 @@ const providers: Provider[] = [
       src: "https://vercel.com/geist/brands/assets/vercel-symbol-black.svg",
       website: "https://vercel.com/",
     },
+  },
+  {
+    kind: "darwin_vm",
+    name: "Native Darwin",
+    environment: "Infrastructure",
+    guide: "/reference/sandbox/native-darwin-macos",
+    summary: "Run an ARM64 guest in its own VM on an Apple Silicon Mac.",
+    icon: "cpu",
   },
   {
     kind: "k8s_micro_vm",
