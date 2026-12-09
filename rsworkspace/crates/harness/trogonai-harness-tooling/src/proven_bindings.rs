@@ -94,6 +94,10 @@ struct GitTargets {
     /// is only known once the shell expands it, a variable or option that
     /// points git at another repository, or nesting too deep to follow.
     certain: bool,
+    /// Whether a directory change moved the shell somewhere this could not
+    /// follow. It matters only to a git run after it, so it counts against
+    /// `certain` only once git is found.
+    moved_unsure: bool,
 }
 
 /// Where the command would run git.
@@ -107,8 +111,10 @@ fn git_targets(command: &str, cwd: &Path) -> GitTargets {
     let mut targets = GitTargets {
         dirs: Vec::new(),
         certain: true,
+        moved_unsure: false,
     };
     collect_git_targets(command, cwd, MAX_NESTED_SCRIPTS, &mut targets);
+    targets.certain &= !(targets.moved_unsure && !targets.dirs.is_empty());
     targets
 }
 
@@ -142,11 +148,11 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
                     // after it, in the same shell, and only if it worked.
                     let opens_chain = index == 0 || argv.get(index - 1).is_some_and(is_and);
                     let closes_link = argv.get(index + 2).is_none_or(is_and);
-                    targets.certain &= one_chain && opens_chain && closes_link;
+                    targets.moved_unsure |= !(one_chain && opens_chain && closes_link);
                     index += 2;
                 }
                 _ => {
-                    targets.certain = false;
+                    targets.moved_unsure = true;
                     index += 1;
                 }
             }
@@ -242,7 +248,7 @@ fn directory_after(base: &Path, path: &str, targets: &mut GitTargets) -> PathBuf
         .components()
         .any(|component| component == Component::ParentDir)
     {
-        targets.certain = false;
+        targets.moved_unsure = true;
     }
     join(base, path)
 }

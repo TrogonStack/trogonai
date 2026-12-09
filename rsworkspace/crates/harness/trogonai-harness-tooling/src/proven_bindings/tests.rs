@@ -156,6 +156,12 @@ fn a_directory_change_git_may_not_run_after_leaves_the_list_incomplete() {
             "{command}"
         );
     }
+    for command in ["cd /b; npm test", "cd \"$DIR\" || npm test", "cd ../b | npm test"] {
+        assert!(
+            !fetch_in(&files, command).repository_git_programs_incomplete,
+            "a directory change no git runs after is no doubt about git: {command}"
+        );
+    }
     let chained = fetch_in(&files, "cd /b && git fetch && git status");
     assert!(!chained.repository_git_programs_incomplete);
     assert_eq!(
