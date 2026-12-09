@@ -1,7 +1,15 @@
 load("//.config/bazel:rust.bzl", "workspace_compile_fail_library", "workspace_crate")
 
 workspace_crate(
-    compile_data = ["src/session_gen/*.json"],
+    # Unit tests embed the tenant codec fixtures with include_bytes!.
+    compile_data = [
+        "src/session_gen/*.json",
+        "src/tenants/codec/fixtures/*.json",
+    ],
+    # The board and issue codec tests read their fixtures at run time, through
+    # CARGO_MANIFEST_DIR, relative to the runfiles root.
+    data = ["src/**/fixtures/*.json"],
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
     integration_tests = {
         "peer_semantic_fingerprint_contract": {},
         "recipient_receipt_sender": {},
@@ -30,4 +38,17 @@ filegroup(
 exports_files(
     ["Cargo.toml"],
     visibility = ["//proto:__pkg__"],
+)
+
+# Board runtime tests embed these with include_bytes!, from outside this package.
+filegroup(
+    name = "issue_codec_fixtures",
+    srcs = glob(["src/issues/codec/fixtures/*.json"]),
+    visibility = ["//rsworkspace/crates/board/board-runtime:__pkg__"],
+)
+
+filegroup(
+    name = "board_thread_codec_fixtures",
+    srcs = glob(["src/board/threads/codec/fixtures/*.json"]),
+    visibility = ["//rsworkspace/crates/board/board-runtime:__pkg__"],
 )
