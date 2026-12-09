@@ -145,6 +145,13 @@ impl SessionMetadata {
         }
     }
 
+    /// Whether the session's results are read through the logical result reader.
+    ///
+    /// The marker, not the schema number, says so: later schemas need not carry it.
+    pub(crate) const fn needs_logical_reader(&self) -> bool {
+        self.read_projection.is_some()
+    }
+
     pub(crate) fn require_read_projection(&mut self) {
         self.schema_version = self.schema_version.max(crate::logical_read::METADATA_SCHEMA);
         self.read_projection

@@ -67,3 +67,45 @@ fn conversation_recovery_boundary_validates_prefix_and_never_edits_source() {
         );
     });
 }
+
+fn metadata_at(schema: u8, logical_reader: bool) -> String {
+    let mut metadata = crate::session_metadata::SessionMetadata::new(
+        trogonai_harness_types::SessionId::new("s1").expect("a session name"),
+        crate::layout::WorkspaceRoot::new("/work").expect("a project directory"),
+        crate::layout::WorkspaceRoot::new("/work").expect("a project directory"),
+        trogonai_harness_types::UnixMillis::new(10),
+        trogonai_harness_types::ModelId::new("rust/test1").expect("a model name"),
+    );
+    metadata.require_schema(schema);
+    if logical_reader {
+        metadata.require_read_projection();
+    }
+    crate::session_metadata::encode_session_metadata(&metadata).expect("metadata encodes")
+}
+
+#[test]
+fn a_session_whose_turns_name_their_definition_is_recovered_unless_it_needs_the_logical_reader() {
+    block_on(async {
+        let mut torn = PREFIX.as_bytes().to_vec();
+        torn.extend_from_slice(b"{");
+        for (logical_reader, refused) in [(false, false), (true, true)] {
+            let dir = MemoryPrivateDir::new();
+            dir.put_file(EVENTS_FILE, torn.clone(), Mode::PRIVATE_FILE);
+            let manifest = metadata_at(
+                crate::session_metadata::TURN_DEFINITION_METADATA_SCHEMA_VERSION,
+                logical_reader,
+            );
+            dir.put_file(
+                crate::log_markers::MANIFEST_FILE,
+                manifest.into_bytes(),
+                Mode::PRIVATE_FILE,
+            );
+            let found = find_conversation_recovery_boundary(&PrivateStore::new(dir)).await;
+            assert_eq!(
+                found == Err(ConversationRecoveryError::BoundaryInvalid),
+                refused,
+                "logical reader {logical_reader}: {found:?}"
+            );
+        }
+    });
+}

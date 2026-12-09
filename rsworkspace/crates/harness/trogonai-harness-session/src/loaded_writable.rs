@@ -763,7 +763,7 @@ impl LoadedWritableSession {
         if physical.is_none()
             && crate::conversation_storage::read_conversation_metadata(self.log.store())
                 .await?
-                .is_some_and(|metadata| metadata.read_projection.is_some())
+                .is_some_and(|metadata| metadata.needs_logical_reader())
         {
             return Err(LoadedWritableError::Metadata(SessionMetadataError::UnsupportedSchema));
         }
