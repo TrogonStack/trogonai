@@ -285,7 +285,9 @@ fn complete_tool_call_transport<Transport>(
         let _ = ctx.hold_running_shell_card(acp_id, session, &output_text);
         return result;
     }
-    if let Some(session) = shell_session_argument(call) {
+    if let Some(session) = shell_session_argument(call)
+        && crate::tool_call_presentation::shell_run_ended(call.name.as_str(), &result.model_output)
+    {
         ctx.release_running_shell_cards(&session, result.status == ToolExecutionStatus::Failure, &output_text);
     }
 

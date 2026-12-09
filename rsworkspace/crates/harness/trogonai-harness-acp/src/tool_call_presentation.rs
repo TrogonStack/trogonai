@@ -227,6 +227,18 @@ pub fn running_shell_session(tool_name: &str, output: &str) -> Option<String> {
     running_session(&result).map(str::to_owned)
 }
 
+/// Whether a shell result observes a run that has ended: a snapshot whose
+/// `state` is no longer `running`. A refused or failed `interact`/`stop`
+/// carries no snapshot, so it says nothing about the command it named.
+#[must_use]
+pub fn shell_run_ended(tool_name: &str, output: &str) -> bool {
+    tool_name == "shell"
+        && serde_json::from_str::<serde_json::Value>(output)
+            .ok()
+            .and_then(|result| result.get("state")?.as_str().map(|state| state != "running"))
+            .unwrap_or(false)
+}
+
 /// What a client is shown about a command that keeps running under `session`.
 #[must_use]
 pub fn still_running_text(session: &str) -> String {
