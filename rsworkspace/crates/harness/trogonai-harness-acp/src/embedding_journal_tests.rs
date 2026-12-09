@@ -1425,11 +1425,13 @@ fn a_prompt_stops_the_cache_keepalive_and_a_gateway_session_never_starts_one() {
         options: Default::default(),
         images: trogonai_harness_contracts::provider::VerifiedImages::none(),
     };
+    let clock = std::sync::Arc::clone(&block_on(runtime.state.lock()).host.clock);
     runtime.active.cache_keepalive.start(
         model.clone(),
         idle,
-        std::time::Instant::now(),
+        clock.elapsed(),
         crate::prompt::cache_keepalive::Schedule::FIVE_MINUTE_CACHE,
+        clock,
     );
     assert!(runtime.active.cache_keepalive.is_running());
 

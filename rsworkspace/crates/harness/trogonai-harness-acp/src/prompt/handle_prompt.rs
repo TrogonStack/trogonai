@@ -317,9 +317,11 @@ impl<Transport: HttpTransport + Clone + 'static> TurnProviders for SharedTurn<Tr
             None => provider,
         };
         let session = &turn.handles().session;
-        session
-            .journal
-            .guard_provider(turn.mcp_advertisement.recording(provider, &session.last_turn_request))
+        session.journal.guard_provider(turn.mcp_advertisement.recording(
+            provider,
+            &session.last_turn_request,
+            Arc::clone(&turn.handles().host.clock),
+        ))
     }
 }
 
@@ -906,10 +908,11 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 handles.session.cancel_token.clone(),
                 Some(&handles.session.session_id),
             );
-            let provider = handles
-                .session
-                .journal
-                .guard_provider(mcp_advertisement.recording(provider, &handles.session.last_turn_request));
+            let provider = handles.session.journal.guard_provider(mcp_advertisement.recording(
+                provider,
+                &handles.session.last_turn_request,
+                Arc::clone(&handles.host.clock),
+            ));
             trogonai_harness_contracts::provider::BoundHostProvider::capture(provider)
         } else {
             None

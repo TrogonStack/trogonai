@@ -239,11 +239,13 @@ impl StepMcpAdvertisement {
         &self,
         provider: Arc<dyn StreamProvider>,
         last_turn: &super::context_compaction::LastTurnRequest,
+        clock: Arc<dyn trogonai_harness_host::Clock>,
     ) -> Arc<dyn StreamProvider> {
         Arc::new(RecordingProvider {
             provider,
             advertisement: self.clone(),
             last_turn: last_turn.clone(),
+            clock,
         })
     }
 }
@@ -252,6 +254,7 @@ struct RecordingProvider {
     provider: Arc<dyn StreamProvider>,
     advertisement: StepMcpAdvertisement,
     last_turn: super::context_compaction::LastTurnRequest,
+    clock: Arc<dyn trogonai_harness_host::Clock>,
 }
 
 pub(super) struct CallMcpIdentity {
@@ -619,8 +622,9 @@ impl StreamProvider for RecordingProvider {
         // Selection results do not authorize calls until the next step actually offers their schemas.
         self.advertisement.replace(&request)?;
         let sent = request.clone();
+        let sent_at = self.clock.elapsed();
         let stream = self.provider.stream(request).await?;
-        self.last_turn.record(sent);
+        self.last_turn.record(sent, sent_at);
         Ok(stream)
     }
 
