@@ -67,7 +67,8 @@ pub async fn revalidate_live_action<'mutation>(
     let answered_now = if human_approval == HumanApprovalProvenance::None {
         admission.answered_now
     } else {
-        answered = exact_approval_grants(admission.judgement, call, arguments, &SessionGrants::new(), authority).await?;
+        answered =
+            exact_approval_grants(admission.judgement, call, arguments, &SessionGrants::new(), authority).await?;
         Some(&answered)
     };
     let reread = ResolvedAdmission {

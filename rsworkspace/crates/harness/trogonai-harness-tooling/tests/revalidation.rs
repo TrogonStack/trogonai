@@ -257,7 +257,10 @@ fn an_answer_a_person_just_gave_survives_where_the_repository_starts_a_program()
     let arguments = serde_json::json!({ "command": "git fetch origin", "cwd": "/w/hooked" });
     let authority = ToolExecutionAuthority::RunCommand(shell_authority_for(&arguments));
     let mut earlier = SessionGrants::new();
-    earlier.allow_call(&ToolName::new("run_command").expect("a static tool name"), "/w::npm test");
+    earlier.allow_call(
+        &ToolName::new("run_command").expect("a static tool name"),
+        "/w::npm test",
+    );
 
     let outcome = reread_holding(
         &earlier,
