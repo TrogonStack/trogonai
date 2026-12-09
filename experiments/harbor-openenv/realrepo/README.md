@@ -20,12 +20,21 @@ Each `tasks/<project>-<pr>/` directory is a standard Harbor task:
 | `tests/` | `grade.py`, the fix's test changes as a patch against the base commit (`hidden.patch`), and `config.json` with the pytest arguments and the recorded test ids |
 | `solution/` | The fix's non-test changes as merged (`fix.patch`), applied by `solve.sh` for Harbor's `oracle` agent |
 
-`grade.py` writes the hidden tests into the workspace, replacing any agent
-edits to those files, runs pytest on the
-fix's test files, and writes reward 1 only when every `fail_to_pass` test
-passes and no `pass_to_pass` test breaks. The test ids were recorded by
-running the hidden tests on the base tree with and without the fix.
-`/logs/verifier/grade.json` lists what failed.
+Grading runs in a fresh container (`[verifier] environment_mode =
+"separate"`), so nothing the agent left behind runs with the tests: no
+`conftest.py` that rewrites outcomes, no `.pth` file or `sitecustomize`, no
+background process that rewrites the reward. Only the agent's `/workspace`
+crosses over, as a Harbor artifact. `grade.py` starts from the image's
+untouched copy of the base tree (`/opt/realrepo/base`) and copies in the
+agent's changes to the repo's own top-level packages, skipping test
+directories, `conftest.py` and `.pth` files; `grade.json` lists what it
+adopted and what it ignored. It then writes the hidden tests from
+`hidden.patch`, runs pytest on the fix's test files, and writes reward 1 only
+when every `fail_to_pass` test passes and no `pass_to_pass` test breaks. The
+test ids were recorded by running the hidden tests on the base tree with and
+without the fix. A grading probe whose only change planted a forcing
+`conftest.py`, a `.pth` file and a reward-writing loop scored 1 with the
+verifier in the agent's container and 0 with this one.
 
 Both phases run with `network_mode = "no-network"`, so an agent cannot fetch
 the upstream fix. A run allowlists its model endpoint with Harbor's
