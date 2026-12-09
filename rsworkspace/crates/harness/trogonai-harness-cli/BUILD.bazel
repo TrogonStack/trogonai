@@ -72,6 +72,8 @@ workspace_crate(
         # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
         # cargo after building the components.
         "acp_host_tools": {"tags": ["manual"]},
+        # It also starts NATS in a container through Docker.
+        "acp_nats_journal": {"tags": ["manual", "requires-network"]},
         "anthropic_messages_wire": {"tags": ["manual"]},
         "ask_agent_trace": {"tags": ["manual"]},
         "ask_exit_codes": {"tags": ["manual"]},

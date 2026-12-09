@@ -161,6 +161,7 @@ trogon-secrets-client = { path = "crates/credential/trogon-secrets-client" }
 trogon-secrets-service = { path = "crates/credential/trogon-secrets-service" }
 trogonai-harness-auth = { path = "crates/harness/trogonai-harness-auth" }
 trogonai-harness-host = { path = "crates/harness/trogonai-harness-host" }
+trogonai-harness-journal-nats = { path = "crates/harness/trogonai-harness-journal-nats" }
 trogonai-harness-jsonrpc = { path = "crates/harness/trogonai-harness-jsonrpc" }
 trogonai-harness-script-djs = { path = "crates/harness/trogonai-harness-script-djs" }
 trogonai-harness-telemetry = { path = "crates/harness/trogonai-harness-telemetry" }

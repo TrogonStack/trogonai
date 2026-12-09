@@ -288,6 +288,38 @@ Both of those frames name the delegating `subagent` call as
 client can file a child's question under the call that caused it without
 matching on titles.
 
+### Session journal in NATS
+
+`trogonai-agent acp` can also keep each new session's journal in a NATS
+JetStream stream, besides the session's local files, so another process can
+read the session from there. It is off unless the agent starts with:
+
+| Variable | Meaning |
+| --- | --- |
+| `TROGONAI_AGENT_JOURNAL` | `nats` turns the journal on. Any other value fails the launch. |
+| `TROGONAI_AGENT_JOURNAL_STREAM` | The stream. Default `TROGONAI_AGENT_JOURNALS`. |
+| `TROGONAI_AGENT_JOURNAL_SUBJECTS` | The stream's subject prefix. Default `trogonai.agent.journals`. |
+
+The connection uses the standard `NATS_*` settings (`NATS_URL`, `NATS_CREDS`,
+`NATS_NKEY`, `NATS_USER` and `NATS_PASSWORD`, `NATS_TOKEN`, `NATS_JWT`, and the
+TLS files), read as the `nats` CLI reads them, with TLS on unless
+`NATS_TLS_DISABLED` is set. The opt-in is a separate variable because whatever
+starts the agent may carry `NATS_URL` for its own use. A server that cannot be
+reached within 5 seconds, or a stream that does not bind `{prefix}.>`, fails the
+launch. A stream that does not exist yet is created with one replica; provision
+it ahead of time for more.
+
+Each session's journal is named by its session id. Its records sit on
+`{prefix}.{hex(session id)}.e` (events), `.s` (checkpoints) and `.a` (worker
+authority), and its blobs on `{prefix}.{hex(session id)}.b.{digest}`. Every turn
+is recorded as it runs. A session whose journal cannot be opened is not started:
+`session/new` answers with an internal error.
+
+Only new sessions keep a journal so far: a session made active again with
+`session/load` or `session/resume` keeps its local files only. Restoring a
+journal stream follows [ADR#0059](../../adr/0059-session-stream-incarnation-fencing.md):
+restore into a new stream and subject prefix, and seal the old stream.
+
 ### Observer hooks
 
 A host opts in per session with `_meta.trogonai.hooks` on `session/new`,
