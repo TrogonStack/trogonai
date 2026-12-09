@@ -84,15 +84,15 @@ sandbox --tenant "$TENANT" create --image "$IMAGE" --provider darwin_vm \
   --cpu-seconds 60 --require-cpu-time-limit --memory-mib 512 --timeout 600000
 ```
 
-For SDK callers, set `guest` to `{ os: 'darwin', architecture: 'arm64', execution_mode: 'wasm' }` and `providerPref` to `['darwin_vm']`, with the explicit image and resource limits. See [the client API](https://github.com/TrogonStack/trogonai/tree/main/tsworkspace/packages/sandbox-ws-client) for connection and lease cleanup. A Wasm lease runs a guest OS through a Wasm emulator core; it is separate from a WASI application lease.
+For SDK callers, set `guest` to `{ os: 'darwin', architecture: 'arm64', execution_mode: 'wasm' }` and `providerPref` to `['darwin_vm']`, with the explicit image and resource limits. See [the client API](https://github.com/TrogonStack/trogonai/tree/main/tsworkspace/packages/sandbox-ws-client) for connection and lease cleanup. A Wasm lease is configured to run a Darwin guest OS through a Wasm emulator core; it is separate from a WASI application lease. A successful real-OS boot with the exact worker, core and guest image set remains unverified.
 
-The CPU limit accounts for host CPU consumed by the supervised machine process, including startup. Instruction fuel and the wall deadline are separate bounds. A deployment must advertise and satisfy the requested cumulative CPU-time capability. The example's resource settings do not establish that a particular OS image can become ready within them.
+The CPU limit is enforced against host CPU consumed by the supervised machine process, including startup. Instruction fuel and the wall deadline are separate bounds. A deployment must advertise and satisfy the requested cumulative CPU-time capability. The example's resource settings do not establish that a particular OS image can become ready within them. Real-guest enforcement requires its own acceptance result.
 
 ## Qualify previews and snapshots
 
 For an application preview, declare its port with `sandbox create --port`, run the service on guest loopback, and configure the [preview gateway](./expose-sandbox-ports.md). The gateway reaches the owning worker through the broker; it needs no direct network route to the guest. Qualification must cover preview access, expiry and lease release.
 
-Managed captures contain disk changes and restore through a fresh boot with new control credentials. Finish commands, close terminals and flush application state before capture. They do not resume guest RAM or running processes. Capture and restore retain the tenant, worker and boot-input compatibility checks.
+Managed captures contain disk changes and restore through a fresh boot with new control credentials. Finish commands, close terminals and flush application state before capture. They do not resume guest RAM or running processes. Capture and restore retain the tenant, worker and boot-input compatibility checks. Unit and synthetic tests cover the custody mechanics; real-OS capture and restore for this backend remain unverified.
 
 ```sh
 sandbox --tenant "$TENANT" snapshots create "$LEASE_ID" --accept-native > "$RECEIPT"

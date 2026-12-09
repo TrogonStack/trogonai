@@ -2,6 +2,8 @@
 
 Use the Darwin worker's offline inspector to find receipts in an existing worker state directory after an interrupted snapshot request. Stop the worker before inspection. The command refuses state whose worker ownership lock is held.
 
+Inspection is offline: it does not start a worker or guest, prove that a caller received a capture, or establish real-OS snapshot support. Capture and restore on the Wasmtime backend remain unverified.
+
 Set `WORKER_STATE_DIR`, `TENANT_ID` and `WORKER_ID` to the original state directory and exact snapshot owner:
 
 ```sh

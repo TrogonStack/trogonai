@@ -2,7 +2,7 @@
 
 Run ARM64 Darwin guests on Apple Silicon using Virtualization.framework. The worker advertises Darwin/ARM64 native placement and requires signed broker dispatches. See [native Darwin capabilities and acceptance status](../../reference/sandbox/native-darwin-macos.md) before offering an image to tenants.
 
-For Darwin guests executed by Wasmtime, follow [Configure a Darwin worker with Wasmtime](./run-a-wasm-darwin-worker.md). That backend uses its own guest startup helper and control transport.
+For Darwin guests executed by Wasmtime, follow [Configure a Darwin worker with Wasmtime](./run-a-wasm-darwin-worker.md). That backend uses its own guest startup helper and control transport. Real guest startup and complete SDK/CLI acceptance remain unverified for the Wasmtime backend.
 
 ## Prepare the host and guest
 
