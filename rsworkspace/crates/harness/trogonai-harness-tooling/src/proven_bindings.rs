@@ -12,8 +12,8 @@ use crate::current_branch;
 
 mod constants;
 use constants::{
-    DIRECTORY_CHANGES, GIT_LOCATION_SETTINGS, GIT_OPTIONS_WITH_VALUE, MAX_NESTED_SCRIPTS, SCOPE_BRACKETS, SCOPE_ENDS,
-    SHELL_WORD_BREAKS,
+    COMMAND_PREFIXES, DIRECTORY_CHANGES, GIT_LOCATION_SETTINGS, GIT_OPTIONS_WITH_VALUE, MAX_NESTED_SCRIPTS,
+    SCOPE_BRACKETS, SCOPE_ENDS, SHELL_WORD_BREAKS,
 };
 
 /// What a review may treat as already settled about the call.
@@ -128,8 +128,12 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
     };
     let mut dir = cwd.to_path_buf();
     let one_chain = command_is_one_and_chain(command, &argv);
+    let mut names = CommandNames::new(command);
     let mut index = 0;
     while index < argv.len() {
+        if names.is_unknown(&argv[index]) {
+            targets.certain = false;
+        }
         let value = argv[index].value.as_str();
         if GIT_LOCATION_SETTINGS.iter().any(|name| value.starts_with(name)) {
             targets.certain = false;
@@ -196,6 +200,63 @@ fn collect_git_targets(command: &str, cwd: &Path, depth: usize, targets: &mut Gi
         }
         index += 1;
     }
+}
+
+/// Which words of a command sit where a command's name goes.
+///
+/// A name the shell only knows once it expands it, `"$GIT"` or `` `which
+/// git` ``, may be git, and nothing in the text says which repository's
+/// programs it would start.
+struct CommandNames<'command> {
+    command: &'command str,
+    /// Whether the next word is a command's name.
+    expecting: bool,
+    /// Where the previous word ended, to see a new line between the two.
+    previous_end: usize,
+}
+
+impl<'command> CommandNames<'command> {
+    const fn new(command: &'command str) -> Self {
+        Self {
+            command,
+            expecting: true,
+            previous_end: 0,
+        }
+    }
+
+    /// Whether `token` is a command's name that only an expansion gives.
+    fn is_unknown(&mut self, token: &command_lex::ArgvToken<'_>) -> bool {
+        let gap = self.command.get(self.previous_end..token.start).unwrap_or_default();
+        self.previous_end = token.end;
+        if gap.contains('\n') || is_operator(token) {
+            self.expecting = true;
+            if is_operator(token) {
+                return false;
+            }
+        }
+        if !self.expecting {
+            return false;
+        }
+        if is_assignment(&token.value) {
+            return false;
+        }
+        if !literal_shell_token(token.raw) {
+            self.expecting = false;
+            return true;
+        }
+        self.expecting = COMMAND_PREFIXES.contains(&token.value.as_str()) || token.value.starts_with('-');
+        false
+    }
+}
+
+/// Whether `word` sets a variable for the command after it, `NAME=value`.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
 }
 
 impl GitTargets {

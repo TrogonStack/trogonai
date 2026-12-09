@@ -510,6 +510,21 @@ fn no_earlier_answer_covers_a_fetch_whose_repository_starts_a_program() {
 }
 
 #[test]
+fn no_approval_given_where_the_repository_ran_nothing_covers_git_named_by_a_variable() {
+    let command = "GIT=git; \"$GIT\" fetch origin";
+    let mut setup = Setup::default();
+    granted(&mut setup, &serde_json::json!({ "command": command, "cwd": "/w" }));
+    let elsewhere = serde_json::json!({ "command": command, "cwd": "/w/hooked" });
+
+    let outcome = settled(&setup, "run_command", &elsewhere).expect("an outcome");
+
+    assert!(
+        asks_a_person(&outcome),
+        "a remembered approval must not cover a git it cannot see: {outcome:?}"
+    );
+}
+
+#[test]
 fn an_earlier_refusal_still_refuses_a_fetch_whose_repository_starts_a_program() {
     let arguments = fetch_in("/w/hooked");
     let setup = Setup {

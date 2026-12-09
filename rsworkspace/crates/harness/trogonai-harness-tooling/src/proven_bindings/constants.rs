@@ -32,3 +32,9 @@ pub(super) const MAX_NESTED_SCRIPTS: usize = 3;
 
 /// Characters a shell splits words at, besides white space.
 pub(super) const SHELL_WORD_BREAKS: &str = ";&|()<>'\"`";
+
+/// Words that run the word after them as a command: whatever follows one is
+/// still in the place a command's name goes.
+pub(super) const COMMAND_PREFIXES: &[&str] = &[
+    "!", "builtin", "command", "env", "eval", "exec", "nice", "nohup", "sudo", "time", "xargs",
+];

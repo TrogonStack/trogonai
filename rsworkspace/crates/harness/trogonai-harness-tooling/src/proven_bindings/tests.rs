@@ -134,6 +134,41 @@ fn a_repository_the_command_names_only_by_expansion_leaves_the_list_incomplete()
 }
 
 #[test]
+fn a_command_named_only_by_an_expansion_leaves_the_list_incomplete() {
+    let files = two_repositories();
+    for command in [
+        "GIT=git; \"$GIT\" fetch origin",
+        "$GIT fetch",
+        "GIT=git \"$GIT\" fetch",
+        "npm test && ${GIT:-git} fetch",
+        "echo hi\n$GIT fetch",
+        "`which git` fetch",
+        "$(command -v git) fetch",
+        "sudo \"$GIT\" fetch",
+        "env -i \"$GIT\" fetch",
+        "eval \"$CMD\"",
+        "~/bin/g fetch",
+    ] {
+        assert!(
+            fetch_in(&files, command).repository_git_programs_incomplete,
+            "{command}"
+        );
+    }
+    for command in [
+        "npm test \"$ARGS\"",
+        "FOO=$BAR npm test",
+        "\"npm\" test",
+        "echo \"$HOME\" && npm test",
+        "git fetch \"$REMOTE\"",
+    ] {
+        assert!(
+            !fetch_in(&files, command).repository_git_programs_incomplete,
+            "an expansion that names no command leaves no doubt: {command}"
+        );
+    }
+}
+
+#[test]
 fn a_directory_change_git_may_not_run_after_leaves_the_list_incomplete() {
     let files = two_repositories();
     for command in [
