@@ -28,6 +28,11 @@ impl Daemon {
 
     fn start_exe(exe: &Path, args: &[&str]) -> Self {
         let dir = tempfile::Builder::new().prefix("hb").tempdir_in("/tmp").unwrap();
+        let child = Self::spawn(exe, &dir, args);
+        Self { child, dir }
+    }
+
+    fn spawn(exe: &Path, dir: &tempfile::TempDir, args: &[&str]) -> Child {
         let sock = dir.path().join("s");
         let log = dir.path().join("leases.jsonl");
         let child = Command::new(exe)
@@ -42,12 +47,19 @@ impl Daemon {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let d = Self { child, dir };
         // The socket file appears at bind, a moment before the daemon listens.
         wait_until(Duration::from_secs(5), || {
             std::os::unix::net::UnixStream::connect(&sock).is_ok()
         });
-        d
+        child
+    }
+
+    /// Kills the daemon the way a crash would, then starts a new one on the same socket.
+    #[cfg(target_os = "linux")]
+    fn restart(&mut self, args: &[&str]) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        self.child = Self::spawn(&bin(), &self.dir, args);
     }
 
     fn sock(&self) -> PathBuf {
@@ -413,19 +425,7 @@ fn memory_pressure_holds_new_work_until_it_eases() {
 #[cfg(target_os = "linux")]
 #[test]
 fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
-    if isolation().is_some_and(|v| v != "cgroup") {
-        return;
-    }
-    // A sandbox without the user's systemd bus (Bazel clears the environment) has no
-    // scopes to test; the daemon falls back to the supervisor there too.
-    let scopes = Command::new("systemd-run")
-        .args(["--user", "--scope", "--quiet", "--collect", "--", "true"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !scopes {
-        eprintln!("skipped: systemd-run --user does not work here");
+    if isolation().is_some_and(|v| v != "cgroup") || !systemd_scopes_work() {
         return;
     }
     let d = Daemon::start(&[
@@ -441,21 +441,75 @@ fn cgroup_lease_gets_memory_high_and_logs_its_peak() {
         &["--mem-mb", "300"],
         &["sh", "-c", "head -c 50000000 /dev/zero | tail -c 1 >/dev/null; sleep 1"],
     );
-    let mut cgroup = None;
-    wait_until(Duration::from_secs(5), || {
-        cgroup = d.status()["leases"][0]["cgroup"].as_str().map(PathBuf::from);
-        cgroup.is_some()
-    });
-    let cgroup = cgroup.unwrap();
+    let cgroup = lease_cgroup(&d);
     let high = std::fs::read_to_string(cgroup.join("memory.high")).unwrap();
     assert_eq!(high.trim(), (300u64 << 20).to_string());
     assert!(lease.wait().unwrap().success());
     // The budget comes back once the scope is empty; systemd removes the empty
     // scope's directory a moment later.
-    let empty =
-        std::fs::read_to_string(cgroup.join("cgroup.events")).map_or(true, |e| e.lines().any(|l| l == "populated 0"));
-    assert!(empty, "a process outlived its lease");
+    assert!(!populated(&cgroup), "a process outlived its lease");
     assert!(d.log()[0]["peak_rss_mb"].as_u64().unwrap() > 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_restarted_daemon_stops_the_commands_its_predecessor_left() {
+    if isolation().is_some_and(|v| v != "cgroup") || !systemd_scopes_work() {
+        return;
+    }
+    let args = ["--lane", "all=slots", "--cpu", "1", "--isolation", "cgroup"];
+    let mut d = Daemon::start(&args);
+    // Another daemon's command, on its own socket, must survive the restart.
+    let other = Daemon::start(&args);
+    let mut orphan = d.run(&[], &["sleep", "300"]);
+    let mut bystander = other.run(&[], &["sleep", "300"]);
+    let (cgroup, kept) = (lease_cgroup(&d), lease_cgroup(&other));
+
+    d.restart(&args);
+    // The new daemon stopped the old command before it started listening.
+    assert!(!populated(&cgroup), "a dead daemon's command outlived the restart");
+    assert!(populated(&kept), "stopped another daemon's command");
+    assert!(d.status()["leases"].as_array().unwrap().is_empty());
+    assert!(
+        !orphan.wait().unwrap().success(),
+        "the client of a lost daemon reported success"
+    );
+    bystander.kill().unwrap();
+    bystander.wait().unwrap();
+}
+
+/// The cgroup of the daemon's first lease, once its scope exists.
+#[cfg(target_os = "linux")]
+fn lease_cgroup(d: &Daemon) -> PathBuf {
+    let mut cgroup = None;
+    wait_until(Duration::from_secs(5), || {
+        cgroup = d.status()["leases"][0]["cgroup"].as_str().map(PathBuf::from);
+        cgroup.is_some()
+    });
+    cgroup.unwrap()
+}
+
+/// Whether a scope's cgroup still has a process in it; systemd removes an empty scope's
+/// directory a moment after it empties.
+#[cfg(target_os = "linux")]
+fn populated(cgroup: &Path) -> bool {
+    std::fs::read_to_string(cgroup.join("cgroup.events")).is_ok_and(|e| e.lines().any(|l| l == "populated 1"))
+}
+
+/// A sandbox without the user's systemd bus (Bazel clears the environment) has no
+/// scopes to test; the daemon falls back to the supervisor there too.
+#[cfg(target_os = "linux")]
+fn systemd_scopes_work() -> bool {
+    let works = Command::new("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--collect", "--", "true"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !works {
+        eprintln!("skipped: systemd-run --user does not work here");
+    }
+    works
 }
 
 #[cfg(target_os = "linux")]

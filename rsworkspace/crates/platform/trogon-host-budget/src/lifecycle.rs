@@ -7,6 +7,7 @@
 //! - `supervisor` (Linux): the repository's command supervisor holds the root before
 //!   it executes and reports `family_absent`.
 //! - `process-group` (macOS): the daemon owns the command's process group.
+use crate::constants;
 use crate::protocol::{self, ClientMsg, Reader};
 use crate::server::Lease;
 use anyhow::Context;
@@ -16,6 +17,7 @@ use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use sandbox_command_supervisor::protocol::{self as supervisor, CommandWire, EventWire, ExecutionId};
 #[cfg(target_os = "linux")]
 use std::io::Write as _;
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
 #[cfg(target_os = "linux")]
@@ -83,8 +85,27 @@ pub async fn run(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> any
 fn scope_cgroup(pid: u32, unit: &str) -> Option<std::path::PathBuf> {
     let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
     let path = text.lines().find_map(|l| l.strip_prefix("0::"))?;
-    path.ends_with(&format!("/{unit}.scope"))
-        .then(|| Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/')))
+    path.ends_with(&format!("/{unit}.scope")).then(|| cgroup_dir(path))
+}
+
+/// The directory of the cgroup systemd names `control_group`.
+#[cfg(target_os = "linux")]
+fn cgroup_dir(control_group: &str) -> std::path::PathBuf {
+    Path::new("/sys/fs/cgroup").join(control_group.trim_start_matches('/'))
+}
+
+/// Waits for every cgroup to empty, for at most [`constants::SCOPE_EMPTY_TIMEOUT`].
+/// Returns one still populated after that.
+#[cfg(target_os = "linux")]
+async fn wait_gone(cgroups: &[std::path::PathBuf]) -> Result<(), &Path> {
+    let deadline = Instant::now() + constants::SCOPE_EMPTY_TIMEOUT;
+    while let Some(left) = cgroups.iter().find(|cg| !cgroup_gone(cg)) {
+        if Instant::now() > deadline {
+            return Err(left);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -98,9 +119,56 @@ fn cgroup_gone(cgroup: &Path) -> bool {
     }
 }
 
+/// The start of every scope name a daemon on `socket` gives its commands. The socket's
+/// lock admits one daemon at a time, so at startup every scope with this prefix is a
+/// dead predecessor's, while daemons on other sockets keep theirs.
+pub fn scope_prefix(socket: &Path) -> String {
+    // FNV-1a, which unlike `DefaultHasher` stays the same across builds, so an upgraded
+    // daemon still finds the scopes the old one left.
+    let hash = socket
+        .as_os_str()
+        .as_bytes()
+        .iter()
+        .fold(constants::FNV_OFFSET, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(constants::FNV_PRIME)
+        });
+    format!("host-budget-{hash:016x}-")
+}
+
+/// Stops the commands a dead daemon left in scopes named `prefix*` and waits for them to
+/// be gone. Their clients failed when the daemon went away, so nobody waits for their
+/// result, and they would hold memory and Cargo's build lock that no lease accounts for.
+#[cfg(target_os = "linux")]
+pub async fn stop_leftover_scopes(prefix: &str) {
+    let listed = tokio::process::Command::new("systemctl")
+        .args(["--user", "show", "--property=ControlGroup", "--value", "--"])
+        .arg(format!("{prefix}*.scope"))
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .await;
+    let Ok(listed) = listed else {
+        tracing::warn!("cannot list leftover scopes: systemctl did not start");
+        return;
+    };
+    let cgroups: Vec<std::path::PathBuf> = String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(cgroup_dir)
+        .collect();
+    for cgroup in &cgroups {
+        tracing::info!(cgroup = %cgroup.display(), "stopping a command a previous daemon left running");
+        // A scope that emptied after the listing has no `cgroup.kill` left to write.
+        let _ = std::fs::write(cgroup.join("cgroup.kill"), "1");
+    }
+    if let Err(left) = wait_gone(&cgroups).await {
+        tracing::warn!(cgroup = %left.display(), "a previous daemon's command is still running");
+    }
+}
+
 #[cfg(target_os = "linux")]
 async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> anyhow::Result<(i32, bool)> {
-    let unit = format!("host-budget-{}-{}", std::process::id(), lease.id);
+    let unit = lease.scope_unit();
     let mut cmd = tokio::process::Command::new("systemd-run");
     cmd.args(["--user", "--scope", "--quiet", "--collect"])
         .arg(format!("--unit={unit}"));
@@ -163,10 +231,11 @@ async fn run_cgroup(lease: &mut Lease, endpoint: &Path, client: &mut Reader) -> 
     }
     // Nothing the command started may outlive its lease.
     kill_all();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !cgroup_gone(&cgroup) {
-        anyhow::ensure!(Instant::now() < deadline, "scope {unit} still populated after 30 s");
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    if wait_gone(std::slice::from_ref(&cgroup)).await.is_err() {
+        anyhow::bail!(
+            "scope {unit} still populated after {:?}",
+            constants::SCOPE_EMPTY_TIMEOUT
+        );
     }
     lease.confirm_absent();
     Ok((exit_code(status), connected))
@@ -379,3 +448,6 @@ fn self_exe() -> std::io::Result<std::path::PathBuf> {
         std::env::current_exe()
     }
 }
+
+#[cfg(test)]
+mod tests;
