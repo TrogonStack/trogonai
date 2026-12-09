@@ -1,6 +1,6 @@
 # Real-repo bug-fix tasks
 
-Sixteen Harbor tasks built from bug fixes merged upstream between August and
+Fifteen Harbor tasks built from bug fixes merged upstream between August and
 December 2026 in sqlglot, networkx, tomlkit, more-itertools and click. The
 agent gets the issue text and the tree from just before the fix. A task
 passes only when the tests from the fix's PR pass, graded SWE-bench style.
@@ -36,11 +36,16 @@ tasks were killed for memory, and the score did not change above 3.
 
 ## Excluded tasks
 
-Two of the original eighteen are left out because their hidden test checks
+Three of the original eighteen are left out because their hidden test checks
 a detail the issue never states, and every agent failed them:
 
 - `more-itertools-1383`: the test expects a `deque` back.
 - `networkx-8936`: the test matches an exact error message.
+- `sqlglot-9330`: the fix also parenthesizes a comparison chained on the left
+  (`(x = 1) = TRUE`), which the issue never mentions. Across three agents and
+  three attempts with no network, 8 of 9 fixes did what the issue asked and
+  failed only that check. Earlier passes came from runs that could fetch the
+  upstream fix.
 
 ## Running
 
@@ -61,9 +66,9 @@ appends one row per trial to `<out>/results.jsonl`; a rerun with the same
 `--out` skips finished trials. See its docstring for the flags.
 
 When comparing agents, one attempt per task cannot separate gaps of two
-tasks or fewer: `click-3769`, `sqlglot-9330` and `tomlkit-677` each passed
-about half the time for the same agent. Token use between identical runs
-varied by up to 35%.
+tasks or fewer: `click-3769` and `tomlkit-677` each passed about half the
+time for the same agent. Token use between identical runs varied by up to
+35%.
 
 ## Regenerating
 

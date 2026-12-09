@@ -30,8 +30,8 @@ grade = load("realrepo_grade", TEMPLATE / "tests" / "grade.py")
 generate = load("realrepo_generate", REALREPO / "generate.py")
 
 
-def test_suite_has_the_sixteen_clean_tasks() -> None:
-    assert len(TASKS) == 16
+def test_suite_has_the_fifteen_clean_tasks() -> None:
+    assert len(TASKS) == 15
     assert {p.name for p in TASKS}.isdisjoint(generate.EXCLUDED)
 
 

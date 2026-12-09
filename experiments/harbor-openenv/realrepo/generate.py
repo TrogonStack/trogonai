@@ -36,6 +36,7 @@ TEMPLATE = HERE / "template"
 EXCLUDED = {
     "more-itertools-1383": "hidden test expects a deque back; the issue does not say so",
     "networkx-8936": "hidden test matches an exact error message the issue never gives",
+    "sqlglot-9330": "hidden test parenthesizes chained comparisons; the issue never mentions them",
 }
 
 # What grade.py reads from tests/config.json.
