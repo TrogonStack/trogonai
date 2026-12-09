@@ -504,17 +504,7 @@ pub trait NativeWorkspaceExecutor: Send + Sync + 'static {
             core::trogonstack::trogonai::workspace::WorkspaceError,
         >,
     > {
-        Box::pin(async move {
-            let info = self
-                .workspace_info()?
-                .ok_or(core::trogonstack::trogonai::workspace::WorkspaceError::Unavailable)?;
-            Ok(workspace_git_programs::repository_git_programs(
-                &command,
-                std::path::Path::new(&info.cwd),
-                &trogonai_harness_host_native::NativeFileSystem,
-            )
-            .await)
-        })
+        Box::pin(workspace_git_programs::in_workspace(self.workspace_info(), command))
     }
 }
 
@@ -622,6 +612,18 @@ impl NativeCapabilityOptions {
             }
         }
         Ok(())
+    }
+
+    /// Whether a tool component given here runs commands in the workspace.
+    fn tool_components_run_commands(&self) -> bool {
+        self.tool_roles.as_ref().is_some_and(|roles| {
+            roles.definitions().iter().any(|tool| {
+                matches!(
+                    tool.permission_target,
+                    core::trogonstack::trogonai_tool::types::PermissionTarget::CommandCwd
+                )
+            })
+        })
     }
 
     fn native_tool_definitions(&self) -> Vec<core::trogonstack::trogonai::host_tools::Definition> {
@@ -928,6 +930,11 @@ impl HostPolicy for NativeHostPolicy {
     > {
         match self.capabilities.workspace_executor.as_ref() {
             Some(executor) => executor.git_programs(command),
+            // A tool component, such as the process tool, runs the workspace's commands
+            // where the host says they run.
+            None if self.capabilities.tool_components_run_commands() => {
+                Box::pin(workspace_git_programs::in_workspace(self.workspace_info(), command))
+            }
             None => Box::pin(async { Err(core::trogonstack::trogonai::workspace::WorkspaceError::Denied) }),
         }
     }
