@@ -82,7 +82,8 @@ fn full_projection_wraps_a_long_tool_status_instead_of_clipping_it() {
         1,
         "\u{25cf} Searched a deliberately long query that reaches FULL_STATUS_TAIL\n",
     )];
-    let mut projection = build_projection(&entries, &[], &[], Styles::default(), 24, None);
+    let mut projection =
+        build_projection(&entries, &[], &[], Styles::default(), 24, None).expect("the projection builds");
     let painted = paint_projection_rows(&mut projection, 24);
 
     assert!(painted.contains("\u{2514} Searched a"), "{painted}");
@@ -104,7 +105,8 @@ fn full_projection_shows_a_terminal_session_launch_command_in_full() {
     shell.command_action_label = Some("Observed".to_owned());
     shell.outcome = Some(ToolOutcomeKind::Completed);
 
-    let mut projection = build_projection(&entries, &[shell], &[], Styles::default(), 60, None);
+    let mut projection =
+        build_projection(&entries, &[shell], &[], Styles::default(), 60, None).expect("the projection builds");
     let painted = paint_projection_rows(&mut projection, 60);
 
     assert!(painted.contains("\u{2514} Observed cd . && python3"), "{painted}");
@@ -129,7 +131,8 @@ fn full_projection_keeps_semantic_arguments_beside_a_wrapped_tool_heading() {
     ));
     terminal.outcome = Some(ToolOutcomeKind::Completed);
 
-    let mut projection = build_projection(&entries, &[terminal], &[], Styles::default(), 24, None);
+    let mut projection =
+        build_projection(&entries, &[terminal], &[], Styles::default(), 24, None).expect("the projection builds");
     let painted = paint_projection_rows(&mut projection, 24);
 
     assert!(painted.contains("FULL_ARGUMENT_TAIL"), "{painted}");
@@ -154,7 +157,8 @@ fn full_projection_keeps_short_session_input_that_a_long_heading_contains_by_cha
     shell.command_action_label = Some("Sent input to".to_owned());
     shell.outcome = Some(ToolOutcomeKind::Completed);
 
-    let mut projection = build_projection(&entries, &[shell], &[], Styles::default(), 80, None);
+    let mut projection =
+        build_projection(&entries, &[shell], &[], Styles::default(), 80, None).expect("the projection builds");
     let painted = paint_projection_rows(&mut projection, 80);
 
     assert!(painted.contains("Sent input to cd . && python3"), "{painted}");
@@ -169,7 +173,8 @@ fn full_projection_keeps_arguments_that_appear_only_past_the_first_status_line()
     read.arguments_json = Some(r#"{"path":"SECOND_LINE_ARGUMENT"}"#.to_owned());
     read.outcome = Some(ToolOutcomeKind::Completed);
 
-    let mut projection = build_projection(&entries, &[read], &[], Styles::default(), 80, None);
+    let mut projection =
+        build_projection(&entries, &[read], &[], Styles::default(), 80, None).expect("the projection builds");
     let painted = paint_projection_rows(&mut projection, 80);
 
     assert!(painted.contains("path: SECOND_LINE_ARGUMENT"), "{painted}");
@@ -185,7 +190,8 @@ fn projection_composition_emits_metadata_headers_before_entries() {
         turn: trogonai_harness_types::UserTurn::new("hello"),
         skill_tokens: Vec::new(),
     }];
-    let mut projection = build_projection(&entries, &[], &[], Styles::default(), 80, None);
+    let mut projection =
+        build_projection(&entries, &[], &[], Styles::default(), 80, None).expect("the projection builds");
     let rendered =
         block_on(render_projection_viewport_source(&mut projection, None, None, 80, 4, 0)).expect("viewport");
     let rendered = std::str::from_utf8(&rendered).expect("utf8");
@@ -202,7 +208,8 @@ fn bounded_viewport_render_rejects_output_larger_than_max_bytes() {
         turn: trogonai_harness_types::UserTurn::new("hello"),
         skill_tokens: Vec::new(),
     }];
-    let mut projection = build_projection(&entries, &[], &[], Styles::default(), 80, None);
+    let mut projection =
+        build_projection(&entries, &[], &[], Styles::default(), 80, None).expect("the projection builds");
     let error = block_on(render_projection_viewport_source_bounded_interruptible::<fn() -> bool>(
         &mut projection,
         None,
@@ -302,7 +309,8 @@ fn projection_composition_replaces_owned_command_entries_once() {
     block.lines[0].visible = true;
     block.lines[0].entry_id = Some(7);
 
-    let projection = build_projection(&entries, &[], &[block], Styles::default(), 80, None);
+    let projection =
+        build_projection(&entries, &[], &[block], Styles::default(), 80, None).expect("the projection builds");
     let static_bytes = projection
         .segments
         .iter()
