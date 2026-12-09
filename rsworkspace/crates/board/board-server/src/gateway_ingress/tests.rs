@@ -43,7 +43,7 @@ fn binding_json_uses_gateway_names_and_defaults() {
 #[test]
 fn github_binding_json_uses_gateway_names_and_defaults() {
     let config = config_from_json(
-        r#":[{
+        r#"[{
             "source":"github",
             "integrationId":"platform",
             "streamName":"GITHUB_platform",
