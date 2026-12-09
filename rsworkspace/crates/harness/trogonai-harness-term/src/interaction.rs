@@ -72,6 +72,11 @@ impl Interaction {
         self.approve_request(request.confirming_only(), cancel, false).await
     }
 
+    /// Asks `request` about one of the terminal's own calls, to be allowed only this once.
+    pub async fn approve_once(&self, request: PermissionRequest, cancel: &CancelToken) -> Option<PromptAnswer> {
+        self.approve_request(request.confirming_only(), cancel, false).await
+    }
+
     /// Asks the question a child put, whose own turn may remember the answer.
     pub async fn approve_child(&self, request: PermissionRequest, cancel: &CancelToken) -> Option<PromptAnswer> {
         self.approve_request(request, cancel, true).await

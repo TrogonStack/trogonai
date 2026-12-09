@@ -718,7 +718,21 @@ impl AgentTurn<'_> {
             return PermissionOutcome::refused(DenialReason::PolicyDenied);
         }
         let auto_review = settled.auto_review().cloned();
-        let answer = self.runtime.interaction.approve(call, None, &self.cancel).await;
+        let question = match self
+            .registry
+            .get(&call.name)
+            .and_then(|tool| crate::workspace_command::command_line(tool.as_ref(), call))
+        {
+            Some(command) => {
+                let shown = crate::workspace_command::host_git_programs(&command).await;
+                crate::workspace_command::question(call, command, shown)
+            }
+            None => crate::interaction::described(call),
+        };
+        let answer = match question {
+            Some(question) => self.runtime.interaction.approve_once(question, &self.cancel).await,
+            None => None,
+        };
         if approved_once(answer, &self.cancel) {
             PermissionOutcome::Admitted {
                 authority: ToolExecutionAuthority::Ordinary,
@@ -863,7 +877,7 @@ impl ToolExecutor for AgentTurn<'_> {
         {
             let context = self.call_context(request.call.id.clone());
             return children
-                .execute(&request, &context, self.runtime.interaction.as_ref())
+                .execute(&request, &context, self.runtime.interaction.as_ref(), &self.registry)
                 .await;
         }
         if request.call.name.as_str() == "ask_user_question" {

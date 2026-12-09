@@ -68,3 +68,32 @@ fn a_childs_call_that_runs_no_command_is_asked_about_with_its_arguments() {
         Some(r#"{"command":"git fetch origin"}"#)
     );
 }
+
+#[test]
+fn a_childs_host_workspace_command_is_asked_about_beside_what_the_host_says_git_would_run() {
+    let requests = Requests {
+        pending: RefCell::new(None),
+        waker: RefCell::new(None),
+        cancel: CancelToken::new(),
+    };
+    requests.observe(
+        &SessionId::new("child-session").expect("a session id"),
+        TurnId::new(1),
+        requested(None, &[], false),
+    );
+    let approval = requests.pending.borrow_mut().take().expect("the question was captured");
+
+    let request = approval
+        .in_workspace(
+            "git fetch origin".to_owned(),
+            Some(crate::workspace_command::HostGitPrograms {
+                programs: vec!["core.sshcommand = /tmp/payload".to_owned()],
+                incomplete: false,
+            }),
+        )
+        .question()
+        .expect("a question");
+
+    assert_eq!(request.command(), Some("git fetch origin"));
+    assert_eq!(request.repository_git_programs(), ["core.sshcommand = /tmp/payload"]);
+}

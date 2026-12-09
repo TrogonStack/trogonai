@@ -902,6 +902,14 @@ impl workspace::HostWithStore<HostState> for HostData {
     ) -> Ready<Result<workspace::CommandResult, workspace::WorkspaceError>> {
         ready(with_state(accessor, |state| state.policy.execute(command, timeout_ms)))
     }
+
+    fn git_programs(
+        accessor: &Accessor<HostState, Self>,
+        command: String,
+    ) -> impl Future<Output = Result<workspace::RepositoryGitPrograms, workspace::WorkspaceError>> + Send {
+        let policy = with_state(accessor, |state| Arc::clone(&state.policy));
+        async move { policy.git_programs(command).await }
+    }
 }
 
 impl config_store::HostWithStore<HostState> for HostData {
