@@ -834,7 +834,9 @@ fn native_wire_cancel_recovery(transport: Transport) {
     .unwrap();
     super::private_json(
         &scratch.0.join(".trogonai-agent/settings.json"),
-        &json!({"session_titles":false}),
+        // The catalog refresh this gates must come from the model's own search, after its
+        // first request, so nothing is offered up front.
+        &json!({"session_titles":false,"context_limits":{"mcp_upfront_schema_bytes":0}}),
     );
     let log = scratch.0.join("wire-cancel-recovery.jsonl");
     let release = scratch.0.join("release-wire-refresh");

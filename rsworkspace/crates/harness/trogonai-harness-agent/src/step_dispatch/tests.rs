@@ -260,6 +260,7 @@ impl CallPermission for Allows {
 #[derive(Default)]
 pub(crate) struct Ran {
     calls: Mutex<Vec<String>>,
+    upfront: Vec<SelectedDynamicTool>,
 }
 
 impl Ran {
@@ -270,6 +271,10 @@ impl Ran {
 
 #[async_trait(?Send)]
 impl ToolExecutor for Ran {
+    async fn upfront_mcp_tools(&self) -> Vec<SelectedDynamicTool> {
+        self.upfront.clone()
+    }
+
     async fn execute(&self, request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
         self.calls
             .lock()
@@ -352,12 +357,24 @@ impl ToolExecutor for EchoesAdvertised {
 /// Handed to `body` rather than returned, because the seams borrow a
 /// judgement, a workspace and a project that only live for the call.
 pub(crate) fn with_permissive_tools<T>(cancel: &CancelToken, body: impl FnOnce(&ToolDispatchSeams<'_>) -> T) -> T {
+    with_permissive_tools_offering(cancel, Vec::new(), body)
+}
+
+/// [`with_permissive_tools`], with an executor that offers `upfront` from a turn's first request.
+pub(crate) fn with_permissive_tools_offering<T>(
+    cancel: &CancelToken,
+    upfront: Vec<SelectedDynamicTool>,
+    body: impl FnOnce(&ToolDispatchSeams<'_>) -> T,
+) -> T {
     let files = workspace();
     let context = ContextRegistry::new(Arc::new(Silent));
     let limits = ContextLimits::default();
     let granted = SessionGrants::new();
     let permission = Allows::default();
-    let executor = Ran::default();
+    let executor = Ran {
+        upfront,
+        ..Ran::default()
+    };
     let shown = Surfaces::default();
     let publisher = draws_nothing();
     configured(&files, &[], &NoClassification, cancel, |config| {

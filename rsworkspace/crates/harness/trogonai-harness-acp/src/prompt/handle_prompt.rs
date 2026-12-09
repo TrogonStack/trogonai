@@ -446,6 +446,23 @@ impl<Transport> RecoveryCheckpointStore for SharedTurn<Transport> {
     }
 }
 
+impl<Transport: HttpTransport + Clone + 'static> SharedTurn<Transport> {
+    /// The session's MCP catalog and this step's advertisement, when native MCP is admitted.
+    fn admitted_mcp_catalog(
+        &self,
+    ) -> Option<(
+        super::mcp_catalog::SessionMcpCatalog<Transport>,
+        super::mcp_catalog::StepMcpAdvertisement,
+    )> {
+        let turn = self.turn.borrow();
+        turn.native_mcp_admission.as_ref()?;
+        Some((
+            super::mcp_catalog::SessionMcpCatalog::new(turn.handles().clone(), turn.captured().clone()),
+            turn.mcp_advertisement.clone(),
+        ))
+    }
+}
+
 #[async_trait(?Send)]
 impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Transport> {
     async fn resolve_unselected_mcp_tool(
@@ -455,15 +472,8 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
         Option<trogonai_harness_agent::tool_contracts::SelectedDynamicTool>,
         trogonai_harness_agent::runtime_deps::ToolInquiryFailed,
     > {
-        let (catalog, advertisement) = {
-            let turn = self.turn.borrow();
-            if turn.native_mcp_admission.is_none() {
-                return Ok(None);
-            }
-            (
-                super::mcp_catalog::SessionMcpCatalog::new(turn.handles().clone(), turn.captured().clone()),
-                turn.mcp_advertisement.clone(),
-            )
+        let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
+            return Ok(None);
         };
         let answer = trogonai_harness_mcp::runtime::DynamicToolCatalog::schema_for(
             &catalog,
@@ -487,6 +497,31 @@ impl<Transport: HttpTransport + Clone + 'static> ToolExecutor for SharedTurn<Tra
             schema_json: payload.model_output,
             mcp_binding: payload.binding,
         }))
+    }
+
+    async fn upfront_mcp_tools(&self) -> Vec<trogonai_harness_agent::tool_contracts::SelectedDynamicTool> {
+        let Some((catalog, advertisement)) = self.admitted_mcp_catalog() else {
+            return Vec::new();
+        };
+        let mut offered = Vec::new();
+        for tool in catalog.upfront_tools().await {
+            let Ok(name) = ToolName::new(tool.name.as_str()) else {
+                continue;
+            };
+            let payload = trogonai_harness_mcp::runtime::SchemaPayload {
+                model_output: tool.schema_json,
+                notice: None,
+                binding: tool.mcp_binding,
+            };
+            if let Ok(true) = advertisement.record_resolved(&name, &payload) {
+                offered.push(trogonai_harness_agent::tool_contracts::SelectedDynamicTool {
+                    name: tool.name,
+                    schema_json: payload.model_output,
+                    mcp_binding: payload.binding,
+                });
+            }
+        }
+        offered
     }
 
     /// See [`ToolCallExecutionPrelude`] for why the two synchronous halves cannot be collapsed

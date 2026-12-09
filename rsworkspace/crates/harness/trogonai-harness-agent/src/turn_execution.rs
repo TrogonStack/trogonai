@@ -678,6 +678,9 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         telemetry.started(turn.config.preamble.definition, &profile);
     }
     review_notes(&seams, &turn).await;
+    // Asked before the turn opens: reading the catalog connects the servers held back until
+    // wanted, so what the opening tells the model about them already holds.
+    let upfront = seams.tools.executor.upfront_mcp_tools().await;
     let opened = open_turn(
         TurnExecutionSeams {
             opening: TurnOpeningRuntime {
@@ -710,6 +713,11 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         finalization,
         finish_trace,
     } = *ready;
+
+    for tool in &upfront {
+        // A schema the catalog rendered wrong is left for search to offer, as it was before.
+        let _ = crate::gateway_step::record_selected_dynamic_tool(&mut state.selected_dynamic_tools, tool);
+    }
 
     let user = turn.job.user_turn();
     let mut suffix = TurnSuffix::resuming(opening.within_turn_suffix.clone())

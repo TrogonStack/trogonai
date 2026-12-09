@@ -654,6 +654,77 @@ pub async fn directory_servers<'reader>(
     Ok(servers)
 }
 
+/// The tools a turn should offer from its first request, selected, in catalog order.
+///
+/// Each reachable server is taken whole or not at all: every tool it lists when their
+/// rendered schemas fit in what is left of `budget` bytes, none otherwise, so a model never
+/// sees half a server and wonders where the rest went. A server left out stays behind search.
+///
+/// A tool list that is fixed from the first request keeps the provider's prompt cache: each
+/// tool search that adds to the list mid-turn changes the start of every later request, and
+/// with it everything the cache had.
+///
+/// The schemas are rendered and bound as a search's picks are, from the one catalog read this
+/// query makes, so offering a server's tools costs one refresh rather than one per tool.
+///
+/// # Errors
+///
+/// [`QueryError`] when the caller may not ask, or when a catalog could not be
+/// brought up to date.
+pub async fn upfront_tools<'reader>(
+    watched: &mut [WatchedServer<'reader>],
+    budget: usize,
+    bounds: SchemaBounds<'_>,
+    mut query: ToolQuery<'_, 'reader>,
+) -> Result<Vec<SelectedTool>, QueryError> {
+    if budget == 0 {
+        return Ok(Vec::new());
+    }
+    let Some(mut guard) = admit_all(watched, &mut query).await? else {
+        return Ok(Vec::new());
+    };
+    let runtime_generation = query.connect.access.runtime_generation;
+    let mut left = budget;
+    let mut offered = Vec::new();
+    for server in watched
+        .iter()
+        .map(|watched| &watched.server)
+        .filter(|server| reachable_server(server, &guard))
+    {
+        let mut tools = Vec::new();
+        for tool in &server.connection.tool_catalog.tools {
+            if !listable_tool(tool, &guard, query.revoked) {
+                continue;
+            }
+            let projection = selected_schema::project(
+                tool,
+                server.connection.instructions.as_deref(),
+                SchemaLimits {
+                    server_instructions: bounds.instructions,
+                    selected_schema: bounds.schema,
+                },
+            );
+            let ToolSchemaResult::Selected(payload) = projection else {
+                tools.clear();
+                break;
+            };
+            tools.push(SelectedTool {
+                name: tool.prefixed_name.clone(),
+                schema_json: payload.model_output,
+                mcp_binding: Some(binding_for_snapshot(runtime_generation, server, tool)),
+            });
+        }
+        let bytes: usize = tools.iter().map(|tool| tool.schema_json.len()).sum();
+        if tools.is_empty() || bytes > left {
+            continue;
+        }
+        left -= bytes;
+        offered.append(&mut tools);
+    }
+    guard.refresh().await?;
+    Ok(offered)
+}
+
 /// The published tools that answer a program's search, as data, best first.
 ///
 /// Ranked exactly as [`search_tools`] ranks them, but nothing is rendered for

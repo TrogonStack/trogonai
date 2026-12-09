@@ -1285,9 +1285,11 @@ fn controlled_acp_command(scratch: &Scratch) -> Command {
 
 fn controlled_provider_settings(scratch: &Scratch, model: &ProtocolModel) {
     private_modes::create_private_dir_all(scratch.0.join(".trogonai-agent")).unwrap();
+    // These sessions reach the echo tool by search, step by step; none is offered up front.
     private_json(
         &scratch.0.join(".trogonai-agent/settings.json"),
         &json!({"provider":"wire","models":{"wire":"wire/model"},"session_titles":false,"context":false,
+        "context_limits":{"mcp_upfront_schema_bytes":0},
         "permission_mode":"ask","permission":{"*":"deny","capability_search":"allow","mcp_select_tool":"allow","mcp_wire_echo_0":"ask"},
         "providers":{"wire":{"protocol":"openai-chat-completions","base_url":model.url,"auth":{"type":"none"},"tool_choice_mode":"send","model_metadata":{"wire/model":{"context_window":65536,"max_output_tokens":4096,"supports_tool_use":true}}}}}),
     );
