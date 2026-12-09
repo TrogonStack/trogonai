@@ -189,3 +189,47 @@ def test_adopt_changes_decides_before_writing(tmp_path: Path) -> None:
 
     assert changes == {"adopted": ["lib/__init__.py", "lib/core.py"], "ignored": []}
     assert (base / "lib" / "core.py").read_text() == "fixed"
+
+
+summarize = load("realrepo_summarize", REALREPO / "summarize.py")
+
+
+def rows(harness: str, rewards: dict[str, list[float | None]]) -> list[str]:
+    return [
+        json.dumps({"harness": harness, "task": task, "reward": reward})
+        for task, values in rewards.items()
+        for reward in values
+    ]
+
+
+def test_summarize_load_drops_excluded_tasks_and_fails_crashed_trials() -> None:
+    excluded = next(iter(generate.EXCLUDED))
+    outcomes, dropped = summarize.load(
+        rows("a", {"t1": [1.0, None, 0.0], excluded: [1.0]}), set(generate.EXCLUDED)
+    )
+    assert outcomes == {"a": {"t1": [1.0, 0.0, 0.0]}}
+    assert dropped == {excluded: 1}
+
+
+def test_summarize_pairs_arms_on_shared_tasks() -> None:
+    tasks = [f"t{i}" for i in range(6)]
+    outcomes, _ = summarize.load(
+        rows("always", {t: [1.0, 1.0] for t in tasks})
+        + rows("never", {t: [0.0, 0.0] for t in tasks + ["only-never"]})
+        + rows(
+            "half",
+            {t: [1.0, 0.0] if i % 2 else [1.0, 1.0] for i, t in enumerate(tasks)},
+        ),
+        set(),
+    )
+    arms = summarize.arms(outcomes)
+    assert arms["always"] == (1.0, 0.0, 1.0, 1.0, 6)
+    assert arms["never"].tasks == 7
+
+    pairs = summarize.pairs(outcomes)
+    assert pairs[("always", "never")] == (1.0, 0.0, 1.0, 1.0, 6)
+    # always - half: per-task gaps 0, .5, 0, .5, 0, .5
+    gap = pairs[("always", "half")]
+    assert gap.mean == pytest.approx(0.25)
+    assert gap.se == pytest.approx(0.5 * 0.5477 / 6**0.5, rel=1e-3)
+    assert gap.low == pytest.approx(0.25 - 2.571 * gap.se)

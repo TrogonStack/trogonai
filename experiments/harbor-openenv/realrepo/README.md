@@ -85,6 +85,12 @@ proxy holds the upstream key. It allowlists the proxy host for each trial and
 appends one row per trial to `<out>/results.jsonl`; a rerun with the same
 `--out` skips finished trials. See its docstring for the flags.
 
+`summarize.py <out>/results.jsonl` prints each arm's pass rate and every
+pairwise difference with 95% intervals from a standard error clustered by
+task, since trials of one task are correlated. Arms are compared task by
+task on the tasks both ran. With fifteen tasks a gap needs to be about ten points before it clears
+the noise; smaller ones print as "no clear difference".
+
 When comparing agents, one attempt per task cannot separate gaps of two
 tasks or fewer: `click-3769` and `tomlkit-677` each passed about half the
 time for the same agent. Token use between identical runs varied by up to
