@@ -100,6 +100,10 @@ external channel `K:T:C`, where `K` is `connectorKey`, `T` is `teamId`, and
 `slack-support:T0123:C0123`. Existing legacy bindings keyed `K:C` remain
 readable for imported roots.
 
+Before upgrading from the TypeScript connector's Slack reply path, drain the
+legacy queue by following
+[Drain the retired Slack reply queue](/how-to/board/protocol-compatibility#drain-the-retired-slack-reply-queue).
+
 ```sh
 mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-server
 ```

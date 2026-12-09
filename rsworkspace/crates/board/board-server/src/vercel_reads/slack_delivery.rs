@@ -18,7 +18,7 @@ use board_runtime::{
 use http::{HeaderMap, StatusCode};
 use serde_json::{Map, Value};
 
-use super::{ReadError, Reads, lookup_error, slack, writes};
+use super::{ReadError, Reads, connector_records, lookup_error, writes};
 
 use crate::vercel_reads::constants::SLACK_DELIVERY_INVALID_RECEIPT as INVALID_RECEIPT;
 mod receipts;
@@ -32,7 +32,7 @@ pub(super) async fn thread(
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<Value>, ReadError> {
-    let caller = slack::connector(&reads, headers).await?;
+    let caller = connector_records::connector(&reads, headers).await?;
     let Path(id) = path.map_err(|_| ReadError::INVALID_QUERY)?;
     if !valid_ref(&id) {
         return Err(ReadError::INVALID_QUERY);
@@ -76,7 +76,7 @@ pub(super) async fn copies(
     headers: HeaderMap,
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Value>, ReadError> {
-    let caller = slack::connector(&reads, headers).await?;
+    let caller = connector_records::connector(&reads, headers).await?;
     let mut ids = BTreeSet::new();
     for (index, (key, id)) in url::form_urlencoded::parse(raw.as_deref().unwrap_or_default().as_bytes()).enumerate() {
         if index >= 100 || key != "message" || !valid_ref(&id) {
@@ -133,7 +133,7 @@ pub(super) async fn receipt(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Value>, ReadError> {
-    let caller = slack::connector(&reads, headers).await?;
+    let caller = connector_records::connector(&reads, headers).await?;
     let input: receipts::Receipt =
         serde_json::from_slice(&body.map_err(|_| INVALID_RECEIPT)?).map_err(|_| INVALID_RECEIPT)?;
     if let Some((message, target, external)) = input.legacy_message()
@@ -144,7 +144,7 @@ pub(super) async fn receipt(
             .await
             .is_ok()
     {
-        if !slack::timestamp(&external.message) {
+        if !connector_records::timestamp(&external.message) {
             return Err(INVALID_RECEIPT);
         }
         reads

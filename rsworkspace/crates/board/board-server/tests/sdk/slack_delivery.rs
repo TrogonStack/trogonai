@@ -43,24 +43,19 @@ async fn board_reply_delivers_once_to_the_linked_mock_slack_thread() -> anyhow::
     configure(json!({"setConnectorSync":{"channel":channel,"workloadId":"machine","key":key,"enabled":true}})).await?;
 
     let post_json = async |path: &str, token: &str, body: Value| -> anyhow::Result<Value> {
-        Ok(http
+        let response = http
             .post(format!("{}{}", fixture.mount, path))
             .bearer_auth(token)
             .json(&body)
             .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?)
+            .await?;
+        let status = response.status();
+        let value: Value = response.json().await?;
+        if !status.is_success() {
+            anyhow::bail!("{status}: {value}");
+        }
+        Ok(value)
     };
-    let imported = post_json("/sync/imports", &machine, json!({
-        "op":"post","channel":channel,"from":key,"text":"Slack opens the thread","id":"round-trip-root",
-        "author":{"id":format!("{key}:user:U012345"),"name":"Slack User","handle":"slack-user","avatar":null,"isBot":false},
-        "source":{"key":key,"channel":slack_channel,"thread":target},
-        "origin":{"channel":slack_channel,"thread":target,"message":"1730000000.000001","subthread":null,"context":null}
-    })).await?;
-    let root = imported["message"].as_str().unwrap();
-
     let registration = post_json(
         "/watchers",
         &machine,
@@ -68,6 +63,13 @@ async fn board_reply_delivers_once_to_the_linked_mock_slack_thread() -> anyhow::
     )
     .await?;
     assert_eq!(registration["sync"], json!([{"key":key,"platform":"slack"}]));
+    let imported = post_json("/sync/imports", &machine, json!({
+        "op":"post","channel":channel,"from":key,"text":"Slack opens the thread","id":"round-trip-root",
+        "author":{"id":format!("{key}:user:U012345"),"name":"Slack User","handle":"slack-user","avatar":null,"isBot":false},
+        "source":{"key":key,"channel":slack_channel,"thread":target},
+        "origin":{"channel":slack_channel,"thread":target,"message":"1730000000.000001","subthread":null,"context":null}
+    })).await?;
+    let root = imported["message"].as_str().unwrap();
 
     let post_reply = async |text: &str, local_only: bool| {
         post_json("/messages", owner, json!({"re":root,"text":text,"noSync":local_only})).await
@@ -146,7 +148,10 @@ async fn board_reply_delivers_once_to_the_linked_mock_slack_thread() -> anyhow::
         assert_eq!(item["event"]["payload"]["noSync"], false);
         assert_eq!(item["event"]["payload"]["thread"], root);
         assert_eq!(item["event"]["message"]["re"], root);
-        assert_eq!(suppressed, 1, "the local-only change precedes the outbound reply");
+        assert_eq!(
+            suppressed, 2,
+            "the connector echo and local-only change precede the outbound reply"
+        );
         let linked = get(&format!("/sync/threads/{root}")).await?;
         assert_eq!(linked["root"], root);
         assert_eq!(linked["targets"], json!([target]));

@@ -275,7 +275,7 @@ impl Store {
         external: &str,
         root: &str,
     ) -> Result<()> {
-        let deterministic = crate::slack_import::root_id(caller, external)?;
+        let deterministic = crate::connector_identity::root_id(caller, external)?;
         let adapter = self.aggregate(board, Family::Thread)?;
         match adapter
             .0

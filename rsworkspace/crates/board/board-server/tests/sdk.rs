@@ -41,8 +41,6 @@ mod multi_select_tests;
 mod provider_sources_tests;
 #[path = "sdk/slack_delivery.rs"]
 mod slack_delivery_tests;
-#[path = "sdk/slack_inbound.rs"]
-mod slack_inbound_tests;
 #[path = "sdk/slack_sdk.rs"]
 mod slack_sdk_tests;
 #[path = "sdk/source_import.rs"]

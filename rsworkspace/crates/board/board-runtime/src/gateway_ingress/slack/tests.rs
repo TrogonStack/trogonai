@@ -10,10 +10,11 @@ use board_domain::board::{
     ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal,
 };
 use board_domain::gateway_ingress::{GatewayIntegration, ProviderLocation};
-use board_domain::thread::{ActorProfile, Content, SlackImportOrigin, ThreadState};
+use board_domain::thread::{ActorProfile, Content, SlackImportOrigin, ThreadAction, ThreadCommand, ThreadState};
 use tokio::time::{sleep, timeout};
 
-use crate::access::{Caller, SlackRootImport};
+use crate::access::Caller;
+use crate::connector_identity::root_id;
 use crate::gateway_ingress::{
     GatewayCommandContext, GatewayCommandExecutor, GatewayDelivery, GatewayDeliveryId, GatewayFailure,
     GatewayIdentityResolver, GatewayIngress, GatewayIngressConfig, GatewayIngressHandle, GatewayStreamBinding,
@@ -267,6 +268,44 @@ async fn fixture(store: &crate::Store) -> anyhow::Result<(Caller, Caller)> {
         .bind_gateway_location(&manager, integration(), location(), BOARD)
         .await?;
     Ok((manager, connector))
+}
+
+async fn import_legacy_root(store: &crate::Store, connector: &Caller, legacy_thread: &str) -> anyhow::Result<String> {
+    let channel: ChannelPath = "support/slack".parse().unwrap();
+    let profiled = Caller {
+        profile: Some(format!("{KEY}:user:U0123")),
+        ..connector.clone()
+    };
+    let thread = root_id(connector, legacy_thread)?;
+    let command = ThreadCommand {
+        can_write_locked: false,
+        actor_is_workload: true,
+        actor_profile: Some(ActorProfile {
+            name: "U0123".into(),
+            avatar: None,
+            workflow_repository: None,
+            workflow_repository_id: None,
+        }),
+        thread_id: thread.clone(),
+        actor: profiled.actor(),
+        idempotency_key: Some(format!("board.slack.import.{KEY}:legacy-root")),
+        action: ThreadAction::ImportSlackRoot {
+            channel: channel.as_str().into(),
+            content: Content {
+                markdown: "legacy root".into(),
+                ..Default::default()
+            },
+            key: KEY.into(),
+            origin: SlackImportOrigin {
+                channel: format!("{KEY}:{CHANNEL}"),
+                thread: legacy_thread.into(),
+                message: ROOT_TS.into(),
+            },
+            no_sync: false,
+        },
+    };
+    store.append_thread(BOARD, &command, None).await?;
+    Ok(thread)
 }
 
 #[derive(Clone)]
@@ -671,43 +710,9 @@ async fn legacy_slack_roots_resolve_for_replies_and_edits() -> anyhow::Result<()
     create_stream(&js).await?;
     let store = crate::Store::open(js.clone()).await?;
     let (_manager, connector) = fixture(&store).await?;
-    let channel: ChannelPath = "support/slack".parse().unwrap();
     let legacy_thread = format!("{KEY}:{CHANNEL}:{ROOT_TS}");
-    let origin = SlackImportOrigin {
-        channel: format!("{KEY}:{CHANNEL}"),
-        thread: legacy_thread.clone(),
-        message: ROOT_TS.into(),
-    };
-    store
-        .import_slack_root(
-            BOARD,
-            &connector,
-            SlackRootImport {
-                channel: &channel,
-                key: KEY,
-                id: "legacy-root",
-                external_thread: &legacy_thread,
-                actor_profile: &format!("{KEY}:user:U0123"),
-                display: ActorProfile {
-                    name: "U0123".into(),
-                    avatar: None,
-                    workflow_repository: None,
-                    workflow_repository_id: None,
-                },
-                content: Content {
-                    markdown: "legacy root".into(),
-                    ..Default::default()
-                },
-                origin: Some(origin),
-                no_sync: false,
-            },
-        )
-        .await?;
-    let thread = store
-        .find_slack_root(BOARD, &connector, &legacy_thread, None)
-        .await?
-        .unwrap()
-        .0;
+    import_legacy_root(&store, &connector, &legacy_thread).await?;
+    let thread = root_id(&connector, &legacy_thread)?;
     let ingress = start_ingress(store.clone(), connector.clone()).await?;
 
     publish(
@@ -753,37 +758,8 @@ async fn executor_applies_a_reply_to_a_legacy_root() -> anyhow::Result<()> {
     create_stream(&js).await?;
     let store = crate::Store::open(js.clone()).await?;
     let (_manager, connector) = fixture(&store).await?;
-    let channel: ChannelPath = "support/slack".parse().unwrap();
     let legacy_thread = format!("{KEY}:{CHANNEL}:{ROOT_TS}");
-    store
-        .import_slack_root(
-            BOARD,
-            &connector,
-            SlackRootImport {
-                channel: &channel,
-                key: KEY,
-                id: "legacy-root",
-                external_thread: &legacy_thread,
-                actor_profile: &format!("{KEY}:user:U0123"),
-                display: ActorProfile {
-                    name: "U0123".into(),
-                    avatar: None,
-                    workflow_repository: None,
-                    workflow_repository_id: None,
-                },
-                content: Content {
-                    markdown: "legacy root".into(),
-                    ..Default::default()
-                },
-                origin: Some(SlackImportOrigin {
-                    channel: format!("{KEY}:{CHANNEL}"),
-                    thread: legacy_thread.clone(),
-                    message: ROOT_TS.into(),
-                }),
-                no_sync: false,
-            },
-        )
-        .await?;
+    import_legacy_root(&store, &connector, &legacy_thread).await?;
     let delivery = delivery("message", include_bytes!("fixtures/message_reply.json"));
     let translated = SlackTranslator::new(config()).translate(&delivery).await?;
     let command = translated.into_iter().next().unwrap().command;
