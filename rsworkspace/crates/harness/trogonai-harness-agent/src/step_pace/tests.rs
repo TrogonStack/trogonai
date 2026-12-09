@@ -22,8 +22,8 @@ fn a_turn_is_told_its_limit_at_the_start_and_halfway_and_reminded_in_the_last_qu
 
     let told: Vec<usize> = (0..8).filter(|step| notes[*step].is_some()).collect();
     assert_eq!(told, vec![0, 4, 6, 7]);
-    assert!(notes[0].as_deref().is_some_and(|note| note.contains("8 steps more")));
-    assert!(notes[4].as_deref().is_some_and(|note| note.contains("4 steps more")));
+    assert!(notes[0].as_deref().is_some_and(|note| note.contains("8 steps left,")));
+    assert!(notes[4].as_deref().is_some_and(|note| note.contains("4 steps left,")));
     assert!(
         notes[6]
             .as_deref()
@@ -62,5 +62,5 @@ fn a_resumed_turn_is_told_where_it_stands() {
     let note = budget.step_guidance(&mut told, 6);
 
     assert_eq!(told, Some(RunPhase::Halfway));
-    assert!(note.is_some_and(|note| note.contains("4 steps more")));
+    assert!(note.is_some_and(|note| note.contains("4 steps left,")));
 }

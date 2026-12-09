@@ -39,7 +39,7 @@ impl StepBudget {
                 )
             } else {
                 format!(
-                    "This turn may take {working} more, counting this one; a step is one reply from you with its tool calls. It stops at the limit wherever the work stands, so pace the work to be finished and checked by then."
+                    "This turn has {working} left, counting this one; a step is one reply from you with its tool calls. It stops at the limit wherever the work stands, so pace the work to be finished and checked by then."
                 )
             }),
             (RunPhase::WindingDown, entered) => {
