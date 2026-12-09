@@ -253,12 +253,18 @@ fn is_globally_routable_ipv6(ip: Ipv6Addr) -> bool {
 /// HTTP, loopback or an IP literal. Every name is resolved through
 /// `dns_resolver`; with `enforce` on, non-global addresses are refused.
 ///
-/// With `enforce` on, proxies from the environment (`HTTPS_PROXY` and the
-/// like) are ignored too: a proxy resolves the issuer name itself, so the
-/// fetch would reach a non-global address without passing the guard.
+/// With `enforce` on, every proxy is dropped, including the ones `base` picks
+/// up from the environment (`HTTPS_PROXY` and the like): a proxy resolves the
+/// issuer name itself, so the fetch would reach a non-global address without
+/// passing the guard.
 #[allow(clippy::expect_used)]
-fn build_client(timeout: RequestTimeout, dns_resolver: Arc<dyn Resolve>, enforce: bool) -> reqwest::Client {
-    let builder = reqwest::Client::builder();
+fn build_client(
+    base: reqwest::ClientBuilder,
+    timeout: RequestTimeout,
+    dns_resolver: Arc<dyn Resolve>,
+    enforce: bool,
+) -> reqwest::Client {
+    let builder = base;
     let builder = if enforce { builder.no_proxy() } else { builder };
     builder
         .timeout(timeout.get())
@@ -340,7 +346,7 @@ impl HttpJwksResolver {
         dns_resolver: Arc<dyn Resolve>,
         enforce: bool,
     ) -> Self {
-        let client = build_client(timeout, Arc::clone(&dns_resolver), enforce);
+        let client = build_client(reqwest::Client::builder(), timeout, Arc::clone(&dns_resolver), enforce);
         Self {
             client,
             dwk_order,
@@ -399,7 +405,12 @@ impl HttpJwksResolver {
                 .map(|i| i.into().trim_end_matches('/').to_owned())
                 .collect(),
         );
-        self.client = build_client(self.timeout, Arc::clone(&self.dns_resolver), false);
+        self.client = build_client(
+            reqwest::Client::builder(),
+            self.timeout,
+            Arc::clone(&self.dns_resolver),
+            false,
+        );
         self
     }
 }
