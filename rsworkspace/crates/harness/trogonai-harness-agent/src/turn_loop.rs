@@ -440,10 +440,10 @@ pub enum SilentStepEnding {
 impl SilentStepEnding {
     /// What this step does, given how far its answer got.
     ///
-    /// Asking for an account, or for a silent last word again, spends that ask, so a turn asks
-    /// each at most once.
-    /// A last word is asked again only when `can_continue`: with no step left, the
-    /// ask would end the turn on the step limit instead of the last word's own fallback.
+    /// A turn asks for an account, or for a silent last word again, at most once each, and only
+    /// when `can_continue`: with no step left, a last word's ask would end the turn on the step
+    /// limit instead of its own fallback, and an account's ask would fail a turn that otherwise
+    /// completes.
     pub fn of(
         silent: &mut SilentAsks,
         said: &str,
@@ -462,7 +462,7 @@ impl SilentStepEnding {
                 Self::LastWordFellThrough(last_word)
             };
         }
-        if silent.asks_for_a_summary(disposition == Disposition::Completed, spoke, ran_tools) {
+        if can_continue && silent.asks_for_a_summary(disposition == Disposition::Completed, spoke, ran_tools) {
             return Self::AsksForAnAccount;
         }
         Self::Settles

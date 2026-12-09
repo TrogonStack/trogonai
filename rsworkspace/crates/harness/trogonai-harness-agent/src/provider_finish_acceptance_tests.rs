@@ -982,3 +982,16 @@ fn an_empty_answer_after_a_narrated_tool_step_is_asked_what_it_did() {
 
     assert_asked_what_it_did(&rig, &provider);
 }
+
+#[test]
+fn an_empty_answer_on_the_last_step_completes_without_asking_what_it_did() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps.limit = trogonai_harness_config::MaxAgentSteps::from_count(2);
+    let provider = Finishing::with(vec![provider_step("p-1"), vec![finished(None, FinishReason::Stop)]]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 2, "no step is left to ask in");
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
