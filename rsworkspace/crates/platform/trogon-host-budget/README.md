@@ -105,6 +105,11 @@ A request must fit the declared budget and the free memory the OS reports, less
 keeps its claim. On Linux the queues also hold while PSI memory `some avg10` exceeds
 `--max-memory-pressure` (10%). An idle host always admits the head of each queue.
 
+Lanes queue CPU independently, but memory is shared in arrival order: once a lane's
+head has its CPU and waits only on memory, later requests in any lane that declare
+memory wait behind it, so a stream of small leases cannot keep a big build waiting
+forever. Requests that declare no memory still start.
+
 Work keys are unique across queued and running leases; a duplicate exits 75.
 
 ## Process ownership

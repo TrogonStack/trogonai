@@ -134,6 +134,26 @@ fn small_work_starts_beside_big_builds_holding_every_slot() {
 }
 
 #[test]
+fn a_big_build_waiting_on_memory_is_not_passed_by_small_work() {
+    let mut l = Ledger::new(vec![lane("big=slots:16,min-cpu=4"), lane("small=pool:4")], 4000, 0).unwrap();
+    assert!(admit(&mut l, req(2, 1000), ANY));
+    assert!(admit(&mut l, req(2, 1000), ANY));
+    assert!(!admit(&mut l, req(8, 3000), ANY), "2000 MB is in use");
+    assert!(
+        admit(&mut l, req(2, 0), ANY),
+        "work that declares no memory still starts"
+    );
+    assert!(
+        !admit(&mut l, req(2, 1000), ANY),
+        "small work took the memory the big build waits for"
+    );
+    l.release(1);
+    assert_eq!(l.pump(ANY), vec![3], "the big build goes first");
+    l.release(2);
+    assert_eq!(l.pump(ANY), vec![5]);
+}
+
+#[test]
 fn a_lane_cap_holds_its_own_work_and_nobody_else() {
     let lanes = vec![lane("big=slots:32,min-cpu=4,max=2"), lane("small=pool:4")];
     let mut l = Ledger::new(lanes, 100_000, 0).unwrap();
