@@ -1267,6 +1267,9 @@ pub enum PreviewValidationError {
     /// A row whose line numbers or role disagree with the change it describes.
     #[error("a row's line numbers do not describe the change it belongs to")]
     InvalidLineNumbers,
+    /// A path or row that still holds bytes a terminal would act on.
+    #[error("a preview path or row is not escaped for the terminal")]
+    NotTerminalSafe,
 }
 
 /// A path, and where its last component begins.
@@ -1284,8 +1287,12 @@ impl<T: AsRef<str>> PreviewPath<T> {
         if text.len() > MAX_ENCODED_PATH_BYTES {
             return Err(PreviewValidationError::PathTooLong);
         }
-        if text.is_empty() || basename_start >= text.len() {
+        if text.is_empty() || basename_start >= text.len() || !text.is_char_boundary(basename_start) {
             return Err(PreviewValidationError::InvalidPathMetadata);
+        }
+        // A preview is printed as it stands, including one read back from disk.
+        if !crate::terminal::is_terminal_safe(text.as_bytes()) {
+            return Err(PreviewValidationError::NotTerminalSafe);
         }
         Ok(Self {
             path,
@@ -1353,6 +1360,9 @@ impl<T: AsRef<str>> FileChangePreview<T> {
         for line in &lines {
             if line.text().len() > MAX_ENCODED_LINE_BYTES {
                 return Err(PreviewValidationError::LineTooLong);
+            }
+            if !crate::terminal::is_terminal_safe(line.text().as_bytes()) {
+                return Err(PreviewValidationError::NotTerminalSafe);
             }
             encoded_bytes = encoded_bytes
                 .checked_add(line.text().len())
