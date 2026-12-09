@@ -12,6 +12,7 @@ use trogonai_harness_types::{
     WorkId,
 };
 
+use crate::context_history::{ContextHistoryError, prepare_compacted_history, raw_history_turn_count};
 use crate::durable::{DurableBytes, validate_model};
 use crate::layout::WorkspaceRoot;
 use crate::stored_session::SessionFormatError;
@@ -353,6 +354,39 @@ impl DurableHistory {
         }
         self.context_start = start;
         true
+    }
+
+    /// Folds the model's view into `summary`: records the turn still being
+    /// answered, if any, then the summary and the turns `cut` keeps, and starts
+    /// the model's view at the summary. Every earlier turn stays on record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContextHistoryError::InvalidContextHistoryStart`], changing
+    /// nothing, when `cut` names turns or steps the view does not have.
+    pub fn compact(
+        &mut self,
+        summary: trogonai_harness_types::history::CompactedSummaryHistoryTurn,
+        active_prefix: Option<trogonai_harness_types::history::AssistantHistoryTurn>,
+        cut: Option<trogonai_harness_types::history::ContextHistoryCut>,
+    ) -> Result<(), ContextHistoryError> {
+        let prefix = active_prefix.map(|prefix| HistoryTurn::Assistant(Box::new(prefix)));
+        let compacted = match cut {
+            Some(cut) => {
+                let mut view = self.context().to_vec();
+                view.extend(prefix.clone());
+                let raw = raw_history_turn_count(&view);
+                if cut.turns > raw || (cut.turns == raw && (cut.tool_steps != 0 || cut.steering != 0)) {
+                    return Err(ContextHistoryError::InvalidContextHistoryStart);
+                }
+                prepare_compacted_history(&view, summary, cut)?
+            }
+            None => vec![HistoryTurn::CompactedSummary(summary)],
+        };
+        self.turns.extend(prefix);
+        self.context_start = self.turns.len();
+        self.turns.extend(compacted);
+        Ok(())
     }
 
     /// Every turn, released from the history.
