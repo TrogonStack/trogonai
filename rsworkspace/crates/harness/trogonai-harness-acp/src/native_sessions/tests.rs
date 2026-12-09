@@ -1881,6 +1881,45 @@ fn a_session_whose_journal_cannot_open_is_not_started() {
 }
 
 #[test]
+fn a_journal_that_cannot_open_keeps_the_active_session_and_leaves_no_new_one() {
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone(), Some(home_over(empty_home_dir())));
+    // Each session gets an id of its own.
+    Rc::get_mut(&mut state.host)
+        .expect("a unique host for this test")
+        .entropy = fixture::distinct_entropy();
+    block_on(backend().new_session(&mut state, &request(1, "session/new", json!({})))).unwrap();
+    let kept = response_with_id(&sink, 1)["result"]["sessionId"]
+        .as_str()
+        .expect("a session id")
+        .to_owned();
+
+    let journaled = backend().with_journal(Arc::new(UnreachableJournals));
+    block_on(journaled.new_session(&mut state, &request(2, "session/new", json!({})))).unwrap();
+
+    assert_eq!(
+        response_with_id(&sink, 2)["error"]["message"],
+        "Failed to open the session journal"
+    );
+    assert_eq!(
+        state
+            .active_session
+            .as_ref()
+            .map(|active| active.session_id.as_str().to_owned()),
+        Some(kept.clone())
+    );
+    block_on(journaled.list_sessions(&mut state, &request(3, "session/list", json!({})))).unwrap();
+    let listed = response_with_id(&sink, 3)["result"]["sessions"].clone();
+    let ids: Vec<_> = listed
+        .as_array()
+        .expect("a session list")
+        .iter()
+        .map(|session| session["sessionId"].clone())
+        .collect();
+    assert_eq!(ids, vec![json!(kept)]);
+}
+
+#[test]
 fn a_session_without_a_configured_journal_keeps_none() {
     let mut state = initialized_state(Collected::default(), Some(home_over(empty_home_dir())));
 
