@@ -36,8 +36,9 @@ pub enum StreamFailureKind {
 /// - `rate_limit_exceeded`, `rate_limited`, `rate_limit_error` →
 ///   [`StreamFailureKind::RateLimited`]
 /// - `server_error` → [`StreamFailureKind::ServerError`]
-/// - `capacity_exceeded`, `model_backend_error`, `overloaded`,
-///   `overloaded_error`, `service_unavailable` →
+/// - `upstream_error` → [`StreamFailureKind::BadGateway`]
+/// - `capacity_exceeded`, `model_backend_error`, `model_backend_unavailable`,
+///   `overloaded`, `overloaded_error`, `service_unavailable` →
 ///   [`StreamFailureKind::Unavailable`]
 ///
 /// `None` means the code is not one of these. Callers treat it as a problem with
@@ -47,9 +48,13 @@ pub(crate) fn named_failure_kind(code: &str) -> Option<StreamFailureKind> {
     match code {
         "rate_limit_exceeded" | "rate_limited" | "rate_limit_error" => Some(StreamFailureKind::RateLimited),
         "server_error" => Some(StreamFailureKind::ServerError),
-        "capacity_exceeded" | "model_backend_error" | "overloaded" | "overloaded_error" | "service_unavailable" => {
-            Some(StreamFailureKind::Unavailable)
-        }
+        "upstream_error" => Some(StreamFailureKind::BadGateway),
+        "capacity_exceeded"
+        | "model_backend_error"
+        | "model_backend_unavailable"
+        | "overloaded"
+        | "overloaded_error"
+        | "service_unavailable" => Some(StreamFailureKind::Unavailable),
         _ => None,
     }
 }

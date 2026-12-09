@@ -339,10 +339,18 @@ fn an_error_chunk_with_a_server_status_is_retryable_upstream_trouble() {
 }
 
 #[test]
+fn an_error_chunk_naming_an_upstream_error_is_a_retryable_bad_gateway() {
+    let (kind, _) =
+        in_stream_failure(r#"{"error":{"code":"upstream_error","message":"The model is temporarily unavailable."}}"#);
+    assert_eq!(kind, StreamFailureKind::BadGateway);
+}
+
+#[test]
 fn an_error_chunk_naming_a_busy_provider_is_retryable_unavailability() {
     for code in [
         "capacity_exceeded",
         "model_backend_error",
+        "model_backend_unavailable",
         "overloaded",
         "overloaded_error",
         "service_unavailable",
