@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use async_nats::HeaderMap;
-use async_nats::header::{HeaderValue, NATS_MESSAGE_ID};
+use async_nats::header::{HeaderValue, NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID};
 use async_nats::jetstream::stream::{RawMessageErrorKind, Stream};
 use async_nats::jetstream::{self};
 use buffa::Message;
@@ -10,61 +10,13 @@ use trogon_nats::jetstream::{PublishOutcome, publish_event};
 use trogonai_proto::connections::audit::v1alpha1::{ConnectionAuditFact, connection_audit_fact};
 
 use crate::key::{AuditAuthorization, AuditFactKey, AuditFactKeyError};
+use crate::reader::ConnectionAuditReader;
+use crate::receipt::AuditAck;
 use crate::stream::{ConnectionAuditStreamError, open_connection_audit_stream};
 
 mod constants;
 
 pub use constants::DEFAULT_AUDIT_ACK_TIMEOUT;
-
-/// The durable acknowledgement of one stored audit fact.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AuditAck {
-    event_id: String,
-    stream: String,
-    sequence: u64,
-    duplicate: bool,
-    key: AuditFactKey,
-}
-
-impl AuditAck {
-    /// Rebuilds an acknowledgement from a durable stream position. Readers
-    /// use this after independently verifying the stored fact.
-    pub const fn from_parts(
-        event_id: String,
-        stream: String,
-        sequence: u64,
-        duplicate: bool,
-        key: AuditFactKey,
-    ) -> Self {
-        Self {
-            event_id,
-            stream,
-            sequence,
-            duplicate,
-            key,
-        }
-    }
-
-    pub fn event_id(&self) -> &str {
-        &self.event_id
-    }
-
-    pub fn stream(&self) -> &str {
-        &self.stream
-    }
-
-    pub const fn sequence(&self) -> u64 {
-        self.sequence
-    }
-
-    pub const fn duplicate(&self) -> bool {
-        self.duplicate
-    }
-
-    pub const fn key(&self) -> &AuditFactKey {
-        &self.key
-    }
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuditWriteError {
@@ -119,6 +71,10 @@ impl ConnectionAuditWriter {
         &self.stream_name
     }
 
+    pub fn reader(&self) -> ConnectionAuditReader {
+        ConnectionAuditReader::new(self.stream.clone())
+    }
+
     /// Appends an accepted fact and returns only after JetStream acknowledges
     /// it. A timeout is reconciled by reading the exact subject back; an
     /// unconfirmed write never becomes an acknowledgement.
@@ -131,7 +87,7 @@ impl ConnectionAuditWriter {
         if !matches!(fact.fact.as_ref(), Some(connection_audit_fact::Fact::Accepted(_))) {
             return Err(AuditWriteError::Key(AuditFactKeyError::FactAuthorizationMismatch));
         }
-        self.append(key, event_id, fact).await
+        self.append(key, event_id, fact, None).await
     }
 
     /// Appends a terminal fact. The reader enforces that it follows the
@@ -145,7 +101,24 @@ impl ConnectionAuditWriter {
         if matches!(fact.fact.as_ref(), Some(connection_audit_fact::Fact::Accepted(_))) {
             return Err(AuditWriteError::Key(AuditFactKeyError::FactAuthorizationMismatch));
         }
-        self.append(key, event_id, fact).await
+        self.append(key, event_id, fact, None).await
+    }
+
+    /// Completes an acknowledged acceptance once, even after the duplicate window expires.
+    pub async fn append_completion_after(
+        &self,
+        acceptance: &AuditAck,
+        event_id: &str,
+        fact: &ConnectionAuditFact,
+    ) -> Result<AuditAck, AuditWriteError> {
+        if !matches!(fact.fact.as_ref(), Some(connection_audit_fact::Fact::Completed(_))) {
+            return Err(AuditWriteError::Key(AuditFactKeyError::FactAuthorizationMismatch));
+        }
+        if acceptance.stream() != self.stream_name || acceptance.sequence() == 0 {
+            return Err(AuditWriteError::Unacknowledged);
+        }
+        self.append(acceptance.key(), event_id, fact, Some(acceptance.sequence()))
+            .await
     }
 
     async fn append(
@@ -153,6 +126,7 @@ impl ConnectionAuditWriter {
         key: &AuditFactKey,
         event_id: &str,
         fact: &ConnectionAuditFact,
+        expected_sequence: Option<u64>,
     ) -> Result<AuditAck, AuditWriteError> {
         key.validate_fact(fact)?;
         validate_common_fact(fact)?;
@@ -166,6 +140,9 @@ impl ConnectionAuditWriter {
         let payload = fact.encode_to_vec();
         let mut headers = HeaderMap::new();
         headers.insert(NATS_MESSAGE_ID, event_id_header);
+        if let Some(sequence) = expected_sequence {
+            headers.insert(NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, HeaderValue::from(sequence));
+        }
         let outcome = publish_event(
             &self.js,
             subject.clone(),
@@ -185,14 +162,15 @@ impl ConnectionAuditWriter {
                 if ack.duplicate {
                     return self.reconcile(key, event_id, fact).await;
                 }
-                Ok(AuditAck {
-                    event_id: event_id.to_owned(),
-                    stream: ack.stream,
-                    sequence: ack.sequence,
-                    duplicate: ack.duplicate,
-                    key: key.clone(),
-                })
+                Ok(AuditAck::from_parts(
+                    event_id.to_owned(),
+                    ack.stream,
+                    ack.sequence,
+                    ack.duplicate,
+                    key.clone(),
+                ))
             }
+            PublishOutcome::StoreFailed(_) if expected_sequence.is_some() => self.reconcile(key, event_id, fact).await,
             PublishOutcome::PublishFailed(_) | PublishOutcome::StoreFailed(_) => Err(AuditWriteError::Unavailable),
             PublishOutcome::AckFailed(_) | PublishOutcome::AckTimedOut(_) => self.reconcile(key, event_id, fact).await,
         }
@@ -234,13 +212,13 @@ impl ConnectionAuditWriter {
                     let stored_fact = ConnectionAuditFact::decode_from_slice(&message.payload)
                         .map_err(|_| AuditWriteError::Decode)?;
                     key.validate_fact(&stored_fact)?;
-                    return Ok(AuditAck {
-                        event_id: event_id.to_owned(),
-                        stream: self.stream_name.clone(),
-                        sequence: message.sequence,
-                        duplicate: true,
-                        key: key.clone(),
-                    });
+                    return Ok(AuditAck::from_parts(
+                        event_id.to_owned(),
+                        self.stream_name.clone(),
+                        message.sequence,
+                        true,
+                        key.clone(),
+                    ));
                 }
                 Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => {
                     return Err(AuditWriteError::Unacknowledged);

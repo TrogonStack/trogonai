@@ -24,12 +24,28 @@ impl XkeySealer {
     pub fn public_key(&self) -> String {
         self.service.public_key()
     }
+
+    fn seal_bytes(&self, bytes: &[u8], recipient: &RequesterXkey) -> Result<SealedValue, SealError> {
+        Ok(SealedValue::new(self.service.seal(bytes, recipient.key())?)?)
+    }
 }
 
 impl Sealer for XkeySealer {
     fn seal(&self, value: &SecretString, recipient: &RequesterXkey) -> Result<SealedValue, SealError> {
-        let sealed = self.service.seal(value.as_str().as_bytes(), recipient.key())?;
-        Ok(SealedValue::new(sealed)?)
+        self.seal_bytes(value.as_str().as_bytes(), recipient)
+    }
+}
+
+#[cfg(feature = "connector-authority")]
+impl super::broker_material::ReplySealer for XkeySealer {
+    fn seal_reply(
+        &self,
+        plaintext: &[u8],
+        recipient: &RequesterXkey,
+    ) -> Result<trogonai_proto::secrets::broker::v1alpha1::SealedCredentialReply, SealError> {
+        Ok(trogonai_proto::secrets::broker::v1alpha1::SealedCredentialReply {
+            xkey_sealed_reply: self.seal_bytes(plaintext, recipient)?.into_bytes(),
+        })
     }
 }
 

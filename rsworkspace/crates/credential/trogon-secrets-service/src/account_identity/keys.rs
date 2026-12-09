@@ -60,6 +60,11 @@ impl AccountIdentityKey {
         Self(Arc::new(Zeroizing::new(bytes)))
     }
 
+    #[cfg(feature = "connector-authority")]
+    pub(crate) fn from_material(bytes: Zeroizing<[u8; 32]>) -> Self {
+        Self(Arc::new(bytes))
+    }
+
     pub(crate) fn hmac(&self, frame: &[u8]) -> [u8; 32] {
         let key = hmac::Key::new(hmac::HMAC_SHA256, &self.0[..]);
         let signature = hmac::sign(&key, frame);

@@ -4,7 +4,7 @@
 //!
 //! Drives the Broker over scoped NATS with real JetStream histories and a separate
 //! restore authority, OpenBao KV v2, OpenBao Transit, and a loopback OAuth server.
-//! The acceptance supplies fixture admission and credential bindings.
+//! Admission supplies fixture grant facts and reads the protected executor registration.
 
 use std::convert::Infallible;
 use std::num::NonZeroU32;
@@ -35,6 +35,12 @@ use trogon_secret_store::{
     OpenBaoSecretStore, OpenBaoTransport, SecretMaterial, SecretStoreCasError, SecretStoreTokenSetCompareAndSet,
     SecretStoreTokenSetGet, TokenSetId, TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
+use trogon_secrets_service::broker::admission::AdmissionError;
+use trogon_secrets_service::broker::custody_admission::ScopedCustodyCredentialHistory;
+use trogon_secrets_service::broker::executor_authority::{
+    AuthoritativeExecutorRegistration, ExecutorProjectScope, ExecutorRegistrationAuthority,
+    jetstream::{JetStreamExecutorRegistrationOwner, executor_registration_stream_config},
+};
 use trogon_secrets_service::broker::ports::{
     AdmissionContext, AdmissionLease, AdmittedAcquisition, BrokerAdmission, CustodyAdmission, CustodyAdmissionGrant,
     CustodyCallContext, CustodyMaterialRequest, KeyPolicy, KeyPolicyDecision, KeyPolicyRequest, TenantDirectory,
@@ -48,10 +54,11 @@ use trogon_secrets_service::broker_credential_history::{
     credential_history_stream_id,
 };
 use trogon_secrets_service::broker_material::{
-    AdmittedOAuthMaterial, BindingError, CredentialBindingSource, CustodyRefreshDispatch, NkeysReplySealer,
-    RecipientError, RecipientKeySource, RefreshProfile, RefreshProfileError, RefreshProfileSource,
-    RefreshTokenOmission, RegisteredRecipient, SelectedCredential, StoreTokenSetCandidate, StoredOAuthMaterial,
-    TokenSetPlaintext, TokenSetSealBinding, TokenSetSealer, ValidityPolicy,
+    AdmittedOAuthMaterial, BindingError, CredentialBindingSource, CustodyRefreshDispatch, KvLiveTokenSetOwnerStore,
+    LiveTokenSetOwnerRegistry, LiveTokenSetOwnerReservation, LiveTokenSetOwnerResolver, NkeysReplySealer,
+    RecipientKeySource, RefreshProfile, RefreshProfileError, RefreshProfileSource, RefreshTokenOmission,
+    SelectedCredential, StoreTokenSetCandidate, StoredOAuthMaterial, TenantBoundSecretVersion, TokenSetPlaintext,
+    TokenSetSealBinding, TokenSetSealer, ValidityPolicy,
 };
 use trogon_secrets_service::broker_token_envelope::{
     KsmTokenSetEnvelope, TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource,
@@ -167,12 +174,6 @@ fn acquire_request(invocation: &str) -> AcquireCredentialRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Projection {
-    version: u64,
-    bundle_generation: u64,
-}
-
 struct FixtureKeySeries(KeyRef);
 
 impl TokenSetKeySeriesSource for FixtureKeySeries {
@@ -214,7 +215,6 @@ impl KeyAdmissionView for FixtureKeyAdmission {
 #[derive(Clone)]
 struct VersionedTokenStore {
     inner: OpenBaoSecretStore,
-    projection: Arc<Mutex<Projection>>,
     history: History,
     secret_ref: SecretRef,
 }
@@ -264,30 +264,54 @@ impl SecretStoreTokenSetCompareAndSet for VersionedTokenStore {
             credential.unsettled_refresh.as_option().is_some(),
             "the write-ahead refresh dispatch must be durable before rotation"
         );
-        let successor = self
-            .inner
+        self.inner
             .compare_and_set_token_set(expected, value, correlation_id)
-            .await?;
-        let mut projection = self.projection.lock().unwrap();
-        projection.version = successor.version().get();
-        projection.bundle_generation = projection.bundle_generation.checked_add(1).unwrap();
-        Ok(successor)
+            .await
     }
 }
+
+type OwnerResolver = LiveTokenSetOwnerResolver<
+    KvLiveTokenSetOwnerStore,
+    ScopedCustodyCredentialHistory<JetStreamStore<CredentialHistorySubjects>>,
+>;
 
 #[derive(Clone)]
 struct FixtureBindings {
     secret_ref: SecretRef,
     tenant: NodeId,
-    projection: Arc<Mutex<Projection>>,
+    history: History,
+    owner_resolver: OwnerResolver,
 }
 
 impl CredentialBindingSource for FixtureBindings {
     async fn select(&self, _request: &CustodyMaterialRequest) -> Result<SelectedCredential, BindingError> {
-        let projection = *self.projection.lock().unwrap();
+        let snapshot = self
+            .history
+            .load(&self.secret_ref)
+            .await
+            .map_err(|_| BindingError::Unavailable)?;
+        let credential = snapshot.present().ok_or(BindingError::Denied)?;
+        let bundle_generation = credential.bundle_generation.ok_or(BindingError::Denied)?;
+        let store_ref = self
+            .owner_resolver
+            .resolve(&TenantBoundSecretVersion {
+                tenant_id: self.tenant.clone(),
+                resource_parent: credential
+                    .resource_parent
+                    .as_option()
+                    .cloned()
+                    .ok_or(BindingError::Denied)?,
+                secret_version: credential
+                    .current_version
+                    .as_option()
+                    .cloned()
+                    .ok_or(BindingError::Denied)?,
+            })
+            .await
+            .map_err(|_| BindingError::Unavailable)?;
         Ok(SelectedCredential {
             secret_ref: self.secret_ref.clone(),
-            store_ref: token_set_ref(projection.version),
+            store_ref,
             binding: CredentialBinding {
                 role: MessageField::some(CredentialRoleName {
                     value: "oauth".to_owned(),
@@ -296,15 +320,15 @@ impl CredentialBindingSource for FixtureBindings {
                 binding_generation: 1,
                 borrowed: false,
             },
-            lifecycle: trogonai_proto::secrets::credentials::v1alpha1::CredentialLifecycle::Active,
-            bundle_generation: projection.bundle_generation,
-            last_fence: 0,
-            unsettled_refresh: false,
+            lifecycle: credential.lifecycle.as_known().ok_or(BindingError::Denied)?,
+            bundle_generation,
+            last_fence: credential.last_fence.ok_or(BindingError::Denied)?,
+            unsettled_refresh: credential.unsettled_refresh.is_set(),
             seal_binding: TokenSetSealBinding {
                 tenant_id: self.tenant.clone(),
                 secret_ref: self.secret_ref.clone(),
                 purpose: CredentialPurpose::Live,
-                bundle_generation: projection.bundle_generation,
+                bundle_generation,
             },
         })
     }
@@ -428,22 +452,6 @@ async fn provider_refresh(
 }
 
 #[derive(Clone)]
-struct FixtureRecipients {
-    executor_public: String,
-}
-
-impl RecipientKeySource for FixtureRecipients {
-    async fn resolve(&self, recipient: &AcquisitionRecipient) -> Result<RegisteredRecipient, RecipientError> {
-        Ok(RegisteredRecipient {
-            principal_id: recipient.principal_id.as_option().cloned().unwrap_or_default(),
-            registration_revision: recipient.registration_revision,
-            recovery_fence: recipient.recovery_fence,
-            xkey: RequesterXkey::parse(&self.executor_public).unwrap(),
-        })
-    }
-}
-
-#[derive(Clone)]
 struct FixtureKeyPolicy;
 
 impl KeyPolicy for FixtureKeyPolicy {
@@ -456,13 +464,17 @@ impl KeyPolicy for FixtureKeyPolicy {
 
 #[derive(Clone)]
 struct FixtureTenants {
+    account: TenantAccount,
     tenant: NodeId,
 }
 
 impl TenantDirectory for FixtureTenants {
-    type Error = Infallible;
+    type Error = AdmissionError;
 
-    async fn tenant_node(&self, _tenant: &TenantAccount) -> Result<NodeId, Self::Error> {
+    async fn tenant_node(&self, tenant: &TenantAccount) -> Result<NodeId, Self::Error> {
+        if tenant != &self.account {
+            return Err(AdmissionError::Unavailable);
+        }
         Ok(self.tenant.clone())
     }
 }
@@ -483,7 +495,7 @@ impl AdmissionLease for FixtureLease {
 
 #[derive(Clone)]
 struct FixtureAdmission {
-    executor_public: String,
+    recipient: AcquisitionRecipient,
     accepted: Arc<Mutex<Option<AcquisitionAcceptance>>>,
 }
 
@@ -503,7 +515,10 @@ impl BrokerAdmission for FixtureAdmission {
                 ..Default::default()
             }),
             delegated_use: Default::default(),
-            connection_ref: MessageField::some(ConnectionRef::default()),
+            connection_ref: MessageField::some(ConnectionRef {
+                resource_parent: MessageField::some(project()),
+                ..Default::default()
+            }),
             authorization_generation: 1,
             credential_role: MessageField::some(CredentialRoleName {
                 value: "oauth".to_owned(),
@@ -517,14 +532,7 @@ impl BrokerAdmission for FixtureAdmission {
                     provider_app_ref: MessageField::some(Default::default()),
                 }))),
             }),
-            recipient: MessageField::some(AcquisitionRecipient {
-                principal_id: MessageField::some(PrincipalId {
-                    value: SERVICE.to_owned(),
-                }),
-                registration_revision: 1,
-                recovery_fence: 1,
-                reply_key_sha256: Sha256::digest(self.executor_public.as_bytes()).to_vec(),
-            }),
+            recipient: MessageField::some(self.recipient.clone()),
             correlation_id: request.correlation_id.clone(),
             invocation_id: request.invocation_id.clone(),
             request_digest: MessageField::some(context.request_digest().cloned().expect("request digest")),
@@ -559,20 +567,32 @@ impl BrokerAdmission for FixtureAdmission {
 }
 
 #[derive(Clone)]
-struct FixtureCustodyAdmission {
+struct FixtureCustodyAdmission<R> {
     history: History,
     secret_ref: SecretRef,
     accepted: Arc<Mutex<Option<AcquisitionAcceptance>>>,
+    recipients: R,
 }
 
-impl CustodyAdmission for FixtureCustodyAdmission {
-    type Error = Infallible;
+impl<R: RecipientKeySource> CustodyAdmission for FixtureCustodyAdmission<R> {
+    type Error = AdmissionError;
 
-    async fn authorize(&self, _context: &CustodyCallContext) -> Result<CustodyAdmissionGrant, Self::Error> {
+    async fn authorize(&self, context: &CustodyCallContext) -> Result<CustodyAdmissionGrant, Self::Error> {
+        let acceptance = self.accepted.lock().unwrap().clone().expect("admission");
+        let acquisition = context
+            .operation
+            .acquisition_ref
+            .as_option()
+            .expect("committed acquisition");
+        let recipient = acceptance.recipient.as_option().expect("accepted recipient");
+        self.recipients
+            .resolve_recipient(acquisition, recipient)
+            .await
+            .map_err(|_| Self::Error::Denied("executor registration"))?;
         let snapshot = self.history.load(&self.secret_ref).await.unwrap();
         let credential = snapshot.present().expect("credential history");
         Ok(CustodyAdmissionGrant {
-            acceptance: self.accepted.lock().unwrap().clone().expect("admission"),
+            acceptance,
             credential_generation: credential.bundle_generation.expect("bundle generation"),
         })
     }
@@ -772,7 +792,7 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
         })
         .await
         .expect("independent restore bucket");
-    RestoreFence::new(restore_bucket)
+    let restore_epoch = RestoreFence::new(restore_bucket)
         .advance()
         .await
         .expect("initialize restore fence");
@@ -782,16 +802,75 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     let stores = BrokerStores::open(jetstream.clone(), BrokerStoreConfig::default())
         .await
         .expect("broker stores");
+    let executor_history = "BROKER_TEST_EXECUTORS";
+    let executor_snapshots = "BROKER_TEST_EXECUTOR_SNAPSHOTS";
+    jetstream
+        .create_stream(executor_registration_stream_config(executor_history))
+        .await
+        .expect("provision executor history");
+    jetstream
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: executor_snapshots.to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("provision executor snapshots");
+    let executor_owner = JetStreamExecutorRegistrationOwner::open(
+        &jetstream,
+        executor_history,
+        executor_snapshots,
+        restore_fence.clone(),
+    )
+    .await
+    .expect("open protected executor owner");
+    let tenants = FixtureTenants {
+        account: TenantAccount::parse(&tenant_account).expect("tenant account"),
+        tenant: tenant_node(),
+    };
+    let issued_at = SystemTime::now();
+    let registration = AuthoritativeExecutorRegistration {
+        tenant_id: tenant_node(),
+        tenant_account: tenants.account.clone(),
+        principal_id: PrincipalId {
+            value: SERVICE.to_owned(),
+        },
+        registration_revision: 1,
+        recovery_fence: restore_epoch,
+        reply_xkey: RequesterXkey::parse(&executor_xkey.public_key()).expect("executor key"),
+        project_scope: ExecutorProjectScope::Only(vec![ProjectId {
+            value: PROJECT.to_owned(),
+        }]),
+        issued_at,
+        expires_at: issued_at + Duration::from_secs(300),
+    };
+    executor_owner
+        .issue(0, registration.clone())
+        .await
+        .expect("issue executor registration");
+    let recipients = ExecutorRegistrationAuthority::new(executor_owner.clone(), tenants.clone());
     let secret_ref = secret_ref();
-    let history = CredentialHistoryStore::open(jetstream, CredentialHistoryStoreConfig::new(parent()))
+    let history = CredentialHistoryStore::open(jetstream.clone(), CredentialHistoryStoreConfig::new(parent()))
         .await
         .expect("credential history");
-    promote(&history).await;
-
-    let projection = Arc::new(Mutex::new(Projection {
-        version: 1,
-        bundle_generation: 1,
-    }));
+    let owner_bucket = "BROKER_TEST_TOKEN_SET_OWNERS";
+    jetstream
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: owner_bucket.to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("provision owner bucket");
+    let owners = LiveTokenSetOwnerRegistry::open(&jetstream, owner_bucket)
+        .await
+        .expect("protected owner registry");
+    owners
+        .reserve(
+            LiveTokenSetOwnerReservation::new(tenant_node(), parent(), secret_ref.clone(), token_set_ref(1))
+                .expect("ownership assignment"),
+        )
+        .await
+        .expect("reserve token-set owner");
+    let owner_resolver = owners.resolver(&history);
     let openbao = OpenBaoFixture::start().await;
     let http = no_redirect_client().expect("OpenBao client");
     provision_transit(&http, &openbao.address).await;
@@ -866,6 +945,7 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
         .await
         .expect("seal initial grant with Transit");
     openbao.provision(&token_set_ref(1), &sealed).await;
+    promote(&history).await;
     let token_store = VersionedTokenStore {
         inner: OpenBaoSecretStore::new(
             &openbao.address,
@@ -873,7 +953,6 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
             OpenBaoTransport::PlaintextAllowed,
         )
         .expect("scoped OpenBao KV store"),
-        projection: projection.clone(),
         history: history.clone(),
         secret_ref: secret_ref.clone(),
     };
@@ -895,7 +974,8 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     let bindings = FixtureBindings {
         secret_ref: secret_ref.clone(),
         tenant: tenant_node(),
-        projection: Arc::clone(&projection),
+        history: history.clone(),
+        owner_resolver,
     };
     let refresh = CustodyRefreshDispatch::new(
         bindings.clone(),
@@ -917,9 +997,7 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
             token_store.clone(),
             FixtureKeyPolicy,
             envelope(),
-            FixtureRecipients {
-                executor_public: executor_xkey.public_key(),
-            },
+            recipients.clone(),
             reply_sealer,
             FixedEpochClock::from_secs(now),
             ValidityPolicy::new(Duration::from_secs(3600), Duration::from_secs(30)),
@@ -935,6 +1013,7 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
             history: history.clone(),
             secret_ref: secret_ref.clone(),
             accepted: Arc::clone(&accepted),
+            recipients,
         },
         material,
         FixtureKeyPolicy,
@@ -943,12 +1022,17 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     let runtime = BrokerRuntime::new(
         acquisition_store,
         FixtureAdmission {
-            executor_public: executor_xkey.public_key(),
+            recipient: AcquisitionRecipient {
+                principal_id: MessageField::some(registration.principal_id.clone()),
+                registration_revision: registration.registration_revision,
+                recovery_fence: registration.recovery_fence,
+                reply_key_sha256: Sha256::digest(registration.reply_xkey.as_str().as_bytes()).to_vec(),
+            },
             accepted: Arc::clone(&accepted),
         },
         custody,
         FixtureKeyPolicy,
-        FixtureTenants { tenant: tenant_node() },
+        tenants,
         restore_fence,
     );
     let shutdown = CancellationToken::new();
@@ -1042,6 +1126,27 @@ async fn refresh_required_oauth_acquisition_commits_one_successor_and_retry_does
     assert_eq!(
         failure.reason.as_known(),
         Some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason::KeyDenied)
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+
+    key_paused.store(false, Ordering::SeqCst);
+    let revision = registration.registration_revision;
+    executor_owner
+        .withdraw(revision, registration)
+        .await
+        .expect("withdraw executor");
+    let withdrawn = acquire_request("invocation-after-executor-withdrawal");
+    let acquire_credential_response::Result::Status(withdrawn) =
+        acquire_over_nats(&executor, &acquire_subject, &withdrawn).await
+    else {
+        panic!("a withdrawn executor must receive metadata only");
+    };
+    let Some(acquisition_status::Custody::Failed(failure)) = withdrawn.custody else {
+        panic!("a withdrawn executor must fail custody");
+    };
+    assert_eq!(
+        failure.reason.as_known(),
+        Some(trogonai_proto::secrets::broker::v1alpha1::AcquisitionFailureReason::Denied)
     );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
 

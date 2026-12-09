@@ -572,6 +572,32 @@ async fn the_attempt_source_is_scoped_and_can_require_the_exchange_stage() {
 }
 
 #[tokio::test]
+async fn public_exchange_profile_does_not_require_private_key_policy_context() {
+    let mut oauth = oauth();
+    oauth.client_authentication_methods = vec![ClientAuthenticationMethod::None.into()];
+    let (release, reference) = release_with(definition(oauth));
+    let authentication = FakeClientAuthentication::new(Err(RefreshProfileError::Unavailable));
+    let source = ConnectorCodeExchangeProfileSource::new(
+        tenant(),
+        parent(),
+        FakeHistory::new(release, app(ClientAuthenticationMethod::None)),
+        authentication.clone(),
+        FakeContexts {
+            result: Err(CodeExchangeAuthenticationContextError::Unavailable),
+        },
+        FakeCallbacks::ok(),
+    );
+    let profile = resolve(&source, &reference)
+        .await
+        .expect("reviewed public exchange profile");
+    assert!(matches!(
+        profile.client_authentication,
+        ClientAuthentication::None { client_id } if client_id.as_deref() == Some("client")
+    ));
+    assert_eq!(authentication.calls(), 0);
+}
+
+#[tokio::test]
 async fn the_profile_source_resolves_the_reviewed_declared_profile() {
     let (release, reference) = release_with(definition(oauth()));
     let source = profile_source(

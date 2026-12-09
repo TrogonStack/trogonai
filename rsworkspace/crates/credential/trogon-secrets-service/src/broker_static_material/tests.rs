@@ -260,7 +260,11 @@ impl FakeRecipients {
 }
 
 impl RecipientKeySource for FakeRecipients {
-    async fn resolve(&self, _recipient: &AcquisitionRecipient) -> Result<RegisteredRecipient, RecipientError> {
+    async fn resolve_recipient(
+        &self,
+        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        _recipient: &AcquisitionRecipient,
+    ) -> Result<RegisteredRecipient, RecipientError> {
         *self.calls.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         Ok(RegisteredRecipient {
             principal_id: PrincipalId {

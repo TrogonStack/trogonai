@@ -54,7 +54,7 @@ impl<S: SecretStoreTokenSetCompareAndSet> TokenSetRotationStore for SecretStoreT
     }
 }
 
-pub(super) fn decode_stored_token_set(stored: &SecretString) -> Result<Vec<u8>, BrokerMaterialError> {
+pub(crate) fn decode_stored_token_set(stored: &SecretString) -> Result<Vec<u8>, BrokerMaterialError> {
     let bytes = STANDARD
         .decode(stored.as_str())
         .map_err(|_| BrokerMaterialError::MalformedMaterial)?;

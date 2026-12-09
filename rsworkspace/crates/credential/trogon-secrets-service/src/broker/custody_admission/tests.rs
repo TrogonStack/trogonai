@@ -61,7 +61,11 @@ impl CustodyExecutorAuthority for FixtureExecutors {
 struct FixtureRecipient(RequesterXkey);
 
 impl RecipientKeySource for FixtureRecipient {
-    async fn resolve(&self, recipient: &AcquisitionRecipient) -> Result<RegisteredRecipient, RecipientError> {
+    async fn resolve_recipient(
+        &self,
+        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        recipient: &AcquisitionRecipient,
+    ) -> Result<RegisteredRecipient, RecipientError> {
         Ok(RegisteredRecipient {
             principal_id: recipient
                 .principal_id
@@ -105,7 +109,11 @@ impl TenantDirectory for FixtureTenants {
 struct NoRecipients;
 
 impl RecipientKeySource for NoRecipients {
-    async fn resolve(&self, _recipient: &AcquisitionRecipient) -> Result<RegisteredRecipient, RecipientError> {
+    async fn resolve_recipient(
+        &self,
+        _acquisition: &trogonai_proto::secrets::broker::v1alpha1::AcquisitionRef,
+        _recipient: &AcquisitionRecipient,
+    ) -> Result<RegisteredRecipient, RecipientError> {
         Err(RecipientError::Unavailable)
     }
 }

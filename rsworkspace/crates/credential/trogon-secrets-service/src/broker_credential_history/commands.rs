@@ -1,3 +1,4 @@
+use buffa::MessageField;
 use trogon_decider::{Decider, Decision, Events, WritePrecondition};
 use trogonai_proto::connections::types::v1alpha1::{
     CleanupObligationKind, ConnectionHealthReason, CredentialOperationId, CredentialResourceParent,
@@ -22,6 +23,13 @@ fn missing_field() -> CredentialHistoryCommandError {
 
 fn invalid(message: impl Into<String>) -> CredentialHistoryCommandError {
     CredentialHistoryCommandError::Invalid(message.into())
+}
+
+fn observed_at_or_after(
+    observed: &buffa_types::google::protobuf::Timestamp,
+    deadline: &buffa_types::google::protobuf::Timestamp,
+) -> bool {
+    (observed.seconds, observed.nanos) >= (deadline.seconds, deadline.nanos)
 }
 
 fn require_secret_ref(secret_ref: Option<&SecretRef>) -> Result<&SecretRef, CredentialHistoryCommandError> {
@@ -284,6 +292,10 @@ impl Decider for DispatchRefreshCommand {
         if (trigger == RefreshTrigger::Recovery) != redispatch.is_some() {
             return Err(invalid("redispatch is present exactly for a recovery trigger"));
         }
+        let sender_expires_at = command.sender_expires_at.as_option().ok_or_else(missing_field)?;
+        if sender_expires_at.seconds <= 0 || !(0..1_000_000_000).contains(&sender_expires_at.nanos) {
+            return Err(invalid("sender expiry is invalid"));
+        }
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
         require_scope(current, secret_ref, parent)?;
         require_active_live(current)?;
@@ -327,6 +339,7 @@ impl Decider for DispatchRefreshCommand {
             trigger: command.trigger,
             redispatch: command.redispatch.clone(),
             resource_parent: command.resource_parent.clone(),
+            sender_expires_at: MessageField::some(sender_expires_at.clone()),
         }))
     }
 }
@@ -369,6 +382,9 @@ impl Decider for CommitRefreshCommand {
                 {
                     return Err(CredentialHistoryCommandError::OperationMismatch);
                 }
+                if unsettled.outcome_unknown && !command.recovery_settlement {
+                    return Err(CredentialHistoryCommandError::RefreshPending);
+                }
                 let expected_version = current
                     .current_version
                     .as_option()
@@ -406,6 +422,7 @@ impl Decider for CommitRefreshCommand {
             bundle_generation: command.bundle_generation,
             bundle: command.bundle.clone(),
             resource_parent: command.resource_parent.clone(),
+            recovery_settlement: command.recovery_settlement,
         }))
     }
 }
@@ -527,12 +544,30 @@ impl Decider for RecordRefreshOutcomeUnknownCommand {
         if unsettled.operation_id.as_option() != Some(operation_id) {
             return Err(CredentialHistoryCommandError::OperationMismatch);
         }
+        if command.expected_bundle_generation == 0
+            || command.fence == 0
+            || command.expected_bundle_generation != unsettled.expected_bundle_generation
+            || command.fence != unsettled.fence
+        {
+            return Err(CredentialHistoryCommandError::OperationMismatch);
+        }
+        if let Some(observed_at) = command.sender_expiry_observed_at.as_option() {
+            let sender_expires_at = unsettled
+                .sender_expires_at
+                .as_option()
+                .ok_or(CredentialHistoryCommandError::OperationMismatch)?;
+            if !observed_at_or_after(observed_at, sender_expires_at) {
+                return Err(CredentialHistoryCommandError::SenderActive);
+            }
+        }
         if unsettled.outcome_unknown {
             return Err(CredentialHistoryCommandError::AlreadyApplied);
         }
         Ok(Decision::event(CredentialRefreshOutcomeUnknown {
             secret_ref: command.secret_ref.clone(),
             operation_id: command.operation_id.clone(),
+            expected_bundle_generation: command.expected_bundle_generation,
+            fence: command.fence,
             resource_parent: command.resource_parent.clone(),
         }))
     }

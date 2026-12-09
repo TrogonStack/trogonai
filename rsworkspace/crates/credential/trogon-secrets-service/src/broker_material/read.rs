@@ -189,7 +189,12 @@ where
         .recipient
         .as_option()
         .ok_or(BrokerMaterialError::RecipientMismatch)?;
-    let registered = recipients.resolve(recipient).await?;
+    let acquisition = request
+        .operation
+        .acquisition_ref
+        .as_option()
+        .ok_or(BrokerMaterialError::Denied)?;
+    let registered = recipients.resolve_recipient(acquisition, recipient).await?;
     let recipient = super::verify_recipient(recipient, registered)?;
     recheck(key_policy, key_request).await?;
 

@@ -10,6 +10,16 @@ use trogonai_proto::policy::subjects::v1alpha1::PolicyRuleKind;
 use super::facts::{AdmissionError, EgressObservation, EgressPolicyRecord, EgressScope};
 use super::ports::{EgressPolicyRecordSource, EgressPolicySource, EgressQuery};
 
+#[cfg(feature = "connector-authority")]
+mod protected;
+#[cfg(feature = "connector-authority")]
+mod ready_plan;
+
+#[cfg(feature = "connector-authority")]
+pub use protected::{ProtectedSessionEgress, SessionEgressContext, SessionEgressContextSource, SessionEgressQuery};
+#[cfg(feature = "connector-authority")]
+pub use ready_plan::ReadySessionEgressContext;
+
 /// Reads one effective egress evaluation through its owning projection.
 #[derive(Clone)]
 pub struct ScopedEgressPolicy<S> {

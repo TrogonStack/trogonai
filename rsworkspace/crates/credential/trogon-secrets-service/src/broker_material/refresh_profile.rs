@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 use trogon_std::NowV7;
@@ -90,6 +91,15 @@ pub trait ClientAuthenticationSource: Send + Sync {
         &self,
         request: &ClientAuthenticationRequest,
     ) -> impl Future<Output = Result<ClientAuthentication, RefreshProfileError>> + Send;
+}
+
+impl<A: ClientAuthenticationSource + ?Sized> ClientAuthenticationSource for Arc<A> {
+    async fn authenticate(
+        &self,
+        request: &ClientAuthenticationRequest,
+    ) -> Result<ClientAuthentication, RefreshProfileError> {
+        self.as_ref().authenticate(request).await
+    }
 }
 
 /// The token endpoint and issuer parsed from a pinned discovery document.

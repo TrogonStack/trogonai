@@ -1,15 +1,29 @@
 use super::OAuthExchangeStateBinder;
 use super::RegisteredExchangeCallers;
+#[cfg(feature = "connector-authority")]
+use super::startup::connector_native_code_exchange;
+#[cfg(feature = "connector-authority")]
+use crate::capsule::CapsuleCaller;
 use crate::capsule::{CapsuleServiceRegistration, StaticCapsuleRegistry, UnavailableCapsuleRegistry};
 use crate::oauth_state::{
     OAuthStateAudience, OAuthStateClaims, OAuthStateEnvironment, OAuthStateKeyEntry, OAuthStateKeyMaterial,
     OAuthStateKeyRing, OAuthStateKeyRingAdapter,
 };
+#[cfg(feature = "connector-authority")]
+use crate::stage_custody::{AuthorizationCodeStageDispatcher, StageCallerIdentity};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+#[cfg(feature = "connector-authority")]
+use trogon_connector_control::authorization_attempts::{
+    AttemptStore, AttemptTransition, AuthorizationAttemptState, BeginAuthorization,
+};
 use trogon_credential_domain::RuntimeServiceId;
+#[cfg(feature = "connector-authority")]
+use trogon_decider_runtime::CommandId;
 use trogon_key_management::TenantId;
+#[cfg(feature = "connector-authority")]
+use trogonai_proto::connections::authorization_attempts::state::v1alpha1::{State, state};
 use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
 use zeroize::Zeroizing;
 
@@ -332,6 +346,154 @@ async fn live_state_binder_requires_exact_tenant_and_committed_state_claims() {
     );
     ring.revoke(1).unwrap();
     assert_eq!(binder.bind(&current, &state).await, Err(StateBindError::Denied));
+}
+
+#[cfg(feature = "connector-authority")]
+#[tokio::test]
+async fn native_startup_bridge_composes_authoritative_attempt_and_state() {
+    #[derive(Clone, Debug, thiserror::Error)]
+    #[error("fake attempt store failure")]
+    struct FakeAttemptStoreError;
+
+    #[derive(Clone)]
+    struct FakeAttemptStore(AuthorizationAttempt);
+
+    impl AttemptStore for FakeAttemptStore {
+        type Error = FakeAttemptStoreError;
+
+        async fn load_attempt(
+            &self,
+            _parent: &ProjectResourceParent,
+            _attempt_id: &str,
+        ) -> Result<(AuthorizationAttemptState, Option<u64>), Self::Error> {
+            Ok((
+                AuthorizationAttemptState(State {
+                    state: Some(state::State::Present(Box::new(self.0.clone()))),
+                }),
+                Some(1),
+            ))
+        }
+
+        async fn begin_attempt(
+            &self,
+            _command_id: CommandId,
+            _command: BeginAuthorization,
+        ) -> Result<u64, Self::Error> {
+            Err(FakeAttemptStoreError)
+        }
+
+        async fn transition_attempt(
+            &self,
+            _command_id: CommandId,
+            _command: AttemptTransition,
+            _expected_revision: u64,
+        ) -> Result<u64, Self::Error> {
+            Err(FakeAttemptStoreError)
+        }
+
+        async fn recover_attempt_command(
+            &self,
+            _parent: &ProjectResourceParent,
+            _attempt_id: &str,
+            _command_id: CommandId,
+        ) -> Result<Option<u64>, Self::Error> {
+            Err(FakeAttemptStoreError)
+        }
+    }
+
+    let account = tenant();
+    let mut committed_attempt = attempt();
+    let nonce = StateNonceId {
+        value: "nonce-1".to_owned(),
+    };
+    committed_attempt.callback = CallbackBinding {
+        state_nonce_id: nonce.clone().into(),
+        state_signing_version: StateSigningKeyVersion { value: 1 }.into(),
+        ..Default::default()
+    }
+    .into();
+
+    let sender = RequesterXkey::parse(&XKey::new().public_key()).expect("sender xkey");
+    let registration = CapsuleServiceRegistration::new(
+        account.clone(),
+        RuntimeServiceId::new("connections").expect("connections service"),
+        RuntimeServiceId::new("broker").expect("broker service"),
+        RequesterXkey::parse(&XKey::new().public_key()).expect("broker recipient"),
+    );
+    let callers =
+        StaticCapsuleRegistry::new([registration.with_callback_sender_xkey(sender)]).expect("static caller registry");
+
+    let environment = OAuthStateEnvironment::new(
+        TenantId::new("tenant-node").expect("tenant node"),
+        "test",
+        "console.example.invalid",
+    )
+    .expect("state environment");
+    let key = OAuthStateKeyEntry::active(
+        1,
+        environment.tenant.clone(),
+        environment.purpose.clone(),
+        NOW as i64,
+        OAuthStateKeyMaterial::new(Zeroizing::new([7; 32])),
+    )
+    .expect("state key");
+    let ring = OAuthStateKeyRingAdapter::new(
+        OAuthStateKeyRing::new(environment, 1, vec![key], Arc::new(|| NOW as i64)).expect("state ring"),
+    );
+    let stage = AuthorizationCodeStageDispatcher::new(
+        (),
+        StageCallerIdentity {
+            tenant: account.clone(),
+            service: RuntimeServiceId::new("connections").expect("connections service"),
+        },
+        (),
+        (),
+        (),
+        (),
+        (),
+    );
+    let exchange = connector_native_code_exchange(
+        account.clone(),
+        parent(),
+        callers,
+        FakeAttemptStore(committed_attempt.clone()),
+        FakeProfileSource { profile: Ok(profile()) },
+        FixedEpochClock::from_secs(NOW),
+        (),
+        (),
+        ring.clone(),
+        (),
+        stage,
+        CapsuleCaller::from_registered_service(
+            account.clone(),
+            RuntimeServiceId::new("broker").expect("broker service"),
+        ),
+        RequesterXkey::parse(&XKey::new().public_key()).expect("reply key"),
+    );
+
+    let admitted = exchange
+        .admission
+        .admit(&caller(&account), &wire_request())
+        .await
+        .expect("authoritative attempt should admit");
+    assert_eq!(admitted.attempt(), &committed_attempt);
+
+    let claims = OAuthStateClaims {
+        attempt_id: committed_attempt.attempt_id.as_option().expect("attempt id").clone(),
+        nonce_id: nonce,
+        audience: OAuthStateAudience {
+            environment: "test".to_owned(),
+            callback_host: "console.example.invalid".to_owned(),
+        },
+        expires_at: committed_attempt
+            .expires_at
+            .as_option()
+            .expect("attempt expiry")
+            .clone(),
+        signing_key_version: StateSigningKeyVersion { value: 1 },
+    };
+    let state = SecretString::new(ring.sign(claims).expect("signed state")).expect("state");
+    assert_eq!(exchange.state_binder.bind(&admitted, &state).await, Ok(()));
 }
 
 fn wire_request() -> ExchangeAuthorizationCodeRequest {

@@ -103,7 +103,12 @@ impl Evolve<CustodyOperationEvent> for CustodyOperationState {
                             return Err(CustodyOperationEvolveError::InvalidTransition);
                         }
                         let refresh = (**refresh).clone();
-                        if current.linked_refreshes.contains(&refresh) {
+                        if !valid_recovery_inputs(&refresh)
+                            || current
+                                .linked_refreshes
+                                .iter()
+                                .any(|previous| same_refresh(previous, &refresh))
+                        {
                             return Err(CustodyOperationEvolveError::InvalidTransition);
                         }
                         current.linked_refreshes.push(refresh);
@@ -295,7 +300,14 @@ impl Decider for LinkCustodyRefresh {
         let current = present(state)?;
         require_ref(state, &command.operation)?;
         pending(current)?;
-        if current.linked_refreshes.contains(&command.refresh) {
+        if !valid_recovery_inputs(&command.refresh) {
+            return Err(CustodyOperationCommandError::MissingField);
+        }
+        if current
+            .linked_refreshes
+            .iter()
+            .any(|previous| same_refresh(previous, &command.refresh))
+        {
             return Err(CustodyOperationCommandError::WrongState);
         }
         Ok(Decision::event(CustodyOperationEvent::from_parts(
@@ -303,6 +315,21 @@ impl Decider for LinkCustodyRefresh {
             custody_operation_event::Event::RefreshLinked(Box::new(command.refresh.clone())),
         )))
     }
+}
+
+fn same_refresh(left: &CredentialRefreshRef, right: &CredentialRefreshRef) -> bool {
+    left.resource_parent == right.resource_parent
+        && left.secret_ref == right.secret_ref
+        && left.refresh_operation_id == right.refresh_operation_id
+}
+
+fn valid_recovery_inputs(refresh: &CredentialRefreshRef) -> bool {
+    refresh.recovery_inputs.as_option().is_none_or(|inputs| {
+        inputs.original_store_version > 0
+            && inputs.expected_bundle_generation > 0
+            && inputs.fence > 0
+            && inputs.granted_authority.is_set()
+    })
 }
 
 /// Reserves a provider exchange that can spend an assertion or rotate authority.

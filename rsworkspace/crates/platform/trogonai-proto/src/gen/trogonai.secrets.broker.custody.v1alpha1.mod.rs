@@ -46,6 +46,8 @@ pub mod __buffa {
         reg.register_json_any(super::__CUSTODY_OPERATION_RECEIPT_JSON_ANY);
         reg.register_json_any(super::__CUSTODY_OPERATION_CLAIMED_JSON_ANY);
         reg.register_json_any(super::__CREDENTIAL_REFRESH_REF_JSON_ANY);
+        reg.register_json_any(super::__CREDENTIAL_REFRESH_RECOVERY_INPUTS_JSON_ANY);
+        reg.register_json_any(super::__REFRESH_REQUESTED_SCOPE_JSON_ANY);
         reg.register_json_any(super::__CUSTODY_OPERATION_EVENT_JSON_ANY);
         reg.register_json_any(super::__DISPATCH_ACQUISITION_REQUEST_JSON_ANY);
         reg.register_json_any(super::__LIVE_CUSTODY_RESULT_JSON_ANY);
@@ -70,6 +72,14 @@ pub use self::__buffa::view::CustodyOperationClaimedOwnedView;
 pub use self::__buffa::view::CredentialRefreshRefView;
 #[doc(inline)]
 pub use self::__buffa::view::CredentialRefreshRefOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::CredentialRefreshRecoveryInputsView;
+#[doc(inline)]
+pub use self::__buffa::view::CredentialRefreshRecoveryInputsOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::RefreshRequestedScopeView;
+#[doc(inline)]
+pub use self::__buffa::view::RefreshRequestedScopeOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::CustodyOperationEventView;
 #[doc(inline)]

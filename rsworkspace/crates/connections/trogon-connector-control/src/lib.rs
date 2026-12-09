@@ -30,6 +30,7 @@ pub mod consent_custody;
 pub mod consent_redirect;
 pub mod consent_runtime;
 mod control_wire;
+pub mod egress_permissions;
 pub mod onboarding;
 pub mod operator_admission;
 mod page_cursor_key;

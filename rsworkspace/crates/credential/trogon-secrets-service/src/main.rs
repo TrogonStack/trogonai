@@ -35,6 +35,18 @@ async fn main() -> ExitCode {
         Some(ServiceCommand::Config {
             command: ConfigCommand::Dump { resolved: _ },
         }) => dump(&args),
+        Some(ServiceCommand::ExecutorRegistration { command }) => {
+            async {
+                let position = command.run().await?;
+                writeln!(
+                    std::io::stdout().lock(),
+                    "Executor registration recorded at history sequence {}",
+                    position.as_u64()
+                )?;
+                Ok(())
+            }
+            .await
+        }
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

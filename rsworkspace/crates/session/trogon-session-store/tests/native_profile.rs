@@ -67,6 +67,66 @@ fn append(key: &SessionKey) -> AppendStreamRequest<'_, SessionKey> {
 }
 
 #[tokio::test]
+async fn read_only_attachment_checks_existing_stream_and_never_provisions_storage() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let cfg = config("SESSION_NATIVE_READ_PROTECTED", "fixture");
+    let namespace = NatsToken::new("fixture").unwrap();
+    let profile = SessionStreamProfile::new(cfg.name.clone(), namespace.clone(), 1).unwrap();
+    let snapshots = "SESSION_READ_ONLY_SNAPSHOTS";
+    assert!(matches!(
+        profile.open_read_only(js.clone(), snapshots).await,
+        Err(SessionNativeError::OpenStream(_))
+    ));
+    assert!(js.get_stream(&cfg.name).await.is_err());
+
+    let incompatible = SessionStreamProfile::new(cfg.name.clone(), NatsToken::new("foreign").unwrap(), 1).unwrap();
+    js.create_stream(cfg.clone()).await.unwrap();
+    assert!(matches!(
+        incompatible.open_read_only(js.clone(), snapshots).await,
+        Err(SessionNativeError::ProfileMismatch)
+    ));
+    assert!(matches!(
+        profile.open_read_only(js.clone(), snapshots).await,
+        Err(SessionNativeError::OpenSnapshots(_))
+    ));
+    assert!(js.get_key_value(snapshots).await.is_err());
+
+    js.create_key_value(jetstream::kv::Config {
+        bucket: snapshots.into(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let reader = profile.open_read_only(js.clone(), snapshots).await.unwrap();
+    let key = SessionKey::new(namespace, "parent").unwrap();
+    let read = reader
+        .read_stream(ReadStreamRequest {
+            stream_id: &key,
+            from: ReadFrom::Beginning,
+        })
+        .await
+        .unwrap();
+    assert!(read.events.is_empty());
+
+    js.update_stream(jetstream::stream::Config {
+        max_age: Duration::from_secs(60),
+        ..cfg
+    })
+    .await
+    .unwrap();
+    assert!(
+        reader
+            .read_stream(ReadStreamRequest {
+                stream_id: &key,
+                from: ReadFrom::Beginning
+            })
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn current_retention_profile_is_rechecked_before_each_native_read() {
     let server = server().await;
     let js = server.jetstream().await;

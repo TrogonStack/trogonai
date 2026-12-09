@@ -9,4 +9,5 @@ pub(crate) struct BrokerSectionWire {
     pub(crate) custody_stream: Option<String>,
     pub(crate) restore_nats_url: Option<String>,
     pub(crate) restore_nats_creds: Option<String>,
+    pub(crate) connector_authorities_file: Option<String>,
 }

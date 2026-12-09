@@ -14,11 +14,14 @@ default = []
 test-support = []
 
 [dependencies]
+anyhow = { workspace = true }
 async-nats = { workspace = true }
 base64 = { workspace = true }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
 ed25519-dalek = { workspace = true }
+futures = { workspace = true }
 grpc-nats-micro = { workspace = true }
 hex = { workspace = true }
 nkeys = { workspace = true }
@@ -29,9 +32,11 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
 tokio-rustls = { workspace = true }
 tokio-util = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 trogon-aauth-verify = { workspace = true }
 trogon-connection-audit = { workspace = true }
 trogon-connector-control = { workspace = true }
@@ -41,7 +46,7 @@ trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
-trogon-std = { workspace = true, features = ["tls"] }
+trogon-std = { workspace = true, features = ["signal", "tls"] }
 trogonai-proto = { workspace = true, features = ["credential-broker", "grpc-nats-micro"] }
 trogon-secrets-service = { workspace = true }
 uuid = { workspace = true }
@@ -50,7 +55,6 @@ zeroize = { workspace = true }
 [dev-dependencies]
 axum = { workspace = true }
 async-nats = { workspace = true }
-futures = { workspace = true }
 rcgen = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time"] }

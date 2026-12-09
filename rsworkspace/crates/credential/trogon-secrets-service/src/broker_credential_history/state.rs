@@ -500,6 +500,7 @@ impl CredentialHistoryState {
             fence: event.fence,
             trigger: event.trigger,
             outcome_unknown: false,
+            sender_expires_at: event.sender_expires_at.clone(),
         });
         Ok(self.clone())
     }
@@ -529,6 +530,13 @@ impl CredentialHistoryState {
         if let Some(unsettled) = current.unsettled_refresh.as_option() {
             if unsettled.operation_id.as_option() != Some(operation_id)
                 || event.bundle_generation != unsettled.expected_bundle_generation.saturating_add(1)
+            {
+                return Err(CredentialHistoryEvolveError::InvalidTransition);
+            }
+            if unsettled.outcome_unknown
+                && !event.recovery_settlement
+                // Pre-expiry histories used the same commit event for sender and recovery.
+                && unsettled.sender_expires_at.is_set()
             {
                 return Err(CredentialHistoryEvolveError::InvalidTransition);
             }
@@ -616,6 +624,12 @@ impl CredentialHistoryState {
             .as_option()
             .ok_or(CredentialHistoryEvolveError::InvalidTransition)?;
         if unsettled.operation_id.as_option() != Some(operation_id) {
+            return Err(CredentialHistoryEvolveError::InvalidTransition);
+        }
+        if (event.expected_bundle_generation != 0 || event.fence != 0)
+            && (event.expected_bundle_generation != unsettled.expected_bundle_generation
+                || event.fence != unsettled.fence)
+        {
             return Err(CredentialHistoryEvolveError::InvalidTransition);
         }
         if unsettled.outcome_unknown {

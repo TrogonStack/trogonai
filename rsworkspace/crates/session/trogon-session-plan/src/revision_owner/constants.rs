@@ -1,0 +1,7 @@
+pub const MAX_AGENT_ID_BYTES: usize = 128;
+pub const MAX_AGENT_EVENT_BYTES: usize = 262_144;
+pub const MAX_AGENT_HISTORY_BYTES: usize = 64 * 1024 * 1024;
+pub const DEFAULT_MAX_AGENT_REVISION_EVENTS: u64 = 4096;
+
+pub(super) const HISTORY_STREAM_MAX_BYTES: i64 = 1024 * 1024 * 1024;
+pub(super) const HISTORY_STREAM_MAX_MESSAGES: i64 = 1_000_000;

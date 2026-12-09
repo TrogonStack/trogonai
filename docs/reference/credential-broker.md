@@ -53,6 +53,164 @@ Linear destination. After a lost reply the same invocation can retrieve its
 status. A real Linear request and refresh are the proposed runtime acceptance
 test. [Connector conformance](./connector-conformance.md)
 
+## Native Connector history settings
+
+The secrets-service setting `broker.connector_authorities_file` names a TOML
+file with the protected grant, permission, connection audit, and relay journal
+locations. `TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE` overrides the
+path. Provision the histories and grant the history identity read access
+before startup. The service verifies the protected stream configuration and
+subject scopes. It reads the relay restore fence through a separately governed
+NATS connection.
+
+```toml
+[history_nats]
+url = "tls://connector-history.example:4222"
+creds = "/run/secrets/connector-history-reader.creds"
+
+[relay_restore_nats]
+url = "tls://relay-restore.example:4222"
+creds = "/run/secrets/relay-restore-reader.creds"
+
+[key_custody_nats]
+url = "tls://key-custody.example:4222"
+creds = "/run/secrets/key-custody-reader.creds"
+
+[locations]
+audit_stream = "CONNECTION_AUDIT"
+live_token_set_owners_bucket = "LIVE_TOKEN_SET_OWNERS"
+
+[locations.grants]
+events_stream = "CONNECTION_GRANTS"
+snapshots_bucket = "CONNECTION_GRANTS_SNAPSHOTS"
+subject_prefix = "connection-grants"
+
+[locations.permits]
+events_stream = "CONNECTION_PERMISSIONS"
+snapshots_bucket = "CONNECTION_PERMISSIONS_SNAPSHOTS"
+subject_prefix = "connection-permissions"
+
+[locations.relay]
+events_stream = "CONNECTOR_RELAY_JOURNAL"
+snapshots_bucket = "CONNECTOR_RELAY_JOURNAL_SNAPSHOTS"
+subject_prefix = "connector-relay.journal"
+
+[locations.executor_registrations]
+events_stream = "EXECUTOR_REGISTRATIONS"
+snapshots_bucket = "EXECUTOR_REGISTRATIONS_SNAPSHOTS"
+
+[locations.credential_history]
+events_stream = "SECRETS_CREDENTIAL_HISTORY"
+snapshots_bucket = "SECRETS_CREDENTIAL_HISTORY_SNAPSHOTS"
+
+[locations.connections]
+events_stream = "CONNECTOR_EVENTS"
+snapshots_bucket = "CONNECTOR_SNAPSHOTS"
+projections_bucket = "CONNECTOR_PROJECTIONS"
+catalog_prefix = "catalog"
+app_prefix = "apps"
+connection_prefix = "connections"
+
+[locations.provider_account_claims]
+events_stream = "PROVIDER_ACCOUNT_CLAIMS"
+snapshots_bucket = "PROVIDER_ACCOUNT_CLAIM_SNAPSHOTS"
+subject_prefix = "connections.account_claims.events.v1alpha1"
+
+[locations.projects]
+events_stream = "PROJECT_HISTORY"
+snapshots_bucket = "PROJECT_HISTORY_SNAPSHOTS"
+subject_prefix = "project-history"
+
+[locations.session_egress]
+events_stream = "SESSION_EGRESS"
+snapshots_bucket = "SESSION_EGRESS_SNAPSHOTS"
+subject_prefix = "session.egress"
+
+[token_set_material.read]
+role = "token-set-runtime"
+policy = "token-set-runtime"
+
+[token_set_material.write]
+role = "token-set-runtime"
+policy = "token-set-runtime"
+```
+
+Each NATS section accepts `ca` for a custom CA file. Match the stream names,
+buckets, and subject prefixes to the histories provisioned by their owners.
+The optional executor registration history uses the fixed
+`broker-executor-registration.>` subject. Grant the Broker read access and
+restrict publication to the trusted registration provisioner. The Broker
+compares the registration epoch with the independent fence configured by
+`broker.restore_nats_url`. A missing registration, a withdrawal, or an older
+epoch prevents admission. Serving acquisitions also requires live egress,
+standing, custody material, and key authorities.
+
+The `trogon-secrets-service executor-registration issue|withdraw --registration-file <path>`
+command provisions registrations using operator credentials. It expects an
+existing registration stream, snapshot bucket, and separately governed
+restore fence. Both NATS sections accept a server `url`, a `creds` file,
+and an optional `ca` file. The history identity needs permission to read and
+append registration events. The restore identity needs permission to read
+the restore fence.
+
+| TOML field | Required value |
+| --- | --- |
+| `events_stream`, `snapshots_bucket` | Name of the protected executor event stream and snapshot bucket |
+| `history_nats`, `restore_nats` | NATS connection sections for the registration history and restore authority |
+| `expected_revision` | Current registration stream position, or `0` for a principal with no history |
+| `registration.tenant_id`, `registration.tenant_account`, `registration.principal` | Tenant ID, tenant NATS account public key, and authenticated executor service ID |
+| `registration.revision`, `registration.recovery_fence` | Registration revision and current restore epoch |
+| `registration.reply_xkey` | Executor's public NATS XKey |
+| `registration.issued_at_unix_seconds`, `registration.expires_at_unix_seconds` | Registration validity interval |
+| `registration.project_scope.kind` | `only` with `registration.project_scope.projects` listing the allowed project IDs, or `all_projects` |
+
+Withdrawal takes the exact current registration and its latest stream
+position. The command prints the newly appended position after success.
+Automated workload enrollment still requires a trusted registration owner.
+
+The optional credential history location names the protected stream with
+subject `secrets.credentials.v1.>`. Use the stream and snapshot bucket
+provisioned by the credential owner on the history NATS connection. Committed
+custody reads credential metadata from the resource parent in the live role
+binding. The same executor registration supplies the ingress identity, durable
+custody identity, and public reply key.
+
+The optional live token-set owner bucket must be provisioned by credential
+custody as retained, file-backed KV. It requires both `locations.connections`
+and `locations.credential_history`. The Broker can resolve a live store
+locator only for the version confirmed by the credential history in the
+Connection's custody project and the owner reservation for that tenant.
+Token-set material uses the explicit OpenBao child scopes in
+`token_set_material.read` and `token_set_material.write`. The native
+assembly supplies a custody AppRole authorized to mint each scope. Both can
+use the same role and policy when OpenBao grants the combined runtime scope.
+
+Native stored-OAuth assembly opens the standard Key Custody streams and KV
+buckets through `key_custody_nats`. Key Custody provisions those resources.
+The Broker attaches with read permissions and requires a separate OpenBao
+data-plane token source for wrapping and unwrapping.
+
+The optional Connection and ProviderAccountClaim locations point to the
+Connector control histories on the history NATS connection. The Broker reads
+current Connection state, release standing, and ProviderApp state. It looks up
+provider-account claims in the Connection's custody project.
+
+The optional Project history supplies native standing for project-owned
+Connections. Its protected stream covers the configured subject prefix,
+followed by the hex-encoded tenant and project IDs as separate tokens. The
+Project owner must match the Connection's custody project. The events are
+binary `trogonai.projects.projects.v1alpha1.ProjectEvent` envelopes tagged
+with that message name. `ProjectArchived` suspends use and
+`ProjectUnarchived` restores project standing. Workspace and person
+ownership require live hierarchy and membership authorities.
+
+The optional Session egress location attaches to the protected egress
+permission histories. Configured native assembly requires a live Session
+authority that verifies the admitted execution attempt and Agent revision,
+returns the Agent's current ancestor nodes through its tenant, and checks
+the requested destination against evaluation restrictions. The Broker reads
+the contributing permission and records its exact revision for reauthorization.
+
 ## Provider configuration and onboarding
 
 A catalog maintainer publishes the exact reviewed Connector definition through

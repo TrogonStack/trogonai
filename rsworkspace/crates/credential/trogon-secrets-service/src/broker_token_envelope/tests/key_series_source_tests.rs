@@ -458,7 +458,18 @@ async fn pause_denies_the_old_envelope_and_a_fresh_seal() {
         .expect("seal first generation");
 
     history.lock().push(historical(2, &second));
+    envelope
+        .recheck_stored_keys(&old, &seal_binding(1), &correlation())
+        .await
+        .expect("rotation alone leaves the stored key eligible");
     admission.pause(&first);
+    assert_eq!(
+        envelope
+            .recheck_stored_keys(&old, &seal_binding(1), &correlation())
+            .await
+            .expect_err("paused stored key"),
+        TokenSetOpenError::KeyDenied
+    );
     assert_eq!(
         envelope
             .open(&old, &seal_binding(1), &correlation())

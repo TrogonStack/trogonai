@@ -1113,7 +1113,7 @@ where
         response: McpToolResponse,
     ) -> JournaledMcpOutcome {
         let terminal = TerminalOutcome::Completed {
-            result: "mcp_tool".to_owned(),
+            result: MCP_TOOL_RESULT.to_owned(),
             response_bytes: 0,
         };
         let key = match authority.journal_key() {
@@ -1177,3 +1177,4 @@ mod constants;
 use constants::MAX_BINDING_ID_CHARS;
 use constants::MAX_SIGNING_KEY_ID_CHARS;
 use constants::MAX_TOOL_NAME_CHARS;
+pub(super) use constants::MCP_TOOL_RESULT;

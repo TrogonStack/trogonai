@@ -27,6 +27,7 @@
 
 use std::future::Future;
 
+use async_nats::jetstream::{Context, kv, stream};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
@@ -40,11 +41,13 @@ use trogonai_proto::secrets::credentials::v1alpha1::{
 };
 use trogonai_proto::secrets::v1alpha1::SecretRef;
 
-use crate::broker_credential_history::{CredentialHistoryRead, is_valid_secret_ref};
-use crate::broker_material::{OAuthStoreRefSource, TenantBoundSecretVersion};
+use super::oauth_binding::{OAuthStoreRefSource, TenantBoundSecretVersion};
+use crate::broker::custody_admission::{CustodyCredentialHistory, ScopedCustodyCredentialHistory};
+use crate::broker_credential_history::{CredentialHistoryStore, is_valid_secret_ref};
 
-/// Schema version of the protected owner record.
-pub const LIVE_TOKEN_SET_OWNER_SCHEMA_VERSION: u32 = 1;
+mod constants;
+
+use constants::LIVE_TOKEN_SET_OWNER_SCHEMA_VERSION;
 
 /// The custody identity of one live token set.
 ///
@@ -252,6 +255,8 @@ pub enum LiveTokenSetOwnerError {
     Conflict,
     #[error("the protected live token-set owner store is unavailable")]
     StoreUnavailable,
+    #[error("the live token-set owner bucket does not retain durable ownership records")]
+    UnsafeBucket,
     #[error("the live credential history is unavailable")]
     HistoryUnavailable,
     #[error("the live token set has not been promoted")]
@@ -319,6 +324,39 @@ impl<S> LiveTokenSetOwnerRegistry<S> {
     }
 }
 
+impl LiveTokenSetOwnerRegistry<KvLiveTokenSetOwnerStore> {
+    /// Opens the owner-managed bucket used by promotion and material reads.
+    pub async fn open(js: &Context, bucket: &str) -> Result<Self, LiveTokenSetOwnerError> {
+        let store = js
+            .get_key_value(bucket)
+            .await
+            .map_err(|_| LiveTokenSetOwnerError::StoreUnavailable)?;
+        let config = &store.stream.cached_info().config;
+        if config.storage != stream::StorageType::File
+            || config.persist_mode == Some(stream::PersistenceMode::Async)
+            || !config.max_age.is_zero()
+            || config.allow_message_ttl
+            || config.mirror.is_some()
+            || config.sources.as_ref().is_some_and(|sources| !sources.is_empty())
+            || (config.max_messages > 0 || config.max_bytes > 0) && config.discard != stream::DiscardPolicy::New
+        {
+            return Err(LiveTokenSetOwnerError::UnsafeBucket);
+        }
+        Ok(Self::new(KvLiveTokenSetOwnerStore::new(store)))
+    }
+
+    /// Builds the material reader over the same owner registry used by promotion.
+    pub fn resolver<S: Clone>(
+        &self,
+        history: &CredentialHistoryStore<S>,
+    ) -> LiveTokenSetOwnerResolver<KvLiveTokenSetOwnerStore, ScopedCustodyCredentialHistory<S>> {
+        LiveTokenSetOwnerResolver::new(
+            self.clone(),
+            ScopedCustodyCredentialHistory::new(history.inner().clone()),
+        )
+    }
+}
+
 impl<S> LiveTokenSetOwnerRegistry<S>
 where
     S: LiveTokenSetOwnerStore,
@@ -357,7 +395,7 @@ where
 }
 
 /// Resolves `OAuthStoreRefSource` from the protected owner record and live
-/// protected credential history.
+/// protected credential history in the requested custody project.
 ///
 /// The resolver never trusts a reservation by itself. It returns a locator
 /// only when the live history has the exact requested secret version, so a
@@ -377,7 +415,7 @@ impl<S, H> LiveTokenSetOwnerResolver<S, H> {
 impl<S, H> LiveTokenSetOwnerResolver<S, H>
 where
     S: LiveTokenSetOwnerStore,
-    H: CredentialHistoryRead,
+    H: CustodyCredentialHistory,
 {
     /// Resolves the exact live token-set version named by `request`.
     pub async fn resolve(&self, request: &TenantBoundSecretVersion) -> Result<TokenSetRef, LiveTokenSetOwnerError> {
@@ -396,13 +434,13 @@ where
             secret_ref.clone(),
         )?;
         let owner = self.owners.load(&key).await?;
-        let snapshot = self
+        let credential = self
             .history
-            .load(&secret_ref)
+            .load(&request.resource_parent, &secret_ref)
             .await
-            .map_err(|_| LiveTokenSetOwnerError::HistoryUnavailable)?;
-        let credential = snapshot.present().ok_or(LiveTokenSetOwnerError::NotPromoted)?;
-        verify_live_credential(credential, request, &secret_ref)?;
+            .map_err(|_| LiveTokenSetOwnerError::HistoryUnavailable)?
+            .ok_or(LiveTokenSetOwnerError::NotPromoted)?;
+        verify_live_credential(&credential, request, &secret_ref)?;
         let version = CredentialVersion::new(request.secret_version.version)
             .map_err(|_| LiveTokenSetOwnerError::InvalidRequest)?;
         Ok(TokenSetRef::new(owner.locator(), version))
@@ -412,7 +450,7 @@ where
 impl<S, H> OAuthStoreRefSource for LiveTokenSetOwnerResolver<S, H>
 where
     S: LiveTokenSetOwnerStore,
-    H: CredentialHistoryRead,
+    H: CustodyCredentialHistory,
 {
     type Error = LiveTokenSetOwnerError;
 
@@ -517,16 +555,18 @@ impl LiveTokenSetOwnerStore for KvLiveTokenSetOwnerStore {
 
     async fn create(&self, key: &LiveTokenSetOwnerKey, value: Vec<u8>) -> Result<(), LiveTokenSetOwnerStoreError> {
         let key = self.key(key);
-        match self.store.create(&key, value.clone().into()).await {
-            Ok(_) => Ok(()),
-            Err(error) if error.kind() == async_nats::jetstream::kv::CreateErrorKind::AlreadyExists => {
-                match self.store.get(&key).await {
-                    Ok(Some(existing)) if existing.as_ref() == value.as_slice() => Ok(()),
-                    Ok(_) => Err(LiveTokenSetOwnerStoreError::Conflict),
-                    Err(_) => Err(LiveTokenSetOwnerStoreError::Unavailable),
-                }
+        // An explicit zero revision also refuses a tombstoned ownership entry.
+        let error = match self.store.update(&key, value.clone().into(), 0).await {
+            Ok(_) => return Ok(()),
+            Err(error) => error,
+        };
+        match self.store.get(&key).await {
+            Ok(Some(existing)) if existing.as_ref() == value.as_slice() => Ok(()),
+            Ok(Some(_)) => Err(LiveTokenSetOwnerStoreError::Conflict),
+            Ok(None) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => {
+                Err(LiveTokenSetOwnerStoreError::Conflict)
             }
-            Err(_) => Err(LiveTokenSetOwnerStoreError::Unavailable),
+            Ok(None) | Err(_) => Err(LiveTokenSetOwnerStoreError::Unavailable),
         }
     }
 }
@@ -566,6 +606,4 @@ impl LiveTokenSetOwnerStore for InMemoryLiveTokenSetOwnerStore {
 }
 
 #[cfg(test)]
-mod tests {
-    include!("oauth_owner_mapping/tests.rs");
-}
+mod tests;

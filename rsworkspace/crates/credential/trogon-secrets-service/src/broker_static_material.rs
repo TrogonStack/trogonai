@@ -266,7 +266,12 @@ where
             .recipient
             .as_option()
             .ok_or(StaticMaterialError::RecipientMismatch)?;
-        let registered = self.recipients.resolve(recipient).await?;
+        let acquisition = request
+            .operation
+            .acquisition_ref
+            .as_option()
+            .ok_or(StaticMaterialError::Denied)?;
+        let registered = self.recipients.resolve_recipient(acquisition, recipient).await?;
         let recipient = verify_recipient(recipient, registered).map_err(|_| StaticMaterialError::RecipientMismatch)?;
         recheck(&self.key_policy, &key_request).await?;
 

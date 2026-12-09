@@ -5,6 +5,10 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
+[[bin]]
+name = "trogon-key-custody"
+path = "src/main.rs"
+
 [features]
 default = []
 test-support = []
@@ -18,17 +22,23 @@ base64 = { workspace = true }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 bytes = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
 getrandom = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-key-management = { workspace = true }
 trogon-key-management-openbao = { workspace = true }
 trogon-nats = { workspace = true }
+trogon-std = { workspace = true, features = ["signal"] }
 trogonai-proto = { workspace = true, features = ["key-custody"] }
 zeroize = { workspace = true }
 
@@ -37,6 +47,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 trogon-decider = { workspace = true, features = ["test-support"] }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 testcontainers-modules = { workspace = true }
+tempfile = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 wiremock = { workspace = true }
 
@@ -58,4 +69,14 @@ required-features = ["test-support"]
 [[test]]
 name = "assembly"
 path = "tests/assembly.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "read"
+path = "tests/read.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "process"
+path = "tests/process.rs"
 required-features = ["test-support"]

@@ -861,7 +861,7 @@ fn push_lp(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-fn timestamp_reached(timestamp: Option<&buffa_types::google::protobuf::Timestamp>, now: SystemTime) -> bool {
+pub(super) fn timestamp_reached(timestamp: Option<&buffa_types::google::protobuf::Timestamp>, now: SystemTime) -> bool {
     let Some(timestamp) = timestamp else {
         return true;
     };

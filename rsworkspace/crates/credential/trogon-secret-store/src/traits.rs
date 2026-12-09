@@ -113,6 +113,16 @@ pub trait SecretStoreTokenSetDestroy: Send + Sync + Clone + 'static {
     ) -> impl Future<Output = Result<(), TokenSetStoreError>> + Send;
 }
 
+/// Destroys a staged envelope under the custody operation's audit correlation.
+pub trait SecretStoreCorrelatedStageDestroy: Send + Sync + Clone + 'static {
+    fn destroy_staged_token_set(
+        &self,
+        token_set: &TokenSetRef,
+        reason: &SecretDestroyReason,
+        correlation_id: &AuditCorrelationId,
+    ) -> impl Future<Output = Result<(), TokenSetStoreError>> + Send;
+}
+
 pub trait SecretStoreRevoke: Send + Sync + Clone + 'static {
     type Error: Error + Send + Sync;
 

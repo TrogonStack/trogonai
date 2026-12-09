@@ -29,9 +29,13 @@ use trogonai_proto::secrets::v1alpha1::{SecretRef, SecretVersionRef};
 use crate::broker::admission::{
     AdmissionError, AppObservation, ConnectionHistory, ConnectionObservation, ReleaseObservation, UnavailableFacts,
 };
+use crate::broker::custody_admission::{CustodyCredentialHistory, ScopedCustodyCredentialHistory};
 use crate::broker::ports::CustodyMaterialRequest;
 use crate::broker_credential_history::{CredentialHistoryRead, is_valid_secret_ref};
 
+use super::history::system_time;
+#[cfg(feature = "connector-authority")]
+use crate::broker_material::DurableRefreshDispatch;
 use crate::broker_material::{
     BindingError, CredentialBindingSource, SelectedCredential, TokenSetSealBinding, UnsettledRefreshFacts,
     is_live_token_set_at,
@@ -61,6 +65,7 @@ pub trait OAuthCredentialStateSource: Send + Sync {
 
     fn load(
         &self,
+        parent: &CredentialResourceParent,
         secret_ref: &SecretRef,
     ) -> impl Future<Output = Result<Option<OAuthCredentialState>, Self::Error>> + Send;
 }
@@ -83,9 +88,34 @@ where
 {
     type Error = C::Error;
 
-    async fn load(&self, secret_ref: &SecretRef) -> Result<Option<OAuthCredentialState>, Self::Error> {
+    async fn load(
+        &self,
+        parent: &CredentialResourceParent,
+        secret_ref: &SecretRef,
+    ) -> Result<Option<OAuthCredentialState>, Self::Error> {
         let snapshot = self.inner.load(secret_ref).await?;
-        Ok(snapshot.present().map(oauth_credential_state))
+        Ok(snapshot
+            .present()
+            .filter(|credential| credential.resource_parent.as_option() == Some(parent))
+            .map(oauth_credential_state))
+    }
+}
+
+impl<S> OAuthCredentialStateSource for ScopedCustodyCredentialHistory<S>
+where
+    Self: CustodyCredentialHistory,
+{
+    type Error = <Self as CustodyCredentialHistory>::Error;
+
+    async fn load(
+        &self,
+        parent: &CredentialResourceParent,
+        secret_ref: &SecretRef,
+    ) -> Result<Option<OAuthCredentialState>, Self::Error> {
+        Ok(CustodyCredentialHistory::load(self, parent, secret_ref)
+            .await?
+            .as_ref()
+            .map(oauth_credential_state))
     }
 }
 
@@ -117,6 +147,7 @@ fn oauth_credential_state(credential: &Credential) -> OAuthCredentialState {
                 expected_bundle_generation: unsettled.expected_bundle_generation,
                 fence: unsettled.fence,
                 outcome_unknown: unsettled.outcome_unknown,
+                sender_expires_at: unsettled.sender_expires_at.as_option().and_then(system_time),
             }),
     }
 }
@@ -277,6 +308,51 @@ where
     M: OAuthStoreRefSource,
 {
     async fn select(&self, request: &CustodyMaterialRequest) -> Result<SelectedCredential, BindingError> {
+        self.select_observed(request).await.map(|(selected, _)| selected)
+    }
+}
+
+impl<H, C, M> AuthoritativeOAuthBindings<H, C, M>
+where
+    H: ConnectionHistory,
+    C: OAuthCredentialStateSource,
+    M: OAuthStoreRefSource,
+{
+    #[cfg(feature = "connector-authority")]
+    pub(crate) async fn select_for_key_policy(
+        &self,
+        request: &CustodyMaterialRequest,
+        sender: Option<(&DurableRefreshDispatch, &TokenSetRef)>,
+    ) -> Result<SelectedCredential, BindingError> {
+        let (selected, unsettled) = self.select_observed(request).await?;
+        if selected.lifecycle != CredentialLifecycle::Active {
+            return Err(BindingError::Denied);
+        }
+        match (sender, unsettled) {
+            (None, None) => Ok(selected),
+            (Some((durable, original)), Some(unsettled)) => {
+                let dispatch = durable.dispatch();
+                if selected.store_ref == *original
+                    && selected.secret_ref == dispatch.secret_ref
+                    && unsettled.operation_id == dispatch.operation_id.value
+                    && unsettled.expected_bundle_generation == dispatch.expected_bundle_generation
+                    && unsettled.fence == dispatch.fence
+                    && unsettled.sender_expires_at == Some(dispatch.sender_expires_at)
+                    && !unsettled.outcome_unknown
+                {
+                    Ok(selected)
+                } else {
+                    Err(BindingError::Denied)
+                }
+            }
+            _ => Err(BindingError::Denied),
+        }
+    }
+
+    async fn select_observed(
+        &self,
+        request: &CustodyMaterialRequest,
+    ) -> Result<(SelectedCredential, Option<UnsettledRefreshFacts>), BindingError> {
         let admitted = AdmittedOAuth::parse(request)?;
         let first = self.observe(&admitted).await?;
         let request = store_request(&admitted, &first.credential);
@@ -312,16 +388,20 @@ where
             second.credential.bundle_generation,
         )
         .map_err(|_| BindingError::Denied)?;
-        Ok(SelectedCredential {
-            secret_ref: second.credential.secret_ref,
-            store_ref,
-            binding: second.binding,
-            lifecycle: second.credential.lifecycle,
-            bundle_generation: second.credential.bundle_generation,
-            last_fence: second.credential.last_fence,
-            unsettled_refresh: second.credential.unsettled_refresh.is_some(),
-            seal_binding,
-        })
+        let unsettled = second.credential.unsettled_refresh;
+        Ok((
+            SelectedCredential {
+                secret_ref: second.credential.secret_ref,
+                store_ref,
+                binding: second.binding,
+                lifecycle: second.credential.lifecycle,
+                bundle_generation: second.credential.bundle_generation,
+                last_fence: second.credential.last_fence,
+                unsettled_refresh: unsettled.is_some(),
+                seal_binding,
+            },
+            unsettled,
+        ))
     }
 }
 
@@ -349,9 +429,17 @@ where
         let app = self.connections.app(app_ref).await.map_err(map_admission)?;
         validate_app(&connection, &app)?;
         let secret_ref = binding.secret_ref.as_option().ok_or(BindingError::Denied)?;
+        let project = connection
+            .connection_ref
+            .resource_parent
+            .as_option()
+            .ok_or(BindingError::Denied)?;
+        let parent = CredentialResourceParent {
+            scope: Some(credential_resource_parent::Scope::Project(Box::new(project.clone()))),
+        };
         let credential = self
             .credentials
-            .load(secret_ref)
+            .load(&parent, secret_ref)
             .await
             .map_err(|_| BindingError::Unavailable)?
             .ok_or(BindingError::Denied)?;

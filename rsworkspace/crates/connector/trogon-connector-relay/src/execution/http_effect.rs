@@ -25,7 +25,7 @@ use super::http_transport::{
 };
 use super::journaled_http::{
     AdmittedHttpBinding, HttpEffectPort, HttpEffectResponse, HttpRequestFacts, HttpResponseRejection,
-    PinnedHttpRequest, SendAuthorization,
+    PinnedHttpRequest, ProviderResponseObservation, SendAuthorization,
 };
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError, requires_linear_policy};
 use crate::acquisition::VerifiedCredential;
@@ -52,6 +52,12 @@ pub enum HttpEffectError {
     DeadlineExceeded,
     #[error(transparent)]
     Transport(#[from] TransportError),
+    #[error("{source}")]
+    ProviderResponse {
+        #[source]
+        source: TransportError,
+        observation: ProviderResponseObservation,
+    },
 }
 
 impl HttpEffectError {
@@ -60,6 +66,7 @@ impl HttpEffectError {
     pub fn is_pre_dispatch(&self) -> bool {
         match self {
             Self::Transport(error) => error.is_pre_dispatch(),
+            Self::ProviderResponse { .. } => false,
             _ => true,
         }
     }
@@ -67,7 +74,8 @@ impl HttpEffectError {
     /// Whether the provider response was rejected by the finite profile.
     #[must_use]
     pub fn is_response_rejection(&self) -> bool {
-        matches!(self, Self::Transport(error) if error.is_response_rejection())
+        matches!(self, Self::Transport(error) | Self::ProviderResponse { source: error, .. }
+            if error.is_response_rejection())
     }
 }
 
@@ -342,7 +350,18 @@ impl HttpEffect {
             .try_acquire(self.binding.grant_id(), self.transport.limits().max_in_flight_per_grant)?;
         let deadline = self.effective_deadline(credential)?;
         let secret_refs: Vec<&[u8]> = secrets.values.iter().map(|value| value.as_slice()).collect();
-        let response = self.transport.send(&prepared, &secret_refs, deadline).await?;
+        let mut observation = None;
+        let response = match self
+            .transport
+            .send_observed(&prepared, &secret_refs, deadline, &mut observation)
+            .await
+        {
+            Ok(response) => response,
+            Err(source) => match observation {
+                Some(observation) => return Err(HttpEffectError::ProviderResponse { source, observation }),
+                None => return Err(HttpEffectError::Transport(source)),
+            },
+        };
         Ok(HttpEffectResponse::from_provider(
             response.status,
             response.headers,
@@ -390,15 +409,24 @@ impl<'request> HttpEffectPort<HttpAdmissionRequest<'request>> for HttpEffect {
     }
 
     fn response_rejection(&self, error: &Self::Error) -> Option<HttpResponseRejection> {
-        match error {
-            HttpEffectError::Transport(
-                TransportError::CredentialEcho
-                | TransportError::ResponsePolicy(LinearResponsePolicyError::CredentialEcho),
-            ) => Some(HttpResponseRejection::CredentialResponseRejected),
-            HttpEffectError::Transport(TransportError::ResponseContentTooLarge) => {
-                Some(HttpResponseRejection::ResponseTooLarge)
+        let source = match error {
+            HttpEffectError::Transport(source) | HttpEffectError::ProviderResponse { source, .. } => source,
+            _ => return None,
+        };
+        match source {
+            TransportError::CredentialEcho
+            | TransportError::ResponsePolicy(LinearResponsePolicyError::CredentialEcho) => {
+                Some(HttpResponseRejection::CredentialResponseRejected)
             }
-            error if error.is_response_rejection() => Some(HttpResponseRejection::ProviderResponseRejected),
+            TransportError::ResponseContentTooLarge => Some(HttpResponseRejection::ResponseTooLarge),
+            source if source.is_response_rejection() => Some(HttpResponseRejection::ProviderResponseRejected),
+            _ => None,
+        }
+    }
+
+    fn response_observation(&self, error: &Self::Error) -> Option<ProviderResponseObservation> {
+        match error {
+            HttpEffectError::ProviderResponse { observation, .. } => Some(*observation),
             _ => None,
         }
     }

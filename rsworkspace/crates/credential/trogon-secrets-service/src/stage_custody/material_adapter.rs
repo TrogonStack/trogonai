@@ -17,8 +17,8 @@ use trogon_credential_domain::{
 };
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_secret_store::{
-    SecretDestroyReason, SecretMaterial, SecretStoreCasError, SecretStoreCreateTokenSet,
-    SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetDestroy, SecretStoreTokenSetGet, TokenSetCreateError,
+    SecretDestroyReason, SecretMaterial, SecretStoreCasError, SecretStoreCorrelatedStageDestroy,
+    SecretStoreCreateTokenSet, SecretStoreTokenSetCompareAndSet, SecretStoreTokenSetGet, TokenSetCreateError,
     TokenSetCreatePolicy, TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
 use trogon_std::SecretString;
@@ -40,6 +40,7 @@ use crate::authorization_code_custody::{
     AuthorizationCodeStage, StageAuthorizationCodeRequest, StageFailure, StagedAuthorizationCode,
 };
 use crate::broker_material::{
+    LiveTokenSetOwnerError, LiveTokenSetOwnerRegistry, LiveTokenSetOwnerReservation, LiveTokenSetOwnerStore,
     OpenedTokenSet, TokenSetOpenError, TokenSetOpener, TokenSetPlaintext, TokenSetSealBinding, TokenSetSealError,
     TokenSetSealer,
 };
@@ -148,6 +149,7 @@ pub struct StageDestroyContext {
     pub attempt_ref: AuthorizationAttemptRef,
     pub staged_secret_ref: SecretRef,
     pub staged_store_ref: TokenSetRef,
+    pub store_correlation_id: StoreAuditCorrelationId,
 }
 
 /// Owner hook for the context missing from `StageMaterialPromotion` and
@@ -698,19 +700,38 @@ fn scope_matches(opened: Option<&[String]>, expected: &[String]) -> bool {
     }
 }
 
+pub struct StagePromotionAuthority<X, B> {
+    context: X,
+    owners: LiveTokenSetOwnerRegistry<B>,
+}
+
+impl<X, B> StagePromotionAuthority<X, B> {
+    pub fn new(context: X, owners: LiveTokenSetOwnerRegistry<B>) -> Self {
+        Self { context, owners }
+    }
+}
+
 /// `StageMaterial` composition for promotion and staged destruction.
-pub struct StageMaterialAdapter<C, G, W, D, O, S, X> {
+pub struct StageMaterialAdapter<C, G, W, D, O, S, X, B> {
     create: C,
     get: G,
     compare_and_set: W,
     destroy: D,
     opener: O,
     sealer: S,
-    context: X,
+    authority: StagePromotionAuthority<X, B>,
 }
 
-impl<C, G, W, D, O, S, X> StageMaterialAdapter<C, G, W, D, O, S, X> {
-    pub fn new(create: C, get: G, compare_and_set: W, destroy: D, opener: O, sealer: S, context: X) -> Self {
+impl<C, G, W, D, O, S, X, B> StageMaterialAdapter<C, G, W, D, O, S, X, B> {
+    pub fn new(
+        create: C,
+        get: G,
+        compare_and_set: W,
+        destroy: D,
+        opener: O,
+        sealer: S,
+        authority: StagePromotionAuthority<X, B>,
+    ) -> Self {
         Self {
             create,
             get,
@@ -718,20 +739,21 @@ impl<C, G, W, D, O, S, X> StageMaterialAdapter<C, G, W, D, O, S, X> {
             destroy,
             opener,
             sealer,
-            context,
+            authority,
         }
     }
 }
 
-impl<C, G, W, D, O, S, X> StageMaterial for StageMaterialAdapter<C, G, W, D, O, S, X>
+impl<C, G, W, D, O, S, X, B> StageMaterial for StageMaterialAdapter<C, G, W, D, O, S, X, B>
 where
     C: SecretStoreCreateTokenSet,
     G: SecretStoreTokenSetGet,
     W: SecretStoreTokenSetCompareAndSet,
-    D: SecretStoreTokenSetDestroy,
+    D: SecretStoreCorrelatedStageDestroy,
     O: TokenSetOpener,
     S: TokenSetSealer,
     X: StagePromotionContextSource,
+    B: LiveTokenSetOwnerStore,
 {
     async fn promote(&self, request: StageMaterialPromotion) -> Result<PromotedStageMaterial, StageError> {
         self.promote_inner(request).await.map_err(Into::into)
@@ -742,21 +764,22 @@ where
     }
 }
 
-impl<C, G, W, D, O, S, X> StageMaterialAdapter<C, G, W, D, O, S, X>
+impl<C, G, W, D, O, S, X, B> StageMaterialAdapter<C, G, W, D, O, S, X, B>
 where
     C: SecretStoreCreateTokenSet,
     G: SecretStoreTokenSetGet,
     W: SecretStoreTokenSetCompareAndSet,
-    D: SecretStoreTokenSetDestroy,
+    D: SecretStoreCorrelatedStageDestroy,
     O: TokenSetOpener,
     S: TokenSetSealer,
     X: StagePromotionContextSource,
+    B: LiveTokenSetOwnerStore,
 {
     async fn promote_inner(
         &self,
         request: StageMaterialPromotion,
     ) -> Result<PromotedStageMaterial, StageMaterialAdapterError> {
-        let context = self.context.promotion_context(&request).await?;
+        let context = self.authority.context.promotion_context(&request).await?;
         let prepared = PreparedPromotion::new(&request, &context)?;
         let staged = self
             .get
@@ -770,6 +793,7 @@ where
             .seal(&plaintext, &prepared.live_binding, &context.audit_correlation_id)
             .await?;
         let value = encode_stored(&sealed)?;
+        self.reserve_live_owner(&context).await?;
         let written = match &context.live_store_target {
             LiveStoreTarget::Create { expected } => match self
                 .create
@@ -821,6 +845,34 @@ where
         })
     }
 
+    async fn reserve_live_owner(&self, context: &StagePromotionContext) -> Result<(), StageMaterialAdapterError> {
+        let destination = match &context.live_store_target {
+            LiveStoreTarget::Create { expected } => expected.clone(),
+            LiveStoreTarget::CompareAndSet { expected } => successor(expected)?,
+        };
+        let reservation = LiveTokenSetOwnerReservation::new(
+            context.tenant_id.clone(),
+            CredentialResourceParent {
+                scope: Some(credential_resource_parent::Scope::Project(Box::new(
+                    attempt_project(&context.attempt_ref)?.clone(),
+                ))),
+            },
+            context.live_secret_ref.clone(),
+            destination,
+        )
+        .map_err(|_| StageMaterialAdapterError::Context)?;
+        self.authority
+            .owners
+            .reserve(reservation)
+            .await
+            .map_err(|error| match error {
+                LiveTokenSetOwnerError::Conflict => StageMaterialAdapterError::Conflict,
+                LiveTokenSetOwnerError::StoreUnavailable => StageMaterialAdapterError::Unavailable,
+                _ => StageMaterialAdapterError::Integrity,
+            })?;
+        Ok(())
+    }
+
     async fn open_staged_for_promotion(
         &self,
         material: SecretMaterial,
@@ -859,7 +911,7 @@ where
     }
 
     async fn destroy_inner(&self, staged_bundle_ref: &SecretVersionRef) -> Result<(), StageMaterialAdapterError> {
-        let context = self.context.destroy_context(staged_bundle_ref).await?;
+        let context = self.authority.context.destroy_context(staged_bundle_ref).await?;
         let attempt_id = context
             .attempt_ref
             .attempt_id
@@ -874,7 +926,11 @@ where
             return Err(StageMaterialAdapterError::Context);
         }
         let reason = SecretDestroyReason::new(STAGE_DESTROY_REASON).map_err(|_| StageMaterialAdapterError::Context)?;
-        match self.destroy.destroy_token_set(&context.staged_store_ref, &reason).await {
+        match self
+            .destroy
+            .destroy_staged_token_set(&context.staged_store_ref, &reason, &context.store_correlation_id)
+            .await
+        {
             Ok(()) | Err(TokenSetStoreError::Missing { .. }) => Ok(()),
             Err(error) => Err(map_store_error(error)),
         }

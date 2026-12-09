@@ -422,9 +422,32 @@ impl ValidatedRelayStartup {
     /// authority history, plus the Broker client's scoped NATS transport. The
     /// restore fence is opened from its own NATS configuration. Every provider
     /// is required; missing or unwired inputs stop startup.
-    pub async fn build_production<N>(
+    pub fn build_production<N>(
         self,
         inputs: RelayProductionInputs<N>,
+    ) -> impl std::future::Future<Output = Result<ProductionRelayRuntime<N>, RelayStartupError>> + Send
+    where
+        N: RequestClient + 'static,
+    {
+        self.build_native(inputs, super::EgressPolicy::reviewed())
+    }
+
+    /// Uses all production authorities with a loopback-only provider transport.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn build_production_for_loopback_fixture<N>(
+        self,
+        inputs: RelayProductionInputs<N>,
+    ) -> impl std::future::Future<Output = Result<ProductionRelayRuntime<N>, RelayStartupError>> + Send
+    where
+        N: RequestClient + 'static,
+    {
+        self.build_native(inputs, super::EgressPolicy::loopback_fixture())
+    }
+
+    async fn build_native<N>(
+        self,
+        inputs: RelayProductionInputs<N>,
+        egress: super::EgressPolicy,
     ) -> Result<ProductionRelayRuntime<N>, RelayStartupError>
     where
         N: RequestClient + 'static,
@@ -439,11 +462,21 @@ impl ValidatedRelayStartup {
             confirmation_key,
             grant_expires_at,
         } = inputs;
+        let audit_writer = ConnectionAuditWriter::open(authority_js.clone(), &authority.audit.stream_name)
+            .await
+            .map_err(ConnectorAuthorityConfigError::from)?;
         let authority = authority
             .live_authority(&authority_js, confirmation_key, grant_expires_at)
             .await?;
         let broker = ProtectedBroker::from_acquisition_config(broker_nats, broker);
+        let subject_prefix = journal.subject_prefix.clone();
         let journal = journal.open(&journal_js).await?;
-        self.build(super::ProtectedJournal::Connected(journal), broker, authority)
+        let completion_audit = super::CompletionAuditOutbox::open(journal.clone(), audit_writer, subject_prefix)
+            .await
+            .map_err(RelayStartupError::CompletionAudit)?;
+        let mut runtime =
+            self.build_with_egress(egress, super::ProtectedJournal::Connected(journal), broker, authority)?;
+        runtime.completion_audit = Some(completion_audit);
+        Ok(runtime)
     }
 }

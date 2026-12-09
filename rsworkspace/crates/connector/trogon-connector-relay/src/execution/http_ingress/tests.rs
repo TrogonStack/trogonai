@@ -35,7 +35,7 @@ use crate::execution::{
     HttpEffectResponse, HttpInvocationRevalidator, JournaledHttpExecutor, RevalidatedAuthority, RevalidationRequest,
     SendAuthorization, TransportLimits,
 };
-use crate::journal::DeciderJournal;
+use crate::journal::{DeciderJournal, RelayInvocationKey, RelayPhase, TerminalOutcome};
 
 const RELAY_ORIGIN: &str = "https://relay.example.invalid";
 const TENANT: &str = "fixture-tenant";
@@ -878,7 +878,7 @@ async fn replay_is_a_409_without_a_second_effect() {
 }
 
 #[tokio::test]
-async fn input_rejection_is_a_400_before_custody() {
+async fn input_rejection_keeps_the_audit_receipt_and_returns_400_before_custody() {
     let artifact = fixture();
     let vector = vector(&artifact, "valid-buffered-json-request");
     let ingress = ingress_with(
@@ -898,6 +898,27 @@ async fn input_rejection_is_a_400_before_custody() {
     );
     assert_eq!(ingress.executor().acquisition().port().calls.load(Ordering::SeqCst), 0);
     assert_eq!(ingress.executor().effect().calls.load(Ordering::SeqCst), 0);
+    let grant = grant_ref(&artifact);
+    let key = RelayInvocationKey::new(
+        TENANT,
+        &grant.resource_parent.project_id.value,
+        &grant.grant_id.value,
+        "fixture-invocation",
+    )
+    .unwrap();
+    let recorded = ingress.executor().journal().load(&key).await.unwrap();
+    assert_eq!(recorded.phase(), RelayPhase::NotSent);
+    assert_eq!(
+        recorded.terminal(),
+        Some(&TerminalOutcome::NotSent {
+            reason: "INPUT_REJECTED".to_owned(),
+        }),
+    );
+    assert_eq!(
+        recorded.acceptance().map(|receipt| receipt.sequence),
+        Some(1),
+        "the audit outbox must have the accepted fact coordinates to publish this terminal outcome",
+    );
 }
 
 #[tokio::test]

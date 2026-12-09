@@ -335,6 +335,13 @@ pub struct CredentialRefreshRefView<'a> {
             'a,
         >,
     >,
+    /// Captured before dispatch. Settlement also requires the matching dispatch in
+    /// credential history. Older links may omit these inputs.
+    ///
+    /// Field 4: `recovery_inputs`
+    pub recovery_inputs: ::buffa::MessageFieldView<
+        super::super::__buffa::view::CredentialRefreshRecoveryInputsView<'a>,
+    >,
 }
 impl<'a> CredentialRefreshRefView<'a> {
     /**Whether required field `resource_parent` is set.
@@ -455,6 +462,27 @@ impl<'a> ::buffa::MessageView<'a> for CredentialRefreshRefView<'a> {
                     }
                 }
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.recovery_inputs.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.recovery_inputs = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::CredentialRefreshRecoveryInputsView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -514,6 +542,15 @@ impl<'a> ::buffa::MessageView<'a> for CredentialRefreshRefView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            recovery_inputs: match self.recovery_inputs.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::CredentialRefreshRecoveryInputs,
+                        ::buffa::Inline<super::super::CredentialRefreshRecoveryInputs>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             ..::core::default::Default::default()
         })
     }
@@ -543,6 +580,14 @@ impl<'a> ::buffa::ViewEncode<'a> for CredentialRefreshRefView<'a> {
         if self.refresh_operation_id.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.refresh_operation_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.recovery_inputs.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.recovery_inputs.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -582,6 +627,14 @@ impl<'a> ::buffa::ViewEncode<'a> for CredentialRefreshRefView<'a> {
             );
             self.refresh_operation_id.write_to(__cache, buf);
         }
+        if self.recovery_inputs.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.recovery_inputs.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -618,6 +671,11 @@ impl<'__a> ::serde::Serialize for CredentialRefreshRefView<'__a> {
                 .as_option()
             {
                 __map.serialize_entry("refreshOperationId", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.recovery_inputs.as_option() {
+                __map.serialize_entry("recoveryInputs", __v)?;
             }
         }
         __map.end()
@@ -746,6 +804,18 @@ impl CredentialRefreshRefOwnedView {
     > {
         &self.0.reborrow().refresh_operation_id
     }
+    /// Captured before dispatch. Settlement also requires the matching dispatch in
+    /// credential history. Older links may omit these inputs.
+    ///
+    /// Field 4: `recovery_inputs`
+    #[must_use]
+    pub fn recovery_inputs(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::CredentialRefreshRecoveryInputsView<'_>,
+    > {
+        &self.0.reborrow().recovery_inputs
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<CredentialRefreshRefView<'static>>>
 for CredentialRefreshRefOwnedView {
@@ -770,6 +840,784 @@ impl ::buffa::HasMessageView for super::super::CredentialRefreshRef {
     type ViewHandle = CredentialRefreshRefOwnedView;
 }
 impl ::serde::Serialize for CredentialRefreshRefOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct CredentialRefreshRecoveryInputsView<'a> {
+    /// Field 1: `original_store_version`
+    pub original_store_version: u64,
+    /// Field 2: `expected_bundle_generation`
+    pub expected_bundle_generation: u64,
+    /// Field 3: `fence`
+    pub fence: u64,
+    /// Presence distinguishes an omitted scope from an explicitly empty scope.
+    ///
+    /// Field 4: `requested_scope`
+    pub requested_scope: ::buffa::MessageFieldView<
+        super::super::__buffa::view::RefreshRequestedScopeView<'a>,
+    >,
+    /// Field 5: `granted_authority`
+    pub granted_authority: ::buffa::MessageFieldView<
+        super::super::super::super::super::super::connections::types::v1alpha1::__buffa::view::GrantedAuthorityView<
+            'a,
+        >,
+    >,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> CredentialRefreshRecoveryInputsView<'a> {
+    /**Whether required field `original_store_version` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_original_store_version(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+    /**Whether required field `expected_bundle_generation` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_expected_bundle_generation(&self) -> bool {
+        self.__buffa_required_seen_0 & 2u64 != 0
+    }
+    /**Whether required field `fence` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_fence(&self) -> bool {
+        self.__buffa_required_seen_0 & 4u64 != 0
+    }
+    /**Whether required field `granted_authority` is set.
+
+Mirrors `is_set()` on the field: `true` after decoding a message where the field was present on the wire, and `true` on a hand-built view whose field is populated. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_granted_authority(&self) -> bool {
+        self.granted_authority.is_set()
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for CredentialRefreshRecoveryInputsView<'a> {
+    type Owned = super::super::CredentialRefreshRecoveryInputs;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.original_store_version = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.expected_bundle_generation = ::buffa::types::decode_uint64(
+                    &mut cur,
+                )?;
+                view.__buffa_required_seen_0 |= 2u64;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.fence = ::buffa::types::decode_uint64(&mut cur)?;
+                view.__buffa_required_seen_0 |= 4u64;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.requested_scope.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.requested_scope = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::RefreshRequestedScopeView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.granted_authority.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.granted_authority = ::buffa::MessageFieldView::set(
+                            <super::super::super::super::super::super::connections::types::v1alpha1::__buffa::view::GrantedAuthorityView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::CredentialRefreshRecoveryInputs,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::CredentialRefreshRecoveryInputs,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::CredentialRefreshRecoveryInputs {
+            original_store_version: self.original_store_version,
+            expected_bundle_generation: self.expected_bundle_generation,
+            fence: self.fence,
+            requested_scope: match self.requested_scope.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::RefreshRequestedScope,
+                        ::buffa::Inline<super::super::RefreshRequestedScope>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            granted_authority: match self.granted_authority.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::super::super::super::super::connections::types::v1alpha1::GrantedAuthority,
+                        ::buffa::Inline<
+                            super::super::super::super::super::super::connections::types::v1alpha1::GrantedAuthority,
+                        >,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for CredentialRefreshRecoveryInputsView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size
+            += 1u64
+                + ::buffa::types::uint64_encoded_len(self.original_store_version) as u64;
+        size
+            += 1u64
+                + ::buffa::types::uint64_encoded_len(self.expected_bundle_generation)
+                    as u64;
+        size += 1u64 + ::buffa::types::uint64_encoded_len(self.fence) as u64;
+        if self.requested_scope.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.requested_scope.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.granted_authority.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.granted_authority.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_uint64_field(1u32, self.original_store_version, buf);
+        ::buffa::types::put_uint64_field(2u32, self.expected_bundle_generation, buf);
+        ::buffa::types::put_uint64_field(3u32, self.fence, buf);
+        if self.requested_scope.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.requested_scope.write_to(__cache, buf);
+        }
+        if self.granted_authority.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.granted_authority.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for CredentialRefreshRecoveryInputsView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map
+                .serialize_entry(
+                    "originalStoreVersion",
+                    &::buffa::json_helpers::ProtoJson(&self.original_store_version),
+                )?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "expectedBundleGeneration",
+                    &::buffa::json_helpers::ProtoJson(&self.expected_bundle_generation),
+                )?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "fence",
+                    &::buffa::json_helpers::ProtoJson(&self.fence),
+                )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.requested_scope.as_option() {
+                __map.serialize_entry("requestedScope", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.granted_authority.as_option()
+            {
+                __map.serialize_entry("grantedAuthority", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for CredentialRefreshRecoveryInputsView<'a> {
+    const PACKAGE: &'static str = "trogonai.secrets.broker.custody.v1alpha1";
+    const NAME: &'static str = "CredentialRefreshRecoveryInputs";
+    const FULL_NAME: &'static str = "trogonai.secrets.broker.custody.v1alpha1.CredentialRefreshRecoveryInputs";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.CredentialRefreshRecoveryInputs";
+}
+::buffa::impl_default_view_instance!(CredentialRefreshRecoveryInputsView);
+::buffa::impl_view_reborrow!(CredentialRefreshRecoveryInputsView);
+/** Self-contained, `'static` owned view of a `CredentialRefreshRecoveryInputs` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`CredentialRefreshRecoveryInputsView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`CredentialRefreshRecoveryInputsView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct CredentialRefreshRecoveryInputsOwnedView(
+    ::buffa::OwnedView<CredentialRefreshRecoveryInputsView<'static>>,
+);
+impl CredentialRefreshRecoveryInputsOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CredentialRefreshRecoveryInputsOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CredentialRefreshRecoveryInputsOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::CredentialRefreshRecoveryInputs,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CredentialRefreshRecoveryInputsOwnedView(
+                ::buffa::OwnedView::from_owned(msg)?,
+            ),
+        )
+    }
+    /// Borrow the full [`CredentialRefreshRecoveryInputsView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &CredentialRefreshRecoveryInputsView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::CredentialRefreshRecoveryInputs {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `original_store_version`
+    #[must_use]
+    pub fn original_store_version(&self) -> u64 {
+        self.0.reborrow().original_store_version
+    }
+    /// Field 2: `expected_bundle_generation`
+    #[must_use]
+    pub fn expected_bundle_generation(&self) -> u64 {
+        self.0.reborrow().expected_bundle_generation
+    }
+    /// Field 3: `fence`
+    #[must_use]
+    pub fn fence(&self) -> u64 {
+        self.0.reborrow().fence
+    }
+    /// Presence distinguishes an omitted scope from an explicitly empty scope.
+    ///
+    /// Field 4: `requested_scope`
+    #[must_use]
+    pub fn requested_scope(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::RefreshRequestedScopeView<'_>,
+    > {
+        &self.0.reborrow().requested_scope
+    }
+    /// Field 5: `granted_authority`
+    #[must_use]
+    pub fn granted_authority(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::super::super::super::super::connections::types::v1alpha1::__buffa::view::GrantedAuthorityView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().granted_authority
+    }
+}
+impl ::core::convert::From<
+    ::buffa::OwnedView<CredentialRefreshRecoveryInputsView<'static>>,
+> for CredentialRefreshRecoveryInputsOwnedView {
+    fn from(
+        inner: ::buffa::OwnedView<CredentialRefreshRecoveryInputsView<'static>>,
+    ) -> Self {
+        CredentialRefreshRecoveryInputsOwnedView(inner)
+    }
+}
+impl ::core::convert::From<CredentialRefreshRecoveryInputsOwnedView>
+for ::buffa::OwnedView<CredentialRefreshRecoveryInputsView<'static>> {
+    fn from(wrapper: CredentialRefreshRecoveryInputsOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<
+    ::buffa::OwnedView<CredentialRefreshRecoveryInputsView<'static>>,
+> for CredentialRefreshRecoveryInputsOwnedView {
+    fn as_ref(
+        &self,
+    ) -> &::buffa::OwnedView<CredentialRefreshRecoveryInputsView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::CredentialRefreshRecoveryInputs {
+    type View<'a> = CredentialRefreshRecoveryInputsView<'a>;
+    type ViewHandle = CredentialRefreshRecoveryInputsOwnedView;
+}
+impl ::serde::Serialize for CredentialRefreshRecoveryInputsOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct RefreshRequestedScopeView<'a> {
+    /// Field 1: `scopes`
+    pub scopes: ::buffa::RepeatedView<
+        'a,
+        super::super::super::super::super::super::connections::types::v1alpha1::__buffa::view::ProviderScopeView<
+            'a,
+        >,
+    >,
+}
+impl<'a> ::buffa::MessageView<'a> for RefreshRequestedScopeView<'a> {
+    type Owned = super::super::RefreshRequestedScope;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::super::super::super::super::connections::types::v1alpha1::__buffa::view::ProviderScopeView,
+                    >(),
+                )?;
+                view.scopes
+                    .push(
+                        <super::super::super::super::super::super::connections::types::v1alpha1::__buffa::view::ProviderScopeView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<
+        super::super::RefreshRequestedScope,
+        ::buffa::DecodeError,
+    > {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<
+        super::super::RefreshRequestedScope,
+        ::buffa::DecodeError,
+    > {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::RefreshRequestedScope {
+            scopes: self
+                .scopes
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for RefreshRequestedScopeView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.scopes {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.scopes {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for RefreshRequestedScopeView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !self.scopes.is_empty() {
+            __map.serialize_entry("scopes", &*self.scopes)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for RefreshRequestedScopeView<'a> {
+    const PACKAGE: &'static str = "trogonai.secrets.broker.custody.v1alpha1";
+    const NAME: &'static str = "RefreshRequestedScope";
+    const FULL_NAME: &'static str = "trogonai.secrets.broker.custody.v1alpha1.RefreshRequestedScope";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.secrets.broker.custody.v1alpha1.RefreshRequestedScope";
+}
+::buffa::impl_default_view_instance!(RefreshRequestedScopeView);
+::buffa::impl_view_reborrow!(RefreshRequestedScopeView);
+/** Self-contained, `'static` owned view of a `RefreshRequestedScope` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`RefreshRequestedScopeView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`RefreshRequestedScopeView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct RefreshRequestedScopeOwnedView(
+    ::buffa::OwnedView<RefreshRequestedScopeView<'static>>,
+);
+impl RefreshRequestedScopeOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            RefreshRequestedScopeOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            RefreshRequestedScopeOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::RefreshRequestedScope,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            RefreshRequestedScopeOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`RefreshRequestedScopeView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &RefreshRequestedScopeView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::RefreshRequestedScope {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `scopes`
+    #[must_use]
+    pub fn scopes(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::super::super::super::super::connections::types::v1alpha1::__buffa::view::ProviderScopeView<
+            '_,
+        >,
+    > {
+        &self.0.reborrow().scopes
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<RefreshRequestedScopeView<'static>>>
+for RefreshRequestedScopeOwnedView {
+    fn from(inner: ::buffa::OwnedView<RefreshRequestedScopeView<'static>>) -> Self {
+        RefreshRequestedScopeOwnedView(inner)
+    }
+}
+impl ::core::convert::From<RefreshRequestedScopeOwnedView>
+for ::buffa::OwnedView<RefreshRequestedScopeView<'static>> {
+    fn from(wrapper: RefreshRequestedScopeOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<RefreshRequestedScopeView<'static>>>
+for RefreshRequestedScopeOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<RefreshRequestedScopeView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::RefreshRequestedScope {
+    type View<'a> = RefreshRequestedScopeView<'a>;
+    type ViewHandle = RefreshRequestedScopeOwnedView;
+}
+impl ::serde::Serialize for RefreshRequestedScopeOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

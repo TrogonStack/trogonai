@@ -27,7 +27,7 @@ use trogonai_proto::connections::types::v1alpha1::{
 use trogonai_proto::policy::egress_permissions::v1alpha1::EgressHost;
 
 use super::http_admission::HttpAdmissionRequest;
-use super::journaled_http::AdmittedHttpBinding;
+use super::journaled_http::{AdmittedHttpBinding, ProviderResponseObservation};
 use super::linear_response_policy::{LinearResponsePolicy, LinearResponsePolicyError};
 
 /// Effective finite bounds for one relay operation.
@@ -186,6 +186,14 @@ impl EgressPolicy {
     #[cfg(test)]
     pub const fn allow_non_public(self) -> bool {
         self.allow_non_public
+    }
+
+    fn permits_address(self, address: IpAddr) -> bool {
+        if self.allow_non_public {
+            address.is_loopback()
+        } else {
+            is_public_address(address)
+        }
     }
 }
 
@@ -439,9 +447,7 @@ impl HttpTransport {
     pub fn new(policy: EgressPolicy, limits: TransportLimits) -> Result<Self, TransportError> {
         let limits = limits.validated()?;
         trogon_std::install_default_crypto_provider();
-        let resolver = PolicyResolver {
-            allow_non_public: policy.allow_non_public,
-        };
+        let resolver = PolicyResolver { policy };
         let client = reqwest::Client::builder()
             .no_proxy()
             .https_only(policy.require_https)
@@ -543,11 +549,22 @@ impl HttpTransport {
     /// `secrets` contains the exact credential literals that must never be
     /// released in a header or body. The caller keeps them alive for the
     /// duration of the call.
+    #[cfg(test)]
     pub async fn send(
         &self,
         request: &PreparedProviderRequest,
         secrets: &[&[u8]],
         deadline: Duration,
+    ) -> Result<ProviderResponse, TransportError> {
+        self.send_observed(request, secrets, deadline, &mut None).await
+    }
+
+    pub(super) async fn send_observed(
+        &self,
+        request: &PreparedProviderRequest,
+        secrets: &[&[u8]],
+        deadline: Duration,
+        observation: &mut Option<ProviderResponseObservation>,
     ) -> Result<ProviderResponse, TransportError> {
         if deadline.is_zero() {
             return Err(TransportError::DeadlineExceeded);
@@ -570,7 +587,13 @@ impl HttpTransport {
             builder = builder.body(request.body.clone());
         }
         let response = builder.send().await.map_err(classify_send_error)?;
-        self.read_response(request, response, secrets).await
+        let mut received = ProviderResponseObservation {
+            status: response.status().as_u16(),
+            response_bytes: 0,
+        };
+        let result = self.read_response(request, response, secrets, &mut received).await;
+        *observation = Some(received);
+        result
     }
 
     async fn read_response(
@@ -578,6 +601,7 @@ impl HttpTransport {
         request: &PreparedProviderRequest,
         response: reqwest::Response,
         secrets: &[&[u8]],
+        observation: &mut ProviderResponseObservation,
     ) -> Result<ProviderResponse, TransportError> {
         let status = response.status().as_u16();
         let mut raw_headers: Vec<(String, Vec<u8>)> = Vec::new();
@@ -591,15 +615,18 @@ impl HttpTransport {
                 .content_length()
                 .is_some_and(|length| length > self.limits.max_response_content as u64)
         {
+            observation.response_bytes = self.limits.max_response_content as u64;
             return Err(TransportError::ResponseContentTooLarge);
         }
         let mut body = Vec::new();
         let mut response = response;
         while let Some(chunk) = response.chunk().await.map_err(classify_response_error)? {
             if body.len().saturating_add(chunk.len()) > self.limits.max_response_content {
+                observation.response_bytes = self.limits.max_response_content as u64;
                 return Err(TransportError::ResponseContentTooLarge);
             }
             body.extend_from_slice(&chunk);
+            observation.response_bytes = body.len() as u64;
         }
         let headers = self.check_response(request, status, raw_headers, &body, secrets)?;
         Ok(ProviderResponse { status, headers, body })
@@ -938,7 +965,7 @@ impl HttpTransport {
             if address.to_string() != host {
                 return Err(TransportError::InvalidDestination);
             }
-            if !self.policy.allow_non_public && !is_public_address(address) {
+            if !self.policy.permits_address(address) {
                 return Err(TransportError::EgressRefused);
             }
             return Ok(());
@@ -1322,12 +1349,12 @@ fn classify_response_error(error: reqwest::Error) -> TransportError {
 }
 
 struct PolicyResolver {
-    allow_non_public: bool,
+    policy: EgressPolicy,
 }
 
 impl Resolve for PolicyResolver {
     fn resolve(&self, name: Name) -> Resolving {
-        let allow_non_public = self.allow_non_public;
+        let policy = self.policy;
         Box::pin(async move {
             let addresses = tokio::net::lookup_host((name.as_str(), 0))
                 .await
@@ -1336,7 +1363,7 @@ impl Resolve for PolicyResolver {
             if addresses.is_empty() {
                 return Err(Box::new(TransportError::Resolve) as Box<dyn std::error::Error + Send + Sync>);
             }
-            if !allow_non_public && addresses.iter().any(|address| !is_public_address(address.ip())) {
+            if addresses.iter().any(|address| !policy.permits_address(address.ip())) {
                 return Err(Box::new(TransportError::EgressRefused) as Box<dyn std::error::Error + Send + Sync>);
             }
             Ok(Box::new(addresses.into_iter()) as Addrs)

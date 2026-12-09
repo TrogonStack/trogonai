@@ -32,6 +32,9 @@ enum ProviderRequestAbsence {
   // An identifier was supplied but the reviewed profile does not establish
   // that it is safe to retain. The provider did answer.
   PROVIDER_REQUEST_ABSENCE_UNSAFE_TO_RETAIN = 4;
+  // The MCP tool returned a result. The relay's MCP effect does not supply
+  // an HTTP status or provider request identifier to the audit record.
+  PROVIDER_REQUEST_ABSENCE_MCP_TOOL_RESPONSE = 5;
 }
 
 // The Session use a grant authorizes: Session, attempt, plan and grant, all
@@ -108,6 +111,11 @@ message ConnectionAuditFact {
     id: "connection_audit_fact.mcp_tool_mode"
     message: "MCP tool metadata is only valid for MCP_SESSION"
     expression: "!has(this.mcp_tool) || (has(this.granted) && this.mode == 4)"
+  };
+  option (buf.validate.message).cel = {
+    id: "connection_audit_fact.mcp_tool_response"
+    message: "the MCP response absence reason requires an MCP tool call"
+    expression: "!has(this.completed) || this.completed.provider_request_absence != 5 || has(this.mcp_tool)"
   };
   option (buf.validate.message).cel = {
     id: "connection_audit_fact.permit_ref_is_connection_permission"
@@ -204,7 +212,7 @@ message ConnectionUseCompleted {
       not_in: [0]
     }
   ];
-  // Present whenever the provider answered.
+  // Present when the provider answered over the relay's HTTP path.
   trogonai.connections.types.v1alpha1.ProviderStatusClass provider_status_class = 2 [(buf.validate.field).enum = {
     defined_only: true
     not_in: [0]
