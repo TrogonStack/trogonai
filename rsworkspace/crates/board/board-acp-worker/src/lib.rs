@@ -10,6 +10,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod agent_client;
+mod constants;
 mod prompt;
 mod worker;
 

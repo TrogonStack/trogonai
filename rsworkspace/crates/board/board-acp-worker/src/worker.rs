@@ -13,10 +13,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::agent_client::TaskClient;
+use crate::constants::RETRY_AFTER;
 use crate::prompt::task_prompt;
-
-/// Pause after a failed claim or a lost lease before claiming again.
-const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// Which tasks the worker takes and how it holds them.
 #[derive(Debug, Clone)]
