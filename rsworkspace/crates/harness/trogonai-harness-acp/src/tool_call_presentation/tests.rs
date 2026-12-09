@@ -49,6 +49,24 @@ fn shell_update_content_shows_the_command_output_instead_of_the_result_json() {
 }
 
 #[test]
+fn a_still_running_shell_update_names_the_session_it_keeps_running_under() {
+    let running = r#"{"session_id":"shell-25","state":"running","output_delta":"compiling\n"}"#;
+    assert_eq!(
+        shell_content(running).as_deref(),
+        Some("Still running in the background as shell-25.\ncompiling\n")
+    );
+    assert_eq!(running_shell_session("shell", running).as_deref(), Some("shell-25"));
+    assert_eq!(running_shell_session("read_file", running), None);
+    assert_eq!(
+        running_shell_session(
+            "shell",
+            r#"{"session_id":"shell-25","state":"completed","output_delta":""}"#
+        ),
+        None
+    );
+}
+
+#[test]
 fn shell_update_content_keeps_the_preview_bound_and_marks_cut_output() {
     let long = "x".repeat(500);
     assert_eq!(

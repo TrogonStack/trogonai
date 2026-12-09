@@ -124,8 +124,8 @@ fn invalid_vision_sources_return_safe_correction_before_the_provider_runs() {
 fn shell_observation_waits_cap_without_changing_commands_or_execution_deadlines() {
     for (args, expected) in [
         (
-            json!({"action":"run","command":"sleep 1","yield_time_ms":30001,"timeout_ms":900000}),
-            30000,
+            json!({"action":"run","command":"sleep 1","yield_time_ms":300001,"timeout_ms":900000}),
+            300000,
         ),
         (
             json!({"action":"interact","session_id":"shell-r","yield_time_ms":300001}),
@@ -152,6 +152,6 @@ fn a_shell_correction_uses_the_same_bounded_wait_and_cannot_execute_itself() {
     assert_eq!(correction["error"]["executed"], false);
     let retry = &correction["error"]["retry_with"];
     let admitted = shell::try_decode(retry).expect("the suggested bounded retry is executable");
-    assert_eq!(admitted.yield_time_ms, 30000);
+    assert_eq!(admitted.yield_time_ms, 300000);
     assert_eq!(admitted.timeout_ms, Some(900000));
 }

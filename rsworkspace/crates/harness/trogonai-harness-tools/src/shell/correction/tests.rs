@@ -46,8 +46,8 @@ fn request_correction_suggests_only_unambiguous_repairs_without_executing() {
             None,
         ),
         (
-            json!({"action":"run","command":"true","yield_time_ms":30001}),
-            Some(json!({"action":"run","command":"true","yield_time_ms":30000})),
+            json!({"action":"run","command":"true","yield_time_ms":300001}),
+            Some(json!({"action":"run","command":"true","yield_time_ms":300000})),
         ),
         (
             json!({"request":{"action":"run","command":"true","yield_time_ms":"1000","timeout_ms":0}}),

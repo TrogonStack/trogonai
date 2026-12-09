@@ -57,7 +57,11 @@ struct ModelSnapshot {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_guidance: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     output_delta: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
 }
 
 /// Projects only a known shell envelope; unknown wire fields retain their original representation.
