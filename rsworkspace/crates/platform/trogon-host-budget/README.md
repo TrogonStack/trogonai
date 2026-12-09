@@ -71,8 +71,10 @@ Clients find it on the default socket,
 `/tmp/host-budget-$UID.sock`, whatever their `TMPDIR`; `--socket` or
 `HOSTBUDGET_SOCKET` overrides it. A lock on `<socket>.lock` keeps a second daemon
 from starting on the same socket. With `cgroup` isolation each command runs in its own
-scope outside the unit's cgroup, so restarting the unit leaves running builds alive
-but forgets their leases, so the budget does not count them until they finish.
+scope outside the unit's cgroup, named after the socket. A daemon that stops without
+cleaning up (a crash, a restart) loses its clients, so nobody gets those commands'
+results; the next daemon on the socket stops them before it listens, and daemons on
+other sockets keep theirs.
 
 ## Agent sessions: the shim
 

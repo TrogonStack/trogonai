@@ -14,6 +14,7 @@ fn state_with(lanes: Vec<Lane>, pools: Vec<Option<Pool>>) -> Shared {
         max_pressure: 10.0,
         pools,
         isolation: Isolation::default(),
+        scope_prefix: String::new(),
         memory_high: false,
         log: None,
     }))

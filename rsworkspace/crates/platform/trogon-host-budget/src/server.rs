@@ -60,6 +60,9 @@ struct State {
     /// One jobserver per pool lane, indexed like [`Ledger::lanes`].
     pools: Vec<Option<Pool>>,
     isolation: Isolation,
+    /// The start of each command scope's name ([`crate::lifecycle::scope_prefix`]).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    scope_prefix: String,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     memory_high: bool,
     log: Option<std::fs::File>,
@@ -245,6 +248,11 @@ impl Lease {
     pub(crate) fn isolation(&self) -> Isolation {
         lock(&self.state).isolation
     }
+    /// The systemd unit this lease's command runs in under `cgroup` isolation.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn scope_unit(&self) -> String {
+        format!("{}{}-{}", lock(&self.state).scope_prefix, std::process::id(), self.id)
+    }
     /// `memory.high` for this lease, when the daemon enforces declarations.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn memory_high_mb(&self) -> Option<u64> {
@@ -309,6 +317,13 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
         );
         std::fs::remove_file(&cfg.socket)?;
     }
+    let scope_prefix = crate::lifecycle::scope_prefix(&cfg.socket);
+    // A dead daemon's commands still run in their scopes, and their clients have failed:
+    // stop them before admitting work they would compete with uncounted.
+    #[cfg(target_os = "linux")]
+    if cfg.isolation == Isolation::Cgroup {
+        crate::lifecycle::stop_leftover_scopes(&scope_prefix).await;
+    }
     let listener = UnixListener::bind(&cfg.socket).with_context(|| format!("bind {}", cfg.socket.display()))?;
     let log = cfg
         .log
@@ -332,6 +347,7 @@ pub async fn serve(cfg: Config) -> anyhow::Result<()> {
         max_pressure: cfg.max_memory_pressure,
         pools,
         isolation: cfg.isolation,
+        scope_prefix,
         memory_high: cfg.memory_high,
         log,
     }));

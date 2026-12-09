@@ -4,6 +4,14 @@
 /// smaller work shares a 4-token jobserver on top.
 pub(crate) const DEFAULT_LANES: [&str; 2] = ["big=slots,min-cpu=4", "small=pool:4"];
 
+/// 64-bit FNV-1a, which names a socket's command scopes the same way in every build.
+pub(crate) const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+pub(crate) const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+/// How long a killed command scope may take to empty before the daemon gives up on it.
+#[cfg(target_os = "linux")]
+pub(crate) const SCOPE_EMPTY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The CPU a cold build asks for.
 pub(crate) const COLD_CPU: u32 = 8;
 
