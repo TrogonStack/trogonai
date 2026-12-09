@@ -12,7 +12,7 @@ mod cache_prefix;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
-use acp_client::{AcpClient, model_turns};
+use acp_client::{AcpClient, model_turns, user_texts};
 use cache_prefix::assert_prefix_kept;
 use terminal_acceptance_tests::{Profile, Provider, Reply};
 
@@ -148,6 +148,71 @@ fn acp_chat_requests_keep_their_prefix_with_notes_session_history_and_a_skill() 
             "messages",
             &["tools", "model"],
             &format!("request {}", index + 1),
+        );
+    }
+}
+
+/// A turn that delegates to a child adds the child's report as a tool result;
+/// the parent's later requests must still repeat what they sent before.
+#[test]
+fn acp_chat_requests_keep_their_prefix_across_a_subagent_turn() {
+    let provider = Provider::new(vec![
+        Reply::Tool {
+            id: "call_child",
+            name: "subagent",
+            arguments: json!({"command": {"create": {
+                "name": "counter", "mode": "one_off", "prompt": "Say how many files the workspace holds."
+            }}}),
+        },
+        Reply::Text("The workspace holds one file."),
+        Reply::Text("The child counted one file."),
+        Reply::Text("Nothing else to do."),
+        Reply::Text("Still here after the restart."),
+    ]);
+    let profile = Profile::new("chat-cache-prefix-subagent", Some(provider.url()), false);
+    profile.enable_project_context();
+    let workspace = profile.workspace();
+    std::fs::write(workspace.join("notes.txt"), "hello\n").unwrap();
+    provider.retain_requests(&profile);
+
+    let mut client = AcpClient::spawn(&profile, &workspace);
+    let session = client.new_session(&workspace);
+    for text in ["Ask a child to count the files.", "Anything else?"] {
+        let answer = client.prompt(&session, text);
+        assert!(answer.get("error").is_none(), "{answer}");
+    }
+    client.input = None;
+    drop(client);
+
+    let mut client = AcpClient::spawn(&profile, &workspace);
+    let loaded = client.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": workspace, "mcpServers": []}),
+    );
+    assert!(loaded.get("error").is_none(), "{loaded}");
+    let answer = client.prompt(&session, "After the restart?");
+    assert!(answer.get("error").is_none(), "{answer}");
+
+    let (parent, child): (Vec<_>, Vec<_>) = model_turns(&provider)
+        .into_iter()
+        .partition(|request| user_texts(request).iter().any(|text| text.contains("Ask a child")));
+    assert_eq!(
+        (4, 1),
+        (parent.len(), child.len()),
+        "the delegating turn twice, a plain one, one after the restart; the child once"
+    );
+    assert!(
+        child[0].to_string().contains("Say how many files"),
+        "the child's request carries its task: {}",
+        child[0]
+    );
+    for (index, pair) in parent.windows(2).enumerate() {
+        assert_prefix_kept(
+            &pair[0],
+            &pair[1],
+            "messages",
+            &["tools", "model"],
+            &format!("parent request {}", index + 1),
         );
     }
 }
