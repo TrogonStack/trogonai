@@ -21,7 +21,9 @@ use crate::broker::store::{RestoreFence, RestoreFenceError, hex};
 
 mod codec;
 
-pub const EXECUTOR_REGISTRATION_SUBJECT_PREFIX: &str = "broker-executor-registration";
+mod constants;
+
+pub use constants::EXECUTOR_REGISTRATION_SUBJECT_PREFIX;
 
 /// Defines the event stream owned by the trusted executor provisioner.
 pub fn executor_registration_stream_config(name: impl Into<String>) -> stream::Config {

@@ -4,13 +4,18 @@
 mod process_acceptance;
 
 use std::net::{SocketAddr, TcpListener};
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 
+#[cfg(unix)]
+use process_acceptance::KeyCustodyProcess;
 use process_acceptance::{NativeProcessProvisioning, OAuthProviderLaunch, OAuthProviderProcess};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 use url::Url;
 
 #[tokio::test]
@@ -58,12 +63,11 @@ async fn native_process_provisioning_preflight() {
 #[tokio::test]
 #[ignore = "requires the built native Key Custody binary"]
 async fn native_key_custody_uses_the_shared_docker_authorities() {
-    use std::path::PathBuf;
-
-    use process_acceptance::KeyCustodyProcess;
-
-    let binary =
-        PathBuf::from(std::env::var_os("TROGON_NATIVE_KEY_CUSTODY_BINARY").expect("native Key Custody binary path"));
+    let binary = PathBuf::from(
+        SystemEnv
+            .var_os("TROGON_NATIVE_KEY_CUSTODY_BINARY")
+            .expect("native Key Custody binary path"),
+    );
     tokio::time::timeout(Duration::from_secs(240), async {
         let provisioning = NativeProcessProvisioning::start_current_test_oauth(loopback_url("/oauth/callback"))
             .await

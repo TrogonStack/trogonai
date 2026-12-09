@@ -51,7 +51,21 @@ use super::*;
 
 #[path = "../../../tests/support/openbao.rs"]
 mod openbao_fixture;
+use crate::broker::acquisition::{AcceptAcquisition, RecordDispatch};
+use crate::broker::custody::ClaimCustodyOperation;
+use crate::broker::custody_admission::ScopedCustodyCredentialHistory;
+use crate::broker::startup::{NativeOAuthRecovery, NativeOAuthRecoveryProgress};
+use crate::broker::store::{BrokerStoreConfig, BrokerStores, acquisition_stream_id, custody_stream_id};
+use async_nats::jetstream::kv;
 use openbao_fixture::{OpenBaoFixture, provision_transit, scoped_token};
+use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
+use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, ConnectionRef, ProxyBindingRef};
+use trogonai_proto::secrets::broker::custody::v1alpha1::{
+    CredentialRefreshRecoveryInputs, CredentialRefreshRef, RefreshRequestedScope,
+};
+use trogonai_proto::secrets::broker::v1alpha1::{
+    AcquisitionId, AcquisitionRef, ConnectorCredentialUse, connector_credential_use,
+};
 
 type History = CredentialHistoryStore<JetStreamStore<CredentialHistorySubjects>>;
 type Envelope = KsmTokenSetEnvelope<FixedKeySeries, InMemoryKeyManagement>;
@@ -1203,22 +1217,6 @@ async fn openbao_expired_sender_without_a_successor_is_fenced_through_the_broker
 #[cfg(feature = "connector-authority")]
 #[tokio::test]
 async fn native_recovery_resolves_the_pinned_custody_link_before_using_openbao() {
-    use async_nats::jetstream::kv;
-    use trogonai_proto::connections::audit::v1alpha1::GrantedUse;
-    use trogonai_proto::connections::types::v1alpha1::{ConnectionGrantRef, ConnectionRef, ProxyBindingRef};
-    use trogonai_proto::secrets::broker::custody::v1alpha1::{
-        CredentialRefreshRecoveryInputs, CredentialRefreshRef, RefreshRequestedScope,
-    };
-    use trogonai_proto::secrets::broker::v1alpha1::{
-        AcquisitionId, AcquisitionRef, ConnectorCredentialUse, connector_credential_use,
-    };
-
-    use crate::broker::acquisition::{AcceptAcquisition, RecordDispatch};
-    use crate::broker::custody::ClaimCustodyOperation;
-    use crate::broker::custody_admission::ScopedCustodyCredentialHistory;
-    use crate::broker::startup::{NativeOAuthRecovery, NativeOAuthRecoveryProgress};
-    use crate::broker::store::{BrokerStoreConfig, BrokerStores, acquisition_stream_id, custody_stream_id};
-
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let history = open_history(&server).await;

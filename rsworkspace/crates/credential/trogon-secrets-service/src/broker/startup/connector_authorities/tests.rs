@@ -22,9 +22,20 @@ use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::secrets::broker::v1alpha1::AcquisitionId;
 
+use super::super::{NativeConnectorExchangeInputs, NativeConnectorExchangeRoute};
 use super::*;
+use crate::AdmissionLimit;
 use crate::RequesterXkey;
+use crate::account_identity::{ACCOUNT_IDENTITY_REGISTRY_BUCKET, XkeyAccountIdentityProbeSealer};
+use crate::account_identity::{
+    AccountIdentityKey, FingerprintBoundary, FingerprintInput, IdentityAppBoundary, IdentityOwner, KeyError,
+    ProviderIdentityTuple, RegistryScope,
+};
 use crate::authorization_code_custody::ConnectorAttemptReader;
+use crate::authorization_code_custody::SealedVerifierOpener as _;
+use crate::authorization_code_custody::{
+    AuthorizationCodeStage, StageAuthorizationCodeRequest, StageFailure, StagedAuthorizationCode,
+};
 use crate::broker::BrokerStores;
 use crate::broker::admission::{
     AccountClaimQuery, AccountClaimSource, ConnectionHistory, GrantHistory, InvocationEvidenceSource, InvocationQuery,
@@ -36,7 +47,43 @@ use crate::broker::ports::AdmissionContext;
 use crate::broker::store::{
     BrokerStoreConfig, RESTORE_FENCE_BUCKET as BROKER_RESTORE_BUCKET, RestoreFence as BrokerRestoreFence,
 };
+use crate::broker_credential_history::CREDENTIAL_HISTORY_STREAM;
+use crate::broker_credential_history::CredentialHistoryStoreConfig;
+use crate::broker_material::UnavailableClientAuthentication;
+use crate::capsule::{CapsuleAdmission, CapsuleCaller, CapsuleScope};
 use crate::capsule::{CapsuleRegistryError, CapsuleServiceRegistry};
+use crate::oauth_state::{OAuthStateAudience, OAuthStateClaims};
+use crate::provider_app_client_authentication::UnavailableCodeExchangeAuthenticationContext;
+use crate::provider_grants::{ProviderGrantEffects, ReqwestProviderHttp};
+use crate::stage_custody::{
+    PromotedStageMaterial, StageAuthority, StageCaller, StageError, StageMaterial, StageMaterialAdapterError,
+    StageMaterialPromotion, StageMethod, StageWriteContextSource, StagedStoreAssignmentSource,
+};
+use crate::{SealedValue, TenantAccount, XkeySealer};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use buffa_types::google::protobuf::Timestamp;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+use trogon_credential_domain::CredentialOwnerId;
+use trogon_decider_nats::{StreamSubject, append_stream};
+use trogon_decider_runtime::{Event, EventEncode, EventId, EventType, Headers};
+use trogon_service_config::SecretReference;
+use trogon_session_plan::{
+    AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactStoreError, AgentConfigurationArtifactWriter,
+    provision_agent_configuration_artifact_stream,
+};
+use trogon_session_plan::{
+    AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionHistoryError, AgentRevisionReadError,
+    AgentRevisionStreamId, provision_agent_revision_history_stream, wire::agent,
+};
+use trogon_std::SecretString;
+use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
+use trogonai_proto::connections::types::v1alpha1::ProviderSubjectKind;
+use trogonai_proto::connections::types::v1alpha1::{
+    AuthorizationAttemptId, AuthorizationAttemptRef, ProviderAppId, ProviderAppParent, ProviderAppRef,
+    provider_app_parent,
+};
+use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
 
 const GRANTS: &str = "CONNECTOR_GRANTS_TEST";
 const PERMITS: &str = "CONNECTOR_PERMITS_TEST";
@@ -88,12 +135,6 @@ fn read_config(document: String) -> Result<ConnectorAuthorityConfig, ConnectorAu
 
 #[tokio::test]
 async fn callback_startup_opens_only_the_registered_recipient() {
-    use trogon_service_config::SecretReference;
-    use trogon_std::SecretString;
-
-    use crate::authorization_code_custody::SealedVerifierOpener as _;
-    use crate::{SealedValue, TenantAccount, XkeySealer};
-
     let history = config_file("nats://history.example:4222", "nats://restore.example:4222");
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
     let service = XKey::new();
@@ -167,15 +208,6 @@ broker_recipient_seed_file = "/test/broker-recipient.seed"
 
 #[tokio::test]
 async fn callback_startup_pins_the_exact_app_and_registered_service_keys() {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use buffa_types::google::protobuf::Timestamp;
-    use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
-    use trogonai_proto::connections::types::v1alpha1::{
-        AuthorizationAttemptId, ProviderAppId, ProviderAppParent, ProviderAppRef, provider_app_parent,
-    };
-
-    use crate::oauth_state::{OAuthStateAudience, OAuthStateClaims};
-
     let history = config_file("nats://history.example:4222", "nats://restore.example:4222");
     assert!(matches!(
         read_config(history.clone()).unwrap().oauth_callbacks(),
@@ -314,9 +346,6 @@ fn opens_stage_authority_only_for_a_registered_tenant_and_provisioned_histories(
 #[tokio::test]
 #[ignore = "run in a subprocess so a startup stack overflow is reported by the parent"]
 async fn configured_native_custody_fixture() {
-    use crate::stage_custody::{StageAuthority, StageCaller, StageError, StageMethod};
-    use trogonai_proto::connections::types::v1alpha1::{AuthorizationAttemptId, AuthorizationAttemptRef};
-
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let history = server.jetstream().await;
     let document = config_file(server.address(), "nats://restore.example:4222");
@@ -481,8 +510,6 @@ async fn verify_attempt_bound_stage_context(
     caller: &crate::stage_custody::StageCaller,
     attempt: &trogonai_proto::connections::types::v1alpha1::AuthorizationAttemptRef,
 ) {
-    use crate::stage_custody::{StageMaterialAdapterError, StageWriteContextSource};
-
     let (identity, write_context) = startup
         .open_attempt_bound_stage_write_context(tenant, parent)
         .await
@@ -501,9 +528,6 @@ async fn verify_native_identity_route(
     without_worker: TenantAccount,
     parent: &ProjectResourceParent,
 ) {
-    use crate::account_identity::history_authority::AccountIdentityProbeWorkerRegistry as _;
-    use crate::broker_credential_history::CredentialHistoryStoreConfig;
-
     let worker = startup
         .oauth_callbacks()
         .unwrap()
@@ -553,16 +577,6 @@ async fn verify_configured_custody(
     tenant: &TenantAccount,
     parent: &ProjectResourceParent,
 ) {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use tokio::sync::oneshot;
-    use tokio_util::sync::CancellationToken;
-    use trogonai_proto::secrets::v1alpha1::SecretVersionRef;
-
-    use crate::AdmissionLimit;
-    use crate::account_identity::{ACCOUNT_IDENTITY_REGISTRY_BUCKET, XkeyAccountIdentityProbeSealer};
-    use crate::broker_credential_history::CREDENTIAL_HISTORY_STREAM;
-    use crate::stage_custody::{PromotedStageMaterial, StageError, StageMaterial, StageMaterialPromotion};
-
     struct DeniedMaterial;
 
     impl StageMaterial for DeniedMaterial {
@@ -623,23 +637,6 @@ async fn verify_native_exchange_route(
     parent: ProjectResourceParent,
     broker_key: XKey,
 ) {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use trogon_service_config::SecretReference;
-    use trogon_std::SecretString;
-    use trogonai_proto::connections::types::v1alpha1::{
-        AuthorizationAttemptRef, ProviderAppId, ProviderAppParent, ProviderAppRef, provider_app_parent,
-    };
-
-    use super::super::{NativeConnectorExchangeInputs, NativeConnectorExchangeRoute};
-    use crate::XkeySealer;
-    use crate::authorization_code_custody::{
-        AuthorizationCodeStage, StageAuthorizationCodeRequest, StageFailure, StagedAuthorizationCode,
-    };
-    use crate::broker_material::UnavailableClientAuthentication;
-    use crate::capsule::{CapsuleAdmission, CapsuleCaller, CapsuleScope};
-    use crate::provider_app_client_authentication::UnavailableCodeExchangeAuthenticationContext;
-    use crate::provider_grants::{ProviderGrantEffects, ReqwestProviderHttp};
-
     struct UnusedStage;
 
     impl AuthorizationCodeStage for UnusedStage {
@@ -871,11 +868,6 @@ url = "nats://sessions.example:4222"
 
 #[tokio::test]
 async fn ready_session_artifacts_attach_to_an_existing_protected_stream() {
-    use trogon_session_plan::{
-        AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactStoreError, AgentConfigurationArtifactWriter,
-        provision_agent_configuration_artifact_stream, wire::agent,
-    };
-
     let server = JetStreamTestServer::start().await;
     let base = config_file("nats://history.example:4222", "nats://restore.example:4222");
     let tenant = KeyPair::new_account().public_key();
@@ -960,13 +952,6 @@ async fn verify_broker_agent_revision_reader(
     configuration: trogon_session_plan::wire::agent::AgentConfigurationRef,
     expected: &[u8],
 ) {
-    use trogon_decider_nats::{StreamSubject, append_stream};
-    use trogon_decider_runtime::{Event, EventEncode, EventId, EventType, Headers};
-    use trogon_session_plan::{
-        AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionHistoryError, AgentRevisionReadError,
-        AgentRevisionStreamId, provision_agent_revision_history_stream, wire::agent,
-    };
-
     assert!(matches!(
         history.open_agent_revisions().await,
         Err(ConnectorAuthoritiesError::AgentRevisionReader(
@@ -1013,13 +998,6 @@ async fn verify_broker_agent_revision_reader(
 
 #[tokio::test]
 async fn account_identity_keys_require_the_exact_scope_and_live_restore_fence() {
-    use crate::account_identity::{
-        AccountIdentityKey, AccountIdentityKeys as _, FingerprintBoundary, FingerprintInput, IdentityAppBoundary,
-        IdentityOwner, KeyError, ProviderIdentityTuple, RegistryScope,
-    };
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use trogonai_proto::connections::types::v1alpha1::ProviderSubjectKind;
-
     let server = JetStreamTestServer::start().await;
     let nats = server.jetstream().await;
     let bucket = nats
@@ -1156,11 +1134,6 @@ policy = "token-set-stage-destroy"
 
 #[tokio::test]
 async fn staged_owner_assignment_requires_exact_tenant_project_and_service() {
-    use trogon_credential_domain::CredentialOwnerId;
-    use trogonai_proto::connections::types::v1alpha1::{AuthorizationAttemptId, AuthorizationAttemptRef};
-
-    use crate::stage_custody::{StageCaller, StageMethod, StagedStoreAssignmentSource};
-
     let history = config_file("nats://history.example:4222", "nats://restore.example:4222");
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
     let foreign = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
@@ -1284,8 +1257,6 @@ fn key_custody_startup_uses_only_the_configured_reader() {
 #[tokio::test]
 #[ignore = "run in a subprocess by key_custody_startup_uses_only_the_configured_reader"]
 async fn key_custody_startup_fixture() {
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
     let connector = JetStreamTestServer::start_with_atomic_batches().await;
     let key_custody = JetStreamTestServer::start_with_atomic_batches().await;
     let connector_js = connector.jetstream().await;

@@ -25,12 +25,10 @@ mod tests;
 
 pub use key_management::{KeyManagementSealing, KeyManagementSealingError, SessionSealingKeySource};
 
-pub const MAX_SEALED_SESSION_FACT_BYTES: usize = 262_144;
-pub const MAX_SESSION_FACT_PLAINTEXT_BYTES: usize = 131_072;
+mod constants;
 
-const MAX_WRAPPED_DEK_BYTES: usize = 65_536;
-const MAX_WRAPPING_KEYS: usize = 2;
-const MAX_CONTEXT_TEXT_BYTES: usize = 4_096;
+use constants::{MAX_CONTEXT_TEXT_BYTES, MAX_WRAPPED_DEK_BYTES, MAX_WRAPPING_KEYS};
+pub use constants::{MAX_SEALED_SESSION_FACT_BYTES, MAX_SESSION_FACT_PLAINTEXT_BYTES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SessionSealingConfigError {

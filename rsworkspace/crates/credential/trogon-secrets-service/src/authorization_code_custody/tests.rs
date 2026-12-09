@@ -1,15 +1,29 @@
 use super::OAuthExchangeStateBinder;
 use super::RegisteredExchangeCallers;
+#[cfg(feature = "connector-authority")]
+use super::startup::connector_native_code_exchange;
+#[cfg(feature = "connector-authority")]
+use crate::capsule::CapsuleCaller;
 use crate::capsule::{CapsuleServiceRegistration, StaticCapsuleRegistry, UnavailableCapsuleRegistry};
 use crate::oauth_state::{
     OAuthStateAudience, OAuthStateClaims, OAuthStateEnvironment, OAuthStateKeyEntry, OAuthStateKeyMaterial,
     OAuthStateKeyRing, OAuthStateKeyRingAdapter,
 };
+#[cfg(feature = "connector-authority")]
+use crate::stage_custody::{AuthorizationCodeStageDispatcher, StageCallerIdentity};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+#[cfg(feature = "connector-authority")]
+use trogon_connector_control::authorization_attempts::{
+    AttemptStore, AttemptTransition, AuthorizationAttemptState, BeginAuthorization,
+};
 use trogon_credential_domain::RuntimeServiceId;
+#[cfg(feature = "connector-authority")]
+use trogon_decider_runtime::CommandId;
 use trogon_key_management::TenantId;
+#[cfg(feature = "connector-authority")]
+use trogonai_proto::connections::authorization_attempts::state::v1alpha1::{State, state};
 use trogonai_proto::connections::authorization_attempts::v1alpha1::{StateNonceId, StateSigningKeyVersion};
 use zeroize::Zeroizing;
 
@@ -337,16 +351,6 @@ async fn live_state_binder_requires_exact_tenant_and_committed_state_claims() {
 #[cfg(feature = "connector-authority")]
 #[tokio::test]
 async fn native_startup_bridge_composes_authoritative_attempt_and_state() {
-    use trogon_connector_control::authorization_attempts::{
-        AttemptStore, AttemptTransition, AuthorizationAttemptState, BeginAuthorization,
-    };
-    use trogon_decider_runtime::CommandId;
-    use trogonai_proto::connections::authorization_attempts::state::v1alpha1::{State, state};
-
-    use super::startup::connector_native_code_exchange;
-    use crate::capsule::CapsuleCaller;
-    use crate::stage_custody::{AuthorizationCodeStageDispatcher, StageCallerIdentity};
-
     #[derive(Clone, Debug, thiserror::Error)]
     #[error("fake attempt store failure")]
     struct FakeAttemptStoreError;

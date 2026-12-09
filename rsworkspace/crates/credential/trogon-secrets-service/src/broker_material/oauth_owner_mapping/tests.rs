@@ -24,6 +24,7 @@ use crate::broker_credential_history::{
 };
 
 use super::*;
+use crate::broker_material::OAuthCredentialStateSource;
 
 fn tenant() -> NodeId {
     NodeId {
@@ -179,7 +180,6 @@ async fn jetstream_owner_resolution_proves_the_requested_custody_project() {
         .await
         .unwrap();
     let scoped_history = ScopedCustodyCredentialHistory::new(history.inner().clone());
-    use crate::broker_material::OAuthCredentialStateSource;
     let first_state = OAuthCredentialStateSource::load(&scoped_history, &first.resource_parent, &secret())
         .await
         .unwrap()

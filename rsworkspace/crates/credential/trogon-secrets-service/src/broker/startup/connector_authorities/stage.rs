@@ -10,7 +10,7 @@ use crate::stage_custody::{
 };
 use crate::{OwnerHolding, TenantAccount, TenantOwners};
 
-use super::ConnectorAuthoritiesError;
+use super::ConnectorAuthoritiesError::{self, InvalidStageStoreOwner, MissingStageStoreOwner};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,7 +25,6 @@ pub(super) struct StagedOwnerAssignments(BTreeMap<(TenantAccount, String), Crede
 
 impl StagedOwnerAssignments {
     pub(super) fn from_wire(wire: Vec<StagedOwnerWire>) -> Result<Self, ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::InvalidStageStoreOwner;
         let mut owners = BTreeMap::new();
         let mut assigned = BTreeSet::new();
         for entry in wire {
@@ -48,7 +47,6 @@ impl StagedOwnerAssignments {
         owners: &impl TenantOwners,
         callers: &impl CapsuleServiceRegistry,
     ) -> Result<ScopedStageAssignment, ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::MissingStageStoreOwner;
         let project_id = project.project_id.as_option().ok_or(MissingStageStoreOwner)?;
         let owner = self
             .0

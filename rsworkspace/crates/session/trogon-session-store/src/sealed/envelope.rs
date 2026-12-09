@@ -9,9 +9,9 @@ use super::{
     SessionKeyWrap, SessionSealingLease,
 };
 
-const STREAM_EVENT_LABEL: &str = "trogon/sealing/stream-event/v1";
-const NONCE_LEN: usize = 12;
-const TAG_LEN: usize = 16;
+mod constants;
+
+use constants::{NONCE_LEN, STREAM_EVENT_LABEL, TAG_LEN};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
 #[repr(i32)]

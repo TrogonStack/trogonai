@@ -15,10 +15,9 @@ use super::{
     SessionSealingLease,
 };
 
-const SEALING_PURPOSE: &str = "sealing";
-const SEALING_RESOURCE_TYPE: &str = "trogon.sealing/series";
-const DEK_LABEL: &str = "trogon/sealing/dek/v1";
-const KEY_LEN: usize = 32;
+mod constants;
+
+use constants::{DEK_LABEL, KEY_LEN, SEALING_PURPOSE, SEALING_RESOURCE_TYPE};
 
 #[derive(Debug, thiserror::Error)]
 pub enum KeyManagementSealingError<S, K>

@@ -26,13 +26,12 @@ use trogon_nats::jetstream::{is_create_stream_already_exists, is_get_stream_not_
 use crate::artifact::{AgentConfigurationArtifactReadError, AgentConfigurationArtifactReader};
 use crate::wire::{agent, agent_state};
 
-pub const MAX_AGENT_ID_BYTES: usize = 128;
-pub const MAX_AGENT_EVENT_BYTES: usize = 262_144;
-pub const MAX_AGENT_HISTORY_BYTES: usize = 64 * 1024 * 1024;
-pub const DEFAULT_MAX_AGENT_REVISION_EVENTS: u64 = 4096;
+mod constants;
 
-const HISTORY_STREAM_MAX_BYTES: i64 = 1024 * 1024 * 1024;
-const HISTORY_STREAM_MAX_MESSAGES: i64 = 1_000_000;
+pub use constants::{
+    DEFAULT_MAX_AGENT_REVISION_EVENTS, MAX_AGENT_EVENT_BYTES, MAX_AGENT_HISTORY_BYTES, MAX_AGENT_ID_BYTES,
+};
+use constants::{HISTORY_STREAM_MAX_BYTES, HISTORY_STREAM_MAX_MESSAGES};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentRevisionHistoryConfig {

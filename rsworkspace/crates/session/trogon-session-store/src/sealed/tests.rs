@@ -21,7 +21,7 @@ const SESSION: &str = "session-1";
 
 #[derive(Debug, thiserror::Error)]
 #[error("authority unavailable")]
-struct AuthorityUnavailable;
+struct AuthorityUnavailableError;
 
 #[derive(Clone)]
 struct TestAuthority {
@@ -45,19 +45,19 @@ impl TestAuthority {
         }
     }
 
-    fn lease(&self, context: &SessionFactContext) -> Result<SessionSealingLease, AuthorityUnavailable> {
+    fn lease(&self, context: &SessionFactContext) -> Result<SessionSealingLease, AuthorityUnavailableError> {
         if self.fail {
-            return Err(AuthorityUnavailable);
+            return Err(AuthorityUnavailableError);
         }
         let series = self.series_override.clone().unwrap_or_else(|| context.series());
         let key_ref = SessionDataKeyRef::new(series, NonZeroU32::new(1).unwrap()).unwrap();
         SessionSealingLease::new(key_ref, Zeroizing::new(self.data_key), self.wraps.clone())
-            .map_err(|_| AuthorityUnavailable)
+            .map_err(|_| AuthorityUnavailableError)
     }
 }
 
 impl SessionSealingAuthority for TestAuthority {
-    type Error = AuthorityUnavailable;
+    type Error = AuthorityUnavailableError;
 
     async fn seal_lease(&self, context: &SessionFactContext) -> Result<SessionSealingLease, Self::Error> {
         self.lease(context)
@@ -70,7 +70,7 @@ impl SessionSealingAuthority for TestAuthority {
         _wraps: &[SessionKeyWrap],
     ) -> Result<SessionSealingLease, Self::Error> {
         if self.fail {
-            return Err(AuthorityUnavailable);
+            return Err(AuthorityUnavailableError);
         }
         let mut lease = self.lease(context)?;
         if let Some(generation) = self.open_generation {
@@ -385,7 +385,7 @@ fn oversized_inputs_and_unavailable_authority_fail_closed() {
             "trogonai.session.sessions.v1alpha1.SessionStarted",
             &original(),
         )),
-        Err(SealedSessionFactCodecError::Authority(AuthorityUnavailable))
+        Err(SealedSessionFactCodecError::Authority(AuthorityUnavailableError))
     ));
 }
 

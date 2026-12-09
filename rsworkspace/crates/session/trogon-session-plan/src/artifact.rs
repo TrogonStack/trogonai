@@ -12,13 +12,12 @@ use trogon_nats::jetstream::{PublishOutcome, is_create_stream_already_exists, is
 
 use crate::wire::agent;
 
-pub const MAX_AGENT_CONFIGURATION_BYTES: usize = 65_536;
-pub const MAX_STORED_AGENT_CONFIGURATION_BYTES: usize = MAX_AGENT_CONFIGURATION_BYTES + 128;
+mod constants;
 
-const ARTIFACT_STREAM_MAX_BYTES: i64 = 1024 * 1024 * 1024;
-const ARTIFACT_STREAM_MAX_MESSAGES: i64 = 1_000_000;
-const ARTIFACT_ACK_TIMEOUT: Duration = Duration::from_secs(5);
-const ARTIFACT_DUPLICATE_WINDOW: Duration = Duration::from_secs(120);
+use constants::{
+    ARTIFACT_ACK_TIMEOUT, ARTIFACT_DUPLICATE_WINDOW, ARTIFACT_STREAM_MAX_BYTES, ARTIFACT_STREAM_MAX_MESSAGES,
+};
+pub use constants::{MAX_AGENT_CONFIGURATION_BYTES, MAX_STORED_AGENT_CONFIGURATION_BYTES};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentConfigurationArtifactStoreConfig {

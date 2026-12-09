@@ -23,6 +23,7 @@ use crate::broker_material::{
 };
 
 use super::{ConnectorAuthorities, ConnectorAuthoritiesError, ScopedCredentialHistory};
+use NativeOAuthRecoveryProgress::{Ignored, Pending, Settled};
 
 mod delivery;
 pub use delivery::{NativeOAuthRecoveryDeliveryError, NativeOAuthRecoveryWorker};
@@ -110,7 +111,6 @@ where
         link: &CredentialRefreshRef,
         observed_at: SystemTime,
     ) -> Result<NativeOAuthRecoveryProgress, NativeOAuthRecoveryError> {
-        use NativeOAuthRecoveryProgress::{Ignored, Pending, Settled};
         let (Some(inputs), Some(project), Some(secret), Some(refresh_id)) = (
             link.recovery_inputs.as_option(),
             link.resource_parent.as_option(),

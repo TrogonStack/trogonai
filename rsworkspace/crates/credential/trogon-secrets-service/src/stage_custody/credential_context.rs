@@ -28,10 +28,9 @@ use super::material_adapter::{
 use super::ports::StageCaller;
 use crate::TenantAccount;
 
-const PROVIDER_TOKEN_TYPE: &str = "Bearer";
-const FENCE_DOMAIN: &[u8] = b"trogonai.secrets.exchange.stage-fence.v1";
-const AUDIT_CORRELATION_DOMAIN: &[u8] = b"trogonai.secrets.exchange.stage-audit.v1";
-const STORE_CORRELATION_DOMAIN: &[u8] = b"trogonai.secrets.exchange.stage-store.v1";
+mod constants;
+
+use constants::{AUDIT_CORRELATION_DOMAIN, FENCE_DOMAIN, PROVIDER_TOKEN_TYPE, STORE_CORRELATION_DOMAIN};
 
 /// Resolves the exact staging credential context from protected attempt
 /// history.

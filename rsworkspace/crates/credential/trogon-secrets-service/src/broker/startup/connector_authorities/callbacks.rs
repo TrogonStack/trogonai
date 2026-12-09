@@ -31,7 +31,10 @@ use crate::oauth_state::{
 };
 use crate::{RequesterXkey, TenantAccount, XkeySealer};
 
-use super::ConnectorAuthoritiesError;
+use super::ConnectorAuthoritiesError::{
+    self, InvalidCallbackKeys, InvalidIdentityProbeWorker, InvalidOAuthCallbacks, MissingCallbackKeys,
+    MissingOAuthStateRing,
+};
 
 /// Operator-pinned callback URLs and public service identities for one environment.
 #[derive(Clone)]
@@ -63,8 +66,6 @@ impl NativeConnectorCallbacks {
         env: &impl ReadEnv,
         fs: &impl ReadFile,
     ) -> Result<NativeCallbackCapsules, ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::{InvalidCallbackKeys, MissingCallbackKeys};
-
         let broker = self.services.broker(tenant).await.map_err(|_| MissingCallbackKeys)?;
         let recipient_file = self
             .broker_recipient_seed_files
@@ -105,7 +106,6 @@ impl NativeConnectorCallbacks {
         app: &ProviderAppRef,
         fs: &impl ReadFile,
     ) -> Result<OAuthStateKeyRingAdapter, ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::MissingOAuthStateRing;
         self.services
             .connections_service(tenant)
             .await
@@ -295,7 +295,6 @@ struct CallbackServicesWire {
 
 impl CallbackServicesWire {
     fn into_registration(self) -> Result<CapsuleServiceRegistration, ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::InvalidOAuthCallbacks;
         let tenant = TenantAccount::parse(&self.tenant).map_err(|_| InvalidOAuthCallbacks)?;
         let connections = RuntimeServiceId::new(self.connections_service).map_err(|_| InvalidOAuthCallbacks)?;
         let broker = RuntimeServiceId::new(self.broker_service).map_err(|_| InvalidOAuthCallbacks)?;
@@ -310,7 +309,6 @@ impl CallbackServicesWire {
 
 impl CallbackConfigWire {
     pub(super) fn into_callbacks(self) -> Result<NativeConnectorCallbacks, ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::InvalidOAuthCallbacks;
         if self.apps.is_empty() || self.services.is_empty() {
             return Err(InvalidOAuthCallbacks);
         }
@@ -348,7 +346,6 @@ impl CallbackConfigWire {
         }
         let mut probe_workers = BTreeMap::new();
         for wire in self.identity_probe_workers {
-            use ConnectorAuthoritiesError::InvalidIdentityProbeWorker;
             let tenant = TenantAccount::parse(&wire.tenant).map_err(|_| InvalidIdentityProbeWorker)?;
             let worker = RuntimeServiceId::new(wire.service).map_err(|_| InvalidIdentityProbeWorker)?;
             let sender = RequesterXkey::parse(&wire.sender_xkey).map_err(|_| InvalidIdentityProbeWorker)?;

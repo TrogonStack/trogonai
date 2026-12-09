@@ -10,7 +10,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use async_nats::jetstream::kv;
 use nkeys::{KeyPair, XKey};
+use std::time::SystemTime;
+use trogon_nats::test_support::JetStreamTestServer;
+use trogon_secrets_service::broker::executor_authority::jetstream::{
+    JetStreamExecutorRegistrationOwner, executor_registration_stream_config,
+};
+use trogon_secrets_service::broker::executor_authority::{ExecutorRegistrationKey, ExecutorRegistrationOwner};
+use trogon_secrets_service::broker::store::{RESTORE_FENCE_BUCKET, RestoreFence};
+use trogonai_proto::connections::types::v1alpha1::PrincipalId;
+use trogonai_proto::hierarchy::v1alpha1::NodeId;
 
 /// What the sealing key seed variable holds when the dump runs. The dump never
 /// reads it, so it need not be a seed, and no output may show it.
@@ -279,18 +289,6 @@ fn config_dump_refuses_a_configuration_the_way_startup_does() {
 
 #[tokio::test]
 async fn executor_registration_command_issues_and_withdraws_on_protected_history() {
-    use std::time::SystemTime;
-
-    use async_nats::jetstream::kv;
-    use trogon_nats::test_support::JetStreamTestServer;
-    use trogon_secrets_service::broker::executor_authority::jetstream::{
-        JetStreamExecutorRegistrationOwner, executor_registration_stream_config,
-    };
-    use trogon_secrets_service::broker::executor_authority::{ExecutorRegistrationKey, ExecutorRegistrationOwner};
-    use trogon_secrets_service::broker::store::{RESTORE_FENCE_BUCKET, RestoreFence};
-    use trogonai_proto::connections::types::v1alpha1::PrincipalId;
-    use trogonai_proto::hierarchy::v1alpha1::NodeId;
-
     let history_server = JetStreamTestServer::start_with_atomic_batches().await;
     let history = history_server.jetstream().await;
     let restore_server = JetStreamTestServer::start().await;

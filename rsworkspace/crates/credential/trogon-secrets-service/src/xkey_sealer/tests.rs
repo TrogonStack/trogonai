@@ -1,6 +1,7 @@
 use nkeys::{KeyPair, XKey};
 
 use super::*;
+use crate::broker_material::ReplySealer;
 
 fn secret(value: &str) -> SecretString {
     SecretString::new(value).unwrap()
@@ -42,8 +43,6 @@ fn seals_so_only_the_requester_opens_it_from_the_service() {
 #[cfg(feature = "connector-authority")]
 #[test]
 fn broker_reply_opens_with_the_configured_service_public_key() {
-    use crate::broker_material::ReplySealer;
-
     let service = XKey::new();
     let requester = XKey::new();
     let recipient = RequesterXkey::parse(&requester.public_key()).unwrap();

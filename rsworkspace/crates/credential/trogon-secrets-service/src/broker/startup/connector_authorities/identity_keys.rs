@@ -13,7 +13,7 @@ use crate::account_identity::{
 };
 use crate::broker::store::RestoreFence;
 
-use super::ConnectorAuthoritiesError;
+use super::ConnectorAuthoritiesError::{self, InvalidAccountIdentityKeys};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,7 +41,6 @@ pub(super) struct IdentityKeyRingFiles {
 
 impl IdentityKeyRingFiles {
     pub(super) fn from_wire(wire: IdentityKeyRingWire) -> Result<(RegistryScope, Self), ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::InvalidAccountIdentityKeys;
         let tenant = TenantAccount::parse(&wire.tenant).map_err(|_| InvalidAccountIdentityKeys)?;
         let scope = RegistryScope::new(tenant, wire.project).map_err(|_| InvalidAccountIdentityKeys)?;
         let mut files = BTreeMap::new();

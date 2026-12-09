@@ -12,14 +12,12 @@ use super::{
     TokenSetCreatePolicy, TokenSetLocator, TokenSetRef, TokenSetStoreError,
 };
 
-const READ_CHILD_TOKEN_USES: u32 = 2;
-const CAS_CHILD_TOKEN_USES: u32 = 3;
-const CREATE_CHILD_TOKEN_USES: u32 = 5;
-const DESTROY_CHILD_TOKEN_USES: u32 = 2;
-const READ_CHILD_TOKEN_DISPLAY_NAME: &str = "token-set-material-read";
-const CAS_CHILD_TOKEN_DISPLAY_NAME: &str = "token-set-material-write";
-const CREATE_CHILD_TOKEN_DISPLAY_NAME: &str = "token-set-material-create";
-const DESTROY_CHILD_TOKEN_DISPLAY_NAME: &str = "token-set-stage-destroy";
+mod constants;
+
+use constants::{
+    CAS_CHILD_TOKEN_DISPLAY_NAME, CAS_CHILD_TOKEN_USES, CREATE_CHILD_TOKEN_DISPLAY_NAME, CREATE_CHILD_TOKEN_USES,
+    DESTROY_CHILD_TOKEN_DISPLAY_NAME, DESTROY_CHILD_TOKEN_USES, READ_CHILD_TOKEN_DISPLAY_NAME, READ_CHILD_TOKEN_USES,
+};
 
 /// AppRole-backed token-set material for the native Broker.
 ///

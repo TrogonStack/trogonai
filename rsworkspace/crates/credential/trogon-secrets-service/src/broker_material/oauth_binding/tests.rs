@@ -42,6 +42,8 @@ use crate::broker_material::{BindingError, CredentialBindingSource};
 use crate::stage_custody::live_secret_ref_for_connection;
 
 use super::*;
+use crate::broker_material::RefreshDispatch;
+use std::time::{Duration, UNIX_EPOCH};
 
 fn tenant() -> NodeId {
     NodeId {
@@ -873,10 +875,6 @@ fn an_unsettled_refresh_is_selected_for_the_single_flight_decision() {
 #[cfg(feature = "connector-authority")]
 #[test]
 fn key_policy_allows_only_the_acknowledged_sender_to_recheck_the_unsettled_version() {
-    use std::time::{Duration, UNIX_EPOCH};
-
-    use crate::broker_material::RefreshDispatch;
-
     let dispatch = RefreshDispatch {
         secret_ref: secret_ref(),
         operation_id: CredentialOperationId {

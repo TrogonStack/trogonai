@@ -14,7 +14,9 @@ use trogon_policy_eval::egress_history::{
 };
 use trogonai_proto::policy::subjects::v1alpha1::PolicySubject;
 
-const MAX_EGRESS_PERMISSION_EVENTS: u64 = 4096;
+mod constants;
+
+use constants::MAX_EGRESS_PERMISSION_EVENTS;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EgressPermissionHistoryError {

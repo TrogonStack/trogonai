@@ -11,8 +11,9 @@ use super::super::history::ExecutorRegistrationEvent;
 use super::super::{AuthoritativeExecutorRegistration, ExecutorProjectScope};
 use crate::{RequesterXkey, TenantAccount};
 
-const ISSUED: &str = "trogonai.secrets.broker.executor.v1alpha1.ExecutorRegistrationIssued";
-const WITHDRAWN: &str = "trogonai.secrets.broker.executor.v1alpha1.ExecutorRegistrationWithdrawn";
+mod constants;
+
+use constants::{ISSUED, WITHDRAWN};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

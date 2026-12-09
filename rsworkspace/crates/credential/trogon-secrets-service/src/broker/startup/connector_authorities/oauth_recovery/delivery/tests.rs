@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use trogon_decider_runtime::CommandExecution;
 use trogon_nats::test_support::JetStreamTestServer;

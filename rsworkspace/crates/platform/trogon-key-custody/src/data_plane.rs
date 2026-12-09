@@ -25,7 +25,9 @@ use crate::openbao_binding_validation::{
     OpenBaoRegistrationTokenSource, OpenBaoRegistrationTransport, OpenBaoTokenScope,
 };
 
-const MAX_JWT_ASSERTION_BYTES: usize = 65_536;
+mod constants;
+
+use constants::MAX_JWT_ASSERTION_BYTES;
 
 /// A JWT-only credential provider for data-plane registrations.
 ///

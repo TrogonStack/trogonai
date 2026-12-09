@@ -9,13 +9,16 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::io::Write as _;
 use std::net::{IpAddr, SocketAddr};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::jetstream;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use trogon_key_management_openbao::{PublicEgress, SystemDnsResolver};
@@ -33,12 +36,12 @@ mod openbao;
 
 pub use openbao::{AppRoleOpenBaoTokenSource, AppRoleOpenBaoTokenSourceError};
 
-const CONFIG_VERSION: u32 = 1;
-const DEFAULT_CONNECT_TIMEOUT_MS: u64 = 5_000;
-const DEFAULT_OPENBAO_TIMEOUT_MS: u64 = 5_000;
-const DEFAULT_MAX_LEASE_SECONDS: u64 = 900;
-const DEFAULT_PROJECTION_INTERVAL_MS: u64 = 30_000;
-const DEFAULT_SHUTDOWN_TIMEOUT_MS: u64 = 5_000;
+mod constants;
+
+use constants::{
+    CONFIG_VERSION, DEFAULT_CONNECT_TIMEOUT_MS, DEFAULT_MAX_LEASE_SECONDS, DEFAULT_OPENBAO_TIMEOUT_MS,
+    DEFAULT_PROJECTION_INTERVAL_MS, DEFAULT_SHUTDOWN_TIMEOUT_MS, READINESS_SCHEMA,
+};
 
 /// Fully typed configuration for the standalone process. Paths are resolved
 /// relative to the configuration file.
@@ -596,32 +599,37 @@ struct ReadinessFile {
     path: Option<PathBuf>,
 }
 
+/// What the readiness file tells a supervisor about the process that wrote it.
+#[derive(Serialize)]
+struct ReadinessReceipt {
+    schema: &'static str,
+    pid: u32,
+    registration_stream: &'static str,
+    default_key_stream: &'static str,
+}
+
 impl ReadinessFile {
     fn write(path: Option<&Path>) -> Result<Self, KeyCustodyProcessError> {
         let Some(path) = path else {
             return Ok(Self { path: None });
         };
-        let receipt = serde_json::json!({
-            "schema": "trogon-key-custody-ready-v1",
-            "pid": std::process::id(),
-            "registration_stream": crate::KEY_CUSTODY_STREAM,
-            "default_key_stream": crate::default_key::KEY_CUSTODY_DEFAULT_KEY_STREAM,
-        });
+        let receipt = ReadinessReceipt {
+            schema: READINESS_SCHEMA,
+            pid: std::process::id(),
+            registration_stream: crate::KEY_CUSTODY_STREAM,
+            default_key_stream: crate::default_key::KEY_CUSTODY_DEFAULT_KEY_STREAM,
+        };
         let bytes = serde_json::to_vec(&receipt).map_err(KeyCustodyProcessError::ReadinessEncode)?;
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
+        options.mode(0o600);
         let mut file = options
             .open(path)
             .map_err(|source| KeyCustodyProcessError::ReadinessFile {
                 path: path.to_path_buf(),
                 source,
             })?;
-        use std::io::Write as _;
         file.write_all(&bytes)
             .and_then(|()| file.sync_all())
             .map_err(|source| KeyCustodyProcessError::ReadinessFile {

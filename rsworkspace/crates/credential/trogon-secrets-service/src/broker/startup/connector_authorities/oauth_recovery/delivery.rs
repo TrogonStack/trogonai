@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, PullConsumer, pull};
 use async_nats::jetstream::stream::{ConsumerCreateStrictError, RawMessageError, Stream};
@@ -13,17 +13,16 @@ use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationRef, custody_operation_event,
 };
 
+use self::NativeOAuthRecoveryDeliveryError as Error;
 use super::{NativeOAuthRecovery, NativeOAuthRecoveryError, NativeOAuthRecoveryProgress};
 use crate::CredentialEventDelivery;
 use crate::broker::codec::CustodyOperationEventEnvelope;
 use crate::broker::store::{CUSTODY_SUBJECT_PREFIX, custody_stream_id};
 use crate::broker_material::TokenSetOpener;
 
-const DURABLE: &str = "secrets-broker-oauth-recovery";
-const RECOVERY_TIMEOUT: Duration = Duration::from_secs(30);
-const ACK_WAIT: Duration = Duration::from_secs(60);
-const RETRY_DELAY: Duration = Duration::from_secs(2);
-const MAX_ACK_PENDING: i64 = 256;
+mod constants;
+
+use constants::{ACK_WAIT, DURABLE, MAX_ACK_PENDING, RECOVERY_TIMEOUT, RETRY_DELAY};
 
 #[derive(Debug, thiserror::Error)]
 pub enum NativeOAuthRecoveryDeliveryError {
@@ -106,7 +105,6 @@ fn consumer_config() -> pull::Config {
 }
 
 async fn open_deliveries(stream: &Stream) -> Result<pull::Stream, NativeOAuthRecoveryDeliveryError> {
-    use NativeOAuthRecoveryDeliveryError as Error;
     let consumer: PullConsumer = stream
         .create_consumer_strict(consumer_config())
         .await
@@ -128,7 +126,6 @@ async fn run<F>(
 where
     F: Future<Output = Result<NativeOAuthRecoveryProgress, NativeOAuthRecoveryError>>,
 {
-    use NativeOAuthRecoveryDeliveryError as Error;
     loop {
         let message = tokio::select! {
             biased;

@@ -18,6 +18,7 @@ use trogon_nats::{ConnectError, NatsAuth, NatsConfig, NatsSettings};
 use trogon_secret_store::{OpenBaoChildTokens, OpenBaoNameError, OpenBaoPolicyName, OpenBaoTokenRole};
 use trogon_std::ReadFile;
 use trogon_std::env::ReadEnv;
+use trogonai_proto::connections::types::v1alpha1::credential_resource_parent::Scope;
 use trogonai_proto::connections::types::v1alpha1::{CredentialResourceParent, ProjectResourceParent};
 use trogonai_proto::secrets::broker::v1alpha1::{AcquisitionRecipient, AcquisitionRef};
 use trogonai_proto::secrets::credentials::state::v1alpha1::Credential;
@@ -58,6 +59,7 @@ use crate::constants::NATS_CONNECT_TIMEOUT;
 use crate::stage_custody::StageStore;
 use crate::stage_custody::history_authority::{ConnectorStageAuthority, ConnectorStageHistory};
 use crate::{ReleaseCaller, StaticTenantOwners, TenantAccount};
+use ConnectorAuthoritiesError::{MissingAccountIdentityAuthority, MissingStageAuthorities};
 
 mod callbacks;
 mod identity_keys;
@@ -563,7 +565,6 @@ impl ConnectorAuthorityConfig {
         tenant: TenantAccount,
         parent: ProjectResourceParent,
     ) -> Result<ConnectorStageAuthority<ConnectorStageHistory, StaticCapsuleRegistry>, ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::MissingStageAuthorities;
         let callers = self.oauth_callbacks()?.services;
         callers
             .connections_service(&tenant)
@@ -616,9 +617,6 @@ impl ConnectorAuthorityConfig {
     where
         S: StreamRead<str> + StreamAppend<str> + 'static,
     {
-        use ConnectorAuthoritiesError::MissingAccountIdentityAuthority;
-        use trogonai_proto::connections::types::v1alpha1::credential_resource_parent::Scope;
-
         if !matches!(stage.resource_parent().scope.as_ref(), Some(Scope::Project(project)) if **project == parent) {
             return Err(MissingAccountIdentityAuthority);
         }

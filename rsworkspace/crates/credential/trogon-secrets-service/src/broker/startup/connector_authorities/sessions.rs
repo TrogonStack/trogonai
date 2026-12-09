@@ -13,7 +13,8 @@ use trogon_std::env::ReadEnv;
 use crate::TenantAccount;
 use crate::constants::NATS_CONNECT_TIMEOUT;
 
-use super::{AuthorityNats, ConnectorAuthoritiesError};
+use super::AuthorityNats;
+use super::ConnectorAuthoritiesError::{self, InvalidReadySessionHistory};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,7 +59,6 @@ pub(in crate::broker::startup) struct ReadySessionHistory {
 
 impl ReadySessionHistoryWire {
     pub(super) fn resolve(self, env: &impl ReadEnv) -> Result<ReadySessionHistory, ConnectorAuthoritiesError> {
-        use ConnectorAuthoritiesError::InvalidReadySessionHistory;
         let tenant = TenantAccount::parse(&self.tenant).map_err(|_| InvalidReadySessionHistory)?;
         let namespace = NatsToken::new(self.namespace).map_err(|_| InvalidReadySessionHistory)?;
         let reader =
