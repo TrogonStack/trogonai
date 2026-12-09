@@ -66,8 +66,9 @@ The mechanism also runs into four rules this platform already holds:
 
 ### 0. Nothing here is built before the measurement says it pays
 
-This ADR stays a draft until an experiment under
-`experiments/harness-benchmarks/` has compared, on a named workload, today's
+This ADR stays a draft until
+[`experiments/harness-benchmarks/invoke-recursion`](../../experiments/harness-benchmarks/invoke-recursion/README.md)
+has compared, on a named workload, today's
 setup (`mcp_run_script` beside the subagent tool) with a program that can call
 `invoke` and keep values, and its results are written into this ADR. The bar
 for acceptance is a pass rate no lower than the baseline, with at least 30%
@@ -241,6 +242,7 @@ programmable, not that the harness can go.
 
 ## References
 
+- [Invoke recursion experiment](../../experiments/harness-benchmarks/invoke-recursion/README.md)
 - [ADR#0031: Agent Implementation and Session Plan](./0031-agent-implementation-and-session-plan.md)
 - [ADR#0072: Agents Improve by Running Recorded Candidates, Scored Blind, and Promoted Only Through Proposals](./0072-agents-improve-through-recorded-candidates.md)
 - [ADR#0101: Shared Context Is Checked Before a Turn Finishes, and Its Effects Wait for the Check](./0101-shared-context-is-checked-before-a-turn-finishes.md)

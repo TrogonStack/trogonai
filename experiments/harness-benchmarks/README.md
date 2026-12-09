@@ -14,6 +14,8 @@ The [skill resource suite](skill-resources/README.md) measures whether an agent 
 
 The [shared context at commit time](shared-context-commit/README.md) experiment measures what to do when shared memory changes while an agent works: accept, rerun, or tell it what changed, how to version what it read, and how to hold external effects until the check passes.
 
+The [invoke recursion experiment](invoke-recursion/README.md) measures whether letting a code-mode program call the model and keep values for its Session, as ADR#0105 proposes, answers a long-recall workload with fewer tokens than today's script and subagent tools.
+
 ## Benchmark thresholds
 
 `thresholds.tsv` is a ceiling for each Criterion benchmark. Run `cargo bench`

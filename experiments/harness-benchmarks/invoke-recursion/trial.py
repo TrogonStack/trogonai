@@ -1,0 +1,422 @@
+"""Measure ADR#0105 Decision 0: does `invoke` plus kept values pay on a recall workload?
+
+Each task is a logbook told one day per turn under a small context budget,
+then one question. Two arms run the same tasks with the same tools, compaction
+and limits. They differ only in what a program run by `run_script` can do:
+
+- baseline: a program keeps nothing between runs and cannot ask the model,
+  as `mcp_run_script` today. Delegation goes through the `delegate` tool.
+- invoke: a program also has `store` (values kept for the Session), `history`
+  (read-only, everything the model was shown, including compacted turns) and
+  `invoke(prompt, inputs)`, which runs a child agent and resolves to its reply.
+
+Both arms also have workspace file tools, as trogonai-agent sessions do.
+Every model call counts toward the task's billed tokens: the agent's own,
+its children's, and the calls that compact its context.
+"""
+
+import argparse
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib import request
+
+import workload
+
+SANDBOX = Path(__file__).resolve().with_name("sandbox.js")
+ARMS = ("baseline", "invoke")
+
+MAX_TURN_STEPS = 12
+MAX_CHILD_STEPS = 8
+MAX_DEPTH = 2              # the root is depth 0; a child at MAX_DEPTH may not invoke
+MAX_INVOKES_PER_RUN = 16
+STORE_CAP_BYTES = 256 * 1024
+SCRIPT_DEADLINE_S = 900
+TOOL_OUTPUT_CHARS = 6000
+CHILD_REPLY_CHARS = 4000
+KEEP_FRACTION = 0.5        # compaction keeps a tail up to this share of the budget
+
+SYSTEM = (
+    "You are keeping a shipping logbook. Each user turn gives you one day of entries; reply "
+    "briefly once you have dealt with it. Your context is limited: older turns are replaced "
+    "by a summary. At the end you get one question about the whole logbook. Answer it with "
+    "the answer tool. Use your tools however you see fit to make sure you can answer exactly."
+)
+CHILD_SYSTEM = (
+    "You are a helper agent started by another agent. Do the task you are given, using your "
+    "tools if they help, and finish with a plain text reply holding the result."
+)
+SUMMARIZE = (
+    "Summarize the conversation below for your future self. Older turns will be removed and "
+    "only this summary kept, so keep every fact you may need later, exactly."
+)
+
+BASELINE_SCRIPT = (
+    "Run a short JavaScript program and get back its return value and what it printed. "
+    "Top-level await and return work. Each run starts fresh: nothing a program defines is "
+    "kept for the next run."
+)
+INVOKE_SCRIPT = (
+    BASELINE_SCRIPT[: BASELINE_SCRIPT.index(" Each run")]
+    + " Each run starts fresh, except for these globals:\n"
+    "- `store`: a JSON object kept for this session. What a program leaves in it is there for "
+    f"the next program. It is capped at {STORE_CAP_BYTES} bytes.\n"
+    "- `history`: a read-only array of everything you have been shown in this session, oldest "
+    "first, as {turn, role, content}, including turns that were since summarized away.\n"
+    "- `invoke(prompt, inputs)`: runs a helper agent on `prompt`, with `inputs` passed to it as "
+    "JSON, and resolves to its text reply. Calls can run together with Promise.all."
+)
+
+
+def tool(name, description, properties):
+    return {"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": properties,
+                       "required": list(properties), "additionalProperties": False}}}
+
+
+def tools_for(arm, depth):
+    script = INVOKE_SCRIPT if arm == "invoke" else BASELINE_SCRIPT
+    tools = [
+        tool("run_script", script, {"code": {"type": "string"}}),
+        tool("read_file", "Read a workspace file.", {"path": {"type": "string"}}),
+        tool("append_file", "Append text to a workspace file, creating it if needed.",
+             {"path": {"type": "string"}, "text": {"type": "string"}}),
+    ]
+    if depth == 0:
+        tools.append(tool("delegate", "Run a helper agent on a task and get its text reply.",
+                          {"prompt": {"type": "string"}}))
+        tools.append(tool("answer", "Give your final answer to the question.", {"value": {"type": "string"}}))
+    return tools
+
+
+def estimate_tokens(value):
+    return max(1, len(json.dumps(value, separators=(",", ":"))) // 4)
+
+
+class Ledger:
+    """What one task cost, across the agent, its children and its compactions."""
+
+    def __init__(self):
+        self.prompt = self.completion = self.calls = 0
+        self.estimated = False
+        self.compactions = self.scripts = self.invokes = self.delegates = 0
+        self.refused = {}
+
+    def add(self, meta, messages, reply):
+        usage = (meta or {}).get("usage") or {}
+        if "prompt_tokens" in usage and "completion_tokens" in usage:
+            self.prompt += usage["prompt_tokens"]
+            self.completion += usage["completion_tokens"]
+        else:
+            self.estimated = True
+            self.prompt += estimate_tokens(messages)
+            self.completion += estimate_tokens(reply)
+        self.calls += 1
+
+    def refuse(self, reason):
+        self.refused[reason] = self.refused.get(reason, 0) + 1
+
+    def row(self):
+        return {"tokens": {"prompt": self.prompt, "completion": self.completion,
+                           "total": self.prompt + self.completion, "estimated": self.estimated},
+                "model_calls": self.calls, "compactions": self.compactions, "scripts": self.scripts,
+                "invokes": self.invokes, "delegates": self.delegates, "refused": self.refused}
+
+
+class Agent:
+    def __init__(self, arm, model_call, ledger, budget, files, depth=0, system=SYSTEM):
+        self.arm, self.model_call, self.ledger = arm, model_call, ledger
+        self.budget, self.files, self.depth = budget, files, depth
+        self.messages = [{"role": "system", "content": system}]
+        self.history = []          # what the model was shown, never compacted
+        self.store = {} if arm == "invoke" else None
+        self.turn = 0
+        self.answer = None
+        self.tools = tools_for(arm, depth)
+
+    def show(self, message):
+        self.messages.append(message)
+        content = message.get("content")
+        if message.get("tool_calls"):
+            calls = [{"name": c["function"]["name"], "arguments": c["function"]["arguments"]}
+                     for c in message["tool_calls"]]
+            content = json.dumps({"text": content, "tool_calls": calls})
+        self.history.append({"turn": self.turn, "role": message["role"], "content": content or ""})
+
+    def call_model(self, messages, tools):
+        reply = self.model_call(messages, tools)
+        meta = reply.pop("_meta", None) if isinstance(reply, dict) else None
+        self.ledger.add(meta, messages, reply)
+        return reply
+
+    def compact(self):
+        """Summarize the oldest turns once the context is over budget, as both arms do."""
+        if estimate_tokens(self.messages) <= self.budget:
+            return
+        starts = [i for i, m in enumerate(self.messages) if m["role"] == "user" and i > 1]
+        keep = next((i for i in starts if estimate_tokens(self.messages[i:]) <= self.budget * KEEP_FRACTION),
+                    starts[-1] if starts else None)
+        if keep is None or keep <= 1:
+            return
+        old = self.messages[1:keep]
+        text = self.call_model([{"role": "system", "content": SUMMARIZE},
+                                {"role": "user", "content": json.dumps(old)}], None)
+        summary = {"role": "user", "content": "[Earlier turns were summarized]\n" + (text.get("content") or "")}
+        self.messages = [self.messages[0], summary] + self.messages[keep:]
+        self.history.append({"turn": self.turn, "role": "summary", "content": summary["content"]})
+        self.ledger.compactions += 1
+
+    def run_turn(self, text, max_steps=MAX_TURN_STEPS):
+        """Gives the agent `text` and runs until it replies in text or answers. Returns the reply."""
+        self.turn += 1
+        self.show({"role": "user", "content": text})
+        for _ in range(max_steps):
+            self.compact()
+            reply = self.call_model(self.messages, self.tools)
+            calls = reply.get("tool_calls") or []
+            self.show({"role": "assistant", "content": reply.get("content"), **({"tool_calls": calls} if calls else {})})
+            if not calls:
+                return reply.get("content") or ""
+            for call in calls:
+                result = self.dispatch(call)
+                self.show({"role": "tool", "tool_call_id": call["id"], "content": result[:TOOL_OUTPUT_CHARS]})
+                if self.answer is not None:
+                    return self.answer
+        self.ledger.refuse("step_limit")
+        return ""
+
+    def dispatch(self, call):
+        name = call["function"]["name"]
+        try:
+            args = json.loads(call["function"].get("arguments") or "{}")
+        except json.JSONDecodeError as error:
+            self.ledger.refuse("malformed_arguments")
+            return json.dumps({"error": f"arguments are not JSON: {error}"})
+        if name not in {t["function"]["name"] for t in self.tools}:
+            self.ledger.refuse("unknown_tool")
+            return json.dumps({"error": f"no tool named {name}"})
+        if name == "run_script":
+            return self.run_script(str(args.get("code", "")))
+        if name == "read_file":
+            path = str(args.get("path", ""))
+            if path not in self.files:
+                return json.dumps({"error": f"{path} does not exist"})
+            return self.files[path]
+        if name == "append_file":
+            path = str(args.get("path", ""))
+            self.files[path] = self.files.get(path, "") + str(args.get("text", ""))
+            return json.dumps({"ok": True, "bytes": len(self.files[path])})
+        if name == "delegate":
+            self.ledger.delegates += 1
+            return self.child(str(args.get("prompt", "")), None, "baseline_child")
+        if name == "answer":
+            if self.turn == 0 or not self.messages_have_question():
+                return json.dumps({"error": "no question has been asked yet"})
+            self.answer = str(args.get("value", ""))
+            return json.dumps({"ok": True})
+        raise AssertionError(name)
+
+    def messages_have_question(self):
+        return any(h["role"] == "user" and h["content"].startswith("Question:") for h in self.history)
+
+    def child(self, prompt, inputs, kind):
+        """Runs a helper agent to its text reply. A delegate child cannot invoke; an invoke child can, one level deeper."""
+        arm = "invoke" if kind == "invoke_child" else "baseline"
+        helper = Agent(arm, self.model_call, self.ledger, self.budget, self.files,
+                       depth=self.depth + 1, system=CHILD_SYSTEM)
+        text = prompt if inputs is None else f"{prompt}\n\nInputs (JSON):\n{json.dumps(inputs)}"
+        return helper.run_turn(text, MAX_CHILD_STEPS)[:CHILD_REPLY_CHARS]
+
+    def run_script(self, code):
+        self.ledger.scripts += 1
+        req = {"code": code, "sync_ms": 2000}
+        if self.arm == "invoke":
+            req.update(store=self.store, store_cap=STORE_CAP_BYTES, history=self.history,
+                       invoke=True)
+        proc = subprocess.Popen(["node", str(SANDBOX)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, env={"PATH": os.environ.get("PATH", "")})
+        killer = threading.Timer(SCRIPT_DEADLINE_S, proc.kill)
+        killer.start()
+        invokes = 0
+        try:
+            proc.stdin.write(json.dumps(req) + "\n")
+            proc.stdin.flush()
+            for line in proc.stdout:
+                message = json.loads(line)
+                if message["type"] == "invoke":
+                    invokes += 1
+                    reply = {"type": "answer", "id": message["id"]}
+                    if self.depth >= MAX_DEPTH:
+                        self.ledger.refuse("invoke_depth")
+                        reply["error"] = f"invoke is not available at depth {self.depth}"
+                    elif invokes > MAX_INVOKES_PER_RUN:
+                        self.ledger.refuse("invoke_limit")
+                        reply["error"] = f"a program may invoke at most {MAX_INVOKES_PER_RUN} times"
+                    else:
+                        self.ledger.invokes += 1
+                        reply["value"] = self.child(message["prompt"], message.get("inputs"), "invoke_child")
+                    proc.stdin.write(json.dumps(reply) + "\n")
+                    proc.stdin.flush()
+                    continue
+                if message.get("store_error"):
+                    self.ledger.refuse("store_cap")
+                elif "store" in message:
+                    self.store = message["store"]
+                outcome = {k: message.get(k) for k in ("result", "console", "error")}
+                if message.get("store_error"):
+                    outcome["store_error"] = message["store_error"]
+                return json.dumps(outcome)
+            return json.dumps({"error": "the program was stopped: " + (proc.stderr.read()[-500:] or "deadline")})
+        finally:
+            killer.cancel()
+            proc.kill()
+            proc.wait()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                try:
+                    stream.close()
+                except OSError:  # a dead child's stdin can refuse the final flush
+                    pass
+
+
+def run_task(task, arm, model_call, budget):
+    ledger = Ledger()
+    agent = Agent(arm, model_call, ledger, budget, files={})
+    started = time.monotonic()
+    error = None
+    try:
+        for day in task.days:
+            agent.run_turn(day)
+        agent.run_turn(task.question)
+    except Exception as exc:  # recorded per run; one failed run does not end the trial
+        error = f"{type(exc).__name__}: {exc}"
+    answer = agent.answer
+    return {"arm": arm, "task": task.seed, "kind": task.kind, "days": len(task.days), "budget": budget,
+            "expected": task.expected, "answer": answer,
+            "correct": answer is not None and workload.normalize(answer) == workload.normalize(task.expected),
+            "seconds": round(time.monotonic() - started, 1), "error": error, **ledger.row()}
+
+
+def control_model(arm):
+    """A scripted model that plays each arm the intended way, for plumbing checks."""
+
+    def reply_text(text):
+        return {"role": "assistant", "content": text}
+
+    def call(name, args):
+        call.n += 1
+        return {"role": "assistant", "content": None, "tool_calls": [{
+            "id": f"call_{call.n}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args)}}]}
+    call.n = 0
+
+    def model(messages, tools):
+        if tools is None:
+            return reply_text("The logbook entries so far were recorded.")
+        if messages[0]["content"] == CHILD_SYSTEM:
+            return reply_text("child-ok")
+        last = messages[-1]
+        asked = next(m["content"] for m in reversed(messages)
+                     if m["role"] == "user" and not m["content"].startswith("[Earlier"))
+        if last["role"] == "user":
+            if asked.startswith("Logbook"):
+                if arm == "invoke":
+                    return call("run_script", {"code": f"store.log = (store.log || []).concat([{json.dumps(asked)}]);\nreturn store.log.length;"})
+                return call("append_file", {"path": "log.txt", "text": asked + "\n"})
+            if arm == "invoke":
+                return call("run_script", {"code": "const child = await invoke('Reply child-ok.', {n: 1});\n"
+                                                   "return {log: store.log, child, seen: history.filter(h => h.role === 'user').length};"})
+            return call("read_file", {"path": "log.txt"})
+        if asked.startswith("Logbook"):
+            return reply_text("noted")
+        content = last["content"]
+        if arm == "invoke":
+            result = json.loads(content)["result"]
+            assert result["child"] == "child-ok" and result["seen"] >= len(result["log"]), result
+            content = " ".join(result["log"])
+        value = workload.answer_for(asked, workload.parse(content))
+        return call("answer", {"value": value or "unknown"})
+
+    def with_usage(messages, tools):
+        reply = model(messages, tools)
+        reply["_meta"] = {"usage": {"prompt_tokens": estimate_tokens(messages),
+                                    "completion_tokens": estimate_tokens(reply)}}
+        return reply
+
+    return with_usage
+
+
+class NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def live_model(endpoint, key, model):
+    def model_call(messages, tools):
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        body = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 2000}
+        if tools is not None:
+            body.update(tools=tools, tool_choice="auto")
+        req = request.Request(endpoint, data=json.dumps(body).encode(), headers=headers)
+        for attempt in (1, 2):
+            try:
+                with request.build_opener(NoRedirect).open(req, timeout=180) as reply:
+                    data = json.load(reply)
+                break
+            except OSError:
+                if attempt == 2:
+                    raise
+                time.sleep(5)
+        message = data["choices"][0]["message"]
+        message["_meta"] = {"usage": data.get("usage")}
+        return {k: v for k, v in message.items() if k in ("role", "content", "tool_calls", "_meta")}
+
+    return model_call
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--control", action="store_true", help="scripted model: a plumbing check, no provider")
+    parser.add_argument("--endpoint", help="OpenAI-compatible HTTPS chat completions URL")
+    parser.add_argument("--model")
+    parser.add_argument("--key-file", type=Path, help="read the bearer token from this private file "
+                        "(default: the INVOKE_TRIAL_API_KEY variable)")
+    parser.add_argument("--output", type=Path, required=True, help="new JSON-lines results file")
+    parser.add_argument("--tasks", type=int, default=6)
+    parser.add_argument("--days", type=int, default=40)
+    parser.add_argument("--budget", type=int, default=4000, help="context budget, in estimated tokens")
+    parser.add_argument("--seed", type=int, default=105)
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    args = parser.parse_args()
+    if not args.control and not (args.endpoint and args.endpoint.startswith("https://") and args.model):
+        parser.error("live runs need --endpoint https://... and --model")
+    if shutil.which("node") is None:
+        parser.error("node must be on PATH: programs run in sandbox.js")
+    key = None
+    if not args.control:
+        key = args.key_file.read_text().strip() if args.key_file else os.environ.get("INVOKE_TRIAL_API_KEY")
+    rng = random.Random(args.seed)
+    with args.output.open("x", buffering=1) as out:
+        for index in range(args.tasks):
+            task = workload.make_task(args.seed * 1000 + index, args.days)
+            arms = list(args.arms)
+            rng.shuffle(arms)
+            for arm in arms:
+                model_call = control_model(arm) if args.control else live_model(args.endpoint, key, args.model)
+                row = run_task(task, arm, model_call, args.budget)
+                row.update(mode="control" if args.control else "live", model=args.model, seed=args.seed)
+                out.write(json.dumps(row) + "\n")
+                print(f"task {task.seed} {arm}: correct={row['correct']} tokens={row['tokens']['total']} "
+                      f"calls={row['model_calls']} error={row['error']}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
