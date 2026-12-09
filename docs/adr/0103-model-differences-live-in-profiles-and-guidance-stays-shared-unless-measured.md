@@ -44,8 +44,11 @@ gathered three kinds of evidence:
   frontier-class model it lost none of 96 paired runs, gained 4, and used
   0.84× the input and 0.79× the output tokens. On the small local model it
   lost 4 of 32 and gained 1, with 1.26× the input; two of the losses stopped
-  early with an unchecked partial fix. The same text helps one model and
-  hurts the other, so no single shared prompt is right for both.
+  early with an unchecked partial fix. On a second hosted frontier-class
+  model it tied (27 of 32 both ways) and saved no input (1.11×, within
+  noise). The same text helps one model, does nothing for another and hurts
+  a third, so no single shared prompt is right for all of them, and model
+  strength alone does not pick the variant.
 
 The harness today has no model-name branching in its loop, but it keeps
 model differences in scattered places: name-keyed tables, a hard-coded model

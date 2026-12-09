@@ -12,7 +12,7 @@ The [skill triggering suites](skill-triggering/README.md) measure how often an a
 
 The [skill resource suite](skill-resources/README.md) measures whether an agent finds the files a skill names by relative path, and what saying the skill's directory when it loads changes.
 
-The [lean prompt experiment](lean-prompt/README.md) compares the shipped system prompt with shorter ones on a strong and a small model, and finds the short prompt helps one and hurts the other.
+The [lean prompt experiment](lean-prompt/README.md) compares the shipped system prompt with shorter ones on two strong models and a small one, and finds the short prompt helps one strong model, is neutral on the other and hurts the small one.
 
 The [shared context at commit time](shared-context-commit/README.md) experiment measures what to do when shared memory changes while an agent works: accept, rerun, or tell it what changed, how to version what it read, and how to hold external effects until the check passes.
 

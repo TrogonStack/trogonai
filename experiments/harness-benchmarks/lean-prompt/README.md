@@ -3,11 +3,13 @@
 Anthropic's [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/)
 argues that strong models do better without verification rituals, fixed process
 steps and emphatic wording, all of which were written for weaker models. This
-experiment tests that on the harness's shipped system prompt, on two models.
+experiment tests that on the harness's shipped system prompt, on three models.
 
-The finding is a model × prompt interaction. A short prompt costs a strong model
-nothing and saves it tokens. The same short prompt makes a small local model
-quit early and flounder. One shared prompt cannot be right for both, which is
+The finding is a model × prompt interaction. A short prompt costs one strong
+model nothing and saves it tokens. On a second strong model it changes
+nothing: same passes, no saving. The same short prompt makes a small local
+model quit early and flounder. One shared prompt cannot be right for all of
+them, and "strong" does not predict which way a model goes, which is
 why [ADR#0103](../../../docs/adr/0103-model-differences-live-in-profiles-and-guidance-stays-shared-unless-measured.md)
 lets a definition directory carry per-model and per-family parts.
 
@@ -31,6 +33,8 @@ The real-repo bug-fix suite: 16 upstream bug fixes with hidden tests, run sealed
 - **Model F**, a hosted frontier-class model, three attempts per task, run twice
   on separate days (96 pairs for full and lean, 48 for the other arms).
 - **Model A**, a small self-hosted model, two attempts per task (32 pairs).
+- **Model C**, a second hosted frontier-class model, full and lean only, two
+  attempts per task (32 pairs).
 
 Comparisons are paired by task and attempt: exact McNemar for passes, and the
 geometric mean of per-pair token ratios with a 95% confidence interval.
@@ -62,6 +66,17 @@ fix and no test run: the failure the verification lines guard against. The
 loss is not significant on its own, but passes, tokens and calls all move the
 same way.
 
+### Model C
+
+| Arm | Passed | Gained / lost vs full | Input tokens vs full | Model calls vs full |
+| --- | ---: | ---: | ---: | ---: |
+| full | 27/32 | | | |
+| lean | 27/32 | 1 / 1 | 1.11× (0.87–1.42) | 1.15× |
+
+Both arms failed only the same three tasks as model F. Lean saved nothing here:
+input is within noise, and runs made more model calls and took longer (median
+324 s against 234 s).
+
 ### Problem reports
 
 The article also suggests a tool an unattended agent can call to report a
@@ -75,9 +90,11 @@ it.
 
 ## Reading
 
-- For a strong model, the verification and process lines in the shipped
-  prompt are dead weight: removing them loses nothing and saves about a fifth
-  of input and output tokens.
+- For model F, the verification and process lines in the shipped prompt are
+  dead weight: removing them loses nothing and saves about a fifth of input
+  and output tokens. For model C, another strong model, removing them neither
+  helps nor hurts, so the saving is model-specific, not a property of strong
+  models.
 - For a small local model they are load-bearing. Keep them in the shared
   prompt.
 - The per-turn test-integrity note stays shared in every arm; an earlier
