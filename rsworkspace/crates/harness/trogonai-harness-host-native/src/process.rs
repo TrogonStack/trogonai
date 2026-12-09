@@ -10,6 +10,7 @@
 #[cfg(unix)]
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid};
 use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt as _;
@@ -36,7 +37,9 @@ use crate::bounded::{EVENT_BACKLOG, FULL_QUEUE_RETRY, send_sleeping};
 
 mod constants;
 use constants::{CAPTURE_STOP_POLL, READ_CHUNK_BYTES, TERMINATION_SETTLE};
+mod leader_wait;
 pub use constants::{DEFAULT_POLL_INTERVAL, NATURAL_COMPLETION_DRAIN_MAX_BYTES, NATURAL_COMPLETION_WAIT};
+use leader_wait::LeaderWait;
 
 /// Commands run as children of this process.
 #[derive(Debug, Clone, Copy)]
@@ -53,10 +56,12 @@ impl NativeProcessSpawn {
         }
     }
 
-    /// The same spawner, asking a deadlined command for its status this often.
+    /// The same spawner, asking a deadlined command for its status this often
+    /// where the platform cannot wake it when the command exits.
     ///
-    /// Commands carrying a deadline or cancellation are polled; an ordinary
-    /// command without either is waited on without periodic wakeups.
+    /// On Linux a command carrying a deadline or cancellation sleeps until it
+    /// exits, is stopped, or runs out of time; elsewhere it is polled. An
+    /// ordinary command without either is waited on without periodic wakeups.
     #[must_use]
     pub const fn polling_every(interval: Duration) -> Self {
         Self {
@@ -74,8 +79,8 @@ impl NativeProcessSpawn {
         self.run_with_cancel(command, None)
     }
 
-    fn run_with_cancel(&self, command: Command, cancel: Option<&CancelToken>) -> Result<ProcessOutput, ProcessError> {
-        if cancel.is_some_and(CancelToken::is_cancelled) {
+    fn run_with_cancel(&self, command: Command, stop: Option<&RunStop>) -> Result<ProcessOutput, ProcessError> {
+        if stop.is_some_and(|stop| stop.token.is_cancelled()) {
             return Err(ProcessError::Cancelled);
         }
         let mut child = spawn(&command)?;
@@ -85,7 +90,7 @@ impl NativeProcessSpawn {
             stderr: Capture::start(child.stderr.take()),
         };
 
-        let ended = self.wait_captured(&mut child, command.timeout, cancel, &captures);
+        let ended = self.wait_captured(&mut child, command.timeout, stop, &captures);
 
         // A writer still blocked is feeding a detached process that kept the
         // input open and is not reading it; nothing here waits for that.
@@ -112,11 +117,13 @@ impl NativeProcessSpawn {
         &self,
         child: &mut Child,
         limit: Option<Duration>,
-        cancel: Option<&CancelToken>,
+        stop: Option<&RunStop>,
         captures: &Captures,
     ) -> Result<(ExitStatus, OutputCompleteness), ProcessError> {
+        let cancel = stop.map(|stop| &stop.token);
         let deadline = limit.map(|limit| Instant::now() + limit);
         let unbounded = limit.is_none() && cancel.is_none();
+        let watch = (!unbounded).then(|| LeaderWait::watch(child));
         loop {
             match leader_exited(child, unbounded) {
                 Ok(true) => return self.complete_naturally(child, deadline, cancel, captures),
@@ -131,8 +138,9 @@ impl NativeProcessSpawn {
                 self.end_the_group(child, captures);
                 return Err(ProcessError::Timeout(limit.expect("a deadline has a limit")));
             }
-            if !unbounded {
-                thread::sleep(self.poll_interval);
+            if let Some(watch) = &watch {
+                let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+                watch.pause(stop.map(|stop| &stop.woken), left, self.poll_interval);
             }
         }
     }
@@ -190,21 +198,23 @@ impl NativeProcessSpawn {
 
     fn wait_until(&self, child: &mut Child, limit: Duration) -> Result<ExitStatus, ProcessError> {
         let deadline = Instant::now() + limit;
+        let watch = LeaderWait::watch(child);
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => return Ok(ended(status)),
                 Ok(None) => {}
                 Err(error) => return Err(ProcessError::SpawnFailed(error.to_string())),
             }
-            if Instant::now() >= deadline {
-                self.end_attached_child(child);
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.end_attached_child(child, &watch);
                 return Err(ProcessError::Timeout(limit));
             }
-            thread::sleep(self.poll_interval);
+            watch.pause(None, Some(left), self.poll_interval);
         }
     }
 
-    fn end_attached_child(&self, child: &mut Child) {
+    fn end_attached_child(&self, child: &mut Child, watch: &LeaderWait) {
         #[cfg(unix)]
         {
             if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
@@ -214,11 +224,15 @@ impl NativeProcessSpawn {
         #[cfg(not(unix))]
         let _ = child.kill();
         let deadline = Instant::now() + TERMINATION_GRACE;
-        while Instant::now() < deadline {
+        loop {
             if child.try_wait().is_ok_and(|status| status.is_some()) {
                 return;
             }
-            thread::sleep(self.poll_interval);
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            watch.pause(None, Some(left), self.poll_interval);
         }
         let _ = child.kill();
         let _ = child.wait();
@@ -291,8 +305,7 @@ impl ProcessSpawn for NativeProcessSpawn {
         if cancel.is_cancelled() {
             return Err(ProcessError::Cancelled);
         }
-        let stop = CancelOnDrop(CancelToken::new());
-        let worker = stop.0.clone();
+        let (stop, worker) = stop_pair()?;
         let spawner = *self;
         let (answer, answered) = futures_channel::oneshot::channel();
         thread::Builder::new()
@@ -304,7 +317,7 @@ impl ProcessSpawn for NativeProcessSpawn {
         let answer = match select(answered, pin!(cancel.cancelled())).await {
             Either::Left((answer, _)) => answer,
             Either::Right(((), answered)) => {
-                stop.0.cancel();
+                drop(stop);
                 answered.await
             }
         };
@@ -320,14 +333,38 @@ impl ProcessSpawn for NativeProcessSpawn {
     }
 }
 
-/// Cancels a token when dropped, so work handed to another thread stops when
-/// whoever was waiting for it goes away.
-struct CancelOnDrop(CancelToken);
+/// How a run on a worker thread learns it was stopped: its token is
+/// cancelled, then its stop socket turns readable to wake its wait.
+struct RunStop {
+    token: CancelToken,
+    woken: UnixStream,
+}
 
-impl Drop for CancelOnDrop {
+/// Stops a run on another thread when dropped, so the work stops when
+/// whoever was waiting for it goes away.
+struct StopOnDrop {
+    token: CancelToken,
+    /// Closed after the token is cancelled, which wakes the worker's wait.
+    _wake: UnixStream,
+}
+
+impl Drop for StopOnDrop {
     fn drop(&mut self) {
-        self.0.cancel();
+        self.token.cancel();
     }
+}
+
+/// The two ends of a run's stop: the caller's, and the worker's.
+fn stop_pair() -> Result<(StopOnDrop, RunStop), ProcessError> {
+    let (wake, woken) = UnixStream::pair().map_err(|error| ProcessError::SpawnFailed(error.to_string()))?;
+    let token = CancelToken::new();
+    Ok((
+        StopOnDrop {
+            token: token.clone(),
+            _wake: wake,
+        },
+        RunStop { token, woken },
+    ))
 }
 
 #[async_trait]
