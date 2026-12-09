@@ -6,8 +6,10 @@ pub(super) const CLOSING: &str = concat!(
     "so load it even when you think you already know the answer."
 );
 
-/// How many skills one hint names, best matches first.
-pub(super) const MAX_HINTED_SKILLS: usize = 3;
+/// How many skills one hint names, best matches first. Word overlap cannot
+/// tell the skill holding the rules from a generic neighbour that shares more
+/// words, so leave room for several near matches.
+pub(super) const MAX_HINTED_SKILLS: usize = 6;
 
 /// Shorter words ("a", "of", "to", "Q1") match too much to mean anything.
 pub(super) const MIN_WORD_BYTES: usize = 3;

@@ -125,11 +125,62 @@ its super-vl runs gave up on the route's rate limit after three retries; they
 count as failures. trogonai-agent waited out every rate limit.
 [Per-run records](results-nemotron-replication.jsonl)
 
+## Experiment 3: skills that look alike
+
+`larkspur-finance-neighbours` adds four generic skills that share words with
+the tasks but hold none of the rules: accounts-payable, collections,
+revenue-reporting and sales-ops. The note named the three skills sharing the
+most words with the request, and the neighbours share more words than
+larkspur-finance does. On invoice review accounts-payable outranks it, and on
+overdue invoices collections and csv-cleanup do (every prompt names a `.csv`
+file), so the note left larkspur-finance out on both. The fix names up to six.
+
+The first model of the replication above, free route, one run at a time, 4
+attempts per task, 2026-12-08:
+
+| Arm | Passed | Invoice review | Overdue | Median input tokens |
+| --- | ---: | ---: | ---: | ---: |
+| trogonai-agent, note naming up to six skills (fix) | 11/16 | 3/4 | 0/4 | 28,219 |
+| trogonai-agent, note naming three skills (shipped) | 8/16 | 0/4 | 0/4 | 25,406 |
+| trogonai-agent, no note | 7/16 | 0/4 | 0/4 | 21,807 |
+| opencode | 4/16 | 0/4 | 0/4 | 40,061 |
+| pi | 7/16 | 1/4 | 0/4 | 11,506 |
+
+On invoice review, every run under the three-skill note loaded
+accounts-payable and stopped; under the six-skill note, three of four went on
+to load larkspur-finance. The difference overall is small at this size
+(Fisher exact p ≈ 0.5); the note's content was checked request by request
+through the logging proxy.
+
+Overdue failed in every arm, for a different reason: larkspur-finance's
+description never mentions payment terms, although its body defines them.
+Every agent loaded collections ("chase unpaid and overdue customer invoices")
+and answered from it. A second run changed only that description, to
+"Larkspur's finance rules for invoice review, the fiscal calendar, sales
+commission and payment terms. Use for any question about Larkspur invoices,
+revenue periods, commission payouts or when an invoice is due or overdue."
+
+| Arm | Passed | Invoice review | Overdue | Median input tokens |
+| --- | ---: | ---: | ---: | ---: |
+| trogonai-agent, note naming up to six skills (fix) | 16/16 | 4/4 | 4/4 | 31,068 |
+| trogonai-agent, note naming three skills (shipped) | 16/16 | 4/4 | 4/4 | 29,891 |
+| opencode | 5/16 | 0/4 | 0/4 | 33,150 |
+| pi | 10/16 | 2/4 | 2/4 | 15,063 |
+
+With a description that covers what the skill answers, the note gets the skill
+loaded every time, whatever the cap: the richer description also shares more
+words with the requests, so it ranks into the top three. The description
+matters more than the cap. The larger cap is a margin for skills whose
+descriptions are thinner than their neighbours'; it cost 4 to 11% more input
+here. opencode and pi still miss the skill on most invoice-review and overdue
+runs. Three pi runs failed outright and count as failures.
+[Per-run records](results-neighbours.jsonl)
+
 ## Caveats
 
 - One skill. Five models, with 8 attempts per cell on qwen and 4 on the others.
-- The six companion skills are unrelated to finance. A catalog with close
-  neighbours would test the matching note harder.
+- The neighbour skills in experiment 3 were written for it, so they are a
+  guess at what a real catalog holds.
 - opencode and pi, run without the skill, sometimes read other concurrent runs'
   answer files from sibling temporary directories. Those runs (13 in
   experiment 1, 1 in experiment 2) are excluded and flagged in the records.

@@ -84,6 +84,8 @@ fn the_best_matches_come_first_and_the_list_is_capped() {
         ("three", "invoice"),
         ("four", "invoice fiscal commission"),
         ("five", "invoice"),
+        ("six", "invoice"),
+        ("seven", "invoice"),
     ]);
     let hint = turn_hint(&catalog, "invoice fiscal commission");
 
@@ -92,7 +94,32 @@ fn the_best_matches_come_first_and_the_list_is_capped() {
         .filter_map(|line| line.strip_prefix("- "))
         .filter_map(|line| line.split_once(':').map(|(name, _)| name))
         .collect();
-    assert_eq!(named, ["four", "two", "one"]);
+    assert_eq!(named, ["four", "two", "one", "three", "five", "six"]);
+}
+
+#[test]
+fn closer_generic_neighbours_do_not_crowd_out_the_skill_with_the_rules() {
+    let catalog = catalog(&[
+        (
+            "accounts-payable",
+            "Accounts payable workflow. Three-way matching of purchase orders, receipts and invoices, payment runs.",
+        ),
+        (
+            "collections",
+            "Accounts receivable collections. Chase unpaid and overdue customer invoices.",
+        ),
+        ("csv-cleanup", "Clean and normalize CSV files."),
+        (
+            "larkspur-finance",
+            "Finance rules for invoice review, the fiscal calendar and sales commission.",
+        ),
+    ]);
+    let hint = turn_hint(
+        &catalog,
+        "Which unpaid invoices in evals/files/open_invoices.csv were overdue on 2026-05-15?",
+    );
+
+    assert!(hint.contains("- larkspur-finance:"), "{hint}");
 }
 
 #[test]
