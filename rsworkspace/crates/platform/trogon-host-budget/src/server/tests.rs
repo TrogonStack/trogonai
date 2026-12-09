@@ -124,9 +124,45 @@ async fn arrivals_share_the_same_memory_sample() {
 fn a_lease_holds_its_declared_memory_until_it_uses_it() {
     let state = state(4);
     let mut st = lock(&state);
+    let id = running_build(&mut st, 3000);
+    assert_eq!(st.remaining_mb(), Some(2000));
+    // Several samples later the build has used 1 GB of its 3: 2 GB is still held.
+    st.record_sample(Some(4000), None, &HashMap::from([(id, 1000)]));
+    st.record_sample(Some(4000), None, &HashMap::from([(id, 1000)]));
+    assert_eq!(st.remaining_mb(), Some(2000));
+    // Using more than it declared holds nothing extra; the OS reading already shows it.
+    st.record_sample(Some(1500), None, &HashMap::from([(id, 3500)]));
+    st.record_sample(Some(1500), None, &HashMap::from([(id, 3500)]));
+    assert_eq!(st.remaining_mb(), Some(1500));
+}
+
+#[test]
+fn memory_a_lease_takes_between_readings_is_not_counted_free() {
+    let state = state(4);
+    let mut st = lock(&state);
+    let id = running_build(&mut st, 3000);
+    // The host has 5 GB free with the build at 1 GB, so 3 GB remain once it grows to 3.
+    st.record_sample(Some(5000), None, &HashMap::from([(id, 1000)]));
+    st.record_sample(Some(5000), None, &HashMap::from([(id, 1000)]));
+    assert_eq!(st.remaining_mb(), Some(3000));
+    // Free memory is read, then the build takes another 1 GB before its use is read:
+    // the free reading still counts that GB, so the build must not be credited with it.
+    st.record_sample(Some(5000), None, &HashMap::from([(id, 2000)]));
+    assert_eq!(st.remaining_mb(), Some(3000));
+    // Next tick both readings agree again.
+    st.record_sample(Some(4000), None, &HashMap::from([(id, 2000)]));
+    assert_eq!(st.remaining_mb(), Some(3000));
+    // A tick that cannot read its use credits nothing: the free reading may already
+    // count memory the build gave back since its last reading.
+    st.record_sample(Some(4000), None, &HashMap::new());
+    assert_eq!(st.remaining_mb(), Some(1000));
+}
+
+/// A granted lease declaring `mem_mb`, as the daemon tracks it.
+fn running_build(st: &mut State, mem_mb: u64) -> LeaseId {
     let Admit::Queued { id, .. } = st.ledger.submit(Request {
         cpu: 1,
-        mem_mb: 3000,
+        mem_mb,
         key: None,
         cwd: "/w".into(),
         target_dir: None,
@@ -137,15 +173,7 @@ fn a_lease_holds_its_declared_memory_until_it_uses_it() {
     };
     st.track.insert(id, Track::default());
     st.pump();
-    assert_eq!(st.remaining_mb(), Some(2000));
-    // Several samples later the build has used 1 GB of its 3: 2 GB is still held.
-    st.track.get_mut(&id).unwrap().usage_mb = Some(1000);
-    st.available_mb = Some(4000);
-    assert_eq!(st.remaining_mb(), Some(2000));
-    // Using more than it declared holds nothing extra; the OS reading already shows it.
-    st.track.get_mut(&id).unwrap().usage_mb = Some(3500);
-    st.available_mb = Some(1500);
-    assert_eq!(st.remaining_mb(), Some(1500));
+    id
 }
 
 #[tokio::test]

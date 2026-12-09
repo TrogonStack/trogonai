@@ -48,6 +48,8 @@ struct Track {
     /// Measured use: [`host::cgroup_used_mb`], else the process group's memory
     /// ([`ProcessTable`]).
     usage_mb: Option<u64>,
+    /// Use the lease is credited with against its declaration ([`State::record_sample`]).
+    credit_mb: u64,
     retained: bool,
 }
 
@@ -97,11 +99,27 @@ impl State {
             .ledger
             .leases()
             .map(|(id, r)| {
-                let used = self.track.get(&id).and_then(|t| t.usage_mb).unwrap_or(0);
-                r.mem_mb.saturating_sub(used)
+                let credit = self.track.get(&id).map_or(0, |t| t.credit_mb);
+                r.mem_mb.saturating_sub(credit)
             })
             .sum();
         self.available_mb.map(|avail| avail.saturating_sub(held))
+    }
+
+    /// Takes one tick's readings: free memory and pressure, then each lease's use.
+    /// A lease is credited with the lower of the use read before this free-memory
+    /// reading (the last tick's, 0 before its first) and the one read after it, so
+    /// memory a lease takes or frees between the reads never counts as both used and
+    /// free. A running lease with no use reading this tick gets no credit.
+    fn record_sample(&mut self, available_mb: Option<u64>, pressure: Option<f64>, usage: &HashMap<LeaseId, u64>) {
+        self.available_mb = available_mb;
+        self.pressure = pressure;
+        for (id, tr) in self.track.iter_mut().filter(|(_, t)| t.granted_at.is_some()) {
+            let after = usage.get(id).copied();
+            tr.credit_mb = tr.usage_mb.zip(after).map_or(0, |(before, after)| before.min(after));
+            tr.usage_mb = after;
+            tr.peak_rss_mb = tr.peak_rss_mb.max(after.unwrap_or(0));
+        }
     }
 
     fn signal(&self) -> HostSignal {
@@ -379,13 +397,15 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
             .collect();
         let (memory, pressure) = (memory.clone(), pressure.clone());
         let Ok((avail, psi, usage)) = tokio::task::spawn_blocking(move || {
+            // Free memory first: [`State::record_sample`] brackets it with use readings.
+            let (avail, psi) = (memory.available_mb(), pressure.memory_some_avg10());
             let groups: Vec<u32> = leases
                 .iter()
                 .filter(|(_, _, cg)| cg.is_none())
                 .filter_map(|(_, pid, _)| *pid)
                 .collect();
             let table = (!groups.is_empty()).then(|| ProcessTable::snapshot(&groups));
-            let usage: Vec<(LeaseId, u64)> = leases
+            let usage: HashMap<LeaseId, u64> = leases
                 .iter()
                 .filter_map(|(id, pid, cg)| {
                     let mb = match cg {
@@ -395,21 +415,14 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
                     Some((*id, mb))
                 })
                 .collect();
-            (memory.available_mb(), pressure.memory_some_avg10(), usage)
+            (avail, psi, usage)
         })
         .await
         else {
             continue;
         };
         let mut st = lock(&state);
-        st.available_mb = avail;
-        st.pressure = psi;
-        for (id, mb) in usage {
-            if let Some(tr) = st.track.get_mut(&id) {
-                tr.usage_mb = Some(mb);
-                tr.peak_rss_mb = tr.peak_rss_mb.max(mb);
-            }
-        }
+        st.record_sample(avail, psi, &usage);
         let State { ledger, pools, .. } = &mut *st;
         for (i, pool) in pools.iter_mut().enumerate() {
             let Some(pool) = pool else { continue };
