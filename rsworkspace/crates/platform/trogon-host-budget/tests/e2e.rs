@@ -613,12 +613,12 @@ fn a_running_process_holds_a_lease_for_itself_until_it_lets_go() {
 }
 
 /// A directory on disk for tests that must not write to a tmpfs. Cargo names one at compile
-/// time; Bazel has no such directory when it compiles, and its tests run in `TEST_TMPDIR`.
+/// time; Bazel has no such directory when it compiles, and points `TMPDIR` at its
+/// on-disk `TEST_TMPDIR` when the test runs.
 #[cfg(target_os = "linux")]
 fn on_disk_tmpdir() -> PathBuf {
     option_env!("CARGO_TARGET_TMPDIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("TEST_TMPDIR").map(PathBuf::from))
         .unwrap_or_else(std::env::temp_dir)
 }
 
