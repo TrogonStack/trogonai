@@ -1,0 +1,13 @@
+diff --git a/sqlglot/expressions/core.py b/sqlglot/expressions/core.py
+index 361f1a61a1683fefb33e387cd27d8072337ac6d4..32452319d99990fff73ee8f32c2d9549f7761378 100644
+--- a/sqlglot/expressions/core.py
++++ b/sqlglot/expressions/core.py
+@@ -1782,7 +1782,7 @@ class Literal(Expression, Condition):
+         try:
+             to_py = lit.to_py()
+             if not isinstance(to_py, str) and to_py < 0:
+-                lit.set("this", str(abs(to_py)))
++                lit.set("this", str(to_py.copy_abs() if isinstance(to_py, Decimal) else abs(to_py)))
+                 return Neg(this=lit)
+         except Exception:
+             pass

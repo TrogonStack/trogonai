@@ -1,0 +1,27 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5be20aee7acb1d5f971a6733cf53faa7a0f0c13a..e6e32c3d621416eefe9762a878c2013d25814b00 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,7 @@
+ 
+ ### Fixed
+ 
++- The parser now rejects numbers with non-ASCII digits, such as `1٠` or `1０`. Previously `int()` and `float()` converted them, so an invalid document parsed to a wrong value. ([#728](https://github.com/python-poetry/tomlkit/pull/728))
+ - Fix deleting one of several nested dotted keys inside an inline table writing invalid TOML: deleting `c` from `x = {a.b.c = 1, a.b.d = 2}` gave `x = {a.b = {}, a.b.d = 2}`, which defines `a.b` twice. The emptied part is now removed from the document, as it already was for a single-level dotted key. ([#732](https://github.com/python-poetry/tomlkit/pull/732))
+ 
+ ## [0.15.3] - 2026-11-24
+diff --git a/tomlkit/parser.py b/tomlkit/parser.py
+index f2d235f03e32976dd698c56cd9b42a1f82f9b9f0..1dcaa3ace509f99046d7fd2d866f09f5c472e76f 100644
+--- a/tomlkit/parser.py
++++ b/tomlkit/parser.py
+@@ -777,6 +777,10 @@ class Parser:
+         if "_" in clean:
+             return None
+ 
++        # int() and float() accept any Unicode decimal digit, TOML only ASCII digits.
++        if not clean.isascii():
++            return None
++
+         # Special float values must be lowercase in the original token.
+         if clean in ("inf", "nan") and raw != clean:
+             return None

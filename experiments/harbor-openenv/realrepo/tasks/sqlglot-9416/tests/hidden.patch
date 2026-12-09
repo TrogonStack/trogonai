@@ -1,0 +1,15 @@
+diff --git a/tests/dialects/test_postgres.py b/tests/dialects/test_postgres.py
+index 799bb40f4d1e43867369ab95f5c40cb4cd5a2801..f65eec29098628efac7e1a503477716e7966f41d 100644
+--- a/tests/dialects/test_postgres.py
++++ b/tests/dialects/test_postgres.py
+@@ -736,6 +736,10 @@ class TestPostgres(Validator):
+             "x ~~ 'y'",
+             "x LIKE 'y'",
+         )
++        self.validate_all(
++            "SELECT 'abc' LIKE 'a%'",
++            read={dialect: "SELECT LIKE('abc', 'a%')" for dialect in ("postgres", "redshift")},
++        )
+         self.validate_identity(
+             "x ~~* 'y'",
+             "x ILIKE 'y'",
