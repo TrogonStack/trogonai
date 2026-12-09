@@ -14764,7 +14764,7 @@ dependencies = [
  "futures",
  "grpc-nats-micro",
  "nkeys",
- "prost",
+ "prost 0.14.3",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
