@@ -92,6 +92,7 @@ impl<'call> AcpAdmission<'call> {
             state: self
                 .live
                 .map_or(self.base.state, |authority| authority.permission_state.as_deref()),
+            answered_now: None,
             review: self.base.review,
             sandbox_default: self.base.sandbox_default,
             mode: self.base.mode,

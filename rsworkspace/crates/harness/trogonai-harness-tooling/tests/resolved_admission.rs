@@ -248,6 +248,7 @@ fn settled(
         scope: &scope,
         grants: &setup.grants,
         state: setup.state.as_ref(),
+        answered_now: None,
         review: &review,
         sandbox_default: setup.sandbox,
         mode: setup.mode,

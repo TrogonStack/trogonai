@@ -110,6 +110,13 @@ pub struct ResolvedAdmission<'a> {
     /// What a person already answered in this session, when anything was
     /// recorded.
     pub state: Option<&'a SessionPermissions>,
+    /// What a person answered about this very call just now, when the ladder
+    /// is read again to carry their answer.
+    ///
+    /// Kept apart from `grants`: an answer given now was given with this call's
+    /// repository programs in front of them, where one remembered from earlier
+    /// was not.
+    pub answered_now: Option<&'a SessionGrants>,
     /// The reviewer the last rung puts the call to, and where the ladder traces.
     pub review: &'a AutomaticReview<'a>,
     /// What the host does about a command nothing else settled.
