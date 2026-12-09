@@ -1382,3 +1382,167 @@ fn ask_resumes_on_the_startup_providers_model_when_the_recorded_provider_has_no_
     assert!(turns(&first) > 0, "the resumed turn ran on first");
     assert_eq!(last_turn_model(&first), "claude-loopback-9");
 }
+
+/// A profile on the loopback Anthropic route, with nothing but model turns
+/// posted to it.
+fn cached_profile(server: &Messages) -> Profile {
+    Profile::new(json!({
+        "provider": "claude",
+        "models": {"claude": "claude-opus-5-5"},
+        "session_titles": false,
+        "providers": {"claude": {
+            "protocol": "anthropic-messages",
+            "base_url": format!("{}/v1", server.origin),
+            "auth": {"type": "x-api-key", "env": "LOOPBACK_ANTHROPIC_KEY"},
+            "model_metadata": {"claude-opus-5-5": {}},
+        }},
+    }))
+}
+
+fn initialize() -> Value {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+           "params": {"protocolVersion": 1, "clientCapabilities": {}}})
+}
+
+fn prompt(id: u64, session: &str, text: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+           "params": {"sessionId": session, "prompt": [{"type": "text", "text": text}]}})
+}
+
+/// One ACP run: opens a new session, or loads `session` when it names one,
+/// then sends `texts` as prompts and asserts each was answered. Leaves the
+/// session's id in `session`.
+fn acp_run(profile: &Profile, session: &mut String, texts: &[&str]) {
+    let load = !session.is_empty();
+    let mut step = 0;
+    let messages = profile.acp_with(&[("LOOPBACK_ANTHROPIC_KEY", KEY)], |messages| {
+        if let Some(id) = messages
+            .iter()
+            .find(|message| message["id"] == 2)
+            .and_then(|opened| opened["result"]["sessionId"].as_str())
+        {
+            *session = id.to_owned();
+        }
+        step += 1;
+        Some(match step {
+            1 => initialize(),
+            2 if load => json!({"jsonrpc": "2.0", "id": 2, "method": "session/load",
+                                "params": {"sessionId": session, "cwd": profile.0, "mcpServers": []}}),
+            2 => json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+                        "params": {"cwd": profile.0, "mcpServers": []}}),
+            n => prompt(n as u64, session, texts.get(n - 3)?),
+        })
+    });
+    for id in 3..3 + texts.len() as u64 {
+        let answer = messages.iter().find(|message| message["id"] == id).unwrap();
+        assert!(answer.get("result").is_some(), "prompt {id}: {answer}");
+    }
+}
+
+/// The blocks of `system`, without the breakpoint that marks the last one.
+fn unmarked(system: &Value) -> Vec<Value> {
+    let mut blocks = system.as_array().unwrap().clone();
+    for block in &mut blocks {
+        block.as_object_mut().unwrap().remove("cache_control");
+    }
+    blocks
+}
+
+/// Every content block of a request's messages, with the role it was sent
+/// under, in order. The API matches a cached prefix block by block.
+fn blocks(request: &Value) -> Vec<(Value, Value)> {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|message| {
+            let content = match &message["content"] {
+                Value::Array(blocks) => blocks.clone(),
+                text => vec![json!({"type": "text", "text": text})],
+            };
+            content.into_iter().map(|block| (message["role"].clone(), block))
+        })
+        .collect()
+}
+
+/// Asserts `later` repeats every block of `earlier` and adds fewer than the
+/// 20 positions the API looks back over for the entry `earlier` wrote. A run
+/// of `tool_use` blocks counts once, and so does a run of `tool_result`.
+fn assert_prefix_kept(earlier: &Value, later: &Value, label: &str) {
+    let (earlier, later) = (blocks(earlier), blocks(later));
+    let shared = earlier.iter().zip(&later).take_while(|(a, b)| a == b).count();
+    assert_eq!(
+        earlier.len(),
+        shared,
+        "{label} drops the cached prefix at block {shared}:\nbefore: {}\nafter: {}",
+        earlier[shared].1,
+        later.get(shared).map(|block| block.1.to_string()).unwrap_or_default()
+    );
+    let added = &later[shared..];
+    let positions = added
+        .iter()
+        .enumerate()
+        .filter(|(index, (_, block))| {
+            let kind = &block["type"];
+            *index == 0 || !(kind == "tool_use" || kind == "tool_result") || added[index - 1].1["type"] != *kind
+        })
+        .count();
+    assert!(positions < 20, "{label} adds {positions} positions");
+}
+
+#[test]
+fn every_request_extends_the_cached_prefix_across_turns_compaction_and_a_restart() {
+    let server = Messages::start();
+    let profile = cached_profile(&server);
+    let mut session = String::new();
+    acp_run(
+        &profile,
+        &mut session,
+        &[
+            "What does flag.txt say?",
+            "And what did you read it with?",
+            "/compact",
+            "Is it still on?",
+        ],
+    );
+    let before_restart = posts(&server).len();
+    acp_run(&profile, &mut session, &["After the restart, is it still on?"]);
+
+    let requests = posts(&server);
+    // Each tool turn takes two requests: the first, and the one after the
+    // compaction, whose history no longer holds a tool result. The follow-up,
+    // the compaction and the turn after the restart take one each.
+    assert_eq!((6, 7), (before_restart, requests.len()));
+    let system = unmarked(&requests[0]["system"]);
+    for (index, request) in requests.iter().enumerate() {
+        for field in ["tools", "model", "thinking", "cache_control"] {
+            assert_eq!(requests[0][field], request[field], "request {index} changed `{field}`");
+        }
+        // A compaction summary joins the system blocks after the ones already
+        // cached, so only the breakpoint moves.
+        assert!(
+            unmarked(&request["system"]).starts_with(&system),
+            "request {index} changed an earlier system block"
+        );
+    }
+    let compaction = 3;
+    for (index, pair) in requests.windows(2).enumerate() {
+        // The turn after a compaction starts the summary's own prefix.
+        if index != compaction {
+            assert_prefix_kept(&pair[0], &pair[1], &format!("request {}", index + 1));
+        }
+    }
+}
+
+#[test]
+fn a_resumed_session_resends_its_cached_prefix_unchanged() {
+    let server = Messages::start();
+    let profile = cached_profile(&server);
+    let mut session = String::new();
+    acp_run(&profile, &mut session, &["What does flag.txt say?"]);
+    acp_run(&profile, &mut session, &["After the restart, is it still on?"]);
+
+    let requests = posts(&server);
+    assert_eq!(3, requests.len(), "a tool turn, then one turn after the restart");
+    assert_prefix_kept(&requests[1], &requests[2], "the resumed turn");
+}

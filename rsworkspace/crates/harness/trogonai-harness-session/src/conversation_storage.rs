@@ -2347,8 +2347,11 @@ pub(crate) async fn import_legacy_snapshot_state_admitted(
     }
     project_conversation_snapshot_locators(state.history.turns_mut());
 
+    // The event log keeps every result whole. Only the snapshots before it
+    // may have cut one short without saying so.
+    let completeness_unknown = u64::from(source_schema_version) < crate::constants::EVENT_LOG_SCHEMA_VERSION;
     if let Some(workspace) = raw_workspace.as_ref() {
-        admit_raw_migration_state(writable.store(), &state, workspace).await?;
+        admit_raw_migration_state(writable.store(), &state, workspace, completeness_unknown).await?;
     }
 
     let store = writable.store().clone();
@@ -2363,7 +2366,7 @@ pub(crate) async fn import_legacy_snapshot_state_admitted(
         )
         .await
         .map_err(ExternalizationError::Store)?;
-        externalize_conversation_results(&mut state, &mut capability).await?;
+        externalize_conversation_results(&mut state, &mut capability, completeness_unknown).await?;
 
         let temp_file = create_managed_file(dir, CONVERSATION_MIGRATION_TEMP_FILE).await?;
         let checkpoint = canonical_checkpoint_bytes(&store, &state).await?;
@@ -2631,6 +2634,7 @@ async fn admit_raw_migration_state(
     store: &PrivateStore,
     state: &DurableSessionState,
     workspace: &crate::layout::WorkspaceRoot,
+    completeness_unknown: bool,
 ) -> Result<(), ConversationStorageError> {
     admit_raw_result_bodies(store, state.history.turns(), state.recovery_checkpoint.as_ref()).await?;
     let mut planned = state.clone();
@@ -2638,7 +2642,7 @@ async fn admit_raw_migration_state(
     if let Some(checkpoint) = &mut planned.recovery_checkpoint {
         restore_execution_result_bodies_bounded(store, &mut checkpoint.execution, true, &[]).await?;
     }
-    crate::execution_externalization::plan_raw_migration_results(&mut planned)?;
+    crate::execution_externalization::plan_raw_migration_results(&mut planned, completeness_unknown)?;
     admit_raw_resume_encoding(&planned, workspace)
 }
 

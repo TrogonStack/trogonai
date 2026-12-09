@@ -83,12 +83,16 @@ pub fn discard_empty_legacy_file_evidence(history: &mut [HistoryTurn]) -> usize 
 }
 
 /// Files tool results and images for every turn in `state`.
+///
+/// `legacy_completeness_unknown` marks every result as possibly cut short,
+/// for formats that did not record whether a result was kept whole.
 pub async fn externalize_conversation_results(
     state: &mut crate::durable_state::DurableSessionState,
     capability: &mut SessionChildCapability,
+    legacy_completeness_unknown: bool,
 ) -> Result<(), ExternalizationError> {
     for turn in state.history.turns_mut() {
-        externalize_conversation_turn_results(turn, Some(capability), true).await?;
+        externalize_conversation_turn_results(turn, Some(capability), legacy_completeness_unknown).await?;
     }
     Ok(())
 }
@@ -119,7 +123,13 @@ fn execution_has_results(execution: &ExecutionMemory) -> bool {
 
 pub(crate) fn plan_raw_migration_results(
     state: &mut crate::durable_state::DurableSessionState,
+    completeness_unknown: bool,
 ) -> Result<(), ExternalizationError> {
+    let projection = if completeness_unknown {
+        RawResultProjection::LegacyImport
+    } else {
+        RawResultProjection::ConversationTurn
+    };
     for execution in state
         .history
         .turns_mut()
@@ -127,7 +137,7 @@ pub(crate) fn plan_raw_migration_results(
         .filter_map(HistoryTurn::execution_mut)
     {
         for result in execution.tool_steps.iter_mut().flat_map(|step| &mut step.tool_results) {
-            plan_raw_result(result, RawResultProjection::LegacyImport)?;
+            plan_raw_result(result, projection)?;
         }
     }
     if let Some(checkpoint) = &mut state.recovery_checkpoint {
