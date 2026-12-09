@@ -50,6 +50,8 @@ struct Track {
     usage_mb: Option<u64>,
     /// Use the lease is credited with against its declaration ([`State::record_sample`]).
     credit_mb: u64,
+    /// A [`ClientMsg::Hold`] lease: `pid` is the holder alone, not a process group.
+    held: bool,
     retained: bool,
 }
 
@@ -145,15 +147,37 @@ impl State {
         }
     }
 
-    /// The lane lease `id` runs in, from its request as fitted.
+    /// The lane lease `id` runs in, from its request as fitted. A memory-only lease
+    /// (no CPU) runs in none.
     fn lane_of_lease(&self, id: LeaseId) -> Option<usize> {
-        Some(self.ledger.lane_of(self.ledger.get(id)?))
+        let req = self.ledger.get(id).filter(|r| r.cpu > 0)?;
+        Some(self.ledger.lane_of(req))
     }
 
     /// The jobserver of the lane lease `id` runs in, when that lane is a pool.
     fn pool_of(&mut self, id: LeaseId) -> Option<&mut Pool> {
         let lane = self.lane_of_lease(id)?;
         self.pools.get_mut(lane)?.as_mut()
+    }
+
+    /// Leases `req` at once for process `pid`, which already runs ([`Ledger::hold`]).
+    fn hold(&mut self, req: Request, pid: u32) -> Result<LeaseId, String> {
+        let id = self.ledger.hold(req)?;
+        if let Some(pool) = self.pool_of(id) {
+            pool.lease_started();
+        }
+        let t = now();
+        self.track.insert(
+            id,
+            Track {
+                pid: Some(pid),
+                held: true,
+                queued_at: t,
+                granted_at: Some(t),
+                ..Default::default()
+            },
+        );
+        Ok(id)
     }
 
     /// Return the reservation after cleanup or a canceled acquisition.
@@ -389,28 +413,30 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
     let mut interval = tokio::time::interval(every);
     loop {
         interval.tick().await;
-        let leases: Vec<(LeaseId, Option<u32>, Option<PathBuf>)> = lock(&state)
+        let leases: Vec<(LeaseId, Option<u32>, Option<PathBuf>, bool)> = lock(&state)
             .track
             .iter()
             .filter(|(_, t)| t.granted_at.is_some())
-            .map(|(id, t)| (*id, t.pid, t.cgroup.clone()))
+            .map(|(id, t)| (*id, t.pid, t.cgroup.clone(), t.held))
             .collect();
         let (memory, pressure) = (memory.clone(), pressure.clone());
         let Ok((avail, psi, usage)) = tokio::task::spawn_blocking(move || {
             // Free memory first: [`State::record_sample`] brackets it with use readings.
             let (avail, psi) = (memory.available_mb(), pressure.memory_some_avg10());
+            // A held lease is one known process, read on its own: no host-wide listing.
             let groups: Vec<u32> = leases
                 .iter()
-                .filter(|(_, _, cg)| cg.is_none())
-                .filter_map(|(_, pid, _)| *pid)
+                .filter(|(_, _, cg, held)| cg.is_none() && !held)
+                .filter_map(|(_, pid, _, _)| *pid)
                 .collect();
             let table = (!groups.is_empty()).then(|| ProcessTable::snapshot(&groups));
             let usage: HashMap<LeaseId, u64> = leases
                 .iter()
-                .filter_map(|(id, pid, cg)| {
-                    let mb = match cg {
-                        Some(cg) => host::cgroup_used_mb(cg)?,
-                        None => table.as_ref()?.group_mb((*pid)?),
+                .filter_map(|(id, pid, cg, held)| {
+                    let mb = match (cg, held) {
+                        (Some(cg), _) => host::cgroup_used_mb(cg)?,
+                        (None, false) => table.as_ref()?.group_mb((*pid)?),
+                        (None, true) => host::process_mb((*pid)?),
                     };
                     Some((*id, mb))
                 })
@@ -437,8 +463,9 @@ async fn tick(state: Shared, memory: MemorySource, pressure: PressureSource, eve
 }
 
 async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
+    let peer = stream.peer_cred()?;
     anyhow::ensure!(
-        stream.peer_cred()?.uid() == rustix::process::getuid().as_raw(),
+        peer.uid() == rustix::process::getuid().as_raw(),
         "unexpected client owner"
     );
     let (mut lines, mut w) = protocol::split(stream);
@@ -462,6 +489,7 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
             };
             return protocol::send(&mut w, &reply).await;
         }
+        Some(ClientMsg::Hold(req)) => return hold(req, peer.pid(), lines, w, state).await,
         Some(ClientMsg::Acquire(req)) => req,
         Some(other) => anyhow::bail!("expected acquire, status or release, got {other:?}"),
     };
@@ -538,6 +566,45 @@ async fn handle(stream: UnixStream, state: Shared) -> anyhow::Result<()> {
     if connected {
         protocol::send(&mut w, &ServerMsg::Exited { code }).await?;
     }
+    Ok(())
+}
+
+/// Serves a [`ClientMsg::Hold`]: the connecting process `pid` holds the lease until it
+/// closes the connection, by exiting or by letting go.
+async fn hold(
+    req: Request,
+    pid: Option<i32>,
+    mut lines: protocol::Reader,
+    mut w: tokio::net::unix::OwnedWriteHalf,
+    state: Shared,
+) -> anyhow::Result<()> {
+    let pid = pid
+        .and_then(|p| u32::try_from(p).ok())
+        .context("the kernel did not report the holder's pid")?;
+    let held = lock(&state).hold(req, pid);
+    let id = match held {
+        Ok(id) => id,
+        Err(reason) => return protocol::send(&mut w, &ServerMsg::Refused { reason }).await,
+    };
+    // Nothing was launched, so nothing is left to clean up when the holder lets go.
+    let lease = Lease {
+        id,
+        state,
+        can_release: true,
+        clean: true,
+    };
+    let (cpu, jobserver) = lease.grant_terms();
+    protocol::send(
+        &mut w,
+        &ServerMsg::Granted {
+            lease: id,
+            cpu,
+            jobserver,
+        },
+    )
+    .await?;
+    while lines.next_line().await?.is_some() {}
+    drop(lease);
     Ok(())
 }
 

@@ -123,7 +123,7 @@ impl Ledger {
     pub fn lane_use(&self, lane: usize) -> LaneUse {
         self.leases
             .values()
-            .filter(|r| self.lane_of(r) == lane)
+            .filter(|r| r.cpu > 0 && self.lane_of(r) == lane)
             .fold(LaneUse::default(), |u, r| LaneUse {
                 used: u.used + self.lanes[lane].cost(r.cpu),
                 running: u.running + 1,
@@ -157,16 +157,8 @@ impl Ledger {
     /// Queues `req`; the caller runs [`Ledger::pump`] to grant it, so there is one grant path.
     pub fn submit(&mut self, mut req: Request) -> Admit {
         req.cpu = req.cpu.max(1);
-        // Each pass lowers the CPU, so this ends at a lane the request fits.
-        while req.fit {
-            let lane = &self.lanes[self.lane_of(&req)];
-            if lane.cost(req.cpu) <= lane.size {
-                break;
-            }
-            req.cpu = lane.size;
-        }
         if req.fit {
-            req.mem_mb = req.mem_mb.min(self.mem_total_mb);
+            self.fit_size(&mut req);
         }
         let lane = &self.lanes[self.lane_of(&req)];
         if lane.cost(req.cpu) > lane.size {
@@ -181,18 +173,8 @@ impl Ledger {
                 req.mem_mb, self.mem_total_mb
             ));
         }
-        if let Some(key) = &req.key {
-            let holder = self
-                .leases()
-                .chain(self.queued())
-                .find(|(_, r)| r.key.as_ref() == Some(key));
-            if let Some((id, r)) = holder {
-                return Admit::Refused(format!(
-                    "key {key:?} is held by lease {id} ({}) in {}",
-                    r.label,
-                    r.cwd.display()
-                ));
-            }
+        if let Some(reason) = self.key_taken(&req) {
+            return Admit::Refused(reason);
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -201,6 +183,48 @@ impl Ledger {
             id,
             position: self.queue.len(),
         }
+    }
+
+    /// Cuts `req`'s CPU to the lane that takes it and its memory to the host budget.
+    fn fit_size(&self, req: &mut Request) {
+        // Each pass lowers the CPU, so this ends at a lane the request fits.
+        loop {
+            let lane = &self.lanes[self.lane_of(req)];
+            if lane.cost(req.cpu) <= lane.size {
+                break;
+            }
+            req.cpu = lane.size;
+        }
+        req.mem_mb = req.mem_mb.min(self.mem_total_mb);
+    }
+
+    /// Why `req`'s work key cannot be used: another queued or running lease holds it.
+    fn key_taken(&self, req: &Request) -> Option<String> {
+        let key = req.key.as_ref()?;
+        let (id, r) = self
+            .leases()
+            .chain(self.queued())
+            .find(|(_, r)| r.key.as_ref() == Some(key))?;
+        Some(format!(
+            "key {key:?} is held by lease {id} ({}) in {}",
+            r.label,
+            r.cwd.display()
+        ))
+    }
+
+    /// Leases `req` at once for work that already runs, such as a process that
+    /// executes wasm in itself: it cannot wait in a queue, so the lease only accounts
+    /// for it. The size is cut to its lane and the host budget, like a fitted request.
+    /// With no CPU it holds memory only, and takes no lane's slots or tokens.
+    pub fn hold(&mut self, mut req: Request) -> Result<LeaseId, String> {
+        self.fit_size(&mut req);
+        if let Some(reason) = self.key_taken(&req) {
+            return Err(reason);
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.leases.insert(id, req);
+        Ok(id)
     }
 
     /// Drops a lease or a queued request and returns it. Unknown ids are ignored, so a

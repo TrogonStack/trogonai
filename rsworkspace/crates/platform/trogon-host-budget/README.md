@@ -97,6 +97,16 @@ the command unmanaged. Tools that put their own directories ahead of the shims o
 `PATH` (`mise exec`, for one) bypass it; call `trogon-host-budget run` there
 instead.
 
+## Work that runs inside a process
+
+The harness runs wasm inside its own process, where no build lease sees it. At start a
+`trogonai-agent` or `trogonai-tui` process sends `hold` on the socket (`HOSTBUDGET_SOCKET`,
+else the default) and gets a memory-only lease at once: it never waits in a queue,
+takes no CPU slot or token, and declares `HOSTBUDGET_HOLD_MB` (1024 by default). The
+daemon measures that one process like any lease and gives the memory back when the
+connection closes, which the kernel does when the process exits. A harness started
+inside a lease, or with no daemon to reach, takes none.
+
 ## Memory
 
 A request must fit the declared budget and the free memory the OS reports, less

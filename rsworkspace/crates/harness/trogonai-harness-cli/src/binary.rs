@@ -39,6 +39,7 @@ pub(crate) fn run(interactive: Option<&InteractiveRunner>) -> ExitCode {
     if interactive.is_some() && raw_args.len() == 1 {
         raw_args.push("tui".to_owned());
     }
+    hold_host_budget(&raw_args);
     if std::env::var_os("TROGONAI_AGENT_EXECUTION_BACKEND").is_some_and(|value| value != "direct")
         || std::env::var_os("TROGONAI_AGENT_EGRESS_POLICY").is_some()
     {
@@ -52,4 +53,31 @@ pub(crate) fn run(interactive: Option<&InteractiveRunner>) -> ExitCode {
         });
     }
     ExitCode::from(trogonai_harness_cli::entry::main_with(&raw_args, interactive))
+}
+
+/// Holds this process's lease from the host budget daemon, which counts the wasm the
+/// harness runs inside itself. A terminal helper mode is part of another harness
+/// process, and a harness started inside a lease is counted by that lease already.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "the lease is taken at process start, before any `Environment` exists, from the variables the host budget's own client reads"
+    )
+)]
+fn hold_host_budget(raw_args: &[String]) {
+    if terminal_modes::selected(raw_args).is_some() || std::env::var_os("HOSTBUDGET_LEASE").is_some() {
+        return;
+    }
+    // The daemon's default socket (`default_socket` in trogon-host-budget's `main.rs`).
+    let socket = std::env::var_os("HOSTBUDGET_SOCKET").map_or_else(
+        || format!("/tmp/host-budget-{}.sock", rustix::process::getuid().as_raw()).into(),
+        std::path::PathBuf::from,
+    );
+    let mem_mb = std::env::var("HOSTBUDGET_HOLD_MB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1024);
+    let cwd = std::env::current_dir().unwrap_or_default();
+    trogonai_harness_cli::host_budget::hold(&socket, mem_mb, &cwd);
 }

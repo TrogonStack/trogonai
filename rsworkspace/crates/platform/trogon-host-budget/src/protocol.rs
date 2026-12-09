@@ -16,6 +16,10 @@ use crate::ledger::{LaneUse, LeaseId, Request};
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ClientMsg {
     Acquire(Request),
+    /// Lease `Request` at once for the connecting process itself, which already runs
+    /// (a process that executes wasm in itself), until the connection closes. The daemon
+    /// measures that one process and launches nothing.
+    Hold(Request),
     Launch {
         endpoint: std::path::PathBuf,
     },

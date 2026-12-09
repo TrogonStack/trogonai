@@ -2,7 +2,7 @@
 
 //! Drives the real binary: a daemon plus several `run` clients.
 
-use std::io::Write as _;
+use std::io::{BufRead as _, Write as _};
 use std::os::unix::{fs::PermissionsExt as _, process::CommandExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -476,6 +476,56 @@ fn a_restarted_daemon_stops_the_commands_its_predecessor_left() {
     );
     bystander.kill().unwrap();
     bystander.wait().unwrap();
+}
+
+/// A process that already runs, such as a harness executing wasm in itself, holds a
+/// lease for itself: the daemon measures that one process, queued work waits on what it
+/// holds, and closing the connection gives the lease back.
+#[test]
+fn a_running_process_holds_a_lease_for_itself_until_it_lets_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let avail = dir.path().join("avail");
+    std::fs::write(&avail, "10000").unwrap();
+    let d = Daemon::start(&[
+        "--lane",
+        "all=slots",
+        "--cpu",
+        "8",
+        "--mem-mb",
+        "100000",
+        "--reserve-mb",
+        "0",
+        "--available-from",
+        avail.to_str().unwrap(),
+    ]);
+    let mut holder = std::os::unix::net::UnixStream::connect(d.sock()).unwrap();
+    holder
+        .write_all(b"{\"op\":\"hold\",\"cpu\":0,\"mem_mb\":4000,\"key\":null,\"cwd\":\"/\",\"label\":\"harness\"}\n")
+        .unwrap();
+    let mut reply = String::new();
+    std::io::BufReader::new(&holder).read_line(&mut reply).unwrap();
+    assert!(reply.contains("\"granted\""), "{reply}");
+
+    // The holder's own memory is what the daemon measures.
+    let ballast = vec![1u8; 300 << 20];
+    let me = u64::from(std::process::id());
+    let mut use_mb = 0;
+    wait_until(Duration::from_secs(5), || {
+        let status = d.status();
+        let lease = &status["leases"][0];
+        use_mb = lease["rss_mb"].as_u64().unwrap_or(0);
+        lease["pid"].as_u64() == Some(me) && use_mb >= 280
+    });
+    assert!(use_mb < 1000, "the holder measured as {use_mb} MB");
+
+    // 10 GB free less the held lease's unused 3.7 GB leaves too little for 7 GB.
+    let mut big = d.run(&["--cpu", "1", "--mem-mb", "7000"], &["true"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(big.try_wait().unwrap().is_none(), "7 GB started beside the held lease");
+    drop(holder);
+    assert!(big.wait().unwrap().success());
+    assert!(d.status()["leases"].as_array().unwrap().is_empty());
+    assert_eq!(ballast.len(), 300 << 20);
 }
 
 /// A build writes a lot of file cache into its target dir. The OS already counts that

@@ -23,6 +23,7 @@ pub mod doctor;
 pub mod entry;
 mod execution_backend;
 pub mod hook_component_selection;
+pub mod host_budget;
 pub mod host_context;
 pub mod http_capture;
 mod json_object;
